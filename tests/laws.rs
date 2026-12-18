@@ -1,4 +1,4 @@
-//! Property tests for the laws in `LAWS.md` (all fourteen).
+//! Property tests for the laws in `LAWS.md` (all seventeen).
 //!
 //! Each case runs a random sequence of commands from random actors against a
 //! fresh in-memory store, then checks the laws on the result.
@@ -204,6 +204,21 @@ enum CommandSpec {
     },
     ReleaseIssue {
         issue: usize,
+    },
+    /// The n-th issue deleted on its own, as the log has them.
+    RestoreIssue {
+        deleted: usize,
+    },
+    RestoreEpic {
+        deleted: usize,
+    },
+    RestoreProject {
+        deleted: usize,
+    },
+    ReopenRequest {
+        request: usize,
+        /// Act as the member who answered, when the request has an answer.
+        as_answerer: bool,
     },
 }
 
@@ -562,6 +577,11 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 ttl_secs
             }),
         4 => index().prop_map(|issue| CommandSpec::ReleaseIssue { issue }),
+        3 => index().prop_map(|deleted| CommandSpec::RestoreIssue { deleted }),
+        1 => index().prop_map(|deleted| CommandSpec::RestoreEpic { deleted }),
+        1 => index().prop_map(|deleted| CommandSpec::RestoreProject { deleted }),
+        4 => (index(), prop_oneof![3 => Just(true), 1 => Just(false)])
+            .prop_map(|(request, as_answerer)| CommandSpec::ReopenRequest { request, as_answerer }),
     ]
 }
 
@@ -641,6 +661,7 @@ impl CommandSpec {
     fn resolve(
         &self,
         world: &Snapshot,
+        log: &[Event],
         codes: &[(String, Code)],
         actor: &Actor,
         nonce: &str,
@@ -964,6 +985,34 @@ impl CommandSpec {
                 ttl_secs: *ttl_secs,
             },
             CommandSpec::ReleaseIssue { issue: i } => Command::ReleaseIssue { key: issue(*i) },
+            // Mostly what was deleted; now and then something that is there.
+            CommandSpec::RestoreIssue { deleted: n } => Command::RestoreIssue {
+                key: if *n == UNKNOWN - 1 {
+                    issue(0)
+                } else {
+                    nth(&deleted_ids(log, events::ISSUE_DELETED), *n)
+                        .map_or(NO_ISSUE.into(), Clone::clone)
+                },
+            },
+            CommandSpec::RestoreEpic { deleted: n } => Command::RestoreEpic {
+                id: if *n == UNKNOWN - 1 {
+                    epic(0)
+                } else {
+                    nth(&deleted_ids(log, events::EPIC_DELETED), *n)
+                        .map_or(NOBODY.into(), Clone::clone)
+                },
+            },
+            CommandSpec::RestoreProject { deleted: n } => Command::RestoreProject {
+                id: if *n == UNKNOWN - 1 {
+                    project(0)
+                } else {
+                    nth(&deleted_ids(log, events::PROJECT_DELETED), *n)
+                        .map_or(NOBODY.into(), Clone::clone)
+                },
+            },
+            CommandSpec::ReopenRequest { request: r, .. } => {
+                Command::ReopenRequest { id: request(*r) }
+            }
         }
     }
 }
@@ -1012,6 +1061,16 @@ impl Step {
         {
             if let Some(asked) = nth(&world.requests, *request) {
                 return Actor::Member(asked.to.clone());
+            }
+        }
+        if let CommandSpec::ReopenRequest {
+            request,
+            as_answerer: true,
+        } = &self.command
+        {
+            if let Some(asked) = nth(&world.requests, *request) {
+                let by = asked.answer.as_ref().map_or(&asked.to, |a| &a.by);
+                return Actor::Member(by.clone());
             }
         }
         if let ActorSpec::OwnerOf(n) = &self.actor {
@@ -1080,6 +1139,7 @@ fn execute(store: &SqliteStore, step: &Step, index: usize) -> Outcome {
     let actor = step.actor(&world_before);
     let command = step.command.resolve(
         &world_before,
+        &log_before,
         &extras_before.0,
         &actor,
         &format!("step {index}"),
@@ -1160,6 +1220,17 @@ fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
         let about_me = [events::MEMBER_JOINED, events::MEMBER_UPDATED]
             .contains(&event.kind.as_str())
             && event.payload["id"].as_str() == Some(member);
+        // A project comes back with its issues: each keeps the assignee the
+        // restore left it, like an issue restored on its own.
+        if event.kind == events::PROJECT_RESTORED {
+            for slice in event.payload["issues"].as_array().into_iter().flatten() {
+                let key = slice["issue"]["key"].as_str().unwrap();
+                assignee.insert(
+                    key,
+                    slice["issue"]["assignee_id"].as_str().map(String::from),
+                );
+            }
+        }
         let Some(key) = event.issue_key.as_deref() else {
             if about_me && event.actor != member {
                 feed.push(event.seq);
@@ -1179,6 +1250,14 @@ fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
                 if let Some(change) = event.payload.get("assignee") {
                     assignee.insert(key, change["to"].as_str().map(String::from));
                 }
+            }
+            events::ISSUE_RESTORED => {
+                assignee.insert(
+                    key,
+                    event.payload["issue"]["assignee_id"]
+                        .as_str()
+                        .map(String::from),
+                );
             }
             events::COMMENT_CREATED => {
                 let set = permanent.entry(key).or_default();
@@ -1212,7 +1291,7 @@ fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
                 event.payload["to"].as_str() == Some(member)
                     || (humans.contains(member) && (was || is))
             }
-            events::REQUEST_ANSWERED => {
+            events::REQUEST_ANSWERED | events::REQUEST_REOPENED => {
                 askers.get(event.payload["id"].as_str().unwrap()) == Some(&member)
             }
             events::REQUEST_RESOLVED => {
@@ -1279,7 +1358,7 @@ proptest! {
             let actor = step.actor(&before.1);
             let command = step
                 .command
-                .resolve(&before.1, &before.2 .0, &actor, "late");
+                .resolve(&before.1, &before.0, &before.2 .0, &actor, "late");
             let aborted = store.transact(&mut |tx| {
                 apply_in(tx, &actor, &command, 1)?;
                 Err(Error::Internal("abort after writing".into()))
@@ -1413,12 +1492,24 @@ proptest! {
         let mut closed: BTreeSet<&str> = BTreeSet::new();
         let mut answered: BTreeSet<&str> = BTreeSet::new();
         let mut withdrawn: BTreeSet<&str> = BTreeSet::new();
-        let closing = events
-            .iter()
-            .filter(|e| [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED].contains(&e.kind.as_str()));
+        // Answered by the human it is addressed to: only they take it back.
+        let mut answered_by: BTreeMap<&str, &str> = BTreeMap::new();
+        let closing = events.iter().filter(|e| {
+            [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED, events::REQUEST_REOPENED]
+                .contains(&e.kind.as_str())
+        });
         for event in closing {
             let id = event.payload["id"].as_str().unwrap();
+            if event.kind == events::REQUEST_REOPENED {
+                prop_assert_eq!(answered_by.remove(id), Some(event.actor.as_str()), "{} reopened by someone who did not answer it", id);
+                answered.remove(id);
+                closed.remove(id);
+                continue;
+            }
             prop_assert!(closed.insert(id), "{id} closed twice");
+            if event.kind == events::REQUEST_ANSWERED {
+                answered_by.insert(id, &event.actor);
+            }
             let outcome = event.payload["outcome"].as_str();
             if outcome == Some("withdrawn") {
                 withdrawn.insert(id);
@@ -1633,6 +1724,10 @@ proptest! {
                 events::ISSUE_DELETED => {
                     held.remove(&key);
                 }
+                // A restored issue comes back without a claim.
+                events::ISSUE_RESTORED => {
+                    prop_assert!(!held.contains_key(&key), "{key} restored with a claim");
+                }
                 _ => {}
             }
         }
@@ -1830,23 +1925,31 @@ proptest! {
         let world = store.snapshot().unwrap();
         for deleted in events.iter().filter(|e| e.kind == events::PROJECT_DELETED) {
             let id = deleted.payload["id"].as_str().unwrap();
-            prop_assert!(store.project_by_id(id).unwrap().is_none());
-            prop_assert!(world.projects.iter().all(|p| p.id != id));
-            prop_assert!(world.epics.iter().all(|e| e.project_id != id));
-            prop_assert!(world.issues.iter().all(|i| i.project_id != id));
+            let restored = restored_after(&events, events::PROJECT_RESTORED, id, deleted.seq);
+            if restored.is_none() {
+                prop_assert!(store.project_by_id(id).unwrap().is_none());
+                prop_assert!(world.projects.iter().all(|p| p.id != id));
+                prop_assert!(world.epics.iter().all(|e| e.project_id != id));
+                prop_assert!(world.issues.iter().all(|i| i.project_id != id));
+            }
+            let until = restored.unwrap_or(i64::MAX);
             prop_assert!(
                 events
                     .iter()
                     .filter(|e| e.payload["project_id"].as_str() == Some(id)
                         || e.payload["id"].as_str() == Some(id))
-                    .all(|e| e.seq <= deleted.seq),
+                    .all(|e| e.seq <= deleted.seq || e.seq >= until),
                 "{id} has an event after its delete"
             );
-            let count = events
-                .iter()
-                .filter(|e| e.kind == events::ISSUE_CREATED && e.seq < deleted.seq)
-                .filter(|e| e.payload["project_id"].as_str() == Some(id))
-                .filter(|e| removal_seq(&events, e.issue_key.as_deref().unwrap()) >= Some(deleted.seq))
+            let before: Vec<Event> = events.iter().filter(|e| e.seq < deleted.seq).cloned().collect();
+            let count = removals(&before)
+                .into_iter()
+                .filter(|(_, removed)| removed.is_none())
+                .filter(|(key, _)| {
+                    before.iter().any(|e| e.kind == events::ISSUE_CREATED
+                        && e.issue_key.as_ref() == Some(key)
+                        && e.payload["project_id"].as_str() == Some(id))
+                })
                 .count();
             prop_assert_eq!(deleted.payload["issues"].as_i64(), Some(count as i64));
         }
@@ -1865,9 +1968,13 @@ proptest! {
         let world = store.snapshot().unwrap();
         for deleted in events.iter().filter(|e| e.kind == events::EPIC_DELETED) {
             let id = deleted.payload["id"].as_str().unwrap();
-            prop_assert!(store.epic(id).unwrap().is_none());
-            prop_assert!(world.epics.iter().all(|e| e.id != id));
-            prop_assert!(world.issues.iter().all(|i| i.epic_id.as_deref() != Some(id)));
+            let restored = restored_after(&events, events::EPIC_RESTORED, id, deleted.seq);
+            if restored.is_none() {
+                prop_assert!(store.epic(id).unwrap().is_none());
+                prop_assert!(world.epics.iter().all(|e| e.id != id));
+                prop_assert!(world.issues.iter().all(|i| i.epic_id.as_deref() != Some(id)));
+            }
+            let until = restored.unwrap_or(i64::MAX);
             let left: Vec<&Event> = events
                 .iter()
                 .filter(|e| e.seq < deleted.seq && e.at == deleted.at)
@@ -1886,13 +1993,28 @@ proptest! {
             prop_assert!(
                 events
                     .iter()
-                    .filter(|e| e.seq > deleted.seq)
+                    .filter(|e| e.seq > deleted.seq && e.seq < until)
                     .all(|e| e.payload["id"].as_str() != Some(id)
                         && e.payload["epic_id"].as_str() != Some(id)
                         && e.payload["epic"]["to"].as_str() != Some(id)),
                 "{id} has an event after its delete"
             );
         }
+    }
+
+    /// Law 17. A restore brings back what its delete took, as it was, less
+    /// what the store no longer allows, and only once per delete.
+    #[test]
+    fn law_17_restore(steps in steps()) {
+        let mut failure: Option<String> = None;
+        run(&steps, |store, o| {
+            if failure.is_none() {
+                if let Err(why) = restore_violation(store, o) {
+                    failure = Some(format!("{why} after {:?}", o.step));
+                }
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
     }
 
     /// Law 15. Personal projects: every member has one, nobody deletes it, and
@@ -2099,45 +2221,299 @@ fn is_not_an_edit(kind: &str) -> bool {
             | events::ISSUE_RELEASED
             | events::ISSUE_LINKED
             | events::ISSUE_UNLINKED
+            | events::ISSUE_DELETED
+            | events::ISSUE_RESTORED
     )
 }
 
 /// The keys of the issues the log has deleted, one by one or with their project.
-fn deleted_keys(events: &[Event]) -> BTreeSet<String> {
+/// The ids a kind of delete event names, in log order (`issue_key` for issues).
+fn deleted_ids(events: &[Event], kind: &str) -> Vec<String> {
     events
         .iter()
-        .filter(|e| e.kind == events::ISSUE_DELETED)
-        .filter_map(|e| e.issue_key.clone())
-        .chain(
-            events
-                .iter()
-                .filter(|e| e.kind == events::ISSUE_CREATED)
-                .filter(|e| {
-                    let project = e.payload["project_id"].as_str();
-                    events.iter().any(|d| {
-                        d.kind == events::PROJECT_DELETED && d.payload["id"].as_str() == project
-                    })
-                })
-                .filter_map(|e| e.issue_key.clone()),
-        )
+        .filter(|e| e.kind == kind)
+        .filter_map(|e| match kind {
+            events::ISSUE_DELETED => e.issue_key.clone(),
+            _ => e.payload["id"].as_str().map(String::from),
+        })
         .collect()
 }
 
-/// The seq at which the log removed an issue: its own delete or its project's.
+/// Every issue ever created, folded from the log: `None` while it exists, or
+/// the seq of the event that last removed it (its own delete or its
+/// project's). A restore, of the issue or of its project, brings it back.
+fn removals(events: &[Event]) -> BTreeMap<String, Option<i64>> {
+    let mut project_of: BTreeMap<String, String> = BTreeMap::new();
+    let mut state: BTreeMap<String, Option<i64>> = BTreeMap::new();
+    for e in events {
+        match e.kind.as_str() {
+            events::ISSUE_CREATED => {
+                let key = e.issue_key.clone().unwrap();
+                let project = e.payload["project_id"].as_str().unwrap().to_string();
+                project_of.insert(key.clone(), project);
+                state.insert(key, None);
+            }
+            events::ISSUE_DELETED => {
+                state.insert(e.issue_key.clone().unwrap(), Some(e.seq));
+            }
+            events::ISSUE_RESTORED => {
+                state.insert(e.issue_key.clone().unwrap(), None);
+            }
+            events::PROJECT_DELETED => {
+                let id = e.payload["id"].as_str();
+                for (key, removed) in state.iter_mut() {
+                    if removed.is_none() && project_of.get(key).map(String::as_str) == id {
+                        *removed = Some(e.seq);
+                    }
+                }
+            }
+            events::PROJECT_RESTORED => {
+                for slice in e.payload["issues"].as_array().into_iter().flatten() {
+                    let key = slice["issue"]["key"].as_str().unwrap().to_string();
+                    state.insert(key, None);
+                }
+            }
+            _ => {}
+        }
+    }
+    state
+}
+
+/// The issues the log leaves deleted.
+fn deleted_keys(events: &[Event]) -> BTreeSet<String> {
+    removals(events)
+        .into_iter()
+        .filter_map(|(key, removed)| removed.map(|_| key))
+        .collect()
+}
+
+/// The seq at which the log last removed an issue that stays removed.
 fn removal_seq(events: &[Event], key: &str) -> Option<i64> {
-    let own = events
+    removals(events).get(key).copied().flatten()
+}
+
+/// The next event after `after` that restores what `kind`'s `id` names.
+fn restored_after(events: &[Event], kind: &str, id: &str, after: i64) -> Option<i64> {
+    events
         .iter()
-        .find(|e| e.kind == events::ISSUE_DELETED && e.issue_key.as_deref() == Some(key));
-    let project = events
-        .iter()
-        .find(|e| e.kind == events::ISSUE_CREATED && e.issue_key.as_deref() == Some(key))
-        .and_then(|e| e.payload["project_id"].as_str())
-        .and_then(|id| {
-            events
-                .iter()
-                .find(|d| d.kind == events::PROJECT_DELETED && d.payload["id"].as_str() == Some(id))
+        .find(|e| e.seq > after && e.kind == kind && e.payload["id"].as_str() == Some(id))
+        .map(|e| e.seq)
+}
+
+/// The JSON of rows read back, with the `seq` the restore event keeps beside each.
+fn without_seq(rows: &serde_json::Value) -> serde_json::Value {
+    let mut rows = rows.clone();
+    for row in rows.as_array_mut().into_iter().flatten() {
+        row.as_object_mut().unwrap().remove("seq");
+    }
+    rows
+}
+
+/// Whether a restored issue (`now`) is its deleted slice (`was`) as it was,
+/// less what `world` (the store just before the restore) no longer allows.
+/// `alone` is an issue restored on its own; otherwise its project came back
+/// with it, epics and all.
+fn came_back_as_it_was(
+    world: &Snapshot,
+    was: &serde_json::Value,
+    now: &serde_json::Value,
+    alone: bool,
+) -> Result<(), String> {
+    let (old, new) = (&was["issue"], &now["issue"]);
+    let key = old["key"].as_str().unwrap_or_default();
+    for (field, value) in old.as_object().into_iter().flatten() {
+        if !["claim", "epic_id", "assignee_id", "rank"].contains(&field.as_str())
+            && new[field] != *value
+        {
+            return Err(format!(
+                "{key} came back with another {field}: {} for {value}",
+                new[field]
+            ));
+        }
+    }
+    if !new["claim"].is_null() {
+        return Err(format!("{key} came back claimed"));
+    }
+    let project_id = old["project_id"].as_str().unwrap_or_default();
+    let project = world.projects.iter().find(|p| p.id == project_id);
+    if new["epic_id"] != old["epic_id"] {
+        let epic_there = world
+            .epics
+            .iter()
+            .any(|e| Some(e.id.as_str()) == old["epic_id"].as_str() && e.project_id == project_id);
+        if !alone || !new["epic_id"].is_null() || epic_there {
+            return Err(format!("{key} lost its epic {}", old["epic_id"]));
+        }
+    }
+    if new["assignee_id"] != old["assignee_id"] {
+        let id = old["assignee_id"].as_str().unwrap_or_default();
+        let active = world
+            .members
+            .iter()
+            .any(|m| m.id == id && m.revoked_at.is_none());
+        let sees = project.is_none_or(|p| {
+            p.owner_id.is_none()
+                || p.owner_id.as_deref() == Some(id)
+                || p.agents.iter().any(|a| a == id)
         });
-    own.into_iter().chain(project).map(|e| e.seq).min()
+        if !new["assignee_id"].is_null() || (active && sees) {
+            return Err(format!("{key} lost its assignee {id}"));
+        }
+    }
+    if new["rank"] != old["rank"] {
+        let status = old["status"].as_str().unwrap_or_default();
+        let lane: Vec<&str> = world
+            .issues
+            .iter()
+            .filter(|i| {
+                i.project_id == project_id && serde_json::to_value(i.status).unwrap() == status
+            })
+            .map(|i| i.rank.as_str())
+            .collect();
+        let rank = new["rank"].as_str().unwrap_or_default();
+        let taken = lane.contains(&old["rank"].as_str().unwrap_or_default());
+        if !alone || !taken || lane.iter().any(|other| *other <= rank) {
+            return Err(format!(
+                "{key} came back at {rank}, not first in its column"
+            ));
+        }
+    }
+    for rows in ["comments", "requests"] {
+        if now[rows] != was[rows] {
+            return Err(format!("{key} came back with other {rows}"));
+        }
+    }
+    for rows in ["links", "mentions"] {
+        let had = was[rows].as_array().cloned().unwrap_or_default();
+        if now[rows]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| !had.contains(row))
+        {
+            return Err(format!("{key} came back with {rows} it never had"));
+        }
+    }
+    Ok(())
+}
+
+/// The first way a step's restores broke law 17, if any.
+fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
+    let last = |kinds: [&str; 2], matches: &dyn Fn(&Event) -> bool| {
+        o.log_before
+            .iter()
+            .rev()
+            .find(|e| kinds.contains(&e.kind.as_str()) && matches(e))
+            .filter(|e| e.kind == kinds[0])
+            .cloned()
+    };
+    let world = store.snapshot().unwrap();
+    for event in o.events() {
+        match event.kind.as_str() {
+            events::ISSUE_RESTORED => {
+                let key = event.issue_key.as_deref().unwrap();
+                let about = |e: &Event| e.issue_key.as_deref() == Some(key);
+                let deleted = last([events::ISSUE_DELETED, events::ISSUE_RESTORED], &about)
+                    .ok_or(format!("{key} restored without a delete to undo"))?;
+                if issue(&o.world_before, key).is_some() {
+                    return Err(format!("{key} restored while it exists"));
+                }
+                came_back_as_it_was(
+                    &o.world_before,
+                    &deleted.payload["slice"],
+                    &event.payload,
+                    true,
+                )?;
+                let shown = serde_json::to_value(store.issue(key).unwrap()).unwrap();
+                if shown != event.payload["issue"] {
+                    return Err(format!(
+                        "{key} reads {shown}, restored as {}",
+                        event.payload["issue"]
+                    ));
+                }
+                let comments = serde_json::to_value(store.comments(key).unwrap()).unwrap();
+                let requests = serde_json::to_value(store.issue_requests(key).unwrap()).unwrap();
+                if comments != without_seq(&event.payload["comments"])
+                    || requests != without_seq(&event.payload["requests"])
+                {
+                    return Err(format!(
+                        "{key} reads other comments or requests than restored"
+                    ));
+                }
+            }
+            events::PROJECT_RESTORED => {
+                let id = event.payload["id"].as_str().unwrap();
+                let about = |e: &Event| e.payload["id"].as_str() == Some(id);
+                let deleted = last([events::PROJECT_DELETED, events::PROJECT_RESTORED], &about)
+                    .ok_or(format!("{id} restored without a delete to undo"))?;
+                let contents = &deleted.payload["contents"];
+                if contents["project"] != event.payload["project"]
+                    || contents["epics"] != event.payload["epics"]
+                {
+                    return Err(format!("{id} came back other than it was"));
+                }
+                let had = contents["issues"].as_array().cloned().unwrap_or_default();
+                let back = event.payload["issues"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if had.len() != back.len() {
+                    return Err(format!(
+                        "{id} came back with {} issues of {}",
+                        back.len(),
+                        had.len()
+                    ));
+                }
+                for (was, now) in had.iter().zip(&back) {
+                    came_back_as_it_was(&o.world_before, was, now, false)?;
+                    let key = now["issue"]["key"].as_str().unwrap();
+                    if issue(&world, key).is_none() {
+                        return Err(format!("{key} not back with its project"));
+                    }
+                }
+                if world.projects.iter().all(|p| p.id != id) {
+                    return Err(format!("{id} not back"));
+                }
+            }
+            events::EPIC_RESTORED => {
+                let id = event.payload["id"].as_str().unwrap();
+                let about = |e: &Event| e.payload["id"].as_str() == Some(id);
+                let deleted = last([events::EPIC_DELETED, events::EPIC_RESTORED], &about)
+                    .ok_or(format!("{id} restored without a delete to undo"))?;
+                for field in ["project_id", "name", "description", "created_at"] {
+                    if event.payload[field] != deleted.payload[field] {
+                        return Err(format!("{id} came back with another {field}"));
+                    }
+                }
+                let project_id = deleted.payload["project_id"].as_str();
+                let rejoined: BTreeSet<&str> = o
+                    .events()
+                    .iter()
+                    .filter(|e| {
+                        e.kind == events::ISSUE_UPDATED
+                            && e.payload["epic"]["to"].as_str() == Some(id)
+                    })
+                    .filter_map(|e| e.issue_key.as_deref())
+                    .collect();
+                let expected: BTreeSet<&str> = deleted.payload["keys"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|k| k.as_str())
+                    .filter(|k| {
+                        issue(&o.world_before, k).is_some_and(|i| {
+                            i.epic_id.is_none() && Some(i.project_id.as_str()) == project_id
+                        })
+                    })
+                    .collect();
+                if rejoined != expected {
+                    return Err(format!("{id} took back {rejoined:?}, not {expected:?}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// The commands only humans (or the operator) may give.
@@ -2154,6 +2530,9 @@ fn human_only(command: &Command) -> bool {
             | Command::ResumeIssue { .. }
             | Command::DeleteProject { .. }
             | Command::DeleteEpic { .. }
+            | Command::RestoreProject { .. }
+            | Command::RestoreEpic { .. }
+            | Command::ReopenRequest { .. }
     )
 }
 
@@ -2207,6 +2586,7 @@ fn in_a_personal_project(world: &Snapshot, command: &Command) -> bool {
 
 fn parity_difference(store: &SqliteStore, step: &Step, index: usize) -> Option<String> {
     let world = store.snapshot().unwrap();
+    let past = log(store);
     let codes = store.codes().unwrap();
     let live = |kind: Kind| {
         world
@@ -2232,9 +2612,13 @@ fn parity_difference(store: &SqliteStore, step: &Step, index: usize) -> Option<S
     // A status change of an issue assigned to one of the two is the case where
     // who acts decides the result: only the assignee may make it (law 13).
     let about_the_assignee = {
-        let command =
-            step.command
-                .resolve(&world, &codes, &Actor::Member(human.id.clone()), "parity");
+        let command = step.command.resolve(
+            &world,
+            &past,
+            &codes,
+            &Actor::Member(human.id.clone()),
+            "parity",
+        );
         let key = match &command {
             Command::MoveIssue { key, .. } | Command::UpdateIssue { key, .. } => Some(key),
             _ => None,
@@ -2247,9 +2631,9 @@ fn parity_difference(store: &SqliteStore, step: &Step, index: usize) -> Option<S
     let mut shapes = vec![];
     for who in [human, agent] {
         let actor = Actor::Member(who.id.clone());
-        let command = step
-            .command
-            .resolve(&world, &codes, &actor, &format!("parity {index}"));
+        let command =
+            step.command
+                .resolve(&world, &past, &codes, &actor, &format!("parity {index}"));
         if human_only(&command)
             || about_a_member
             || about_a_holder

@@ -79,8 +79,8 @@ An issue assigned to an agent changes status only by that agent; anyone else can
         "Report progress with `add_comment`, short and useful. Mention a member with `@{member_id}`; the braces are part of the syntax, and they see it in their feed.",
     ),
     line(
-        &["delete_issue"],
-        "`delete_issue` is for good: comments and requests go too, and the key is never reused. To set work aside, set its `status` to `canceled` instead.",
+        &["delete_issue", "restore_issue"],
+        "`delete_issue` takes the comments and requests too; `restore_issue` brings it all back within ten minutes, after that it is for good. The key is never reused. To set work aside, set its `status` to `canceled` instead.",
     ),
     line(
         &["claim_issue", "release_issue"],

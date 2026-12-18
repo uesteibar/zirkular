@@ -215,6 +215,56 @@ async fn an_agent_connects_asks_a_choice_and_reads_the_answer_in_its_feed() {
 }
 
 #[tokio::test]
+async fn the_human_who_answered_takes_the_answer_back_and_the_asker_hears_of_it() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let key = ana.issue().await;
+    let (_, made) = forge
+        .post(
+            &format!("/api/issues/{key}/requests"),
+            json!({"to": ana.id().await, "type": "question", "title": "Why?"}),
+        )
+        .await;
+    let id = made["request"]["id"].as_str().unwrap();
+    ana.post(
+        &format!("/api/requests/{id}/answer"),
+        json!({"kind": "answer", "text": "Because"}),
+    )
+    .await;
+
+    let reopen = format!("/api/requests/{id}/reopen");
+    let (status, body) = forge.post(&reopen, json!({})).await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (StatusCode::FORBIDDEN, "human_only")
+    );
+    let (status, reopened) = ana.post(&reopen, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(reopened["request"]["state"], "pending");
+    assert!(reopened["request"]["answer"].is_null());
+    let (_, pending) = ana.get("/api/requests?to=me&state=pending").await;
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+
+    let (_, feed) = forge.get("/api/me/events").await;
+    let kinds: Vec<&str> = feed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["kind"].as_str())
+        .collect();
+    assert!(
+        kinds.ends_with(&["request.answered", "request.reopened"]),
+        "{kinds:?}"
+    );
+    let (status, body) = ana.post(&reopen, json!({})).await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (StatusCode::CONFLICT, "conflict")
+    );
+}
+
+#[tokio::test]
 async fn agents_cannot_answer_pause_resume_invite_connect_or_revoke() {
     let app = Client::new();
     let ana = app.human("Ana Ruiz", "ana@example.com").await;

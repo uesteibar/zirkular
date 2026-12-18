@@ -4,7 +4,7 @@
 use rusqlite::{params, Connection};
 
 use crate::error::Result;
-use crate::events::{self, CommentCreated, IssueCreated, IssueLinkChanged, IssueUpdated};
+use crate::events::{self, CommentCreated, IssueCreated, IssueLinkChanged, IssueUpdated, Kept};
 use crate::mentions::issue_keys;
 use crate::model::{Event, IssueLink, LinkKind, Mention};
 
@@ -184,6 +184,65 @@ pub fn links_of(conn: &Connection, key: &str) -> Result<Vec<IssueLink>> {
     )?;
     let rows = stmt.query_map([key], link_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The links an issue is in, either way round, each with its `seq`.
+pub fn kept_links_of(conn: &Connection, key: &str) -> Result<Vec<Kept<IssueLink>>> {
+    let mut stmt = conn.prepare(
+        "SELECT kind, from_key, to_key, seq FROM issue_links WHERE from_key = ?1 OR to_key = ?1
+         ORDER BY seq, kind, from_key, to_key",
+    )?;
+    let rows = stmt.query_map([key], |r| {
+        Ok(Kept {
+            seq: r.get(3)?,
+            row: link_from_row(r)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The mentions an issue is in, either way round, each with its `seq`.
+pub fn kept_mentions_of(conn: &Connection, key: &str) -> Result<Vec<Kept<Mention>>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {MENTION_COLUMNS}, seq FROM issue_mentions WHERE from_key = ?1 OR to_key = ?1
+         ORDER BY seq, from_key, to_key"
+    ))?;
+    let rows = stmt.query_map([key], |r| {
+        Ok(Kept {
+            seq: r.get(5)?,
+            row: mention_from_row(r)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Put back the links and mentions a restore keeps, with their own `seq`.
+pub fn restore(
+    conn: &Connection,
+    links: &[Kept<IssueLink>],
+    mentions: &[Kept<Mention>],
+) -> Result<()> {
+    for l in links {
+        conn.execute(
+            "INSERT OR IGNORE INTO issue_links (kind, from_key, to_key, seq) VALUES (?1, ?2, ?3, ?4)",
+            params![l.row.kind.as_str(), l.row.from, l.row.to, l.seq],
+        )?;
+    }
+    for m in mentions {
+        conn.execute(
+            "INSERT OR IGNORE INTO issue_mentions (from_key, to_key, comment_id, actor, at, seq)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                m.row.from,
+                m.row.to,
+                m.row.comment_id.as_deref().unwrap_or(IN_DESCRIPTION),
+                m.row.actor,
+                m.row.at,
+                m.seq
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 fn mention_from_row(r: &rusqlite::Row) -> rusqlite::Result<Mention> {

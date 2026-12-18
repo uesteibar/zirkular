@@ -6,11 +6,11 @@ use super::links;
 use crate::error::{Error, Result};
 use crate::events::{
     self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, IssueClaimed,
-    IssueCreated, IssueRanked, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked,
-    MemberUpdated, ProjectAgent, ProjectCreated, ProjectDeleted, ProjectUpdated, RequestAnswered,
-    RequestCreated, RequestResolved, ResolveOutcome, TextSettled,
+    IssueCreated, IssueRanked, IssueSlice, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked,
+    MemberUpdated, ProjectAgent, ProjectCreated, ProjectDeleted, ProjectRestored, ProjectUpdated,
+    RequestAnswered, RequestCreated, RequestReopened, RequestResolved, ResolveOutcome, TextSettled,
 };
-use crate::model::{Answer, AnswerVia, Event, RequestState, Withdrawal};
+use crate::model::{Answer, AnswerVia, Epic, Event, RequestState, Withdrawal};
 
 /// Projection tables, children before parents, so they can be cleared in order.
 pub const PROJECTION_TABLES: &[&str] = &[
@@ -128,6 +128,53 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             conn.execute("DELETE FROM issues WHERE project_id = ?1", params![p.id])?;
             conn.execute("DELETE FROM epics WHERE project_id = ?1", params![p.id])?;
             conn.execute("DELETE FROM projects WHERE id = ?1", params![p.id])?;
+        }
+        events::PROJECT_RESTORED => {
+            let p: ProjectRestored = serde_json::from_value(event.payload.clone())?;
+            let project = &p.contents.project;
+            conn.execute(
+                "INSERT INTO projects (id, key, name, next_number, created_at, owner_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    project.id,
+                    project.key,
+                    project.name,
+                    project.next_number,
+                    project.created_at,
+                    project.owner_id
+                ],
+            )?;
+            for (position, agent) in project.agents.iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO project_agents (project_id, member_id, position) VALUES (?1, ?2, ?3)",
+                    params![project.id, agent, i64::try_from(position).unwrap_or(i64::MAX)],
+                )?;
+            }
+            for epic in &p.contents.epics {
+                insert_epic(conn, epic)?;
+            }
+            for slice in &p.contents.issues {
+                restore_issue(conn, slice, event.seq)?;
+            }
+        }
+        events::EPIC_RESTORED => {
+            let epic: Epic = serde_json::from_value(event.payload.clone())?;
+            insert_epic(conn, &epic)?;
+        }
+        events::ISSUE_RESTORED => {
+            let slice: IssueSlice = serde_json::from_value(event.payload.clone())?;
+            restore_issue(conn, &slice, event.seq)?;
+        }
+        events::REQUEST_REOPENED => {
+            let p: RequestReopened = serde_json::from_value(event.payload.clone())?;
+            conn.execute(
+                "UPDATE requests SET state = ?1, answer = NULL WHERE id = ?2",
+                params![RequestState::Pending.as_str(), p.id],
+            )?;
+            conn.execute(
+                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
+                params![event.at, issue_key(event)?],
+            )?;
         }
         events::EPIC_CREATED => {
             let p: EpicCreated = serde_json::from_value(event.payload.clone())?;
@@ -455,6 +502,112 @@ fn project_issue_updated(
         if let Some(next) = &d.to {
             open_assignment(conn, key, next, event.seq)?;
         }
+    }
+    Ok(())
+}
+
+fn insert_epic(conn: &Connection, epic: &Epic) -> Result<()> {
+    conn.execute(
+        "INSERT INTO epics (id, project_id, name, description, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            epic.id,
+            epic.project_id,
+            epic.name,
+            epic.description,
+            epic.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+/// Put an issue back as the restore decided it. Its `involvement` rows stayed
+/// through the delete; only the assignee's may change, when the restore left
+/// the assignee out.
+fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> {
+    let i = &slice.issue;
+    conn.execute(
+        "INSERT INTO issues (key, project_id, number, epic_id, title, description, status,
+           assignee_id, rank, creator_id, created_at, updated_at, paused_by, paused_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            i.key,
+            i.project_id,
+            i.number,
+            i.epic_id,
+            i.title,
+            i.description,
+            i.status.as_str(),
+            i.assignee_id,
+            i.rank,
+            i.creator_id,
+            i.created_at,
+            i.updated_at,
+            i.paused_by,
+            i.paused_at
+        ],
+    )?;
+    set_labels(conn, &i.key, &i.labels)?;
+    set_pull_requests(conn, &i.key, &i.pull_requests)?;
+    for c in &slice.comments {
+        conn.execute(
+            "INSERT INTO comments (id, seq, issue_key, author_id, body, mentions, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                c.row.id,
+                c.seq,
+                c.row.issue_key,
+                c.row.author_id,
+                c.row.body,
+                serde_json::to_string(&c.row.mentions)?,
+                c.row.at
+            ],
+        )?;
+    }
+    for r in &slice.requests {
+        conn.execute(
+            "INSERT INTO requests (id, seq, issue_key, from_id, to_id, kind, title, body, options,
+               state, answer, created_at, withdrawal)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                r.row.id,
+                r.seq,
+                r.row.issue_key,
+                r.row.from,
+                r.row.to,
+                r.row.kind.as_str(),
+                r.row.title,
+                r.row.body,
+                serde_json::to_string(&r.row.options)?,
+                r.row.state.as_str(),
+                r.row
+                    .answer
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?,
+                r.row.created_at,
+                r.row
+                    .withdrawal
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?
+            ],
+        )?;
+    }
+    links::restore(conn, &slice.links, &slice.mentions)?;
+    conn.execute(
+        "UPDATE involvement SET until_seq = ?3
+         WHERE issue_key = ?1 AND reason = 'assignee' AND until_seq IS NULL AND member_id IS NOT ?2",
+        params![i.key, i.assignee_id, seq],
+    )?;
+    if let Some(assignee) = &i.assignee_id {
+        conn.execute(
+            "INSERT INTO involvement (issue_key, member_id, reason, from_seq)
+             SELECT ?1, ?2, 'assignee', ?3
+             WHERE NOT EXISTS (SELECT 1 FROM involvement WHERE issue_key = ?1 AND member_id = ?2
+                                 AND reason = 'assignee' AND until_seq IS NULL)",
+            params![i.key, assignee, seq],
+        )?;
     }
     Ok(())
 }

@@ -39,6 +39,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/issues/{key}/resume", post(resume))
         .route("/api/requests", get(requests))
         .route("/api/requests/{id}/answer", post(answer_request))
+        .route("/api/requests/{id}/reopen", post(reopen_request))
         .route("/api/requests/{id}/resolve", post(resolve_request))
 }
 
@@ -355,6 +356,23 @@ async fn answer_request(
                 },
             },
         )
+        .await?;
+    Ok(changed(
+        "request",
+        read_request(&state, &id).await?,
+        &events,
+    ))
+}
+
+/// The human who answered takes the answer back, within ten minutes: the
+/// request is pending again and the asker hears of it.
+async fn reopen_request(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let events = state
+        .apply(&me, Command::ReopenRequest { id: id.clone() })
         .await?;
     Ok(changed(
         "request",

@@ -6,13 +6,14 @@ use super::{changed, required, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{
     self, CommentCreated, Delta, EpicCreated, EpicDeleted, EpicUpdated, IssueCreated, IssueDeleted,
-    IssueRanked, IssueUpdated, LabelCreated, ProjectCreated, ProjectDeleted, ProjectUpdated,
+    IssueRanked, IssueSlice, IssueUpdated, LabelCreated, ProjectContents, ProjectCreated,
+    ProjectDeleted, ProjectUpdated,
 };
 use crate::model::{
     sorted_labels, Epic, EpicId, Issue, IssueDraft, IssuePatch, Kind, LaneEntry, MemberId,
     NewEvent, Project, Status,
 };
-use crate::store::Tx;
+use crate::store::{IssueFilter, Tx};
 use crate::{pull_request, rank};
 
 const MAX_NAME_CHARS: usize = 120;
@@ -70,13 +71,18 @@ fn project_ref(tx: &mut dyn Tx, id_or_key: &str) -> Result<Option<Project>> {
     }
 }
 
-fn find_project(tx: &mut dyn Tx, id: &str) -> Result<Project> {
+pub(super) fn find_project(tx: &mut dyn Tx, id: &str) -> Result<Project> {
     project_ref(tx, id)?.ok_or_else(|| Error::NotFound(format!("project {id} not found")))
 }
 
 fn find_epic(tx: &mut dyn Tx, id: &str) -> Result<Epic> {
     tx.epic(id)?
         .ok_or_else(|| Error::NotFound(format!("epic {id} not found")))
+}
+
+/// The epic, when it is there and in this project.
+pub(super) fn find_epic_in(tx: &mut dyn Tx, id: &str, project_id: &str) -> Result<Option<Epic>> {
+    Ok(tx.epic(id)?.filter(|epic| epic.project_id == project_id))
 }
 
 pub(super) fn create_project(
@@ -131,11 +137,25 @@ pub(super) fn update_project(
 pub(super) fn delete_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<Decision> {
     who.require_human()?;
     let project = find_project(tx, id)?;
+    let filter = IssueFilter {
+        project_id: Some(project.id.clone()),
+        ..IssueFilter::default()
+    };
+    let mut issues = vec![];
+    for issue in tx.issues_where(&filter)? {
+        issues.extend(unclaimed_slice(tx, &issue.key)?);
+    }
+    let contents = ProjectContents {
+        epics: tx.project_epics(&project.id)?,
+        project: project.clone(),
+        issues,
+    };
     let payload = ProjectDeleted {
         issues: tx.project_issue_count(&project.id)?,
         id: project.id,
         key: project.key,
         name: project.name,
+        contents: Some(Box::new(contents)),
     };
     Ok(Decision {
         events: vec![who.event(now, events::PROJECT_DELETED, &payload)?],
@@ -218,6 +238,9 @@ pub(super) fn delete_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
         id: epic.id,
         project_id: epic.project_id,
         name: epic.name,
+        description: epic.description,
+        created_at: epic.created_at,
+        keys,
     };
     events.push(who.event(now, events::EPIC_DELETED, &payload)?);
     Ok(Decision {
@@ -540,6 +563,7 @@ pub(super) fn delete_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> R
         key: issue.key.clone(),
         title: issue.title.clone(),
         project_id: issue.project_id.clone(),
+        slice: unclaimed_slice(tx, &issue.key)?.map(Box::new),
     };
     Ok(Decision {
         events: vec![who.event_on(now, events::ISSUE_DELETED, Some(&issue.key), &payload)?],
@@ -586,6 +610,14 @@ pub(super) fn mentioned_ids(body: &str) -> Vec<&str> {
             is_id.then_some(id)
         })
         .collect()
+}
+
+/// What a delete takes, for a restore to put back. A claim never comes back.
+fn unclaimed_slice(tx: &mut dyn Tx, key: &str) -> Result<Option<IssueSlice>> {
+    Ok(tx.issue_slice(key)?.map(|mut slice| {
+        slice.issue.claim = None;
+        slice
+    }))
 }
 
 pub(super) fn find_issue(tx: &mut dyn Tx, key: &str) -> Result<Issue> {
@@ -644,7 +676,7 @@ fn resolve_labels(tx: &mut dyn Tx, names: &[String]) -> Result<Vec<String>> {
 }
 
 /// A rank above every issue of the column.
-fn first_rank(tx: &mut dyn Tx, project_id: &str, status: Status) -> Result<String> {
+pub(super) fn first_rank(tx: &mut dyn Tx, project_id: &str, status: Status) -> Result<String> {
     let lane = tx.lane(project_id, status)?;
     rank::between(None, lane.first().map(|entry| entry.rank.as_str()))
 }

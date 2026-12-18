@@ -4,6 +4,7 @@
 pub mod sqlite;
 
 use crate::error::Result;
+use crate::events::IssueSlice;
 use crate::model::{
     Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueLink, LaneEntry, Member, MemberId,
     Mention, NewEvent, Project, ProjectId, Request, RequestState, Status,
@@ -30,6 +31,10 @@ pub trait Tx {
     fn issues_where(&mut self, filter: &IssueFilter) -> Result<Vec<Issue>>;
     /// The links an issue is in, either way round.
     fn issue_links(&mut self, key: &str) -> Result<Vec<IssueLink>>;
+    /// The issue and everything that hangs off it, as a delete takes it.
+    fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>>;
+    /// The epics of a project, oldest first.
+    fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>>;
     fn request(&mut self, id: &str) -> Result<Option<Request>>;
     /// A one-time code of this kind, found by the hash of its plaintext.
     fn code(&mut self, kind: CodeKind, code_hash: &str) -> Result<Option<Code>>;

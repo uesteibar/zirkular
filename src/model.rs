@@ -59,7 +59,7 @@ pub struct Member {
 }
 
 /// A project. Its `key` prefixes the keys of its issues and never changes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
     pub id: ProjectId,
     pub key: String,
@@ -69,14 +69,14 @@ pub struct Project {
     pub created_at: i64,
     /// Set on a personal project: its owner, who alone and with the agents
     /// invited to it can see the project and everything in it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<MemberId>,
     /// The agents invited to a personal project, in the order they came.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<MemberId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Epic {
     pub id: EpicId,
     pub project_id: ProjectId,
@@ -122,7 +122,7 @@ impl Status {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Issue {
     pub key: IssueKey,
     pub project_id: ProjectId,
@@ -145,7 +145,9 @@ pub struct Issue {
     pub updated_at: i64,
     pub paused_by: Option<MemberId>,
     pub paused_at: Option<i64>,
-    /// The session that handles the issue now, if any. Possibly stale.
+    /// The session that handles the issue now, if any. Possibly stale. Never
+    /// read back from JSON: a restored issue comes back unclaimed.
+    #[serde(skip_deserializing)]
     pub claim: Option<Claim>,
 }
 
@@ -211,7 +213,7 @@ pub enum ReleaseReason {
     Canceled,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comment {
     pub id: String,
     pub issue_key: IssueKey,
@@ -366,7 +368,7 @@ pub enum Resolution {
 }
 
 /// An agent (or a member) asks a human something on an issue.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub id: String,
     pub issue_key: IssueKey,
@@ -692,6 +694,11 @@ pub enum Command {
         id: String,
         answer: AnswerDraft,
     },
+    /// The human who answered takes the answer back, within the restore
+    /// window: the request is pending again.
+    ReopenRequest {
+        id: String,
+    },
     /// The member who asked closes a pending request: the human answered
     /// elsewhere, or it is not needed any more.
     ResolveRequest {
@@ -711,6 +718,10 @@ pub enum Command {
     /// Remove an issue from the read model. The log keeps everything; the key
     /// is never handed out again.
     DeleteIssue {
+        key: IssueKey,
+    },
+    /// Bring back an issue deleted on its own, within the restore window.
+    RestoreIssue {
         key: IssueKey,
     },
     CreateProject {
@@ -739,6 +750,10 @@ pub enum Command {
     DeleteProject {
         id: ProjectId,
     },
+    /// Bring back a deleted project with everything in it. Human-only.
+    RestoreProject {
+        id: ProjectId,
+    },
     CreateEpic {
         project_id: ProjectId,
         name: String,
@@ -751,6 +766,10 @@ pub enum Command {
     },
     /// Remove an epic. Human-only. Its issues stay in the project, without an epic.
     DeleteEpic {
+        id: EpicId,
+    },
+    /// Bring back a deleted epic and the issues it left. Human-only.
+    RestoreEpic {
         id: EpicId,
     },
     /// Labels are workspace-wide names.

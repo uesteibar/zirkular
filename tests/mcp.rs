@@ -16,7 +16,7 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 17] = [
+const MEMBER_TOOLS: [(&str, &str); 18] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
@@ -28,6 +28,7 @@ const MEMBER_TOOLS: [(&str, &str); 17] = [
     ("update_issue", "issues"),
     ("move_issue", "issues"),
     ("delete_issue", "issues"),
+    ("restore_issue", "issues"),
     ("add_comment", "issues"),
     ("get_feed", "feed"),
     ("claim_issue", "claims"),
@@ -648,9 +649,11 @@ async fn the_tour_calls_every_tool_the_server_lists() {
         .await;
     assert_eq!(resolved["request"]["answer"]["via"], "elsewhere");
 
-    // delete
+    // delete and restore
     let deleted = tour.ok(&forge, "delete_issue", json!({"key": key})).await;
     assert_eq!(deleted["deleted"], key.as_str());
+    let restored = tour.ok(&forge, "restore_issue", json!({"key": key})).await;
+    assert_eq!(restored["issue"]["key"], key.as_str());
 
     let (listed, _) = catalogue(&server, "/mcp", &forge).await;
     let (visitor, _) = catalogue(&server, "/mcp", &Credential::None).await;
@@ -1339,7 +1342,7 @@ async fn mcp_and_rest_leave_the_same_state_and_errors() {
 }
 
 #[tokio::test]
-async fn an_agent_deletes_an_issue_and_it_is_gone_for_everyone() {
+async fn an_agent_deletes_an_issue_and_it_is_gone_for_everyone_until_restored() {
     let server = Server::new();
     let forge = server.agent("Forge");
     let project = server.project(&forge, "ZIR").await;
@@ -1366,6 +1369,17 @@ async fn an_agent_deletes_an_issue_and_it_is_gone_for_everyone() {
     let listed = server.ok(&forge, "list_issues", json!({})).await;
     assert!(listed["issues"].as_array().unwrap().is_empty());
     assert_eq!(listed["total"], 0);
+
+    let restored = server
+        .ok(&forge, "restore_issue", json!({"key": key}))
+        .await;
+    assert_eq!(restored["issue"]["title"], "Oops");
+    let listed = server.ok(&forge, "list_issues", json!({})).await;
+    assert_eq!(listed["total"], 1);
+    let again = server
+        .tool(&forge, "restore_issue", json!({"key": key}))
+        .await;
+    assert_eq!(again.code(), "conflict");
 }
 
 #[tokio::test]

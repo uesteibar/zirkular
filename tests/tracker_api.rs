@@ -721,6 +721,65 @@ async fn a_human_deletes_a_project_with_everything_in_it_and_its_key_is_never_re
 }
 
 #[tokio::test]
+async fn a_deleted_project_epic_or_issue_comes_back_with_a_restore() {
+    let agent = Client::app();
+    let ana = agent.human("ana");
+    let project = ana.project("ZIR").await;
+    let key = ana.issue(&project, "Doomed", "todo").await;
+    ana.post(
+        &format!("/api/issues/{key}/comments"),
+        json!({"body": "hi"}),
+    )
+    .await;
+    let (_, body) = ana
+        .post(
+            &format!("/api/projects/{project}/epics"),
+            json!({"name": "E"}),
+        )
+        .await;
+    let epic = body["epic"]["id"].as_str().unwrap().to_string();
+
+    ana.call("DELETE", &format!("/api/issues/{key}"), None)
+        .await;
+    let (status, body) = agent
+        .post(&format!("/api/issues/{key}/restore"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["events"][0]["kind"], "issue.restored");
+
+    ana.call("DELETE", &format!("/api/epics/{epic}"), None)
+        .await;
+    let restore_epic = format!("/api/epics/{epic}/restore");
+    let (status, body) = agent.post(&restore_epic, json!({})).await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (StatusCode::FORBIDDEN, "human_only")
+    );
+    assert_eq!(
+        ana.post(&restore_epic, json!({})).await.0,
+        StatusCode::CREATED
+    );
+
+    ana.call("DELETE", &format!("/api/projects/{project}"), None)
+        .await;
+    let restore_project = format!("/api/projects/{project}/restore");
+    assert_eq!(
+        ana.post(&restore_project, json!({})).await.0,
+        StatusCode::CREATED
+    );
+    let (status, again) = ana.post(&restore_project, json!({})).await;
+    assert_eq!(
+        (status, error_code(&again)),
+        (StatusCode::CONFLICT, "conflict")
+    );
+
+    let (_, snapshot) = ana.get("/api/snapshot").await;
+    assert_eq!(snapshot["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["epics"][0]["id"], epic.as_str());
+}
+
+#[tokio::test]
 async fn an_agent_creates_and_describes_an_epic_but_only_a_human_deletes_it() {
     let agent = Client::app();
     let ana = agent.human("ana");

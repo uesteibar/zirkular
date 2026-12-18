@@ -35,8 +35,10 @@ pub fn routes() -> Router<AppState> {
             "/api/projects/{id}",
             patch(update_project).delete(delete_project),
         )
+        .route("/api/projects/{id}/restore", post(restore_project))
         .route("/api/projects/{id}/epics", get(epics).post(create_epic))
         .route("/api/epics/{id}", patch(update_epic).delete(delete_epic))
+        .route("/api/epics/{id}/restore", post(restore_epic))
         .route("/api/labels", get(labels).post(create_label))
         .route("/api/issues", get(issues).post(create_issue))
         .route(
@@ -44,6 +46,7 @@ pub fn routes() -> Router<AppState> {
             get(issue).patch(update_issue).delete(delete_issue),
         )
         .route("/api/issues/{key}/move", post(move_issue))
+        .route("/api/issues/{key}/restore", post(restore_issue))
         .route("/api/issues/{key}/comments", post(create_comment))
         .route(
             "/api/issues/{key}/claim",
@@ -216,6 +219,21 @@ async fn delete_project(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Undo a delete, within ten minutes (law 17). Human-only.
+async fn restore_project(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let events = state.apply(&me, Command::RestoreProject { id }).await?;
+    Ok(restored(&events))
+}
+
+/// `{ "events": [...] }`: what a restore wrote.
+fn restored(events: &[Event]) -> (StatusCode, Json<Value>) {
+    (StatusCode::CREATED, Json(json!({ "events": events })))
+}
+
 /// A project by id or key. One the viewer cannot see is not found.
 async fn read_project(
     state: &AppState,
@@ -324,6 +342,16 @@ async fn delete_epic(
 ) -> Result<StatusCode> {
     state.apply(&me, Command::DeleteEpic { id }).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Undo a delete, within ten minutes: the epic and the issues it left. Human-only.
+async fn restore_epic(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let events = state.apply(&me, Command::RestoreEpic { id }).await?;
+    Ok(restored(&events))
 }
 
 fn payload_id(events: &[Event]) -> Result<String> {
@@ -689,6 +717,24 @@ async fn delete_issue(
     let key = normalized_key(&key);
     state.apply(&me, Command::DeleteIssue { key }).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Undo a delete, within ten minutes, with its comments and requests. Open
+/// to agents too, like the delete.
+async fn restore_issue(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let key = normalized_key(&key);
+    let events = state
+        .apply(&me, Command::RestoreIssue { key: key.clone() })
+        .await?;
+    let issue = read_issue(&state, &key).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "issue": issue, "events": events })),
+    ))
 }
 
 #[derive(Deserialize)]

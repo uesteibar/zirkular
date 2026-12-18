@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    EpicId, Kind, LinkKind, MemberId, ProjectId, ReleaseReason, RequestKind, RequestOption, Status,
+    Comment, Epic, EpicId, Issue, IssueLink, Kind, LinkKind, MemberId, Mention, Project, ProjectId,
+    ReleaseReason, Request, RequestKind, RequestOption, Status,
 };
 
 pub const MEMBER_JOINED: &str = "member.joined";
@@ -13,11 +14,13 @@ pub const MEMBER_REVOKED: &str = "member.revoked";
 pub const PROJECT_CREATED: &str = "project.created";
 pub const PROJECT_UPDATED: &str = "project.updated";
 pub const PROJECT_DELETED: &str = "project.deleted";
+pub const PROJECT_RESTORED: &str = "project.restored";
 pub const PROJECT_AGENT_INVITED: &str = "project.agent_invited";
 pub const PROJECT_AGENT_REMOVED: &str = "project.agent_removed";
 pub const EPIC_CREATED: &str = "epic.created";
 pub const EPIC_UPDATED: &str = "epic.updated";
 pub const EPIC_DELETED: &str = "epic.deleted";
+pub const EPIC_RESTORED: &str = "epic.restored";
 pub const LABEL_CREATED: &str = "label.created";
 pub const ISSUE_CREATED: &str = "issue.created";
 pub const ISSUE_UPDATED: &str = "issue.updated";
@@ -25,6 +28,7 @@ pub const ISSUE_RANKED: &str = "issue.ranked";
 pub const ISSUE_PAUSED: &str = "issue.paused";
 pub const ISSUE_RESUMED: &str = "issue.resumed";
 pub const ISSUE_DELETED: &str = "issue.deleted";
+pub const ISSUE_RESTORED: &str = "issue.restored";
 pub const ISSUE_CLAIMED: &str = "issue.claimed";
 pub const ISSUE_RELEASED: &str = "issue.released";
 pub const ISSUE_LINKED: &str = "issue.linked";
@@ -34,6 +38,7 @@ pub const COMMENT_CREATED: &str = "comment.created";
 pub const REQUEST_CREATED: &str = "request.created";
 pub const REQUEST_ANSWERED: &str = "request.answered";
 pub const REQUEST_RESOLVED: &str = "request.resolved";
+pub const REQUEST_REOPENED: &str = "request.reopened";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberJoined {
@@ -96,6 +101,48 @@ pub struct ProjectDeleted {
     pub key: String,
     pub name: String,
     pub issues: i64,
+    /// What a restore puts back. Absent in events written before restores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contents: Option<Box<ProjectContents>>,
+}
+
+/// A project as it stood, with everything in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectContents {
+    pub project: Project,
+    pub epics: Vec<Epic>,
+    pub issues: Vec<IssueSlice>,
+}
+
+/// `project.restored`: the project back as its delete left it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRestored {
+    pub id: ProjectId,
+    #[serde(flatten)]
+    pub contents: ProjectContents,
+}
+
+/// A row as it stood, with the `seq` that orders it among the others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept<T> {
+    pub seq: i64,
+    #[serde(flatten)]
+    pub row: T,
+}
+
+/// An issue and everything that hangs off it, as a delete takes it and a
+/// restore puts it back. It is also the payload of `issue.restored`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueSlice {
+    pub issue: Issue,
+    #[serde(default)]
+    pub comments: Vec<Kept<Comment>>,
+    #[serde(default)]
+    pub requests: Vec<Kept<Request>>,
+    #[serde(default)]
+    pub links: Vec<Kept<IssueLink>>,
+    #[serde(default)]
+    pub mentions: Vec<Kept<Mention>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +172,14 @@ pub struct EpicDeleted {
     pub project_id: ProjectId,
     pub name: String,
     pub issues: i64,
+    /// The rest is what a restore puts back. Absent in events written before restores.
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub created_at: i64,
+    /// The issues that left the epic.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +285,15 @@ pub struct IssueDeleted {
     pub key: String,
     pub title: String,
     pub project_id: ProjectId,
+    /// What a restore puts back. Absent in events written before restores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slice: Option<Box<IssueSlice>>,
+}
+
+/// An answer taken back: the request is pending again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestReopened {
+    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

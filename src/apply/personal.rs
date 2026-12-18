@@ -14,7 +14,9 @@ use serde_json::Value;
 
 use super::{decide_command, Decision, Who};
 use crate::error::{Error, Result};
-use crate::events::{self, Delta, IssueReleased, IssueUpdated, MemberJoined, ProjectAgent};
+use crate::events::{
+    self, Delta, IssueReleased, IssueSlice, IssueUpdated, MemberJoined, ProjectAgent,
+};
 use crate::model::{
     Code, CodeKind, Command, Effect, Epic, Event, Issue, IssueLink, Kind, LaneEntry, Member,
     NewEvent, Project, ReleaseReason, Request, Status, SYSTEM_ACTOR,
@@ -67,7 +69,7 @@ fn require_owner(who: &Who, project: &Project, what: &str) -> Result<()> {
 }
 
 /// Who can see a personal project: its owner and the agents invited to it.
-fn can_see(project: &Project, member: &str) -> bool {
+pub(super) fn can_see(project: &Project, member: &str) -> bool {
     project.owner_id.as_deref() == Some(member) || project.agents.iter().any(|a| a == member)
 }
 
@@ -297,6 +299,18 @@ impl Tx for Masked<'_> {
     }
     fn issue(&mut self, key: &str) -> Result<Option<Issue>> {
         Ok(self.tx.issue(key)?.filter(|i| !self.hidden.issue(&i.key)))
+    }
+    fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>> {
+        if self.hidden.issue(key) {
+            return Ok(None);
+        }
+        self.tx.issue_slice(key)
+    }
+    fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>> {
+        if self.hidden.project(project_id) {
+            return Ok(vec![]);
+        }
+        self.tx.project_epics(project_id)
     }
     fn request(&mut self, id: &str) -> Result<Option<Request>> {
         Ok(self

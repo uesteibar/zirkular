@@ -13,16 +13,21 @@ Rules that no change may break. Each law has a property test in
    each relevant event exactly once, in `seq` order, never skipping one, even
    when writes happen between pages.
 5. **Feed relevance.** An actor's feed never contains events the actor caused, nor `issue.ranked`.
-6. **Human-only.** Answering a request, pausing/resuming, inviting, creating
-   connect codes, revoking and deleting a project or an epic succeed only for humans. Requests only go to humans.
+6. **Human-only.** Answering a request or taking the answer back, pausing/resuming,
+   inviting, creating connect codes, revoking, and deleting or restoring a project
+   or an epic succeed only for humans. Requests only go to humans.
 7. **Parity.** Every other command gives the same result for an agent as for a
    human.
 8. **Order.** Within one status of one project, issue ranks are unique and
    totally ordered. `move` puts the issue exactly between `after` and `before`.
 9. **Quiet reorder.** `issue.ranked` never changes `updated_at` and never shows
    in an issue's history. Claiming and releasing do not change `updated_at`
-   either, but they do show in the history.
-10. **Requests.** A request is closed at most once, and only while pending. The
+   either, but they do show in the history. Nor do deleting and restoring: a
+   restored issue keeps the `updated_at` it had.
+10. **Requests.** A request is closed only while pending. It is pending again
+    only when the human who answered it takes the answer back
+    (`request.reopened`, within the restore window of law 17); only its asker
+    hears of that. The
     human it is addressed to answers it; a choice answer is either one of its
     options or `other` with non-empty text. Its asker (and nobody else) may
     instead record an answer given elsewhere (`request.resolved`, same fit, plus a
@@ -30,9 +35,11 @@ Rules that no change may break. Each law has a property test in
 11. **Keys.** Issue keys in a project are unique and never reused, also after
     the issue is deleted. A deleted issue leaves no trace in any projection:
     no issue, comments, requests or inbox entry, and no event after
-    `issue.deleted` refers to it. The log keeps the history. Project keys are
+    `issue.deleted` refers to it until a restore (law 17) brings it back. The
+    log keeps the history. Project keys are
     never reused either: a deleted project takes its issues with it, leaves no
-    trace in any projection, and its key stays taken. A deleted epic leaves the
+    trace in any projection until it is restored, and its key stays taken. A
+    deleted epic leaves the
     projection and its issues stay, without an epic: each leaves it by its own
     `issue.updated`, in the same command as `epic.deleted`.
     Issue links stay inside one project, never point at themselves, hold one
@@ -65,6 +72,18 @@ Rules that no change may break. Each law has a property test in
     they were linked. Linking what is linked, or unlinking what is not, writes
     nothing. A link that is not an http(s) pull request link is rejected, and
     law 3 says it writes nothing.
+17. **Restore.** A deleted issue, epic or project can be restored once per
+    delete, for `RESTORE_WINDOW_MS` (ten minutes, by the server's clock) after
+    it. The delete event carries what the delete took. The restore brings it
+    back as it was: an issue with its comments, requests, links and mentions;
+    an epic with the issues it left, if they are still in its project and
+    have no epic (each comes back by its own `issue.updated`); a project with
+    its epics and issues. What the store no longer allows is left out: an epic
+    or an assignee that is gone, a claim, a rank taken in the meantime (the
+    issue goes first in its column), and a link the rules of law 11 refuse now.
+    Restoring an issue is open to agents (law 7). Outside the window, for
+    something that is not deleted, or when its project is gone, the restore
+    is refused and writes nothing.
 
 ## Reads that fold the log
 

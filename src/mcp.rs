@@ -668,7 +668,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Delete an issue for good, with its comments and requests. Its key is never reused. To set work aside use `update_issue` with `status: \"canceled\"` instead.",
+        description = "Delete an issue with its comments and requests. `restore_issue` brings it back for ten minutes; its key is never reused. To set work aside use `update_issue` with `status: \"canceled\"` instead.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -691,6 +691,24 @@ impl Zirkular {
             ));
         }
         Ok(into_result(status, value))
+    }
+
+    #[tool(
+        description = "Bring back an issue deleted in the last ten minutes, with its comments and requests. Use it to undo your own `delete_issue`.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn restore_issue(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<KeyArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/issues/{}/restore", segment(&args.key));
+        self.rest(&ctx, Method::POST, path, None).await
     }
 
     #[tool(

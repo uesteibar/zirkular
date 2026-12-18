@@ -12,6 +12,7 @@ pub(crate) mod fixtures;
 mod links;
 mod personal;
 mod requests;
+pub mod restore;
 mod settle;
 pub use settle::SETTLE_MS;
 mod tracker;
@@ -172,6 +173,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             options,
         } => requests::create_request(tx, who, now, issue_key, to, *kind, title, body, options),
         Command::AnswerRequest { id, answer } => requests::answer_request(tx, who, now, id, answer),
+        Command::ReopenRequest { id } => restore::reopen_request(tx, who, now, id),
         Command::ResolveRequest { id, resolution } => {
             requests::resolve_request(tx, who, now, id, resolution)
         }
@@ -182,6 +184,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             tracker::update_project(tx, who, now, id, name.as_deref())
         }
         Command::DeleteProject { id } => tracker::delete_project(tx, who, now, id),
+        Command::RestoreProject { id } => restore::restore_project(tx, who, now, id),
         Command::InviteProjectAgent { project_id, member } => {
             personal::invite_agent(tx, who, now, project_id, member)
         }
@@ -199,6 +202,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             description,
         } => tracker::update_epic(tx, who, now, id, name.as_deref(), description.as_deref()),
         Command::DeleteEpic { id } => tracker::delete_epic(tx, who, now, id),
+        Command::RestoreEpic { id } => restore::restore_epic(tx, who, now, id),
         Command::CreateLabel { name } => tracker::create_label(tx, who, now, name),
         Command::CreateIssue(draft) => tracker::create_issue(tx, who, now, draft),
         Command::UpdateIssue { key, patch } => tracker::update_issue(tx, who, now, key, patch),
@@ -218,6 +222,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
         ),
         Command::SettleText => settle::settle_text(tx, who, now),
         Command::DeleteIssue { key } => tracker::delete_issue(tx, who, now, key),
+        Command::RestoreIssue { key } => restore::restore_issue(tx, who, now, key),
         Command::ClaimIssue {
             key,
             session,

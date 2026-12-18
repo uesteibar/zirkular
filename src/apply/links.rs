@@ -9,7 +9,7 @@
 use super::tracker::find_issue;
 use super::Who;
 use crate::error::{Error, Result};
-use crate::events::{self, IssueLinkChanged};
+use crate::events::{self, IssueLinkChanged, Kept};
 use crate::model::{Issue, IssueLink, IssuePatch, LinkKind, LinkRef, NewEvent, Relation, Status};
 use crate::store::Tx;
 
@@ -243,6 +243,31 @@ fn check(tx: &mut dyn Tx, graph: &Graph, issue: &Issue, link: &IssueLink) -> Res
         LinkKind::Relates | LinkKind::DuplicateOf => {}
     }
     Ok(())
+}
+
+/// The links of the deleted `issue` it may have again, in order: those the
+/// rules still allow with the ones taken before them.
+pub(super) fn allowed(
+    tx: &mut dyn Tx,
+    issue: &Issue,
+    candidates: Vec<Kept<IssueLink>>,
+) -> Result<Vec<Kept<IssueLink>>> {
+    let mut graph = Graph {
+        removed: vec![],
+        added: vec![],
+    };
+    let mut kept = vec![];
+    for candidate in candidates {
+        match check(tx, &graph, issue, &candidate.row) {
+            Ok(()) => {
+                graph.added.push(candidate.row.clone());
+                kept.push(candidate);
+            }
+            Err(Error::Invalid(_) | Error::Conflict(_) | Error::NotFound(_)) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(kept)
 }
 
 /// The sub-issues of an issue that are not finished.

@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use super::links;
 use crate::error::Result;
+use crate::events::{IssueSlice, Kept};
 use crate::model::{
     sorted_labels, Answer, Claim, Code, CodeKind, Comment, Epic, Issue, LaneEntry, Project,
     Request, RequestKind, RequestState, Status,
@@ -259,6 +261,43 @@ pub fn comments(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<Commen
     )?;
     let rows = stmt.query_map([issue_key], comment_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The issue and what hangs off it, each row with its `seq`.
+pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
+    let Some(issue) = issue(conn, key)? else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT id, issue_key, author_id, body, mentions, at, seq FROM comments
+         WHERE issue_key = ?1 ORDER BY seq",
+    )?;
+    let comments = stmt
+        .query_map([key], |r| {
+            Ok(Kept {
+                seq: r.get(6)?,
+                row: comment_from_row(r)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {REQUEST_COLUMNS}, seq FROM requests WHERE issue_key = ?1 ORDER BY seq"
+    ))?;
+    let requests = stmt
+        .query_map([key], |r| {
+            Ok(Kept {
+                seq: r.get(12)?,
+                row: request_from_row(r)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(IssueSlice {
+        issue,
+        comments,
+        requests,
+        links: links::kept_links_of(conn, key)?,
+        mentions: links::kept_mentions_of(conn, key)?,
+    }))
 }
 
 const REQUEST_COLUMNS: &str =

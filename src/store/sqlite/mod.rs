@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use super::{Feed, Hidden, IssueFilter, RequestFilter, Snapshot};
 use super::{Health, Store, Tx};
 use crate::error::Result;
-use crate::events;
+use crate::events::{self, IssueSlice};
 use crate::model::{
     Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueLink, Kind, LaneEntry, Member,
     Mention, NewEvent, Project, Request, Status,
@@ -219,6 +219,14 @@ impl Tx for SqliteTx<'_> {
 
     fn issue_links(&mut self, key: &str) -> Result<Vec<IssueLink>> {
         links::links_of(&self.0, key)
+    }
+
+    fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>> {
+        read::issue_slice(&self.0, key)
+    }
+
+    fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>> {
+        read::epics(&self.0, Some(project_id))
     }
 
     fn request(&mut self, id: &str) -> Result<Option<Request>> {

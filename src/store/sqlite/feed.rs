@@ -51,6 +51,12 @@ pub fn head_seq(conn: &Connection) -> Result<i64> {
 /// never news. `issue.text_settled` reaches only the members it names, as mentioned
 /// or as holding the issue. Relevance of an event depends only on the log up to that event,
 /// so events written later never change what an earlier page contained.
+/// The member (`?2`) asked the request the event (`e`) is about.
+const ASKED: &str = "EXISTS (SELECT 1 FROM events c
+                       WHERE c.issue_key = e.issue_key AND c.kind = ?7
+                         AND c.actor = ?2
+                         AND json_extract(c.payload, '$.id') = json_extract(e.payload, '$.id'))";
+
 pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result<Feed> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let visible = super::scope::visible_events(2);
@@ -63,11 +69,9 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
                               OR (EXISTS (SELECT 1 FROM members m WHERE m.id = ?2 AND m.kind = ?9)
                                   AND {INVOLVED})
                  -- Read from the log, not `requests`: deleting an issue removes its requests.
-                 WHEN ?8 THEN EXISTS (SELECT 1 FROM events c
-                                       WHERE c.issue_key = e.issue_key AND c.kind = ?7
-                                         AND c.actor = ?2
-                                         AND json_extract(c.payload, '$.id')
-                                             = json_extract(e.payload, '$.id'))
+                 WHEN ?8 THEN {ASKED}
+                 -- An answer taken back reaches whoever the answer reached.
+                 WHEN ?12 THEN {ASKED}
                  -- The asker closed it: the human asked and the involved humans see it,
                  -- no agent is woken. The addressee is read from the request's own event.
                  WHEN ?11 THEN EXISTS (SELECT 1 FROM members m WHERE m.id = ?2 AND m.kind = ?9)
@@ -97,7 +101,8 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
             events::REQUEST_ANSWERED,
             Kind::Human.as_str(),
             events::ISSUE_TEXT_SETTLED,
-            events::REQUEST_RESOLVED
+            events::REQUEST_RESOLVED,
+            events::REQUEST_REOPENED
         ],
         event_from_row,
     )?;
