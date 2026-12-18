@@ -127,9 +127,9 @@ export function AnswerControls({
       // A held key, or a second press right after focus moved on its own, must not answer the next question.
       if (keyGuard.blocked(Date.now(), e.repeat)) return
       const k = e.key.toLowerCase()
-      if (r.type === 'approval' && (k === 'a' || k === 'r')) {
+      if (r.type === 'approval' && /^[ar12]$/.test(k)) {
         e.preventDefault()
-        sendRef.current(k === 'a' ? 'approve' : 'reject')
+        sendRef.current(k === 'a' || k === '1' ? 'approve' : 'reject')
       } else if (r.type === 'choice' && /^[1-9]$/.test(k)) {
         const n = Number(k) - 1
         if (n < r.options.length) sendRef.current('choose', recommendedFirst(r.options)[n]!.index)
@@ -167,7 +167,7 @@ export function AnswerControls({
         <div className="ans-row">
           {keys && (
             <span className="hint">
-              <kbd>R</kbd> reject <kbd>A</kbd> approve
+              <kbd>R</kbd> or <kbd>2</kbd> reject <kbd>A</kbd> or <kbd>1</kbd> approve
             </span>
           )}
           <button className="btn lg" onClick={() => send('reject')}>
