@@ -3,44 +3,38 @@ import { useShallow } from 'zustand/react/shallow'
 import { Link, matchPath, useLocation } from 'react-router'
 import { inviteAgent, removeAgent, renameProject } from '../replica/actions'
 import { invitedAgents, isPersonal } from '../replica/personal'
-import { activeMembers } from '../replica/select'
+import { activeMembers, projectEpics } from '../replica/select'
 import { useReplica } from '../replica/store'
 import type { Project } from '../replica/types'
 import { useSession } from '../session'
-import { Chevron, Icon } from '../ui/icons'
+import { Icon } from '../ui/icons'
 import { IconMore } from '../ui/icons-more'
 import { openMenu } from '../ui/menu'
 import { AvById } from '../ui/people'
 import { useUi } from '../ui/state'
 import '../styles/personal.css'
+import { NavCaret } from './NavCaret'
 import { path } from './routes'
 
 const TOOLTIP = 'Only you can see this'
-const TOOLTIP_OWNER = `${TOOLTIP}. Click to invite an agent`
+const TOOLTIP_OWNER = `${TOOLTIP}. Click to choose the agents that see it`
 const MENU_RENAME = 'rename'
 const MENU_INVITE = 'invite'
+const ALLOWED_AGENTS = 'Allowed agents'
 
 /** The row above the shared projects: the lock says who can see it, the menu renames it and invites agents. */
 export function PersonalProjectRow({ project, open, onToggle }: { project: Project; open: boolean; onToggle: () => void }) {
   const renaming = useUi((s) => s.renaming === project.id)
+  const hasEpics = useReplica((s) => projectEpics(s.view, project.id).length > 0)
   const { pathname } = useLocation()
   if (renaming) return <PersonalRename project={project} />
   const active = !!matchPath({ path: path.project(project.id), end: true }, pathname)
   return (
     <div className="nav-row personal-row">
       <Link className={`nav-item${active ? ' on' : ''}`} to={path.project(project.id)} data-tip={TOOLTIP}>
-        <span
-          style={{ display: 'contents' }}
-          onClick={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            onToggle()
-          }}
-        >
-          <Chevron open={open} />
-        </span>
         <IconMore name="lock" />
         <span className="nav-name">{project.name}</span>
+        {hasEpics && <NavCaret open={open} onToggle={onToggle} />}
       </Link>
       <button
         className="row-more"
@@ -64,7 +58,7 @@ export function openPersonalMenu(project: Project, anchor: Element) {
     items: [
       { id: MENU_RENAME, label: 'Rename', lead: <Icon name="pencil" size="sm" /> },
       // Only the owner lets agents in or out: the server refuses anyone else.
-      ...(mine ? [{ id: MENU_INVITE, label: 'Invite an agent', lead: <Icon name="plug" size="sm" /> }] : []),
+      ...(mine ? [{ id: MENU_INVITE, label: ALLOWED_AGENTS, lead: <Icon name="plug" size="sm" /> }] : []),
     ],
     selected: () => [],
     onPick: (id) => {
@@ -91,12 +85,12 @@ export function openInviteMenu(projectId: string, anchor: Element) {
   openMenu(anchor, {
     sig: 'personal-invite-' + projectId,
     kind: 'pick',
-    title: 'Invite agents',
+    title: ALLOWED_AGENTS,
     multi: true,
     items: agents(),
     itemsNow: agents,
     selected: invited,
-    placeholder: 'Invite agents…',
+    placeholder: 'Find an agent…',
     onPick: (id) => void (invited().includes(id) ? removeAgent(projectId, id) : inviteAgent(projectId, id)),
   })
 }
@@ -119,7 +113,7 @@ export function PersonalHeaderPeople({ project }: { project: Project }) {
     <button
       className="personal-people"
       data-tip={label}
-      aria-label={agents.length ? `${label}. Invite agents` : label}
+      aria-label={agents.length ? `${label}. Change the allowed agents` : label}
       aria-haspopup="menu"
       onClick={(e) => openInviteMenu(project.id, e.currentTarget)}
     >
@@ -145,7 +139,6 @@ function PersonalRename({ project }: { project: Project }) {
   }
   return (
     <div className="nav-item renaming">
-      <span style={{ width: 14 }} />
       <IconMore name="lock" />
       <input
         ref={input}

@@ -44,12 +44,13 @@ describe('the menu of a personal project', () => {
     vi.useRealTimers()
   })
 
-  it('opens the agent picker from "Invite an agent", and ticking an agent invites it', async () => {
+  it('opens the agent picker from "Allowed agents", and ticking an agent invites it', async () => {
     const send = vi.spyOn(api, 'updateProjectAgents').mockResolvedValue({ events: [] })
     openPersonalMenu(useReplica.getState().view.projects.pp!, anchor)
+    expect(useMenu.getState().menu!.items.find((i) => i.id === 'invite')?.label).toBe('Allowed agents')
     pickRow('invite')
     await vi.advanceTimersByTimeAsync(0)
-    expect(useMenu.getState().menu).toMatchObject({ multi: true, title: 'Invite agents' })
+    expect(useMenu.getState().menu).toMatchObject({ multi: true, title: 'Allowed agents' })
     pickRow('a1')
     expect(send).toHaveBeenCalledWith('pp', { invite: ['a1'] })
   })

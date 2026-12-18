@@ -3,7 +3,6 @@
   gap: 8px;
 }
 .personal-row .nav-name {
-  flex: 1;
   min-width: 0;
 }
 .personal-row .mock-pill {

@@ -5,9 +5,10 @@ import { useReplica } from '../replica/store'
 import { projectEpics, sortedProjects } from '../replica/select'
 import { pendingRowCount } from '../views/requestGroups'
 import { useSession } from '../session'
-import { Chevron, Icon } from '../ui/icons'
+import { Icon } from '../ui/icons'
 import { AvById } from '../ui/people'
 import { useUi } from '../ui/state'
+import { NavCaret } from './NavCaret'
 import { path } from './routes'
 import { requestNewIssue } from './Topbar'
 import { useEffect, useRef, useState } from 'react'
@@ -291,23 +292,15 @@ function ProjectRow({
   onToggle: () => void
 }) {
   const renaming = useUi((s) => s.renaming === p.id)
+  const hasEpics = useReplica((s) => projectEpics(s.view, p.id).length > 0)
   const menu = useRowMenu(p.id)
   if (renaming) return <RenameRow project={p} />
   return (
     <div className="nav-row" {...menu}>
       <Link className={`nav-item${active ? ' on' : ''}`} to={path.project(p.id)}>
-        <span
-          style={{ display: 'contents' }}
-          onClick={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            onToggle()
-          }}
-        >
-          <Chevron open={open} />
-        </span>
         <Icon name="box" />
         <span className="nav-name">{p.name}</span>
+        {hasEpics && <NavCaret open={open} onToggle={onToggle} />}
       </Link>
       <button className="row-more" aria-label={`${p.name} menu`} onClick={(e) => openProjectMenu(p.id, e.currentTarget)}>
         <Icon name="ellipsis" size="sm" />
@@ -332,7 +325,6 @@ function RenameRow({ project: p }: { project: Project }) {
   }
   return (
     <div className="nav-item renaming">
-      <span style={{ width: 14 }} />
       <Icon name="box" />
       <input
         ref={input}

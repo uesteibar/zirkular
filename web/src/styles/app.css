@@ -605,7 +605,11 @@ body.dragging .lgroup.empty .lrows{min-height:40px}
 .nav-row{position:relative;display:flex}
 .nav-row .nav-item{flex:1;min-width:0}
 .nav-row .nav-name{overflow:hidden;text-overflow:ellipsis}
-.row-more{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;border:0;border-radius:5px;background:none;color:var(--t3);display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity .12s}
+/* the fold sits right after the project's name, as in Linear; its hit area is wider than the glyph */
+.nav-caret{flex:none;display:grid;place-items:center;width:20px;height:20px;margin:0 -4px 0 -5px;border-radius:5px;color:var(--t4);cursor:pointer}
+.nav-caret .chev{color:inherit}
+.nav-caret:hover{color:var(--t1);background:var(--sel)}
+.row-more{position:absolute;right:4px;top:0;bottom:0;margin:auto 0;width:24px;height:24px;border:0;border-radius:5px;background:none;color:var(--t3);display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity .12s}
 .nav-row:hover .row-more,.row-more:focus-visible{opacity:1}
 .row-more:hover{background:var(--sel);color:var(--t1)}
 @media (hover:none) and (pointer:coarse){.row-more{display:none}}
