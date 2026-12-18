@@ -1,0 +1,102 @@
+/* Several requests on one issue: the inbox row and the agenda detail. */
+
+/* Pips: one per request, hollow while open, filled once answered. */
+.pips{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;flex:none}
+.pip{width:8px;height:8px;box-sizing:border-box;border-radius:50%;border:1.5px solid var(--t4);flex:none;transition:background .2s var(--ease),border-color .2s var(--ease)}
+.pip.on{background:var(--t2);border-color:var(--t2)}
+.rec-dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--t2);flex:none}
+
+/* The inbox row of an issue with several requests */
+.ib-group{position:relative}
+.ib-l3.pv{gap:8px}
+.ib-l3.pv .pv-n{flex:none}
+.ib-l3.pv .key{margin-left:auto;color:var(--t4);flex:none}
+.ib-group .ib-item.group .ib-l2{margin-bottom:6px}
+
+/* The top of a group detail */
+.grp .ib-issue{margin:14px 0 4px;padding:8px 12px}
+.grp-bar{display:flex;align-items:center;gap:12px;min-height:36px;margin:10px 0 2px;font-size:12.5px;color:var(--t3)}
+.grp-count{font-variant-numeric:tabular-nums}
+.grp-accept{margin-left:auto;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px 0 8px;border:0;border-radius:7px;background:none;color:var(--t2);font:inherit;font-size:12.5px;cursor:pointer;transition:background .12s,color .12s}
+.grp-accept:hover{background:var(--hover);color:var(--t1)}
+.grp-accept .i{color:var(--t3)}
+.grp-done{display:flex;align-items:center;gap:8px;margin:16px 2px 0;font-size:13px;color:var(--t3)}
+.grp-done .i{color:var(--t2);flex:none}
+.by{font-size:12px;color:var(--t3);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* Agenda: a line per request, the one being answered open in place */
+.ag-list{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.ag-row{border-bottom:1px solid var(--line);margin:0 -8px;border-radius:0;transition:background .15s}
+.ag-row.on{background:var(--wash)}
+.ag-head{display:grid;grid-template-columns:16px 16px minmax(0,1fr);align-items:center;column-gap:10px;width:100%;min-height:40px;padding:0 8px;border:0;background:none;font:inherit;text-align:left;color:inherit;cursor:pointer}
+.ag-head:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px;border-radius:6px}
+.ag-row:not(.on):hover{background:var(--wash)}
+.ag-head .pips{justify-content:center}
+.ag-type{color:var(--t4)}
+.ag-main{display:flex;align-items:center;gap:16px;min-width:0}
+.ag-q{flex:1;min-width:0;font-size:13.5px;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-row.done .ag-q{color:var(--t3)}
+.ag-meta{flex:none;max-width:48%;display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;color:var(--t3)}
+.ag-meta > span:not(.by){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ag-meta .ag-a{color:var(--t1)}
+.ag-meta.rec-l{gap:6px}
+.ag-undo{flex:none;font-size:12.5px;color:var(--t3);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px;cursor:pointer}
+.ag-undo:hover{color:var(--t1)}
+.ag-row.on .ag-head{align-items:start;padding-top:10px;padding-bottom:6px}
+.ag-row.on .ag-head .pips,.ag-row.on .ag-head .ag-type{margin-top:3px}
+.ag-row.on .ag-q{white-space:normal;font-weight:600;font-size:14px;line-height:1.4;letter-spacing:-.005em}
+.ag-row.on .pip:not(.on){border-color:var(--ink)}
+.ag-body{padding:0 8px 14px 60px;animation:grp-in .18s var(--ease)}
+@keyframes grp-in{from{opacity:0;transform:translateY(-3px)}}
+.ag-text{font-size:13.5px;line-height:1.6;color:var(--t2);margin:0 0 10px}
+.ag-text p{margin:0 0 8px}
+.ag-text > :last-child{margin-bottom:0}
+.ag-opts{display:flex;flex-direction:column;gap:2px;margin:0 -8px 0 -10px}
+.ag-opt{display:flex;align-items:center;gap:10px;width:100%;min-height:32px;padding:5px 10px;border:0;border-radius:7px;background:none;font:inherit;font-size:13.5px;color:var(--t1);text-align:left;cursor:pointer;transition:background .12s}
+.ag-opt:hover{background:var(--hover)}
+.ag-opt:active{transform:translateY(.5px)}
+.ag-opt:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+.ag-ol{flex:1;min-width:0}
+.ag-opt .rec,.ag-ro .rec{margin-left:auto;font-size:11.5px;color:var(--t3);white-space:nowrap}
+.ag-opt.other{cursor:text;padding:2px 4px 2px 10px}
+.ag-opt.other:hover{background:none}
+.ag-opt.other:focus-within{background:#fff;box-shadow:inset 0 0 0 1px #c4c4cb,0 0 0 3px #f1f1f3}
+.ag-opt.other .opt-n:only-child{display:none}
+.ag-opt .other-in{height:28px}
+.ag-opt .other-send{height:26px}
+.ag-note{margin-top:2px}
+.ag-send{display:flex;align-items:center;gap:8px;justify-content:flex-end;margin-top:8px}
+.ag-ro{list-style:none;margin:0 0 10px;padding:0}
+.ag-ro li{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:13.5px;color:var(--t3)}
+.ag-ro li.on{color:var(--t1)}
+.ag-ro .mk{width:16px;flex:none;display:grid;place-items:center}
+.ag-given{display:flex;align-items:baseline;gap:12px;font-size:13px;color:var(--t2)}
+.ag-given-t{flex:1;min-width:0}
+.ag-given q{display:block;quotes:none;color:var(--t1);margin-top:2px;white-space:pre-wrap}
+.ag-given q.sub{color:var(--t3)}
+
+@media (max-width:760px){
+  .ag-row{margin:0 -16px}
+  .ag-head{grid-template-columns:16px minmax(0,1fr);min-height:56px;padding:0 16px}
+  .ag-type{display:none}
+  .ag-main{flex-direction:column;align-items:flex-start;gap:2px;padding:9px 0}
+  .ag-meta{max-width:100%}
+  .ag-row.on .ag-head{padding-top:12px;padding-bottom:6px}
+  .ag-row.on .ag-head .pips{margin-top:5px}
+  .ag-body{padding:0 16px 16px 42px}
+  .ag-opts{margin:0 -10px 0 -10px}
+  .ag-opt{min-height:44px}
+  .ag-opt.other{padding:2px 6px 2px 10px}
+  .ag-opt .other-in{height:38px}
+  .ag-opt .other-send{height:34px}
+  .grp .ib-issue .chip{display:none}
+  .grp-bar .grp-count{display:none}
+  .grp-bar:not(:has(.grp-accept)){display:none}
+  .grp-bar{justify-content:flex-end;margin-top:4px}
+  .ag-opts{gap:6px;margin:0 -2px 0 -2px}
+  .ag-opt{padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;flex-wrap:wrap;row-gap:2px}
+  .ag-opt.other{padding:2px 4px 2px 12px;border-style:dashed;border-color:var(--line2)}
+  .ag-opt .rec{flex-basis:100%;margin-left:0;order:3}
+  .ag-row.on{background:none}
+}
+

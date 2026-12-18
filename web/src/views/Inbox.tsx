@@ -10,13 +10,8 @@ import { Av, AvLink, NameLink, useMember } from '../ui/people'
 import { Rich } from '../ui/rich'
 import { isMobile, useUi } from '../ui/state'
 import { abs, rel, relLong, useNow } from '../ui/time'
-import { MockPill } from '../mock/MockPill'
-import { AgendaDetail } from './inbox16/Agenda'
-import { nextOpenId, openOf } from './inbox16/groupModel'
-import { SheetDetail } from './inbox16/Sheet'
-import { GroupRow, groupTarget } from './inbox16/shared'
-import { ThreadBar, ThreadChildren } from './inbox16/Thread'
-import { inboxTo, useVariant, VARIANT_NAME, VARIANTS, type Variant } from './inbox16/variant'
+import { AgendaDetail } from './inboxGroup/Agenda'
+import { GroupRow } from './inboxGroup/shared'
 import { answeredCount, groupInbox, type InboxEntry } from './requestGroups'
 import { AnswerControls, AnswerText, ASKS, TYPE_LABEL } from './requests'
 
@@ -25,14 +20,14 @@ const LEAVE_MS = 240
 const containing = (entries: InboxEntry[], id: string) =>
   entries.find((e) => e.id === id) ?? entries.find((e) => e.kind === 'group' && e.requests.some((r) => r.id === id))
 
-function Item({ r, on, done, leaving, variant }: { r: AgentRequest; on: boolean; done?: boolean; leaving?: boolean; variant: Variant }) {
+function Item({ r, on, done, leaving }: { r: AgentRequest; on: boolean; done?: boolean; leaving?: boolean }) {
   const from = useMember(r.from)
   const issue = useReplica((s) => s.view.issues[r.issue_key])
   const at = done && r.answer ? r.answer.at : r.created_at
   return (
     <Link
       className={'ib-item' + (on ? ' on' : '') + (done ? ' done' : '')}
-      to={inboxTo(variant, r.id)}
+      to={path.inbox(r.id)}
       data-item={r.id}
       aria-hidden={leaving || undefined}
     >
@@ -116,15 +111,12 @@ function Detail({ r, bar, onSent, onUndo }: { r: AgentRequest; bar?: ReactNode; 
 export function Inbox() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const [variant, setVariant] = useVariant()
   const me = useSession((s) => s.member!.id)
   const requests = useReplica((s) => s.view.requests)
   const { pending, answered } = useMemo(() => groupInbox(Object.values(requests), me), [requests, me])
   const open = useUi((s) => s.answeredOpen)
   const toggleAnswered = useUi((s) => s.toggleAnswered)
   const [leaving, setLeaving] = useState<string | null>(null)
-  /** C: groups whose requests are shown or folded away against their default. */
-  const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set())
   const listRef = useRef<HTMLDivElement>(null)
   useNow()
 
@@ -133,10 +125,7 @@ export function Inbox() {
   const shown = gone ? [...pending, gone] : pending
   const selected = id ? containing([...pending, ...answered], id) : !isMobile() ? pending[0] : undefined
   const selId = selected?.id
-  const to = (target?: string) => inboxTo(variant, target)
-  /** C shows one request of a group: the one in the address, else the first open one. */
-  const child = selected?.kind === 'group' ? (selected.requests.find((r) => r.id === id) ?? openOf(selected.requests)[0] ?? selected.requests[0]) : undefined
-
+  const to = (target?: string) => path.inbox(target)
   const collapse = (entryId: string, then: () => void) => {
     setLeaving(entryId)
     // The collapse runs on the item the list still shows.
@@ -159,24 +148,14 @@ export function Inbox() {
     })
   }
 
-  const entryTarget = (e: InboxEntry) => (e.kind === 'one' ? e.id : groupTarget(e, variant))
+  const entryTarget = (e: InboxEntry) => e.id
 
   const sent = (r: AgentRequest) => {
-    if (selected?.kind === 'group') {
-      // C: on to the next open request of the issue; the last one leaves the issue for Answered.
-      const next = nextOpenId(selected.requests.map((x) => (x.id === r.id ? { ...x, state: 'answered' as const } : x)), r.id)
-      if (next) void navigate(to(next))
-      else {
-        void navigate(to(r.id), { replace: true })
-        collapse(selected.id, () => {})
-      }
-      return
-    }
     const next = pending.find((e) => e.id !== r.id)
-    collapse(r.id, () => void navigate(next && !isMobile() ? to(entryTarget(next)) : to()))
+    collapse(r.id, () => void navigate(next && !isMobile() ? to(next.id) : to()))
   }
   const undone = (r: AgentRequest) => void navigate(to(r.id))
-  // The last answer of a group: the sheet stays, with what was answered, while the row moves to Answered.
+  // The last answer of a group: the agenda stays, with what was answered, while the row moves to Answered.
   const groupSent = (groupId: string) => {
     void navigate(to(groupId), { replace: true })
     collapse(groupId, () => {})
@@ -191,7 +170,7 @@ export function Inbox() {
       if (next && next.id !== selId) void navigate(to(entryTarget(next)))
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pending, answered, open, selId, navigate, variant],
+    [pending, answered, open, selId, navigate],
   )
 
   useEffect(() => {
@@ -223,56 +202,22 @@ export function Inbox() {
       <b>Inbox</b>
     )
   const counter =
-    selected?.kind === 'group' && variant !== 'c' ? (
+    selected?.kind === 'group' ? (
       <span className="top-count num show-m" role="status">
         {answeredCount(selected.requests)} of {selected.requests.length} answered
       </span>
     ) : undefined
-  const pill = (
-    <MockPill
-      ticket="ZIR-16"
-      selected={variant}
-      triggers={VARIANTS.map((v) => ({ id: v, label: VARIANT_NAME[v], run: () => setVariant(v) }))}
-    />
-  )
-
-  // Threads open by default for the issue being read, and for every open issue on a phone, where the list is the whole screen.
-  const folded = (e: Extract<InboxEntry, { kind: 'group' }>, done?: boolean) =>
-    (selId === e.id || (!done && isMobile())) !== flipped.has(e.id)
-  const flip = (gid: string) =>
-    setFlipped((f) => {
-      const n = new Set(f)
-      if (!n.delete(gid)) n.add(gid)
-      return n
-    })
-
-  const row = (e: InboxEntry, done?: boolean) => {
-    if (e.kind === 'one') return <Item key={e.id} r={e.request} variant={variant} on={e.id === selId} done={done} leaving={e.id === leaving} />
-    const threaded = variant === 'c'
-    return (
-      <GroupRow
-        key={e.id}
-        g={e}
-        variant={variant}
-        on={!threaded && e.id === selId}
-        done={done}
-        leaving={e.id === leaving}
-        fold={threaded ? { open: folded(e, done), toggle: () => flip(e.id) } : undefined}
-      >
-        <ThreadChildren g={e} selectedId={e.id === selId ? child?.id : undefined} />
-      </GroupRow>
+  const row = (e: InboxEntry, done?: boolean) =>
+    e.kind === 'one' ? (
+      <Item key={e.id} r={e.request} on={e.id === selId} done={done} leaving={e.id === leaving} />
+    ) : (
+      <GroupRow key={e.id} g={e} on={e.id === selId} done={done} leaving={e.id === leaving} />
     )
-  }
 
   return (
     <>
       <Topbar
-        crumbs={
-          <>
-            {crumbs}
-            {pill}
-          </>
-        }
+        crumbs={crumbs}
         right={counter}
         back={id ? to() : undefined}
         root={!id}
@@ -303,16 +248,6 @@ export function Inbox() {
           </div>
           {selected?.kind === 'one' ? (
             <Detail r={selected.request} onSent={sent} onUndo={undone} />
-          ) : selected && child && variant === 'c' ? (
-            <Detail
-              key={child.id}
-              r={child}
-              bar={<ThreadBar g={selected} r={child} onEdge={step} />}
-              onSent={sent}
-              onUndo={undone}
-            />
-          ) : selected && variant === 'b' ? (
-            <SheetDetail key={selected.id} g={selected} onAllSent={() => groupSent(selected.id)} onEdge={step} />
           ) : selected ? (
             <AgendaDetail key={selected.id} g={selected} onAllSent={() => groupSent(selected.id)} onEdge={step} />
           ) : (

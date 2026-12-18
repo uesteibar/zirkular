@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { UNDO_WINDOW_MS } from '../../replica/actions'
 import { useReplica } from '../../replica/store'
@@ -12,7 +12,6 @@ import { keyGuard } from '../keyGuard'
 import { answeredCount, askers, type InboxEntry } from '../requestGroups'
 import { sendAnswer, type SentHandle } from '../requests'
 import { acceptLabel, openLabel, openOf, recommendedPicks } from './groupModel'
-import { inboxTo, type Variant } from './variant'
 import type { AnswerInput } from '../../replica/actions'
 
 export type Group = Extract<InboxEntry, { kind: 'group' }>
@@ -38,29 +37,8 @@ export function Pips({ rs }: { rs: AgentRequest[] }) {
   )
 }
 
-/** Where a group row leads: C opens its first open request, the others the whole group. */
-export const groupTarget = (g: Group, variant: Variant) => (variant === 'c' ? (openOf(g.requests)[0] ?? g.requests[0]!).id : g.id)
-
-/** The inbox row for several requests on one issue, the same in every variant. */
-export function GroupRow({
-  g,
-  variant,
-  on,
-  done,
-  leaving,
-  fold,
-  children,
-}: {
-  g: Group
-  variant: Variant
-  on: boolean
-  done?: boolean
-  leaving?: boolean
-  /** C: the row can fold its requests away. */
-  fold?: { open: boolean; toggle: () => void }
-  /** C: the requests, as child rows. */
-  children?: ReactNode
-}) {
+/** The inbox row for several requests on one issue. */
+export function GroupRow({ g, on, done, leaving }: { g: Group; on: boolean; done?: boolean; leaving?: boolean }) {
   const issue = useReplica((s) => s.view.issues[g.issue_key])
   const from = askers(g.requests)
   const first = useMember(from[0])
@@ -68,8 +46,8 @@ export function GroupRow({
   const names = useAgentNames(from)
   const newest = Math.max(...g.requests.map((r) => (done ? (r.answer?.at ?? r.created_at) : r.created_at)))
   return (
-    <div className={'ib-group' + (fold?.open ? ' open' : '')} data-item={g.id} aria-hidden={leaving || undefined}>
-      <Link className={'ib-item group' + (on ? ' on' : '') + (done ? ' done' : '')} to={inboxTo(variant, groupTarget(g, variant))}>
+    <div className="ib-group" data-item={g.id} aria-hidden={leaving || undefined}>
+      <Link className={'ib-item group' + (on ? ' on' : '') + (done ? ' done' : '')} to={path.inbox(g.id)}>
         {second ? (
           <span className="ib-stack">
             <Av member={first} size="s16" />
@@ -94,23 +72,12 @@ export function GroupRow({
           </div>
         </div>
       </Link>
-      {fold && (
-        <button
-          className="ib-fold"
-          aria-expanded={fold.open}
-          aria-label={fold.open ? 'Hide the requests' : 'Show the requests'}
-          onClick={fold.toggle}
-        >
-          <Icon name="chevron-down" size="sm" />
-        </button>
-      )}
-      {fold?.open && children}
     </div>
   )
 }
 
 /** Who asks, how many, and the issue it is about: the top of every group detail. */
-export function GroupHead({ g, slim }: { g: Group; slim?: boolean }) {
+export function GroupHead({ g }: { g: Group }) {
   const issue = useReplica((s) => s.view.issues[g.issue_key])
   const epic = useReplica((s) => (issue?.epic_id ? s.view.epics[issue.epic_id] : undefined))
   const rs = g.requests
@@ -133,7 +100,7 @@ export function GroupHead({ g, slim }: { g: Group; slim?: boolean }) {
           {relLong(newest)}
         </span>
       </div>
-      {issue && !slim && (
+      {issue && (
         <Link className="ib-issue" to={path.issue(issue.key)}>
           <StatusIcon status={issue.status} />
           <span className="key">{issue.key}</span>
@@ -251,7 +218,7 @@ export type KeyHandlers = {
 }
 
 /**
- * The keys every variant shares. Held keys are ignored, and so are answer keys for a moment after
+ * The keys of the agenda. Held keys are ignored, and so are answer keys for a moment after
  * focus moved on by itself, so a second press cannot answer the next question. Esc is the
  * shell's: it closes the group.
  */

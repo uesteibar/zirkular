@@ -1,4 +1,4 @@
-/* ZIR-16: several requests on one issue. Three layouts to choose from: A agenda, B decision sheet, C threaded list. */
+/* Several requests on one issue */
 .ib-stack{position:relative;width:28px;height:28px;flex:none}
 .ib-stack .av{position:absolute;box-shadow:0 0 0 2px #fff}
 .ib-stack .av:first-child{top:0;left:0}
