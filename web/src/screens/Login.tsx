@@ -7,7 +7,9 @@ export function AuthFrame({ title, children }: { title: string; children: React.
     <main className="auth">
       <div className="auth-card">
         <div className="ws">
-          <Mark />
+          <span className="mark">
+            <Mark />
+          </span>
           <span className="ws-name">Zirkular</span>
         </div>
         <h1>{title}</h1>
