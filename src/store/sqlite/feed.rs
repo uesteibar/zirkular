@@ -57,6 +57,15 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
                                          AND c.actor = ?2
                                          AND json_extract(c.payload, '$.id')
                                              = json_extract(e.payload, '$.id'))
+                 -- The asker closed it: the human asked and the involved humans see it,
+                 -- no agent is woken. The addressee is read from the request's own event.
+                 WHEN ?11 THEN EXISTS (SELECT 1 FROM members m WHERE m.id = ?2 AND m.kind = ?9)
+                               AND (EXISTS (SELECT 1 FROM events c
+                                             WHERE c.issue_key = e.issue_key AND c.kind = ?7
+                                               AND json_extract(c.payload, '$.id')
+                                                   = json_extract(e.payload, '$.id')
+                                               AND json_extract(c.payload, '$.to') = ?2)
+                                    OR {INVOLVED})
                  -- Told to who the run mentions and who has the issue, not to everyone involved.
                  WHEN ?10 THEN EXISTS (SELECT 1 FROM json_each(e.payload, '$.mentions') j WHERE j.value = ?2)
                                OR EXISTS (SELECT 1 FROM json_each(e.payload, '$.owners') j WHERE j.value = ?2)
@@ -76,7 +85,8 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
             events::REQUEST_CREATED,
             events::REQUEST_ANSWERED,
             Kind::Human.as_str(),
-            events::ISSUE_TEXT_SETTLED
+            events::ISSUE_TEXT_SETTLED,
+            events::REQUEST_RESOLVED
         ],
         event_from_row,
     )?;
@@ -443,7 +453,9 @@ mod tests {
 
     mod requests {
         use crate::apply::fixtures::{payload_id, Team, T0};
-        use crate::model::{Actor, AnswerDraft, AnswerKind, Command, RequestKind, RequestOption};
+        use crate::model::{
+            Actor, AnswerDraft, AnswerKind, Command, RequestKind, RequestOption, Resolution,
+        };
         use crate::store::Store;
 
         fn kinds(team: &Team, member: &str) -> Vec<String> {
@@ -536,6 +548,29 @@ mod tests {
             assert_eq!(kinds(&team, &team.bot), ["request.answered"]);
             for bystander in [&team.ana, &team.scout] {
                 assert!(!kinds(&team, bystander).contains(&"request.answered".to_string()));
+            }
+        }
+
+        #[test]
+        fn a_request_closed_by_its_asker_reaches_humans_and_wakes_no_agent() {
+            let team = Team::new();
+            comment(&team, &team.scout, "I am here too", T0);
+            let id = ask(&team, T0 + 1);
+            team.run(
+                &team.agent(),
+                Command::ResolveRequest {
+                    id,
+                    resolution: Resolution::Withdrawn { reason: None },
+                },
+                T0 + 2,
+            )
+            .unwrap();
+
+            for human in [&team.bo, &team.ana] {
+                assert!(kinds(&team, human).contains(&"request.resolved".to_string()));
+            }
+            for agent in [&team.bot, &team.scout] {
+                assert!(!kinds(&team, agent).contains(&"request.resolved".to_string()));
             }
         }
 

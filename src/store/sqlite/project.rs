@@ -7,9 +7,10 @@ use crate::events::{
     self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, IssueClaimed,
     IssueCreated, IssueRanked, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked,
     MemberUpdated, ProjectCreated, ProjectDeleted, ProjectUpdated, RequestAnswered, RequestCreated,
+    RequestResolved, ResolveOutcome,
     TextSettled,
 };
-use crate::model::{Answer, Event, RequestState};
+use crate::model::{Answer, AnswerVia, Event, RequestState, Withdrawal};
 
 /// Projection tables, children before parents, so they can be cleared in order.
 pub const PROJECTION_TABLES: &[&str] = &[
@@ -256,6 +257,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 draft: p.answer,
                 request_type: p.request_type,
                 label: p.label,
+                via: None,
+                where_: None,
                 at: event.at,
                 by: event.actor.clone(),
             };
@@ -267,6 +270,50 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     p.id
                 ],
             )?;
+            conn.execute(
+                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
+                params![event.at, key],
+            )?;
+        }
+        events::REQUEST_RESOLVED => {
+            let p: RequestResolved = serde_json::from_value(event.payload.clone())?;
+            let key = issue_key(event)?;
+            match (p.outcome, p.answer) {
+                (ResolveOutcome::AnsweredElsewhere, Some(draft)) => {
+                    let answer = Answer {
+                        draft,
+                        request_type: Some(p.request_type),
+                        label: p.label,
+                        via: Some(AnswerVia::Elsewhere),
+                        where_: p.where_,
+                        at: event.at,
+                        by: event.actor.clone(),
+                    };
+                    conn.execute(
+                        "UPDATE requests SET state = ?1, answer = ?2 WHERE id = ?3",
+                        params![
+                            RequestState::Answered.as_str(),
+                            serde_json::to_string(&answer)?,
+                            p.id
+                        ],
+                    )?;
+                }
+                _ => {
+                    let withdrawal = Withdrawal {
+                        reason: p.reason,
+                        at: event.at,
+                        by: event.actor.clone(),
+                    };
+                    conn.execute(
+                        "UPDATE requests SET state = ?1, withdrawal = ?2 WHERE id = ?3",
+                        params![
+                            RequestState::Withdrawn.as_str(),
+                            serde_json::to_string(&withdrawal)?,
+                            p.id
+                        ],
+                    )?;
+                }
+            }
             conn.execute(
                 "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
                 params![event.at, key],

@@ -165,6 +165,9 @@ fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Dec
             options,
         } => requests::create_request(tx, who, now, issue_key, to, *kind, title, body, options),
         Command::AnswerRequest { id, answer } => requests::answer_request(tx, who, now, id, answer),
+        Command::ResolveRequest { id, resolution } => {
+            requests::resolve_request(tx, who, now, id, resolution)
+        }
         Command::PauseIssue { key } => requests::set_paused(tx, who, now, key, true),
         Command::ResumeIssue { key } => requests::set_paused(tx, who, now, key, false),
         Command::CreateProject { key, name } => tracker::create_project(tx, who, now, key, name),

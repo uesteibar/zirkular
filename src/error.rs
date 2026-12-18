@@ -13,6 +13,8 @@ pub enum Error {
     Forbidden(String),
     /// The action is reserved for humans (see `PRODUCT.md`).
     HumanOnly,
+    /// Only the member who asked a request can close it.
+    NotRequester(String),
     NotFound(String),
     /// Another session holds an active claim on the issue.
     Claimed(Box<crate::model::Claim>),
@@ -36,6 +38,7 @@ impl Error {
             Error::Unauthenticated(_) => "unauthenticated",
             Error::Forbidden(_) => "forbidden",
             Error::HumanOnly => "human_only",
+            Error::NotRequester(_) => "not_requester",
             Error::NotFound(_) => "not_found",
             Error::Claimed(_) => "claimed",
             Error::Owned(_) => "owned",
@@ -49,7 +52,7 @@ impl Error {
         match self {
             Error::Invalid(_) => 400,
             Error::Unauthenticated(_) => 401,
-            Error::Forbidden(_) | Error::HumanOnly => 403,
+            Error::Forbidden(_) | Error::HumanOnly | Error::NotRequester(_) => 403,
             Error::NotFound(_) => 404,
             Error::Claimed(_) | Error::Owned(_) | Error::Conflict(_) => 409,
             Error::Unprocessable(_) => 422,
@@ -67,6 +70,7 @@ impl Error {
             Error::Invalid(m)
             | Error::Unauthenticated(m)
             | Error::Forbidden(m)
+            | Error::NotRequester(m)
             | Error::NotFound(m)
             | Error::Owned(m)
             | Error::Conflict(m)

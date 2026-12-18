@@ -255,6 +255,8 @@ pub struct RequestOption {
 pub enum RequestState {
     Pending,
     Answered,
+    /// The asker closed it: no answer is needed any more.
+    Withdrawn,
 }
 
 impl RequestState {
@@ -262,12 +264,17 @@ impl RequestState {
         match self {
             RequestState::Pending => "pending",
             RequestState::Answered => "answered",
+            RequestState::Withdrawn => "withdrawn",
         }
     }
 
     pub fn parse(s: &str) -> Option<RequestState> {
-        [RequestState::Pending, RequestState::Answered]
-            .into_iter()
+        [
+            RequestState::Pending,
+            RequestState::Answered,
+            RequestState::Withdrawn,
+        ]
+        .into_iter()
             .find(|state| state.as_str() == s)
     }
 }
@@ -310,8 +317,42 @@ pub struct Answer {
     /// The chosen option's label, for a `choose` answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Set when the asker recorded an answer given outside Zirkular; then `by`
+    /// is the asker, not the human, and `where` says where it was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<AnswerVia>,
+    #[serde(
+        default,
+        rename = "where",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub where_: Option<String>,
     pub at: i64,
     pub by: MemberId,
+}
+
+/// How an answer reached Zirkular, when it did not come from the inbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnswerVia {
+    Elsewhere,
+}
+
+/// A request its asker closed without an answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Withdrawal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub at: i64,
+    pub by: MemberId,
+}
+
+/// How the asker closes a pending request itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolution {
+    /// The human answered somewhere else; `note` says where.
+    AnsweredElsewhere { answer: AnswerDraft, note: String },
+    Withdrawn { reason: Option<String> },
 }
 
 /// An agent (or a member) asks a human something on an issue.
@@ -332,6 +373,7 @@ pub struct Request {
     pub options: Vec<RequestOption>,
     pub state: RequestState,
     pub answer: Option<Answer>,
+    pub withdrawal: Option<Withdrawal>,
     pub created_at: i64,
 }
 
@@ -550,6 +592,12 @@ pub enum Command {
     AnswerRequest {
         id: String,
         answer: AnswerDraft,
+    },
+    /// The member who asked closes a pending request: the human answered
+    /// elsewhere, or it is not needed any more.
+    ResolveRequest {
+        id: String,
+        resolution: Resolution,
     },
     PauseIssue {
         key: IssueKey,

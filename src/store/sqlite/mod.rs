@@ -24,6 +24,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, include_str!("migrations/0004_agents.sql")),
     (5, include_str!("migrations/0005_claims.sql")),
     (6, include_str!("migrations/0006_epic_description.sql")),
+    (7, include_str!("migrations/0007_request_withdrawn.sql")),
 ];
 
 const MEMBER_COLUMNS: &str = "id, kind, name, short, avatar, email, role, created_at, revoked_at";

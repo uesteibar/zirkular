@@ -3,10 +3,12 @@
 use super::tracker::{find_issue, text_field, title_field};
 use super::{required, Decision, Who};
 use crate::error::{Error, Result};
-use crate::events::{self, IssuePaused, RequestAnswered, RequestCreated};
+use crate::events::{
+    self, IssuePaused, RequestAnswered, RequestCreated, RequestResolved, ResolveOutcome,
+};
 use crate::model::{
-    AnswerDraft, AnswerKind, Kind, MemberId, RequestKind, RequestOption, RequestState, MAX_OPTIONS,
-    MIN_OPTIONS,
+    AnswerDraft, AnswerKind, Kind, MemberId, RequestKind, RequestOption, RequestState, Resolution,
+    MAX_OPTIONS, MIN_OPTIONS,
 };
 use crate::store::Tx;
 
@@ -154,8 +156,11 @@ pub(super) fn answer_request(
             "only the human a request is addressed to can answer it".into(),
         ));
     }
-    if request.state == RequestState::Answered {
-        return Err(Error::Conflict("this request was already answered".into()));
+    if request.state != RequestState::Pending {
+        return Err(Error::Conflict(format!(
+            "this request is already {}",
+            request.state.as_str()
+        )));
     }
     let fitted = fitted_answer(request.kind, &request.options, answer)?;
     let label = fitted
@@ -172,6 +177,68 @@ pub(super) fn answer_request(
         events: vec![who.event_on(
             now,
             events::REQUEST_ANSWERED,
+            Some(&request.issue_key),
+            &payload,
+        )?],
+        ..Decision::default()
+    })
+}
+
+/// The asker closes a pending request: the human answered elsewhere, or the
+/// request is not needed any more.
+pub(super) fn resolve_request(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    id: &str,
+    resolution: &Resolution,
+) -> Result<Decision> {
+    let request = tx
+        .request(id)?
+        .ok_or_else(|| Error::NotFound(format!("request {id} not found")))?;
+    if request.from != who.id {
+        return Err(Error::NotRequester(
+            "only the member who asked a request can close it".into(),
+        ));
+    }
+    if request.state != RequestState::Pending {
+        return Err(Error::Conflict(format!(
+            "this request is already {}",
+            request.state.as_str()
+        )));
+    }
+    let mut payload = RequestResolved {
+        id: request.id.clone(),
+        outcome: ResolveOutcome::Withdrawn,
+        request_type: request.kind,
+        answer: None,
+        label: None,
+        where_: None,
+        reason: None,
+    };
+    match resolution {
+        Resolution::AnsweredElsewhere { answer, note } => {
+            let fitted = fitted_answer(request.kind, &request.options, answer)?;
+            payload.outcome = ResolveOutcome::AnsweredElsewhere;
+            payload.label = fitted
+                .index
+                .and_then(|i| request.options.get(i))
+                .map(|o| o.label.clone());
+            payload.answer = Some(fitted);
+            payload.where_ = Some(required(note, "note")?);
+        }
+        Resolution::Withdrawn { reason } => {
+            payload.reason = reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+                .map(str::to_string);
+        }
+    }
+    Ok(Decision {
+        events: vec![who.event_on(
+            now,
+            events::REQUEST_RESOLVED,
             Some(&request.issue_key),
             &payload,
         )?],
@@ -210,6 +277,7 @@ mod tests {
     use crate::model::{
         Actor, AnswerDraft, AnswerKind, Command, RequestKind, RequestOption, RequestState,
     };
+    use crate::model::Resolution;
     use crate::store::{RequestFilter, Store};
 
     fn ask(team: &Team, kind: RequestKind, options: &[&str]) -> Command {
@@ -434,6 +502,182 @@ mod tests {
         assert_eq!(events[0].payload["kind"], "choose");
         assert_eq!(events[0].payload["index"], 1);
         assert_eq!(events[0].payload["label"], "Postgres");
+    }
+
+    fn resolve(id: &str, resolution: Resolution) -> Command {
+        Command::ResolveRequest {
+            id: id.into(),
+            resolution,
+        }
+    }
+
+    fn elsewhere(answer: AnswerDraft, note: &str) -> Resolution {
+        Resolution::AnsweredElsewhere {
+            answer,
+            note: note.into(),
+        }
+    }
+
+    fn inbox(team: &Team) -> usize {
+        let filter = RequestFilter {
+            to: Some(team.bo.clone()),
+            state: Some(RequestState::Pending),
+            ..RequestFilter::default()
+        };
+        team.store.requests(&filter).unwrap().len()
+    }
+
+    #[test]
+    fn the_asker_records_an_answer_given_elsewhere_and_the_inbox_empties() {
+        let team = Team::new();
+        let id = asked(&team, RequestKind::Choice, &["Agenda", "Notes"]);
+        assert_eq!(inbox(&team), 1);
+        let events = team
+            .run(
+                &team.agent(),
+                resolve(
+                    &id,
+                    elsewhere(answer(AnswerKind::Choose, Some(0), None), "Bo answered in chat"),
+                ),
+                T0 + 5,
+            )
+            .unwrap();
+        assert_eq!(events[0].kind, "request.resolved");
+        assert_eq!(events[0].payload["outcome"], "answered_elsewhere");
+        assert_eq!(events[0].payload["label"], "Agenda");
+        assert_eq!(events[0].payload["where"], "Bo answered in chat");
+
+        let request = team.store.request(&id).unwrap().unwrap();
+        assert_eq!(request.state, RequestState::Answered);
+        let recorded = request.answer.unwrap();
+        assert_eq!(recorded.draft.index, Some(0));
+        assert_eq!(recorded.label.as_deref(), Some("Agenda"));
+        assert_eq!(recorded.where_.as_deref(), Some("Bo answered in chat"));
+        assert_eq!((recorded.by, recorded.at), (team.bot.clone(), T0 + 5));
+        assert_eq!(inbox(&team), 0);
+    }
+
+    #[test]
+    fn the_asker_withdraws_a_request_with_or_without_a_reason() {
+        let team = Team::new();
+        let first = asked(&team, RequestKind::Approval, &[]);
+        let second = asked(&team, RequestKind::Question, &[]);
+        let withdraw = |id: &str, reason: Option<&str>| {
+            resolve(
+                id,
+                Resolution::Withdrawn {
+                    reason: reason.map(str::to_string),
+                },
+            )
+        };
+        team.run(&team.agent(), withdraw(&first, Some("  Not needed  ")), T0 + 1)
+            .unwrap();
+        team.run(&team.agent(), withdraw(&second, None), T0 + 2)
+            .unwrap();
+
+        let first = team.store.request(&first).unwrap().unwrap();
+        assert_eq!(first.state, RequestState::Withdrawn);
+        let withdrawal = first.withdrawal.unwrap();
+        assert_eq!(withdrawal.reason.as_deref(), Some("Not needed"));
+        assert_eq!((withdrawal.by, withdrawal.at), (team.bot.clone(), T0 + 1));
+        assert!(first.answer.is_none());
+        let second = team.store.request(&second).unwrap().unwrap();
+        assert_eq!(second.withdrawal.unwrap().reason, None);
+        assert_eq!(inbox(&team), 0);
+    }
+
+    #[test]
+    fn only_the_asker_resolves_a_request_and_only_while_it_is_pending() {
+        let team = Team::new();
+        let id = asked(&team, RequestKind::Question, &[]);
+        let withdraw = resolve(&id, Resolution::Withdrawn { reason: None });
+        // Not the addressee, not another human, not another agent.
+        assert_eq!(team.refused(&bo(&team), withdraw.clone(), T0), "not_requester");
+        assert_eq!(team.refused(&team.human(), withdraw.clone(), T0), "not_requester");
+        assert_eq!(
+            team.refused(&Actor::Member(team.scout.clone()), withdraw.clone(), T0),
+            "not_requester"
+        );
+        assert_eq!(inbox(&team), 1);
+
+        team.run(&team.agent(), withdraw.clone(), T0 + 1).unwrap();
+        assert_eq!(team.refused(&team.agent(), withdraw, T0 + 2), "conflict");
+        let elsewhere_again = resolve(
+            &id,
+            elsewhere(answer(AnswerKind::Answer, None, Some("x")), "in chat"),
+        );
+        assert_eq!(team.refused(&team.agent(), elsewhere_again, T0 + 3), "conflict");
+
+        // An answered request cannot be withdrawn, and the human cannot answer a withdrawn one.
+        let answered = asked(&team, RequestKind::Question, &[]);
+        team.run(
+            &bo(&team),
+            Command::AnswerRequest {
+                id: answered.clone(),
+                answer: answer(AnswerKind::Answer, None, Some("yes")),
+            },
+            T0 + 4,
+        )
+        .unwrap();
+        assert_eq!(
+            team.refused(
+                &team.agent(),
+                resolve(&answered, Resolution::Withdrawn { reason: None }),
+                T0 + 5
+            ),
+            "conflict"
+        );
+        assert_eq!(
+            team.refused(
+                &bo(&team),
+                Command::AnswerRequest {
+                    id,
+                    answer: answer(AnswerKind::Answer, None, Some("late")),
+                },
+                T0 + 6
+            ),
+            "conflict"
+        );
+    }
+
+    #[test]
+    fn an_answer_given_elsewhere_fits_the_request_and_says_where() {
+        let team = Team::new();
+        let choice = asked(&team, RequestKind::Choice, &["A", "B"]);
+        let question = asked(&team, RequestKind::Question, &[]);
+        let approval = asked(&team, RequestKind::Approval, &[]);
+        let bad = [
+            (&choice, answer(AnswerKind::Choose, Some(2), None), "chat"),
+            (&choice, answer(AnswerKind::Approve, None, None), "chat"),
+            (&question, answer(AnswerKind::Answer, None, Some(" ")), "chat"),
+            (&approval, answer(AnswerKind::Answer, None, Some("ok")), "chat"),
+            (&approval, answer(AnswerKind::Approve, None, None), "  "),
+        ];
+        for (id, answer, note) in bad {
+            assert_eq!(
+                team.refused(&team.agent(), resolve(id, elsewhere(answer, note)), T0),
+                "invalid"
+            );
+        }
+        assert_eq!(inbox(&team), 3);
+        let ok = [
+            (&choice, answer(AnswerKind::Other, None, Some("Neither"))),
+            (&question, answer(AnswerKind::Answer, None, Some("Friday"))),
+            (&approval, answer(AnswerKind::Reject, None, None)),
+        ];
+        for (id, answer) in ok {
+            team.run(&team.agent(), resolve(id, elsewhere(answer, "on a call")), T0)
+                .unwrap();
+        }
+        assert_eq!(
+            team.refused(
+                &team.agent(),
+                resolve("r_missing", Resolution::Withdrawn { reason: None }),
+                T0
+            ),
+            "not_found"
+        );
+        assert_eq!(inbox(&team), 0);
     }
 
     #[test]

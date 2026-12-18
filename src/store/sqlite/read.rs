@@ -227,7 +227,7 @@ pub fn comments(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<Commen
 }
 
 const REQUEST_COLUMNS: &str =
-    "id, issue_key, from_id, to_id, kind, title, body, options, state, answer, created_at";
+    "id, issue_key, from_id, to_id, kind, title, body, options, state, answer, created_at, withdrawal";
 
 fn request_from_row(r: &Row) -> rusqlite::Result<Request> {
     let kind: String = r.get(4)?;
@@ -235,6 +235,8 @@ fn request_from_row(r: &Row) -> rusqlite::Result<Request> {
     let state: String = r.get(8)?;
     let answer: Option<String> = r.get(9)?;
     let answer = answer.and_then(|json| serde_json::from_str::<Answer>(&json).ok());
+    let withdrawal: Option<String> = r.get(11)?;
+    let withdrawal = withdrawal.and_then(|json| serde_json::from_str(&json).ok());
     Ok(Request {
         id: r.get(0)?,
         issue_key: r.get(1)?,
@@ -246,6 +248,7 @@ fn request_from_row(r: &Row) -> rusqlite::Result<Request> {
         options: serde_json::from_str(&options).unwrap_or_default(),
         state: RequestState::parse(&state).unwrap_or(RequestState::Pending),
         answer,
+        withdrawal,
         created_at: r.get(10)?,
     })
 }

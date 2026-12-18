@@ -29,6 +29,7 @@ pub const ISSUE_TEXT_SETTLED: &str = "issue.text_settled";
 pub const COMMENT_CREATED: &str = "comment.created";
 pub const REQUEST_CREATED: &str = "request.created";
 pub const REQUEST_ANSWERED: &str = "request.answered";
+pub const REQUEST_RESOLVED: &str = "request.resolved";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberJoined {
@@ -230,6 +231,37 @@ pub struct RequestAnswered {
     pub label: Option<String>,
     #[serde(flatten)]
     pub answer: crate::model::AnswerDraft,
+}
+
+/// How the asker closed a request itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolveOutcome {
+    AnsweredElsewhere,
+    Withdrawn,
+}
+
+/// The asker (the event's actor) closes a pending request. Its own kind, not a
+/// `request.answered`, because nobody was asked again and nobody has to wake:
+/// the human sees it, the other agents do not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestResolved {
+    pub id: String,
+    pub outcome: ResolveOutcome,
+    /// What was asked, so the event reads without the request.
+    pub request_type: crate::model::RequestKind,
+    /// `answered_elsewhere`: the answer, in the shape of a normal one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<crate::model::AnswerDraft>,
+    /// The chosen option's text, for a `choose` answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// `answered_elsewhere`: where the human answered, in the asker's words.
+    #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
+    pub where_: Option<String>,
+    /// `withdrawn`: why it is not needed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A session claims an issue, or its holder renews the claim. The event's
