@@ -1,0 +1,16 @@
+[Unit]
+Description=Zirkular preview %i (per-PR instance, data copied from prod)
+After=network-online.target
+
+[Service]
+# One template serves every instance. deploy/preview.sh writes unit.env in the instance
+# directory: ZIRKULAR_HOME, ZIRKULAR_PORT and ZIRKULAR_PUBLIC_URL.
+EnvironmentFile=%h/.local/share/zirkular-previews/%i/unit.env
+ExecStart=%h/.local/share/zirkular-previews/%i/bin/zirkular serve --port ${ZIRKULAR_PORT} --bind 127.0.0.1
+MemoryMax=256M
+TasksMax=64
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
