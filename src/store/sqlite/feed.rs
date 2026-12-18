@@ -15,14 +15,23 @@ const INVOLVED: &str = "EXISTS (SELECT 1 FROM involvement i
                            AND (i.until_seq IS NULL OR e.seq <= i.until_seq))";
 
 /// What happened to one issue, oldest first. Reordering is not history, and
-/// neither is the marker that a run of saves has gone quiet.
+/// neither is the marker that a run of saves has gone quiet. A link is one
+/// event on the issue it was written from; the issue it points at has it too.
 pub fn history(conn: &Connection, issue_key: &str) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {EVENT_COLUMNS} FROM events
-         WHERE issue_key = ?1 AND kind != ?2 AND kind != ?3 ORDER BY seq"
+         WHERE (issue_key = ?1
+                OR (kind IN (?4, ?5) AND json_extract(payload, '$.to') = ?1))
+           AND kind != ?2 AND kind != ?3 ORDER BY seq"
     ))?;
     let rows = stmt.query_map(
-        params![issue_key, events::ISSUE_RANKED, events::ISSUE_TEXT_SETTLED],
+        params![
+            issue_key,
+            events::ISSUE_RANKED,
+            events::ISSUE_TEXT_SETTLED,
+            events::ISSUE_LINKED,
+            events::ISSUE_UNLINKED
+        ],
         event_from_row,
     )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -130,7 +139,7 @@ pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
 mod tests {
     use crate::apply::apply;
     use crate::events;
-    use crate::model::{Actor, Command, Event, IssueDraft, IssuePatch, Status};
+    use crate::model::{Actor, Command, Event, IssueDraft, IssuePatch, LinkRef, Relation, Status};
     use crate::store::{SqliteStore, Store};
 
     struct Team {
@@ -306,6 +315,68 @@ mod tests {
                 events::COMMENT_CREATED,
                 events::ISSUE_UPDATED
             ]
+        );
+    }
+
+    #[test]
+    fn a_link_is_in_the_history_of_both_issues_and_stored_once() {
+        let t = Team::new();
+        let (child, parent, other) = (
+            t.issue(&t.ann, None),
+            t.issue(&t.ann, None),
+            t.issue(&t.ann, None),
+        );
+        let link = |add: bool, relation: Relation| {
+            let refs = vec![LinkRef {
+                relation,
+                key: parent.clone(),
+            }];
+            let patch = if add {
+                IssuePatch {
+                    add_links: refs,
+                    ..IssuePatch::default()
+                }
+            } else {
+                IssuePatch {
+                    remove_links: refs,
+                    ..IssuePatch::default()
+                }
+            };
+            apply(
+                &t.store,
+                &t.ann,
+                Command::UpdateIssue {
+                    key: child.clone(),
+                    patch,
+                },
+            )
+            .unwrap();
+        };
+        link(true, Relation::Parent);
+        link(false, Relation::Parent);
+
+        let kinds = |key: &str| -> Vec<String> {
+            t.store
+                .issue_history(key)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.kind)
+                .collect()
+        };
+        let both = [
+            events::ISSUE_CREATED,
+            events::ISSUE_LINKED,
+            events::ISSUE_UNLINKED,
+        ];
+        assert_eq!(kinds(&child), both);
+        assert_eq!(kinds(&parent), both);
+        assert_eq!(kinds(&other), [events::ISSUE_CREATED]);
+        let log = t.store.events_after(0, 1000).unwrap();
+        assert_eq!(
+            log.iter()
+                .filter(|e| e.kind == events::ISSUE_LINKED)
+                .count(),
+            1
         );
     }
 

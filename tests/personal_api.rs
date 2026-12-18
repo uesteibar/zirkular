@@ -568,6 +568,32 @@ async fn links_inside_a_personal_project_work_for_its_owner_and_its_invited_agen
 }
 
 #[tokio::test]
+async fn a_personal_link_shows_in_the_history_of_both_issues_to_the_owner_and_to_nobody_else() {
+    let w = world().await;
+    let second = w.ana.issue(&w.project, "Second", "todo").await;
+    let (status, body) = w
+        .ana
+        .patch(&format!("/api/issues/{}", w.key), links("blocks", &second))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The other side of the link has the event, from the owner.
+    let (status, page) = w.ana.get(&format!("/api/issues/{second}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let kinds: Vec<_> = page["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["issue.created", "issue.linked"], "{page}");
+    // Anyone outside gets no page for either issue, so the link reveals nothing.
+    for key in [&w.key, &second] {
+        let (status, body) = w.cy.get(&format!("/api/issues/{key}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+}
+
+#[tokio::test]
 async fn the_mention_index_never_shows_a_personal_issue_to_someone_outside_it() {
     let m = mixed().await;
     let w = &m.w;

@@ -1543,6 +1543,11 @@ proptest! {
                 .iter()
                 .filter(|e| e.issue_key.as_deref() == Some(&issue.key))
                 .collect();
+            // A link is also in the history of the issue it points at.
+            let is_link_to_issue = |e: &Event| {
+                (e.kind == events::ISSUE_LINKED || e.kind == events::ISSUE_UNLINKED)
+                    && e.payload["to"].as_str() == Some(&issue.key)
+            };
             let last_edit = of_issue
                 .iter()
                 .filter(|e| !is_not_an_edit(&e.kind))
@@ -1552,8 +1557,13 @@ proptest! {
 
             let history = store.issue_history(&issue.key).unwrap();
             prop_assert!(history.iter().all(|e| e.kind != events::ISSUE_RANKED));
-            let expected: Vec<&Event> =
-                of_issue.into_iter().filter(|e| e.kind != events::ISSUE_RANKED).collect();
+            let expected: Vec<&Event> = events
+                .iter()
+                .filter(|e| {
+                    e.kind != events::ISSUE_RANKED
+                        && (e.issue_key.as_deref() == Some(&issue.key) || is_link_to_issue(e))
+                })
+                .collect();
             prop_assert_eq!(history.iter().collect::<Vec<_>>(), expected);
         }
     }
