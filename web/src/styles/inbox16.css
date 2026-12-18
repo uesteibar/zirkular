@@ -185,3 +185,8 @@ button.pill.send:hover{background:#2a2a2e}
   .sh-row.on{background:none}
   .th-pos .th-key{display:none}
 }
+
+/* mock marker */
+.mock-pill{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px 0 9px;border:0;border-radius:11px;background:var(--hover);color:var(--t3);font:500 11.5px/1 var(--font);cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+.mock-pill:hover{background:var(--sel);color:var(--t1)}
+.mock-pill .i{width:12px;height:12px}
