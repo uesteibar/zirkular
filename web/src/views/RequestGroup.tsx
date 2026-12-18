@@ -15,7 +15,7 @@ import { AnswerControls, TYPE_LABEL, type SentHandle } from './requests'
 
 type Group = Extract<InboxEntry, { kind: 'group' }>
 
-const noun = (n: number) => (n === 1 ? 'question' : 'questions')
+const noun = (n: number) => (n === 1 ? 'request' : 'requests')
 
 function useAgentNames(ids: string[]) {
   const members = useReplica((s) => s.view.members)

@@ -11,7 +11,7 @@ import { Rich } from '../ui/rich'
 import { isMobile, useUi } from '../ui/state'
 import { abs, rel, relLong, useNow } from '../ui/time'
 import { GroupDetail, GroupItem } from './RequestGroup'
-import { groupInbox, groupMemberIds, remembered, type InboxEntry } from './requestGroups'
+import { groupInbox, type InboxEntry } from './requestGroups'
 import { AnswerControls, AnswerText, ASKS, TYPE_LABEL } from './requests'
 
 const LEAVE_MS = 240
@@ -111,8 +111,7 @@ export function Inbox() {
   const navigate = useNavigate()
   const me = useSession((s) => s.member!.id)
   const requests = useReplica((s) => s.view.requests)
-  const { pending, answered } = useMemo(() => groupInbox(Object.values(requests), me, remembered), [requests, me])
-  for (const rid of groupMemberIds([...pending, ...answered])) remembered.add(rid)
+  const { pending, answered } = useMemo(() => groupInbox(Object.values(requests), me), [requests, me])
   const open = useUi((s) => s.answeredOpen)
   const toggleAnswered = useUi((s) => s.toggleAnswered)
   const [leaving, setLeaving] = useState<string | null>(null)

@@ -19,16 +19,15 @@ const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): Agent
 })
 const answered = (id: string, issue: string, created: number, at: number) =>
   req(id, issue, { state: 'answered', created_at: created, answer: { kind: 'answer', at, by: ME } as AgentRequest['answer'] })
-const none: ReadonlySet<string> = new Set()
 
 describe('groupInbox', () => {
   it('keeps one pending request on an issue as a plain row', () => {
-    const { pending } = groupInbox([req('a', 'ZIR-1')], ME, none)
+    const { pending } = groupInbox([req('a', 'ZIR-1')], ME)
     expect(pending).toEqual([{ kind: 'one', id: 'a', request: expect.objectContaining({ id: 'a' }) }])
   })
 
   it('groups two or more pending requests on one issue, in the order they were asked', () => {
-    const { pending } = groupInbox([req('b', 'ZIR-1', { created_at: 2 }), req('a', 'ZIR-1', { created_at: 1 })], ME, none)
+    const { pending } = groupInbox([req('b', 'ZIR-1', { created_at: 2 }), req('a', 'ZIR-1', { created_at: 1 })], ME)
     expect(pending).toHaveLength(1)
     expect(pending[0]).toMatchObject({ kind: 'group', id: groupId('ZIR-1'), issue_key: 'ZIR-1' })
     expect(pending[0]!.kind === 'group' && pending[0]!.requests.map((r) => r.id)).toEqual(['a', 'b'])
@@ -38,29 +37,54 @@ describe('groupInbox', () => {
     const { pending } = groupInbox(
       [req('a', 'ZIR-1'), req('b', 'ZIR-1', { to: 'someone' }), req('c', 'ZIR-2'), req('d', 'ZIR-2')],
       ME,
-      none,
     )
     expect(pending.map((e) => e.id)).toEqual(['a', groupId('ZIR-2')])
   })
 
-  it('keeps a group together while its answered members are remembered, even down to one pending', () => {
+  it('keeps a group together as members are answered, down to one pending', () => {
     const rs = [answered('a', 'ZIR-1', 1, 10), req('b', 'ZIR-1', { created_at: 2 })]
-    const { pending, answered: done } = groupInbox(rs, ME, new Set(['a', 'b']))
+    const { pending, answered: done } = groupInbox(rs, ME)
     expect(pending).toHaveLength(1)
     expect(pending[0]).toMatchObject({ kind: 'group' })
+    expect(pending[0]!.kind === 'group' && pending[0]!.requests.map((r) => r.id)).toEqual(['a', 'b'])
     expect(done).toEqual([])
   })
 
-  it('moves a group to answered once every member is answered, as one row', () => {
-    const rs = [answered('a', 'ZIR-1', 1, 10), answered('b', 'ZIR-1', 2, 12), answered('z', 'ZIR-3', 1, 5)]
-    const { pending, answered: done } = groupInbox(rs, ME, new Set(['a', 'b']))
-    expect(pending).toEqual([])
-    expect(done.map((e) => e.id)).toEqual(['z', groupId('ZIR-1')])
+  it('leaves out requests answered before the oldest pending one was asked', () => {
+    const rs = [answered('old', 'ZIR-1', 1, 3), answered('a', 'ZIR-1', 4, 10), req('b', 'ZIR-1', { created_at: 5 }), req('c', 'ZIR-1', { created_at: 6 })]
+    const { pending, answered: done } = groupInbox(rs, ME)
+    expect(pending[0]!.kind === 'group' && pending[0]!.requests.map((r) => r.id)).toEqual(['a', 'b', 'c'])
+    expect(done.map((e) => e.id)).toEqual(['old'])
   })
 
-  it('does not group requests that were never seen as a group once they are answered', () => {
-    const { answered: done } = groupInbox([answered('a', 'ZIR-1', 1, 10), answered('b', 'ZIR-1', 2, 12)], ME, none)
+  it('leaves out an older answer that only overlapped another answered member', () => {
+    const rs = [answered('y', 'ZIR-1', 1, 6), answered('x', 'ZIR-1', 5, 12), req('p', 'ZIR-1', { created_at: 8 }), req('q', 'ZIR-1', { created_at: 9 })]
+    const { pending, answered: done } = groupInbox(rs, ME)
+    expect(pending[0]!.kind === 'group' && pending[0]!.requests.map((r) => r.id)).toEqual(['x', 'p', 'q'])
+    expect(done.map((e) => e.id)).toEqual(['y'])
+  })
+
+  it('moves a group to answered once every member is answered, as one row, with no memory needed', () => {
+    const rs = [answered('a', 'ZIR-1', 1, 10), answered('b', 'ZIR-1', 2, 12), answered('z', 'ZIR-3', 1, 5)]
+    const { pending, answered: done } = groupInbox(rs, ME)
+    expect(pending).toEqual([])
+    expect(done.map((e) => e.id)).toEqual(['z', groupId('ZIR-1')])
+    expect(done[1]!.kind === 'group' && done[1]!.requests.map((r) => r.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps answered requests asked one after the other as separate rows', () => {
+    const { answered: done } = groupInbox([answered('a', 'ZIR-1', 1, 10), answered('b', 'ZIR-1', 11, 12)], ME)
     expect(done.map((e) => e.id)).toEqual(['a', 'b'])
+  })
+})
+
+describe('older groups', () => {
+  it('gives an older group of the same issue its own id, so rows stay distinct', () => {
+    const rs = [answered('a', 'ZIR-1', 1, 4), answered('b', 'ZIR-1', 2, 5), req('c', 'ZIR-1', { created_at: 8 }), req('d', 'ZIR-1', { created_at: 9 })]
+    const { pending, answered: done } = groupInbox(rs, ME)
+    expect(pending.map((e) => e.id)).toEqual([groupId('ZIR-1')])
+    expect(done.map((e) => e.id)).toEqual([groupId('ZIR-1', 'a')])
+    expect(groupIssueKey(done[0]!.id)).toBe('ZIR-1')
   })
 })
 
