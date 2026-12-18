@@ -88,6 +88,7 @@ function SubRow({ parentKey, issueKey }: { parentKey: string; issueKey: string }
   return (
     <div
       className="rl-sub-row"
+      data-key={issueKey}
       role="link"
       tabIndex={-1}
       onClick={(e) => {

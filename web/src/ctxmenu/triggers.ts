@@ -1,8 +1,8 @@
 import { useReplica } from '../replica/store'
 import { closeCtx, openCtx, useCtx, type CtxOrigin } from './store'
 
-/** What a context menu hangs from: the list row and the board card, both carrying the issue key. */
-const ROW = '.row[data-key], .kcard[data-key]'
+/** What a context menu hangs from: the list row, the board card and the sub-issue row, all carrying the issue key. */
+const ROW = '.row[data-key], .kcard[data-key], .rl-sub-row[data-key]'
 const SELECTED_ROW = '.content .row.sel'
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]'
 
