@@ -7,6 +7,7 @@ import './styles/app.css'
 import './styles/shell.css'
 import './styles/editor.css'
 import './styles/backlog.css'
+import './styles/inbox16.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

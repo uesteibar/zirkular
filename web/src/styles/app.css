@@ -503,7 +503,7 @@ pre.snippet .c{color:#8b8b94}
   .inbox.has-sel .ib-detail{display:block;height:100%}
   .ib-list{border-right:0;height:100%}
   .ib-inner{padding:18px 16px 28px}
-  .ib-inner:not(.gq-form) .ans-row{position:sticky;bottom:0;background:linear-gradient(transparent,#fff 30%);padding-top:14px}
+  .ib-inner:not(.grp) .ans-row{position:sticky;bottom:0;background:linear-gradient(transparent,#fff 30%);padding-top:14px}
   .ib-inner .ans-row .btn{flex:1;height:42px;font-size:14px}
   .hint{display:none}
   .top .right .seg .lbl{display:none}

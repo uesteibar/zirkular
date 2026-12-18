@@ -1,0 +1,284 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
+import { UNDO_WINDOW_MS } from '../../replica/actions'
+import { useReplica } from '../../replica/store'
+import type { AgentRequest } from '../../replica/types'
+import { path } from '../../shell/routes'
+import { Icon, StatusIcon } from '../../ui/icons'
+import { Av, AvLink, NameLink, useMember } from '../../ui/people'
+import { abs, rel, relLong } from '../../ui/time'
+import { showToast } from '../../ui/toast'
+import { keyGuard } from '../keyGuard'
+import { answeredCount, askers, type InboxEntry } from '../requestGroups'
+import { sendAnswer, type SentHandle } from '../requests'
+import { acceptLabel, openLabel, openOf, recommendedPicks } from './groupModel'
+import { inboxTo, type Variant } from './variant'
+import type { AnswerInput } from '../../replica/actions'
+
+export type Group = Extract<InboxEntry, { kind: 'group' }>
+
+const noun = (n: number) => (n === 1 ? 'request' : 'requests')
+export const requestsLabel = (n: number) => `${n} ${noun(n)}`
+
+export function useAgentNames(ids: string[]) {
+  const members = useReplica((s) => s.view.members)
+  const names = ids.map((id) => members[id]?.short ?? 'An agent')
+  if (names.length <= 2) return names.join(' and ')
+  return `${names[0]} and ${names.length - 1} more`
+}
+
+/** One pip per request: hollow while open, filled once answered. */
+export function Pips({ rs }: { rs: AgentRequest[] }) {
+  return (
+    <span className="pips" aria-hidden="true">
+      {rs.map((r) => (
+        <i key={r.id} className={'pip' + (r.state === 'answered' ? ' on' : '')} />
+      ))}
+    </span>
+  )
+}
+
+/** Where a group row leads: C opens its first open request, the others the whole group. */
+export const groupTarget = (g: Group, variant: Variant) => (variant === 'c' ? (openOf(g.requests)[0] ?? g.requests[0]!).id : g.id)
+
+/** The inbox row for several requests on one issue, the same in every variant. */
+export function GroupRow({
+  g,
+  variant,
+  on,
+  done,
+  leaving,
+  fold,
+  children,
+}: {
+  g: Group
+  variant: Variant
+  on: boolean
+  done?: boolean
+  leaving?: boolean
+  /** C: the row can fold its requests away. */
+  fold?: { open: boolean; toggle: () => void }
+  /** C: the requests, as child rows. */
+  children?: ReactNode
+}) {
+  const issue = useReplica((s) => s.view.issues[g.issue_key])
+  const from = askers(g.requests)
+  const first = useMember(from[0])
+  const second = useMember(from[1])
+  const names = useAgentNames(from)
+  const newest = Math.max(...g.requests.map((r) => (done ? (r.answer?.at ?? r.created_at) : r.created_at)))
+  return (
+    <div className={'ib-group' + (fold?.open ? ' open' : '')} data-item={g.id} aria-hidden={leaving || undefined}>
+      <Link className={'ib-item group' + (on ? ' on' : '') + (done ? ' done' : '')} to={inboxTo(variant, groupTarget(g, variant))}>
+        {second ? (
+          <span className="ib-stack">
+            <Av member={first} size="s16" />
+            <Av member={second} size="s16" />
+          </span>
+        ) : (
+          <Av member={first} size="s28" />
+        )}
+        <div style={{ minWidth: 0 }}>
+          <div className="ib-l1">
+            <b>{names}</b>
+            <span>{requestsLabel(g.requests.length)}</span>
+            <span className="time" data-tip={abs(newest)}>
+              {rel(newest)}
+            </span>
+          </div>
+          <div className="ib-l2">{issue?.title ?? g.issue_key}</div>
+          <div className="ib-l3 pv">
+            <Pips rs={g.requests} />
+            <span className="pv-n">{openLabel(g.requests)}</span>
+            <span className="key">{g.issue_key}</span>
+          </div>
+        </div>
+      </Link>
+      {fold && (
+        <button
+          className="ib-fold"
+          aria-expanded={fold.open}
+          aria-label={fold.open ? 'Hide the requests' : 'Show the requests'}
+          onClick={fold.toggle}
+        >
+          <Icon name="chevron-down" size="sm" />
+        </button>
+      )}
+      {fold?.open && children}
+    </div>
+  )
+}
+
+/** Who asks, how many, and the issue it is about: the top of every group detail. */
+export function GroupHead({ g, slim }: { g: Group; slim?: boolean }) {
+  const issue = useReplica((s) => s.view.issues[g.issue_key])
+  const epic = useReplica((s) => (issue?.epic_id ? s.view.epics[issue.epic_id] : undefined))
+  const rs = g.requests
+  const ids = askers(rs)
+  const newest = Math.max(...rs.map((r) => r.created_at))
+  return (
+    <>
+      <div className="ib-from">
+        <AvLink id={ids[0]!} size="s28" />
+        <span className="ev-in">
+          {ids.map((id, i) => (
+            <span key={id}>
+              {i > 0 && ', '}
+              <NameLink id={id} />
+            </span>
+          ))}{' '}
+          {ids.length > 1 ? 'have' : 'has'} {requestsLabel(rs.length)}
+        </span>
+        <span className="time" data-tip={abs(newest)}>
+          {relLong(newest)}
+        </span>
+      </div>
+      {issue && !slim && (
+        <Link className="ib-issue" to={path.issue(issue.key)}>
+          <StatusIcon status={issue.status} />
+          <span className="key">{issue.key}</span>
+          <span className="r-title">
+            <span>{issue.title}</span>
+          </span>
+          {epic && (
+            <span className="chip">
+              <Icon name="layers" />
+              {epic.name}
+            </span>
+          )}
+          <Icon name="chevron-right" size="sm" />
+        </Link>
+      )}
+    </>
+  )
+}
+
+/** "2 of 4 answered" on the left, the one quiet bulk action on the right. */
+export function GroupBar({ rs, accept }: { rs: AgentRequest[]; accept: () => void }) {
+  const picks = recommendedPicks(rs).length
+  const open = openOf(rs).length
+  return (
+    <div className="grp-bar">
+      <span className="grp-count" role="status">
+        {open ? `${answeredCount(rs)} of ${rs.length} answered` : `All ${rs.length} answered`}
+      </span>
+      {picks > 0 && <AcceptRecommended n={picks} accept={accept} />}
+    </div>
+  )
+}
+
+export function AcceptRecommended({ n, accept }: { n: number; accept: () => void }) {
+  return (
+    <button className="grp-accept" onClick={accept}>
+      <Icon name="check" size="sm" />
+      {acceptLabel(n)}
+    </button>
+  )
+}
+
+/** "Unai · 2m": who answered and when. */
+export function AnsweredBy({ r }: { r: AgentRequest }) {
+  const by = useMember(r.answer?.by)?.short
+  if (!r.answer) return null
+  return (
+    <span className="by" data-tip={abs(r.answer.at)}>
+      {by} · {rel(r.answer.at)}
+    </span>
+  )
+}
+
+type Sent = { handle: SentHandle; at: number }
+
+/**
+ * Sending from a form that shows each answer itself: no toast per answer, an Undo on the line for
+ * the length of the window, and one toast with one Undo for "Accept recommended".
+ */
+export function useAnswers(rs: AgentRequest[]) {
+  const sent = useRef(new Map<string, Sent>())
+  const [, bump] = useState(0)
+  const rsRef = useRef(rs)
+  rsRef.current = rs
+
+  // The Undo on a line goes away when its window closes.
+  useEffect(() => {
+    const live = [...sent.current.values()].map((s) => s.at + UNDO_WINDOW_MS - Date.now()).filter((ms) => ms > 0)
+    if (!live.length) return
+    const t = setTimeout(() => bump((n) => n + 1), Math.min(...live) + 30)
+    return () => clearTimeout(t)
+  })
+
+  const agentOf = (r: AgentRequest) => useReplica.getState().view.members[r.from]?.short ?? 'the agent'
+
+  const send = (r: AgentRequest, a: AnswerInput) => {
+    const handle = sendAnswer(r, a, agentOf(r), { undone: () => {}, quiet: true })
+    if (handle) sent.current.set(r.id, { handle, at: Date.now() })
+    return handle
+  }
+  const undo = (r: AgentRequest) => {
+    sent.current.get(r.id)?.handle.cancel()
+    sent.current.delete(r.id)
+    keyGuard.focusMoved(Date.now())
+    bump((n) => n + 1)
+  }
+  const undoable = (r: AgentRequest) => {
+    const s = sent.current.get(r.id)
+    return r.state === 'answered' && !!s && Date.now() - s.at < UNDO_WINDOW_MS
+  }
+  const accept = (after?: (picked: AgentRequest[]) => void) => {
+    const picks = recommendedPicks(rsRef.current)
+    const done = picks.flatMap((p) => {
+      const h = send(p.request, { kind: 'choose', index: p.index })
+      return h ? [{ r: p.request, h }] : []
+    })
+    if (!done.length) return
+    showToast(`${done.length} recommended ${done.length === 1 ? 'answer' : 'answers'} sent`, 'check', () => {
+      for (const d of done) undo(d.r)
+    })
+    after?.(done.map((d) => d.r))
+  }
+  return { send, undo, undoable, accept }
+}
+
+const TYPING = /^(input|textarea|select)$/i
+const CLICKABLE = /^(button|a)$/i
+
+export type KeyHandlers = {
+  /** ↑ ↓ J K. */
+  move: (dir: 1 | -1) => void
+  /** 1–9. */
+  digit?: (n: number) => void
+  enter?: () => void
+}
+
+/**
+ * The keys every variant shares. Held keys are ignored, and so are answer keys for a moment after
+ * focus moved on by itself, so a second press cannot answer the next question. Esc is the
+ * shell's: it closes the group.
+ */
+export function useGroupKeys(h: KeyHandlers) {
+  const ref = useRef(h)
+  ref.current = h
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      const t = e.target as HTMLElement
+      if (TYPING.test(t.tagName)) return
+      const k = e.key.toLowerCase()
+      const move = k === 'arrowdown' || k === 'j' ? 1 : k === 'arrowup' || k === 'k' ? -1 : 0
+      if (move) {
+        e.preventDefault()
+        if (!e.repeat) ref.current.move(move)
+      } else if (/^[1-9]$/.test(k) && ref.current.digit) {
+        if (keyGuard.blocked(Date.now(), e.repeat)) return
+        e.preventDefault()
+        ref.current.digit(Number(k))
+      } else if (k === 'enter' && ref.current.enter && !CLICKABLE.test(t.tagName)) {
+        if (keyGuard.blocked(Date.now(), e.repeat)) return
+        e.preventDefault()
+        ref.current.enter()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+}

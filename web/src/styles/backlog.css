@@ -1,62 +1,16 @@
-/* ZIR-16: several requests on one issue, one form */
+/* ZIR-16: several requests on one issue. Three layouts to choose from: A agenda, B decision sheet, C threaded list. */
 .ib-stack{position:relative;width:28px;height:28px;flex:none}
 .ib-stack .av{position:absolute;box-shadow:0 0 0 2px #fff}
 .ib-stack .av:first-child{top:0;left:0}
 .ib-stack .av:last-child{bottom:0;right:0}
 .ib-item.on .ib-stack .av{box-shadow:0 0 0 2px var(--hover)}
-.ib-l3.pv .pv-t{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ib-l3.pv .more{flex:none;color:var(--t4)}
+.ib-l3.pv .pv-n{flex:none}
 
-.gq-form{max-width:660px}
-.gq-form .ib-issue{margin-top:16px;margin-bottom:18px}
-.gq-count{font-size:12.5px;color:var(--t3);margin:0 0 6px;font-variant-numeric:tabular-nums}
-.gq-all{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:13px;color:var(--t3)}
-.gq-all .i{color:var(--t2);flex:none}
-.gq-list{display:flex;flex-direction:column}
-.gq{position:relative;padding:18px 0 22px;border-top:1px solid var(--line);outline:none}
-.gq:first-child{border-top:0;padding-top:4px}
-.gq-h{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--t3);font-variant-numeric:tabular-nums}
-.gq-h .time{margin-left:auto}
-.gq-t{font-size:16px;line-height:1.35;font-weight:600;letter-spacing:-.01em;margin:8px 0 8px;text-wrap:balance}
-/* The section being answered is in ink; the ones waiting are in secondary text. */
-.gq:not(.on):not(.done) .gq-t,.gq:not(.on):not(.done) .gq-body{color:var(--t2)}
-.gq-form .ans-row{position:static;background:none;padding-top:0}
-
-/* An answered section: question, answer, who and when, on two lines. */
-.gq.done{padding:10px 0;font-size:13.5px;border-top:1px solid var(--line);cursor:pointer}
-.gq.done:first-child{border-top:0}
-.gq-l1,.gq-l2{display:flex;align-items:baseline;gap:12px;min-width:0}
-.gq-q{flex:1;min-width:0;border:0;background:none;padding:0;font:inherit;color:var(--t3);text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gq.done:hover .gq-q,.gq.open .gq-q{color:var(--t2)}
-.gq-q:focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-radius:3px}
-.gq.open .gq-q{white-space:normal;color:var(--t1);font-weight:500}
-.gq-by{flex:none;font-size:12px;color:var(--t3);font-variant-numeric:tabular-nums}
-.gq-l2{margin-top:2px}
-.gq-a{flex:0 1 auto;min-width:0;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gq-note{flex:1;min-width:0;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gq-undo{margin-left:auto;flex:none;border:0;background:none;padding:2px 0;font:inherit;font-size:13px;color:var(--t3);cursor:pointer;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
-.gq-undo:hover{color:var(--t1)}
-.gq-full{display:flex;flex-direction:column;gap:12px;margin:12px 0 4px;cursor:auto}
-.gq-full .gq-body{margin:0;padding:0}
-.gq-full .gq-body > :last-child{margin-bottom:0}
-.gq-opts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
-.gq-opts li{display:flex;align-items:center;gap:8px;padding:4px 0;color:var(--t3)}
-.gq-opts li.on{color:var(--t1)}
-.gq-opts .mk{width:16px;flex:none;display:grid;place-items:center}
-.gq-opts .rec{margin-left:auto;font-size:11.5px;color:var(--t3);white-space:nowrap}
-.gq-fullans{margin:0;white-space:pre-wrap;color:var(--t1)}
-.gq-fullans.sub{color:var(--t3)}
 .top-count{font-size:12.5px;color:var(--t3);padding-right:6px;font-variant-numeric:tabular-nums}
 /* A key cap is a key: none on a phone, where there is no keyboard. */
 @media (hover:none) and (pointer:coarse){
   .opt-n,.hint{display:none}
   .opts.caps .opt .rec{margin-left:0}
-}
-@media (max-width:760px){
-  .gq{padding:16px 0 20px}
-  .gq.done{padding:12px 0;min-height:44px}
-  .gq-undo{padding:10px 8px;margin:-10px -8px -10px auto}
-  .gq-form .ib-issue .chip{display:none}
 }
 
 /* A toast sits at left:50%, which squeezes it to half the width on a phone. */
