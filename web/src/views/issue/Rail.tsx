@@ -74,7 +74,7 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
         </MenuButton>
         <button type="button" className={'pick' + (issue.due_date ? '' : ' muted')} title="Change due date" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
           <Icon name="calendar" size="sm" />
-          <span>{issue.due_date ? dueLabel(issue.due_date, now) : 'No due date'}</span>
+          <span>{issue.due_date ? `Due ${dueLabel(issue.due_date, now)}` : 'No due date'}</span>
         </button>
         <ClaimLine issue={issue} />
       </RailSection>

@@ -844,9 +844,9 @@ a.pick{text-decoration:none}
 .chip.due-chip.overdue{color:var(--t1);font-weight:500}
 .chip.due-chip.overdue .i{color:var(--t1)}
 .chip.due-chip.closed,.chip.due-chip.closed .i{color:var(--t3)}
-.due-pop{width:268px;padding:8px}
+.due-pop:not(.pop-sheet){width:268px;padding:8px}
 .due-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
-.due-month{font-size:var(--fs-md);font-weight:500;color:var(--t1)}
+.due-month{flex:1;text-align:center;font-size:var(--fs-md);font-weight:500;color:var(--t1)}
 .due-wk,.due-week{display:grid;grid-template-columns:repeat(7,1fr);justify-items:center}
 .due-wk span{font-size:var(--fs-xs);color:var(--t3);line-height:26px}
 .due-day,.due-pad{width:34px;height:34px}

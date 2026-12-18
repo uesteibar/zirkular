@@ -13,6 +13,7 @@ import { openMenu } from '../ui/menu'
 import { Av, AvLink, Mention, NameLink, useMember } from '../ui/people'
 import { Rich } from '../ui/rich'
 import { isMobile, usePhone, useUi } from '../ui/state'
+import { openDuePicker } from '../ui/DueDatePicker'
 import { dueLabel } from '../ui/dueDate'
 import { abs, rel, relLong, useNow } from '../ui/time'
 import { orderedActivity } from './activityOrder'
@@ -439,6 +440,10 @@ export function Issue() {
                   <Icon name="layers" />
                   <span>{epic ? epic.name : 'Epic'}</span>
                 </MenuButton>
+                <button type="button" className="chip" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
+                  <Icon name="calendar" />
+                  <span>{issue.due_date ? `Due ${dueLabel(issue.due_date)}` : 'Due date'}</span>
+                </button>
                 <LabelChips issue={issue} />
                 <MenuButton kind="labels" issueKey={issue.key} className="chip">
                   <Icon name="plus" />
