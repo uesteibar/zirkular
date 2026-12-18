@@ -32,9 +32,9 @@ export function Topbar({ crumbs, right, back, root }: Props) {
 export const Sep = () => <span className="sep hide-m">/</span>
 
 /** The sidebar `+` creates issues on a desktop; this is the labeled way in on a phone, where there is no sidebar. */
-export function NewIssueButton() {
+export function NewIssueButton({ iconOnly = false }: { /** On a phone, a bar that is already full keeps just the plus. */ iconOnly?: boolean }) {
   return (
-    <button className="btn show-m" data-act="new-issue" onClick={() => requestNewIssue()} title="New issue (C)">
+    <button className={'btn show-m' + (iconOnly ? ' icon-only-m' : '')} aria-label="New issue" data-act="new-issue" onClick={() => requestNewIssue()} title="New issue (C)">
       <Icon name="plus" size="sm" />
       <span className="lbl">New issue</span>
     </button>

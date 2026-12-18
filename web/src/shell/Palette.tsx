@@ -6,6 +6,7 @@ import { AvById, Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { paletteResults, type Command } from './paletteItems'
 import { path } from './routes'
+import { openNewEpic } from './epics'
 import { removeIssue } from '../views/removeIssue'
 import { requestNewIssue } from './Topbar'
 
@@ -14,7 +15,9 @@ type Entry = { key: string; run: () => void; node: ReactNode }
 /** ⌘K. The input is never re-rendered while typing: only the list below it is. */
 export function Palette() {
   const navigate = useNavigate()
-  const openIssue = matchPath('/issue/:key', useLocation().pathname)?.params.key ?? null
+  const here = useLocation().pathname
+  const openIssue = matchPath('/issue/:key', here)?.params.key ?? null
+  const projectId = matchPath('/project/:id/*', here)?.params.id ?? (openIssue ? useReplica.getState().view.issues[openIssue]?.project_id : null) ?? null
   const close = () => useUi.getState().setPalette(false)
   const view = useReplica((s) => s.view)
   const unclaimedOnly = useUi((s) => s.unclaimedOnly)
@@ -22,7 +25,7 @@ export function Palette() {
   const [sel, setSel] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const { commands, issues, members } = useMemo(() => paletteResults(view, query, openIssue, unclaimedOnly), [view, query, openIssue, unclaimedOnly])
+  const { commands, issues, members } = useMemo(() => paletteResults(view, query, openIssue, unclaimedOnly, projectId), [view, query, openIssue, unclaimedOnly, projectId])
 
   const go = (to: string) => {
     close()
@@ -32,6 +35,7 @@ export function Palette() {
     close()
     if (c.to) void navigate(c.to)
     else if (c.id === 'delete-issue' && openIssue) removeIssue(openIssue, navigate)
+    else if (c.id === 'create-epic' && projectId) openNewEpic({ projectId, anchor: document.querySelector('.epic-add') })
     else if (c.id === 'unclaimed') useUi.getState().toggleUnclaimedOnly()
     else if (c.id === 'new-project') useUi.getState().setNewProject(true)
     else if (c.id === 'connect') useUi.getState().setConnect(true)

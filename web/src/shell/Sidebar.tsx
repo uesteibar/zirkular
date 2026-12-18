@@ -12,7 +12,9 @@ import { requestNewIssue } from './Topbar'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { renameProject } from '../replica/actions'
-import type { Project } from '../replica/types'
+import type { Epic, Project } from '../replica/types'
+import { useEpicUi } from './epics'
+import { EpicRenameRow, openEpicMenu } from './EpicUi'
 import { openProjectMenu, useRowMenu } from './projectMenu'
 
 /** A counter that nudges whenever its number changes. */
@@ -148,16 +150,7 @@ export function Sidebar() {
           <div key={p.id} style={{ display: 'contents' }}>
             <ProjectRow project={p} open={open} active={on(path.project(p.id), true)} onToggle={() => toggleProject(p.id)} />
             {open &&
-              projectEpics(view, p.id).map((e) => (
-                <Link
-                  key={e.id}
-                  className={cls(on(path.project(p.id, e.id), true), ' sub')}
-                  to={path.project(p.id, e.id)}
-                >
-                  <Icon name="layers" size="sm" />
-                  <span>{e.name}</span>
-                </Link>
-              ))}
+              projectEpics(view, p.id).map((e) => <EpicRow key={e.id} epic={e} active={on(path.project(p.id, e.id), true)} />)}
           </div>
         )
       })}
@@ -171,6 +164,24 @@ export function Sidebar() {
         <BuildLine />
       </div>
     </aside>
+  )
+}
+
+/** A sidebar epic: a hover `…` or a right-click for Rename and Delete epic…. */
+function EpicRow({ epic: e, active }: { epic: Epic; active: boolean }) {
+  const renaming = useEpicUi((s) => s.renaming === e.id)
+  const menu = useRowMenu(e.id, (id, anchor) => openEpicMenu(id, anchor, 'row'))
+  if (renaming) return <EpicRenameRow epic={e} />
+  return (
+    <div className="nav-row" {...menu}>
+      <Link className={`nav-item sub${active ? ' on' : ''}`} to={path.project(e.project_id, e.id)}>
+        <Icon name="layers" size="sm" />
+        <span className="nav-name">{e.name}</span>
+      </Link>
+      <button className="row-more" aria-label={`${e.name} menu`} onClick={(ev) => openEpicMenu(e.id, ev.currentTarget, 'row')}>
+        <Icon name="ellipsis" size="sm" />
+      </button>
+    </div>
   )
 }
 
