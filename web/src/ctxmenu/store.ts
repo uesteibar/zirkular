@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { IssueMenuKind } from '../shell/issueMenus'
-import { closeMenu } from '../ui/menu'
+import { closeMenu, MENU_OPEN_ATTR } from '../ui/menu'
 
 export type CtxOrigin = 'mouse' | 'keyboard' | 'touch'
 
@@ -12,6 +12,8 @@ export type CtxOpen = {
   origin: CtxOrigin
   /** A bottom sheet: on a phone, and after a long press. */
   sheet: boolean
+  /** The row or card it was opened on, held highlighted while the menu is open. */
+  row: Element
 }
 
 /** The open submenu. `inside`: the keyboard is in it, not in the menu it hangs from. */
@@ -28,14 +30,25 @@ export const useCtx = create<CtxStore>(() => ({ open: null, active: -1, sub: nul
 
 const set = useCtx.setState
 
+let held: Element | null = null
+
+function hold(row: Element | null) {
+  held?.removeAttribute(MENU_OPEN_ATTR)
+  row?.setAttribute(MENU_OPEN_ATTR, '')
+  held = row
+}
+
 export function openCtx(open: CtxOpen) {
   closeMenu()
+  hold(open.row)
   // A menu opened from the keyboard starts on its first row; one opened by a pointer on none.
   set({ open, active: open.origin === 'keyboard' ? 0 : -1, sub: null })
 }
 
 export function closeCtx() {
-  if (useCtx.getState().open) set({ open: null, active: -1, sub: null })
+  if (!useCtx.getState().open) return
+  hold(null)
+  set({ open: null, active: -1, sub: null })
 }
 
 export const setActive = (active: number) => set({ active })

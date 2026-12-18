@@ -24,7 +24,12 @@ describe('a property menu opened from a card', () => {
 
   it('hangs from the control that was clicked, not from the card', () => {
     const card = { getBoundingClientRect: () => rect(100, 40, 340, 120) }
-    const chip = { closest: (sel: string) => (sel === '.kcard' ? card : null), getBoundingClientRect: () => rect(180, 150, 80, 24) } as unknown as Element
+    const chip = {
+      closest: (sel: string) => (sel === '.kcard' ? card : null),
+      getBoundingClientRect: () => rect(180, 150, 80, 24),
+      setAttribute: () => {},
+      removeAttribute: () => {},
+    } as unknown as Element
 
     openIssueMenu('labels', 'ZIR-1', chip)
 

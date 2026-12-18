@@ -24,10 +24,10 @@ let echoes = false
 /** A mouse open has no echo: only a long press or a key is followed by a contextmenu event of its own. */
 const justOpened = () => echoes && Date.now() - lastOpenAt < ECHO_GUARD_MS
 
-function open(key: string, x: number, y: number, origin: CtxOrigin, sheet: boolean) {
+function open(row: Element, key: string, x: number, y: number, origin: CtxOrigin, sheet: boolean) {
   lastOpenAt = Date.now()
   echoes = origin !== 'mouse'
-  openCtx({ key, x, y, origin, sheet })
+  openCtx({ key, x, y, origin, sheet, row })
 }
 
 /** The release of a long press must not be taken as a click on the row under the finger; a new press ends the guard. */
@@ -75,7 +75,7 @@ export function installContextTriggers(): () => void {
       document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: p.id, pointerType: 'touch', bubbles: true }))
       swallowNextClick()
       navigator.vibrate?.(8)
-      open(key, p.x, p.y, 'touch', true)
+      open(row, key, p.x, p.y, 'touch', true)
     }, LONG_PRESS_MS)
     press = p
   }
@@ -89,13 +89,13 @@ export function installContextTriggers(): () => void {
     if (target.closest(EDITABLE)) return
     const row = target.closest(ROW)
     const key = issueKey(row)
-    if (!key) return
+    if (!row || !key) return
     e.preventDefault()
     // The echo of a press already handled (touch long press, or the key below).
     if (justOpened()) return
     const touch = pointerType === 'touch'
     clearPress()
-    open(key, e.clientX, e.clientY, touch ? 'touch' : 'mouse', touch)
+    open(row, key, e.clientX, e.clientY, touch ? 'touch' : 'mouse', touch)
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -108,7 +108,7 @@ export function installContextTriggers(): () => void {
     e.preventDefault()
     e.stopImmediatePropagation()
     const r = row.getBoundingClientRect()
-    open(key, r.left + Math.min(r.width / 2, 120), r.top + r.height / 2, 'keyboard', false)
+    open(row, key, r.left + Math.min(r.width / 2, 120), r.top + r.height / 2, 'keyboard', false)
   }
 
   const onOver = (e: MouseEvent) => {

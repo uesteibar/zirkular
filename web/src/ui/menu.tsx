@@ -62,18 +62,30 @@ const REOPEN_GUARD_MS = 250
 /** Where typing `@` opens the mention menu: a press there only closes it, and the caret stays. */
 const MENTION_HOSTS = '.ed-desc, .ed-comment'
 
+/** Marks the control whose menu is open, so it reads as pressed until the menu closes. */
+export const MENU_OPEN_ATTR = 'data-menu-open'
+let opener: Element | null = null
+
+function markOpener(el: Element | null) {
+  opener?.removeAttribute(MENU_OPEN_ATTR)
+  el?.setAttribute(MENU_OPEN_ATTR, '')
+  opener = el
+}
+
 /** Pressing the opener of a menu that just closed (the press that closed it) must not reopen it. */
 export function openMenu(anchor: Element, cfg: MenuConfig) {
   const { lastClosed } = useMenu.getState()
   if (lastClosed && lastClosed.sig === cfg.sig && Date.now() - lastClosed.at < REOPEN_GUARD_MS) return
   const current = cfg.startOnSelected ? cfg.selected()[0] : undefined
   const active = Math.max(0, current === undefined ? 0 : cfg.items.findIndex((x) => x.id === current))
+  markOpener(anchor)
   useMenu.setState({ menu: { ...cfg, anchor: anchor.getBoundingClientRect(), q: '', active } })
 }
 
 export function closeMenu() {
   const { menu } = useMenu.getState()
   if (!menu) return
+  markOpener(null)
   useMenu.setState({ menu: null, lastClosed: { sig: menu.sig, at: Date.now() } })
   menu.onClose?.()
 }

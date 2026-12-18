@@ -7,7 +7,11 @@ import { useSession } from '../session'
 import { closeMenu, useMenu } from '../ui/menu'
 import { openPersonalMenu } from './personalProject'
 
-const anchor = { getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }) } as unknown as Element
+const anchor = {
+  getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  setAttribute: () => {},
+  removeAttribute: () => {},
+} as unknown as Element
 const joined = (id: string, kind: 'human' | 'agent', short: string): LogEvent => ({
   seq: id === 'u1' ? 1 : id === 'a1' ? 2 : 3,
   at: 1,
