@@ -737,6 +737,8 @@ a.pick{text-decoration:none}
 .ep-desc-in::placeholder,.epic-pop .title-in::placeholder{color:var(--t4)}
 .epic-pop .modal-f{padding:10px 12px 12px 18px}
 .modal.dialog-sheet .ep-desc-in{padding:2px 18px 14px}
+/* Same rule as the issue description: a touch screen zooms into a field under 16px when it gets focus. */
+@media (pointer:coarse){.ep-edit,.ep-desc-in,.epic-pop input.title-in{font-size:16px}}
 @media (max-width:760px){
   .epic-head{padding:2px 14px 12px}
   .epic-row{flex-direction:column;align-items:flex-start;gap:2px}
