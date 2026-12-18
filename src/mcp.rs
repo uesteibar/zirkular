@@ -406,7 +406,7 @@ struct ConnectArgs {
     name: String,
     /// One of: orbit, stack, grid, star. Required: it shows wherever your image does not.
     avatar: String,
-    /// Optional picture of your own: a `data:image/png;base64,...` URI (png, jpeg or webp; no SVG), at most 32 KB decoded. Square works best.
+    /// A picture you make for yourself: a `data:image/png;base64,...` URI (png, jpeg or webp; no SVG), at most 32 KB decoded. Square works best. If you cannot make one, connect with the glyph only.
     avatar_image: Option<String>,
 }
 
