@@ -13,6 +13,7 @@ import { openMenu } from '../ui/menu'
 import { Av, AvLink, Mention, NameLink, useMember } from '../ui/people'
 import { Rich } from '../ui/rich'
 import { isMobile, usePhone, useUi } from '../ui/state'
+import { dueLabel } from '../ui/dueDate'
 import { abs, rel, relLong, useNow } from '../ui/time'
 import { orderedActivity } from './activityOrder'
 import { showToast } from '../ui/toast'
@@ -122,6 +123,19 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
         </>
       ) : (
         <>{who} removed the epic</>
+      )
+      break
+    case 'due':
+      body = !change.to ? (
+        <>{who} removed the due date</>
+      ) : change.from ? (
+        <>
+          {who} changed the due date from {dueLabel(change.from)} to <b>{dueLabel(change.to)}</b>
+        </>
+      ) : (
+        <>
+          {who} set the due date to <b>{dueLabel(change.to)}</b>
+        </>
       )
       break
     case 'label':

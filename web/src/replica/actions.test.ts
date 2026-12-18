@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Member } from '../api'
 import { useSession } from '../session'
-import { answerRequest, createEpic, deleteEpic, deleteIssue, deleteProject, describeEpic, inviteAgent, removeAgent, renameEpic, renameProject, updateIssue } from './actions'
+import { answerRequest, createEpic, deleteEpic, deleteIssue, deleteProject, describeEpic, inviteAgent, removeAgent, renameEpic, renameProject, setDueDate, updateIssue } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
+import { useToast } from '../ui/toast'
 
 const created: LogEvent = {
   seq: 1,
@@ -243,5 +244,34 @@ describe('epics', () => {
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
     await updateIssue('ZIR-1', { epic_id: null })
     expect(send).toHaveBeenCalledWith('ZIR-1', { epic_id: null })
+  })
+})
+
+describe('setDueDate', () => {
+  beforeEach(() => {
+    const base = applyEvents(EMPTY_REPLICA, [created])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+    useToast.setState({ toast: null })
+  })
+  const dueOf = () => useReplica.getState().view.issues['ZIR-1']!.due_date
+
+  it('shows the day at once, writes it, and Undo writes the day it was before', async () => {
+    const set: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'issue.updated', issue_key: 'ZIR-1', payload: { due_date: { from: null, to: '2026-12-20' } } }
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [set] })
+    const pending = setDueDate('ZIR-1', '2026-12-20')
+    expect(dueOf()).toBe('2026-12-20')
+    await pending
+    receiveEvents([set])
+    expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: '2026-12-20' })
+    useToast.getState().toast!.undo!()
+    expect(dueOf()).toBeNull()
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: null }))
+  })
+
+  it('writes nothing when the day does not change', async () => {
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
+    expect(await setDueDate('ZIR-1', null)).toBe(true)
+    expect(send).not.toHaveBeenCalled()
   })
 })

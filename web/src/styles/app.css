@@ -839,6 +839,33 @@ a.pick{text-decoration:none}
 .pop{position:fixed;z-index:80;width:300px;max-width:calc(100vw - 16px);padding:10px;background:#fff;border-radius:12px;box-shadow:0 0 0 1px rgba(24,24,27,.07),0 12px 32px -8px rgba(24,24,27,.24),0 2px 6px rgba(24,24,27,.05);animation:menuin .14s var(--ease);transform-origin:top right}
 .pop-sheet{left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));top:auto;width:auto;max-width:none;border-radius:16px;padding:4px 12px 14px;animation:up .26s var(--ease)}
 .pop .msheet-h{padding:12px 4px 8px}
+/* A due date: a chip on cards and rows, a month grid in a popover. Overdue is the strong text colour; a closed issue is muted. */
+.chip.due-chip{flex:none}
+.chip.due-chip.overdue{color:var(--t1);font-weight:500}
+.chip.due-chip.overdue .i{color:var(--t1)}
+.chip.due-chip.closed,.chip.due-chip.closed .i{color:var(--t3)}
+.due-pop{width:268px;padding:8px}
+.due-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.due-month{font-size:var(--fs-md);font-weight:500;color:var(--t1)}
+.due-wk,.due-week{display:grid;grid-template-columns:repeat(7,1fr);justify-items:center}
+.due-wk span{font-size:var(--fs-xs);color:var(--t3);line-height:26px}
+.due-day,.due-pad{width:34px;height:34px}
+.due-day{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;font-size:var(--fs-sm);color:var(--t1);cursor:pointer;font-variant-numeric:tabular-nums}
+.due-day:hover{background:var(--hover)}
+.due-day.today{box-shadow:inset 0 0 0 1px #b4b4bb}
+.due-day.on,.due-day.on:hover{background:var(--ink);color:#fff;box-shadow:none}
+.due-day:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
+.due-foot{display:flex;justify-content:space-between;margin-top:6px;padding-top:6px;border-top:1px solid var(--line2)}
+.due-foot button{all:unset;box-sizing:border-box;height:30px;padding:0 10px;border-radius:7px;font-size:var(--fs-sm);color:var(--t2);cursor:pointer;display:flex;align-items:center}
+.due-foot button:hover:not(:disabled){background:var(--hover);color:var(--t1)}
+.due-foot button:disabled{color:var(--t4);cursor:default}
+.due-foot button:focus-visible{outline:2px solid #8e8e98}
+@media (max-width:760px){
+  .due-pop.pop-sheet{padding:4px 12px 14px}
+  .due-day,.due-pad{width:44px;height:44px}
+  .due-day{font-size:var(--fs-md)}
+  .due-foot button{height:44px}
+}
 .disp-layout{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .disp-layout button{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:7px;height:32px;border:1px solid var(--line2);border-radius:16px;cursor:pointer;color:var(--t3);font-size:var(--fs-sm);font-weight:500;transition:background .15s var(--ease),border-color .15s var(--ease)}
 .disp-layout button:hover{background:var(--wash)}

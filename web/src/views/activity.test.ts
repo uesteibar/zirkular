@@ -27,6 +27,17 @@ describe('activityItems', () => {
     ])
   })
 
+  it('reads a due date as set, changed or removed', () => {
+    const items = activityItems([
+      ev('issue.updated', { due_date: { from: null, to: '2026-12-20' } }),
+      ev('issue.updated', { due_date: { from: '2026-12-20', to: null } }),
+    ])
+    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([
+      { t: 'due', from: null, to: '2026-12-20' },
+      { t: 'due', from: '2026-12-20', to: null },
+    ])
+  })
+
   it('keeps comments and requests as cards and leaves answers to the request card', () => {
     const items = activityItems(
       [

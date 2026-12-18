@@ -197,6 +197,7 @@ function issueCreated(s: Replica, e: LogEvent): Replica {
     description: p.description ?? '',
     status: p.status,
     assignee_id: p.assignee_id ?? null,
+    due_date: p.due_date ?? null,
     labels: p.labels ?? [],
     pull_requests: [],
     rank: p.rank,
@@ -339,6 +340,7 @@ function onIssue(s: Replica, e: LogEvent): Replica {
       if (p.status && CLOSED.includes(p.status.to)) next.claim = null
       if (p.assignee) next.assignee_id = p.assignee.to
       if (p.epic) next.epic_id = p.epic.to
+      if (p.due_date) next.due_date = p.due_date.to
       if (p.labels) next.labels = p.labels.to
       if (p.pull_requests) next.pull_requests = p.pull_requests.to
       break

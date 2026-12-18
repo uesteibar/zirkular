@@ -7,6 +7,7 @@ export type Change =
   | { t: 'status'; from: Status; to: Status }
   | { t: 'assign'; to: string | null }
   | { t: 'epic'; to: string | null }
+  | { t: 'due'; from: string | null; to: string | null }
   | { t: 'label'; label: string; removed: boolean }
   | { t: 'pr'; url: string; removed: boolean }
   /** `to` is the other issue. `incoming`: the link was written from it, and this issue is the one it points at. */
@@ -34,6 +35,7 @@ function changesOf(e: LogEvent): Change[] {
     status?: Pair<Status>
     assignee?: Pair<string | null>
     epic?: Pair<string | null>
+    due_date?: Pair<string | null>
     labels?: Pair<string[]>
     pull_requests?: Pair<string[]>
   }
@@ -43,6 +45,7 @@ function changesOf(e: LogEvent): Change[] {
   if (p.status) out.push({ t: 'status', from: p.status.from, to: p.status.to })
   if (p.assignee) out.push({ t: 'assign', to: p.assignee.to })
   if (p.epic) out.push({ t: 'epic', to: p.epic.to })
+  if (p.due_date) out.push({ t: 'due', from: p.due_date.from, to: p.due_date.to })
   if (p.labels) {
     for (const l of p.labels.to) if (!p.labels.from.includes(l)) out.push({ t: 'label', label: l, removed: false })
     for (const l of p.labels.from) if (!p.labels.to.includes(l)) out.push({ t: 'label', label: l, removed: true })

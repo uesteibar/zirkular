@@ -12,6 +12,7 @@ import { AvById, useMember } from '../../ui/people'
 import { ProjectIcon } from '../../ui/ProjectIcon'
 import { useUi } from '../../ui/state'
 import { useNow } from '../../ui/time'
+import { DueChip } from '../DueChip'
 import { MenuButton, PausedMark, WaitingMark } from '../IssueRow'
 import { ParentCrumb, RelationMarks, useHasMarks } from '../issue/RelationMarks'
 import { LaneHeader } from './LaneHeader'
@@ -161,7 +162,7 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
   const label = STATUS_LABEL[issue.status as Status]
   const showEpic = !!epic && !hideEpic
   const hasMarks = useHasMarks(issue.key)
-  const hasMeta = !!issue.paused_by || waiting || hasMarks || showEpic || issue.labels.length > 0
+  const hasMeta = !!issue.paused_by || waiting || hasMarks || showEpic || !!issue.due_date || issue.labels.length > 0
   return (
     <div
       className="kcard"
@@ -212,6 +213,7 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
               <span>{epic.name}</span>
             </MenuButton>
           )}
+          <DueChip issue={issue} />
           {issue.labels.map((l) => (
             <MenuButton key={l} kind="labels" issueKey={issue.key} className="chip" title="Labels (L)">
               <span className="dot" />

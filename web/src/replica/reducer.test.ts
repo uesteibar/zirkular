@@ -281,6 +281,17 @@ describe('applyEvent', () => {
     expect(issue(r).epic_id).toBeNull()
   })
 
+  it('sets, changes and clears the due date, and an issue created before due dates has none', () => {
+    expect(issue(withIssue()).due_date).toBeNull()
+    expect(issue(applyEvents(EMPTY_REPLICA, [issueCreated('ZIR-1', { due_date: '2026-12-20' })])).due_date).toBe('2026-12-20')
+    let r = applyEvent(withIssue(), ev('issue.updated', { due_date: { from: null, to: '2026-12-20' } }, { issue_key: 'ZIR-1' }))
+    expect(issue(r).due_date).toBe('2026-12-20')
+    r = applyEvent(r, ev('issue.updated', { due_date: { from: '2026-12-20', to: '2027-01-02' } }, { issue_key: 'ZIR-1' }))
+    expect(issue(r).due_date).toBe('2027-01-02')
+    r = applyEvent(r, ev('issue.updated', { due_date: { from: '2027-01-02', to: null } }, { issue_key: 'ZIR-1' }))
+    expect(issue(r).due_date).toBeNull()
+  })
+
   it('issue.ranked changes the rank only: not updated_at, not the history', () => {
     const base = withIssue()
     const r = applyEvent(base, ev('issue.ranked', { rank: 'a' }, { issue_key: 'ZIR-1' }))

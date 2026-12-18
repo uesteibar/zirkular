@@ -51,6 +51,8 @@ export type Issue = {
   description: string
   status: Status
   assignee_id: string | null
+  /** A calendar day, `YYYY-MM-DD`: no time, no zone. */
+  due_date: string | null
   labels: string[]
   /** Canonical links, in the order they were linked. */
   pull_requests: string[]

@@ -50,6 +50,8 @@ export type IssuePatch = {
   status?: Status
   assignee_id?: string | null
   epic_id?: string | null
+  /** A day, `YYYY-MM-DD`; null clears it. */
+  due_date?: string | null
   labels?: string[]
   /** Links to add and to remove, by URL. */
   pull_requests?: { add?: string[]; remove?: string[] }

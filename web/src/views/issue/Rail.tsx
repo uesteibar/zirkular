@@ -6,7 +6,10 @@ import { useReplica } from '../../replica/store'
 import type { Issue } from '../../replica/types'
 import { path } from '../../shell/routes'
 import { Icon, StatusIcon } from '../../ui/icons'
+import { openDuePicker } from '../../ui/DueDatePicker'
+import { dueLabel } from '../../ui/dueDate'
 import { AvById, useMember } from '../../ui/people'
+import { useNow } from '../../ui/time'
 import { ClaimLine } from '../Claim'
 import { MenuButton } from '../IssueRow'
 
@@ -56,6 +59,7 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
   const canPause = useReplica((s) => pauseOffered(s.view, issue.key))
   const assignee = useMember(issue.assignee_id)
   const paused = !!issue.paused_by
+  const now = new Date(useNow())
   if (!project) return null
   return (
     <aside className="props rail" aria-label="Properties">
@@ -68,6 +72,10 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
           <AvById id={issue.assignee_id} size="s16" />
           <span>{assignee ? assignee.name : 'No assignee'}</span>
         </MenuButton>
+        <button type="button" className={'pick' + (issue.due_date ? '' : ' muted')} title="Change due date" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
+          <Icon name="calendar" size="sm" />
+          <span>{issue.due_date ? dueLabel(issue.due_date, now) : 'No due date'}</span>
+        </button>
         <ClaimLine issue={issue} />
       </RailSection>
       <RailSection title="Labels">

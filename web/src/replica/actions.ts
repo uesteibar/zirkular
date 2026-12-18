@@ -9,6 +9,7 @@ import { KIND, type IssueSlice } from './reducer'
 import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
 import type { AnswerKind, Issue, Replica, Status } from './types'
 import type { NewIssue } from '../api'
+import { dueLabel } from '../ui/dueDate'
 import { changePullRequests } from '../views/pullRequests/links'
 
 const me = () => useSession.getState().member!.id
@@ -22,6 +23,7 @@ function delta(issue: Issue, p: IssuePatch) {
   if (p.status !== undefined) d.status = { from: issue.status, to: p.status }
   if (p.assignee_id !== undefined) d.assignee = { from: issue.assignee_id, to: p.assignee_id }
   if (p.epic_id !== undefined) d.epic = { from: issue.epic_id, to: p.epic_id }
+  if (p.due_date !== undefined) d.due_date = { from: issue.due_date, to: p.due_date }
   if (p.labels !== undefined) d.labels = { from: issue.labels, to: p.labels }
   if (p.pull_requests) {
     const to = changePullRequests(issue.pull_requests, p.pull_requests.add ?? [], p.pull_requests.remove ?? [])
@@ -55,6 +57,15 @@ export async function updateIssue(key: string, p: IssuePatch): Promise<boolean> 
   const ok = await commit([localEvent(me(), KIND.issueUpdated, key, d)], () => api.updateIssue(key, p))
   const to = p.assignee_id && view().members[p.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
+  return ok
+}
+
+/** Set or clear the due date, and offer to put it back: the inverse is a real write too. */
+export async function setDueDate(key: string, to: string | null): Promise<boolean> {
+  const before = view().issues[key]?.due_date ?? null
+  if (before === to) return true
+  const ok = await updateIssue(key, { due_date: to })
+  if (ok) showToast(to ? `Due ${dueLabel(to)}` : 'Due date removed', 'calendar', () => void updateIssue(key, { due_date: before }))
   return ok
 }
 

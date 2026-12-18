@@ -15,6 +15,7 @@ import { abs, shortDate, useNow } from '../ui/time'
 import { LaneHeader } from './board/LaneHeader'
 import { ALL_LANE, canceledKey, doneKey, laneKey, type Lane } from './board/lanes'
 import { ClaimDot } from './Claim'
+import { DueChip } from './DueChip'
 import { ParentCrumb, RelationMarks } from './issue/RelationMarks'
 
 /** A button that opens a property menu and swallows the click so the row does not open. */
@@ -120,6 +121,7 @@ export function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean
             <span>{epic.name}</span>
           </MenuButton>
         )}
+        <DueChip issue={issue} />
         {issue.labels.map((l) => (
           <MenuButton key={l} kind="labels" issueKey={issue.key} className="chip" title="Labels (L)">
             <span className="dot" />

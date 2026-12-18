@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { useReplica } from '../replica/store'
 import { ContextMenuHost } from '../ctxmenu/ContextMenu'
+import { closeDuePicker, DuePickerHost } from '../ui/DueDatePicker'
 import { closeMenu, MenuHost } from '../ui/menu'
 import { Tooltips } from '../ui/tooltip'
 import { ToastView } from '../ui/toast-view'
@@ -33,6 +34,7 @@ export function Shell() {
     useUi.getState().setNewProject(false)
     useUi.getState().setConfirmDelete(null)
     closeMenu()
+    closeDuePicker()
   }, [pathname])
 
   if (phase === 'failed') return <Failed />
@@ -56,6 +58,7 @@ export function Shell() {
       <DeleteEpicHost />
       <CloseHost />
       <MenuHost />
+      <DuePickerHost />
       <ContextMenuHost />
       <Tooltips />
       <ToastView />
