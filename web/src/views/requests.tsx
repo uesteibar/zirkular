@@ -39,12 +39,16 @@ const confirmation = (kind: AnswerKind, agent: string) =>
 /** Answer a request: it leaves the pending list now, goes out after the Undo window. */
 export function sendAnswer(r: AgentRequest, a: AnswerInput, agent: string, after?: { undone: () => void }) {
   const pending = answerRequest(r.id, a)
-  if (!pending) return
+  if (!pending) return null
   showToast(confirmation(a.kind, agent), 'check', () => {
     pending.cancel()
     after?.undone()
   })
+  return pending
 }
+
+/** What an answer sent from a form gives back: a way to take it back inside the Undo window. */
+export type SentHandle = { cancel: () => void }
 
 export function AnswerText({ r }: { r: AgentRequest }) {
   const a = r.answer
@@ -85,7 +89,7 @@ export function AnswerControls({
   keys,
   onSent,
   onUndo,
-}: { r: AgentRequest; onSent?: (r: AgentRequest) => void; onUndo?: (r: AgentRequest) => void } & Keys) {
+}: { r: AgentRequest; onSent?: (r: AgentRequest, handle: SentHandle | null) => void; onUndo?: (r: AgentRequest) => void } & Keys) {
   const agent = useMember(r.from)?.short ?? 'the agent'
   const [note, setNote] = useState('')
   const [other, setOther] = useState('')
@@ -103,8 +107,8 @@ export function AnswerControls({
     if (kind === 'other') a.text = other.trim()
     if (kind === 'answer') a.text = note.trim()
     if (kind === 'approve' || kind === 'reject') a.note = note.trim()
-    onSent?.(r)
-    sendAnswer(r, a, agent, { undone: () => onUndo?.(r) })
+    const handle = sendAnswer(r, a, agent, { undone: () => onUndo?.(r) })
+    onSent?.(r, handle)
   }
   useAutoGrow(noteRef, note)
   const sendRef = useRef(send)
