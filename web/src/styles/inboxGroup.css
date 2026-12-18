@@ -36,18 +36,27 @@
 .ag-main{display:flex;align-items:center;gap:16px;min-width:0}
 .ag-q{flex:1;min-width:0;font-size:13.5px;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-row.done .ag-q{color:var(--t3)}
+.ag-row.done.on .ag-q{color:var(--t1)}
 .ag-meta{flex:none;max-width:48%;display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;color:var(--t3)}
 .ag-meta > span:not(.by){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ag-meta .ag-a{color:var(--t1)}
+.ag-meta .ag-n{flex:0 1 auto}
 .ag-meta.rec-l{gap:6px}
 .ag-undo{flex:none;font-size:12.5px;color:var(--t3);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px;cursor:pointer}
 .ag-undo:hover{color:var(--t1)}
+.ag-undo:focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-radius:3px}
 .ag-row.on .ag-head{align-items:start;padding-top:10px;padding-bottom:6px}
-.ag-row.on .ag-head .pips,.ag-row.on .ag-head .ag-type{margin-top:3px}
+.ag-row.on .ag-head .pips{margin-top:5px}
+.ag-row.on .ag-head .ag-type{margin-top:2px}
 .ag-row.on .ag-q{white-space:normal;font-weight:600;font-size:14px;line-height:1.4;letter-spacing:-.005em}
 .ag-row.on .pip:not(.on){border-color:var(--ink)}
-.ag-body{padding:0 8px 14px 60px;animation:grp-in .18s var(--ease)}
-@keyframes grp-in{from{opacity:0;transform:translateY(-3px)}}
+.ag-reveal{--ag-reveal:.15s;display:grid;grid-template-rows:1fr;animation:ag-open var(--ag-reveal) var(--ease)}
+.ag-reveal.out{grid-template-rows:0fr;opacity:0;animation:ag-fold var(--ag-reveal) var(--ease)}
+.ag-reveal-in{min-height:0;overflow:hidden}
+@keyframes ag-open{from{grid-template-rows:0fr;opacity:0}}
+@keyframes ag-fold{from{grid-template-rows:1fr;opacity:1}}
+@media (prefers-reduced-motion:reduce){.ag-reveal,.ag-reveal.out{animation:none}}
+.ag-body{padding:0 16px 14px 60px}
 .ag-text{font-size:13.5px;line-height:1.6;color:var(--t2);margin:0 0 10px}
 .ag-text p{margin:0 0 8px}
 .ag-text > :last-child{margin-bottom:0}
@@ -72,17 +81,35 @@
 .ag-ro .mk{width:16px;flex:none;display:grid;place-items:center}
 .ag-given{display:flex;align-items:baseline;gap:12px;font-size:13px;color:var(--t2)}
 .ag-given-t{flex:1;min-width:0}
+.ag-given.bare{justify-content:flex-end}
 .ag-given q{display:block;quotes:none;color:var(--t1);margin-top:2px;white-space:pre-wrap}
 .ag-given q.sub{color:var(--t3)}
 
+/* A single request answers in the agenda's language: plain rows with key caps. */
+.ib-inner:not(.grp) .ib-issue{margin:14px 0 4px;padding:8px 12px}
+.ib-inner:not(.grp) .opts{gap:2px;margin:0 -10px}
+.ib-inner:not(.grp) .opt{min-height:32px;padding:5px 10px;border:0;border-radius:7px;background:none;font-size:13.5px}
+.ib-inner:not(.grp) .opt:hover{background:var(--hover)}
+.ib-inner:not(.grp) .opt:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+.ib-inner:not(.grp) .opt.other{padding:2px 4px 2px 10px;cursor:text}
+.ib-inner:not(.grp) .opt.other:hover{background:none}
+.ib-inner:not(.grp) .opt.other:focus-within{background:#fff;box-shadow:inset 0 0 0 1px #c4c4cb,0 0 0 3px #f1f1f3}
+
 @media (max-width:760px){
+  .ib-inner:not(.grp) .opts{gap:6px;margin:0}
+  .ib-inner:not(.grp) .opt{min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
+  .ib-inner:not(.grp) .opt.other{padding:2px 4px 2px 12px;border:1px dashed var(--line2)}
   .ag-row{margin:0 -16px}
   .ag-head{grid-template-columns:16px minmax(0,1fr);min-height:56px;padding:0 16px}
   .ag-type{display:none}
   .ag-main{flex-direction:column;align-items:flex-start;gap:2px;padding:9px 0}
+  .ag-main .ag-q{max-width:100%}
   .ag-meta{max-width:100%}
-  .ag-row.on .ag-head{padding-top:12px;padding-bottom:6px}
-  .ag-row.on .ag-head .pips{margin-top:5px}
+  .ag-row.on .ag-head{padding-top:0;padding-bottom:0}
+  .ag-row.on .ag-main{padding:12px 0 6px}
+  .ag-row.on .ag-head .pips{margin-top:17px}
+  .ag-row:not(.on) .ag-head:has(.ag-meta){align-items:start}
+  .ag-row:not(.on) .ag-head:has(.ag-meta) .pips{margin-top:14px}
   .ag-body{padding:0 16px 16px 42px}
   .ag-opts{margin:0 -10px 0 -10px}
   .ag-opt{min-height:44px}

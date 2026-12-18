@@ -69,10 +69,6 @@ function Detail({ r, bar, onSent, onUndo }: { r: AgentRequest; bar?: ReactNode; 
             {relLong(r.created_at)}
           </span>
         </div>
-        <h1>{r.title}</h1>
-        <div className="ib-body">
-          <Rich text={r.body} />
-        </div>
         {issue && (
           <Link className="ib-issue" to={path.issue(issue.key)}>
             <StatusIcon status={issue.status} />
@@ -89,6 +85,10 @@ function Detail({ r, bar, onSent, onUndo }: { r: AgentRequest; bar?: ReactNode; 
             <Icon name="chevron-right" size="sm" />
           </Link>
         )}
+        <h1>{r.title}</h1>
+        <div className="ib-body">
+          <Rich text={r.body} />
+        </div>
         {r.state === 'pending' ? (
           <AnswerControls key={r.id} r={r} keys onSent={onSent} onUndo={onUndo} />
         ) : (
