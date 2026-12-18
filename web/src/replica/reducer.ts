@@ -20,6 +20,7 @@ export const KIND = {
   projectDeleted: 'project.deleted',
   epicCreated: 'epic.created',
   epicUpdated: 'epic.updated',
+  epicDeleted: 'epic.deleted',
   labelCreated: 'label.created',
   issueCreated: 'issue.created',
   issueUpdated: 'issue.updated',
@@ -90,10 +91,15 @@ function reduce(s: Replica, e: LogEvent): Replica {
     case KIND.projectDeleted:
       return projectDeleted(s, p.id)
     case KIND.epicCreated:
-      return { ...s, epics: { ...s.epics, [p.id]: { id: p.id, project_id: p.project_id, name: p.name, created_at: e.at } } }
+      return { ...s, epics: { ...s.epics, [p.id]: { id: p.id, project_id: p.project_id, name: p.name, description: p.description ?? '', created_at: e.at } } }
     case KIND.epicUpdated: {
       const ep = s.epics[p.id]
-      return ep && p.name ? { ...s, epics: { ...s.epics, [ep.id]: { ...ep, name: p.name.to } } } : s
+      if (!ep) return s
+      return { ...s, epics: { ...s.epics, [ep.id]: { ...ep, name: p.name?.to ?? ep.name, description: p.description?.to ?? ep.description } } }
+    }
+    case KIND.epicDeleted: {
+      const { [p.id]: _gone, ...epics } = s.epics
+      return { ...s, epics }
     }
     case KIND.labelCreated:
       return s.labels.includes(p.name) ? s : { ...s, labels: [...s.labels, p.name] }

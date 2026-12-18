@@ -33,6 +33,14 @@ export const projectEpics = (r: Replica, projectId: string) =>
     .filter((e) => e.project_id === projectId)
     .sort((a, b) => a.created_at - b.created_at)
 
+const FINISHED: Status[] = ['done', 'canceled']
+
+/** How far along an epic is: finished issues, out of all of them. */
+export function epicProgress(issues: Issue[]) {
+  const done = issues.filter((i) => FINISHED.includes(i.status)).length
+  return { done, total: issues.length, share: issues.length ? done / issues.length : 0 }
+}
+
 export const sortedProjects = (r: Replica) => Object.values(r.projects).sort((a, b) => a.created_at - b.created_at)
 
 /** Requests a human has to answer, oldest first. */

@@ -17,7 +17,7 @@ export type Member = {
 
 export type Project = { id: string; key: string; name: string; next_number: number; created_at: number }
 
-export type Epic = { id: string; project_id: string; name: string; created_at: number }
+export type Epic = { id: string; project_id: string; name: string; description: string; created_at: number }
 
 /** Who handles an issue now. `session` is opaque: the server never reads it. `stale` is worked out on the client from `expires_at`. */
 export type Claim = {

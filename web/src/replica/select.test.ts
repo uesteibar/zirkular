@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pauseOffered, waitingOn } from './select'
+import { epicProgress, pauseOffered, waitingOn } from './select'
 import { EMPTY_REPLICA, type AgentRequest, type Issue, type Member, type Replica } from './types'
 
 const member = (id: string, kind: Member['kind']): Member => ({
@@ -85,5 +85,17 @@ describe('waitingOn', () => {
   it('names the person who has to answer when it is not me, the oldest request first', () => {
     const r = withRequests(request('r1', 'ZIR-1', 'x', 'pending', 5), request('r2', 'ZIR-1', 'y', 'pending', 2))
     expect(waitingOn(r, 'ZIR-1', 'h')).toEqual({ mine: false, who: 'y' })
+  })
+})
+
+describe('epicProgress', () => {
+  const at = (status: Issue['status']): Issue => ({ ...issue(null), status })
+
+  it('counts finished issues, done and canceled, out of all of them', () => {
+    expect(epicProgress([at('done'), at('canceled'), at('todo'), at('in_progress')])).toEqual({ done: 2, total: 4, share: 0.5 })
+  })
+
+  it('an empty epic has no progress to show', () => {
+    expect(epicProgress([])).toEqual({ done: 0, total: 0, share: 0 })
   })
 })
