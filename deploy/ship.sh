@@ -37,4 +37,7 @@ out=$(cat "$log")
 sha=$(sed -n 's/^DEPLOY_RESULT .*sha=\([^ ]*\) .*/\1/p' <<<"$out")
 backup_file=$(sed -n 's/^DEPLOY_RESULT .*backup=\(.*\)$/\1/p' <<<"$out")
 
+# Best effort: previews whose PR is now merged or closed go away. Never blocks a ship.
+deploy/preview.sh prune || echo "warning: previews-prune failed; run 'just previews-prune' by hand." >&2
+
 echo "SHIPPED $target sha=$sha backup=$backup_file rehearsal=$rehearsal ok (sha $rehearsal_sha)"
