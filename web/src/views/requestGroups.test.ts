@@ -117,6 +117,21 @@ describe('answerSummary', () => {
   })
 })
 
+describe('requests the asker closed', () => {
+  it('a withdrawn request is not an inbox row and does not hold a group together', () => {
+    const withdrawn = req('w', 'ZIR-1', { state: 'withdrawn', created_at: 1, withdrawal: { at: 5, by: 'tenex' } })
+    const { pending, answered: done } = groupInbox([withdrawn, req('p', 'ZIR-1', { created_at: 2 })], ME)
+    expect(pending).toEqual([{ kind: 'one', id: 'p', request: expect.objectContaining({ id: 'p' }) }])
+    expect(done).toEqual([])
+    expect(groupInbox([withdrawn], ME)).toEqual({ pending: [], answered: [] })
+  })
+
+  it('an answer recorded from elsewhere says where it came from, as its note', () => {
+    const r = req('a', 'ZIR-1', { state: 'answered', answer: { kind: 'approve', at: 1, by: 'tenex', via: 'elsewhere', where: 'Unai said yes in chat' } })
+    expect(answerNote(r)).toBe('Unai said yes in chat')
+  })
+})
+
 describe('answerNote', () => {
   const withAnswer = (a: Partial<NonNullable<AgentRequest['answer']>>) =>
     req('a', 'ZIR-1', { state: 'answered', answer: { kind: 'approve', at: 1, by: ME, ...a } })

@@ -356,8 +356,8 @@ function ReadOnly({ r, undoable, onUndo }: { r: AgentRequest; undoable: boolean;
           })}
         </ul>
       )}
-      <div className={'ag-given' + (a?.kind === 'choose' && !a.note ? ' bare' : '')}>
-        <div className="ag-given-t">{a?.kind === 'choose' && !a.note ? null : <AnswerText r={r} />}</div>
+      <div className={'ag-given' + (a?.kind === 'choose' && !a.note && !a.via ? ' bare' : '')}>
+        <div className="ag-given-t">{a?.kind === 'choose' && !a.note && !a.via ? null : <AnswerText r={r} />}</div>
         <AnsweredBy r={r} />
         {undoable && <UndoLink onClick={() => onUndo(r)} />}
       </div>

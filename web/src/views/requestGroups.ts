@@ -52,7 +52,8 @@ function clusters(rs: AgentRequest[]): AgentRequest[][] {
  */
 export function groupInbox(all: AgentRequest[], me: string): { pending: InboxEntry[]; answered: InboxEntry[] } {
   const byIssue = new Map<string, AgentRequest[]>()
-  for (const r of all.filter((r) => r.to === me)) byIssue.set(r.issue_key, [...(byIssue.get(r.issue_key) ?? []), r])
+  // A withdrawn request is gone from the inbox: its asker took it back.
+  for (const r of all.filter((r) => r.to === me && r.state !== 'withdrawn')) byIssue.set(r.issue_key, [...(byIssue.get(r.issue_key) ?? []), r])
 
   const pending: InboxEntry[] = []
   const answered: InboxEntry[] = []
@@ -96,6 +97,7 @@ export function answerSummary(r: AgentRequest): string {
 /** The note that came with an answer, shown after it. Nothing when the answer is the note itself. */
 export function answerNote(r: AgentRequest): string {
   const a = r.answer
+  if (a?.via === 'elsewhere') return a.where ?? ''
   if (!a || a.kind === 'answer') return ''
   return a.note?.split('\n')[0] ?? ''
 }
