@@ -23,4 +23,10 @@ describe('connectPrompt', () => {
   it('says how long a code lasts while the expiry is not known yet', () => {
     expect(connectPrompt(base)).toContain('expires in 10 minutes.')
   })
+
+  it('asks for an avatar image and gives its size limit', () => {
+    const p = connectPrompt(base)
+    expect(p).toContain('avatar_image')
+    expect(p).toContain('32 KB')
+  })
 })
