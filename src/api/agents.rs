@@ -12,8 +12,10 @@ use serde_json::{json, Value};
 use super::{changed, normalized_key, not_found, payload_id, query, written, Body, Params};
 use crate::access;
 use crate::error::{Error, Result};
+use crate::events::ResolveOutcome;
 use crate::model::{
     Actor, AnswerDraft, AnswerKind, Command, Request, RequestKind, RequestOption, RequestState,
+    Resolution,
 };
 use crate::server::{blocking, is_https, json_body, session_cookie, AppState, Auth};
 use crate::store::RequestFilter;
@@ -37,6 +39,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/issues/{key}/resume", post(resume))
         .route("/api/requests", get(requests))
         .route("/api/requests/{id}/answer", post(answer_request))
+        .route("/api/requests/{id}/resolve", post(resolve_request))
 }
 
 /// A write the server did for an actor that is not a member: the code in the
@@ -298,8 +301,9 @@ async fn requests(
         state: q
             .state
             .map(|s| {
-                RequestState::parse(&s)
-                    .ok_or_else(|| Error::Invalid("state must be pending or answered".into()))
+                RequestState::parse(&s).ok_or_else(|| {
+                    Error::Invalid("state must be pending, answered or withdrawn".into())
+                })
             })
             .transpose()?,
     };
@@ -339,6 +343,63 @@ async fn answer_request(
                     text,
                     note,
                 },
+            },
+        )
+        .await?;
+    Ok(changed(
+        "request",
+        read_request(&state, &id).await?,
+        &events,
+    ))
+}
+
+/// `note` says where the human answered (`answered_elsewhere`, required) or why
+/// the request is not needed (`withdrawn`, optional).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Resolving {
+    outcome: ResolveOutcome,
+    answer: Option<Answering>,
+    note: Option<String>,
+}
+
+async fn resolve_request(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Body<Resolving>,
+) -> Result<Json<Value>> {
+    let Resolving {
+        outcome,
+        answer,
+        note,
+    } = json_body(body)?;
+    let resolution = match (outcome, answer) {
+        (ResolveOutcome::AnsweredElsewhere, Some(a)) => Resolution::AnsweredElsewhere {
+            answer: AnswerDraft {
+                kind: a.kind,
+                index: a.index,
+                text: a.text,
+                note: a.note,
+            },
+            note: note.unwrap_or_default(),
+        },
+        (ResolveOutcome::AnsweredElsewhere, None) => {
+            return Err(Error::Invalid(
+                "answered_elsewhere needs the human's answer".into(),
+            ))
+        }
+        (ResolveOutcome::Withdrawn, None) => Resolution::Withdrawn { reason: note },
+        (ResolveOutcome::Withdrawn, Some(_)) => {
+            return Err(Error::Invalid("a withdrawn request has no answer".into()))
+        }
+    };
+    let events = state
+        .apply(
+            &me,
+            Command::ResolveRequest {
+                id: id.clone(),
+                resolution,
             },
         )
         .await?;

@@ -25,7 +25,7 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (someone else holds the claim; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 14] = [
+const GUIDE: [Line; 15] = [
     line(
         &["get_workspace"],
         "Start with `get_workspace`: `me` is your member id (others mention you as `@{me}`), and it lists projects, members and labels. Add `project` to get its epics.",
@@ -84,6 +84,10 @@ Only humans can be asked, and the request shows in their inbox.",
         &["ask_human"],
         "The answer arrives in your feed as a `request.answered` event, and on the issue. `payload.request_type` says what you asked and `payload.kind` what the human did. \
 approval: `approve` or `reject` (+ optional `note`). choice: `choose` (`index` is 0-based into your `options`, `label` is that option's text) or `other` (`text` is their own words). question: `answer` (`text`).",
+    ),
+    line(
+        &["resolve_request"],
+        "If the human answered elsewhere (in chat, on a call), record it with `resolve_request` (`answered_elsewhere`, their `answer` and a `note` on where); if you no longer need it, `withdrawn`. Only for requests you asked, while pending.",
     ),
     line(
         &["create_issue", "get_workspace"],

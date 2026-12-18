@@ -274,10 +274,10 @@ pub(super) fn set_paused(
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::{payload_id, Team, T0};
+    use crate::model::Resolution;
     use crate::model::{
         Actor, AnswerDraft, AnswerKind, Command, RequestKind, RequestOption, RequestState,
     };
-    use crate::model::Resolution;
     use crate::store::{RequestFilter, Store};
 
     fn ask(team: &Team, kind: RequestKind, options: &[&str]) -> Command {
@@ -537,7 +537,10 @@ mod tests {
                 &team.agent(),
                 resolve(
                     &id,
-                    elsewhere(answer(AnswerKind::Choose, Some(0), None), "Bo answered in chat"),
+                    elsewhere(
+                        answer(AnswerKind::Choose, Some(0), None),
+                        "Bo answered in chat",
+                    ),
                 ),
                 T0 + 5,
             )
@@ -570,8 +573,12 @@ mod tests {
                 },
             )
         };
-        team.run(&team.agent(), withdraw(&first, Some("  Not needed  ")), T0 + 1)
-            .unwrap();
+        team.run(
+            &team.agent(),
+            withdraw(&first, Some("  Not needed  ")),
+            T0 + 1,
+        )
+        .unwrap();
         team.run(&team.agent(), withdraw(&second, None), T0 + 2)
             .unwrap();
 
@@ -592,8 +599,14 @@ mod tests {
         let id = asked(&team, RequestKind::Question, &[]);
         let withdraw = resolve(&id, Resolution::Withdrawn { reason: None });
         // Not the addressee, not another human, not another agent.
-        assert_eq!(team.refused(&bo(&team), withdraw.clone(), T0), "not_requester");
-        assert_eq!(team.refused(&team.human(), withdraw.clone(), T0), "not_requester");
+        assert_eq!(
+            team.refused(&bo(&team), withdraw.clone(), T0),
+            "not_requester"
+        );
+        assert_eq!(
+            team.refused(&team.human(), withdraw.clone(), T0),
+            "not_requester"
+        );
         assert_eq!(
             team.refused(&Actor::Member(team.scout.clone()), withdraw.clone(), T0),
             "not_requester"
@@ -606,7 +619,10 @@ mod tests {
             &id,
             elsewhere(answer(AnswerKind::Answer, None, Some("x")), "in chat"),
         );
-        assert_eq!(team.refused(&team.agent(), elsewhere_again, T0 + 3), "conflict");
+        assert_eq!(
+            team.refused(&team.agent(), elsewhere_again, T0 + 3),
+            "conflict"
+        );
 
         // An answered request cannot be withdrawn, and the human cannot answer a withdrawn one.
         let answered = asked(&team, RequestKind::Question, &[]);
@@ -649,8 +665,16 @@ mod tests {
         let bad = [
             (&choice, answer(AnswerKind::Choose, Some(2), None), "chat"),
             (&choice, answer(AnswerKind::Approve, None, None), "chat"),
-            (&question, answer(AnswerKind::Answer, None, Some(" ")), "chat"),
-            (&approval, answer(AnswerKind::Answer, None, Some("ok")), "chat"),
+            (
+                &question,
+                answer(AnswerKind::Answer, None, Some(" ")),
+                "chat",
+            ),
+            (
+                &approval,
+                answer(AnswerKind::Answer, None, Some("ok")),
+                "chat",
+            ),
             (&approval, answer(AnswerKind::Approve, None, None), "  "),
         ];
         for (id, answer, note) in bad {
@@ -666,8 +690,12 @@ mod tests {
             (&approval, answer(AnswerKind::Reject, None, None)),
         ];
         for (id, answer) in ok {
-            team.run(&team.agent(), resolve(id, elsewhere(answer, "on a call")), T0)
-                .unwrap();
+            team.run(
+                &team.agent(),
+                resolve(id, elsewhere(answer, "on a call")),
+                T0,
+            )
+            .unwrap();
         }
         assert_eq!(
             team.refused(

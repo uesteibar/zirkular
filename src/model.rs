@@ -275,7 +275,7 @@ impl RequestState {
             RequestState::Withdrawn,
         ]
         .into_iter()
-            .find(|state| state.as_str() == s)
+        .find(|state| state.as_str() == s)
     }
 }
 
@@ -321,11 +321,7 @@ pub struct Answer {
     /// is the asker, not the human, and `where` says where it was given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<AnswerVia>,
-    #[serde(
-        default,
-        rename = "where",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
     pub where_: Option<String>,
     pub at: i64,
     pub by: MemberId,
@@ -351,8 +347,13 @@ pub struct Withdrawal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolution {
     /// The human answered somewhere else; `note` says where.
-    AnsweredElsewhere { answer: AnswerDraft, note: String },
-    Withdrawn { reason: Option<String> },
+    AnsweredElsewhere {
+        answer: AnswerDraft,
+        note: String,
+    },
+    Withdrawn {
+        reason: Option<String>,
+    },
 }
 
 /// An agent (or a member) asks a human something on an issue.

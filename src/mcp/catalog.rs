@@ -62,7 +62,7 @@ const fn member(name: &'static str, toolset: Toolset) -> Spec {
     }
 }
 
-pub const SPECS: [Spec; 17] = [
+pub const SPECS: [Spec; 18] = [
     member("get_workspace", Toolset::Workspace),
     member("create_project", Toolset::Workspace),
     member("update_project", Toolset::Workspace),
@@ -79,6 +79,7 @@ pub const SPECS: [Spec; 17] = [
     member("claim_issue", Toolset::Claims),
     member("release_issue", Toolset::Claims),
     member("ask_human", Toolset::Requests),
+    member("resolve_request", Toolset::Requests),
     Spec {
         name: "connect_agent",
         toolset: None,
@@ -154,6 +155,21 @@ fn collapse_nullable(schema: &mut Value, tool: &str) {
         return;
     };
     for (name, prop) in props.iter_mut() {
+        // An optional object is `anyOf: [{object}, {type: null}]`: keep the object.
+        let object = prop
+            .get("anyOf")
+            .and_then(Value::as_array)
+            .filter(|any| any.len() == 2 && any.contains(&json!({"type": "null"})))
+            .and_then(|any| any.iter().find(|v| v.get("type") == Some(&json!("object"))))
+            .and_then(Value::as_object)
+            .cloned();
+        if let (Some(object), Some(map)) = (object, prop.as_object_mut()) {
+            map.remove("anyOf");
+            map.extend(object);
+        }
+        if prop.get("type") == Some(&json!("object")) {
+            collapse_nullable(prop, "");
+        }
         let Some(types) = prop.get("type").and_then(Value::as_array) else {
             continue;
         };

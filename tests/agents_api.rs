@@ -470,3 +470,103 @@ async fn a_choice_answer_may_say_choice_for_choose() {
     assert_eq!(answered["request"]["answer"]["kind"], "choose");
     assert_eq!(answered["request"]["answer"]["label"], "Newest");
 }
+
+#[tokio::test]
+async fn the_asker_closes_a_request_over_rest_and_nobody_else_can() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let scout = ana.connect_agent("Scout").await;
+    let key = ana.issue().await;
+    let ask = |title: &str| {
+        json!({
+            "to": "",
+            "type": "choice",
+            "title": title,
+            "options": [{"label": "Agenda"}, {"label": "Notes"}],
+        })
+    };
+    let mut body = ask("Which first?");
+    body["to"] = ana.id().await.into();
+    let (_, first) = forge
+        .post(&format!("/api/issues/{key}/requests"), body.clone())
+        .await;
+    let (_, second) = forge
+        .post(&format!("/api/issues/{key}/requests"), body)
+        .await;
+    let first = first["request"]["id"].as_str().unwrap();
+    let second = second["request"]["id"].as_str().unwrap();
+    let path = |id: &str| format!("/api/requests/{id}/resolve");
+    let elsewhere = json!({
+        "outcome": "answered_elsewhere",
+        "answer": {"kind": "choose", "index": 0},
+        "note": "Ana answered in chat",
+    });
+
+    let (status, refused) = ana.post(&path(first), elsewhere.clone()).await;
+    assert_eq!(
+        (status, error_code(&refused)),
+        (StatusCode::FORBIDDEN, "not_requester")
+    );
+    let (status, refused) = scout.post(&path(first), elsewhere.clone()).await;
+    assert_eq!(
+        (status, error_code(&refused)),
+        (StatusCode::FORBIDDEN, "not_requester")
+    );
+    let (status, refused) = forge
+        .post(
+            &path(first),
+            json!({"outcome": "answered_elsewhere", "answer": {"kind": "choose", "index": 0}}),
+        )
+        .await;
+    assert_eq!(
+        (status, error_code(&refused)),
+        (StatusCode::BAD_REQUEST, "invalid")
+    );
+
+    let (_, pending) = ana.get("/api/requests?to=me&state=pending").await;
+    assert_eq!(pending.as_array().unwrap().len(), 2);
+
+    let (status, done) = forge.post(&path(first), elsewhere.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["request"]["state"], "answered");
+    assert_eq!(done["request"]["answer"]["label"], "Agenda");
+    assert_eq!(done["request"]["answer"]["via"], "elsewhere");
+    assert_eq!(done["request"]["answer"]["where"], "Ana answered in chat");
+    let (status, again) = forge.post(&path(first), elsewhere).await;
+    assert_eq!(
+        (status, error_code(&again)),
+        (StatusCode::CONFLICT, "conflict")
+    );
+
+    let (status, gone) = forge
+        .post(
+            &path(second),
+            json!({"outcome": "withdrawn", "note": "Decided without you"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_eq!(gone["request"]["state"], "withdrawn");
+    assert_eq!(
+        gone["request"]["withdrawal"]["reason"],
+        "Decided without you"
+    );
+
+    let (_, pending) = ana.get("/api/requests?to=me&state=pending").await;
+    assert!(pending.as_array().unwrap().is_empty());
+    // The human hears of both; the agent that closed them hears of neither.
+    let (_, feed) = ana.get("/api/me/events").await;
+    let resolved = feed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "request.resolved")
+        .count();
+    assert_eq!(resolved, 2);
+    let (_, own) = forge.get("/api/me/events").await;
+    assert!(own["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["kind"] != "request.resolved"));
+}

@@ -22,8 +22,11 @@ Rules that no change may break. Each law has a property test in
 9. **Quiet reorder.** `issue.ranked` never changes `updated_at` and never shows
    in an issue's history. Claiming and releasing do not change `updated_at`
    either, but they do show in the history.
-10. **Requests.** A request is answered at most once. A choice answer is either
-    one of its options or `other` with non-empty text.
+10. **Requests.** A request is closed at most once, and only while pending. The
+    human it is addressed to answers it; a choice answer is either one of its
+    options or `other` with non-empty text. Its asker (and nobody else) may
+    instead record an answer given elsewhere (`request.resolved`, same fit, plus a
+    non-empty `where`) or withdraw it. Only humans hear of that, no agent.
 11. **Keys.** Issue keys in a project are unique and never reused, also after
     the issue is deleted. A deleted issue leaves no trace in any projection:
     no issue, comments, requests or inbox entry, and no event after

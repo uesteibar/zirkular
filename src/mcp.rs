@@ -314,6 +314,32 @@ struct AskArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct AnswerArg {
+    /// `approve` or `reject` (approval), `choose` or `other` (choice), `answer` (question).
+    kind: String,
+    /// `choose`: 0-based index into the request's options.
+    index: Option<usize>,
+    /// `other` and `answer`: the human's own words.
+    text: Option<String>,
+    /// `approve` and `reject`: an optional note.
+    note: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ResolveArgs {
+    /// The request id, like `r_1a2b3c`, from `ask_human` or `get_issue`.
+    id: String,
+    /// `answered_elsewhere` or `withdrawn`.
+    outcome: String,
+    /// `answered_elsewhere` only: what the human answered, shaped like an answer to the request.
+    answer: Option<AnswerArg>,
+    /// `answered_elsewhere`: where it was answered, for example "Unai answered in chat" (required). `withdrawn`: why it is not needed (optional).
+    note: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ConnectArgs {
     /// The one-time code a human made for you, like `K7M-4QX`. Works once, for 10 minutes.
     code: String,
@@ -690,6 +716,40 @@ impl Zirkular {
                 .iter()
                 .map(|o| json!({"label": o.label, "recommended": o.recommended}))
                 .collect::<Vec<_>>());
+        }
+        self.rest(&ctx, Method::POST, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "Close a request you asked that is still pending: the human answered elsewhere (`answered_elsewhere`, with their `answer` and where) or it is not needed (`withdrawn`). Only the asker can.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn resolve_request(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<ResolveArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/requests/{}/resolve", segment(&args.id));
+        let mut body = json!({"outcome": args.outcome});
+        if let Some(answer) = args.answer {
+            body["answer"] = json!({"kind": answer.kind});
+            for (name, value) in [
+                ("index", answer.index.map(|i| json!(i))),
+                ("text", answer.text.map(|t| json!(t))),
+                ("note", answer.note.map(|n| json!(n))),
+            ] {
+                if let Some(value) = value {
+                    body["answer"][name] = value;
+                }
+            }
+        }
+        if let Some(note) = args.note {
+            body["note"] = json!(note);
         }
         self.rest(&ctx, Method::POST, path, Some(body)).await
     }

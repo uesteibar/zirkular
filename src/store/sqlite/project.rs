@@ -7,8 +7,7 @@ use crate::events::{
     self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, IssueClaimed,
     IssueCreated, IssueRanked, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked,
     MemberUpdated, ProjectCreated, ProjectDeleted, ProjectUpdated, RequestAnswered, RequestCreated,
-    RequestResolved, ResolveOutcome,
-    TextSettled,
+    RequestResolved, ResolveOutcome, TextSettled,
 };
 use crate::model::{Answer, AnswerVia, Event, RequestState, Withdrawal};
 

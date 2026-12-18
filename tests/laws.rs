@@ -21,8 +21,8 @@ use zirkular::auth::hash_secret;
 use zirkular::events;
 use zirkular::model::{
     Actor, AnswerDraft, AnswerKind, Code, CodeKind, Command, Event, Issue, IssueDraft, IssuePatch,
-    Kind, Member, RequestKind, RequestOption, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS,
-    MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
+    Kind, Member, Request, RequestKind, RequestOption, RequestState, Resolution, Status,
+    DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
 };
 use zirkular::store::{Snapshot, SqliteStore, Store};
 use zirkular::Error;
@@ -159,6 +159,14 @@ enum CommandSpec {
         /// Answer as the human the request is addressed to, when it exists.
         as_addressee: bool,
         answer: AnswerSpec,
+    },
+    ResolveRequest {
+        request: usize,
+        /// Act as the member who asked, when the request exists.
+        as_asker: bool,
+        withdraw: bool,
+        answer: AnswerSpec,
+        note: String,
     },
     PauseIssue {
         issue: usize,
@@ -432,6 +440,22 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 answer
             }
         ),
+        6 => (
+            index(),
+            prop_oneof![3 => Just(true), 1 => Just(false)],
+            prop_oneof![1 => Just(true), 2 => Just(false)],
+            answer_spec(),
+            text()
+        )
+            .prop_map(|(request, as_asker, withdraw, answer, note)| {
+                CommandSpec::ResolveRequest {
+                    request,
+                    as_asker,
+                    withdraw,
+                    answer,
+                    note,
+                }
+            }),
         4 => index().prop_map(|issue| CommandSpec::PauseIssue { issue }),
         4 => index().prop_map(|issue| CommandSpec::ResumeIssue { issue }),
         3 => index().prop_map(|issue| CommandSpec::DeleteIssue { issue }),
@@ -786,28 +810,29 @@ impl CommandSpec {
             },
             CommandSpec::AnswerRequest {
                 request: r, answer, ..
-            } => {
-                let fitting: &[AnswerKind] = match nth(&world.requests, *r).map(|t| t.kind) {
-                    Some(RequestKind::Approval) => &[AnswerKind::Approve, AnswerKind::Reject],
-                    Some(RequestKind::Choice) => &[AnswerKind::Choose, AnswerKind::Other],
-                    Some(RequestKind::Question) => &[AnswerKind::Answer],
-                    None => &[],
-                };
-                let kind = if answer.fits && !fitting.is_empty() {
-                    fitting[answer.pick % fitting.len()]
+            } => Command::AnswerRequest {
+                id: request(*r),
+                answer: answer_draft(world, *r, answer),
+            },
+            CommandSpec::ResolveRequest {
+                request: r,
+                withdraw,
+                answer,
+                note,
+                ..
+            } => Command::ResolveRequest {
+                id: request(*r),
+                resolution: if *withdraw {
+                    Resolution::Withdrawn {
+                        reason: Some(note.clone()),
+                    }
                 } else {
-                    answer.kind
-                };
-                Command::AnswerRequest {
-                    id: request(*r),
-                    answer: AnswerDraft {
-                        kind,
-                        index: answer.index,
-                        text: answer.text.clone(),
-                        note: answer.note.clone(),
-                    },
-                }
-            }
+                    Resolution::AnsweredElsewhere {
+                        answer: answer_draft(world, *r, answer),
+                        note: note.clone(),
+                    }
+                },
+            },
             CommandSpec::PauseIssue { issue: i } => Command::PauseIssue { key: issue(*i) },
             CommandSpec::ResumeIssue { issue: i } => Command::ResumeIssue { key: issue(*i) },
             CommandSpec::DeleteIssue { issue: i } => Command::DeleteIssue { key: issue(*i) },
@@ -827,10 +852,42 @@ impl CommandSpec {
     }
 }
 
+/// The answer a spec stands for: a kind that fits the request when it asks to.
+fn answer_draft(world: &Snapshot, r: usize, answer: &AnswerSpec) -> AnswerDraft {
+    let fitting: &[AnswerKind] = match nth(&world.requests, r).map(|t| t.kind) {
+        Some(RequestKind::Approval) => &[AnswerKind::Approve, AnswerKind::Reject],
+        Some(RequestKind::Choice) => &[AnswerKind::Choose, AnswerKind::Other],
+        Some(RequestKind::Question) => &[AnswerKind::Answer],
+        None => &[],
+    };
+    let kind = if answer.fits && !fitting.is_empty() {
+        fitting[answer.pick % fitting.len()]
+    } else {
+        answer.kind
+    };
+    AnswerDraft {
+        kind,
+        index: answer.index,
+        text: answer.text.clone(),
+        note: answer.note.clone(),
+    }
+}
+
 impl Step {
-    /// Who acts. A human answer comes from the human it is addressed to, when
-    /// there is such a request, so answers often get through.
+    /// Who acts. A human answer comes from the human it is addressed to, and a
+    /// resolution from the member who asked, when there is such a request, so
+    /// they often get through.
     fn actor(&self, world: &Snapshot) -> Actor {
+        if let CommandSpec::ResolveRequest {
+            request,
+            as_asker: true,
+            ..
+        } = &self.command
+        {
+            if let Some(asked) = nth(&world.requests, *request) {
+                return Actor::Member(asked.from.clone());
+            }
+        }
         if let CommandSpec::AnswerRequest {
             request,
             as_addressee: true,
@@ -957,10 +1014,12 @@ fn issue<'a>(world: &'a Snapshot, key: &str) -> Option<&'a Issue> {
 /// someone else caused it, except reorders, which are never news; member
 /// events are relevant to the member they are about. Requests are the
 /// exception: a new one reaches the human it is addressed to and the involved
-/// humans, an answer only the member who asked.
+/// humans, an answer only the member who asked, and a request the asker closed itself
+/// only the humans (the one asked and the involved ones).
 fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
     let mut humans: BTreeSet<&str> = BTreeSet::new();
     let mut askers: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut addressees: BTreeMap<&str, &str> = BTreeMap::new();
     let mut permanent: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     let mut assignee: BTreeMap<&str, Option<String>> = BTreeMap::new();
     let involved = |permanent: &BTreeMap<&str, BTreeSet<String>>,
@@ -1019,6 +1078,10 @@ fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
                     .or_default()
                     .insert(event.actor.clone());
                 askers.insert(event.payload["id"].as_str().unwrap(), &event.actor);
+                addressees.insert(
+                    event.payload["id"].as_str().unwrap(),
+                    event.payload["to"].as_str().unwrap(),
+                );
             }
             _ => {}
         }
@@ -1030,6 +1093,12 @@ fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
             }
             events::REQUEST_ANSWERED => {
                 askers.get(event.payload["id"].as_str().unwrap()) == Some(&member)
+            }
+            events::REQUEST_RESOLVED => {
+                humans.contains(member)
+                    && (addressees.get(event.payload["id"].as_str().unwrap()) == Some(&member)
+                        || was
+                        || is)
             }
             _ => was || is,
         };
@@ -1199,42 +1268,73 @@ proptest! {
         }
     }
 
-    /// Law 10. Requests: a request is answered at most once, by the human it
-    /// is addressed to, and the answer fits it: an option of a choice, or
-    /// `other` with text.
+    /// Law 10. Requests: a request is closed at most once, and only while
+    /// pending. The human it is addressed to answers it, and the answer fits it:
+    /// an option of a choice, or `other` with text. Its asker may instead record
+    /// an answer given elsewhere (the same fit, and where) or withdraw it.
     #[test]
     fn law_10_requests(steps in steps()) {
         let store = run(&steps, |_, _| {});
         let events = log(&store);
         let world = store.snapshot().unwrap();
+        let fits = |asked: &Request, payload: &serde_json::Value| {
+            let text = payload["text"].as_str().map(str::trim).unwrap_or("");
+            match (asked.kind, payload["kind"].as_str().unwrap_or_default()) {
+                (RequestKind::Approval, "approve" | "reject") => true,
+                (RequestKind::Question, "answer") => !text.is_empty(),
+                (RequestKind::Choice, "other") => !text.is_empty(),
+                (RequestKind::Choice, "choose") => payload["index"]
+                    .as_u64()
+                    .is_some_and(|i| (i as usize) < asked.options.len()),
+                _ => false,
+            }
+        };
+        let mut closed: BTreeSet<&str> = BTreeSet::new();
         let mut answered: BTreeSet<&str> = BTreeSet::new();
-        for event in events.iter().filter(|e| e.kind == events::REQUEST_ANSWERED) {
+        let mut withdrawn: BTreeSet<&str> = BTreeSet::new();
+        let closing = events
+            .iter()
+            .filter(|e| [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED].contains(&e.kind.as_str()));
+        for event in closing {
             let id = event.payload["id"].as_str().unwrap();
-            prop_assert!(answered.insert(id), "{id} answered twice");
+            prop_assert!(closed.insert(id), "{id} closed twice");
+            let outcome = event.payload["outcome"].as_str();
+            if outcome == Some("withdrawn") {
+                withdrawn.insert(id);
+            } else {
+                answered.insert(id);
+            }
             let Some(asked) = world.requests.iter().find(|r| r.id == id) else {
                 // Only an issue's deletion takes a request away.
                 prop_assert!(deleted_keys(&events).contains(event.issue_key.as_deref().unwrap()));
                 continue;
             };
-            prop_assert_eq!(&event.actor, &asked.to);
-            let text = event.payload["text"].as_str().map(str::trim).unwrap_or("");
-            let fits = match (asked.kind, event.payload["kind"].as_str().unwrap()) {
-                (RequestKind::Approval, "approve" | "reject") => true,
-                (RequestKind::Question, "answer") => !text.is_empty(),
-                (RequestKind::Choice, "other") => !text.is_empty(),
-                (RequestKind::Choice, "choose") => event.payload["index"]
-                    .as_u64()
-                    .is_some_and(|i| (i as usize) < asked.options.len()),
-                _ => false,
-            };
-            prop_assert!(fits, "{id} has an answer that does not fit: {:?}", event.payload);
+            match outcome {
+                None => {
+                    prop_assert_eq!(&event.actor, &asked.to);
+                    prop_assert!(fits(asked, &event.payload), "{id} has an answer that does not fit: {:?}", event.payload);
+                }
+                Some("answered_elsewhere") => {
+                    prop_assert_eq!(&event.actor, &asked.from);
+                    prop_assert!(fits(asked, &event.payload["answer"]), "{id}: {:?}", event.payload);
+                    prop_assert!(event.payload["where"].as_str().is_some_and(|w| !w.trim().is_empty()));
+                }
+                Some(other) => {
+                    prop_assert_eq!(other, "withdrawn");
+                    prop_assert_eq!(&event.actor, &asked.from);
+                }
+            }
         }
         for request in &world.requests {
-            prop_assert_eq!(
-                request.answer.is_some(),
-                answered.contains(request.id.as_str()),
-                "{}", request.id
-            );
+            let id = request.id.as_str();
+            prop_assert_eq!(request.answer.is_some(), answered.contains(id), "{}", id);
+            prop_assert_eq!(request.withdrawal.is_some(), withdrawn.contains(id), "{}", id);
+            let state = match (answered.contains(id), withdrawn.contains(id)) {
+                (true, _) => RequestState::Answered,
+                (_, true) => RequestState::Withdrawn,
+                _ => RequestState::Pending,
+            };
+            prop_assert_eq!(request.state, state, "{}", id);
         }
     }
 
@@ -1807,10 +1907,13 @@ fn parity_difference(store: &SqliteStore, step: &Step, index: usize) -> Option<S
     // between the two, so the same edit is not the same change.
     let about_a_member = matches!(step.command, CommandSpec::UpdateMember { .. });
     // A claim belongs to whoever made it, and only its holder (or a human)
-    // can release it, so who acts is part of the result by design.
+    // can release it, so who acts is part of the result by design. The same
+    // goes for closing a request: only the member who asked can.
     let about_a_holder = matches!(
         step.command,
-        CommandSpec::ClaimIssue { .. } | CommandSpec::ReleaseIssue { .. }
+        CommandSpec::ClaimIssue { .. }
+            | CommandSpec::ReleaseIssue { .. }
+            | CommandSpec::ResolveRequest { .. }
     );
     // A status change of an issue assigned to one of the two is the case where
     // who acts decides the result: only the assignee may make it (law 13).

@@ -16,7 +16,7 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 16] = [
+const MEMBER_TOOLS: [(&str, &str); 17] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
@@ -33,6 +33,7 @@ const MEMBER_TOOLS: [(&str, &str); 16] = [
     ("claim_issue", "claims"),
     ("release_issue", "claims"),
     ("ask_human", "requests"),
+    ("resolve_request", "requests"),
 ];
 /// The one tool for a caller with no credentials.
 const VISITOR_TOOL: &str = "connect_agent";
@@ -610,6 +611,26 @@ async fn the_tour_calls_every_tool_the_server_lists() {
     .await;
     let feed = tour.ok(&forge, "get_feed", json!({})).await;
     assert!(feed["next"].is_i64());
+    let asked = tour
+        .ok(
+            &forge,
+            "ask_human",
+            json!({"key": key, "to": ana_id, "type": "question", "title": "Which day?"}),
+        )
+        .await;
+    let resolved = tour
+        .ok(
+            &forge,
+            "resolve_request",
+            json!({
+                "id": asked["request"]["id"],
+                "outcome": "answered_elsewhere",
+                "answer": {"kind": "answer", "text": "Friday"},
+                "note": "Ana answered in chat",
+            }),
+        )
+        .await;
+    assert_eq!(resolved["request"]["answer"]["via"], "elsewhere");
 
     // delete
     let deleted = tour.ok(&forge, "delete_issue", json!({"key": key})).await;
