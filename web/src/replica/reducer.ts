@@ -244,7 +244,8 @@ function withHistory(s: Replica, key: string, e: LogEvent): Replica {
 /** Fold the history fetched for one issue into what already arrived live: each event once, in log order. */
 export function mergeHistory(s: Replica, key: string, loaded: LogEvent[]): Replica {
   const have = s.history[key] ?? []
-  const seen = new Set(have.filter((e) => e.seq !== LOCAL_SEQ).map((e) => e.seq))
-  const merged = [...loaded.filter((e) => !seen.has(e.seq)), ...have].sort((a, b) => (a.seq === LOCAL_SEQ ? 1 : b.seq === LOCAL_SEQ ? -1 : bySeq(a, b)))
+  // The server folds a run of text saves into its last event, so for a seq both have, the fetched one knows more.
+  const fetched = new Set(loaded.map((e) => e.seq))
+  const merged = [...loaded, ...have.filter((e) => e.seq === LOCAL_SEQ || !fetched.has(e.seq))].sort((a, b) => (a.seq === LOCAL_SEQ ? 1 : b.seq === LOCAL_SEQ ? -1 : bySeq(a, b)))
   return { ...s, history: { ...s.history, [key]: merged } }
 }

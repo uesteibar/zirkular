@@ -194,6 +194,13 @@ describe('mergeHistory', () => {
     const r = mergeHistory(live, 'ZIR-1', [a, b])
     expect(r.history['ZIR-1']!.map((e) => e.seq)).toEqual([a.seq, b.seq, c.seq])
   })
+
+  it('takes the fetched event over the live one with the same seq: the server has folded the run it ends', () => {
+    const live = ev('issue.updated', { description: { from: 'Hey', to: 'Hey you' } }, { issue_key: 'ZIR-1' })
+    const folded = { ...live, payload: { description: { from: '', to: 'Hey you' } } }
+    const r = mergeHistory(applyEvents(EMPTY_REPLICA, [live]), 'ZIR-1', [folded])
+    expect(r.history['ZIR-1']).toEqual([folded])
+  })
 })
 
 describe('fromSnapshot', () => {

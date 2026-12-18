@@ -1,3 +1,4 @@
+import { foldTextEdits } from '../replica/coalesce'
 import { KIND } from '../replica/reducer'
 import type { LogEvent, Status } from '../replica/types'
 import type { TimelineOrder } from '../ui/state'
@@ -8,8 +9,8 @@ export type Change =
   | { t: 'assign'; to: string | null }
   | { t: 'epic'; to: string | null }
   | { t: 'label'; label: string; removed: boolean }
-  | { t: 'title' }
-  | { t: 'description' }
+  | { t: 'title'; from: string }
+  | { t: 'description'; from: string }
   | { t: 'paused' }
   | { t: 'resumed' }
   | { t: 'claimed'; session: string; label: string | null }
@@ -32,8 +33,8 @@ function changesOf(e: LogEvent): Change[] {
     labels?: Pair<string[]>
   }
   const out: Change[] = []
-  if (p.title) out.push({ t: 'title' })
-  if (p.description) out.push({ t: 'description' })
+  if (p.title) out.push({ t: 'title', from: p.title.from })
+  if (p.description) out.push({ t: 'description', from: p.description.from })
   if (p.status) out.push({ t: 'status', from: p.status.from, to: p.status.to })
   if (p.assignee) out.push({ t: 'assign', to: p.assignee.to })
   if (p.epic) out.push({ t: 'epic', to: p.epic.to })
@@ -57,7 +58,8 @@ function claimChange(ev: LogEvent, previous: LogEvent | undefined): Change | nul
 }
 
 /** One entry per thing that happened, oldest first; newest first reverses the lot. */
-export function activityItems(history: LogEvent[], order: TimelineOrder): ActivityItem[] {
+export function activityItems(rawHistory: LogEvent[], order: TimelineOrder): ActivityItem[] {
+  const history = foldTextEdits(rawHistory)
   const claims = history.filter((e) => e.kind === KIND.issueClaimed || e.kind === KIND.issueReleased)
   const items = history.flatMap((ev): ActivityItem[] => {
     switch (ev.kind) {
