@@ -61,6 +61,13 @@ pub struct Change {
     pub to: String,
 }
 
+/// A changed image: only the new one. Keeping the old as well would double an event of up to 44 KB.
+/// Events written when it also had a `from` still read: the field is ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageChange {
+    pub to: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberUpdated {
     pub id: MemberId,
@@ -72,7 +79,7 @@ pub struct MemberUpdated {
     pub avatar: Option<Change>,
     /// An empty `to` means the image was cleared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub avatar_image: Option<Change>,
+    pub avatar_image: Option<ImageChange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

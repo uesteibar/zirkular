@@ -218,9 +218,9 @@ describe('applyEvent', () => {
     const webp = 'data:image/webp;base64,UklGRg=='
     let r = applyEvent(EMPTY_REPLICA, ev('member.joined', { id: 'a1', kind: 'agent', name: 'Forge', short: 'Forge', avatar: 'stack', avatar_image: png, email: null, role: null }))
     expect(r.members.a1!.avatar_image).toBe(png)
-    r = applyEvent(r, ev('member.updated', { id: 'a1', avatar_image: { from: png, to: webp } }))
+    r = applyEvent(r, ev('member.updated', { id: 'a1', avatar_image: { to: webp } }))
     expect(r.members.a1).toMatchObject({ avatar_image: webp, name: 'Forge' })
-    r = applyEvent(r, ev('member.updated', { id: 'a1', avatar_image: { from: webp, to: '' } }))
+    r = applyEvent(r, ev('member.updated', { id: 'a1', avatar_image: { to: '' } }))
     expect(r.members.a1!.avatar_image).toBeNull()
   })
 

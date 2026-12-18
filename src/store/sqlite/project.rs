@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 use super::links;
 use crate::error::{Error, Result};
 use crate::events::{
-    self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, IssueClaimed,
+    self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, ImageChange, IssueClaimed,
     IssueCreated, IssueRanked, IssueSlice, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked,
     MemberUpdated, ProjectAgent, ProjectCreated, ProjectDeleted, ProjectRestored, ProjectUpdated,
     RequestAnswered, RequestCreated, RequestReopened, RequestResolved, ResolveOutcome, TextSettled,
@@ -68,7 +68,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     )?;
                 }
             }
-            if let Some(Change { to, .. }) = &p.avatar_image {
+            if let Some(ImageChange { to }) = &p.avatar_image {
                 // Clearing the image is an empty `to`; the column then holds NULL.
                 conn.execute(
                     "UPDATE members SET avatar_image = NULLIF(?1, '') WHERE id = ?2",

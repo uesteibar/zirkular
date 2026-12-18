@@ -21,7 +21,7 @@ use serde::Serialize;
 
 use crate::avatar_image;
 use crate::error::{Error, Result};
-use crate::events::{self, Change, MemberJoined, MemberUpdated};
+use crate::events::{self, Change, ImageChange, MemberJoined, MemberUpdated};
 use crate::model::{
     Actor, CodeKind, Command, Effect, Event, Kind, Member, MemberId, NewEvent, GLYPHS,
 };
@@ -422,7 +422,9 @@ fn decide_update_member(
         }
         // An empty value clears the image.
         let uri = image(Some(uri))?.unwrap_or_default();
-        payload.avatar_image = changed(target.avatar_image.as_deref().unwrap_or_default(), uri);
+        if target.avatar_image.as_deref().unwrap_or_default() != uri {
+            payload.avatar_image = Some(ImageChange { to: uri });
+        }
     }
     if payload.name.is_none()
         && payload.short.is_none()
@@ -713,7 +715,10 @@ mod tests {
         assert_eq!(with_webp.avatar_image.as_deref(), Some(WEBP_URI));
 
         let cleared = set_image(&store, &agent, Some("")).unwrap();
-        assert_eq!(cleared[0].payload["avatar_image"]["from"], WEBP_URI);
+        assert_eq!(
+            cleared[0].payload["avatar_image"],
+            serde_json::json!({"to": ""})
+        );
         assert_eq!(store.member(&agent).unwrap().unwrap().avatar_image, None);
         store.rebuild_projections().unwrap();
         assert_eq!(store.member(&agent).unwrap().unwrap().avatar_image, None);
@@ -747,6 +752,50 @@ mod tests {
                 .avatar_image
                 .as_deref(),
             Some(PNG_URI)
+        );
+    }
+
+    #[test]
+    fn an_image_change_keeps_no_previous_image_and_an_old_one_that_did_still_replays() {
+        let store = store();
+        let agent = join_agent(&store, "Tenex");
+        set_image(&store, &agent, Some(PNG_URI)).unwrap();
+        let replaced = set_image(&store, &agent, Some(WEBP_URI)).unwrap();
+        assert_eq!(
+            replaced[0].payload["avatar_image"],
+            serde_json::json!({"to": WEBP_URI})
+        );
+
+        // An event written before this carried `from` too.
+        let other = join_agent(&store, "Lark");
+        store
+            .transact(&mut |tx| {
+                let event = tx.append(NewEvent {
+                    at: 2,
+                    actor: other.clone(),
+                    kind: MEMBER_UPDATED.into(),
+                    issue_key: None,
+                    payload: serde_json::json!({
+                        "id": other, "avatar_image": {"from": "", "to": PNG_URI}
+                    }),
+                })?;
+                tx.project(&event)?;
+                Ok(vec![event])
+            })
+            .unwrap();
+        let live = (
+            store.member(&agent).unwrap().unwrap(),
+            store.member(&other).unwrap().unwrap(),
+        );
+        assert_eq!(live.0.avatar_image.as_deref(), Some(WEBP_URI));
+        assert_eq!(live.1.avatar_image.as_deref(), Some(PNG_URI));
+        store.rebuild_projections().unwrap();
+        assert_eq!(
+            (
+                store.member(&agent).unwrap().unwrap(),
+                store.member(&other).unwrap().unwrap()
+            ),
+            live
         );
     }
 
