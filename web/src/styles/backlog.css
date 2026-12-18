@@ -38,3 +38,6 @@
   .gq.done{padding:12px 0;min-height:44px}
   .gq-undo{padding:10px 8px;margin:-10px -8px}
 }
+
+/* A toast sits at left:50%, which squeezes it to half the width on a phone. */
+.toast{width:max-content;max-width:calc(100vw - 24px)}
