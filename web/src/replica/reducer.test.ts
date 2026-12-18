@@ -213,6 +213,24 @@ describe('applyEvent', () => {
     expect(r.members.a1).toMatchObject({ name: 'Forge 2', short: 'F2', avatar: 'stack' })
   })
 
+  it('keeps the image an agent joined with, replaces it, and clears it', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgo='
+    const webp = 'data:image/webp;base64,UklGRg=='
+    let r = applyEvent(EMPTY_REPLICA, ev('member.joined', { id: 'a1', kind: 'agent', name: 'Forge', short: 'Forge', avatar: 'stack', avatar_image: png, email: null, role: null }))
+    expect(r.members.a1!.avatar_image).toBe(png)
+    r = applyEvent(r, ev('member.updated', { id: 'a1', avatar_image: { from: png, to: webp } }))
+    expect(r.members.a1).toMatchObject({ avatar_image: webp, name: 'Forge' })
+    r = applyEvent(r, ev('member.updated', { id: 'a1', avatar_image: { from: webp, to: '' } }))
+    expect(r.members.a1!.avatar_image).toBeNull()
+  })
+
+  it('reduces a member who joined before images existed', () => {
+    let r = applyEvent(EMPTY_REPLICA, ev('member.joined', { id: 'a1', kind: 'agent', name: 'Forge', short: 'Forge', avatar: 'stack', email: null, role: null }))
+    expect(r.members.a1!.avatar_image).toBeUndefined()
+    r = applyEvent(r, ev('member.updated', { id: 'a1', name: { from: 'Forge', to: 'F' } }))
+    expect(r.members.a1!.avatar_image).toBeUndefined()
+  })
+
   it('marks a member revoked at the event time', () => {
     let r = applyEvent(EMPTY_REPLICA, ev('member.joined', { id: 'a1', kind: 'agent', name: 'F', short: 'F', avatar: 'star', email: null, role: null }))
     const e = ev('member.revoked', { id: 'a1' })

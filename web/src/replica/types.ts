@@ -9,6 +9,8 @@ export type Member = {
   short: string
   /** Humans: initials. Agents: a glyph name. */
   avatar: string
+  /** Agents only, and optional: a png, jpeg or webp data URI of its own. The glyph above is the fallback. Absent on a member cached before images. */
+  avatar_image?: string | null
   email: string | null
   role: string | null
   created_at: number

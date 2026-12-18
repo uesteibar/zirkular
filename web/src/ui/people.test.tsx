@@ -1,0 +1,64 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router'
+import { describe, expect, it, vi } from 'vitest'
+import type { Member } from '../replica/types'
+
+vi.mock('../replica/store', () => ({ useReplica: () => undefined }))
+
+const { Av, imageToShow } = await import('./people')
+
+const IMAGE = 'data:image/png;base64,iVBORw0KGgo='
+const agent = (extra: Partial<Member> = {}): Member => ({
+  id: 'a1',
+  kind: 'agent',
+  name: 'Forge',
+  short: 'Forge',
+  avatar: 'star',
+  email: null,
+  role: null,
+  created_at: 1,
+  revoked_at: null,
+  ...extra,
+})
+
+const render = (member: Member, size?: 's16' | 's28' | 's40' | 's72') =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <Av member={member} size={size} />
+    </MemoryRouter>,
+  )
+
+describe('Av', () => {
+  it.each(['s16', 's28', 's40', 's72'] as const)('shows the image of an agent that has one at %s, with an empty alt', (size) => {
+    const html = render(agent({ avatar_image: IMAGE }), size)
+    expect(html).toContain(`<img src="${IMAGE}"`)
+    expect(html).toContain('alt=""')
+    expect(html).toContain(`av agent ${size}`)
+    expect(html).not.toContain('<svg')
+  })
+
+  it('shows the glyph of an agent without an image, or with a cached record from before the field', () => {
+    expect(render(agent())).toContain('<svg')
+    expect(render(agent({ avatar_image: null }))).toContain('<svg')
+    expect(render(agent())).not.toContain('<img')
+  })
+
+  it('shows initials for a person', () => {
+    const html = render(agent({ kind: 'human', avatar: 'AN' }))
+    expect(html).toContain('AN')
+    expect(html).not.toContain('<img')
+  })
+})
+
+describe('imageToShow', () => {
+  it('falls back to the glyph once the image failed, and tries again when the image changes', () => {
+    expect(imageToShow(agent({ avatar_image: IMAGE }), null)).toBe(IMAGE)
+    expect(imageToShow(agent({ avatar_image: IMAGE }), IMAGE)).toBeNull()
+    expect(imageToShow(agent({ avatar_image: 'data:image/webp;base64,UklGRg==' }), IMAGE)).toBe('data:image/webp;base64,UklGRg==')
+  })
+
+  it('has nothing to show for a member without an image', () => {
+    expect(imageToShow(agent(), null)).toBeNull()
+    expect(imageToShow(agent({ avatar_image: null }), null)).toBeNull()
+  })
+})

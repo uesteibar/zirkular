@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { useReplica } from '../replica/store'
 import type { Member } from '../replica/types'
@@ -12,18 +13,36 @@ const describe = (m: Member) => m.name + (m.kind === 'agent' ? ' · agent' : '')
 
 type AvProps = { member?: Member; size?: 's16' | 's28' | 's40' | 's72' }
 
-/** Initials for a person, a glyph for an agent, a dashed ring for nobody. */
-export function Av({ member, size }: AvProps) {
-  const cls = (...c: (string | undefined)[]) => ['av', ...c].filter(Boolean).join(' ')
-  if (!member) return <span className={cls('none', size)} />
-  if (member.kind === 'agent') {
-    const glyph = GLYPHS[member.avatar] ?? GLYPHS[FALLBACK_GLYPH]!
+const cls = (...c: (string | undefined)[]) => ['av', ...c].filter(Boolean).join(' ')
+
+/** The picture an agent shows, or null for its glyph: it has none, or this one already failed to load. */
+export const imageToShow = (member: Member, failed: string | null): string | null =>
+  member.avatar_image && member.avatar_image !== failed ? member.avatar_image : null
+
+/** The agent tile: its own picture, and its glyph when there is none or it will not load. */
+function AgentAv({ member, size }: { member: Member; size?: AvProps['size'] }) {
+  // Remembering which value failed, not that one did, gives a changed image its own try.
+  const [failed, setFailed] = useState<string | null>(null)
+  const image = imageToShow(member, failed)
+  if (image) {
     return (
       <span className={cls('agent', size)}>
-        <svg viewBox="0 0 20 20" aria-hidden="true" dangerouslySetInnerHTML={{ __html: glyph }} />
+        <img src={image} alt="" onError={() => setFailed(image)} />
       </span>
     )
   }
+  const glyph = GLYPHS[member.avatar] ?? GLYPHS[FALLBACK_GLYPH]!
+  return (
+    <span className={cls('agent', size)}>
+      <svg viewBox="0 0 20 20" aria-hidden="true" dangerouslySetInnerHTML={{ __html: glyph }} />
+    </span>
+  )
+}
+
+/** Initials for a person, a picture or a glyph for an agent, a dashed ring for nobody. */
+export function Av({ member, size }: AvProps) {
+  if (!member) return <span className={cls('none', size)} />
+  if (member.kind === 'agent') return <AgentAv member={member} size={size} />
   return <span className={cls(size)}>{member.avatar}</span>
 }
 

@@ -97,6 +97,7 @@ function reduce(s: Replica, e: LogEvent): Replica {
       if (p.name) patch.name = p.name.to
       if (p.short) patch.short = p.short.to
       if (p.avatar) patch.avatar = p.avatar.to
+      if (p.avatar_image) patch.avatar_image = p.avatar_image.to || null
       return { ...s, members: { ...s.members, [m.id]: { ...m, ...patch } } }
     }
     case KIND.memberRevoked: {
