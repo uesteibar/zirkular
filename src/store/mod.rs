@@ -21,6 +21,8 @@ pub trait Tx {
     fn project_key_used(&mut self, key: &str) -> Result<bool>;
     fn project_issue_count(&mut self, project_id: &str) -> Result<i64>;
     fn epic(&mut self, id: &str) -> Result<Option<Epic>>;
+    /// Keys of the issues in an epic, in creation order.
+    fn epic_issue_keys(&mut self, epic_id: &str) -> Result<Vec<String>>;
     /// The stored spelling of a label name, matched without regard to case.
     fn label(&mut self, name: &str) -> Result<Option<String>>;
     fn issue(&mut self, key: &str) -> Result<Option<Issue>>;

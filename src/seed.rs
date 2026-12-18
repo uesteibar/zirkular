@@ -754,6 +754,7 @@ pub fn seed_demo(store: &SqliteStore, now: i64) -> Result<Seeded> {
             &Command::CreateEpic {
                 project_id: project_ids[project].clone(),
                 name: name.into(),
+                description: None,
             },
             founding,
         )?;

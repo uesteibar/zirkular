@@ -718,6 +718,82 @@ async fn a_human_deletes_a_project_with_everything_in_it_and_its_key_is_never_re
 }
 
 #[tokio::test]
+async fn an_agent_creates_and_describes_an_epic_but_only_a_human_deletes_it() {
+    let agent = Client::app();
+    let ana = agent.human("ana");
+    let project = ana.project("ZIR").await;
+
+    let (status, body) = agent
+        .post(
+            &format!("/api/projects/{project}/epics"),
+            json!({"name": "Ingestion", "description": "Everything that reads the feeds"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        body["epic"]["description"],
+        "Everything that reads the feeds"
+    );
+    let epic = body["epic"]["id"].as_str().unwrap().to_string();
+    let (status, body) = agent
+        .patch(
+            &format!("/api/epics/{epic}"),
+            json!({"description": "Feeds"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["epic"]["name"], "Ingestion");
+    assert_eq!(body["epic"]["description"], "Feeds");
+
+    let (status, body) = agent
+        .call("DELETE", &format!("/api/epics/{epic}"), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(error_code(&body), "human_only");
+    let (_, epics) = ana.get(&format!("/api/projects/{project}/epics")).await;
+    assert_eq!(epics.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_human_deletes_an_epic_and_its_issues_stay_in_the_project_without_it() {
+    let agent = Client::app();
+    let ana = agent.human("ana");
+    let project = ana.project("ZIR").await;
+    let (_, body) = ana
+        .post(
+            &format!("/api/projects/{project}/epics"),
+            json!({"name": "Ingestion"}),
+        )
+        .await;
+    let epic = body["epic"]["id"].as_str().unwrap().to_string();
+    let (_, body) = ana
+        .post(
+            "/api/issues",
+            json!({"project_id": project, "title": "Inside", "epic_id": epic}),
+        )
+        .await;
+    let key = body["issue"]["key"].as_str().unwrap().to_string();
+
+    let (status, _) = ana
+        .call("DELETE", &format!("/api/epics/{epic}"), None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, issue) = ana.get(&format!("/api/issues/{key}")).await;
+    assert_eq!(status, StatusCode::OK, "{issue}");
+    assert!(issue["issue"]["epic_id"].is_null(), "{issue}");
+    let (_, snapshot) = ana.get("/api/snapshot").await;
+    assert!(snapshot["epics"].as_array().unwrap().is_empty());
+    assert_eq!(snapshot["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ana.call("DELETE", &format!("/api/epics/{epic}"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn an_agent_cannot_delete_a_project() {
     let agent = Client::app();
     let ana = agent.human("ana");

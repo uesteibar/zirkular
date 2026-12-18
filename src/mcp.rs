@@ -147,6 +147,33 @@ struct UpdateProjectArgs {
     name: String,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateEpicArgs {
+    /// Project id or key.
+    #[serde(skip_serializing)]
+    project: String,
+    /// Name of the epic.
+    name: String,
+    /// What the epic is for, one or two lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UpdateEpicArgs {
+    /// Epic id.
+    #[serde(skip_serializing)]
+    epic: String,
+    /// The new name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// The new description; an empty string clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct KeyArgs {
@@ -370,6 +397,44 @@ impl Zirkular {
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/projects/{}", segment(&args.project));
         let body = json!({"name": args.name});
+        self.rest(&ctx, Method::PATCH, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "Create an epic in a project (id or key), with an optional `description`. Put issues in it with `epic_id`. Epics are deleted by humans only.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_epic(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<CreateEpicArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/projects/{}/epics", segment(&args.project));
+        let body = serde_json::to_value(&args).unwrap_or(Value::Null);
+        self.rest(&ctx, Method::POST, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "Rename an epic or change its description (an empty string clears it). Send only what changes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn update_epic(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<UpdateEpicArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/epics/{}", segment(&args.epic));
+        let body = serde_json::to_value(&args).unwrap_or(Value::Null);
         self.rest(&ctx, Method::PATCH, path, Some(body)).await
     }
 
