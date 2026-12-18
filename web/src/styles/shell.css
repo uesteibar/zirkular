@@ -4,16 +4,16 @@
 .auth-card.wide{max-width:520px}
 .auth-card .ws{padding:0 0 18px}
 .auth-card h1{margin:0 0 16px;font-size:17px;font-weight:600;letter-spacing:-.01em}
-.auth-card input{height:34px;border:1px solid var(--line2);border-radius:7px;padding:0 10px;font:13.5px var(--font);color:var(--t1);background:#fff;margin-bottom:14px}
+.auth-card input{height:34px;border:1px solid var(--line2);border-radius:7px;padding:0 10px;font:var(--fs-md) var(--font);color:var(--t1);background:#fff;margin-bottom:14px}
 .auth-card input:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
 .auth-card .btn{align-self:stretch}
 .auth-card pre.snippet{margin:0}
-.auth-error{min-height:18px;margin:-4px 0 10px;color:#b42318;font-size:12.5px}
+.auth-error{min-height:18px;margin:-4px 0 10px;color:#b42318;font-size:var(--fs-sm)}
 
 /* Markdown extras inside descriptions, comments and requests. */
 .md-h{margin:12px 0 4px!important;color:var(--t1)}
 .md-list{margin:0 0 10px;padding-left:20px}
 .md-list li{margin:2px 0}
 .md-quote{margin:0 0 10px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);color:var(--t3)}
-.md-pre{margin:0 0 10px;padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px;font:12.5px/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
+.md-pre{margin:0 0 10px;padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px;font:var(--fs-sm)/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
 .desc a,.card-b a,.req-body a,.ib-body a{color:var(--t1);text-decoration-color:#b4b4bb;text-underline-offset:2px}

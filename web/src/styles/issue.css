@@ -4,13 +4,13 @@
 .props.rail{border-left:0;padding:20px 14px 28px 4px;flex-direction:column;gap:20px}
 @media (min-width:761px){.props.rail{display:flex}}
 .rail-sec{display:flex;flex-direction:column;gap:1px}
-.rail-h{margin:0 0 3px 8px;font-size:12px;font-weight:500;color:var(--t3);letter-spacing:0}
+.rail-h{margin:0 0 3px 8px;font-size:var(--fs-sm);font-weight:500;color:var(--t3);letter-spacing:0}
 .rail-hd{display:flex;align-items:center;gap:8px;min-height:22px;margin-bottom:3px;padding-left:8px}
 .rail-hd .rail-h{margin:0}
 .props.rail .labels{padding:2px 8px 0}
 .rail-tree{position:relative;margin-left:16px}
 .rail-tree::before{content:"";position:absolute;left:-1px;top:-8px;width:9px;height:23px;border-left:1px solid var(--line2);border-bottom:1px solid var(--line2);border-bottom-left-radius:6px;pointer-events:none}
-.rail-pause{color:var(--t3);font-size:12.5px}
+.rail-pause{color:var(--t3);font-size:var(--fs-sm)}
 .rail-pause kbd{margin-left:auto}
 
 /* ── the header: `[icon] Project › Epic › ZIR-12 Title ⋯`, and the copy buttons at the right, with no border ── */
@@ -41,7 +41,7 @@
 .send:disabled{pointer-events:none}
 .composer-box{flex:1;min-width:0;display:flex;align-items:flex-end;gap:8px;min-height:40px;padding:4px 4px 4px 6px;border:1px solid var(--line2);border-radius:20px;background:#fff;transition:border-color .15s,box-shadow .15s}
 .composer-box:focus-within{border-color:#c9c9cf;box-shadow:0 0 0 3px #f1f1f3}
-.composer-text{flex:1;min-width:0;max-height:40vh;overflow:auto;padding:5px 0;font-size:13.5px;line-height:1.55;color:var(--t1)}
+.composer-text{flex:1;min-width:0;max-height:40vh;overflow:auto;padding:5px 0;font-size:var(--fs-lg);line-height:1.55;color:var(--t1)}
 .composer-text p{margin:0 0 6px}
 .composer-text p:last-child{margin:0}
 .composer-text .ProseMirror{min-height:0}

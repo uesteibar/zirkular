@@ -10,7 +10,7 @@
 .ctx-group + .ctx-group{margin-top:4px;padding-top:4px;border-top:1px solid var(--line)}
 .ctx:not(.ctx-sub) .mi.active{background:var(--sel)}
 .ctx:not(.ctx-sub) .mi.open:not(.active){background:var(--hover)}
-.ctx .mi-hint{font:500 11.5px var(--font);color:var(--t4);margin-left:auto}
+.ctx .mi-hint{font:500 var(--fs-xs) var(--font);color:var(--t4);margin-left:auto}
 .ctx .mi-hint + .ctx-chev{margin-left:0}
 .ctx-h{display:flex;gap:8px;min-width:0}
 .ctx-h-k{flex:none;color:var(--t3);font-weight:500}

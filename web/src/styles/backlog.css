@@ -6,7 +6,7 @@
 .ib-item.on .ib-stack .av{box-shadow:0 0 0 2px var(--hover)}
 .ib-l3.pv .pv-n{flex:none}
 
-.top-count{font-size:12.5px;color:var(--t3);padding-right:6px;font-variant-numeric:tabular-nums}
+.top-count{font-size:var(--fs-sm);color:var(--t3);padding-right:6px;font-variant-numeric:tabular-nums}
 /* A key cap is a key: none on a phone, where there is no keyboard. */
 @media (hover:none) and (pointer:coarse){
   .opt-n,.hint{display:none}

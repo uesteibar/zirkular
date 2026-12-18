@@ -12,18 +12,18 @@
 :is(.ed-desc,.ed-comment) .ProseMirror li > p{margin:0}
 :is(.ed-desc,.ed-comment) .ProseMirror blockquote{margin:0 0 10px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);color:var(--t3)}
 :is(.ed-desc,.ed-comment) .ProseMirror blockquote p{margin:0}
-:is(.ed-desc,.ed-comment) .ProseMirror pre{margin:0 0 10px;padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px;font:12.5px/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
+:is(.ed-desc,.ed-comment) .ProseMirror pre{margin:0 0 10px;padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px;font:var(--fs-sm)/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
 :is(.ed-desc,.ed-comment) .ProseMirror pre code{padding:0;background:none;font:inherit;border-radius:0}
 :is(.ed-desc,.ed-comment) .ProseMirror a{cursor:text}
 :is(.ed-desc,.ed-comment) .ProseMirror-selectednode .mention{box-shadow:0 0 0 2px var(--sel)}
-.ed-clash{max-width:68ch;margin:2px 0 0;font-size:12.5px;line-height:1.5;color:var(--t3);animation:edin .2s var(--ease)}
+.ed-clash{max-width:68ch;margin:2px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--t3);animation:edin .2s var(--ease)}
 .ed-clash .linkish{font-size:inherit}
 .ed-theirs{margin-top:8px;padding:2px 0 2px 12px;border-left:2px solid var(--line2)}
 .ed-theirs .desc{color:var(--t3)}
 .ed-theirs .linkish{margin-top:2px}
 @keyframes edin{from{opacity:0;transform:translateY(-2px)}}
 .ev-was{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t2)}
-.ev-prev{margin:2px 0 6px 30px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);font-size:13px;color:var(--t3)}
+.ev-prev{margin:2px 0 6px 30px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);font-size:var(--fs-md);color:var(--t3)}
 .ev-prev p:last-child{margin-bottom:0}
 @media (prefers-reduced-motion:reduce){.ed-clash{animation:none}}
 /* A touch screen zooms into a field set under 16px when it gets focus. The description reads and edits at one size, so it never moves. The title is larger already. */
