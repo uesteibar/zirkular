@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
-import { answerNote, answerSummary, answeredCount, askers, groupId, groupInbox, groupIssueKey, pendingRowCount, previewTitles } from './requestGroups'
+import { answerSummary, answeredCount, askers, groupId, groupInbox, groupIssueKey, pendingRowCount } from './requestGroups'
 
 const ME = 'me'
 const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -95,14 +95,6 @@ describe('group ids', () => {
   })
 })
 
-describe('previewTitles', () => {
-  it('shows the first title and counts the rest', () => {
-    const rs = ['a', 'b', 'c', 'd'].map((id) => req(id, 'ZIR-1'))
-    expect(previewTitles(rs)).toEqual({ title: 'a', more: 3 })
-    expect(previewTitles(rs.slice(0, 1))).toEqual({ title: 'a', more: 0 })
-  })
-})
-
 describe('answeredCount', () => {
   it('counts the answered members', () => {
     expect(answeredCount([answered('a', 'ZIR-1', 1, 2), req('b', 'ZIR-1')])).toBe(1)
@@ -122,15 +114,6 @@ describe('answerSummary', () => {
   it('shows the first line of a longer written answer', () => {
     expect(answerSummary(withAnswer({ kind: 'answer', text: 'Yes, go\nBut keep the old route for a week.' }))).toBe('Yes, go')
     expect(answerSummary(withAnswer({ kind: 'other', text: 'Only mobile\nfirst' }))).toBe('Only mobile')
-  })
-})
-
-describe('answerNote', () => {
-  it('is the note that came with an approval, rejection or choice, and nothing for a plain answer', () => {
-    const base = { state: 'answered' as const }
-    expect(answerNote(req('a', 'ZIR-1', { ...base, answer: { kind: 'approve', note: 'Ship it', at: 1, by: ME } }))).toBe('Ship it')
-    expect(answerNote(req('a', 'ZIR-1', { ...base, answer: { kind: 'choose', index: 0, at: 1, by: ME } }))).toBe('')
-    expect(answerNote(req('a', 'ZIR-1', { ...base, answer: { kind: 'answer', text: 'Yes', at: 1, by: ME } }))).toBe('')
   })
 })
 

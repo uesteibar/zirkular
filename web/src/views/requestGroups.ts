@@ -72,11 +72,6 @@ export function groupInbox(all: AgentRequest[], me: string): { pending: InboxEnt
   return { pending: pending.sort((a, b) => asked(a) - asked(b)), answered: answered.sort((a, b) => done(a) - done(b)) }
 }
 
-/** What a group row quotes on its third line: the first title, and how many more. */
-export function previewTitles(rs: AgentRequest[]): { title: string; more: number } {
-  return { title: rs[0]?.title ?? '', more: Math.max(0, rs.length - 1) }
-}
-
 /** What the inbox badge counts: rows to answer, an issue group being one. */
 export const pendingRowCount = (all: AgentRequest[], me: string) => groupInbox(all, me).pending.length
 
@@ -97,9 +92,6 @@ export function answerSummary(r: AgentRequest): string {
       return a.text?.split('\n')[0] || 'Answered'
   }
 }
-
-/** The note that came with an approval, a rejection or a choice. */
-export const answerNote = (r: AgentRequest): string => (r.answer?.kind === 'answer' ? '' : (r.answer?.note ?? ''))
 
 /** Distinct askers of a group, in the order they first asked. */
 export const askers = (rs: AgentRequest[]): string[] => [...new Set(rs.map((r) => r.from))]
