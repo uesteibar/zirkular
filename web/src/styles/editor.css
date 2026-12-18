@@ -26,3 +26,5 @@
 .ev-prev{margin:2px 0 6px 30px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);font-size:13px;color:var(--t3)}
 .ev-prev p:last-child{margin-bottom:0}
 @media (prefers-reduced-motion:reduce){.ed-clash{animation:none}}
+/* A touch screen zooms into a field set under 16px when it gets focus. The description reads and edits at one size, so it never moves. The title is larger already. */
+@media (pointer:coarse){.desc{font-size:16px}}
