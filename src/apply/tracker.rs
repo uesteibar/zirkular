@@ -427,7 +427,7 @@ pub(super) fn create_comment(
 }
 
 /// The ids in `@{id}` tokens, in order. A token is `@{`, an id and `}`.
-fn mentioned_ids(body: &str) -> Vec<&str> {
+pub(super) fn mentioned_ids(body: &str) -> Vec<&str> {
     body.match_indices(MENTION_OPEN)
         .filter_map(|(at, _)| {
             let rest = &body[at + MENTION_OPEN.len()..];

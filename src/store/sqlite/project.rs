@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::events::{
     self, Change, CommentCreated, EpicCreated, EpicUpdated, IssueClaimed, IssueCreated,
     IssueRanked, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked, MemberUpdated,
-    ProjectCreated, ProjectDeleted, ProjectUpdated, RequestAnswered, RequestCreated,
+    ProjectCreated, ProjectDeleted, ProjectUpdated, RequestAnswered, RequestCreated, TextSettled,
 };
 use crate::model::{Answer, Event, RequestState};
 
@@ -258,6 +258,15 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
                 params![event.at, key],
             )?;
+        }
+        // Nothing to show or change in the issue: the run was already saved.
+        // The members it mentions are involved from here on, as with a comment.
+        events::ISSUE_TEXT_SETTLED => {
+            let p: TextSettled = serde_json::from_value(event.payload.clone())?;
+            let key = issue_key(event)?;
+            for member in &p.mentions {
+                involve_permanently(conn, key, member, event.seq)?;
+            }
         }
         events::COMMENT_CREATED => {
             let p: CommentCreated = serde_json::from_value(event.payload.clone())?;

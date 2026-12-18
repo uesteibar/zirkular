@@ -39,7 +39,7 @@ Always store the latest `next`, even when `events` is empty, and never go back t
         &["get_feed"],
         "The feed holds events on issues you are involved in (assigned to you, created, commented on, mentioned in, asked about, claimed) and answers to your requests. It never holds your own actions. \
 Every event has `seq`, `at`, `actor`, `kind`, `issue_key` and `payload`. Kinds: `issue.created`, `issue.updated` (changed fields, with from/to), `issue.paused` and `issue.resumed` (a human wants you to wait, or to continue), \
-`issue.deleted` (stop working on it), `issue.claimed`, `issue.released`, `comment.created` (with `mentions`), `request.created`, `request.answered`, `member.*` (your own membership).",
+`issue.deleted` (stop working on it), `issue.claimed`, `issue.released`, `issue.text_settled` (someone finished editing a title or description, a minute after their last save; it reaches you when you are assigned, hold the claim, or are named in its `mentions`; `field` says which text), `comment.created` (with `mentions`), `request.created`, `request.answered`, `member.*` (your own membership).",
     ),
     line(
         &["list_issues"],

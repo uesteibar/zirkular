@@ -556,6 +556,10 @@ pub enum Command {
     ResumeIssue {
         key: IssueKey,
     },
+    /// Close the runs of title and description saves that have gone quiet
+    /// (`apply::settle`). Only the system gives it, on a timer; it is safe to
+    /// give at any time and as often as wanted.
+    SettleText,
     /// Remove an issue from the read model. The log keeps everything; the key
     /// is never handed out again.
     DeleteIssue {

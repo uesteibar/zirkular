@@ -14,12 +14,17 @@ const INVOLVED: &str = "EXISTS (SELECT 1 FROM involvement i
                            AND e.seq >= i.from_seq
                            AND (i.until_seq IS NULL OR e.seq <= i.until_seq))";
 
-/// What happened to one issue, oldest first. Reordering is not history.
+/// What happened to one issue, oldest first. Reordering is not history, and
+/// neither is the marker that a run of saves has gone quiet.
 pub fn history(conn: &Connection, issue_key: &str) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {EVENT_COLUMNS} FROM events WHERE issue_key = ?1 AND kind != ?2 ORDER BY seq"
+        "SELECT {EVENT_COLUMNS} FROM events
+         WHERE issue_key = ?1 AND kind != ?2 AND kind != ?3 ORDER BY seq"
     ))?;
-    let rows = stmt.query_map(params![issue_key, events::ISSUE_RANKED], event_from_row)?;
+    let rows = stmt.query_map(
+        params![issue_key, events::ISSUE_RANKED, events::ISSUE_TEXT_SETTLED],
+        event_from_row,
+    )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -34,7 +39,8 @@ pub fn head_seq(conn: &Connection) -> Result<i64> {
 /// about the member themselves. Requests are the exception: a new request
 /// reaches the human it is addressed to and the other involved humans, and its
 /// answer reaches only the member who asked. Reorders (`issue.ranked`) are
-/// never news. Relevance of an event depends only on the log up to that event,
+/// never news. `issue.text_settled` reaches only the members it names, as mentioned
+/// or as holding the issue. Relevance of an event depends only on the log up to that event,
 /// so events written later never change what an earlier page contained.
 pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result<Feed> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
@@ -51,6 +57,9 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
                                          AND c.actor = ?2
                                          AND json_extract(c.payload, '$.id')
                                              = json_extract(e.payload, '$.id'))
+                 -- Told to who the run mentions and who has the issue, not to everyone involved.
+                 WHEN ?10 THEN EXISTS (SELECT 1 FROM json_each(e.payload, '$.mentions') j WHERE j.value = ?2)
+                               OR EXISTS (SELECT 1 FROM json_each(e.payload, '$.owners') j WHERE j.value = ?2)
                  ELSE {INVOLVED}
                       OR (e.kind IN (?3, ?4) AND json_extract(e.payload, '$.id') = ?2)
                END
@@ -66,7 +75,8 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
             events::ISSUE_RANKED,
             events::REQUEST_CREATED,
             events::REQUEST_ANSWERED,
-            Kind::Human.as_str()
+            Kind::Human.as_str(),
+            events::ISSUE_TEXT_SETTLED
         ],
         event_from_row,
     )?;

@@ -24,6 +24,7 @@ pub const ISSUE_RESUMED: &str = "issue.resumed";
 pub const ISSUE_DELETED: &str = "issue.deleted";
 pub const ISSUE_CLAIMED: &str = "issue.claimed";
 pub const ISSUE_RELEASED: &str = "issue.released";
+pub const ISSUE_TEXT_SETTLED: &str = "issue.text_settled";
 pub const COMMENT_CREATED: &str = "comment.created";
 pub const REQUEST_CREATED: &str = "request.created";
 pub const REQUEST_ANSWERED: &str = "request.answered";
@@ -154,6 +155,22 @@ pub struct CommentCreated {
     pub id: String,
     pub body: String,
     pub mentions: Vec<MemberId>,
+}
+
+/// A person stopped editing a title or a description. It closes one run of
+/// saves (see `apply::settle`) and says who the run newly mentioned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextSettled {
+    /// `title` or `description`.
+    pub field: String,
+    /// The `seq` of the last save of the run.
+    pub through: i64,
+    /// Members the run added to the text, once each. They are involved in the
+    /// issue from here on, as with a comment that mentions them.
+    pub mentions: Vec<MemberId>,
+    /// Who has the issue when the run closes: its assignee and the member
+    /// holding a live claim, once each. They hear about the run too, mentioned or not.
+    pub owners: Vec<MemberId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

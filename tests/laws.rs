@@ -1,4 +1,4 @@
-//! Property tests for the laws in `LAWS.md` (all thirteen).
+//! Property tests for the laws in `LAWS.md` (all fourteen).
 //!
 //! Each case runs a random sequence of commands from random actors against a
 //! fresh in-memory store, then checks the laws on the result.
@@ -1389,6 +1389,66 @@ proptest! {
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
         let _ = store;
     }
+    /// Law 14. Settling: whatever was typed, once the editors go quiet every
+    /// run is told once and giving the command again tells nothing. A settled
+    /// event names no one twice, never its editor, only members, and only
+    /// those the run added: not in the text before the run, in the text after.
+    /// It reaches exactly the members it names and nobody else. Replay holds.
+    #[test]
+    fn law_14_settling(steps in steps(), edits in prop::collection::vec(edit(), 1..12)) {
+        let store = run(&steps, |_, _| {});
+        let world = store.snapshot().unwrap();
+        let Some(issue) = world.issues.first().map(|i| i.key.clone()) else { return Ok(()) };
+        if world.members.is_empty() { return Ok(()); }
+        let mut now = CLOCK_START + CLOCK_TICK * i64::try_from(steps.len()).unwrap();
+        for (who, gap, mentions, settle_after) in &edits {
+            now += gap;
+            let editor = Actor::Member(world.members[who % world.members.len()].id.clone());
+            let tokens: Vec<String> = mentions
+                .iter()
+                .map(|n| format!("@{{{}}}", world.members[n % world.members.len()].id))
+                .collect();
+            let patch = IssuePatch { description: Some(format!("text {}", tokens.join(" "))), ..IssuePatch::default() };
+            let command = Command::UpdateIssue { key: issue.clone(), patch };
+            let _ = store.transact(&mut |tx| apply_in(tx, &editor, &command, now));
+            if *settle_after {
+                let _ = store.transact(&mut |tx| apply_in(tx, &Actor::System, &Command::SettleText, now));
+            }
+        }
+        now += zirkular::apply::SETTLE_MS + 1;
+        let settle = |store: &SqliteStore, at: i64| store.transact(&mut |tx| apply_in(tx, &Actor::System, &Command::SettleText, at));
+        settle(&store, now).unwrap();
+        prop_assert!(settle(&store, now).unwrap().is_empty(), "settled twice");
+
+        let events = log(&store);
+        let members: BTreeSet<String> = store.members().unwrap().into_iter().map(|m| m.id).collect();
+        for event in events.iter().filter(|e| e.kind == events::ISSUE_TEXT_SETTLED) {
+            let named = |field: &str| -> Vec<String> {
+                event.payload[field].as_array().into_iter().flatten().map(|v| v.as_str().unwrap().to_string()).collect()
+            };
+            let (mentions, owners) = (named("mentions"), named("owners"));
+            for list in [&mentions, &owners] {
+                prop_assert_eq!(list.iter().collect::<BTreeSet<_>>().len(), list.len(), "named twice");
+                prop_assert!(!list.contains(&event.actor), "named its own editor");
+                prop_assert!(list.iter().all(|m| members.contains(m)), "named a stranger");
+            }
+            if event.payload["field"] == "title" { prop_assert!(mentions.is_empty()); }
+            for member in &members {
+                let in_feed = store.feed(member, 0, ALL).unwrap().events.iter().any(|e| e.seq == event.seq);
+                prop_assert_eq!(in_feed, mentions.contains(member) || owners.contains(member), "feed of {}", member);
+            }
+        }
+        let added = added_by_run(&events);
+        for event in events.iter().filter(|e| e.kind == events::ISSUE_TEXT_SETTLED && e.payload["field"] == "description") {
+            let named: BTreeSet<String> = event.payload["mentions"].as_array().into_iter().flatten().map(|v| v.as_str().unwrap().to_string()).collect();
+            prop_assert_eq!(Some(&named), added.get(&event.seq), "mentions of run closed at {}", event.seq);
+        }
+
+        let live = state(&store);
+        store.rebuild_projections().unwrap();
+        prop_assert_eq!(state(&store), live);
+    }
+
 
     /// Law 11, deleting. After an issue is deleted nothing in the read model
     /// refers to its key, no later event is about it, and no new issue gets it.
@@ -1519,6 +1579,74 @@ proptest! {
             prop_assert!(event.payload.get("key").is_none());
         }
     }
+}
+
+/// One description edit: who, how long after the last, who it mentions, and
+/// whether the server ticks right after.
+fn edit() -> impl Strategy<Value = (usize, i64, Vec<usize>, bool)> {
+    (
+        index(),
+        prop_oneof![1_000..30_000i64, 55_000..65_000i64, 100_000..400_000i64],
+        prop::collection::vec(index(), 0..3),
+        any::<bool>(),
+    )
+}
+
+/// For each settled description event, the members its run added, worked out
+/// from the saves alone: the ids in the last text of the run that the first
+/// text of the run did not have, bar the editor.
+fn added_by_run(events: &[Event]) -> BTreeMap<i64, BTreeSet<String>> {
+    let ids = |text: &str| -> Vec<String> {
+        text.split("@{")
+            .skip(1)
+            .filter_map(|r| r.split('}').next())
+            .map(String::from)
+            .collect()
+    };
+    let mut out = BTreeMap::new();
+    for settled in events
+        .iter()
+        .filter(|e| e.kind == events::ISSUE_TEXT_SETTLED && e.payload["field"] == "description")
+    {
+        let through = settled.payload["through"].as_i64().unwrap();
+        let mut run: Vec<&Event> = vec![];
+        for e in events.iter().rev().filter(|e| {
+            e.kind == events::ISSUE_UPDATED
+                && e.issue_key == settled.issue_key
+                && e.actor == settled.actor
+                && e.seq <= through
+                && e.payload.get("description").is_some()
+        }) {
+            let gap_ok = run
+                .last()
+                .is_none_or(|next| next.at - e.at <= zirkular::apply::SETTLE_MS);
+            if run.is_empty() && e.seq != through {
+                continue;
+            }
+            if !gap_ok {
+                break;
+            }
+            run.push(e);
+        }
+        let (last, first) = (run.first().unwrap(), run.last().unwrap());
+        let before = ids(first.payload["description"]["from"].as_str().unwrap_or(""));
+        let after = ids(last.payload["description"]["to"].as_str().unwrap_or(""));
+        let known: BTreeSet<&str> = events
+            .iter()
+            .filter(|e| e.kind == events::MEMBER_JOINED)
+            .map(|e| e.payload["id"].as_str().unwrap())
+            .collect();
+        out.insert(
+            settled.seq,
+            after
+                .into_iter()
+                .filter(|m| {
+                    !before.contains(m) && *m != settled.actor && known.contains(m.as_str())
+                })
+                .collect(),
+        );
+    }
+    out
 }
 
 /// Events that are on an issue's history (or not) but never count as editing it.

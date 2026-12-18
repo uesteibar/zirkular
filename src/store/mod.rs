@@ -29,6 +29,8 @@ pub trait Tx {
     fn code(&mut self, kind: CodeKind, code_hash: &str) -> Result<Option<Code>>;
     /// The issues of one status of one project, in rank order.
     fn lane(&mut self, project_id: &str, status: Status) -> Result<Vec<LaneEntry>>;
+    /// Events of these kinds with `at >= since`, oldest first.
+    fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>>;
     /// Append to the log and return the event with its assigned `seq`.
     fn append(&mut self, event: NewEvent) -> Result<Event>;
     /// Update the projection tables for an event already appended.

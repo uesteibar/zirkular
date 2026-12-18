@@ -38,6 +38,14 @@ Rules that no change may break. Each law has a property test in
 13. **Ownership.** An issue assigned to an agent changes status only by that
     agent. Anyone else can only move it to Backlog. Reordering inside a status,
     pausing, reassigning and every other edit stay free.
+14. **Settling.** A run of saves of one field by one member is told once, and
+    only after that member has not saved the field for 60 seconds
+    (`SettleText`, given by the server's clock, never by a member). The
+    `issue.text_settled` event it writes is by the editor, reaches only the
+    members it names (the description's newly mentioned members, the assignee
+    and the holder of a live claim; never the editor), and is not part of the
+    issue's history. A mention counts when the run's last text has it and the
+    text before the run did not. Giving the command again writes nothing.
 
 ## Reads that fold the log
 

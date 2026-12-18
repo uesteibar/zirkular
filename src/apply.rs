@@ -10,6 +10,8 @@ mod claims;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod requests;
+mod settle;
+pub use settle::SETTLE_MS;
 mod tracker;
 
 use serde::Serialize;
@@ -191,6 +193,7 @@ fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Dec
             before.as_deref(),
             after.as_deref(),
         ),
+        Command::SettleText => settle::settle_text(tx, who, now),
         Command::DeleteIssue { key } => tracker::delete_issue(tx, who, now, key),
         Command::ClaimIssue {
             key,

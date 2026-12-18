@@ -172,6 +172,17 @@ impl Tx for SqliteTx<'_> {
         read::lane(&self.0, project_id, status)
     }
 
+    fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>> {
+        let marks = vec!["?"; kinds.len()].join(", ");
+        let mut stmt = self.0.prepare(&format!(
+            "SELECT {EVENT_COLUMNS} FROM events WHERE at >= ?1 AND kind IN ({marks}) ORDER BY seq"
+        ))?;
+        let args = std::iter::once(&since as &dyn rusqlite::ToSql)
+            .chain(kinds.iter().map(|k| k as &dyn rusqlite::ToSql));
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), event_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     fn append(&mut self, e: NewEvent) -> Result<Event> {
         self.0.execute(
             "INSERT INTO events (at, actor, kind, issue_key, payload) VALUES (?1, ?2, ?3, ?4, ?5)",

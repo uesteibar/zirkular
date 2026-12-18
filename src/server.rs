@@ -35,6 +35,18 @@ impl AppState {
         }
     }
 
+    /// Close the runs of title and description saves that have gone quiet.
+    pub(crate) async fn settle_text(&self) -> Result<()> {
+        let store = self.store.clone();
+        let events =
+            blocking(move || crate::apply::apply(&*store, &Actor::System, Command::SettleText))
+                .await?;
+        if !events.is_empty() {
+            self.hub.wrote();
+        }
+        Ok(())
+    }
+
     /// Run a command as `actor` off the async threads, then wake the streams.
     pub(crate) async fn apply(&self, actor: &Member, command: Command) -> Result<Vec<Event>> {
         let store = self.store.clone();
@@ -90,6 +102,7 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     let state = AppState::new(store);
     let hub = state.hub.clone();
+    tokio::spawn(settle_text_forever(state.clone()));
     axum::serve(listener, router_with(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
@@ -97,6 +110,20 @@ pub async fn serve(
             hub.close();
         })
         .await
+}
+
+/// How often quiet runs of saves are looked for. A run closes at most this
+/// much after the minute it needs to go quiet.
+const SETTLE_TICK: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn settle_text_forever(state: AppState) {
+    let mut tick = tokio::time::interval(SETTLE_TICK);
+    loop {
+        tick.tick().await;
+        if let Err(e) = state.settle_text().await {
+            tracing::warn!("settling text edits failed: {e}");
+        }
+    }
 }
 
 async fn shutdown_signal() {
