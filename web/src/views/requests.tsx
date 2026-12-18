@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { answerRequest, type AnswerInput } from '../replica/actions'
 import { useReplica } from '../replica/store'
-import type { AgentRequest, AnswerKind } from '../replica/types'
+import type { AgentRequest, Answer, AnswerKind } from '../replica/types'
 import { Icon } from '../ui/icons'
 import { Rich } from '../ui/rich'
 import { Mention, NameLink, AvLink, useMember } from '../ui/people'
@@ -54,10 +54,31 @@ export function sendAnswer(r: AgentRequest, a: AnswerInput, agent: string, after
 /** What an answer sent from a form gives back: a way to take it back inside the Undo window. */
 export type SentHandle = { cancel: () => void }
 
+/** What an answer says, in a few words, for the line that records it. */
+function answerSummary(r: AgentRequest, a: Answer): string {
+  switch (a.kind) {
+    case 'approve':
+      return 'Approved'
+    case 'reject':
+      return 'Rejected'
+    case 'choose':
+      return a.label ?? r.options[a.index ?? 0]?.label ?? ''
+    default:
+      return a.text ?? ''
+  }
+}
+
 export function AnswerText({ r }: { r: AgentRequest }) {
   const a = r.answer
   const options = r.options
   if (!a) return null
+  if (a.via === 'elsewhere')
+    return (
+      <>
+        <Mention id={a.by} /> recorded <Mention id={r.to} />’s answer: {answerSummary(r, a)}
+        {a.where && <q className="sub">{a.where}</q>}
+      </>
+    )
   const who = <Mention id={r.to} />
   const note = a.note ? <q>{a.note}</q> : null
   switch (a.kind) {
@@ -261,7 +282,21 @@ export function StateChip({ r }: { r: AgentRequest }) {
         Waiting
       </span>
     )
+  if (r.state === 'withdrawn')
+    return (
+      <span className="chip soft">
+        <Icon name="x" />
+        Withdrawn
+      </span>
+    )
   const kind = r.answer?.kind
+  if (r.answer?.via === 'elsewhere')
+    return (
+      <span className="chip soft">
+        <Icon name="check" />
+        Answered elsewhere
+      </span>
+    )
   return (
     <span className="chip soft">
       <Icon name={kind === 'reject' ? 'x' : 'check'} />
@@ -282,7 +317,15 @@ export function ReqCard({ id, me }: { id: string; me: string }) {
           <AnswerText r={r} /> <span className="t" data-tip={abs(r.answer.at)}>· {rel(r.answer.at)}</span>
         </div>
       </div>
-    ) : r.to === me ? (
+    ) : r.state === 'withdrawn' && r.withdrawal ? (
+      <div className="req-ans">
+        <div>
+          <Mention id={r.withdrawal.by} /> withdrew the request
+          {r.withdrawal.reason && <q>{r.withdrawal.reason}</q>}{' '}
+          <span className="t" data-tip={abs(r.withdrawal.at)}>· {rel(r.withdrawal.at)}</span>
+        </div>
+      </div>
+    ) : r.state === 'pending' && r.to === me ? (
       <AnswerControls r={r} />
     ) : null
   return (

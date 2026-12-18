@@ -195,6 +195,18 @@ describe('applyEvent', () => {
     expect(r.requests.r1).toMatchObject({ state: 'answered', answer: { kind: 'choose', index: 1, by: 'u1', at: answered.at } })
   })
 
+  it('records an answer the asker took from elsewhere, and a withdrawal', () => {
+    const base = withIssue()
+    const ask = (id: string) => ev('request.created', { id, to: 'u1', type: 'choice', title: 'Pick', body: '', options: [{ label: 'A' }, { label: 'B' }] }, { issue_key: 'ZIR-1', actor: 'a1' })
+    let r = applyEvent(applyEvent(base, ask('r1')), ask('r2'))
+    const elsewhere = ev('request.resolved', { id: 'r1', outcome: 'answered_elsewhere', request_type: 'choice', label: 'B', answer: { kind: 'choose', index: 1 }, where: 'Unai answered in chat' }, { issue_key: 'ZIR-1', actor: 'a1' })
+    r = applyEvent(r, elsewhere)
+    expect(r.requests.r1).toMatchObject({ state: 'answered', answer: { kind: 'choose', index: 1, label: 'B', via: 'elsewhere', where: 'Unai answered in chat', by: 'a1', at: elsewhere.at } })
+    const withdrawn = ev('request.resolved', { id: 'r2', outcome: 'withdrawn', request_type: 'choice', reason: 'Not needed' }, { issue_key: 'ZIR-1', actor: 'a1' })
+    r = applyEvent(r, withdrawn)
+    expect(r.requests.r2).toMatchObject({ state: 'withdrawn', answer: null, withdrawal: { reason: 'Not needed', by: 'a1', at: withdrawn.at } })
+  })
+
   it('ignores an event it has already seen, and keeps seq at the highest', () => {
     const e = ev('label.created', { name: 'x' })
     const once = applyEvent(EMPTY_REPLICA, e)

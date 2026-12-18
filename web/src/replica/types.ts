@@ -66,9 +66,16 @@ export type Answer = {
   label?: string
   text?: string
   note?: string
+  /** `elsewhere`: the asker recorded an answer the human gave outside Zirkular; `by` is the asker. */
+  via?: 'elsewhere'
+  /** With `via`: where the human answered, in the asker's words. */
+  where?: string
   at: number
   by: string
 }
+
+/** A request its asker closed without an answer. */
+export type Withdrawal = { reason?: string; at: number; by: string }
 
 export type AgentRequest = {
   id: string
@@ -79,8 +86,9 @@ export type AgentRequest = {
   title: string
   body: string
   options: RequestOption[]
-  state: 'pending' | 'answered'
+  state: 'pending' | 'answered' | 'withdrawn'
   answer: Answer | null
+  withdrawal?: Withdrawal | null
   created_at: number
 }
 
@@ -130,8 +138,9 @@ export type ServerRequest = {
   title: string
   body: string
   options?: RequestOption[]
-  state: 'pending' | 'answered'
+  state: 'pending' | 'answered' | 'withdrawn'
   answer?: Answer | null
+  withdrawal?: Withdrawal | null
   created_at: number
 }
 

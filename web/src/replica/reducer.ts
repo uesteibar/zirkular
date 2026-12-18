@@ -33,6 +33,7 @@ export const KIND = {
   commentCreated: 'comment.created',
   requestCreated: 'request.created',
   requestAnswered: 'request.answered',
+  requestResolved: 'request.resolved',
 } as const
 
 /** Events a local (not yet confirmed) change uses. They carry no seq of the log. */
@@ -120,6 +121,7 @@ function reduce(s: Replica, e: LogEvent): Replica {
     case KIND.issueResumed:
     case KIND.requestCreated:
     case KIND.requestAnswered:
+    case KIND.requestResolved:
       return onIssue(s, e)
     default:
       return s
@@ -229,6 +231,18 @@ function onIssue(s: Replica, e: LogEvent): Replica {
     case KIND.requestAnswered: {
       const r = requests[p.id]
       if (r) requests = { ...requests, [r.id]: { ...r, state: 'answered', answer: toAnswer(p, e) } }
+      break
+    }
+    case KIND.requestResolved: {
+      const r = requests[p.id]
+      if (!r) break
+      requests = {
+        ...requests,
+        [r.id]:
+          p.outcome === 'withdrawn'
+            ? { ...r, state: 'withdrawn', withdrawal: { reason: p.reason, at: e.at, by: e.actor } }
+            : { ...r, state: 'answered', answer: { ...toAnswer(p, e), via: 'elsewhere', where: p.where } },
+      }
       break
     }
   }
