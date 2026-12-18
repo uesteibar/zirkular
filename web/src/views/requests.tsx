@@ -75,7 +75,7 @@ export function AnswerText({ r }: { r: AgentRequest }) {
   if (a.via === 'elsewhere')
     return (
       <>
-        <Mention id={a.by} /> recorded <Mention id={r.to} />’s answer: {answerSummary(r, a)}
+        <Mention id={a.by} /> recorded <Mention id={r.to} tight />’s answer: {answerSummary(r, a)}
         {a.where && <q className="sub">{a.where}</q>}
       </>
     )

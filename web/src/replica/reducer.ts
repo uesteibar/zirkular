@@ -58,6 +58,11 @@ export function applyEvents(state: Replica, events: LogEvent[]): Replica {
   return events.reduce(applyEvent, state)
 }
 
+const KNOWN_KINDS = new Set<string>(Object.values(KIND))
+
+/** Whether this bundle knows how to reduce the event. An unknown one is skipped, so a cache past it would lose it. */
+export const isKnownKind = (kind: string) => KNOWN_KINDS.has(kind)
+
 /** One event, applied once: an event the replica already holds changes nothing. */
 export function applyEvent(state: Replica, e: LogEvent): Replica {
   if (e.seq !== LOCAL_SEQ && e.seq <= state.seq) return state

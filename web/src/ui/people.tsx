@@ -43,12 +43,13 @@ export function AvLink({ id, size }: { id: string; size?: AvProps['size'] }) {
 }
 
 /** An inline mention: avatar and name, linking to the profile. */
-export function Mention({ id }: { id: string | null | undefined }) {
+/** `tight` drops the right padding, for a mention that a `’s` follows. */
+export function Mention({ id, tight }: { id: string | null | undefined; tight?: boolean }) {
   const m = useMember(id)
   if (!id) return <span className="muted">nobody</span>
   if (!m) return <>@{id}</>
   return (
-    <Link className="mention" to={memberPath(id)} title={describe(m)}>
+    <Link className={tight ? 'mention tight' : 'mention'} to={memberPath(id)} title={describe(m)}>
       <Av member={m} size="s16" />
       <span>{m.short}</span>
     </Link>

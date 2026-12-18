@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import { api, ApiError, type Written } from '../api'
 import { showToast } from '../ui/toast'
-import { clearCache, loadCache, saveCache } from './idb'
-import { applyEvent, applyEvents, fromSnapshot, LOCAL_SEQ, mergeHistory } from './reducer'
+import { BUILD_ID, clearCache, loadCache, saveCache } from './idb'
+import { applyEvent, applyEvents, fromSnapshot, isKnownKind, LOCAL_SEQ, mergeHistory } from './reducer'
 import { followLog } from './sync'
 import { EMPTY_REPLICA, type LogEvent, type Replica } from './types'
 
@@ -56,22 +56,30 @@ function settle(base: Replica, overlays: Overlay[]) {
 
 /** Events from the log: they move the confirmed state and settle the writes they cover. */
 export function receiveEvents(events: LogEvent[]) {
+  if (events.some((e) => !isKnownKind(e.kind))) skippedEvent = true
   setBase(applyEvents(get().base, events))
 }
 
 let owner = ''
 let stopSync: (() => void) | null = null
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+/** An event this bundle cannot reduce went by: the cursor is past it, so nothing from here may be cached. */
+let skippedEvent = false
 
 function scheduleSave() {
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => void saveCache({ owner, replica: get().base }), SAVE_DEBOUNCE_MS)
+  saveTimer = setTimeout(() => {
+    // Dropping the cache makes the next start load a snapshot, which holds what the skipped event did.
+    if (skippedEvent) void clearCache()
+    else void saveCache({ owner, build: BUILD_ID, replica: get().base })
+  }, SAVE_DEBOUNCE_MS)
 }
 
 /** Render the cached replica at once, then catch up from its seq. Without a cache, load the snapshot first. */
 export async function startReplica(memberId: string, onSessionLost: () => void) {
   stopReplica()
   owner = memberId
+  skippedEvent = false
   set({ phase: 'loading', error: null })
   const cached = await loadCache(owner)
   if (cached) {

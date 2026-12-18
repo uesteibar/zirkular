@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as idb from './idb'
 import { applyEvents } from './reducer'
 import { commit, localEvent, receiveEvents, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -59,5 +60,18 @@ describe('optimistic writes', () => {
     await commit([local()], () => Promise.resolve({ events: [retitled(2)] }))
     expect(useReplica.getState().overlays).toHaveLength(0)
     expect(title()).toBe('Second')
+  })
+})
+
+describe('an event this build cannot reduce', () => {
+  it('is not cached past: the next start loads a snapshot', async () => {
+    vi.useFakeTimers()
+    const saved = vi.spyOn(idb, 'saveCache').mockResolvedValue()
+    const cleared = vi.spyOn(idb, 'clearCache').mockResolvedValue()
+    receiveEvents([{ seq: 9, at: 1, actor: 'u1', kind: 'future.thing', issue_key: null, payload: {} } as LogEvent])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(cleared).toHaveBeenCalled()
+    expect(saved).not.toHaveBeenCalled()
+    vi.useRealTimers()
   })
 })

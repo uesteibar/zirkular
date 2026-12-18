@@ -5,7 +5,16 @@ const STORE = 'kv'
 const KEY = 'replica'
 
 /** The replica as last saved, and whose it is: a different sign-in or a fresh database must not reuse it. */
-export type Cached = { owner: string; replica: Replica }
+export type Cached = { owner: string; build: string; replica: Replica }
+
+/** Set at build time (vite `define`). */
+declare const __BUILD_ID__: string
+export const BUILD_ID = __BUILD_ID__
+
+/** A cache is reused only by the same sign-in and the same web build: a newer bundle may reduce events differently. */
+export function usableCache(cached: Cached | undefined, owner: string, build: string): Replica | null {
+  return cached && cached.owner === owner && cached.build === build ? cached.replica : null
+}
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -35,7 +44,7 @@ export async function loadCache(owner: string): Promise<Replica | null> {
   if (!available()) return null
   try {
     const cached = await run<Cached | undefined>('readonly', (s) => s.get(KEY))
-    return cached && cached.owner === owner ? cached.replica : null
+    return usableCache(cached, owner, BUILD_ID)
   } catch {
     return null
   }
