@@ -33,6 +33,7 @@ verify:
     cd web && npm run build
     python3 tools/zk-wait/test_zk_wait.py
     deploy/test_pre_reset.sh
+    deploy/test_preview.sh
 
 # A git worktree under worktrees/<name> on a new branch, with web dependencies.
 worktree name:
@@ -64,3 +65,22 @@ deploy-pre: build
 # Replace the pre database with a copy of prod (drops sessions, tokens, codes)
 pre-reset:
     deploy/pre-reset.sh
+
+# Run a PR or branch (default: this checkout as it is) as its own instance with a copy of prod data; --fresh recopies it
+[positional-arguments]
+preview *args:
+    deploy/preview.sh up "$@"
+
+# Every preview instance: branch, sha, port, URL, running, PR state, size.
+previews:
+    deploy/preview.sh list
+
+# Stop and remove previews: unit, route, data, binary, build checkout. Keys are pr-<n> or br-<name>.
+[positional-arguments]
+preview-rm +keys:
+    deploy/preview.sh rm "$@"
+
+# Remove the previews whose PR is merged or closed. `--dry-run` only lists them.
+[positional-arguments]
+previews-prune *args:
+    deploy/preview.sh prune "$@"
