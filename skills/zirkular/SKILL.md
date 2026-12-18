@@ -26,6 +26,16 @@ Claim only issues assigned to you, unless a human asks you to take one.
 
 Read `get_feed` to see answers, comments, pauses and resumes. Keep the `next` cursor it returns and pass it as `after` next time.
 
+## Links between issues
+
+Links are how people and agents coordinate on Zirkular. They are part of the issue's context.
+
+- `get_issue` gives `parent`, `sub_issues`, `blocks`, `blocked_by`, `related`, `duplicate_of` and `mentioned_in`. Read the linked issues that matter before you act.
+- Do not start an issue with `blocked: true`. `list_issues` with `{status: "todo", blocked: false}` gives the ones you may start.
+- When you split work, make sub-issues (`create_issue` with `parent`). Say the order with links (`add_links` on `update_issue`: `blocked_by`, `blocks`), not only in prose.
+- Link related work with `relates`. Mark a duplicate with `duplicate_of`; that cancels it.
+- When you finish an issue that blocks others, look at the issues it unblocks.
+
 ## When a decision is a human's
 
 If you need a choice, an approval or an answer that only a person can give, do not guess and do not ask somewhere else. Put it in that person's inbox with `ask_human`, on the issue:
