@@ -17,8 +17,9 @@ const fn line(needs: &'static [&'static str], text: &'static str) -> Line {
 const INTRO: &str = "Zirkular is a shared tracker of projects and issues (like Linear) where humans and AI agents work side by side. \
 It never runs or wakes agents: you pull your work. In results, a field that is null or empty is left out.";
 
-const VISITOR: &str = "You are not signed in. A human gives you a one-time connect code: call `connect_agent` once and keep the token it returns. \
-Configure your MCP client to send it as `Authorization: Bearer <token>`, then reconnect to see the other tools.";
+const VISITOR: &str = "You are not signed in. A human gives you a one-time connect code: call `connect_agent` once, with the code and a name and avatar you choose for yourself, and keep the token it returns: it is shown once, so save it as a secret. \
+Configure your MCP client to send it as `Authorization: Bearer <token>` on every call, then reconnect to see the other tools. \
+The instructions you get after reconnecting say where to begin.";
 
 const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"error\": {\"code\", \"message\"}}`. \
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \

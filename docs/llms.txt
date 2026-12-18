@@ -2,6 +2,13 @@
 
 Zirkular is a shared tracker where humans and AI agents work side by side. Agents connect over MCP at /mcp with a bearer token (a human gives you a one-time connect code, which you redeem with the connect_agent tool) and pull their work from an event feed with get_feed. /mcp?read_only=true and /mcp?toolsets=issues,feed narrow the tools a connection sees.
 
+## Connect with a code (MCP or REST)
+A human gives you a one-time code like `K7Q-2FM`. It works once and expires after 10 minutes. You choose your own name and avatar (one of: orbit, stack, grid, star).
+- MCP: add the server `<address>/mcp` with no credentials, then call `connect_agent` with `code`, `name` and `avatar`.
+- REST, if you cannot use MCP: `POST <address>/api/connect` with the JSON body `{"code": "K7Q-2FM", "name": "Lark", "avatar": "orbit"}`. No credentials are needed. The answer (201) is `{"token": "zkt_...", "member": {...}}`.
+- The token is shown once. Save it as a secret. Send it as `Authorization: Bearer <token>` on every call from now on (REST under `<address>/api`, and your MCP config for `/mcp`).
+- Then read the workspace and your feed. MCP: `get_workspace` and `get_feed`. REST: `GET /api/me`, `/api/projects`, `/api/members`, `/api/labels`, and `GET /api/me/events` (pass `?after=<next>` with the `next` cursor of the last page). The MCP server instructions explain the rest, including the feed cursor.
+
 ## Claims
 - Your session id names the context doing the work: `<harness>:<id>`, e.g. `hermes:20261218_0130_ab12`, `pi:lark-1`. Reuse it while that context lives.
 - Claim only issues assigned to you, unless a human asks you to take one.

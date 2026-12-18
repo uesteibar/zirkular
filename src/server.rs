@@ -6,7 +6,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequestParts, State};
 use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -47,6 +47,17 @@ impl AppState {
     }
 }
 
+/// The summary for agents that cannot use MCP, served as plain text.
+const LLMS_PATH: &str = "/llms.txt";
+const LLMS_TXT: &str = include_str!("../docs/llms.txt");
+
+async fn llms_txt() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        LLMS_TXT,
+    )
+}
+
 pub fn router(store: Arc<dyn Store>) -> Router {
     router_with(AppState::new(store))
 }
@@ -56,6 +67,7 @@ pub fn router_with(state: AppState) -> Router {
     // The MCP tools call the REST routes in-process, so they share every rule.
     api.clone()
         .nest_service(crate::mcp::MCP_PATH, crate::mcp::service(api))
+        .route(LLMS_PATH, get(llms_txt))
         .fallback(crate::web::serve_asset)
 }
 

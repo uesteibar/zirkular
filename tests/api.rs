@@ -237,6 +237,18 @@ async fn the_root_and_app_routes_serve_the_web_shell_but_unknown_api_paths_404_a
 }
 
 #[tokio::test]
+async fn llms_txt_is_public_plain_text_that_a_fresh_agent_can_fetch() {
+    let app = App::new();
+    let res = app.get("/llms.txt", None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers()[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("text/plain"));
+    assert!(text_of(res).await.starts_with("# Zirkular"));
+}
+
+#[tokio::test]
 async fn version_and_health_are_public_and_report_the_build_and_the_database() {
     let app = App::new();
 
