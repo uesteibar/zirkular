@@ -384,6 +384,16 @@ describe('issue links', () => {
     expect(r.links).toEqual([])
   })
 
+  it('a link joins the history of both issues, and the issue it was not written from has it once', () => {
+    const start = base()
+    const e = linked('parent', 'ZIR-1', 'ZIR-2')
+    const r = applyEvent(start, e)
+    expect(r.history['ZIR-1']!.at(-1)).toEqual(e)
+    expect(r.history['ZIR-2']!.at(-1)).toEqual(e)
+    expect(r.history['ZIR-3']!.at(-1)).not.toEqual(e)
+    expect(mergeHistory(r, 'ZIR-2', [e]).history['ZIR-2']!.filter((x) => x.seq === e.seq)).toHaveLength(1)
+  })
+
   it('a link does not count as an edit of the issue', () => {
     const before = base()
     expect(issue(applyEvent(before, linked('relates', 'ZIR-1', 'ZIR-2')), 'ZIR-1').updated_at).toBe(issue(before, 'ZIR-1').updated_at)

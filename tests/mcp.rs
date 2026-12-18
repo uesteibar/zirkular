@@ -1754,6 +1754,41 @@ async fn get_issue_keeps_the_latest_history_and_says_what_it_left_out() {
 }
 
 #[tokio::test]
+async fn get_issue_history_has_a_link_from_either_side() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+    let mut keys = vec![];
+    for title in ["Child", "Parent"] {
+        let created = server
+            .ok(
+                &forge,
+                "create_issue",
+                json!({"project": project, "title": title}),
+            )
+            .await;
+        keys.push(created["issue"]["key"].as_str().unwrap().to_string());
+    }
+    server
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": keys[0], "add_links": [{"relation": "parent", "key": keys[1]}]}),
+        )
+        .await;
+    for key in &keys {
+        let issue = server.ok(&forge, "get_issue", json!({"key": key})).await;
+        let kinds: Vec<_> = issue["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["issue.created", "issue.linked"], "{key}: {issue}");
+    }
+}
+
+#[tokio::test]
 async fn a_result_over_the_size_cap_is_an_error_that_says_how_to_narrow() {
     let server = Server::new();
     let forge = server.agent("Forge");

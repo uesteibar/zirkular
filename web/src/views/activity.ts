@@ -9,7 +9,8 @@ export type Change =
   | { t: 'epic'; to: string | null }
   | { t: 'label'; label: string; removed: boolean }
   | { t: 'pr'; url: string; removed: boolean }
-  | { t: 'link'; kind: LinkKind; to: string; removed: boolean }
+  /** `to` is the other issue. `incoming`: the link was written from it, and this issue is the one it points at. */
+  | { t: 'link'; kind: LinkKind; to: string; removed: boolean; incoming?: true }
   | { t: 'title'; from: string }
   | { t: 'description'; from: string }
   | { t: 'paused' }
@@ -64,7 +65,7 @@ function claimChange(ev: LogEvent, previous: LogEvent | undefined): Change | nul
 }
 
 /** One entry per thing that happened, oldest first. */
-export function activityItems(rawHistory: LogEvent[]): ActivityItem[] {
+export function activityItems(rawHistory: LogEvent[], viewed?: string): ActivityItem[] {
   const history = foldTextEdits(rawHistory)
   const claims = history.filter((e) => e.kind === KIND.issueClaimed || e.kind === KIND.issueReleased)
   return history.flatMap((ev): ActivityItem[] => {
@@ -76,8 +77,11 @@ export function activityItems(rawHistory: LogEvent[]): ActivityItem[] {
       }
       case KIND.issueLinked:
       case KIND.issueUnlinked: {
-        const p = ev.payload as { kind: LinkKind; to: string }
-        return [{ kind: 'line', ev, change: { t: 'link', kind: p.kind, to: p.to, removed: ev.kind === KIND.issueUnlinked } }]
+        const p = ev.payload as { kind: LinkKind; from: string; to: string }
+        const removed = ev.kind === KIND.issueUnlinked
+        const incoming = viewed !== undefined && p.to === viewed && ev.issue_key !== viewed
+        const change: Change = incoming ? { t: 'link', kind: p.kind, to: p.from, removed, incoming } : { t: 'link', kind: p.kind, to: p.to, removed }
+        return [{ kind: 'line', ev, change }]
       }
       case KIND.issueCreated:
         return [{ kind: 'line', ev, change: { t: 'created' } }]

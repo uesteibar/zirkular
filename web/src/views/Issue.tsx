@@ -55,6 +55,20 @@ function linkVerb(kind: LinkKind, removed: boolean): string {
   return verbs[kind][removed ? 1 : 0]
 }
 
+/** The link was written from the other issue: the line is worded from this one, which it points at. */
+function incomingLinkBody(kind: LinkKind, removed: boolean, other: React.ReactNode, who: React.ReactNode): React.ReactNode {
+  switch (kind) {
+    case 'blocks':
+      return <>{who} {removed ? 'marked it as no longer blocked by' : 'marked it as blocked by'} {other}</>
+    case 'relates':
+      return <>{who} {removed ? 'unrelated it from' : 'related it to'} {other}</>
+    case 'duplicate_of':
+      return <>{who} {removed ? 'removed the duplicate mark from' : 'marked'} {other} {removed ? '' : 'as a duplicate of this'}</>
+    case 'parent':
+      return <>{who} {removed ? 'removed sub-issue' : 'added sub-issue'} {other}</>
+  }
+}
+
 function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
   const { ev, change } = item
   const epicName = useReplica((s) => {
@@ -130,13 +144,17 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       )
       break
     }
-    case 'link':
-      body = (
+    case 'link': {
+      const other = <Link to={path.issue(change.to)} className="pr-ev">{change.to}</Link>
+      body = change.incoming ? (
+        incomingLinkBody(change.kind, change.removed, other, who)
+      ) : (
         <>
-          {who} {linkVerb(change.kind, change.removed)} <Link to={path.issue(change.to)} className="pr-ev">{change.to}</Link>
+          {who} {linkVerb(change.kind, change.removed)} {other}
         </>
       )
       break
+    }
     case 'title':
       body = (
         <>
@@ -275,7 +293,7 @@ export function Issue() {
 
   const newest = tlOrder === 'newest'
   const orderLabel = newest ? 'Newest first' : 'Oldest first'
-  const items = orderedActivity(activityItems(history ?? []), mentionsOf(replica, key), tlOrder)
+  const items = orderedActivity(activityItems(history ?? [], key), mentionsOf(replica, key), tlOrder)
   const composer = <Composer issueKey={issue.key} />
   const back = epic ? path.project(project.id, epic.id) : path.project(project.id)
   const paused = !!issue.paused_by

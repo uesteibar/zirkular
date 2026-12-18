@@ -225,8 +225,8 @@ function issueDeleted(s: Replica, e: LogEvent): Replica {
 const sameLink = (a: IssueLink, b: IssueLink) => a.kind === b.kind && a.from === b.from && a.to === b.to
 
 /**
- * A link joins two issues without editing either: `updated_at` stays. The server records the event
- * in the history of `from` only, and so does this.
+ * A link joins two issues without editing either: `updated_at` stays. The server stores the event
+ * once, on `from`, and both issues show it in their history; so does this.
  */
 function onLink(s: Replica, e: LogEvent): Replica {
   const link: IssueLink = { kind: e.payload.kind, from: e.payload.from, to: e.payload.to }
@@ -237,7 +237,8 @@ function onLink(s: Replica, e: LogEvent): Replica {
         : [...s.links, link]
       : s.links.filter((l) => !sameLink(l, link))
   const next = { ...s, links }
-  return e.issue_key && s.issues[e.issue_key] ? withHistory(next, e.issue_key, e) : next
+  const sides = [e.issue_key, link.to].filter((key, i, all): key is string => !!key && !!s.issues[key] && all.indexOf(key) === i)
+  return sides.reduce((r, key) => withHistory(r, key, e), next)
 }
 
 const named = (from: string, text: string) => issueKeys(text).filter((to) => to !== from)

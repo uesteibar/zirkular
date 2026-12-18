@@ -124,4 +124,12 @@ describe('link lines', () => {
       { t: 'link', kind: 'duplicate_of', to: 'ZIR-2', removed: true },
     ])
   })
+
+  it('reads a link from the issue it points at, naming the issue it was written from', () => {
+    const items = activityItems([link('parent'), link('blocks', true)], 'ZIR-2')
+    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([
+      { t: 'link', kind: 'parent', to: 'ZIR-1', removed: false, incoming: true },
+      { t: 'link', kind: 'blocks', to: 'ZIR-1', removed: true, incoming: true },
+    ])
+  })
 })
