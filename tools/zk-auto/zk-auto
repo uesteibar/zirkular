@@ -1,0 +1,1010 @@
+#!/usr/bin/env python3
+"""zk-auto: start an agent session for each Zirkular issue that waits for the agent.
+
+No LLM. One watcher serves one agent: one harness profile with one Zirkular token.
+It polls the board for issues that are assigned to the agent, in an open status,
+not paused and not claimed, in every project the agent can see. For each one it
+claims the issue first (so two runs never start the same issue), then runs one
+harness turn for it in a detached process: a new session titled with the issue
+key, or, if a session with that title exists, a resume of it.
+
+Projects: one harness project per Zirkular project, matched by name (case and
+punctuation do not matter; "Building Admin" matches `building-admin`). If the
+harness has none yet, zk-auto creates it, without a folder, on the first issue.
+A project with a folder runs its sessions in the primary folder. A project
+without one runs them in the profile home. Nothing here assumes code: a project
+may be a freelance admin or a building's administration.
+
+Harness: `HermesHarness` is the only one. With the Hermes gateway running,
+`hermes chat` hands the turn to it: the gateway owns the session and its
+background processes, so a notifying background process still opens a new turn
+after this one-shot client has exited.
+
+Wake-ups: when a turn has ended but the issue still carries the zk-auto claim
+(the session waits on a person), each pass reads the agent's event feed. A
+comment, an answered request, a pause, a status change or a settled text edit
+on that issue resumes the session with a digest of what happened. Events that
+arrive while zk-auto follows a turn of that session wait until it ends.
+--max-running counts sessions on a zk-auto turn plus sessions that own a live
+notifying background process; a session idle while it waits on a person costs
+nothing.
+
+Done: each pass archives the session of every issue in Done once it is quiet (no
+zk-auto turn, no notifying background process, no wake pending). Polled, because
+the feed leaves out this agent's own moves and the session usually moves its issue
+to Done itself.
+
+Commands:
+  zk-auto watch                  poll every --interval seconds (default 120)
+  zk-auto once                   one pass, then exit
+  zk-auto status                 show what a pass would start; change nothing
+  zk-auto install --profile P    one systemd user service per profile
+  zk-auto uninstall --profile P  stop and remove it
+
+Board and token come from the profile's environment: ZIRKULAR_URL and
+ZIRKULAR_TOKEN, read from the process environment first, then from the profile's
+.env file. The token is never printed. To point one run at another board
+without changing the profile, use --url, --token-var NAME, --state-dir and
+--title-prefix.
+
+Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import namedtuple
+from pathlib import Path
+
+URL_VAR = "ZIRKULAR_URL"
+TOKEN_VAR = "ZIRKULAR_TOKEN"
+HTTP_TIMEOUT = 30
+CLAIM_TTL = 24 * 3600
+EXIT_LOCAL, EXIT_TOKEN, EXIT_API = 1, 3, 4
+SERVICE_TEMPLATE = "zk-auto@.service"
+SERVICE_CMD_TIMEOUT = 60
+
+DEFAULT_PROMPT = """\
+Zirkular issue {key} is assigned to you and nobody had claimed it, so zk-auto started this session.
+
+- Issue: {key} · {title}
+- Project: {project}
+- Link: {link}
+- Board: {board}
+- zk-auto already claimed {key} for this session: session `{session}`, label `{label}`, TTL 24 h. Use that session id to renew or release the claim.
+
+Before you work, read the Zirkular skill served by the zirkular MCP server and follow it. Use the claim above instead of making a new one.
+Follow the project's own rules where it has any (for example an AGENTS.md in the folder you run in).
+A decision only a human can take goes to that human's Zirkular inbox as a request on {key}.
+If you cannot work on it now, comment why on {key} and release the claim.
+The harness session owns background work. Start long work in the background so that it notifies you when it ends, then end your turn: each notification opens a new turn here.
+When you must wait on a person (a request, an approval), keep the claim and end your turn: zk-auto resumes this session when they answer, comment, pause or move {key}. Do not start a watcher only to wait for them.
+"""
+
+WAKE_PROMPT = """\
+zk-auto resumed this session: something happened on Zirkular issue {key} after your last turn ended.
+
+{digest}
+
+- Board: {board}
+- Your claim on {key} is still live: session `{session}`, label `{label}`.
+
+Read the full current state first (the issue, and the answers to your requests): you may already have handled some of these events. Then continue the issue as the Zirkular skill says. When you must wait on a person again, keep the claim and end your turn; zk-auto wakes you again.
+"""
+
+# Event kinds that wake an idle session (same set as zk-wait, filtered per issue).
+WAKE_KINDS = ("comment.created", "request.answered", "issue.paused", "issue.resumed", "issue.deleted")
+FEED_PAGE = 500
+STATUS_LABELS = {"backlog": "Backlog", "todo": "Todo", "in_progress": "In progress",
+                 "in_review": "In review", "done": "Done", "canceled": "Canceled"}
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+class HarnessError(Exception):
+    """The harness could not do what zk-auto asked; the message says why."""
+
+
+def log(msg):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+
+
+def read_setting(name, home):
+    """``name`` from the process environment, else from ``<home>/.env``; None when unset."""
+    if os.environ.get(name):
+        return os.environ[name].strip()
+    env = Path(home) / ".env"
+    if env.exists():
+        for line in env.read_text().splitlines():
+            m = re.match(rf"^\s*(?:export\s+)?{re.escape(name)}=(.*)$", line)
+            if m and m.group(1).strip().strip('"').strip("'"):
+                return m.group(1).strip().strip('"').strip("'")
+    return None
+
+
+class Board:
+    def __init__(self, url, token):
+        self.url, self.token = url.rstrip("/"), token
+
+    def call(self, method, path, body=None):
+        req = urllib.request.Request(
+            self.url + path, method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"content-type": "application/json", "authorization": f"Bearer {self.token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+                raw = r.read().decode()
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:300]
+            raise ApiError(e.code, f"{method} {path}: {e.code} {detail}") from None
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise ApiError(0, f"{method} {path}: {e}") from None
+
+    def waiting(self, project, statuses):
+        """Issues assigned to me, unclaimed, not paused, in one of ``statuses``."""
+        found = []
+        for status in statuses:
+            q = {"assignee": "me", "claimed": "false", "status": status}
+            if project:
+                q["project"] = project
+            found += self.call("GET", "/api/issues?" + urllib.parse.urlencode(q)) or []
+        return sorted((i for i in found if not i.get("paused_at")),
+                      key=lambda i: (statuses.index(i["status"]), i.get("rank") or "", i["number"]))
+
+    def running(self, project, label):
+        """Open issues assigned to me whose live claim carries ``label`` (a zk-auto session)."""
+        q = {"assignee": "me", "claimed": "true"}
+        if project:
+            q["project"] = project
+        return [i for i in self.call("GET", "/api/issues?" + urllib.parse.urlencode(q)) or []
+                if (i.get("claim") or {}).get("label") == label]
+
+    def project_names(self):
+        """{project key: project name} of the projects this agent can see."""
+        return {p["key"]: p.get("name") or p["key"]
+                for p in self.call("GET", "/api/projects") or [] if isinstance(p, dict) and p.get("key")}
+
+    def me(self):
+        if not getattr(self, "_me", None):
+            self._me = self.call("GET", "/api/me")
+        return self._me
+
+    def names(self):
+        if not getattr(self, "_names", None):
+            self._names = {m["id"]: m.get("short") or m.get("name") or m["id"]
+                           for m in self.call("GET", "/api/members") or [] if isinstance(m, dict) and m.get("id")}
+        return self._names
+
+    def feed(self, after):
+        """Events of this agent's feed after ``after``; returns (events, next cursor)."""
+        events, cursor = [], after
+        for _ in range(10000):
+            data = self.call("GET", f"/api/me/events?after={cursor}&limit={FEED_PAGE}") or {}
+            page = [e for e in data.get("events") or [] if isinstance(e, dict)]
+            events += page
+            seqs = [e["seq"] for e in page if isinstance(e.get("seq"), int)]
+            nxt = data.get("next") if isinstance(data.get("next"), int) else max(seqs + [cursor])
+            if len(page) < FEED_PAGE or nxt <= cursor:
+                return events, max([cursor, nxt] + seqs)
+            cursor = nxt
+        raise ApiError(0, "feed pagination did not end")
+
+
+def project_key(issue_key):
+    return issue_key.rsplit("-", 1)[0]
+
+
+def is_wake_event(event, me_id):
+    """True when ``event`` should wake the idle session of its issue."""
+    if event.get("actor") == me_id:
+        return False
+    kind = event.get("kind")
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    if kind in WAKE_KINDS:
+        return True
+    if kind == "issue.updated":
+        status = payload.get("status")
+        return isinstance(status, dict) and status.get("to") != status.get("from")
+    if kind == "issue.text_settled":
+        owners = payload.get("owners")
+        return isinstance(owners, list) and me_id in owners
+    return False
+
+
+def excerpt(text, limit=200):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def describe(event, names):
+    """One digest line for a wake event."""
+    kind = event.get("kind")
+    p = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    who = names.get(event.get("actor"), event.get("actor") or "someone")
+    if kind == "comment.created":
+        return f'- {who} commented: "{excerpt(p.get("body"))}"'
+    if kind == "request.answered":
+        answer = p.get("label") or p.get("text") or {"approve": "approved", "reject": "rejected"}.get(
+            p.get("kind"), p.get("kind") or "answered")
+        if p.get("note"):
+            answer = f"{answer} — note: {p['note']}"
+        return f'- {who} answered request {p.get("id", "?")}: "{excerpt(answer)}"'
+    if kind == "issue.updated":
+        to = (p.get("status") or {}).get("to")
+        return f"- {who} moved the issue to {STATUS_LABELS.get(to, to)}"
+    if kind == "issue.text_settled":
+        return f"- {who} edited the {'title' if p.get('field') == 'title' else 'description'}"
+    verb = {"issue.paused": "paused the issue", "issue.resumed": "resumed the issue",
+            "issue.deleted": "deleted the issue"}.get(kind, kind)
+    return f"- {who} {verb}"
+
+
+# ---- harness ---------------------------------------------------------------
+
+Session = namedtuple("Session", "id started cwd")
+HarnessProject = namedtuple("HarnessProject", "slug name folder")
+
+
+class Harness:
+    """What zk-auto needs from an agent harness. Subclass it for another one.
+
+    check()                          raise HarnessError unless the executable runs
+    home()                           the profile's home folder (state, .env)
+    find_session(title)              the live Session with that title, or None
+    issue_sessions(prefix, key_re)   {issue key: Session} of live sessions titled <prefix><key>
+    find_project(name)               the HarnessProject matching a Zirkular project name, or None
+    ensure_project(name)             find it, or create it without a folder
+    workdir(project)                 where a new session for that project runs
+    command(...)                     argv of the turn: a resume, or a new session
+    new_session_id(line)             the id a new session announces on an output line, or None
+    name_session(id, title)          give a new session its title; True on success
+    background_owners()              ids of sessions that own a live notifying background process
+    archive(session, title)          archive that one session; True when done
+    """
+    label = "harness"
+
+    def __init__(self, profile, exe):
+        self.profile, self.exe = profile, exe
+
+
+def slugify(name):
+    return re.sub(r"[^a-z0-9]+", "-", str(name or "").strip().lower()).strip("-_")
+
+
+class HermesHarness(Harness):
+    label = "Hermes"
+    PROJECT_ROW = re.compile(r"^[* ] (\S+)\s+(.+?)\s+\[\d+ folder\(s\)\]\s*$")
+    SESSION_ANNOUNCE = re.compile(rb"^Session: (\S+)")
+    ARCHIVE_ROW = re.compile(r"^\s+(\S+)\s+\d{4}-\d\d-\d\d \d\d:\d\d\s", re.M)
+
+    def __init__(self, profile, exe):
+        super().__init__(profile, exe)
+        self._home = None
+
+    def _hermes(self, *argv, timeout=120):
+        try:
+            return subprocess.run([self.exe, "-p", self.profile, *argv], capture_output=True, text=True,
+                                  timeout=timeout, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HarnessError(f"cannot run {self.exe}: {e}") from None
+
+    def check(self):
+        try:
+            run = subprocess.run([self.exe, "--version"], capture_output=True, text=True, timeout=60,
+                                 stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HarnessError(f"cannot run {self.exe}: {e}") from None
+        if run.returncode != 0:
+            raise HarnessError(f"`{self.exe} --version` exited {run.returncode}")
+
+    def home(self):
+        """The profile's folder, as `hermes profile show` prints it (it fails when the profile is missing)."""
+        if self._home is None:
+            try:
+                run = subprocess.run([self.exe, "profile", "show", self.profile], capture_output=True, text=True,
+                                     timeout=60, stdin=subprocess.DEVNULL)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                raise HarnessError(f"cannot run {self.exe}: {e}") from None
+            m = re.search(r"^Path:\s+(.+?)\s*$", run.stdout, re.M)
+            if run.returncode != 0 or not m:
+                raise HarnessError(f"no Hermes profile '{self.profile}' (`{self.exe} profile show "
+                                   f"{self.profile}` exited {run.returncode})")
+            self._home = Path(m.group(1))
+        return self._home
+
+    def _state_db(self):
+        con = sqlite3.connect(f"file:{self.home() / 'state.db'}?mode=ro", uri=True, timeout=10)
+        return con
+
+    def find_session(self, title):
+        try:
+            con = self._state_db()
+            try:
+                row = con.execute("SELECT id, started_at, cwd FROM sessions WHERE title = ? "
+                                  "AND COALESCE(archived, 0) = 0 ORDER BY started_at DESC LIMIT 1",
+                                  (title,)).fetchone()
+            finally:
+                con.close()
+            return Session(*row) if row else None
+        except sqlite3.Error:
+            return None
+
+    def issue_sessions(self, prefix, key_re):
+        pat = re.compile(re.escape(prefix) + f"({key_re})")
+        try:
+            con = self._state_db()
+            try:
+                rows = con.execute("SELECT id, title, started_at, cwd FROM sessions WHERE COALESCE(archived, 0) = 0 "
+                                   "AND title LIKE ? ORDER BY started_at", (f"{prefix}%-%",)).fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return {}
+        found = {}
+        for sid, name, started, cwd in rows:
+            m = pat.fullmatch(name or "")
+            if m:
+                found[m.group(1)] = Session(sid, started, cwd)  # rows come oldest first: the newest wins
+        return found
+
+    def _projects(self):
+        run = self._hermes("project", "list")
+        if run.returncode != 0:
+            raise HarnessError(f"`hermes project list` exited {run.returncode}: {run.stderr.strip()[:200]}")
+        rows = (self.PROJECT_ROW.match(line) for line in run.stdout.splitlines())
+        return [(m.group(1), m.group(2)) for m in rows if m]
+
+    def _folder(self, slug):
+        run = self._hermes("project", "show", slug)
+        if run.returncode != 0:
+            raise HarnessError(f"`hermes project show {slug}` exited {run.returncode}: {run.stderr.strip()[:200]}")
+        m = re.search(r"^\s*primary:\s+(.+?)\s*$", run.stdout, re.M)
+        if m:
+            return m.group(1)
+        m = re.search(r"^\s+\*\s+(/.+?)(?: \(.*\))?\s*$", run.stdout, re.M)  # the folder marked primary
+        return m.group(1) if m else None
+
+    def find_project(self, name):
+        want, want_slug = name.strip().lower(), slugify(name)
+        for slug, hname in self._projects():
+            if hname.strip().lower() == want or slug == want_slug or slugify(hname) == want_slug:
+                return HarnessProject(slug, hname, self._folder(slug))
+        return None
+
+    def ensure_project(self, name):
+        project = self.find_project(name)
+        if project:
+            return project
+        run = self._hermes("project", "create", "--", name)
+        if run.returncode != 0:
+            raise HarnessError(f"`hermes project create` exited {run.returncode}: {run.stderr.strip()[:200]}")
+        project = self.find_project(name)
+        if not project:
+            raise HarnessError(f"created Hermes project '{name}' but it is not in `hermes project list`")
+        log(f"created Hermes project '{project.name}' ({project.slug}), no folder")
+        return project
+
+    def workdir(self, project):
+        if project and project.folder and Path(project.folder).is_dir():
+            return Path(project.folder)
+        return self.home()
+
+    def command(self, title, resume, prompt_file, workdir, model):
+        """Resume the session titled ``title``, or start a new one, in ``workdir``.
+
+        A new session must not use ``-c <title> --create-if-missing``: that path writes the row
+        without a folder, and the desktop app then shows the session under no project. ``--in``
+        also scopes the ``-c`` lookup, so a resume must name the folder the session was started in."""
+        cmd = [self.exe, "-p", self.profile, "chat", "--in", str(workdir)]
+        cmd += ["-c", title] if resume else ["--source", "cli"]
+        cmd += ["--format", "stream-json", "--query-file", str(prompt_file)]
+        if model and not resume:
+            cmd += ["-m", model]
+        return cmd
+
+    def new_session_id(self, line):
+        m = self.SESSION_ANNOUNCE.match(line)
+        return m.group(1).decode() if m else None
+
+    def name_session(self, sid, title):
+        return subprocess.call([self.exe, "-p", self.profile, "sessions", "rename", sid, title],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+
+    def background_owners(self):
+        """Ids of sessions that own a live background process that will notify them (a worker, a
+        wait): the gateway opens a turn there when it ends. Read from processes.json and /proc."""
+        try:
+            procs = json.loads((self.home() / "processes.json").read_text())
+        except (OSError, ValueError):
+            return set()
+        owners = set()
+        for p in procs if isinstance(procs, list) else []:
+            if str(p.get("notify_on_complete")).lower() != "true":
+                continue
+            try:
+                state = Path(f"/proc/{int(p.get('pid'))}/stat").read_text().rsplit(")", 1)[1].split()[0]
+            except (OSError, ValueError, TypeError, IndexError):
+                continue
+            if state != "Z":
+                owners.update({p.get("parent_session_id"), p.get("owner_task_id")})
+        return owners
+
+    def archive(self, session, title):
+        """Archive ``session`` through ``hermes sessions archive``.
+
+        That command matches the title as a substring (ZIR-3 also matches ZIR-35), so the match is
+        narrowed to the session's start second and its own folder, and checked with a dry run: it
+        must list exactly this id."""
+        fmt = "%Y-%m-%dT%H:%M:%S"
+        after = time.strftime(fmt, time.localtime(int(session.started)))
+        before = time.strftime(fmt, time.localtime(int(session.started) + 1))
+        cmd = ["sessions", "archive", "--title", title, "--after", after, "--before", before, "--include-open"]
+        if session.cwd:
+            cmd += ["--cwd", str(session.cwd)]
+        dry = self._hermes(*cmd, "--dry-run")
+        ids = self.ARCHIVE_ROW.findall(dry.stdout)
+        if dry.returncode != 0 or ids != [session.id]:
+            log(f"{title}: not archiving session {session.id}: the dry run matched {ids or 'nothing'} "
+                f"(exit {dry.returncode})")
+            return False
+        run = self._hermes(*cmd, "--yes")
+        if run.returncode != 0:
+            log(f"{title}: archiving session {session.id} failed (exit {run.returncode}): {run.stderr.strip()[:200]}")
+            return False
+        log(f"{title}: issue is Done; archived session ({session.id})")
+        return True
+
+
+# ---- passes ----------------------------------------------------------------
+
+def live_runs(args):
+    """Keys whose detached ``_run`` (and so its harness turn) is still alive, read from /proc.
+
+    A run belongs to this watcher when it has the same --state-dir. Works across watcher restarts
+    and for runs started by hand; zombies have an empty cmdline and never match."""
+    keys = set()
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit() or int(d.name) == os.getpid():
+            continue
+        try:
+            argv = (d / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        argv = [a for a in argv if a]
+        if (len(argv) >= 3 and argv[-2] == "_run" and any(os.path.basename(a) == "zk-auto" for a in argv)
+                and "--state-dir" in argv[:-2]
+                and os.path.realpath(argv[argv.index("--state-dir") + 1]) == os.path.realpath(args.state_dir)):
+            keys.add(argv[-1])
+    return keys
+
+
+def title(args, key):
+    """Session title: the issue key, behind --title-prefix (a test board never resumes a real session)."""
+    return args.title_prefix + key
+
+
+def session_id(args, key):
+    return f"hermes:{title(args, key)}"
+
+
+def key_pattern(args):
+    return re.escape(args.project) + r"-\d+" if args.project else r"[A-Za-z0-9]+-\d+"
+
+
+def watching(args, harness, keys):
+    """Keys whose session owns a live background process that will notify it: the harness opens a
+    turn there when it ends, so the session still takes a slot."""
+    owners = harness.background_owners()
+    found = set()
+    for key in keys:
+        session = harness.find_session(title(args, key))
+        if session and session.id in owners:
+            found.add(key)
+    return found
+
+
+def archive_done(args, board, harness, live, dry=False):
+    """Archive the session of every Done issue once it is quiet: no zk-auto turn, no notifying
+    background process (the session may still be cleaning up after it moved the issue), no wake
+    waiting to be delivered. Polled, not read from the feed: the feed leaves out this agent's
+    own events, and the session usually moves its issue to Done itself."""
+    sessions = harness.issue_sessions(args.title_prefix, key_pattern(args))
+    if not sessions:
+        return
+    q = {"status": "done"}
+    if args.project:
+        q["project"] = args.project
+    done = {i["key"] for i in board.call("GET", "/api/issues?" + urllib.parse.urlencode(q)) or []}
+    candidates = sorted(set(sessions) & done)
+    busy = watching(args, harness, set(candidates))
+    for key in candidates:
+        wait = ("its zk-auto turn runs" if key in live else "it watches background work" if key in busy
+                else "a wake is pending" if (args.state_dir / key / "pending.json").exists() else None)
+        if dry:
+            print(f"  {'archive waits (' + wait + ')' if wait else 'would archive':<40} {key}  done")
+        elif wait is None:
+            harness.archive(sessions[key], title(args, key))
+
+
+def reap():
+    """Collect exited ``_run`` children so they do not stay as zombies."""
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+
+
+def read_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    os.replace(tmp, path)
+
+
+def render_prompt(args, issue, project_name, board_url):
+    template = Path(args.prompt_file).read_text() if args.prompt_file else DEFAULT_PROMPT
+    return template.format(
+        key=issue["key"], title=issue["title"], project=project_name, link=f"{board_url}/issue/{issue['key']}",
+        board=board_url, session=session_id(args, issue["key"]), label=args.label)
+
+
+def render_wake(args, key, lines, board_url):
+    return WAKE_PROMPT.format(
+        key=key, digest="\n".join(lines), board=board_url, session=session_id(args, key), label=args.label)
+
+
+def spawn(args, key, prompt):
+    """Write the turn's prompt, then run the harness for ``key`` in a detached ``_run``."""
+    run_dir = args.state_dir / key
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "prompt.md").write_text(prompt)
+    (run_dir / f"prompt-{time.strftime('%Y%m%d-%H%M%S')}.md").write_text(prompt)
+    with open(run_dir / "zk-auto.log", "ab") as out:
+        child = subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), *passthrough(args), "_run", key],
+            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+    return child.pid
+
+
+def start(args, board, issue, names):
+    """Claim ``issue``, then start its session through a detached ``_run``."""
+    key = issue["key"]
+    try:
+        board.call("POST", f"/api/issues/{key}/claim",
+                   {"session": session_id(args, key), "label": args.label, "ttl_secs": CLAIM_TTL})
+    except ApiError as e:
+        if e.status == 409:
+            log(f"{key}: claimed by someone else first; skipped")
+            return False
+        raise
+    pid = spawn(args, key, render_prompt(args, issue, names.get(project_key(key), project_key(key)), board.url))
+    log(f"{key}: claimed as {session_id(args, key)}; session '{title(args, key)}' starting (pid {pid}, "
+        f"log {args.state_dir / key / 'hermes.log'})")
+    return True
+
+
+def collect_wakes(args, board, claimed, save):
+    """Read the feed since the saved cursor and add wake events on ``claimed`` issues to
+    each issue's pending list. Returns {key: [digest lines]} of everything pending.
+
+    The first run only records the feed end: it never replays old events."""
+    cursor_file = args.state_dir / "feed.cursor"
+    cursor = read_json(cursor_file, None)
+    pending = {k: read_json(args.state_dir / k / "pending.json", []) for k in claimed}
+    if not isinstance(cursor, int):
+        _, end = board.feed(0)
+        if save:
+            write_json(cursor_file, end)
+        return {k: [e["line"] for e in v] for k, v in pending.items() if v}
+    events, nxt = board.feed(cursor)
+    me_id = board.me()["id"]
+    added = set()
+    for e in sorted(events, key=lambda e: e.get("seq", 0)):
+        key = e.get("issue_key")
+        if key in claimed and is_wake_event(e, me_id):
+            if all(p.get("seq") != e.get("seq") for p in pending[key]):
+                pending[key].append({"seq": e.get("seq"), "line": describe(e, board.names())})
+                added.add(key)
+    if save:
+        for key in added:
+            (args.state_dir / key).mkdir(parents=True, exist_ok=True)
+            write_json(args.state_dir / key / "pending.json", pending[key])
+        write_json(cursor_file, nxt)
+    return {k: [e["line"] for e in v] for k, v in pending.items() if v}
+
+
+def wake(args, board, key, lines):
+    """Resume the idle session of ``key`` with the pending events, then clear them."""
+    pid = spawn(args, key, render_wake(args, key, lines, board.url))
+    pending_file = args.state_dir / key / "pending.json"
+    if pending_file.exists():
+        pending_file.unlink()
+    log(f"{key}: {len(lines)} event(s) while idle; resuming session '{title(args, key)}' (pid {pid})")
+    return True
+
+
+def passthrough(args):
+    """The options a detached ``_run`` needs to act like this process."""
+    out = ["--profile", args.profile, "--label", args.label, "--hermes", args.hermes,
+           "--state-dir", str(args.state_dir), "--token-var", args.token_var]
+    for flag, value in (("--url", args.url), ("--model", args.model), ("--project", args.project),
+                        ("--title-prefix", args.title_prefix)):
+        if value:
+            out += [flag, value]
+    return out
+
+
+def release_failed_claim(args, board, key, why, log_path):
+    try:
+        detail = board.call("GET", f"/api/issues/{key}") or {}
+        claim = (detail.get("issue") or {}).get("claim") or {}
+        if claim.get("session") == session_id(args, key) and not claim.get("stale"):
+            board.call("DELETE", f"/api/issues/{key}/claim")
+            board.call("POST", f"/api/issues/{key}/comments", {"body": (
+                f"zk-auto could not run the session `{title(args, key)}` ({why}), so it released "
+                f"the claim. Log on the agent host: `{log_path}`.")})
+    except ApiError as e:
+        log(f"{key}: cleanup failed: {e}")
+
+
+def plan_session(args, board, harness, key, resume):
+    """Where the turn runs. A resume goes back to the folder the session was started in. A new
+    session goes to its project's folder (the project is created, without one, when it is missing),
+    or to the profile home when the project has none."""
+    if resume:
+        if resume.cwd and Path(resume.cwd).is_dir():
+            return Path(resume.cwd)
+        return harness.workdir(None)
+    name = board.project_names().get(project_key(key), project_key(key))
+    with open(args.state_dir / "projects.lock", "w") as lock:  # two new issues must not both create it
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        project = harness.ensure_project(name)
+    if not project.folder:
+        log(f"{key}: Hermes project '{project.name}' has no folder; the session runs in {harness.home()}")
+    return harness.workdir(project)
+
+
+def run_one(args, board, harness):
+    """Detached child: run the harness for one issue; on failure, free the issue and say why."""
+    key = args.key
+    name = title(args, key)
+    run_dir = args.state_dir / key
+    resume = harness.find_session(name)
+    try:
+        workdir = plan_session(args, board, harness, key, resume)
+    except (HarnessError, ApiError) as e:
+        log(f"{key}: cannot prepare the session: {e}")
+        release_failed_claim(args, board, key, f"cannot prepare it: {e}"[:200], run_dir / "zk-auto.log")
+        return 1
+    cmd = harness.command(name, bool(resume), run_dir / "prompt.md", workdir, args.model)
+    log(f"{key}: {'resuming session ' + resume.id if resume else 'new session'}: {' '.join(cmd)}")
+    with open(run_dir / "hermes.log", "ab") as out:
+        out.write(f"\n=== {time.strftime('%F %T')} zk-auto start {key}\n".encode())
+        out.flush()
+        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, cwd=str(workdir))
+        named = bool(resume)
+        for line in child.stdout:
+            out.write(line)
+            out.flush()
+            sid = None if named else harness.new_session_id(line)
+            if sid:
+                named = True
+                log(f"{key}: session {sid} titled '{name}'" if harness.name_session(sid, name)
+                    else f"{key}: could not title session {sid}")
+        code = child.wait()
+    log(f"{key}: {harness.label} exited {code}")
+    if code != 0:
+        release_failed_claim(args, board, key, f"exit {code}", run_dir / "hermes.log")
+    return code
+
+
+def one_pass(args, board, harness, dry=False):
+    """Wake idle sessions that got events, then start new issues, within --max-running
+    live sessions. Wake-ups go first: a person is waiting on those."""
+    reap()
+    claimed = {i["key"]: i for i in board.running(args.project, args.label)
+               if (i.get("claim") or {}).get("session") == session_id(args, i["key"])}
+    waiting = board.waiting(args.project, args.status)
+    names = board.project_names() if waiting else {}
+    pending = collect_wakes(args, board, set(claimed), save=not dry)
+    live = live_runs(args)                          # a zk-auto run follows a turn of this session
+    watch = watching(args, harness, set(claimed))   # the session waits on its own background work
+    busy = live | watch
+    free = max(0, args.max_running - len(busy))
+    # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
+    # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
+    to_wake = [k for k in sorted(claimed) if k in pending and k not in live]
+    woken, queued_wakes = [], []
+    for key in to_wake:
+        if key in busy:
+            woken.append(key)
+        elif free > 0:
+            woken.append(key)
+            free -= 1
+        else:
+            queued_wakes.append(key)
+    if dry:
+        print(f"board {board.url} · project {args.project or 'all'} · "
+              f"busy {len(busy)}/{args.max_running} · zk-auto claims {len(claimed)}")
+        for key in sorted(claimed):
+            i = claimed[key]
+            state = "working" if key in live else "watching its workers" if key in watch else "idle (waits)"
+            if key in pending:
+                state += f", {len(pending[key])} event(s) pending"
+            print(f"  {state:<40} {key}  {i['status']:<12} {i['title'][:60]}")
+        for n, i in enumerate(waiting):
+            verdict = "would start" if n < free else "queued (limit)"
+            print(f"  {verdict:<40} {i['key']}  {i['status']:<12} {i['title'][:60]}")
+            print(f"  {'':<40} {describe_target(harness, names.get(project_key(i['key']), project_key(i['key'])))}")
+        for key in to_wake:
+            print(f"  {'would wake' if key in woken else 'queued wake'} {key}:")
+            for line in pending[key]:
+                print(f"    {line}")
+        archive_done(args, board, harness, live, dry=True)
+        if not claimed and not waiting:
+            print("  nothing waits for this agent")
+        return
+    for key in woken:
+        wake(args, board, key, pending[key])
+    started = len(woken)
+    for issue in waiting[:free]:
+        started += start(args, board, issue, names)
+    archive_done(args, board, harness, live)
+    queued = sorted([f"wake {k}" for k in queued_wakes] + [i["key"] for i in waiting[free:]])
+    if queued and queued != getattr(args, "_queued", None):
+        log(f"waiting for a free slot (limit {args.max_running}): {', '.join(queued)}")
+    args._queued = queued
+    return started
+
+
+def describe_target(harness, project_name):
+    """`status` line: which harness project a new session for ``project_name`` would land in."""
+    try:
+        project = harness.find_project(project_name)
+    except HarnessError as e:
+        return f"-> {harness.label} project '{project_name}': cannot look it up ({e})"
+    if not project:
+        return f"-> new {harness.label} project '{project_name}', no folder; runs in {harness.home()}"
+    where = project.folder or f"no folder; runs in {harness.home()}"
+    return f"-> {harness.label} project '{project.name}' ({where})"
+
+
+# ---- install ---------------------------------------------------------------
+
+def systemd_unit_dir():
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
+
+
+def systemctl(*argv):
+    return subprocess.run(["systemctl", "--user", *argv], capture_output=True, text=True,
+                          timeout=SERVICE_CMD_TIMEOUT, stdin=subprocess.DEVNULL)
+
+
+def systemd_user_available():
+    if not sys.platform.startswith("linux") or not shutil.which("systemctl"):
+        return False
+    try:
+        return systemctl("show-environment").returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def unit_quote(text):
+    """One systemd command-line word: quoted when needed, with % and $ escaped."""
+    text = text.replace("%", "%%").replace("$", "$$")
+    if re.search(r'[\s"\'\\]', text):
+        text = '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return text
+
+
+def service_unit():
+    script = os.path.abspath(__file__)
+    python = shutil.which("python3") or sys.executable
+    path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin").replace("%", "%%")
+    return f"""\
+[Unit]
+Description=zk-auto: start agent sessions for Zirkular issues (profile %i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment="PATH={path}"
+ExecStart={unit_quote(python)} {unit_quote(script)} watch --profile %i
+# Stopping the watcher must never kill the sessions it started.
+KillMode=process
+Restart=on-failure
+RestartSec=30
+# A missing token or profile will not fix itself: do not retry it.
+RestartPreventExitStatus={EXIT_LOCAL} {EXIT_TOKEN}
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def foreground_hint(args):
+    return f"{os.path.abspath(__file__)} watch --profile {args.profile}"
+
+
+def install(args, harness):
+    for flag, value in (("--url", args.url), ("--state-dir", args.state_dir),
+                        ("--title-prefix", args.title_prefix), ("--project", args.project),
+                        ("--token-var", None if args.token_var == TOKEN_VAR else args.token_var)):
+        if value:
+            raise HarnessError(f"install sets up the profile's own board and token; drop {flag}")
+    harness.check()
+    home = harness.home()
+    url, token = read_setting(URL_VAR, home), read_setting(TOKEN_VAR, home)
+    if not url:
+        raise HarnessError(f"{URL_VAR} is not set: put it in the environment or in {home / '.env'}")
+    if not token:
+        raise HarnessError(f"{TOKEN_VAR} is not set: put it in the environment or in {home / '.env'}")
+    try:
+        me = Board(url, token).me() or {}
+    except ApiError as e:
+        if e.status == 401:
+            raise HarnessError(f"the board at {url} rejected the token {TOKEN_VAR} (401)") from None
+        raise HarnessError(f"could not check the token against {url}: {e}") from None
+    print(f"profile {args.profile}: {home}")
+    print(f"board {url}: token accepted as {me.get('name') or me.get('id') or 'this agent'}")
+    if not systemd_user_available():
+        print("This host has no `systemctl --user`. Run the watcher in the foreground instead:")
+        print(f"  {foreground_hint(args)}")
+        return 0
+    unit_dir = systemd_unit_dir()
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    (unit_dir / SERVICE_TEMPLATE).write_text(service_unit())
+    print(f"wrote {unit_dir / SERVICE_TEMPLATE}")
+    unit = f"zk-auto@{args.profile}.service"
+    for step in (("daemon-reload",), ("enable", "--now", unit)):
+        run = systemctl(*step)
+        if run.returncode != 0:
+            raise HarnessError(f"`systemctl --user {' '.join(step)}` exited {run.returncode}: {run.stderr.strip()[:200]}")
+    print(f"enabled and started {unit}")
+    print(f"follow the logs: journalctl --user -u {unit} -f")
+    print("to keep it running after you log out: loginctl enable-linger")
+    return 0
+
+
+def uninstall(args, harness):
+    if not systemd_user_available():
+        print("This host has no `systemctl --user`: nothing installed here. "
+              "Stop the foreground watcher yourself.")
+        return 0
+    unit = f"zk-auto@{args.profile}.service"
+    run = systemctl("disable", "--now", unit)
+    if run.returncode != 0:
+        raise HarnessError(f"`systemctl --user disable --now {unit}` exited {run.returncode}: {run.stderr.strip()[:200]}")
+    print(f"stopped and disabled {unit}; sessions it started keep running")
+    unit_dir = systemd_unit_dir()
+    others = list(unit_dir.glob("*.target.wants/zk-auto@*.service"))
+    if not others and (unit_dir / SERVICE_TEMPLATE).exists():
+        (unit_dir / SERVICE_TEMPLATE).unlink()
+        systemctl("daemon-reload")
+        print(f"no profile uses it any more: removed {unit_dir / SERVICE_TEMPLATE}")
+    return 0
+
+
+# ---- entry -----------------------------------------------------------------
+
+def parse(argv):
+    p = argparse.ArgumentParser(prog="zk-auto", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+
+    def common(parser, default):
+        """The same options before or after the command: a later copy never overrides an earlier one."""
+        def add(*flags, **kw):
+            if default is not None:
+                kw["default"] = default
+            parser.add_argument(*flags, **kw)
+        add("--profile", default=None, help="harness profile of the agent (required)")
+        add("--url", default=None, help=f"board URL (default: ${URL_VAR} of the profile)")
+        add("--token-var", default=TOKEN_VAR, help=f"name of the token variable (default {TOKEN_VAR})")
+        add("--project", default=None, help="only this Zirkular project key (default: every project the agent sees)")
+        add("--status", action="append", choices=["backlog", "todo", "in_progress", "in_review"], default=None,
+            help="status to pick up; repeat for several (default: todo)")
+        add("--max-running", type=int, default=2,
+            help="most live sessions at once; idle sessions do not count (default 2)")
+        add("--interval", type=int, default=120, help="watch: seconds between passes (default 120)")
+        add("--label", default="zk-auto", help="claim label that marks zk-auto sessions")
+        add("--model", default=None, help="model for new sessions (default: the profile's)")
+        add("--prompt-file", default=None, help="prompt template with {key} {title} {project} {link} {board} "
+                                                "{session} {label}")
+        add("--hermes", default=shutil.which("hermes") or "hermes", help="hermes executable")
+        add("--state-dir", type=Path, default=None, help="prompts, logs, cursor (default <profile home>/cache/zk-auto)")
+        add("--title-prefix", default="", help="prefix of session titles; use one for a test board")
+
+    common(p, None)
+    sub = p.add_subparsers(dest="command", required=True)
+    for name in ("watch", "once", "status", "install", "uninstall"):
+        common(sub.add_parser(name), argparse.SUPPRESS)
+    run = sub.add_parser("_run")  # internal: the detached child of one start
+    run.add_argument("key")
+    args = p.parse_args(argv)
+    args.status = args.status or ["todo"]
+    return args
+
+
+def main(argv=None):
+    args = parse(sys.argv[1:] if argv is None else argv)
+    if not args.profile:
+        print("zk-auto: --profile is required (the harness profile of the agent)", file=sys.stderr)
+        return EXIT_LOCAL
+    harness = HermesHarness(args.profile, args.hermes)
+    try:
+        if args.command == "install":
+            return install(args, harness)
+        if args.command == "uninstall":
+            return uninstall(args, harness)
+        home = harness.home()
+        url = args.url or read_setting(URL_VAR, home)
+        token = read_setting(args.token_var, home)
+        if not url:
+            print(f"zk-auto: set {URL_VAR} or pass --url (the environment, or {home / '.env'})", file=sys.stderr)
+            return EXIT_LOCAL
+        if not token:
+            print(f"zk-auto: set {args.token_var} (the environment, or {home / '.env'})", file=sys.stderr)
+            return EXIT_LOCAL
+        args.state_dir = (args.state_dir or home / "cache" / "zk-auto").expanduser().resolve()
+        args.state_dir.mkdir(parents=True, exist_ok=True)
+        board = Board(url, token)
+        if args.command == "_run":
+            return run_one(args, board, harness)
+        if args.command == "status":
+            one_pass(args, board, harness, dry=True)
+        elif args.command == "once":
+            one_pass(args, board, harness)
+        else:
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+            log(f"watching {board.url} project {args.project or 'all'} every {args.interval}s "
+                f"(statuses {','.join(args.status)}, limit {args.max_running}, profile {args.profile})")
+            while True:
+                try:
+                    one_pass(args, board, harness)
+                except ApiError as e:
+                    if e.status == 401:
+                        raise
+                    log(f"pass failed, retry next tick: {e}")
+                except HarnessError as e:
+                    log(f"pass failed, retry next tick: {e}")
+                time.sleep(args.interval)
+    except HarnessError as e:
+        print(f"zk-auto: {e}", file=sys.stderr)
+        return EXIT_LOCAL
+    except ApiError as e:
+        print(f"zk-auto: {e}", file=sys.stderr)
+        return EXIT_TOKEN if e.status == 401 else EXIT_API
+    except KeyboardInterrupt:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

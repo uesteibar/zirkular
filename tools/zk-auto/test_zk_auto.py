@@ -1,0 +1,670 @@
+#!/usr/bin/env python3
+"""Tests for zk-auto against a fake board (local HTTP server), a fake `hermes` and a fake
+`systemctl` (executables that record their argv). Nothing here touches a real board, a real
+Hermes home or the real systemd user directory: every run gets its own HOME."""
+
+import json
+import os
+import pathlib
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ZK_AUTO = pathlib.Path(__file__).resolve().with_name("zk-auto")
+PROFILE = "agent-a"
+TOKEN = "zkt_test_secret_token"
+ME = "m_agent"
+HUMAN = "u_human"
+SESSION_PROMPT_WAIT = 15
+
+FAKE_HERMES = r'''#!__PYTHON__
+import json, os, re, sqlite3, sys, time
+
+ROOT = os.environ["FAKE_HERMES_ROOT"]
+HOME = os.path.join(ROOT, "home")
+argv = sys.argv[1:]
+
+
+def record(**fields):
+    with open(os.path.join(ROOT, "argv.log"), "a") as f:
+        f.write(json.dumps({"ts": time.time_ns(), **fields}) + "\n")
+
+
+def projects():
+    try:
+        return json.load(open(os.path.join(HOME, "projects.json")))
+    except OSError:
+        return []
+
+
+def save_projects(items):
+    json.dump(items, open(os.path.join(HOME, "projects.json"), "w"))
+
+
+def db():
+    con = sqlite3.connect(os.path.join(HOME, "state.db"), timeout=10)
+    con.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT, started_at REAL, "
+                "cwd TEXT, archived INTEGER DEFAULT 0)")
+    return con
+
+
+def option(name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+if argv == ["--version"]:
+    print("fake-hermes 1")
+    sys.exit(0)
+if argv[:2] == ["profile", "show"]:
+    if argv[2] != os.environ["FAKE_HERMES_PROFILE"]:
+        print("no such profile", file=sys.stderr)
+        sys.exit(1)
+    print(f"\nProfile: {argv[2]}\nPath:    {HOME}\nGateway: stopped\n")
+    sys.exit(0)
+if argv[:1] == ["-p"]:
+    argv = argv[2:]
+record(argv=argv, cwd=os.getcwd())
+
+if argv[:2] == ["project", "list"]:
+    items = projects()
+    if not items:
+        print("No projects yet. Create one with `hermes project create <name>`.")
+    for p in items:
+        print(f"  {p['slug']:<24} {p['name']}  [{len(p['folders'])} folder(s)]")
+elif argv[:2] == ["project", "show"]:
+    p = next((p for p in projects() if p["slug"] == argv[2]), None)
+    if p is None:
+        print("project: no such project", file=sys.stderr)
+        sys.exit(1)
+    print(f"{p['slug']}  [p_1]\n  name:    {p['name']}")
+    if p["folders"]:
+        print(f"  primary: {p['folders'][0]}\n  folders:")
+        for i, f in enumerate(p["folders"]):
+            print(f"   {' *' if i == 0 else '  '} {f}")
+elif argv[:2] == ["project", "create"]:
+    name = argv[argv.index("--") + 1]
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-_") or "project"
+    save_projects(projects() + [{"slug": slug, "name": name, "folders": []}])
+    print(f"Created project {slug} (p_2)")
+elif argv[:1] == ["chat"]:
+    workdir = option("--in")
+    os.chdir(workdir)
+    title = option("-c")
+    record(kind="chat", resume=title is not None, title=title, workdir=workdir,
+           prompt=open(option("--query-file")).read(), model=option("-m"), source=option("--source"))
+    con = db()
+    if title is None:
+        sid = f"sess-{time.time_ns()}"
+        con.execute("INSERT INTO sessions (id, title, started_at, cwd) VALUES (?, NULL, ?, ?)",
+                    (sid, int(time.time()), os.getcwd()))
+        con.commit()
+        print(f"Session: {sid}")
+    print('{"type": "result"}')
+    sys.exit(int(os.environ.get("FAKE_HERMES_CHAT_EXIT", "0")))
+elif argv[:2] == ["sessions", "rename"]:
+    con = db()
+    con.execute("UPDATE sessions SET title = ? WHERE id = ?", (argv[3], argv[2]))
+    con.commit()
+elif argv[:2] == ["sessions", "archive"]:
+    fmt = "%Y-%m-%dT%H:%M:%S"
+    after, before = (time.mktime(time.strptime(option(o), fmt)) for o in ("--after", "--before"))
+    cwd = option("--cwd")
+    con = db()
+    rows = [r for r in con.execute("SELECT id, title, started_at, cwd FROM sessions WHERE archived = 0")
+            if option("--title") in (r[1] or "") and after <= r[2] < before
+            and (cwd is None or r[3] == cwd or (r[3] or "").startswith(cwd.rstrip("/") + "/"))]
+    if "--dry-run" in argv:
+        print(f"Would archive {len(rows)} session(s):")
+        for sid, title, started, _ in rows:
+            print(f"  {sid}  {time.strftime('%Y-%m-%d %H:%M', time.localtime(started))}  {title}")
+    else:
+        con.executemany("UPDATE sessions SET archived = 1 WHERE id = ?", [(r[0],) for r in rows])
+        con.commit()
+        print(f"Archived {len(rows)} session(s).")
+else:
+    print("fake hermes: unknown command", file=sys.stderr)
+    sys.exit(2)
+'''
+
+FAKE_SYSTEMCTL = r'''#!__PYTHON__
+import json, os, sys, time
+
+home = os.environ["HOME"]
+argv = sys.argv[1:]
+with open(os.path.join(os.environ["FAKE_HERMES_ROOT"], "systemctl.log"), "a") as f:
+    f.write(json.dumps(argv) + "\n")
+wants = os.path.join(home, ".config/systemd/user/default.target.wants")
+if argv[:2] == ["--user", "enable"]:
+    os.makedirs(wants, exist_ok=True)
+    open(os.path.join(wants, argv[-1]), "w").close()
+elif argv[:2] == ["--user", "disable"]:
+    path = os.path.join(wants, argv[-1])
+    if os.path.exists(path):
+        os.remove(path)
+'''
+
+
+class FakeBoard:
+    """The few Zirkular endpoints zk-auto uses, with a request log."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.projects = [{"key": "ZIR", "name": "Zirkular"}, {"key": "BLD", "name": "Building Admin"}]
+        self.issues = {}
+        self.events = []
+        self.requests = []
+        self.claim_conflicts = set()
+        self.token = TOKEN
+        board = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def reply(self, status, body):
+                raw = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def handle_any(self, method):
+                url = urllib.parse.urlparse(self.path)
+                q = dict(urllib.parse.parse_qsl(url.query))
+                length = int(self.headers.get("content-length") or 0)
+                body = json.loads(self.rfile.read(length)) if length else None
+                with board.lock:
+                    board.requests.append({"ts": time.time_ns(), "method": method, "path": url.path, "body": body})
+                    if self.headers.get("authorization") != "Bearer " + board.token:
+                        return self.reply(401, {"error": "unauthorized"})
+                    status, out = board.route(method, url.path, q, body)
+                self.reply(status, out)
+
+            def do_GET(self):
+                self.handle_any("GET")
+
+            def do_POST(self):
+                self.handle_any("POST")
+
+            def do_DELETE(self):
+                self.handle_any("DELETE")
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def add_issue(self, key, status="todo", claim=None, rank=None, title=None):
+        number = int(key.rsplit("-", 1)[1])
+        self.issues[key] = {"key": key, "number": number, "title": title or f"Issue {key}", "status": status,
+                            "rank": rank or f"a{number:03}", "paused_at": None, "claim": claim}
+
+    def add_event(self, key, kind, **payload):
+        self.events.append({"seq": len(self.events) + 1, "issue_key": key, "kind": kind, "actor": HUMAN,
+                            "payload": payload})
+
+    def calls(self, method, suffix):
+        return [r for r in self.requests if r["method"] == method and r["path"].endswith(suffix)]
+
+    def route(self, method, path, q, body):
+        if path == "/api/me":
+            return 200, {"id": ME, "name": "Agent"}
+        if path == "/api/projects":
+            return 200, self.projects
+        if path == "/api/members":
+            return 200, [{"id": HUMAN, "name": "Alex", "short": "Alex"}]
+        if path == "/api/issues" and method == "GET":
+            found = [i for i in self.issues.values()
+                     if (q.get("status") in (None, i["status"]))
+                     and (q.get("project") in (None, i["key"].rsplit("-", 1)[0]))
+                     and (q.get("claimed") is None or (q["claimed"] == "true") == bool(i["claim"]))]
+            return 200, found
+        if path == "/api/me/events":
+            after = int(q.get("after", 0))
+            page = [e for e in self.events if e["seq"] > after]
+            return 200, {"events": page, "next": max([after] + [e["seq"] for e in page])}
+        key = path.split("/")[3] if path.startswith("/api/issues/") else None
+        if key in self.issues:
+            issue = self.issues[key]
+            if path.endswith("/claim") and method == "POST":
+                if key in self.claim_conflicts or issue["claim"]:
+                    return 409, {"error": "claimed"}
+                issue["claim"] = {"session": body["session"], "label": body["label"], "stale": False}
+                return 200, {"issue": issue}
+            if path.endswith("/claim") and method == "DELETE":
+                issue["claim"] = None
+                return 200, {"issue": issue}
+            if path.endswith("/comments") and method == "POST":
+                return 201, {"ok": True}
+            if method == "GET" and path == f"/api/issues/{key}":
+                return 200, {"issue": issue}
+        return 404, {"error": "not found"}
+
+
+def wait_for(condition, timeout=SESSION_PROMPT_WAIT):
+    end = time.time() + timeout
+    while time.time() < end:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class ZkAutoCase(unittest.TestCase):
+    def setUp(self):
+        self.board = FakeBoard()
+        self.root = pathlib.Path(tempfile.mkdtemp(prefix="zk-auto-test-"))
+        self.bin = self.root / "bin"
+        self.home = self.root / "home"
+        self.fake_user_home = self.root / "user-home"
+        self.folder = self.root / "zirkular-folder"
+        for d in (self.bin, self.home, self.fake_user_home, self.folder):
+            d.mkdir()
+        for name, source in (("hermes", FAKE_HERMES), ("systemctl", FAKE_SYSTEMCTL)):
+            (self.bin / name).write_text(source.replace("__PYTHON__", sys.executable))
+            (self.bin / name).chmod(0o755)
+        self.state_dir = self.home / "cache" / "zk-auto"
+        self.sleepers = []
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith(("ZIRKULAR", "HERMES", "XDG_")) and k != "PATH"}
+        self.env.update({"HOME": str(self.fake_user_home), "PATH": str(self.bin), "FAKE_HERMES_ROOT": str(self.root),
+                         "FAKE_HERMES_PROFILE": PROFILE, "ZIRKULAR_URL": self.board.url, "ZIRKULAR_TOKEN": TOKEN})
+
+    def tearDown(self):
+        for p in self.sleepers:
+            p.kill()
+            p.wait()
+        self.board.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    # -- helpers --
+    def zk(self, *args, env=None):
+        return subprocess.run([sys.executable, str(ZK_AUTO), *args], capture_output=True, text=True,
+                              env={**self.env, **(env or {})}, timeout=60)
+
+    def once(self, *extra, env=None):
+        run = self.zk("once", "--profile", PROFILE, *extra, env=env)
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        return run
+
+    def hermes_calls(self):
+        path = self.root / "argv.log"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def chats(self):
+        return [c for c in self.hermes_calls() if c.get("kind") == "chat"]
+
+    def wait_chats(self, n):
+        self.assertTrue(wait_for(lambda: len(self.chats()) >= n), f"expected {n} chat(s), got {self.chats()}")
+        time.sleep(0.2)
+        return self.chats()
+
+    def add_project(self, slug, name, folders=()):
+        path = self.home / "projects.json"
+        items = json.loads(path.read_text()) if path.exists() else []
+        path.write_text(json.dumps(items + [{"slug": slug, "name": name, "folders": [str(f) for f in folders]}]))
+
+    def projects(self):
+        return json.loads((self.home / "projects.json").read_text())
+
+    def seed_session(self, sid, title, cwd=None, started=None, archived=0):
+        con = sqlite3.connect(self.home / "state.db")
+        con.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT, started_at REAL, "
+                    "cwd TEXT, archived INTEGER DEFAULT 0)")
+        con.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+                    (sid, title, started or int(time.time()) - 3600, str(cwd or self.folder), archived))
+        con.commit()
+        con.close()
+
+    def archived(self, sid):
+        con = sqlite3.connect(self.home / "state.db")
+        try:
+            return bool(con.execute("SELECT archived FROM sessions WHERE id = ?", (sid,)).fetchone()[0])
+        finally:
+            con.close()
+
+    def claim(self, key, label="zk-auto", prefix=""):
+        return {"session": f"hermes:{prefix}{key}", "label": label, "stale": False}
+
+    def live_run(self, key):
+        """A process that looks like zk-auto's detached `_run` for ``key``: a turn is live."""
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "zk-auto", "--state-dir",
+                              str(self.state_dir), "_run", key])
+        self.sleepers.append(p)
+        return p
+
+
+class StartTests(ZkAutoCase):
+    def test_claims_before_starting_and_skips_an_issue_someone_else_claimed_first(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("ZIR-2")
+        self.board.claim_conflicts.add("ZIR-1")
+        self.once()
+        chats = self.wait_chats(1)
+        self.assertEqual([c["title"] for c in chats], [None])
+        claims = self.board.calls("POST", "/claim")
+        self.assertEqual([c["path"] for c in claims], ["/api/issues/ZIR-1/claim", "/api/issues/ZIR-2/claim"])
+        self.assertEqual(claims[1]["body"]["session"], "hermes:ZIR-2")
+        self.assertEqual(claims[1]["body"]["label"], "zk-auto")
+        self.assertLess(claims[1]["ts"], chats[0]["ts"])
+        self.assertIn("ZIR-2", chats[0]["prompt"])
+        self.assertEqual(len(chats), 1)  # ZIR-1 never started
+
+    def test_issues_of_two_projects_go_to_two_hermes_projects(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("BLD-1")
+        self.once()
+        by_prompt = {("ZIR-1" if "ZIR-1" in c["prompt"] else "BLD-1"): c for c in self.wait_chats(2)}
+        self.assertEqual(by_prompt["ZIR-1"]["workdir"], str(self.folder))
+        self.assertEqual(by_prompt["BLD-1"]["workdir"], str(self.home))
+        self.assertIn("Project: Building Admin", by_prompt["BLD-1"]["prompt"])
+        self.assertIn("Project: Zirkular", by_prompt["ZIR-1"]["prompt"])
+
+    def test_a_missing_hermes_project_is_created_without_a_folder(self):
+        self.board.add_issue("BLD-1")
+        self.once()
+        self.wait_chats(1)
+        self.assertEqual(self.projects(), [{"slug": "building-admin", "name": "Building Admin", "folders": []}])
+        creates = [c for c in self.hermes_calls() if c.get("argv", [])[:2] == ["project", "create"]]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(creates[0]["argv"], ["project", "create", "--", "Building Admin"])  # no folder argument
+        self.assertEqual(self.chats()[0]["workdir"], str(self.home))
+
+    def test_hermes_project_is_matched_by_name_ignoring_case_and_punctuation(self):
+        self.add_project("building-admin", "BUILDING admin", [self.folder])
+        self.board.add_issue("BLD-1")
+        self.once()
+        self.assertEqual(self.wait_chats(1)[0]["workdir"], str(self.folder))
+        self.assertEqual(len(self.projects()), 1)
+
+    def test_a_new_session_is_titled_with_the_issue_key(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.wait_chats(1)
+        con = sqlite3.connect(self.home / "state.db")
+        self.assertTrue(wait_for(lambda: con.execute("SELECT title FROM sessions").fetchall() == [("ZIR-1",)]))
+        con.close()
+        self.assertEqual(self.chats()[0]["source"], "cli")
+
+    def test_the_slot_limit_holds_back_the_second_issue(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("ZIR-2")
+        self.once("--max-running", "1")
+        self.wait_chats(1)
+        self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-1/claim"])
+
+    def test_a_session_with_a_live_notifying_background_process_holds_a_slot(self):
+        self.board.add_issue("ZIR-1", status="in_progress", claim=self.claim("ZIR-1"))
+        self.board.add_issue("ZIR-2")
+        self.seed_session("sess-1", "ZIR-1")
+        (self.home / "processes.json").write_text(json.dumps([
+            {"pid": os.getpid(), "notify_on_complete": True, "parent_session_id": "sess-1"}]))
+        self.once("--max-running", "1")
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        (self.home / "processes.json").write_text("[]")
+        self.once("--max-running", "1")
+        self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-2/claim"])
+
+    def test_project_filter_limits_the_issues_it_picks(self):
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("BLD-1")
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.once("--project", "ZIR")
+        self.wait_chats(1)
+        self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-1/claim"])
+
+    def test_the_title_prefix_keeps_a_test_run_off_real_sessions(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.seed_session("sess-real", "ZIR-1")
+        self.board.add_issue("ZIR-1")
+        self.once("--title-prefix", "t-")
+        chat = self.wait_chats(1)[0]
+        self.assertFalse(chat["resume"])
+        self.assertEqual(self.board.calls("POST", "/claim")[0]["body"]["session"], "hermes:t-ZIR-1")
+
+    def test_a_failing_session_releases_the_claim_with_a_comment(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1")
+        self.once(env={"FAKE_HERMES_CHAT_EXIT": "3"})
+        self.assertTrue(wait_for(lambda: self.board.calls("DELETE", "/claim")))
+        self.assertIsNone(self.board.issues["ZIR-1"]["claim"])
+        comment = self.board.calls("POST", "/comments")[0]
+        self.assertEqual(comment["path"], "/api/issues/ZIR-1/comments")
+        self.assertIn("exit 3", comment["body"]["body"])
+
+    def test_token_and_board_come_from_the_profile_env_file_when_the_process_has_none(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1")
+        (self.home / ".env").write_text(f'ZIRKULAR_URL={self.board.url}\nexport ZIRKULAR_TOKEN="{TOKEN}"\n')
+        for var in ("ZIRKULAR_URL", "ZIRKULAR_TOKEN"):
+            del self.env[var]
+        self.once()
+        self.wait_chats(1)
+
+    def test_token_var_points_a_run_at_another_token(self):
+        self.board.add_issue("ZIR-1")
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        del self.env["ZIRKULAR_TOKEN"]
+        self.once("--token-var", "OTHER_BOARD_TOKEN", env={"OTHER_BOARD_TOKEN": TOKEN})
+        self.wait_chats(1)
+
+    def test_a_missing_token_is_a_local_error(self):
+        del self.env["ZIRKULAR_TOKEN"]
+        run = self.zk("once", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("ZIRKULAR_TOKEN", run.stderr)
+
+    def test_a_rejected_token_exits_3_and_never_prints_the_token(self):
+        run = self.zk("once", "--profile", PROFILE, env={"ZIRKULAR_TOKEN": "zkt_wrong"})
+        self.assertEqual(run.returncode, 3)
+        self.assertNotIn("zkt_wrong", run.stderr + run.stdout)
+
+    def test_status_changes_nothing_and_says_where_each_issue_would_go(self):
+        self.board.add_issue("BLD-1")
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("would start", run.stdout)
+        self.assertIn("new Hermes project 'Building Admin', no folder", run.stdout)
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        self.assertFalse((self.home / "projects.json").exists())
+
+
+class WakeTests(ZkAutoCase):
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.seed_session("sess-2", "ZIR-2", cwd=self.folder)
+        self.board.add_issue("ZIR-2", status="in_progress", claim=self.claim("ZIR-2"))
+        self.once()  # the first pass only records the end of the feed
+
+    def test_a_comment_while_idle_resumes_the_session_with_a_digest(self):
+        self.assertEqual(self.chats(), [])
+        self.board.add_event("ZIR-2", "comment.created", body="Please use the second quote")
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertTrue(chat["resume"])
+        self.assertEqual(chat["title"], "ZIR-2")
+        self.assertEqual(chat["workdir"], str(self.folder))
+        self.assertIn('- Alex commented: "Please use the second quote"', chat["prompt"])
+        self.assertIn("session `hermes:ZIR-2`", chat["prompt"])
+        self.once()
+        time.sleep(0.3)
+        self.assertEqual(len(self.chats()), 1)  # delivered once
+
+    def test_events_wait_while_a_turn_of_that_session_is_live(self):
+        run = self.live_run("ZIR-2")
+        self.board.add_event("ZIR-2", "comment.created", body="One more thing")
+        self.once()
+        time.sleep(0.3)
+        self.assertEqual(self.chats(), [])
+        self.assertTrue((self.state_dir / "ZIR-2" / "pending.json").exists())
+        run.kill()
+        run.wait()
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertIn("One more thing", chat["prompt"])
+        self.assertFalse((self.state_dir / "ZIR-2" / "pending.json").exists())
+
+    def test_events_on_issues_without_a_zk_auto_claim_or_from_the_agent_itself_do_not_wake(self):
+        self.board.add_issue("ZIR-3", status="in_progress", claim=self.claim("ZIR-3", label="by-hand"))
+        self.board.add_event("ZIR-3", "comment.created", body="not ours")
+        self.board.add_event("ZIR-2", "comment.created", body="my own note")
+        self.board.events[-1]["actor"] = ME
+        self.once()
+        time.sleep(0.3)
+        self.assertEqual(self.chats(), [])
+
+
+class ArchiveTests(ZkAutoCase):
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-5", status="done")
+
+    def test_a_done_issue_is_archived_once_it_is_quiet(self):
+        self.seed_session("sess-5", "ZIR-5", cwd=self.folder)
+        self.live_run("ZIR-5")
+        self.once()
+        self.assertFalse(self.archived("sess-5"), "a zk-auto turn still runs")
+        stale = self.sleepers.pop()
+        stale.kill()
+        stale.wait()
+        (self.home / "processes.json").write_text(json.dumps([
+            {"pid": os.getpid(), "notify_on_complete": "true", "parent_session_id": "sess-5"}]))
+        self.once()
+        self.assertFalse(self.archived("sess-5"), "a notifying background process is live")
+        (self.home / "processes.json").write_text("[]")
+        (self.state_dir / "ZIR-5").mkdir(parents=True)
+        (self.state_dir / "ZIR-5" / "pending.json").write_text("[]")
+        self.once()
+        self.assertFalse(self.archived("sess-5"), "a wake is pending")
+        (self.state_dir / "ZIR-5" / "pending.json").unlink()
+        self.once()
+        self.assertTrue(self.archived("sess-5"))
+
+    def test_an_issue_that_is_not_done_keeps_its_session(self):
+        self.board.issues["ZIR-5"]["status"] = "in_review"
+        self.seed_session("sess-5", "ZIR-5")
+        self.once()
+        self.assertFalse(self.archived("sess-5"))
+
+    def test_it_archives_only_when_the_dry_run_lists_exactly_that_session(self):
+        # `hermes sessions archive` matches titles as substrings: ZIR-5 would also take ZIR-50.
+        started = int(time.time()) - 3600
+        self.seed_session("sess-5", "ZIR-5", started=started)
+        self.seed_session("sess-50", "ZIR-50", started=started)
+        self.once()
+        self.assertFalse(self.archived("sess-5"))
+        self.assertFalse(self.archived("sess-50"))
+
+    def test_a_session_of_a_project_without_a_folder_is_archived_by_its_own_folder(self):
+        self.board.add_issue("BLD-7", status="done")
+        self.seed_session("sess-7", "BLD-7", cwd=self.home)
+        self.once()
+        self.assertTrue(self.archived("sess-7"))
+        archive = [c for c in self.hermes_calls() if c.get("argv", [])[:2] == ["sessions", "archive"]]
+        self.assertIn(str(self.home), archive[-1]["argv"])
+
+
+class InstallTests(ZkAutoCase):
+    def unit_dir(self):
+        return self.fake_user_home / ".config" / "systemd" / "user"
+
+    def systemctl_calls(self):
+        path = self.root / "systemctl.log"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_install_writes_the_template_unit_and_enables_the_instance(self):
+        run = self.zk("install", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        unit = (self.unit_dir() / "zk-auto@.service").read_text()
+        self.assertIn("KillMode=process", unit)
+        self.assertIn("Restart=on-failure", unit)
+        self.assertIn(f"{ZK_AUTO} watch --profile %i", unit)
+        self.assertNotIn(TOKEN, unit)
+        self.assertIn(["--user", "enable", "--now", f"zk-auto@{PROFILE}.service"], self.systemctl_calls())
+        self.assertIn(f"journalctl --user -u zk-auto@{PROFILE}.service -f", run.stdout)
+        self.assertNotIn(TOKEN, run.stdout + run.stderr)
+
+    def test_uninstall_disables_the_instance_and_removes_the_template_when_none_is_left(self):
+        self.zk("install", "--profile", PROFILE)
+        run = self.zk("uninstall", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(["--user", "disable", "--now", f"zk-auto@{PROFILE}.service"], self.systemctl_calls())
+        self.assertFalse((self.unit_dir() / "zk-auto@.service").exists())
+
+    def test_uninstall_keeps_the_template_while_another_profile_uses_it(self):
+        self.zk("install", "--profile", PROFILE)
+        wants = self.unit_dir() / "default.target.wants"
+        (wants / "zk-auto@other.service").write_text("")
+        self.zk("uninstall", "--profile", PROFILE)
+        self.assertTrue((self.unit_dir() / "zk-auto@.service").exists())
+
+    def test_install_reads_the_token_from_the_profile_env_file(self):
+        del self.env["ZIRKULAR_TOKEN"]
+        (self.home / ".env").write_text(f"ZIRKULAR_TOKEN={TOKEN}\n")
+        self.assertEqual(self.zk("install", "--profile", PROFILE).returncode, 0)
+
+    def test_install_refuses_when_the_token_is_missing(self):
+        del self.env["ZIRKULAR_TOKEN"]
+        run = self.zk("install", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("ZIRKULAR_TOKEN is not set", run.stderr)
+        self.assertFalse(self.unit_dir().exists())
+        self.assertEqual(self.systemctl_calls(), [])
+
+    def test_install_refuses_when_the_board_url_is_missing(self):
+        del self.env["ZIRKULAR_URL"]
+        run = self.zk("install", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("ZIRKULAR_URL is not set", run.stderr)
+
+    def test_install_refuses_when_the_board_rejects_the_token(self):
+        run = self.zk("install", "--profile", PROFILE, env={"ZIRKULAR_TOKEN": "zkt_wrong"})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("rejected the token", run.stderr)
+        self.assertNotIn("zkt_wrong", run.stderr + run.stdout)
+        self.assertFalse(self.unit_dir().exists())
+
+    def test_install_refuses_a_profile_that_does_not_exist(self):
+        run = self.zk("install", "--profile", "nobody")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("no Hermes profile 'nobody'", run.stderr)
+        self.assertFalse(self.unit_dir().exists())
+
+    def test_install_refuses_when_the_harness_does_not_run(self):
+        run = self.zk("install", "--profile", PROFILE, "--hermes", str(self.root / "missing" / "hermes"))
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("cannot run", run.stderr)
+
+    def test_install_refuses_options_that_the_unit_would_not_carry(self):
+        run = self.zk("install", "--profile", PROFILE, "--url", self.board.url)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("drop --url", run.stderr)
+
+    def test_without_systemctl_install_prints_the_foreground_command(self):
+        (self.bin / "systemctl").unlink()
+        run = self.zk("install", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("no `systemctl --user`", run.stdout)
+        self.assertIn(f"{ZK_AUTO} watch --profile {PROFILE}", run.stdout)
+        self.assertFalse(self.unit_dir().exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
