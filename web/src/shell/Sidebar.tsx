@@ -2,7 +2,8 @@ import { Link, NavLink, useLocation, useNavigate, matchPath } from 'react-router
 import { openMenu } from '../ui/menu'
 import { DEFAULT_TAB, tabAt, type Tab } from './tabs'
 import { useReplica } from '../replica/store'
-import { pendingFor, projectEpics, sortedProjects } from '../replica/select'
+import { projectEpics, sortedProjects } from '../replica/select'
+import { pendingRowCount } from '../views/requestGroups'
 import { useSession } from '../session'
 import { Chevron, Icon, Mark } from '../ui/icons'
 import { AvById } from '../ui/people'
@@ -41,7 +42,8 @@ export function Count({ n }: { n: number }) {
 
 export function useInboxCount() {
   const me = useSession((s) => s.member!.id)
-  return useReplica((s) => pendingFor(s.view, me).length)
+  // One row per issue group, as the inbox list shows it.
+  return useReplica((s) => pendingRowCount(Object.values(s.view.requests), me))
 }
 
 /** The running build, quiet: short SHA at the foot of the sidebar. */

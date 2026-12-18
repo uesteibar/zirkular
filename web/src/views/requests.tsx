@@ -8,6 +8,8 @@ import { Mention, NameLink, AvLink, useMember } from '../ui/people'
 import { abs, rel, useNow } from '../ui/time'
 import { showToast } from '../ui/toast'
 import { useAutoGrow } from '../ui/autogrow'
+import { recommendedFirst } from './answerOptions'
+import { keyGuard } from './keyGuard'
 
 export const ASKS: Record<AgentRequest['type'], string> = {
   approval: 'asks for your approval',
@@ -37,9 +39,11 @@ const confirmation = (kind: AnswerKind, agent: string) =>
   })[kind]
 
 /** Answer a request: it leaves the pending list now, goes out after the Undo window. */
-export function sendAnswer(r: AgentRequest, a: AnswerInput, agent: string, after?: { undone: () => void }) {
+export function sendAnswer(r: AgentRequest, a: AnswerInput, agent: string, after?: { undone: () => void; quiet?: boolean }) {
   const pending = answerRequest(r.id, a)
   if (!pending) return null
+  // A form that shows each answer folded, with its own Undo, needs no toast.
+  if (after?.quiet) return pending
   showToast(confirmation(a.kind, agent), 'check', () => {
     pending.cancel()
     after?.undone()
@@ -81,12 +85,13 @@ export function AnswerText({ r }: { r: AgentRequest }) {
   }
 }
 
-type Keys = { keys?: boolean }
+type Keys = { keys?: boolean; /** The form shows each answer itself: no toast. */ quiet?: boolean }
 
 /** The three kinds of answer. `keys` turns on the inbox shortcuts. */
 export function AnswerControls({
   r,
   keys,
+  quiet,
   onSent,
   onUndo,
 }: { r: AgentRequest; onSent?: (r: AgentRequest, handle: SentHandle | null) => void; onUndo?: (r: AgentRequest) => void } & Keys) {
@@ -107,7 +112,7 @@ export function AnswerControls({
     if (kind === 'other') a.text = other.trim()
     if (kind === 'answer') a.text = note.trim()
     if (kind === 'approve' || kind === 'reject') a.note = note.trim()
-    const handle = sendAnswer(r, a, agent, { undone: () => onUndo?.(r) })
+    const handle = sendAnswer(r, a, agent, { undone: () => onUndo?.(r), quiet })
     onSent?.(r, handle)
   }
   useAutoGrow(noteRef, note)
@@ -119,13 +124,15 @@ export function AnswerControls({
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
       if (e.metaKey || e.ctrlKey || e.altKey || /^(input|textarea|select)$/i.test(t.tagName)) return
+      // A held key, or a second press right after focus moved on its own, must not answer the next question.
+      if (keyGuard.blocked(Date.now(), e.repeat)) return
       const k = e.key.toLowerCase()
       if (r.type === 'approval' && (k === 'a' || k === 'r')) {
         e.preventDefault()
         sendRef.current(k === 'a' ? 'approve' : 'reject')
       } else if (r.type === 'choice' && /^[1-9]$/.test(k)) {
         const n = Number(k) - 1
-        if (n < r.options.length) sendRef.current('choose', n)
+        if (n < r.options.length) sendRef.current('choose', recommendedFirst(r.options)[n]!.index)
         else if (n === r.options.length) otherRef.current?.focus()
         else return
         e.preventDefault()
@@ -158,9 +165,11 @@ export function AnswerControls({
           onChange={(e) => setNote(e.target.value)}
         />
         <div className="ans-row">
-          <span className="hint">
-            <kbd>R</kbd> reject <kbd>A</kbd> approve
-          </span>
+          {keys && (
+            <span className="hint">
+              <kbd>R</kbd> reject <kbd>A</kbd> approve
+            </span>
+          )}
           <button className="btn lg" onClick={() => send('reject')}>
             <Icon name="x" size="sm" />
             Reject
@@ -176,17 +185,17 @@ export function AnswerControls({
   if (r.type === 'choice') {
     return (
       <div className="ans" data-ans={r.id}>
-        <div className="opts" role="group" aria-label="Choose one; it sends at once">
-          {r.options.map((o, k) => (
-            <button key={k} className="opt" onClick={() => send('choose', k)}>
-              <span className="opt-n">{k + 1}</span>
+        <div className={'opts' + (keys ? ' caps' : '')} role="group" aria-label="Choose one; it sends at once">
+          {recommendedFirst(r.options).map(({ option: o, index }, k) => (
+            <button key={index} className="opt" onClick={() => send('choose', index)}>
+              {keys && <span className="opt-n">{k + 1}</span>}
               <span className="opt-l">{o.label}</span>
               {o.recommended && <span className="rec">Recommended by {agent}</span>}
               <Icon name="corner-down-left" size="sm" className="go" />
             </button>
           ))}
           <div className="opt other">
-            <span className="opt-n">{r.options.length + 1}</span>
+            {keys && <span className="opt-n">{r.options.length + 1}</span>}
             <input
               ref={otherRef}
               className="other-in"
@@ -207,11 +216,13 @@ export function AnswerControls({
             </button>
           </div>
         </div>
-        <div className="ans-row">
-          <span className="hint">
-            Press <kbd>1</kbd>–<kbd>{r.options.length}</kbd> to choose. It sends at once. <kbd>{r.options.length + 1}</kbd> writes your own.
-          </span>
-        </div>
+        {keys && (
+          <div className="ans-row">
+            <span className="hint">
+              Press <kbd>1</kbd>–<kbd>{r.options.length}</kbd> to choose. It sends at once. <kbd>{r.options.length + 1}</kbd> writes your own.
+            </span>
+          </div>
+        )}
       </div>
     )
   }
@@ -228,10 +239,12 @@ export function AnswerControls({
         onKeyDown={sendOnMeta('answer')}
       />
       <div className="ans-row">
-        <span className="hint">
-          <kbd>⌘</kbd>
-          <kbd>↵</kbd> send
-        </span>
+        {keys && (
+          <span className="hint">
+            <kbd>⌘</kbd>
+            <kbd>↵</kbd> send
+          </span>
+        )}
         <button className="btn lg primary" disabled={!note.trim()} onClick={() => send('answer')}>
           Send answer
         </button>

@@ -11,13 +11,10 @@ import { Rich } from '../ui/rich'
 import { isMobile, useUi } from '../ui/state'
 import { abs, rel, relLong, useNow } from '../ui/time'
 import { GroupDetail, GroupItem } from './RequestGroup'
-import { groupInbox, groupMemberIds, type InboxEntry } from './requestGroups'
+import { groupInbox, groupMemberIds, remembered, type InboxEntry } from './requestGroups'
 import { AnswerControls, AnswerText, ASKS, TYPE_LABEL } from './requests'
 
 const LEAVE_MS = 240
-
-/** Requests seen as part of a group stay in it for the session, so a form does not fall apart as it is answered. */
-const remembered = new Set<string>()
 
 const containing = (entries: InboxEntry[], id: string) =>
   entries.find((e) => e.id === id) ?? entries.find((e) => e.kind === 'group' && e.requests.some((r) => r.id === id))
@@ -119,7 +116,7 @@ export function Inbox() {
   const open = useUi((s) => s.answeredOpen)
   const toggleAnswered = useUi((s) => s.toggleAnswered)
   const [leaving, setLeaving] = useState<string | null>(null)
-  const [position, setPosition] = useState<{ at: number; of: number } | null>(null)
+  const [progress, setProgress] = useState<{ done: number; of: number } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   useNow()
 
@@ -202,10 +199,10 @@ export function Inbox() {
     ) : (
       <b>Inbox</b>
     )
-  const progress =
-    selected?.kind === 'group' && position ? (
-      <span className="top-count num show-m" aria-label={`Question ${position.at} of ${position.of}`}>
-        {position.at} of {position.of}
+  const counter =
+    selected?.kind === 'group' && progress ? (
+      <span className="top-count num show-m" role="status">
+        {progress.done} of {progress.of} answered
       </span>
     ) : undefined
 
@@ -218,7 +215,7 @@ export function Inbox() {
 
   return (
     <>
-      <Topbar crumbs={crumbs} right={progress} back={id ? path.inbox() : undefined} root={!id} />
+      <Topbar crumbs={crumbs} right={counter} back={id ? path.inbox() : undefined} root={!id} />
       <div className="content">
         <div className={'inbox' + (id ? ' has-sel' : '')}>
           <div className="ib-list" id="list" ref={listRef}>
@@ -250,7 +247,7 @@ export function Inbox() {
               key={selected.id}
               g={selected}
               onAllSent={() => groupSent(selected.id)}
-              onPosition={setPosition}
+              onProgress={setProgress}
               onEdge={step}
             />
           ) : (

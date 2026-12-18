@@ -2,8 +2,6 @@ import type { AgentRequest } from '../replica/types'
 
 /** Two pending requests on one issue make a group; one stays a plain row. */
 export const GROUP_MIN = 2
-/** Titles a group row quotes before it says "+n". */
-export const PREVIEW_TITLES = 2
 const GROUP_PREFIX = 'issue:'
 
 export type InboxEntry =
@@ -49,10 +47,16 @@ export function groupInbox(all: AgentRequest[], me: string, remembered: Readonly
   return { pending: pending.sort((a, b) => asked(a) - asked(b)), answered: answered.sort((a, b) => done(a) - done(b)) }
 }
 
-/** What a group row quotes on its third line. */
-export function previewTitles(rs: AgentRequest[]): { titles: string[]; more: number } {
-  return { titles: rs.slice(0, PREVIEW_TITLES).map((r) => r.title), more: Math.max(0, rs.length - PREVIEW_TITLES) }
+/** What a group row quotes on its third line: the first title, and how many more. */
+export function previewTitles(rs: AgentRequest[]): { title: string; more: number } {
+  return { title: rs[0]?.title ?? '', more: Math.max(0, rs.length - 1) }
 }
+
+/** Requests seen as part of a group stay in it for the session, so a form does not fall apart as it is answered. */
+export const remembered = new Set<string>()
+
+/** What the inbox badge counts: rows to answer, an issue group being one. */
+export const pendingRowCount = (all: AgentRequest[], me: string) => groupInbox(all, me, remembered).pending.length
 
 export const answeredCount = (rs: AgentRequest[]) => rs.filter((r) => r.state === 'answered').length
 
@@ -72,9 +76,12 @@ export function answerSummary(r: AgentRequest): string {
     case 'choose':
       return a.label ?? r.options[a.index ?? 0]?.label ?? 'Chosen'
     default:
-      return a.text ?? 'Answered'
+      return a.text?.split('\n')[0] || 'Answered'
   }
 }
+
+/** The note that came with an approval, a rejection or a choice. */
+export const answerNote = (r: AgentRequest): string => (r.answer?.kind === 'answer' ? '' : (r.answer?.note ?? ''))
 
 /** Distinct askers of a group, in the order they first asked. */
 export const askers = (rs: AgentRequest[]): string[] => [...new Set(rs.map((r) => r.from))]

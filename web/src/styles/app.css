@@ -503,7 +503,7 @@ pre.snippet .c{color:#8b8b94}
   .inbox.has-sel .ib-detail{display:block;height:100%}
   .ib-list{border-right:0;height:100%}
   .ib-inner{padding:18px 16px 28px}
-  .ib-inner .ans-row{position:sticky;bottom:0;background:linear-gradient(transparent,#fff 30%);padding-top:14px}
+  .ib-inner:not(.gq-form) .ans-row{position:sticky;bottom:0;background:linear-gradient(transparent,#fff 30%);padding-top:14px}
   .ib-inner .ans-row .btn{flex:1;height:42px;font-size:14px}
   .hint{display:none}
   .top .right .seg .lbl{display:none}
@@ -516,8 +516,9 @@ pre.snippet .c{color:#8b8b94}
   .k-title{font-size:14px}
   .hit.st-btn{width:28px;height:28px;margin:-7px}
   .opt{flex-wrap:wrap;row-gap:2px}
-  .opt > span:nth-child(2){flex:1;min-width:0}
-  .opt .rec{width:100%;margin-left:30px}
+  .opt .rec{width:100%;margin-left:0}
+  .opt .go{display:none}
+  .opts.caps .opt .rec{margin-left:30px}
   .card-h{flex-wrap:wrap;row-gap:6px}
   .page{padding:18px 16px 32px}
   .view-head{padding:12px 14px 10px}

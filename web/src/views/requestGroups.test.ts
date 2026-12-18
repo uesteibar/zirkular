@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
-import { answerSummary, answeredCount, askers, groupId, groupInbox, groupIssueKey, previewTitles } from './requestGroups'
+import { answerNote, answerSummary, answeredCount, askers, groupId, groupInbox, groupIssueKey, pendingRowCount, previewTitles } from './requestGroups'
 
 const ME = 'me'
 const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -72,10 +72,10 @@ describe('group ids', () => {
 })
 
 describe('previewTitles', () => {
-  it('shows the first two titles and counts the rest', () => {
+  it('shows the first title and counts the rest', () => {
     const rs = ['a', 'b', 'c', 'd'].map((id) => req(id, 'ZIR-1'))
-    expect(previewTitles(rs)).toEqual({ titles: ['a', 'b'], more: 2 })
-    expect(previewTitles(rs.slice(0, 2))).toEqual({ titles: ['a', 'b'], more: 0 })
+    expect(previewTitles(rs)).toEqual({ title: 'a', more: 3 })
+    expect(previewTitles(rs.slice(0, 1))).toEqual({ title: 'a', more: 0 })
   })
 })
 
@@ -93,6 +93,27 @@ describe('answerSummary', () => {
     expect(answerSummary(withAnswer({ kind: 'approve' }))).toBe('Approved')
     expect(answerSummary(withAnswer({ kind: 'reject' }))).toBe('Rejected')
     expect(answerSummary(withAnswer({ kind: 'answer', text: 'Yes, go' }))).toBe('Yes, go')
+  })
+
+  it('shows the first line of a longer written answer', () => {
+    expect(answerSummary(withAnswer({ kind: 'answer', text: 'Yes, go\nBut keep the old route for a week.' }))).toBe('Yes, go')
+    expect(answerSummary(withAnswer({ kind: 'other', text: 'Only mobile\nfirst' }))).toBe('Only mobile')
+  })
+})
+
+describe('answerNote', () => {
+  it('is the note that came with an approval, rejection or choice, and nothing for a plain answer', () => {
+    const base = { state: 'answered' as const }
+    expect(answerNote(req('a', 'ZIR-1', { ...base, answer: { kind: 'approve', note: 'Ship it', at: 1, by: ME } }))).toBe('Ship it')
+    expect(answerNote(req('a', 'ZIR-1', { ...base, answer: { kind: 'choose', index: 0, at: 1, by: ME } }))).toBe('')
+    expect(answerNote(req('a', 'ZIR-1', { ...base, answer: { kind: 'answer', text: 'Yes', at: 1, by: ME } }))).toBe('')
+  })
+})
+
+describe('pendingRowCount', () => {
+  it('counts an issue group as one row, as the inbox list shows it', () => {
+    const rs = [req('a', 'ZIR-1'), req('b', 'ZIR-1'), req('c', 'ZIR-1'), req('d', 'ZIR-2'), req('e', 'ZIR-3'), req('f', 'ZIR-3'), answered('g', 'ZIR-4', 1, 2)]
+    expect(pendingRowCount(rs, ME)).toBe(3)
   })
 })
 
