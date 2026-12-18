@@ -17,6 +17,8 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
+/* no system tap flash on touch; the app shows its own pressed state (see the end of this file) */
+html{-webkit-tap-highlight-color:transparent}
 body{font:var(--fs-md)/1.45 var(--font);color:var(--t1);background:var(--bg);-webkit-font-smoothing:antialiased;caret-color:var(--t1)}
 ::selection{background:#dcdce2}
 /* Where ::-webkit-scrollbar exists it does the styling (Chromium ignores it once scrollbar-width is set), and the arrow buttons stay hidden. */
@@ -993,3 +995,8 @@ button.chip[data-menu-open]{background:var(--hover);border-color:#cfcfd5}
 :is(.row,.rl-sub-row,.m-row):is([data-menu-open],:has([data-menu-open])){background:var(--wash)}
 .kcard:is([data-menu-open],:has([data-menu-open])){border-color:#d2d2d8;box-shadow:0 1px 3px rgba(24,24,27,.08),0 6px 16px -4px rgba(24,24,27,.11)}
 :is(.row,.kcard)[data-menu-open] .add-chip,.add-chip[data-menu-open]{opacity:1}
+/* On touch a press lights the thing under the finger, the way hover does with a mouse. */
+@media (hover:none){
+  :is(.row,.m-row,.rl-sub-row):active{background:var(--wash)}
+  :is(.nav-item,.icon-btn,button.chip):active{background:var(--hover)}
+}
