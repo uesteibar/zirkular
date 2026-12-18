@@ -1016,6 +1016,37 @@ async fn closing_an_issue_releases_its_claim_and_tells_the_involved_members() {
 }
 
 #[tokio::test]
+async fn a_due_date_is_set_on_create_changed_cleared_and_refused_when_it_is_no_date() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    let (status, body) = c
+        .post(
+            "/api/issues",
+            json!({"project_id": project, "title": "T", "due_date": "2026-12-20"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["issue"]["due_date"], "2026-12-20");
+
+    let (status, body) = c
+        .patch("/api/issues/ZIR-1", json!({"due_date": "2027-02-01"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["due_date"], "2027-02-01");
+    let (_, body) = c
+        .patch("/api/issues/ZIR-1", json!({"due_date": null}))
+        .await;
+    assert_eq!(body["issue"]["due_date"], Value::Null);
+
+    for bad in [json!("2027-02-30"), json!("soon")] {
+        let (status, body) = c.patch("/api/issues/ZIR-1", json!({"due_date": bad})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
+    }
+    let (_, body) = c.get("/api/issues/ZIR-1").await;
+    assert_eq!(body["issue"]["due_date"], Value::Null);
+}
+
+#[tokio::test]
 async fn patch_accepts_assignee_as_an_alias_of_assignee_id() {
     let c = Client::app();
     let other = c.another("Forge");

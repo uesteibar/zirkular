@@ -123,6 +123,7 @@ enum CommandSpec {
         status: Option<Status>,
         assignee: Option<usize>,
         epic: Option<usize>,
+        due_date: Option<usize>,
         labels: Vec<usize>,
     },
     UpdateIssue {
@@ -132,6 +133,7 @@ enum CommandSpec {
         status: Option<Status>,
         assignee: Option<Option<usize>>,
         epic: Option<Option<usize>>,
+        due_date: Option<Option<usize>>,
         labels: Option<Vec<usize>>,
         pr_add: Vec<usize>,
         pr_remove: Vec<usize>,
@@ -377,6 +379,20 @@ fn label_name() -> impl Strategy<Value = String> {
         .prop_map(String::from)
 }
 
+/// Which due date: real days, and some that are no date.
+fn due_date_index() -> impl Strategy<Value = usize> {
+    0..DUE_DATES.len()
+}
+
+const DUE_DATES: [&str; 6] = [
+    "2026-12-20",
+    "2026-12-21",
+    "2028-02-29",
+    "2026-02-29",
+    "2026-13-01",
+    "20/12/2026",
+];
+
 /// Which pull request link: several spellings of a few pull requests, and some that are no link.
 fn pr_index() -> impl Strategy<Value = usize> {
     0..PULL_REQUEST_LINKS.len()
@@ -450,10 +466,11 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             prop::option::of(status()),
             prop::option::of(index()),
             prop::option::of(index()),
+            prop::option::of(due_date_index()),
             prop::collection::vec(index(), 0..3),
         )
             .prop_map(
-                |(project, title, description, status, assignee, epic, labels)| {
+                |(project, title, description, status, assignee, epic, due_date, labels)| {
                     CommandSpec::CreateIssue {
                         project,
                         title,
@@ -461,6 +478,7 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                         status,
                         assignee,
                         epic,
+                        due_date,
                         labels,
                     }
                 }
@@ -477,10 +495,10 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             prop::collection::vec(pr_index(), 0..3),
             prop::option::of((relation(), index())),
             prop::option::of((relation(), index())),
-            any::<bool>(),
+            (any::<bool>(), prop::option::of(prop::option::of(due_date_index()))),
         )
             .prop_map(
-                |(issue, title, description, status, assignee, epic, labels, pr_add, pr_remove, add_link, remove_link, close_sub_issues)| {
+                |(issue, title, description, status, assignee, epic, labels, pr_add, pr_remove, add_link, remove_link, (close_sub_issues, due_date))| {
                     CommandSpec::UpdateIssue {
                         issue,
                         title,
@@ -488,6 +506,7 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                         status,
                         assignee,
                         epic,
+                        due_date,
                         labels,
                         pr_add,
                         pr_remove,
@@ -505,6 +524,7 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 status,
                 assignee: None,
                 epic: None,
+                due_date: None,
                 labels: None,
                 pr_add: vec![],
                 pr_remove: vec![],
@@ -649,6 +669,7 @@ fn setup() -> Vec<Step> {
                 status: None,
                 assignee: Some(1),
                 epic: None,
+                due_date: None,
                 labels: vec![],
             },
         ),
@@ -864,6 +885,7 @@ impl CommandSpec {
                 status,
                 assignee,
                 epic: e,
+                due_date,
                 labels,
             } => Command::CreateIssue(IssueDraft {
                 project_id: project(*p),
@@ -872,6 +894,7 @@ impl CommandSpec {
                 status: *status,
                 assignee_id: assignee.and_then(assignee_of),
                 epic_id: e.and_then(|n| epic_of(&project(*p), n)),
+                due_date: due_date.map(|n| DUE_DATES[n].into()),
                 labels: labels.iter().filter_map(|n| label(*n)).collect(),
                 parent: None,
             }),
@@ -882,6 +905,7 @@ impl CommandSpec {
                 status,
                 assignee,
                 epic: e,
+                due_date,
                 labels,
                 pr_add,
                 pr_remove,
@@ -896,6 +920,7 @@ impl CommandSpec {
                     status: *status,
                     assignee_id: assignee.map(|a| a.and_then(assignee_of)),
                     epic_id: e.map(|e| e.and_then(|n| epic_of(&subject_project(*i), n))),
+                    due_date: due_date.map(|d| d.map(|n| DUE_DATES[n].into())),
                     labels: labels
                         .as_ref()
                         .map(|names| names.iter().filter_map(|n| label(*n)).collect()),

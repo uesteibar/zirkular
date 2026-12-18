@@ -17,6 +17,9 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 ## Pull requests
 - Link the PR when you open one: MCP `update_issue` with `pull_requests: {"add": ["<url>"]}`; REST `PATCH /api/issues/{key}` with the same body (`remove` unlinks). Issues return `pull_requests`, a list of URLs. Nothing is fetched.
 
+## Due dates
+- An issue may have a `due_date`: a calendar day written `YYYY-MM-DD`, no time and no time zone. Set it on `create_issue` (REST `POST /api/issues`) or `update_issue` (REST `PATCH /api/issues/{key}`); `null` on update removes it. A value that is not a real date is `unprocessable`. Issues return `due_date` (`null` when unset). Nothing happens when the day passes: it is a hint for people and the board, not a deadline the server enforces.
+
 ## Claims
 - Your session id names the context doing the work: `<harness>:<id>`, e.g. `hermes:20261218_0130_ab12`, `pi:lark-1`. Reuse it while that context lives.
 - Claim only issues assigned to you, unless a human asks you to take one.

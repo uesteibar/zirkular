@@ -305,6 +305,7 @@ mod tests {
                     status: Some(Status::Todo),
                     assignee_id: assignee.map(str::to_string),
                     epic_id: None,
+                    due_date: None,
                     labels: vec![],
                     parent: None,
                 }),

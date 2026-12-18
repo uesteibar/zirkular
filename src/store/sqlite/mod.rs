@@ -34,6 +34,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (9, include_str!("migrations/0009_issue_links.sql")),
     (10, include_str!("migrations/0010_pull_requests.sql")),
     (11, include_str!("migrations/0011_avatar_image.sql")),
+    (12, include_str!("migrations/0012_due_date.sql")),
 ];
 
 /// The migration that added the mention index: a database from before it has

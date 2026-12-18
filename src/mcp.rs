@@ -223,6 +223,9 @@ struct CreateIssueArgs {
     /// Epic id, from the same project.
     #[serde(skip_serializing_if = "Option::is_none")]
     epic_id: Option<String>,
+    /// Due date, a calendar day `YYYY-MM-DD`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due_date: Option<String>,
     /// Names of labels that exist already.
     #[serde(skip_serializing_if = "Option::is_none")]
     labels: Option<Vec<String>>,
@@ -261,6 +264,14 @@ struct UpdateIssueArgs {
     )]
     #[schemars(with = "Option<String>")]
     epic_id: Option<Option<String>>,
+    /// Due date, a calendar day `YYYY-MM-DD`; null removes it.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    due_date: Option<Option<String>>,
     /// The complete new set of label names; replaces the old set.
     #[serde(skip_serializing_if = "Option::is_none")]
     labels: Option<Vec<String>>,
@@ -605,7 +616,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Create an issue. It starts in `backlog`, first in its column, unless you set `status`. Labels must exist already. Returns the issue with its new key.",
+        description = "Create an issue. It starts in `backlog`, first in its column, unless you set `status`. Labels must exist already. `due_date` is an optional day, `YYYY-MM-DD`. Returns the issue with its new key.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -629,7 +640,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Change fields of an issue. Only the fields you send change; nothing is logged if nothing differs. `pull_requests` adds or removes PR links by URL. To change status and position together use `move_issue`.",
+        description = "Change fields of an issue. Only the fields you send change; nothing is logged if nothing differs. `due_date` is `YYYY-MM-DD`, null removes it. `pull_requests` adds or removes PR links by URL. Status and position together: `move_issue`.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

@@ -46,6 +46,35 @@ fn epic_description(value: &str) -> Result<String> {
     Ok(value.to_string())
 }
 
+/// A due date: a real calendar day written `YYYY-MM-DD`, nothing else.
+fn due_date(value: &str) -> Result<String> {
+    let bytes = value.as_bytes();
+    let shaped = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    if shaped {
+        let number = |range: std::ops::Range<usize>| value[range].parse::<u32>().unwrap_or(0);
+        let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let days = match month {
+            2 if leap => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        };
+        if year >= 1 && (1..=12).contains(&month) && (1..=days).contains(&day) {
+            return Ok(value.to_string());
+        }
+    }
+    Err(Error::Unprocessable(format!(
+        "due_date must be a real date written YYYY-MM-DD, not {value:?}"
+    )))
+}
+
 /// Upper case letters and digits, starting with a letter: `ZIR`, `REF2`.
 fn project_key(key: &str) -> Result<String> {
     let key = key.trim().to_uppercase();
@@ -279,6 +308,7 @@ pub(super) fn create_issue(
         Some(id) => Some(resolve_epic(tx, id, &project.id)?),
         None => None,
     };
+    let due_date = draft.due_date.as_deref().map(due_date).transpose()?;
     let labels = resolve_labels(tx, &draft.labels)?;
     let rank = first_rank(tx, &project.id, status)?;
 
@@ -302,6 +332,7 @@ pub(super) fn create_issue(
         description,
         status,
         assignee_id,
+        due_date,
         labels,
         rank,
     };
@@ -367,6 +398,10 @@ pub(super) fn update_issue(
             None => None,
         };
         update.epic = delta(&issue.epic_id, epic);
+    }
+    if let Some(date) = &patch.due_date {
+        let date = date.as_deref().map(due_date).transpose()?;
+        update.due_date = delta(&issue.due_date, date);
     }
     if let Some(labels) = &patch.labels {
         update.labels = delta(&issue.labels, resolve_labels(tx, labels)?);
@@ -1470,6 +1505,134 @@ mod tests {
         let issue = w.store.issue(&key).unwrap().unwrap();
         assert_eq!(issue.updated_at, events[0].at);
         assert_eq!(issue.labels, vec!["bug"]);
+    }
+
+    #[test]
+    fn a_due_date_is_set_changed_and_cleared_and_replays_from_the_log() {
+        let w = World::new();
+        let key = w.create("Ship it", Status::Todo);
+        let due = |date: Option<Option<&str>>| IssuePatch {
+            due_date: date.map(|d| d.map(String::from)),
+            ..IssuePatch::default()
+        };
+        let stored = || w.store.issue(&key).unwrap().unwrap().due_date;
+
+        let set = w.update(&key, due(Some(Some("2026-12-20")))).unwrap();
+        assert_eq!(
+            set[0].payload["due_date"],
+            serde_json::json!({"from": null, "to": "2026-12-20"})
+        );
+        assert_eq!(stored().as_deref(), Some("2026-12-20"));
+
+        assert!(w
+            .update(&key, due(Some(Some("2026-12-20"))))
+            .unwrap()
+            .is_empty());
+        let moved = w.update(&key, due(Some(Some("2027-01-05")))).unwrap();
+        assert_eq!(
+            moved[0].payload["due_date"],
+            serde_json::json!({"from": "2026-12-20", "to": "2027-01-05"})
+        );
+        let unrelated = w
+            .update(
+                &key,
+                IssuePatch {
+                    title: Some("Ship it now".into()),
+                    ..IssuePatch::default()
+                },
+            )
+            .unwrap();
+        assert!(unrelated[0].payload.get("due_date").is_none());
+
+        let cleared = w.update(&key, due(Some(None))).unwrap();
+        assert_eq!(
+            cleared[0].payload["due_date"],
+            serde_json::json!({"from": "2027-01-05", "to": null})
+        );
+        assert_eq!(stored(), None);
+
+        w.update(&key, due(Some(Some("2026-12-24")))).unwrap();
+        let live = w.store.issues(&IssueFilter::default()).unwrap();
+        w.store.rebuild_projections().unwrap();
+        assert_eq!(w.store.issues(&IssueFilter::default()).unwrap(), live);
+        assert_eq!(stored().as_deref(), Some("2026-12-24"));
+    }
+
+    #[test]
+    fn an_issue_can_be_created_with_a_due_date() {
+        let w = World::new();
+        w.do_as(
+            &w.agent,
+            Command::CreateIssue(IssueDraft {
+                due_date: Some("2028-02-29".into()),
+                ..w.draft("Leap")
+            }),
+        )
+        .unwrap();
+        let issue = w.store.issue("ZIR-1").unwrap().unwrap();
+        assert_eq!(issue.due_date.as_deref(), Some("2028-02-29"));
+    }
+
+    #[test]
+    fn a_due_date_must_be_a_real_day_written_year_month_day() {
+        let w = World::new();
+        let key = w.create("Ship it", Status::Todo);
+        for bad in [
+            "2026-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-12-32",
+            "2026-04-31",
+            "0000-01-01",
+            "20/12/2026",
+            "2026-1-5",
+            " 2026-12-20",
+            "2026-12-20T10:00",
+            "+026-12-20",
+            "",
+        ] {
+            let patch = IssuePatch {
+                due_date: Some(Some(bad.into())),
+                ..IssuePatch::default()
+            };
+            let err = w.update(&key, patch).unwrap_err();
+            assert_eq!(err, "unprocessable", "{bad:?}");
+            let draft = IssueDraft {
+                due_date: Some(bad.into()),
+                ..w.draft("New")
+            };
+            assert!(
+                w.do_as(&w.agent, Command::CreateIssue(draft)).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(w.store.issue(&key).unwrap().unwrap().due_date, None);
+        assert_eq!(w.store.issues(&IssueFilter::default()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn events_written_before_due_dates_still_replay() {
+        let w = World::new();
+        let key = w.create("Old", Status::Todo);
+        w.update(
+            &key,
+            IssuePatch {
+                title: Some("Older".into()),
+                ..IssuePatch::default()
+            },
+        )
+        .unwrap();
+        w.store
+            .raw_exec_for_tests(
+                "DROP TRIGGER events_no_update;
+                 UPDATE events SET payload = json_remove(payload, '$.due_date') WHERE kind = 'issue.created'",
+            )
+            .unwrap();
+
+        w.store.rebuild_projections().unwrap();
+
+        let issue = w.store.issue(&key).unwrap().unwrap();
+        assert_eq!((issue.title.as_str(), issue.due_date), ("Older", None));
     }
 
     #[test]

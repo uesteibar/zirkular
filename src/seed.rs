@@ -788,6 +788,7 @@ pub fn seed_demo(store: &SqliteStore, now: i64) -> Result<Seeded> {
                 status: Some(first_status.unwrap_or(item.status)),
                 assignee_id: None,
                 epic_id: item.epic.map(|e| epic_ids[e].clone()),
+                due_date: None,
                 labels: item.labels.iter().map(|l| l.to_string()).collect(),
                 parent: None,
             }),

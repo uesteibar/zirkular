@@ -137,6 +137,9 @@ pub struct Issue {
     pub description: String,
     pub status: Status,
     pub assignee_id: Option<MemberId>,
+    /// A calendar date, `YYYY-MM-DD`. Absent in issues written before it existed.
+    #[serde(default)]
+    pub due_date: Option<String>,
     /// Sorted by `sorted_labels`.
     pub labels: Vec<String>,
     /// Normalised links (`pull_request::normalize`), in the order they were added.
@@ -512,6 +515,8 @@ pub struct IssueDraft {
     pub status: Option<Status>,
     pub assignee_id: Option<MemberId>,
     pub epic_id: Option<EpicId>,
+    /// `YYYY-MM-DD`.
+    pub due_date: Option<String>,
     pub labels: Vec<String>,
     /// The key of the issue this one is a sub-issue of, in the same project.
     pub parent: Option<String>,
@@ -596,7 +601,7 @@ pub struct Mention {
     pub at: i64,
 }
 
-/// Changes to an issue. `None` leaves a field alone; for the two nullable
+/// Changes to an issue. `None` leaves a field alone; for the nullable
 /// fields, `Some(None)` clears it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IssuePatch {
@@ -605,6 +610,8 @@ pub struct IssuePatch {
     pub status: Option<Status>,
     pub assignee_id: Option<Option<MemberId>>,
     pub epic_id: Option<Option<EpicId>>,
+    /// `YYYY-MM-DD`.
+    pub due_date: Option<Option<String>>,
     /// Replaces the whole set.
     pub labels: Option<Vec<String>>,
     /// Pull request links to add, then to remove, as given (not yet normalised).

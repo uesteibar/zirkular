@@ -94,7 +94,11 @@ pub fn spec(name: &str) -> Option<&'static Spec> {
 
 /// Input properties where `null` means something (it clears the field). Every
 /// other optional property is left out instead of sent as `null`.
-const NULLABLE: [(&str, &str); 2] = [("update_issue", "assignee_id"), ("update_issue", "epic_id")];
+const NULLABLE: [(&str, &str); 3] = [
+    ("update_issue", "assignee_id"),
+    ("update_issue", "epic_id"),
+    ("update_issue", "due_date"),
+];
 
 /// The tools as a client sees them, sorted by name: schemas made flat and strict.
 pub fn tools(all: Vec<Tool>) -> &'static [Tool] {

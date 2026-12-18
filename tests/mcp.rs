@@ -372,7 +372,8 @@ async fn every_tool_is_annotated_described_briefly_and_strict() {
             // Single-`type` dialects (Gemini's) reject `type: [.., "null"]`.
             assert!(!property["type"].is_array(), "{name}.{field}: {property}");
             let nullable = property.to_string().contains("null");
-            let clears = name == "update_issue" && (field == "assignee_id" || field == "epic_id");
+            let clears = name == "update_issue"
+                && (field == "assignee_id" || field == "epic_id" || field == "due_date");
             assert_eq!(nullable, clears, "{name}.{field}: {property}");
             assert!(property["description"].is_string(), "{name}.{field}");
         }
@@ -2091,4 +2092,77 @@ async fn create_issue_takes_a_parent_the_same_through_the_tool_and_rest() {
             .to_string(),
         before
     );
+}
+
+#[tokio::test]
+async fn an_issue_has_an_optional_due_date_that_every_read_and_write_answers_with() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    server.project(&forge, "ZIR").await;
+
+    let made = server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": "ZIR", "title": "Ship", "due_date": "2026-12-20"}),
+        )
+        .await;
+    assert_eq!(made["issue"]["due_date"], "2026-12-20", "{made}");
+    let plain = server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": "ZIR", "title": "Later"}),
+        )
+        .await;
+    assert_eq!(plain["issue"]["due_date"], Value::Null, "{plain}");
+
+    let moved = server
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "due_date": "2027-01-05"}),
+        )
+        .await;
+    assert_eq!(moved["issue"]["due_date"], "2027-01-05", "{moved}");
+    let listed = server.ok(&forge, "list_issues", json!({})).await;
+    let dates: Vec<&Value> = listed["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["due_date"])
+        .collect();
+    assert!(dates.contains(&&json!("2027-01-05")), "{listed}");
+    let read = server
+        .ok(&forge, "get_issue", json!({"key": "ZIR-1"}))
+        .await;
+    assert_eq!(read["issue"]["due_date"], "2027-01-05", "{read}");
+
+    let untouched = server
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "title": "Ship it"}),
+        )
+        .await;
+    assert_eq!(untouched["issue"]["due_date"], "2027-01-05", "{untouched}");
+    let cleared = server
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "due_date": null}),
+        )
+        .await;
+    assert_eq!(cleared["issue"]["due_date"], Value::Null, "{cleared}");
+
+    for bad in ["2026-02-30", "tomorrow"] {
+        let refused = server
+            .tool(
+                &forge,
+                "update_issue",
+                json!({"key": "ZIR-1", "due_date": bad}),
+            )
+            .await;
+        assert_eq!(refused.code(), "unprocessable", "{bad}: {}", refused.json);
+    }
 }

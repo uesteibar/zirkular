@@ -210,6 +210,9 @@ pub struct IssueCreated {
     pub description: String,
     pub status: Status,
     pub assignee_id: Option<MemberId>,
+    /// Absent in events written before issues had a due date.
+    #[serde(default)]
+    pub due_date: Option<String>,
     pub labels: Vec<String>,
     pub rank: String,
 }
@@ -233,6 +236,8 @@ pub struct IssueUpdated {
     pub assignee: Option<Delta<Option<MemberId>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epic: Option<Delta<Option<EpicId>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<Delta<Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Delta<Vec<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

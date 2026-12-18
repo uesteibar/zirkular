@@ -20,6 +20,7 @@ fn draft(project_id: &str, title: &str) -> IssueDraft {
         status: None,
         assignee_id: None,
         epic_id: None,
+        due_date: None,
         labels: vec![],
         parent: None,
     }
