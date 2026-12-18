@@ -17,8 +17,11 @@ Without `systemctl --user`, install prints the command to run in the foreground.
 
 Each issue is claimed first (session `hermes:KEY`, label `zk-auto`, 24 h), then a detached run starts the session titled `KEY`. If another watcher claimed it first, it is skipped.
 Hermes projects match Zirkular projects by name, ignoring case and punctuation.
-A project with a folder runs its sessions in the primary folder.
-A missing project is created, with no folder, on its first issue; its sessions run in the profile home.
+A project with a folder runs its sessions in the primary folder (`--in`).
+A missing project is created on its first issue, with its own empty folder `<profile home>/zk-projects/<slug>`, so the session shows under that project in the desktop app.
+A project someone made without a folder runs in the profile home and shows under Home; zk-auto logs one line about it.
+An archived Hermes project is not matched: a new one is created.
+Two Zirkular projects with the same name share one Hermes project.
 The prompt names no one: it gives the claim, says to read the Zirkular skill from the zirkular MCP server, and sends decisions only a human can take to that human's inbox as a request.
 Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {title} {project} {link} {board} {session} {label}`).
 
