@@ -906,8 +906,8 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 .av-btn:has(.av.agent) .claim-ring{border-radius:9px}
 
 /* ZIR-33 items 13–15: cards and column headers */
-.kcard{border-color:var(--line);border-radius:8px;padding:10px 12px 10px;box-shadow:0 1px 1px rgba(24,24,27,.03)}
-.kcard:hover{border-color:#d2d2d8;box-shadow:0 2px 6px -2px rgba(24,24,27,.08)}
+.kcard{border-color:var(--line);border-radius:8px;padding:10px 12px 10px;box-shadow:0 1px 2px rgba(24,24,27,.07),0 2px 8px rgba(24,24,27,.05)}
+.kcard:hover{border-color:#d2d2d8;box-shadow:0 1px 3px rgba(24,24,27,.08),0 6px 16px -4px rgba(24,24,27,.11)}
 .k-top{margin-bottom:6px;min-height:20px}
 .k-top .key{flex:none}
 .k-top .parent-crumb{flex:0 1 auto}
