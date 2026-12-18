@@ -32,6 +32,7 @@ verify:
     cd web && npm test
     cd web && npm run build
     python3 tools/zk-wait/test_zk_wait.py
+    python3 tools/zk-auto/test_zk_auto.py
     deploy/test_pre_reset.sh
     deploy/test_preview.sh
 
