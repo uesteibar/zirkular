@@ -604,9 +604,48 @@ class ArchiveTests(ZkAutoCase):
         self.assertIn(str(self.home), archive[-1]["argv"])
 
 
+def mod_for_unit_tests():
+    """The zk-auto script as a module, for tests that call its functions in-process."""
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    mod = sys.modules.get("zk_auto_under_test")
+    if mod is None:
+        spec = importlib.util.spec_from_loader(
+            "zk_auto_under_test", SourceFileLoader("zk_auto_under_test", str(ZK_AUTO)))
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["zk_auto_under_test"] = mod
+    return mod
+
+
 class InstallTests(ZkAutoCase):
     def unit_dir(self):
         return self.fake_user_home / ".config" / "systemd" / "user"
+
+    def test_the_unit_uses_an_interpreter_outside_any_virtualenv(self):
+        # The install shell may run inside a tool's virtualenv whose path changes
+        # when the tool updates: the unit must not point into it.
+        fake_base = self.root / "base"
+        (fake_base / "bin").mkdir(parents=True)
+        (fake_base / "bin" / "python3").write_text("#!/bin/sh\necho 'Python 3.12.0'\n")
+        (fake_base / "bin" / "python3").chmod(0o755)
+        saved = (sys.base_prefix, getattr(sys, "_base_executable", None))
+        try:
+            sys.base_prefix = str(fake_base)          # differs from sys.prefix: a venv
+            sys._base_executable = str(fake_base / "bin" / "python3")
+            import unittest.mock
+            with unittest.mock.patch.object(mod_for_unit_tests(), "_python_ok",
+                                            lambda p: p != "/usr/bin/python3"):
+                # The system python fails the check: the venv's base interpreter.
+                self.assertEqual(mod_for_unit_tests().unit_python(),
+                                 str(fake_base / "bin" / "python3"))
+        finally:
+            sys.base_prefix = saved[0]
+            if saved[1] is None:
+                del sys._base_executable
+            else:
+                sys._base_executable = saved[1]
 
     def systemctl_calls(self):
         path = self.root / "systemctl.log"

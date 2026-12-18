@@ -831,9 +831,36 @@ def unit_quote(text):
     return text
 
 
+def unit_python():
+    """The interpreter the unit runs on. A virtualenv's own path, and the managed base it
+    points to, both change when the tool that owns them updates: the system one does not.
+    Python 3.9+ is enough for this stdlib-only script."""
+    system = "/usr/bin/python3"
+    if Path(system).exists() and _python_ok(system):
+        return system
+    if sys.prefix != sys.base_prefix:
+        base = getattr(sys, "_base_executable", None)
+        if base and Path(base).exists() and _python_ok(base):
+            return base
+        for name in (f"python{sys.version_info[0]}.{sys.version_info[1]}", "python3"):
+            candidate = Path(sys.base_prefix) / "bin" / name
+            if candidate.exists() and _python_ok(candidate):
+                return str(candidate)
+    return sys.executable
+
+
+def _python_ok(path):
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    m = re.search(r"(\d+)\.(\d+)", out.stdout + out.stderr)
+    return bool(m) and (int(m.group(1)), int(m.group(2))) >= (3, 9)
+
+
 def service_unit():
     script = os.path.abspath(__file__)
-    python = shutil.which("python3") or sys.executable
+    python = unit_python()
     path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin").replace("%", "%%")
     return f"""\
 [Unit]
