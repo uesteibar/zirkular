@@ -159,7 +159,7 @@ export function FilterChips({ projectId, onEpic }: { projectId: string; onEpic: 
           return (
             <button key={valueId(k, v)} className="chip fchip" aria-label={`Remove filter ${KIND_GROUP[k]}: ${name}`} onClick={() => useFilters.getState().toggle(projectId, k, v)}>
               <span className="fchip-k">{KIND_GROUP[k]}</span>
-              {name}
+              <span>{name}</span>
               <Icon name="x" />
             </button>
           )

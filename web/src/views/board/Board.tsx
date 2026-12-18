@@ -203,13 +203,13 @@ export function KCard({ issue, hideEpic }: { issue: Issue; hideEpic: boolean }) 
           {showEpic && (
             <MenuButton kind="epic" issueKey={issue.key} className="chip" title="Epic (E)">
               <Icon name="layers" />
-              {epic.name}
+              <span>{epic.name}</span>
             </MenuButton>
           )}
           {issue.labels.map((l) => (
             <MenuButton key={l} kind="labels" issueKey={issue.key} className="chip" title="Labels (L)">
               <span className="dot" />
-              {l}
+              <span>{l}</span>
             </MenuButton>
           ))}
         </div>

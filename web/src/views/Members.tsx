@@ -127,7 +127,7 @@ export function Member() {
               <div className="meta">
                 <span className="chip">
                   {agent ? <Icon name="sparkles" /> : <Icon name="user-round" />}
-                  {agent ? 'Agent' : p.role}
+                  <span>{agent ? 'Agent' : p.role}</span>
                 </span>
               </div>
             </div>

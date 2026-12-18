@@ -110,7 +110,7 @@ export function GroupHead({ g }: { g: Group }) {
           {epic && (
             <span className="chip">
               <Icon name="layers" />
-              {epic.name}
+              <span>{epic.name}</span>
             </span>
           )}
           <Icon name="chevron-right" size="sm" />

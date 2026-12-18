@@ -281,14 +281,14 @@ export function StateChip({ r }: { r: AgentRequest }) {
     return (
       <span className="chip dark">
         <Icon name="inbox" />
-        Waiting
+        <span>Waiting</span>
       </span>
     )
   if (r.state === 'withdrawn')
     return (
       <span className="chip soft">
         <Icon name="x" />
-        Withdrawn
+        <span>Withdrawn</span>
       </span>
     )
   const kind = r.answer?.kind
@@ -296,13 +296,13 @@ export function StateChip({ r }: { r: AgentRequest }) {
     return (
       <span className="chip soft">
         <Icon name="check" />
-        Answered elsewhere
+        <span>Answered elsewhere</span>
       </span>
     )
   return (
     <span className="chip soft">
       <Icon name={kind === 'reject' ? 'x' : 'check'} />
-      {kind === 'reject' ? 'Rejected' : kind === 'approve' ? 'Approved' : 'Answered'}
+      <span>{kind === 'reject' ? 'Rejected' : kind === 'approve' ? 'Approved' : 'Answered'}</span>
     </span>
   )
 }

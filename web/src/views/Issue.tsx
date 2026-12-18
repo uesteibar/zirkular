@@ -128,7 +128,7 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
           {who} {change.removed ? 'removed' : 'added'} the label{' '}
           <span className="chip">
             <span className="dot" />
-            {change.label}
+            <span>{change.label}</span>
           </span>
         </>
       )
@@ -410,20 +410,20 @@ export function Issue() {
               <div className="mprops">
                 <MenuButton kind="status" issueKey={issue.key} className="chip">
                   <StatusIcon status={issue.status} />
-                  {STATUS_LABEL[issue.status]}
+                  <span>{STATUS_LABEL[issue.status]}</span>
                 </MenuButton>
                 <MenuButton kind="assignee" issueKey={issue.key} className="chip">
                   <Av member={assignee} size="s16" />
-                  {assignee ? assignee.short : 'Assignee'}
+                  <span>{assignee ? assignee.short : 'Assignee'}</span>
                 </MenuButton>
                 <MenuButton kind="epic" issueKey={issue.key} className="chip">
                   <Icon name="layers" />
-                  {epic ? epic.name : 'Epic'}
+                  <span>{epic ? epic.name : 'Epic'}</span>
                 </MenuButton>
                 <LabelChips issue={issue} />
                 <MenuButton kind="labels" issueKey={issue.key} className="chip">
                   <Icon name="plus" />
-                  Label
+                  <span>Label</span>
                 </MenuButton>
               </div>
               <DescriptionEdit key={`description-${issue.key}`} issue={issue} />
@@ -444,7 +444,7 @@ export function Issue() {
                     title="Change the order for every issue"
                   >
                     <Icon name="arrow-down-up" size="sm" />
-                    {orderLabel}
+                    <span>{orderLabel}</span>
                   </button>
                 </div>
                 {newest && composer}

@@ -39,7 +39,7 @@ export function LabelChips({ issue }: { issue: Issue }) {
       {issue.labels.map((l) => (
         <MenuButton key={l} kind="labels" issueKey={issue.key} className="chip">
           <span className="dot" />
-          {l}
+          <span>{l}</span>
         </MenuButton>
       ))}
     </>
@@ -75,7 +75,7 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
           <LabelChips issue={issue} />
           <MenuButton kind="labels" issueKey={issue.key} className="chip add-chip on" title="Add label (L)" label="Add label">
             <Icon name="plus" />
-            {issue.labels.length ? '' : 'Add label'}
+            {!issue.labels.length && <span>Add label</span>}
           </MenuButton>
         </div>
       </RailSection>

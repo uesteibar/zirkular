@@ -54,7 +54,7 @@ export function PausedMark({ issue }: { issue: Issue }) {
   return (
     <span className="paused-mark" title={`Paused by ${by?.short ?? 'someone'}`}>
       <Icon name="pause" />
-      Paused
+      <span>Paused</span>
     </span>
   )
 }
@@ -71,7 +71,7 @@ export function WaitingMark({ issueKey }: { issueKey: string }) {
       title={waiting.mine ? 'An agent is waiting for your answer' : `An agent is waiting for ${who?.short ?? 'someone'}`}
     >
       <Icon name="inbox" />
-      {waiting.mine ? 'Waiting' : `Waiting · ${who?.short ?? ''}`}
+      <span>{waiting.mine ? 'Waiting' : `Waiting · ${who?.short ?? ''}`}</span>
     </span>
   )
 }
@@ -116,13 +116,13 @@ export function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean
         {epic && !hideEpic && (
           <MenuButton kind="epic" issueKey={issue.key} className="chip" title="Epic (E)">
             <Icon name="layers" />
-            {epic.name}
+            <span>{epic.name}</span>
           </MenuButton>
         )}
         {issue.labels.map((l) => (
           <MenuButton key={l} kind="labels" issueKey={issue.key} className="chip" title="Labels (L)">
             <span className="dot" />
-            {l}
+            <span>{l}</span>
           </MenuButton>
         ))}
         <MenuButton kind="labels" issueKey={issue.key} className="chip add-chip" title="Add label (L)" label="Add label">
