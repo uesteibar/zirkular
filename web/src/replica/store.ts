@@ -182,28 +182,15 @@ export function commit(local: LogEvent[], send: () => Promise<Written>, quiet = 
 }
 
 /**
- * Like `commit`, but the send waits so the person can take it back. `flush`
- * sends now (used when the page is closing); `cancel` drops the change unsent.
+ * Show `local` now and send it once `first` has settled: an Undo goes out after
+ * the write it takes back. When `first` failed there is nothing to take back,
+ * so the local copy goes and nothing is sent.
  */
-export function commitAfter(local: LogEvent[], send: () => Promise<Written>, delayMs: number) {
+export async function commitAfter(first: Promise<boolean>, local: LogEvent[], send: () => Promise<Written>): Promise<boolean> {
   const staged = stage(local)
-  let state: 'waiting' | 'sent' | 'cancelled' = 'waiting'
-  let result: Promise<boolean> = Promise.resolve(false)
-  const timer = setTimeout(() => flush(), delayMs)
-  const flush = () => {
-    if (state !== 'waiting') return result
-    state = 'sent'
-    clearTimeout(timer)
-    result = transmit(staged, send)
-    return result
-  }
-  const cancel = () => {
-    if (state !== 'waiting') return
-    state = 'cancelled'
-    clearTimeout(timer)
-    staged.drop()
-  }
-  return { flush, cancel }
+  if (await first) return transmit(staged, send)
+  staged.drop()
+  return false
 }
 
 export const localEvent = (actor: string, kind: string, issueKey: string | null, payload: object): LogEvent => ({

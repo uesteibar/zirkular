@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Member } from '../api'
 import { useSession } from '../session'
-import { createEpic, deleteEpic, deleteIssue, deleteProject, describeEpic, inviteAgent, removeAgent, renameEpic, renameProject, UNDO_WINDOW_MS, updateIssue } from './actions'
+import { answerRequest, createEpic, deleteEpic, deleteIssue, deleteProject, describeEpic, inviteAgent, removeAgent, renameEpic, renameProject, updateIssue } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -17,6 +17,8 @@ const created: LogEvent = {
 const deleted: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'issue.deleted', issue_key: 'ZIR-1', payload: { key: 'ZIR-1', title: 'First', project_id: 'p1' } }
 
 const held = () => !!useReplica.getState().view.issues['ZIR-1']
+const overlays = () => useReplica.getState().overlays
+const restoredSlice = () => ({ issue: applyEvents(EMPTY_REPLICA, [created]).issues['ZIR-1'], comments: [], requests: [], links: [], mentions: [] })
 
 describe('deleteIssue', () => {
   beforeEach(() => {
@@ -27,28 +29,68 @@ describe('deleteIssue', () => {
   })
   afterEach(() => vi.useRealTimers())
 
-  it('removes the issue at once and sends nothing when undone', async () => {
-    const send = vi.spyOn(api, 'deleteIssue').mockResolvedValue()
-    const pending = deleteIssue('ZIR-1')!
-    expect(held()).toBe(false)
-    pending.cancel()
-    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS * 2)
-    expect(held()).toBe(true)
-    expect(send).not.toHaveBeenCalled()
-  })
-
-  it('sends the DELETE after the undo window and keeps the issue gone until the log confirms it', async () => {
+  it('removes the issue and sends the DELETE at once, and it stays gone once the log confirms it', async () => {
     const send = vi.spyOn(api, 'deleteIssue').mockResolvedValue()
     deleteIssue('ZIR-1')
-    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS - 1)
-    expect(send).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(2)
-    expect(send).toHaveBeenCalledWith('ZIR-1')
     expect(held()).toBe(false)
+    expect(send).toHaveBeenCalledWith('ZIR-1')
     receiveEvents([deleted])
     await vi.advanceTimersByTimeAsync(0)
     expect(held()).toBe(false)
-    expect(useReplica.getState().overlays).toHaveLength(0)
+    expect(overlays()).toHaveLength(0)
+  })
+
+  it('Undo shows the issue again at once and sends the restore once the delete is in', async () => {
+    vi.spyOn(api, 'deleteIssue').mockResolvedValue()
+    const restored: LogEvent = { seq: 3, at: 3_000, actor: 'u1', kind: 'issue.restored', issue_key: 'ZIR-1', payload: restoredSlice() }
+    const restore = vi.spyOn(api, 'restoreIssue').mockResolvedValue({ events: [restored] } as never)
+    const undone = deleteIssue('ZIR-1')!.undo()
+    expect(held()).toBe(true)
+    expect(restore).not.toHaveBeenCalled()
+    receiveEvents([deleted])
+    expect(await undone).toBe(true)
+    expect(restore).toHaveBeenCalledWith('ZIR-1')
+    expect(held()).toBe(true)
+    receiveEvents([restored])
+    expect(held()).toBe(true)
+    expect(overlays()).toHaveLength(0)
+  })
+
+  it('Undo of a delete the server refused sends nothing', async () => {
+    vi.spyOn(api, 'deleteIssue').mockRejectedValue(new Error('no'))
+    const restore = vi.spyOn(api, 'restoreIssue')
+    expect(await deleteIssue('ZIR-1')!.undo()).toBe(false)
+    expect(restore).not.toHaveBeenCalled()
+    expect(held()).toBe(true)
+    expect(overlays()).toHaveLength(0)
+  })
+})
+
+describe('answers', () => {
+  const asked: LogEvent = { seq: 2, at: 2_000, actor: 'a1', kind: 'request.created', issue_key: 'ZIR-1', payload: { id: 'r1', to: 'u1', type: 'question', title: 'Why?', body: '', options: [] } }
+  const answered: LogEvent = { seq: 3, at: 3_000, actor: 'u1', kind: 'request.answered', issue_key: 'ZIR-1', payload: { id: 'r1', kind: 'answer', text: 'Because' } }
+  const reopened: LogEvent = { seq: 4, at: 4_000, actor: 'u1', kind: 'request.reopened', issue_key: 'ZIR-1', payload: { id: 'r1' } }
+  const state = () => useReplica.getState().view.requests['r1']!.state
+
+  beforeEach(() => {
+    const base = applyEvents(EMPTY_REPLICA, [created, asked])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+  })
+
+  it('an answer goes out at once, and Undo takes it back with a reopen', async () => {
+    const answer = vi.spyOn(api, 'answer').mockResolvedValue({ events: [answered] })
+    const reopen = vi.spyOn(api, 'reopenRequest').mockResolvedValue({ events: [reopened] } as never)
+    const handle = answerRequest('r1', { kind: 'answer', text: 'Because' })!
+    expect(state()).toBe('answered')
+    expect(answer).toHaveBeenCalledWith('r1', { kind: 'answer', text: 'Because' })
+    const undone = handle.undo()
+    expect(state()).toBe('pending')
+    expect(await undone).toBe(true)
+    expect(reopen).toHaveBeenCalledWith('r1')
+    receiveEvents([answered, reopened])
+    expect(state()).toBe('pending')
+    expect(overlays()).toHaveLength(0)
   })
 })
 
@@ -69,28 +111,27 @@ describe('projects', () => {
   })
   afterEach(() => vi.useRealTimers())
 
-  it('deleting hides the project and its issues at once, and undo sends nothing', async () => {
-    const send = vi.spyOn(api, 'deleteProject').mockResolvedValue()
-    const pending = deleteProject('p1')!
-    expect(shown()).toBe(false)
-    expect(held()).toBe(false)
-    pending.cancel()
-    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS * 2)
-    expect(shown()).toBe(true)
-    expect(held()).toBe(true)
-    expect(send).not.toHaveBeenCalled()
-  })
-
-  it('sends the DELETE after the undo window and stays gone until the log confirms it', async () => {
+  it('deleting hides the project and its issues and sends the DELETE at once', async () => {
     const send = vi.spyOn(api, 'deleteProject').mockResolvedValue()
     deleteProject('p1')
-    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 1)
-    expect(send).toHaveBeenCalledWith('p1')
     expect(shown()).toBe(false)
+    expect(held()).toBe(false)
+    expect(send).toHaveBeenCalledWith('p1')
     receiveEvents([gone])
     await vi.advanceTimersByTimeAsync(0)
     expect(shown()).toBe(false)
-    expect(useReplica.getState().overlays).toHaveLength(0)
+    expect(overlays()).toHaveLength(0)
+  })
+
+  it('Undo brings the project and its issues back at once and sends the restore', async () => {
+    vi.spyOn(api, 'deleteProject').mockResolvedValue()
+    const restore = vi.spyOn(api, 'restoreProject').mockResolvedValue({ events: [] })
+    const undone = deleteProject('p1')!.undo()
+    expect(shown()).toBe(true)
+    expect(held()).toBe(true)
+    receiveEvents([gone])
+    expect(await undone).toBe(true)
+    expect(restore).toHaveBeenCalledWith('p1')
   })
 
   it('renaming shows the new name at once and sends only a real change', async () => {
@@ -174,29 +215,28 @@ describe('epics', () => {
     expect(useReplica.getState().view.epics['e2']).toBeDefined()
   })
 
-  it('deleting hides the epic and takes its issues out of it at once, and undo sends nothing', async () => {
-    const send = vi.spyOn(api, 'deleteEpic').mockResolvedValue()
-    const pending = deleteEpic('e1')!
-    expect(shown()).toBe(false)
-    expect(epicOf()).toBeNull()
-    pending.cancel()
-    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS * 2)
-    expect(shown()).toBe(true)
-    expect(epicOf()).toBe('e1')
-    expect(send).not.toHaveBeenCalled()
-  })
-
-  it('sends the DELETE after the undo window and stays gone until the log confirms it', async () => {
+  it('deleting hides the epic, takes its issues out of it and sends the DELETE at once', async () => {
     const send = vi.spyOn(api, 'deleteEpic').mockResolvedValue()
     deleteEpic('e1')
-    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 1)
-    expect(send).toHaveBeenCalledWith('e1')
     expect(shown()).toBe(false)
+    expect(epicOf()).toBeNull()
+    expect(send).toHaveBeenCalledWith('e1')
     receiveEvents([emptied, gone])
     await vi.advanceTimersByTimeAsync(0)
     expect(shown()).toBe(false)
     expect(epicOf()).toBeNull()
-    expect(useReplica.getState().overlays).toHaveLength(0)
+    expect(overlays()).toHaveLength(0)
+  })
+
+  it('Undo brings the epic back with its issues in it at once and sends the restore', async () => {
+    vi.spyOn(api, 'deleteEpic').mockResolvedValue()
+    const restore = vi.spyOn(api, 'restoreEpic').mockResolvedValue({ events: [] })
+    const undone = deleteEpic('e1')!.undo()
+    expect(shown()).toBe(true)
+    expect(epicOf()).toBe('e1')
+    receiveEvents([emptied, gone])
+    expect(await undone).toBe(true)
+    expect(restore).toHaveBeenCalledWith('e1')
   })
 
   it('assigning an issue to an epic is a plain issue update', async () => {

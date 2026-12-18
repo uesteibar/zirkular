@@ -146,6 +146,60 @@ describe('issue.deleted', () => {
   })
 })
 
+describe('restores', () => {
+  const kept = <T extends object>(row: T, at: number) => ({ seq: at, ...row })
+  const project = { id: 'p1', key: 'ZIR', name: 'Zirkular', next_number: 3, created_at: 900 }
+  const restoredIssue = (key: string, extra: object = {}) => ({
+    ...issue(applyEvents(EMPTY_REPLICA, [issueCreated(key)]), key),
+    updated_at: 1_010,
+    ...extra,
+  })
+  const request = { id: 'r1', issue_key: 'ZIR-1', from: 'a1', to: 'u1', type: 'question', title: 'Why?', body: '', options: [], state: 'pending', answer: null, withdrawal: null, created_at: 1_005 }
+  const slice = (key: string) => ({
+    issue: restoredIssue(key),
+    comments: [kept({ id: 'c1', issue_key: key, author_id: 'u1', body: 'hi', mentions: [], at: 1_006 }, 6)],
+    requests: [kept({ ...request, issue_key: key }, 7)],
+    links: [kept({ kind: 'blocks', from: key, to: 'ZIR-9' }, 8)],
+    mentions: [kept({ from: key, to: 'ZIR-9', comment_id: null, actor: 'u1', at: 1_004 }, 9)],
+  })
+
+  it('an issue comes back with its requests, links and mentions, as it was', () => {
+    const was = slice('ZIR-2')
+    const r = applyEvent(withIssue(), ev('issue.restored', was, { issue_key: 'ZIR-2' }))
+    expect(issue(r, 'ZIR-2')).toEqual(was.issue)
+    expect(r.requests['r1']).toEqual({ ...request, issue_key: 'ZIR-2' })
+    expect(r.links).toEqual([{ kind: 'blocks', from: 'ZIR-2', to: 'ZIR-9' }])
+    expect(r.mentions).toEqual([{ from: 'ZIR-2', to: 'ZIR-9', comment_id: null, actor: 'u1', at: 1_004 }])
+  })
+
+  it('an epic comes back as it was', () => {
+    const epic = { id: 'e1', project_id: 'p1', name: 'Board', description: 'Columns', created_at: 950 }
+    expect(applyEvent(EMPTY_REPLICA, ev('epic.restored', epic)).epics).toEqual({ e1: epic })
+  })
+
+  it('a project comes back with its epics and issues', () => {
+    const epic = { id: 'e1', project_id: 'p1', name: 'Board', description: '', created_at: 950 }
+    const r = applyEvent(EMPTY_REPLICA, ev('project.restored', { id: 'p1', project, epics: [epic], issues: [slice('ZIR-1'), slice('ZIR-2')] }))
+    expect(r.projects).toEqual({ p1: project })
+    expect(r.epics).toEqual({ e1: epic })
+    expect(Object.keys(r.issues)).toEqual(['ZIR-1', 'ZIR-2'])
+    expect(r.links).toHaveLength(2)
+  })
+
+  it('a reopened request is pending again with no answer', () => {
+    let r = applyEvents(withIssue(), [
+      ev('request.created', { id: 'r1', to: 'u1', type: 'question', title: 'Why?', body: '', options: [] }, { issue_key: 'ZIR-1', actor: 'a1' }),
+      ev('request.answered', { id: 'r1', kind: 'answer', text: 'Because' }, { issue_key: 'ZIR-1' }),
+    ])
+    r = applyEvent(r, ev('request.reopened', { id: 'r1' }, { issue_key: 'ZIR-1' }))
+    expect(r.requests['r1']).toMatchObject({ state: 'pending', answer: null })
+  })
+
+  it('are kinds this bundle knows', () => {
+    for (const kind of ['issue.restored', 'epic.restored', 'project.restored', 'request.reopened']) expect(isKnownKind(kind)).toBe(true)
+  })
+})
+
 describe('applyEvent', () => {
   it('adds a member with the join time as created_at', () => {
     const e = ev('member.joined', { id: 'a1', kind: 'agent', name: 'Forge', short: 'Forge', avatar: 'stack', email: null, role: null })

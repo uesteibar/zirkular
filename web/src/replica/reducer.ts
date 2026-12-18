@@ -4,10 +4,12 @@ import {
   type AgentRequest,
   type Answer,
   type Claim,
+  type Epic,
   type Issue,
   type IssueLink,
   type LogEvent,
   type Mention,
+  type Project,
   type Replica,
   type ServerRequest,
   type Snapshot,
@@ -21,11 +23,13 @@ export const KIND = {
   projectCreated: 'project.created',
   projectUpdated: 'project.updated',
   projectDeleted: 'project.deleted',
+  projectRestored: 'project.restored',
   projectAgentInvited: 'project.agent_invited',
   projectAgentRemoved: 'project.agent_removed',
   epicCreated: 'epic.created',
   epicUpdated: 'epic.updated',
   epicDeleted: 'epic.deleted',
+  epicRestored: 'epic.restored',
   labelCreated: 'label.created',
   issueCreated: 'issue.created',
   issueUpdated: 'issue.updated',
@@ -33,6 +37,7 @@ export const KIND = {
   issuePaused: 'issue.paused',
   issueResumed: 'issue.resumed',
   issueDeleted: 'issue.deleted',
+  issueRestored: 'issue.restored',
   issueLinked: 'issue.linked',
   issueUnlinked: 'issue.unlinked',
   issueClaimed: 'issue.claimed',
@@ -41,6 +46,7 @@ export const KIND = {
   requestCreated: 'request.created',
   requestAnswered: 'request.answered',
   requestResolved: 'request.resolved',
+  requestReopened: 'request.reopened',
 } as const
 
 /** Events a local (not yet confirmed) change uses. They carry no seq of the log. */
@@ -111,6 +117,14 @@ function reduce(s: Replica, e: LogEvent): Replica {
     }
     case KIND.projectDeleted:
       return projectDeleted(s, p.id)
+    case KIND.projectRestored: {
+      const restored = {
+        ...s,
+        projects: { ...s.projects, [p.id]: p.project as Project },
+        epics: { ...s.epics, ...Object.fromEntries((p.epics as Epic[]).map((x) => [x.id, x])) },
+      }
+      return (p.issues as IssueSlice[]).reduce(issueRestored, restored)
+    }
     case KIND.projectAgentInvited:
     case KIND.projectAgentRemoved: {
       const pr = s.projects[p.id]
@@ -133,6 +147,10 @@ function reduce(s: Replica, e: LogEvent): Replica {
       const { [p.id]: _gone, ...epics } = s.epics
       return { ...s, epics }
     }
+    case KIND.epicRestored: {
+      const epic: Epic = { id: p.id, project_id: p.project_id, name: p.name, description: p.description ?? '', created_at: p.created_at }
+      return { ...s, epics: { ...s.epics, [epic.id]: epic } }
+    }
     case KIND.labelCreated:
       return s.labels.includes(p.name) ? s : { ...s, labels: [...s.labels, p.name] }
     case KIND.issueCreated:
@@ -143,6 +161,8 @@ function reduce(s: Replica, e: LogEvent): Replica {
     }
     case KIND.issueDeleted:
       return issueDeleted(s, e)
+    case KIND.issueRestored:
+      return e.issue_key ? withHistory(issueRestored(s, p as IssueSlice), e.issue_key, e) : s
     case KIND.issueLinked:
     case KIND.issueUnlinked:
       return onLink(s, e)
@@ -156,6 +176,7 @@ function reduce(s: Replica, e: LogEvent): Replica {
     case KIND.requestCreated:
     case KIND.requestAnswered:
     case KIND.requestResolved:
+    case KIND.requestReopened:
       return onIssue(s, e)
     default:
       return s
@@ -220,6 +241,28 @@ function issueDeleted(s: Replica, e: LogEvent): Replica {
   const links = s.links.filter((l) => l.from !== key && l.to !== key)
   const mentions = s.mentions.filter((m) => m.from !== key && m.to !== key)
   return { ...s, issues, requests, links, mentions, history }
+}
+
+/** What an issue's delete took, as `issue.restored` and `project.restored` carry it back. Rows keep their log `seq`. */
+export type IssueSlice = {
+  issue: Issue
+  requests: (ServerRequest & { seq?: number })[]
+  links: (IssueLink & { seq?: number })[]
+  mentions: (Mention & { seq?: number })[]
+}
+
+/** The issue comes back with its requests, links and mentions. Its comments are in its history, read when it opens. */
+function issueRestored(s: Replica, slice: IssueSlice): Replica {
+  const issue: Issue = { ...slice.issue, claim: null }
+  const requests = { ...s.requests }
+  for (const { seq: _seq, ...r } of slice.requests ?? []) requests[r.id] = toRequest(r)
+  const links = [...s.links]
+  for (const { seq: _seq, ...l } of slice.links ?? []) if (!links.some((x) => sameLink(x, l))) links.push(l)
+  const mentions = [...s.mentions]
+  for (const { seq: _seq, ...m } of slice.mentions ?? []) {
+    if (!mentions.some((x) => x.from === m.from && x.to === m.to && x.comment_id === m.comment_id)) mentions.push(m)
+  }
+  return { ...s, issues: { ...s.issues, [issue.key]: issue }, requests, links, mentions }
 }
 
 const sameLink = (a: IssueLink, b: IssueLink) => a.kind === b.kind && a.from === b.from && a.to === b.to
@@ -313,6 +356,11 @@ function onIssue(s: Replica, e: LogEvent): Replica {
     case KIND.requestAnswered: {
       const r = requests[p.id]
       if (r) requests = { ...requests, [r.id]: { ...r, state: 'answered', answer: toAnswer(p, e) } }
+      break
+    }
+    case KIND.requestReopened: {
+      const r = requests[p.id]
+      if (r) requests = { ...requests, [r.id]: { ...r, state: 'pending', answer: null } }
       break
     }
     case KIND.requestResolved: {

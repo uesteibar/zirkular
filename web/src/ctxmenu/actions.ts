@@ -12,8 +12,8 @@ export const copyLink = (key: string) => copy(window.location.origin + path.issu
 
 export const copyKey = (key: string) => copy(key, 'Key copied')
 
-/** Delete from a list or a board: the issue leaves at once, with Undo; the DELETE goes out after the Undo window. */
+/** Delete from a list or a board: the issue leaves at once, with an Undo that restores it. */
 export function deleteFromList(key: string) {
   const pending = deleteIssue(key)
-  if (pending) showToast(`${key} deleted`, 'trash-2', pending.cancel)
+  if (pending) showToast(`${key} deleted`, 'trash-2', () => void pending.undo())
 }

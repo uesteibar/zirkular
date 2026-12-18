@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { answerRequest, type AnswerInput } from '../replica/actions'
+import { answerRequest, type AnswerInput, type Undoable } from '../replica/actions'
 import { useReplica } from '../replica/store'
 import type { AgentRequest, Answer, AnswerKind } from '../replica/types'
 import { Icon } from '../ui/icons'
@@ -38,21 +38,21 @@ const confirmation = (kind: AnswerKind, agent: string) =>
     answer: `Answer sent to ${agent}.`,
   })[kind]
 
-/** Answer a request: it leaves the pending list now, goes out after the Undo window. */
+/** Answer a request: it leaves the pending list and goes out now. Undo takes it back. */
 export function sendAnswer(r: AgentRequest, a: AnswerInput, agent: string, after?: { undone: () => void; quiet?: boolean }) {
   const pending = answerRequest(r.id, a)
   if (!pending) return null
   // A form that shows each answer folded, with its own Undo, needs no toast.
   if (after?.quiet) return pending
   showToast(confirmation(a.kind, agent), 'check', () => {
-    pending.cancel()
+    void pending.undo()
     after?.undone()
   })
   return pending
 }
 
-/** What an answer sent from a form gives back: a way to take it back inside the Undo window. */
-export type SentHandle = { cancel: () => void }
+/** What an answer sent from a form gives back: a way to take it back while its Undo is offered. */
+export type SentHandle = Undoable
 
 /** What an answer says, in a few words, for the line that records it. */
 function answerSummary(r: AgentRequest, a: Answer): string {

@@ -75,6 +75,7 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
     const to = change.t === 'epic' ? change.to : null
     return to ? s.view.epics[to]?.name : undefined
   })
+  const requestTitle = useReplica((s) => (change.t === 'reopened' ? s.view.requests[change.requestId]?.title : undefined))
   const who = <NameLink id={ev.actor} />
   const [showPrevious, setShowPrevious] = useState(false)
   let lead = <AvLink id={ev.actor} size="s16" />
@@ -181,6 +182,16 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       break
     case 'released':
       body = <>{who} released the claim</>
+      break
+    case 'restored':
+      body = <>{who} restored the issue after deleting it</>
+      break
+    case 'reopened':
+      body = (
+        <>
+          {who} took back the answer{requestTitle ? <> to <span className="ev-was">“{requestTitle}”</span></> : null}
+        </>
+      )
       break
     case 'paused':
     case 'resumed':

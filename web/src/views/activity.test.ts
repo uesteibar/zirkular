@@ -42,6 +42,15 @@ describe('activityItems', () => {
     expect(items.map((i) => i.kind === 'line' && i.change.t)).toEqual(['paused', 'resumed'])
   })
 
+  it('reads a delete undone as one restored line, and an answer taken back as a line about its request', () => {
+    const items = activityItems([
+      ev('issue.deleted', { key: 'ZIR-1', title: 't', project_id: 'p1' }),
+      ev('issue.restored', { issue: {}, comments: [], requests: [], links: [], mentions: [] }),
+      ev('request.reopened', { id: 'r1' }),
+    ])
+    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'restored' }, { t: 'reopened', requestId: 'r1' }])
+  })
+
   it('ignores events that are not activity', () => {
     expect(activityItems([ev('issue.ranked', { rank: 'V' })])).toEqual([])
   })

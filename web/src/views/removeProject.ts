@@ -5,7 +5,7 @@ import { useReplica } from '../replica/store'
 import { path } from '../shell/routes'
 import { showToast } from '../ui/toast'
 
-/** The project leaves the sidebar, "deleted" with Undo, the DELETE after the Undo window. */
+/** The project leaves the sidebar, "deleted" with an Undo that restores it. */
 export function removeProject(id: string, navigate: NavigateFunction) {
   const view = useReplica.getState().view
   const project = view.projects[id]
@@ -20,5 +20,5 @@ export function removeProject(id: string, navigate: NavigateFunction) {
     const next = sortedProjects(useReplica.getState().view)[0]
     void navigate(next ? path.project(next.id) : path.projects)
   }
-  showToast(`${project.key} deleted`, 'trash-2', pending.cancel)
+  showToast(`${project.key} deleted`, 'trash-2', () => void pending.undo())
 }

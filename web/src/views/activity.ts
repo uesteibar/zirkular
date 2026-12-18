@@ -17,6 +17,8 @@ export type Change =
   | { t: 'resumed' }
   | { t: 'claimed'; session: string; label: string | null }
   | { t: 'released' }
+  | { t: 'restored' }
+  | { t: 'reopened'; requestId: string }
 
 export type ActivityItem =
   | { kind: 'line'; ev: LogEvent; change: Change }
@@ -91,6 +93,10 @@ export function activityItems(rawHistory: LogEvent[], viewed?: string): Activity
         return [{ kind: 'line', ev, change: { t: 'paused' } }]
       case KIND.issueResumed:
         return [{ kind: 'line', ev, change: { t: 'resumed' } }]
+      case KIND.issueRestored:
+        return [{ kind: 'line', ev, change: { t: 'restored' } }]
+      case KIND.requestReopened:
+        return [{ kind: 'line', ev, change: { t: 'reopened', requestId: ev.payload.id as string } }]
       case KIND.commentCreated:
         return [{ kind: 'comment', ev }]
       case KIND.requestCreated:

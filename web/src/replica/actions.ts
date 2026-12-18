@@ -5,7 +5,7 @@ import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './st
 import { standingHandler } from './standing'
 import { projectIssues } from './select'
 import { planMove, type Drop } from './move'
-import { KIND } from './reducer'
+import { KIND, type IssueSlice } from './reducer'
 import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
 import type { AnswerKind, Issue, Replica, Status } from './types'
 import type { NewIssue } from '../api'
@@ -124,42 +124,29 @@ export async function releaseClaim(key: string) {
 
 export type AnswerInput = { kind: AnswerKind; index?: number; text?: string; note?: string }
 
-/** How long an answer waits for an Undo before it goes to the server. */
+/** How long the Undo of a delete or an answer is offered. The server keeps it undoable for longer. */
 export const UNDO_WINDOW_MS = 5000
 
-const waiting = new Set<{ flush: () => Promise<boolean> }>()
+/** A write that went out at once, and its Undo: the inverse write, sent once the first is in. */
+export type Undoable = { undo: () => Promise<boolean> }
 
-/** A change waiting out its Undo window: `cancel` drops it unsent, `flush` sends it now. */
-function holdForUndo(pending: ReturnType<typeof commitAfter>) {
-  waiting.add(pending)
-  const forget = () => waiting.delete(pending)
-  return {
-    cancel: () => (forget(), pending.cancel()),
-    flush: () => (forget(), pending.flush()),
-  }
-}
-if (typeof window !== 'undefined') {
-  // Closing the tab inside the window must not lose the answer.
-  window.addEventListener('pagehide', () => waiting.forEach((w) => void w.flush()))
+function undoable(sent: Promise<boolean>, inverse: (sent: Promise<boolean>) => Promise<boolean>): Undoable {
+  let undone: Promise<boolean> | null = null
+  return { undo: () => (undone ??= inverse(sent)) }
 }
 
-/**
- * The request leaves the pending list at once. The answer is sent after the
- * Undo window, unless `cancel` is called first.
- */
-export function answerRequest(id: string, a: AnswerInput) {
+/** The request leaves the pending list and the answer goes out at once. Undo takes it back. */
+export function answerRequest(id: string, a: AnswerInput): Undoable | null {
   const r = view().requests[id]
   if (!r) return null
   const body: AnswerInput = { kind: a.kind }
   if (a.index !== undefined) body.index = a.index
   if (a.text) body.text = a.text
   if (a.note) body.note = a.note
-  const pending = commitAfter(
-    [localEvent(me(), KIND.requestAnswered, r.issue_key, { id, ...body })],
-    () => api.answer(id, body, true),
-    UNDO_WINDOW_MS,
+  const sent = commit([localEvent(me(), KIND.requestAnswered, r.issue_key, { id, ...body })], () => api.answer(id, body))
+  return undoable(sent, (sent) =>
+    commitAfter(sent, [localEvent(me(), KIND.requestReopened, r.issue_key, { id })], () => api.reopenRequest(id)),
   )
-  return holdForUndo(pending)
 }
 
 /** How long to wait for the log to show a delete the server has accepted. */
@@ -176,25 +163,42 @@ function untilGone(held: (r: Replica) => boolean) {
 }
 
 /**
- * The issue leaves every list now. The DELETE goes out after the Undo window,
- * unless `cancel` is called first. The server answers 204 with no events, so
- * the local removal stays until the log has delivered `issue.deleted`.
+ * A DELETE answers 204 with no events: the local removal stays until the log
+ * has delivered the delete. One someone made first meets the goal.
  */
-export function deleteIssue(key: string) {
-  const issue = view().issues[key]
-  if (!issue) return null
-  const payload = { key, title: issue.title, project_id: issue.project_id }
-  const send = async () => {
+function deleting(request: () => Promise<void>, held: (r: Replica) => boolean) {
+  return async () => {
     try {
-      await api.deleteIssue(key)
+      await request()
     } catch (e) {
-      // Someone deleted it first: the goal is met.
       if (!(e instanceof ApiError && e.status === 404)) throw e
     }
-    await untilGone((r) => !!r.issues[key])
+    await untilGone(held)
     return { events: [] }
   }
-  return holdForUndo(commitAfter([localEvent(me(), KIND.issueDeleted, key, payload)], send, UNDO_WINDOW_MS))
+}
+
+/** What the replica holds of an issue, in the shape `issue.restored` carries it. */
+function sliceOf(r: Replica, key: string): IssueSlice {
+  return {
+    issue: r.issues[key]!,
+    requests: Object.values(r.requests).filter((x) => x.issue_key === key),
+    links: r.links.filter((l) => l.from === key || l.to === key),
+    mentions: r.mentions.filter((m) => m.from === key || m.to === key),
+  }
+}
+
+/** The issue leaves every list and the DELETE goes out at once. Undo restores it. */
+export function deleteIssue(key: string): Undoable | null {
+  const issue = view().issues[key]
+  if (!issue) return null
+  const was = sliceOf(view(), key)
+  const payload = { key, title: issue.title, project_id: issue.project_id }
+  const sent = commit(
+    [localEvent(me(), KIND.issueDeleted, key, payload)],
+    deleting(() => api.deleteIssue(key), (r) => !!r.issues[key]),
+  )
+  return undoable(sent, (sent) => commitAfter(sent, [localEvent(me(), KIND.issueRestored, key, was)], () => api.restoreIssue(key)))
 }
 
 export async function revokeMember(id: string) {
@@ -314,51 +318,35 @@ export const renameEpic = (id: string, name: string) => changeEpic(id, 'name', n
 export const describeEpic = (id: string, description: string) => changeEpic(id, 'description', description)
 
 /**
- * The epic leaves the sidebar now and its issues lose it, as the server will
- * log it. The DELETE goes out after the Undo window, unless `cancel` is called
- * first. The server answers 204, so the removal stays until the log has
- * delivered `epic.deleted`.
+ * The epic leaves the sidebar and its issues lose it, as the server will log
+ * it, and the DELETE goes out at once. Undo restores it with its issues.
  */
-export function deleteEpic(id: string) {
+export function deleteEpic(id: string): Undoable | null {
   const epic = view().epics[id]
   if (!epic) return null
   const members = Object.values(view().issues).filter((i) => i.epic_id === id)
-  const local = [
-    ...members.map((i) => localEvent(me(), KIND.issueUpdated, i.key, { epic: { from: id, to: null } })),
-    localEvent(me(), KIND.epicDeleted, null, { id, project_id: epic.project_id, name: epic.name, issues: members.length }),
-  ]
-  const send = async () => {
-    try {
-      await api.deleteEpic(id)
-    } catch (e) {
-      // Someone deleted it first: the goal is met.
-      if (!(e instanceof ApiError && e.status === 404)) throw e
-    }
-    await untilGone((r) => !!r.epics[id])
-    return { events: [] }
-  }
-  return holdForUndo(commitAfter(local, send, UNDO_WINDOW_MS))
+  const setEpic = (from: string | null, to: string | null) =>
+    members.map((i) => localEvent(me(), KIND.issueUpdated, i.key, { epic: { from, to } }))
+  const sent = commit(
+    [...setEpic(id, null), localEvent(me(), KIND.epicDeleted, null, { id, project_id: epic.project_id, name: epic.name, issues: members.length })],
+    deleting(() => api.deleteEpic(id), (r) => !!r.epics[id]),
+  )
+  const back = [localEvent(me(), KIND.epicRestored, null, epic), ...setEpic(null, id)]
+  return undoable(sent, (sent) => commitAfter(sent, back, () => api.restoreEpic(id)))
 }
 
-/**
- * The project leaves the sidebar now. The DELETE goes out after the Undo
- * window, unless `cancel` is called first. The server answers 204 with no
- * events, so the removal stays until the log has delivered `project.deleted`.
- */
-export function deleteProject(id: string) {
+/** The project leaves the sidebar and the DELETE goes out at once. Undo restores it with its epics and issues. */
+export function deleteProject(id: string): Undoable | null {
   const project = view().projects[id]
   if (!project) return null
-  const issues = projectIssues(view(), id).length
-  const send = async () => {
-    try {
-      await api.deleteProject(id)
-    } catch (e) {
-      // Someone deleted it first: the goal is met.
-      if (!(e instanceof ApiError && e.status === 404)) throw e
-    }
-    await untilGone((r) => !!r.projects[id])
-    return { events: [] }
+  const issues = projectIssues(view(), id)
+  const contents = {
+    id,
+    project,
+    epics: Object.values(view().epics).filter((e) => e.project_id === id),
+    issues: issues.map((i) => sliceOf(view(), i.key)),
   }
-  const local = localEvent(me(), KIND.projectDeleted, null, { id, key: project.key, name: project.name, issues })
-  return holdForUndo(commitAfter([local], send, UNDO_WINDOW_MS))
+  const local = localEvent(me(), KIND.projectDeleted, null, { id, key: project.key, name: project.name, issues: issues.length })
+  const sent = commit([local], deleting(() => api.deleteProject(id), (r) => !!r.projects[id]))
+  return undoable(sent, (sent) => commitAfter(sent, [localEvent(me(), KIND.projectRestored, null, contents)], () => api.restoreProject(id)))
 }

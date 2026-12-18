@@ -182,7 +182,7 @@ export function useAnswers(rs: AgentRequest[]) {
     return handle
   }
   const undo = (r: AgentRequest) => {
-    sent.current.get(r.id)?.handle.cancel()
+    void sent.current.get(r.id)?.handle.undo()
     sent.current.delete(r.id)
     keyGuard.focusMoved(Date.now())
     bump((n) => n + 1)

@@ -99,11 +99,14 @@ export const api = {
     patch<Written>(`/api/projects/${encodeURIComponent(id)}`, body),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteProject: (id: string) => request<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Undo a delete within ten minutes: the project comes back with its epics and issues. */
+  restoreProject: (id: string) => post<Written>(`/api/projects/${encodeURIComponent(id)}/restore`),
   createEpic: (projectId: string, body: { name: string; description?: string }) =>
     post<Written & { epic: Epic }>(`/api/projects/${encodeURIComponent(projectId)}/epics`, body),
   updateEpic: (id: string, body: { name?: string; description?: string }) => patch<Written>(`/api/epics/${encodeURIComponent(id)}`, body),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteEpic: (id: string) => request<void>(`/api/epics/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  restoreEpic: (id: string) => post<Written>(`/api/epics/${encodeURIComponent(id)}/restore`),
   /** `keepalive` lets the write finish while the page is closing. */
   updateIssue: (key: string, changes: IssuePatch, opts?: { keepalive?: boolean }) =>
     request<Written>(`/api/issues/${encodeURIComponent(key)}`, { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
@@ -113,13 +116,15 @@ export const api = {
   comment: (key: string, body: string) => post<Written>(`/api/issues/${encodeURIComponent(key)}/comments`, { body }),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteIssue: (key: string) => request<void>(`/api/issues/${encodeURIComponent(key)}`, { method: 'DELETE' }),
+  restoreIssue: (key: string) => post<Written & { issue: Issue }>(`/api/issues/${encodeURIComponent(key)}/restore`),
   pause: (key: string) => post<Written>(`/api/issues/${encodeURIComponent(key)}/pause`),
   resume: (key: string) => post<Written>(`/api/issues/${encodeURIComponent(key)}/resume`),
   /** Humans release any claim. Claiming is for agents, through MCP or REST. */
   releaseClaim: (key: string) => request<Written>(`/api/issues/${encodeURIComponent(key)}/claim`, { method: 'DELETE' }),
 
-  answer: (id: string, body: AnswerBody, keepalive = false) =>
-    request<Written>(`/api/requests/${encodeURIComponent(id)}/answer`, { method: 'POST', json: body, keepalive }),
+  answer: (id: string, body: AnswerBody) => post<Written>(`/api/requests/${encodeURIComponent(id)}/answer`, body),
+  /** The human who answered takes it back, within ten minutes. */
+  reopenRequest: (id: string) => post<Written>(`/api/requests/${encodeURIComponent(id)}/reopen`),
 
   createInvite: () => post<{ url: string; code: string; expires_at: number }>('/api/invites'),
   invite: (code: string) => request<InviteInfo>(`/api/invites/${encodeURIComponent(code)}`, { quiet401: true }),

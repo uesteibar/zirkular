@@ -156,7 +156,7 @@ function removeEpicNow(epic: Epic, navigate: ReturnType<typeof useNavigate>) {
   const pending = deleteEpic(epic.id)
   if (!pending) return
   if (here) void navigate(path.project(epic.project_id))
-  showToast('Epic deleted', 'trash-2', pending.cancel)
+  showToast('Epic deleted', 'trash-2', () => void pending.undo())
 }
 
 function ConfirmDeleteEpic({ epic }: { epic: Epic }) {
