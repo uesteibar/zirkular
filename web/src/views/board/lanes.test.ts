@@ -16,9 +16,9 @@ const r: Replica = {
     idle: member('idle', 'agent', 4),
   },
   epics: {
-    e1: { id: 'e1', project_id: 'p', name: 'Sync', created_at: 1 },
-    e2: { id: 'e2', project_id: 'p', name: 'Empty', created_at: 2 },
-    other: { id: 'other', project_id: 'q', name: 'Elsewhere', created_at: 3 },
+    e1: { id: 'e1', project_id: 'p', name: 'Sync', description: '', created_at: 1 },
+    e2: { id: 'e2', project_id: 'p', name: 'Empty', description: '', created_at: 2 },
+    other: { id: 'other', project_id: 'q', name: 'Elsewhere', description: '', created_at: 3 },
   },
 }
 const issues = [

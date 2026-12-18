@@ -255,6 +255,58 @@ export async function renameProject(id: string, name: string): Promise<boolean> 
   )
 }
 
+/** Make an epic. Resolves to its id once the server has made it, or `null` after a toast. */
+export async function createEpic(projectId: string, name: string, description = ''): Promise<string | null> {
+  try {
+    const { epic, events } = await api.createEpic(projectId, { name: name.trim(), description: description.trim() })
+    receiveEvents(events)
+    return epic.id
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : 'Could not create the epic', 'x')
+    return null
+  }
+}
+
+/** Rename and describe send only what changed. */
+async function changeEpic(id: string, field: 'name' | 'description', to: string): Promise<boolean> {
+  const epic = view().epics[id]
+  const next = to.trim()
+  if (!epic || next === epic[field] || (field === 'name' && !next)) return !!epic
+  return commit([localEvent(me(), KIND.epicUpdated, null, { id, [field]: { from: epic[field], to: next } })], () =>
+    api.updateEpic(id, { [field]: next }),
+  )
+}
+
+export const renameEpic = (id: string, name: string) => changeEpic(id, 'name', name)
+export const describeEpic = (id: string, description: string) => changeEpic(id, 'description', description)
+
+/**
+ * The epic leaves the sidebar now and its issues lose it, as the server will
+ * log it. The DELETE goes out after the Undo window, unless `cancel` is called
+ * first. The server answers 204, so the removal stays until the log has
+ * delivered `epic.deleted`.
+ */
+export function deleteEpic(id: string) {
+  const epic = view().epics[id]
+  if (!epic) return null
+  const members = Object.values(view().issues).filter((i) => i.epic_id === id)
+  const local = [
+    ...members.map((i) => localEvent(me(), KIND.issueUpdated, i.key, { epic: { from: id, to: null } })),
+    localEvent(me(), KIND.epicDeleted, null, { id, project_id: epic.project_id, name: epic.name, issues: members.length }),
+  ]
+  const send = async () => {
+    try {
+      await api.deleteEpic(id)
+    } catch (e) {
+      // Someone deleted it first: the goal is met.
+      if (!(e instanceof ApiError && e.status === 404)) throw e
+    }
+    await untilGone((r) => !!r.epics[id])
+    return { events: [] }
+  }
+  return holdForUndo(commitAfter(local, send, UNDO_WINDOW_MS))
+}
+
 /**
  * The project leaves the sidebar now. The DELETE goes out after the Undo
  * window, unless `cancel` is called first. The server answers 204 with no

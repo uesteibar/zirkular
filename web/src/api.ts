@@ -1,4 +1,4 @@
-import type { AgentRequest, Answer, Issue, LogEvent, Member, Project, Snapshot, Status } from './replica/types'
+import type { AgentRequest, Answer, Epic, Issue, LogEvent, Member, Project, Snapshot, Status } from './replica/types'
 
 export type { Member }
 
@@ -86,6 +86,11 @@ export const api = {
   renameProject: (id: string, name: string) => patch<Written>(`/api/projects/${encodeURIComponent(id)}`, { name }),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteProject: (id: string) => request<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createEpic: (projectId: string, body: { name: string; description?: string }) =>
+    post<Written & { epic: Epic }>(`/api/projects/${encodeURIComponent(projectId)}/epics`, body),
+  updateEpic: (id: string, body: { name?: string; description?: string }) => patch<Written>(`/api/epics/${encodeURIComponent(id)}`, body),
+  /** 204: nothing comes back. Everyone learns of it from the log. */
+  deleteEpic: (id: string) => request<void>(`/api/epics/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** `keepalive` lets the write finish while the page is closing. */
   updateIssue: (key: string, changes: IssuePatch, opts?: { keepalive?: boolean }) =>
     request<Written>(`/api/issues/${encodeURIComponent(key)}`, { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),

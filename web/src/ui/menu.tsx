@@ -31,6 +31,10 @@ export type MenuConfig = {
   onPick: (id: string) => void
   /** Offered as "Create label …" when the typed text matches nothing. */
   onCreate?: (text: string) => void
+  /** The text of that row; defaults to Create label “…”. */
+  createLabel?: (text: string) => string
+  /** The row of the current value starts highlighted, so Enter keeps it. */
+  startOnSelected?: boolean
   /** Called when the menu closes, so a dialog can take the focus back. */
   onClose?: () => void
   /** Items can change while open (a label was just created). */
@@ -54,7 +58,9 @@ const MENTION_HOSTS = '#comment, .ed-desc'
 export function openMenu(anchor: Element, cfg: MenuConfig) {
   const { lastClosed } = useMenu.getState()
   if (lastClosed && lastClosed.sig === cfg.sig && Date.now() - lastClosed.at < REOPEN_GUARD_MS) return
-  useMenu.setState({ menu: { ...cfg, anchor: anchor.getBoundingClientRect(), q: '', active: 0 } })
+  const current = cfg.startOnSelected ? cfg.selected()[0] : undefined
+  const active = Math.max(0, current === undefined ? 0 : cfg.items.findIndex((x) => x.id === current))
+  useMenu.setState({ menu: { ...cfg, anchor: anchor.getBoundingClientRect(), q: '', active } })
 }
 
 export function closeMenu() {
@@ -78,7 +84,7 @@ function filtered(m: OpenMenu): MenuItem[] {
   const base = m.itemsNow ? m.itemsNow() : m.items
   const items = base.filter((x) => !q || x.label.toLowerCase().includes(q))
   if (m.onCreate && q && !base.some((x) => x.label.toLowerCase() === q)) {
-    items.push({ id: '__create', label: `Create label “${m.q.trim()}”`, lead: <Icon name="plus" size="sm" />, create: true })
+    items.push({ id: '__create', label: m.createLabel ? m.createLabel(m.q.trim()) : `Create label “${m.q.trim()}”`, lead: <Icon name="plus" size="sm" />, create: true })
   }
   return items
 }

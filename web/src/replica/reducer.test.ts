@@ -35,6 +35,37 @@ const withIssue = (): Replica => applyEvents(EMPTY_REPLICA, [issueCreated()])
 
 const issue = (r: Replica, key = 'ZIR-1'): Issue => r.issues[key]!
 
+describe('epics', () => {
+  const base = () =>
+    applyEvents(EMPTY_REPLICA, [
+      ev('project.created', { id: 'p1', key: 'ZIR', name: 'Zirkular' }),
+      ev('epic.created', { id: 'e1', project_id: 'p1', name: 'Sync', description: 'Offline first' }),
+      issueCreated('ZIR-1'),
+    ])
+
+  it('keeps the description an epic is created with, and changes it', () => {
+    let r = base()
+    expect(r.epics.e1!.description).toBe('Offline first')
+    r = applyEvent(r, ev('epic.updated', { id: 'e1', description: { from: 'Offline first', to: 'Sync everywhere' } }))
+    expect(r.epics.e1).toMatchObject({ name: 'Sync', description: 'Sync everywhere' })
+  })
+
+  it('an epic created without a description has an empty one', () => {
+    const r = applyEvent(base(), ev('epic.created', { id: 'e2', project_id: 'p1', name: 'Plain' }))
+    expect(r.epics.e2!.description).toBe('')
+  })
+
+  it('a deleted epic goes away and its issues stay, without an epic', () => {
+    let r = applyEvent(base(), ev('issue.updated', { epic: { from: null, to: 'e1' } }, { issue_key: 'ZIR-1' }))
+    r = applyEvents(r, [
+      ev('issue.updated', { epic: { from: 'e1', to: null } }, { issue_key: 'ZIR-1' }),
+      ev('epic.deleted', { id: 'e1', project_id: 'p1', name: 'Sync', issues: 1 }),
+    ])
+    expect(r.epics).toEqual({})
+    expect(issue(r).epic_id).toBeNull()
+  })
+})
+
 describe('project.deleted', () => {
   it('removes the project with its epics, issues, requests and history, and leaves other projects', () => {
     const request = ev('request.created', { id: 'r1', to: 'u2', type: 'approval', title: 'OK?', body: '', options: [] }, { issue_key: 'ZIR-1' })
@@ -209,7 +240,7 @@ describe('fromSnapshot', () => {
       seq: 42,
       members: [{ id: 'u1', kind: 'human', name: 'U', short: 'U', avatar: 'U', email: null, role: null, created_at: 1, revoked_at: null }],
       projects: [{ id: 'p1', key: 'ZIR', name: 'Z', next_number: 2, created_at: 1 }],
-      epics: [{ id: 'e1', project_id: 'p1', name: 'E', created_at: 1 }],
+      epics: [{ id: 'e1', project_id: 'p1', name: 'E', description: '', created_at: 1 }],
       labels: ['bug'],
       issues: [issue(withIssue())],
       requests: [{ id: 'r1', issue_key: 'ZIR-1', from: 'a1', to: 'u1', type: 'approval', title: 't', body: 'b', state: 'pending', created_at: 5 }],

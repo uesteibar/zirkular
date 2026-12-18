@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Member } from '../api'
 import { useSession } from '../session'
-import { deleteIssue, deleteProject, renameProject, UNDO_WINDOW_MS } from './actions'
+import { createEpic, deleteEpic, deleteIssue, deleteProject, describeEpic, renameEpic, renameProject, UNDO_WINDOW_MS, updateIssue } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -101,5 +101,77 @@ describe('projects', () => {
     expect(useReplica.getState().view.projects['p1']!.name).toBe('Board')
     await done
     expect(send).toHaveBeenCalledWith('p1', 'Board')
+  })
+})
+
+describe('epics', () => {
+  const epic = ev0('epic.created', { id: 'e1', project_id: 'p1', name: 'Sync', description: 'Offline' }, 2)
+  const assigned = { ...created, seq: 3, kind: 'issue.updated', payload: { epic: { from: null, to: 'e1' } } }
+  const emptied = { ...assigned, seq: 4, payload: { epic: { from: 'e1', to: null } } }
+  const gone = ev0('epic.deleted', { id: 'e1', project_id: 'p1', name: 'Sync', issues: 1 }, 5)
+  const shown = () => !!useReplica.getState().view.epics['e1']
+  const epicOf = () => useReplica.getState().view.issues['ZIR-1']!.epic_id
+
+  function ev0(kind: string, payload: object, seq: number): LogEvent {
+    return { seq, at: seq * 1000, actor: 'u1', kind, issue_key: null, payload }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    const base = applyEvents(EMPTY_REPLICA, [created, ev0('project.created', { id: 'p1', key: 'ZIR', name: 'Zirkular' }, 1), epic, assigned])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('renaming and describing show at once and send only a real change', async () => {
+    const rename = vi.spyOn(api, 'updateEpic').mockResolvedValue({ events: [] })
+    expect(await renameEpic('e1', ' Sync ')).toBe(true)
+    expect(await describeEpic('e1', 'Offline')).toBe(true)
+    expect(rename).not.toHaveBeenCalled()
+    const done = describeEpic('e1', '')
+    expect(useReplica.getState().view.epics['e1']!.description).toBe('')
+    await done
+    expect(rename).toHaveBeenCalledWith('e1', { description: '' })
+    await renameEpic('e1', 'Change log')
+    expect(rename).toHaveBeenLastCalledWith('e1', { name: 'Change log' })
+  })
+
+  it('creating sends the trimmed name and description and resolves to the new id', async () => {
+    const send = vi.spyOn(api, 'createEpic').mockResolvedValue({ events: [ev0('epic.created', { id: 'e2', project_id: 'p1', name: 'Billing', description: '' }, 6)], epic: { id: 'e2' } } as never)
+    expect(await createEpic('p1', ' Billing ', '  ')).toBe('e2')
+    expect(send).toHaveBeenCalledWith('p1', { name: 'Billing', description: '' })
+    expect(useReplica.getState().view.epics['e2']).toBeDefined()
+  })
+
+  it('deleting hides the epic and takes its issues out of it at once, and undo sends nothing', async () => {
+    const send = vi.spyOn(api, 'deleteEpic').mockResolvedValue()
+    const pending = deleteEpic('e1')!
+    expect(shown()).toBe(false)
+    expect(epicOf()).toBeNull()
+    pending.cancel()
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS * 2)
+    expect(shown()).toBe(true)
+    expect(epicOf()).toBe('e1')
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('sends the DELETE after the undo window and stays gone until the log confirms it', async () => {
+    const send = vi.spyOn(api, 'deleteEpic').mockResolvedValue()
+    deleteEpic('e1')
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS + 1)
+    expect(send).toHaveBeenCalledWith('e1')
+    expect(shown()).toBe(false)
+    receiveEvents([emptied, gone])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shown()).toBe(false)
+    expect(epicOf()).toBeNull()
+    expect(useReplica.getState().overlays).toHaveLength(0)
+  })
+
+  it('assigning an issue to an epic is a plain issue update', async () => {
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
+    await updateIssue('ZIR-1', { epic_id: null })
+    expect(send).toHaveBeenCalledWith('ZIR-1', { epic_id: null })
   })
 })
