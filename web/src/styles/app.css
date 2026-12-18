@@ -875,6 +875,9 @@ button.disp-switch:focus-visible{outline:2px solid #8e8e98}
   .disp-opts button::after{content:"";position:absolute;inset:-5px 0}
   .group-h .group-add::after{inset:-9px}
   .mprops .chip::after{content:"";position:absolute;inset:-4px -2px}
+  .av-btn::after{content:"";position:absolute;inset:-10px}
+  .crumb-proj{position:relative}
+  .crumb-proj::after{content:"";position:absolute;inset:-14px -6px}
   .send{position:relative}
   .send::after{content:"";position:absolute;inset:-4px}
   .sw{width:36px;height:20px;border-radius:10px}
