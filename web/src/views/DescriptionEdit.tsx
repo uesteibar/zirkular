@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { stopEditing, useEditing, type CaretAt } from '../editor/editing'
 import { descriptionExtensions, MentionNode, MENTION_NODE } from '../editor/extensions'
 import { isBareUrl } from '../editor/links'
+import { inlineOnly } from '../editor/paste'
 import { useTextAutosave } from '../editor/useTextAutosave'
 import { saveText } from '../replica/actions'
 import { useReplica } from '../replica/store'
@@ -113,7 +114,10 @@ export default function DescriptionEdit({ issue }: { issue: Issue }) {
         const text = event.clipboardData?.getData('text/plain')
         if (!text || event.clipboardData?.getData('text/html') || view.state.selection.$from.parent.type.spec.code) return false
         if (isBareUrl(text) && !view.state.selection.empty) return false
-        return editorRef.current?.commands.insertContent(text, { contentType: MARKDOWN }) ?? false
+        const ed = editorRef.current
+        if (!ed) return false
+        const inline = inlineOnly(ed.markdown?.parse(text) ?? { type: 'doc' })
+        return inline ? ed.commands.insertContent(inline) : ed.commands.insertContent(text, { contentType: MARKDOWN })
       },
       handleClick: (_view, _pos, event) => {
         const a = (event.target as Element).closest('a')
