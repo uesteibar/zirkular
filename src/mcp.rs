@@ -15,8 +15,10 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ErrorData, Implementation,
-    InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, ErrorData,
+    GetSkillRequestParams, GetSkillResult, Implementation, InitializeRequestParams,
+    InitializeResult, ListResourcesResult, ListSkillsResult, ListToolsResult,
+    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
     ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
@@ -31,6 +33,7 @@ use tower::ServiceExt;
 mod catalog;
 mod instructions;
 mod shape;
+mod skill;
 
 use catalog::{Caller, Filter};
 
@@ -38,6 +41,8 @@ pub const MCP_PATH: &str = "/mcp";
 const UNAUTHENTICATED: &str = "unauthenticated";
 const SIGN_IN_HINT: &str = "Send `Authorization: Bearer <token>` with every MCP request. \
 You get a token by calling the `connect_agent` tool with a one-time code from a human.";
+/// The JSON-RPC code for a protocol request (not a tool call) from a caller with no credentials.
+const UNAUTHENTICATED_CODE: i32 = -32001;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 /// The MCP endpoint. A query string that asks for an unknown toolset is refused
@@ -919,8 +924,67 @@ impl ServerHandler for Zirkular {
         Ok(info)
     }
 
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let resources = match self.scope(&context).await?.0 {
+            Caller::Member => vec![skill::resource()],
+            Caller::Visitor => Vec::new(),
+        };
+        Ok(ListResourcesResult::with_all_items(resources))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        self.require_member(&context).await?;
+        match skill::contents(&request.uri) {
+            Some(contents) => Ok(ReadResourceResult::new(vec![contents]).into()),
+            None => Err(ErrorData::resource_not_found(
+                format!("no resource at {}", request.uri),
+                None,
+            )),
+        }
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, ErrorData> {
+        let skills = match self.scope(&context).await?.0 {
+            Caller::Member => vec![skill::skill()],
+            Caller::Visitor => Vec::new(),
+        };
+        Ok(ListSkillsResult::with_all_items(skills))
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, ErrorData> {
+        self.require_member(&context).await?;
+        if request.uri != skill::URI {
+            return Err(ErrorData::invalid_params(
+                format!("no skill at {}", request.uri),
+                None,
+            ));
+        }
+        Ok(GetSkillResult::new(skill::skill()))
+    }
+
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .enable_skills()
+            .build();
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("zirkular", env!("CARGO_PKG_VERSION")))
     }
 }
@@ -941,6 +1005,18 @@ impl Zirkular {
             Caller::Visitor
         };
         Ok((caller, filter))
+    }
+
+    /// Skill reads need a signed-in caller, like every other call but `connect_agent`.
+    async fn require_member(&self, ctx: &RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        match self.scope(ctx).await?.0 {
+            Caller::Member => Ok(()),
+            Caller::Visitor => Err(ErrorData::new(
+                ErrorCode(UNAUTHENTICATED_CODE),
+                format!("not signed in. {SIGN_IN_HINT}"),
+                Some(json!({"code": UNAUTHENTICATED})),
+            )),
+        }
     }
 
     fn visible_tools(caller: Caller, filter: &Filter) -> Vec<Tool> {
