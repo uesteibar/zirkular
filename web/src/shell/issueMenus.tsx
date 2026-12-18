@@ -73,14 +73,10 @@ export const epicItems = (r: Replica, projectId: string): MenuItem[] => [
 
 export const labelItems = (r: Replica): MenuItem[] => r.labels.map((l) => ({ id: l, label: l, lead: <span className="dot" /> }))
 
-/** The simple property menus. The full custom dropdowns replace these in the board increment. */
-/** A menu opened from a board card hangs from the card's bottom edge, so the card being edited stays readable. */
-const BOARD_CARD = '.kcard'
-
-export function openIssueMenu(kind: IssueMenuKind, key: string, button: Element) {
-  const anchor = button.closest(BOARD_CARD) ?? button
+/** A property menu hangs from the control that opened it, on a card as in a row or the rail. */
+export function openIssueMenu(kind: IssueMenuKind, key: string, control: Element) {
   const cfg = issueMenuConfig(kind, key)
-  if (cfg) openMenu(anchor, cfg)
+  if (cfg) openMenu(control, cfg)
 }
 
 /** The picker of one property of one issue: what the rail, the rows and the context menu all open. */

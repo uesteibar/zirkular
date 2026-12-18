@@ -98,7 +98,8 @@ export function useGlobalKeys() {
         const scope = isIssueRoute(route)
           ? document.querySelector(window.innerWidth <= 760 ? '.mprops' : '.props')
           : document.querySelector(`.row[data-key="${issueKey}"], .kcard[data-key="${issueKey}"]`)
-        const anchor = scope?.querySelector(`[data-menu="${kind}"]`) ?? scope?.querySelector('button') ?? scope
+        // The menu hangs from the property's control; a property the card or row does not show hangs from the card or row.
+        const anchor = scope?.querySelector(`[data-menu="${kind}"]`) ?? scope
         if (anchor) {
           e.preventDefault()
           openIssueMenu(kind, issueKey, anchor)
