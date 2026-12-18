@@ -247,6 +247,11 @@ def is_wake_event(event, me_id):
         )
     if kind == "issue.created":
         return payload.get("assignee_id") == me_id
+    if kind == "issue.text_settled":
+        # The server also sends it to members the edit mentioned. Only the
+        # assignee and the holder of the claim are woken by it.
+        owners = payload.get("owners")
+        return isinstance(owners, list) and me_id in owners
     return False
 
 
@@ -324,6 +329,9 @@ def format_event_lines(event, me, names):
         return lines
     if kind == "issue.created":
         return ["%s · assigned to you by %s" % (key, name)]
+    if kind == "issue.text_settled":
+        field = "title" if payload.get("field") == "title" else "description"
+        return ["%s · %s edited the %s" % (key, name, field)]
     if kind == "issue.released":
         return ["%s · claim released by %s" % (key, name)]
     if kind == "issue.deleted":

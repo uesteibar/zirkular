@@ -119,6 +119,19 @@ class FakeZirkular:
             {field: {"from": before, "to": after}},
         )
 
+    def settled(self, key, field, owners, mentions=None, actor="u_unai"):
+        return self._add_event(
+            actor,
+            "issue.text_settled",
+            key,
+            {
+                "field": field,
+                "through": self.seq,
+                "mentions": mentions or [],
+                "owners": owners,
+            },
+        )
+
     def create_issue_assigned(self, key, assignee_id, actor="u_unai"):
         return self._add_event(
             actor,
@@ -447,13 +460,60 @@ class ZkWaitTests(unittest.TestCase):
                 text += letter
             server.edit_text("ZIR-1", "title", "Old", "New")
             time.sleep(0.3)
-            self.assertIsNone(proc.poll(), "an edit woke it")
+            self.assertIsNone(proc.poll(), "a save woke it")
             server.comment("ZIR-1", "u_unai", "done typing")
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
             self.assertEqual(
                 out.strip().splitlines(),
                 ['ZIR-1 · Unai commented: "done typing"', "next: act, then run zk-wait again"],
+            )
+
+    def test_a_settled_edit_of_an_issue_that_is_mine_wakes_once_per_run(self):
+        with FakeZirkular() as server:
+            cursor = self.cursor_path()
+            proc = self.spawn(server, cursor=cursor, timeout=3)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            server.edit_text("ZIR-9", "description", "", "Hel")
+            server.edit_text("ZIR-9", "description", "Hel", "Hello")
+            time.sleep(0.3)
+            self.assertIsNone(proc.poll(), "the saves woke it")
+            server.settled("ZIR-9", "description", owners=[server.me_id])
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                ["ZIR-9 · Unai edited the description", "next: act, then run zk-wait again"],
+            )
+
+    def test_a_settled_title_says_title(self):
+        with FakeZirkular() as server:
+            cursor = self.cursor_path()
+            proc = self.spawn(server, cursor=cursor, timeout=3)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            server.settled("ZIR-9", "title", owners=[server.me_id])
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                ["ZIR-9 · Unai edited the title", "next: act, then run zk-wait again"],
+            )
+
+    def test_my_own_settled_edit_and_one_that_only_mentions_me_never_wake(self):
+        with FakeZirkular() as server:
+            cursor = self.cursor_path()
+            proc = self.spawn(server, cursor=cursor, timeout=3)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            server.settled("ZIR-9", "description", owners=[server.me_id], actor=server.me_id)
+            server.settled("ZIR-9", "description", owners=["u_other"], mentions=[server.me_id])
+            time.sleep(0.3)
+            self.assertIsNone(proc.poll(), "it woke when it should not")
+            server.comment("ZIR-9", "u_unai", "now")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                ['ZIR-9 · Unai commented: "now"', "next: act, then run zk-wait again"],
             )
 
     def test_digest_is_capped_at_20_lines_newest_last(self):
