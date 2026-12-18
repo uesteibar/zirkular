@@ -74,7 +74,7 @@ Every event has `seq`, `at`, `actor`, `kind`, `issue_key` and `payload`. Kinds: 
     ),
     line(
         &["move_issue"],
-        "When you start an issue, move it to `in_progress` with `move_issue`; move it to `in_review` when you have something to check, and to `done` only if told to. \
+        "When you start an issue, move it to `in_progress` with `move_issue`; move it to `in_review` when you have something for a human to check, and to `done` when the work is done and nothing is left to check, or when a human tells you to. \
 Statuses: backlog, todo, in_progress, in_review, done, canceled. `before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \
 An issue assigned to an agent changes status only by that agent; anyone else can only move it to `backlog` (error `owned`).",
     ),
