@@ -89,9 +89,9 @@ elif argv[:2] == ["project", "show"]:
         for i, f in enumerate(p["folders"]):
             print(f"   {' *' if i == 0 else '  '} {f}")
 elif argv[:2] == ["project", "create"]:
-    name = argv[argv.index("--") + 1]
+    name, *folders = argv[argv.index("--") + 1:]
     slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-_") or "project"
-    save_projects(projects() + [{"slug": slug, "name": name, "folders": []}])
+    save_projects(projects() + [{"slug": slug, "name": name, "folders": folders}])
     print(f"Created project {slug} (p_2)")
 elif argv[:1] == ["chat"]:
     workdir = option("--in")
@@ -369,19 +369,40 @@ class StartTests(ZkAutoCase):
         self.once()
         by_prompt = {("ZIR-1" if "ZIR-1" in c["prompt"] else "BLD-1"): c for c in self.wait_chats(2)}
         self.assertEqual(by_prompt["ZIR-1"]["workdir"], str(self.folder))
-        self.assertEqual(by_prompt["BLD-1"]["workdir"], str(self.home))
+        self.assertEqual(by_prompt["BLD-1"]["workdir"], str(self.home / "zk-projects" / "building-admin"))
         self.assertIn("Project: Building Admin", by_prompt["BLD-1"]["prompt"])
         self.assertIn("Project: Zirkular", by_prompt["ZIR-1"]["prompt"])
 
-    def test_a_missing_hermes_project_is_created_without_a_folder(self):
+    def test_a_missing_hermes_project_is_created_with_its_own_folder_and_the_session_runs_there(self):
         self.board.add_issue("BLD-1")
         self.once()
-        self.wait_chats(1)
-        self.assertEqual(self.projects(), [{"slug": "building-admin", "name": "Building Admin", "folders": []}])
+        chat = self.wait_chats(1)[0]
+        folder = self.home / "zk-projects" / "building-admin"
+        self.assertTrue(folder.is_dir())
+        self.assertEqual(self.projects(), [{"slug": "building-admin", "name": "Building Admin",
+                                            "folders": [str(folder)]}])
         creates = [c for c in self.hermes_calls() if c.get("argv", [])[:2] == ["project", "create"]]
-        self.assertEqual(len(creates), 1)
-        self.assertEqual(creates[0]["argv"], ["project", "create", "--", "Building Admin"])  # no folder argument
-        self.assertEqual(self.chats()[0]["workdir"], str(self.home))
+        self.assertEqual([c["argv"] for c in creates], [["project", "create", "--", "Building Admin", str(folder)]])
+        self.assertLess(creates[0]["ts"], chat["ts"])
+        self.assertEqual(chat["workdir"], str(folder))
+        self.assertFalse(chat["resume"])
+
+    def test_the_next_issue_of_that_project_reuses_the_created_project(self):
+        self.board.add_issue("BLD-1")
+        self.board.add_issue("BLD-2")
+        self.once()
+        chats = self.wait_chats(2)
+        self.assertEqual({c["workdir"] for c in chats}, {str(self.home / "zk-projects" / "building-admin")})
+        self.assertEqual(len(self.projects()), 1)
+
+    def test_an_existing_project_without_a_folder_runs_in_the_profile_home_and_says_it_shows_under_home(self):
+        self.add_project("building-admin", "Building Admin")
+        self.board.add_issue("BLD-1")
+        self.once()
+        self.assertEqual(self.wait_chats(1)[0]["workdir"], str(self.home))
+        self.assertFalse((self.home / "zk-projects").exists())
+        log = self.state_dir / "BLD-1" / "zk-auto.log"
+        self.assertTrue(wait_for(lambda: log.exists() and "will show under Home" in log.read_text()))
 
     def test_hermes_project_is_matched_by_name_ignoring_case_and_punctuation(self):
         self.add_project("building-admin", "BUILDING admin", [self.folder])
@@ -479,9 +500,11 @@ class StartTests(ZkAutoCase):
         run = self.zk("status", "--profile", PROFILE)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("would start", run.stdout)
-        self.assertIn("new Hermes project 'Building Admin', no folder", run.stdout)
+        self.assertIn(f"new Hermes project 'Building Admin', folder {self.home / 'zk-projects' / 'building-admin'}",
+                      run.stdout)
         self.assertEqual(self.board.calls("POST", "/claim"), [])
         self.assertFalse((self.home / "projects.json").exists())
+        self.assertFalse((self.home / "zk-projects").exists())
 
 
 class WakeTests(ZkAutoCase):

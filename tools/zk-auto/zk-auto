@@ -10,9 +10,12 @@ key, or, if a session with that title exists, a resume of it.
 
 Projects: one harness project per Zirkular project, matched by name (case and
 punctuation do not matter; "Building Admin" matches `building-admin`). If the
-harness has none yet, zk-auto creates it, without a folder, on the first issue.
-A project with a folder runs its sessions in the primary folder. A project
-without one runs them in the profile home. Nothing here assumes code: a project
+harness has none yet, zk-auto creates it on the first issue, with its own empty
+folder <profile home>/zk-projects/<slug>, because Hermes attaches a session to a
+project through its folder. A project runs its sessions in its primary folder. A
+project somebody made without one runs them in the profile home, and the session
+shows under Home. An archived project is not matched: a new one is created.
+Nothing here assumes code: a project
 may be a freelance admin or a building's administration.
 
 Harness: `HermesHarness` is the only one. With the Hermes gateway running,
@@ -74,6 +77,7 @@ CLAIM_TTL = 24 * 3600
 EXIT_LOCAL, EXIT_TOKEN, EXIT_API = 1, 3, 4
 SERVICE_TEMPLATE = "zk-auto@.service"
 SERVICE_CMD_TIMEOUT = 60
+PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project zk-auto creates
 
 DEFAULT_PROMPT = """\
 Zirkular issue {key} is assigned to you and nobody had claimed it, so zk-auto started this session.
@@ -269,7 +273,7 @@ class Harness:
     find_session(title)              the live Session with that title, or None
     issue_sessions(prefix, key_re)   {issue key: Session} of live sessions titled <prefix><key>
     find_project(name)               the HarnessProject matching a Zirkular project name, or None
-    ensure_project(name)             find it, or create it without a folder
+    ensure_project(name)             find it, or create it with its own folder in the profile home
     workdir(project)                 where a new session for that project runs
     command(...)                     argv of the turn: a resume, or a new session
     new_session_id(line)             the id a new session announces on an output line, or None
@@ -391,13 +395,15 @@ class HermesHarness(Harness):
         project = self.find_project(name)
         if project:
             return project
-        run = self._hermes("project", "create", "--", name)
+        folder = self.home() / PROJECT_FOLDERS / slugify(name)
+        folder.mkdir(parents=True, exist_ok=True)
+        run = self._hermes("project", "create", "--", name, str(folder))
         if run.returncode != 0:
             raise HarnessError(f"`hermes project create` exited {run.returncode}: {run.stderr.strip()[:200]}")
         project = self.find_project(name)
         if not project:
             raise HarnessError(f"created Hermes project '{name}' but it is not in `hermes project list`")
-        log(f"created Hermes project '{project.name}' ({project.slug}), no folder")
+        log(f"created Hermes project '{project.name}' ({project.slug}) with its own folder {folder}")
         return project
 
     def workdir(self, project):
@@ -685,7 +691,8 @@ def plan_session(args, board, harness, key, resume):
         fcntl.flock(lock, fcntl.LOCK_EX)
         project = harness.ensure_project(name)
     if not project.folder:
-        log(f"{key}: Hermes project '{project.name}' has no folder; the session runs in {harness.home()}")
+        log(f"{key}: Hermes project '{project.name}' has no folder; the session runs in {harness.home()} "
+            f"and will show under Home, not under the project")
     return harness.workdir(project)
 
 
@@ -790,7 +797,8 @@ def describe_target(harness, project_name):
     except HarnessError as e:
         return f"-> {harness.label} project '{project_name}': cannot look it up ({e})"
     if not project:
-        return f"-> new {harness.label} project '{project_name}', no folder; runs in {harness.home()}"
+        return (f"-> new {harness.label} project '{project_name}', folder "
+                f"{harness.home() / PROJECT_FOLDERS / slugify(project_name)}")
     where = project.folder or f"no folder; runs in {harness.home()}"
     return f"-> {harness.label} project '{project.name}' ({where})"
 
