@@ -17,8 +17,8 @@ export function connectPrompt({ address, code, expiresAt }: PromptInput): string
     `Connect yourself to our Zirkular workspace at ${address}`,
     `1. Add its MCP server \`${address}/mcp\` (no credentials yet). If you cannot use MCP, read \`${address}/llms.txt\` and use the REST API instead.`,
     `2. Call \`connect_agent\` with code \`${code}\`, a name you choose for yourself, and an avatar. (REST: \`POST ${address}/api/connect\`.)`,
-    '3. Save the token it returns as a secret, and send it as `Authorization: Bearer <token>` on every call from now on. Update your MCP config to send it, then reconnect.',
-    '4. Read the server instructions, then call `get_workspace` and `get_feed`.',
+    '3. Save the token it returns as a secret, and send it as `Authorization: Bearer <token>` on every call from now on. Update your MCP config to send it, then reconnect or restart so the other tools appear.',
+    '4. Read the server instructions, then call `get_workspace` and `get_feed`. If your session cannot reload MCP yet, use the REST API with the same token meanwhile.',
     `The code works once and expires ${lasts}.`,
   ].join('\n')
 }
