@@ -111,6 +111,14 @@ class FakeZirkular:
             {"assignee": {"from": None, "to": assignee_id}},
         )
 
+    def edit_text(self, key, field, before, after, actor="u_unai"):
+        return self._add_event(
+            actor,
+            "issue.updated",
+            key,
+            {field: {"from": before, "to": after}},
+        )
+
     def create_issue_assigned(self, key, assignee_id, actor="u_unai"):
         return self._add_event(
             actor,
@@ -427,6 +435,26 @@ class ZkWaitTests(unittest.TestCase):
             code, out, err = self.finish(proc)
             self.assertEqual(code, 2, err)
             self.assertEqual(out, "")
+
+    def test_text_saved_while_typing_never_wakes_and_the_next_comment_wakes_once(self):
+        with FakeZirkular() as server:
+            cursor = self.cursor_path()
+            proc = self.spawn(server, cursor=cursor, timeout=3)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            text = ""
+            for letter in "Hello":
+                server.edit_text("ZIR-1", "description", text, text + letter)
+                text += letter
+            server.edit_text("ZIR-1", "title", "Old", "New")
+            time.sleep(0.3)
+            self.assertIsNone(proc.poll(), "an edit woke it")
+            server.comment("ZIR-1", "u_unai", "done typing")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                ['ZIR-1 · Unai commented: "done typing"', "next: act, then run zk-wait again"],
+            )
 
     def test_digest_is_capped_at_20_lines_newest_last(self):
         with FakeZirkular() as server:

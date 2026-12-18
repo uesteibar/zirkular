@@ -924,3 +924,45 @@ async fn a_move_result_leaves_out_the_reorder_event_but_the_log_keeps_it() {
         .collect();
     assert_eq!(kinds, vec!["issue.updated"]);
 }
+
+#[tokio::test]
+async fn saves_made_while_typing_read_as_one_edit_in_the_history_and_the_feed() {
+    let c = Client::app();
+    let reader = c.another("Forge");
+    let project = c.project("ZIR").await;
+    let key = c.issue(&project, "T", "todo").await;
+    c.patch(
+        &format!("/api/issues/{key}"),
+        json!({"assignee_id": reader.id}),
+    )
+    .await;
+    for text in ["H", "He", "Hey"] {
+        let (status, _) = c
+            .patch(&format!("/api/issues/{key}"), json!({"description": text}))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (_, issue) = c.get(&format!("/api/issues/{key}")).await;
+    let edits: Vec<_> = issue["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "issue.updated" && e["payload"].get("description").is_some())
+        .collect();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(
+        edits[0]["payload"]["description"],
+        json!({"from": "", "to": "Hey"})
+    );
+
+    let (_, feed) = reader.get("/api/me/events?limit=100").await;
+    let described: Vec<_> = feed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "issue.updated" && e["payload"].get("description").is_some())
+        .collect();
+    assert_eq!(described.len(), 1);
+    assert_eq!(described[0]["payload"]["description"]["to"], "Hey");
+}

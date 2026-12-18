@@ -3,6 +3,7 @@ pub mod api;
 pub mod apply;
 pub mod auth;
 pub mod cli;
+pub mod coalesce;
 pub mod error;
 pub mod events;
 pub mod hub;

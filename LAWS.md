@@ -39,6 +39,17 @@ Rules that no change may break. Each law has a property test in
     agent. Anyone else can only move it to Backlog. Reordering inside a status,
     pausing, reassigning and every other edit stay free.
 
+## Reads that fold the log
+
+The laws above are about the log and the store, which stay raw. Two reads fold
+runs of text saved while typing (`src/coalesce.rs`): the issue history and the
+member feed served by REST and MCP. Consecutive edits of one issue by one
+member, of the same single field (`title` or `description`), at most 10 minutes
+apart, with nothing else on the issue between them, read as one event: `from` of
+the first, `to` of the last, `seq` and `at` of the last. A run that was already
+read up to the cursor is not read again, so a later edit is always new. The sync
+stream is raw.
+
 ## Bend proofs
 
 `bend/` holds a small pure model of the log in Bend with machine-checked proofs of

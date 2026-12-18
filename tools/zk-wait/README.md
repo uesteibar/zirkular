@@ -10,3 +10,4 @@ After acting on the digest, run zk-wait again; it starts after the cursor and do
 Exit codes: 0 woke with a digest (act, then run again), 2 timeout, 3 token rejected, 4 other 4xx (message on stderr), 1 local config/usage error.
 Network errors and 5xx retry with backoff capped at 60 s; the token is never printed or logged.
 The digest prints at most 20 event lines, oldest first, then `next: act, then run zk-wait again`; `project.deleted` has no event key in the feed, so deleting a whole project does not wake it.
+Title and description edits never wake it (a human typing saves many times; the feed folds those saves into one event, and zk-wait ignores that event too). A comment, an answer or a status change does.

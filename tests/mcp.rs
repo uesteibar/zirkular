@@ -1419,7 +1419,8 @@ async fn get_issue_keeps_the_latest_history_and_says_what_it_left_out() {
             .ok(
                 &forge,
                 "update_issue",
-                json!({"key": key, "title": format!("T{n}")}),
+                // Two fields at once, so the saves are not folded into one.
+                json!({"key": key, "title": format!("T{n}"), "description": format!("D{n}")}),
             )
             .await;
     }

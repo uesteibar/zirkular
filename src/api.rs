@@ -12,6 +12,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
+use crate::coalesce;
 use crate::error::{Error, Result};
 use crate::model::{Command, Event, IssueDraft, IssuePatch, Member, Status};
 use crate::server::{blocking, json_body, AppState, Auth};
@@ -417,7 +418,7 @@ async fn issue(
         let issue = store.issue(&key)?.ok_or_else(|| not_found("issue", &key))?;
         let comments = store.comments(&key)?;
         let requests = store.issue_requests(&key)?;
-        let history = store.issue_history(&key)?;
+        let history = coalesce::history(&*store, &key)?;
         Ok((issue, comments, requests, history))
     })
     .await?;
@@ -632,7 +633,7 @@ async fn my_events(
         .clamp(1, MAX_FEED_LIMIT);
     let store = state.store.clone();
     Ok(Json(
-        blocking(move || store.feed(&me.id, after, limit)).await?,
+        blocking(move || coalesce::feed(&*store, &me.id, after, limit)).await?,
     ))
 }
 
