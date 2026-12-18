@@ -35,7 +35,7 @@ pub fn routes() -> Router<AppState> {
             patch(update_project).delete(delete_project),
         )
         .route("/api/projects/{id}/epics", get(epics).post(create_epic))
-        .route("/api/epics/{id}", patch(update_epic))
+        .route("/api/epics/{id}", patch(update_epic).delete(delete_epic))
         .route("/api/labels", get(labels).post(create_label))
         .route("/api/issues", get(issues).post(create_issue))
         .route(
@@ -138,12 +138,6 @@ async fn create_project(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Rename {
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Renamed {
     name: Option<String>,
 }
@@ -207,15 +201,36 @@ async fn epics(
     Ok(Json(json!(epics)))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewEpic {
+    name: String,
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EpicPatch {
+    name: Option<String>,
+    description: Option<String>,
+}
+
 async fn create_epic(
     Auth(me): Auth,
     State(state): State<AppState>,
     Path(project_id): Path<String>,
-    body: Body<Rename>,
+    body: Body<NewEpic>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let Rename { name } = json_body(body)?;
+    let NewEpic { name, description } = json_body(body)?;
     let events = state
-        .apply(&me, Command::CreateEpic { project_id, name })
+        .apply(
+            &me,
+            Command::CreateEpic {
+                project_id,
+                name,
+                description,
+            },
+        )
         .await?;
     let id = payload_id(&events)?;
     let store = state.store.clone();
@@ -227,21 +242,32 @@ async fn update_epic(
     Auth(me): Auth,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    body: Body<Renamed>,
+    body: Body<EpicPatch>,
 ) -> Result<Json<Value>> {
-    let Renamed { name } = json_body(body)?;
+    let EpicPatch { name, description } = json_body(body)?;
     let events = state
         .apply(
             &me,
             Command::UpdateEpic {
                 id: id.clone(),
                 name,
+                description,
             },
         )
         .await?;
     let store = state.store.clone();
     let epic = blocking(move || store.epic(&id)).await?;
     Ok(changed("epic", epic, &events))
+}
+
+/// Human-only. The epic's issues stay in the project, without an epic.
+async fn delete_epic(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    state.apply(&me, Command::DeleteEpic { id }).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn payload_id(events: &[Event]) -> Result<String> {

@@ -16,10 +16,12 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 14] = [
+const MEMBER_TOOLS: [(&str, &str); 16] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
+    ("create_epic", "workspace"),
+    ("update_epic", "workspace"),
     ("list_issues", "issues"),
     ("get_issue", "issues"),
     ("create_issue", "issues"),
@@ -35,7 +37,7 @@ const MEMBER_TOOLS: [(&str, &str); 14] = [
 /// The one tool for a caller with no credentials.
 const VISITOR_TOOL: &str = "connect_agent";
 const READ_TOOLS: [&str; 4] = ["get_workspace", "list_issues", "get_issue", "get_feed"];
-const IDEMPOTENT_TOOLS: [&str; 2] = ["update_issue", "update_project"];
+const IDEMPOTENT_TOOLS: [&str; 3] = ["update_issue", "update_project", "update_epic"];
 const DESTRUCTIVE_TOOLS: [&str; 1] = ["delete_issue"];
 const MAX_DESCRIPTION: usize = 250;
 
@@ -521,9 +523,33 @@ async fn the_tour_calls_every_tool_the_server_lists() {
         )
         .await;
     assert_eq!(renamed["project"]["name"], "Zirkular 2");
+    let epic = tour
+        .ok(
+            &forge,
+            "create_epic",
+            json!({"project": "ZIR", "name": "Ingestion"}),
+        )
+        .await;
+    let epic_id = epic["epic"]["id"].as_str().unwrap().to_string();
+    let described = tour
+        .ok(
+            &forge,
+            "update_epic",
+            json!({"epic": epic_id, "description": "Everything that reads feeds"}),
+        )
+        .await;
+    assert_eq!(described["epic"]["name"], "Ingestion");
+    assert_eq!(
+        described["epic"]["description"],
+        "Everything that reads feeds"
+    );
     let workspace = tour
         .ok(&forge, "get_workspace", json!({"project": "ZIR"}))
         .await;
+    assert_eq!(
+        workspace["epics"][0]["description"],
+        "Everything that reads feeds"
+    );
     let forge_id = workspace["me"].as_str().unwrap().to_string();
     assert_eq!(workspace["projects"][0]["name"], "Zirkular 2");
 

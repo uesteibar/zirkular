@@ -23,6 +23,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (3, include_str!("migrations/0003_issues.sql")),
     (4, include_str!("migrations/0004_agents.sql")),
     (5, include_str!("migrations/0005_claims.sql")),
+    (6, include_str!("migrations/0006_epic_description.sql")),
 ];
 
 const MEMBER_COLUMNS: &str = "id, kind, name, short, avatar, email, role, created_at, revoked_at";
@@ -150,6 +151,14 @@ impl Tx for SqliteTx<'_> {
 
     fn epic(&mut self, id: &str) -> Result<Option<Epic>> {
         read::epic(&self.0, id)
+    }
+
+    fn epic_issue_keys(&mut self, epic_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT key FROM issues WHERE epic_id = ?1 ORDER BY project_id, number")?;
+        let rows = stmt.query_map([epic_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     fn label(&mut self, name: &str) -> Result<Option<String>> {

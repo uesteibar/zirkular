@@ -172,10 +172,17 @@ fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Dec
             tracker::update_project(tx, who, now, id, name.as_deref())
         }
         Command::DeleteProject { id } => tracker::delete_project(tx, who, now, id),
-        Command::CreateEpic { project_id, name } => {
-            tracker::create_epic(tx, who, now, project_id, name)
-        }
-        Command::UpdateEpic { id, name } => tracker::update_epic(tx, who, now, id, name.as_deref()),
+        Command::CreateEpic {
+            project_id,
+            name,
+            description,
+        } => tracker::create_epic(tx, who, now, project_id, name, description.as_deref()),
+        Command::UpdateEpic {
+            id,
+            name,
+            description,
+        } => tracker::update_epic(tx, who, now, id, name.as_deref(), description.as_deref()),
+        Command::DeleteEpic { id } => tracker::delete_epic(tx, who, now, id),
         Command::CreateLabel { name } => tracker::create_label(tx, who, now, name),
         Command::CreateIssue(draft) => tracker::create_issue(tx, who, now, draft),
         Command::UpdateIssue { key, patch } => tracker::update_issue(tx, who, now, key, patch),

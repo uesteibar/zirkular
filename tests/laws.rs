@@ -89,10 +89,15 @@ enum CommandSpec {
     CreateEpic {
         project: usize,
         name: String,
+        description: Option<String>,
     },
     UpdateEpic {
         epic: usize,
         name: Option<String>,
+        description: Option<String>,
+    },
+    DeleteEpic {
+        epic: usize,
     },
     CreateLabel {
         name: String,
@@ -334,9 +339,11 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
         1 => (index(), prop::option::of(text()))
             .prop_map(|(project, name)| CommandSpec::UpdateProject { project, name }),
         1 => index().prop_map(|project| CommandSpec::DeleteProject { project }),
-        2 => (index(), title()).prop_map(|(project, name)| CommandSpec::CreateEpic { project, name }),
-        1 => (index(), prop::option::of(text()))
-            .prop_map(|(epic, name)| CommandSpec::UpdateEpic { epic, name }),
+        2 => (index(), title(), prop::option::of(text()))
+            .prop_map(|(project, name, description)| CommandSpec::CreateEpic { project, name, description }),
+        2 => (index(), prop::option::of(text()), prop::option::of(text()))
+            .prop_map(|(epic, name, description)| CommandSpec::UpdateEpic { epic, name, description }),
+        1 => index().prop_map(|epic| CommandSpec::DeleteEpic { epic }),
         3 => label_name().prop_map(|name| CommandSpec::CreateLabel { name }),
         14 => (
             index(),
@@ -652,14 +659,25 @@ impl CommandSpec {
                 name: name.clone(),
             },
             CommandSpec::DeleteProject { project: p } => Command::DeleteProject { id: project(*p) },
-            CommandSpec::CreateEpic { project: p, name } => Command::CreateEpic {
+            CommandSpec::CreateEpic {
+                project: p,
+                name,
+                description,
+            } => Command::CreateEpic {
                 project_id: project(*p),
                 name: name.clone(),
+                description: description.clone(),
             },
-            CommandSpec::UpdateEpic { epic: e, name } => Command::UpdateEpic {
+            CommandSpec::UpdateEpic {
+                epic: e,
+                name,
+                description,
+            } => Command::UpdateEpic {
                 id: epic(*e),
                 name: name.clone(),
+                description: description.clone(),
             },
+            CommandSpec::DeleteEpic { epic: e } => Command::DeleteEpic { id: epic(*e) },
             CommandSpec::CreateLabel { name } => Command::CreateLabel { name: name.clone() },
             CommandSpec::CreateIssue {
                 project: p,
@@ -1515,6 +1533,46 @@ proptest! {
         }
     }
 
+    /// Law 11. A deleted epic is gone from the read model, its issues stay
+    /// without it (each leaves by its own `issue.updated`, in the same
+    /// command), and nothing refers to it afterwards.
+    #[test]
+    fn law_11_a_deleted_epic_keeps_its_issues_without_an_epic(steps in steps()) {
+        let store = run(&steps, |_, _| {});
+        let events = log(&store);
+        let world = store.snapshot().unwrap();
+        for deleted in events.iter().filter(|e| e.kind == events::EPIC_DELETED) {
+            let id = deleted.payload["id"].as_str().unwrap();
+            prop_assert!(store.epic(id).unwrap().is_none());
+            prop_assert!(world.epics.iter().all(|e| e.id != id));
+            prop_assert!(world.issues.iter().all(|i| i.epic_id.as_deref() != Some(id)));
+            let left: Vec<&Event> = events
+                .iter()
+                .filter(|e| e.seq < deleted.seq && e.at == deleted.at)
+                .filter(|e| e.kind == events::ISSUE_UPDATED)
+                .filter(|e| e.payload["epic"]["from"].as_str() == Some(id))
+                .collect();
+            prop_assert_eq!(deleted.payload["issues"].as_i64(), Some(left.len() as i64));
+            for update in left {
+                prop_assert!(update.payload["epic"]["to"].is_null());
+                prop_assert_eq!(update.actor.as_str(), deleted.actor.as_str());
+                let key = update.issue_key.as_deref().unwrap();
+                // Deleted since, with its issue or its project: otherwise it is still there.
+                let removed = removal_seq(&events, key).is_some();
+                prop_assert!(removed || store.issue(key).unwrap().is_some(), "{key} lost with its epic");
+            }
+            prop_assert!(
+                events
+                    .iter()
+                    .filter(|e| e.seq > deleted.seq)
+                    .all(|e| e.payload["id"].as_str() != Some(id)
+                        && e.payload["epic_id"].as_str() != Some(id)
+                        && e.payload["epic"]["to"].as_str() != Some(id)),
+                "{id} has an event after its delete"
+            );
+        }
+    }
+
     /// Law 11. Keys: an issue key is `<project key>-<n>`, numbers run 1, 2, 3...
     /// per project in creation order, no key is ever reused, and the project
     /// key never changes.
@@ -1708,6 +1766,7 @@ fn human_only(command: &Command) -> bool {
             | Command::PauseIssue { .. }
             | Command::ResumeIssue { .. }
             | Command::DeleteProject { .. }
+            | Command::DeleteEpic { .. }
     )
 }
 

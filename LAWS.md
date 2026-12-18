@@ -14,7 +14,7 @@ Rules that no change may break. Each law has a property test in
    when writes happen between pages.
 5. **Feed relevance.** An actor's feed never contains events the actor caused, nor `issue.ranked`.
 6. **Human-only.** Answering a request, pausing/resuming, inviting, creating
-   connect codes and revoking succeed only for humans. Requests only go to humans.
+   connect codes, revoking and deleting a project or an epic succeed only for humans. Requests only go to humans.
 7. **Parity.** Every other command gives the same result for an agent as for a
    human.
 8. **Order.** Within one status of one project, issue ranks are unique and
@@ -29,7 +29,9 @@ Rules that no change may break. Each law has a property test in
     no issue, comments, requests or inbox entry, and no event after
     `issue.deleted` refers to it. The log keeps the history. Project keys are
     never reused either: a deleted project takes its issues with it, leaves no
-    trace in any projection, and its key stays taken.
+    trace in any projection, and its key stays taken. A deleted epic leaves the
+    projection and its issues stay, without an epic: each leaves it by its own
+    `issue.updated`, in the same command as `epic.deleted`.
 12. **Claims.** An issue has at most one active claim. A claim never outlives
     its issue's Done, Canceled or deletion, and claiming changes nothing but the
     claim: not the assignee, status, rank or `updated_at`. The read model shows

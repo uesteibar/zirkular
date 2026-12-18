@@ -15,6 +15,7 @@ pub const PROJECT_UPDATED: &str = "project.updated";
 pub const PROJECT_DELETED: &str = "project.deleted";
 pub const EPIC_CREATED: &str = "epic.created";
 pub const EPIC_UPDATED: &str = "epic.updated";
+pub const EPIC_DELETED: &str = "epic.deleted";
 pub const LABEL_CREATED: &str = "label.created";
 pub const ISSUE_CREATED: &str = "issue.created";
 pub const ISSUE_UPDATED: &str = "issue.updated";
@@ -87,6 +88,9 @@ pub struct EpicCreated {
     pub id: EpicId,
     pub project_id: ProjectId,
     pub name: String,
+    /// Absent in events written before epics had one.
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +98,18 @@ pub struct EpicUpdated {
     pub id: EpicId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Change>,
+}
+
+/// What was deleted, so the event reads without the epic, which is gone. Its
+/// issues stay: each one has its own `issue.updated` before this event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpicDeleted {
+    pub id: EpicId,
+    pub project_id: ProjectId,
+    pub name: String,
+    pub issues: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

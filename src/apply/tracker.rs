@@ -4,8 +4,8 @@ use super::claims::release_on_close;
 use super::{changed, required, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{
-    self, CommentCreated, Delta, EpicCreated, EpicUpdated, IssueCreated, IssueDeleted, IssueRanked,
-    IssueUpdated, LabelCreated, ProjectCreated, ProjectDeleted, ProjectUpdated,
+    self, CommentCreated, Delta, EpicCreated, EpicDeleted, EpicUpdated, IssueCreated, IssueDeleted,
+    IssueRanked, IssueUpdated, LabelCreated, ProjectCreated, ProjectDeleted, ProjectUpdated,
 };
 use crate::model::{
     sorted_labels, Epic, EpicId, Issue, IssueDraft, IssuePatch, Kind, LaneEntry, MemberId, Project,
@@ -16,6 +16,7 @@ use crate::store::Tx;
 
 const MAX_NAME_CHARS: usize = 120;
 const MAX_TITLE_CHARS: usize = 300;
+const MAX_EPIC_DESCRIPTION_CHARS: usize = 1_000;
 const MAX_TEXT_CHARS: usize = 100_000;
 const MENTION_OPEN: &str = "@{";
 const MIN_KEY_CHARS: usize = 2;
@@ -30,6 +31,17 @@ fn name_field(value: &str, field: &str) -> Result<String> {
         )));
     }
     Ok(value)
+}
+
+/// An epic's description: trimmed, may be empty.
+fn epic_description(value: &str) -> Result<String> {
+    let value = value.trim();
+    if value.chars().count() > MAX_EPIC_DESCRIPTION_CHARS {
+        return Err(Error::Invalid(format!(
+            "description must have at most {MAX_EPIC_DESCRIPTION_CHARS} characters"
+        )));
+    }
+    Ok(value.to_string())
 }
 
 /// Upper case letters and digits, starting with a letter: `ZIR`, `REF2`.
@@ -135,12 +147,14 @@ pub(super) fn create_epic(
     now: i64,
     project_id: &str,
     name: &str,
+    description: Option<&str>,
 ) -> Result<Decision> {
     let project = find_project(tx, project_id)?;
     let payload = EpicCreated {
         id: format!("e_{}", crate::auth::random_hex(6)),
         project_id: project.id,
         name: name_field(name, "name")?,
+        description: epic_description(description.unwrap_or(""))?,
     };
     Ok(Decision {
         events: vec![who.event(now, events::EPIC_CREATED, &payload)?],
@@ -154,18 +168,58 @@ pub(super) fn update_epic(
     now: i64,
     id: &str,
     name: Option<&str>,
+    description: Option<&str>,
 ) -> Result<Decision> {
     let epic = find_epic(tx, id)?;
     let name = match name {
         Some(name) => changed(&epic.name, name_field(name, "name")?),
         None => None,
     };
-    if name.is_none() {
+    let description = match description {
+        Some(text) => changed(&epic.description, epic_description(text)?),
+        None => None,
+    };
+    if name.is_none() && description.is_none() {
         return Ok(Decision::default());
     }
-    let payload = EpicUpdated { id: epic.id, name };
+    let payload = EpicUpdated {
+        id: epic.id,
+        name,
+        description,
+    };
     Ok(Decision {
         events: vec![who.event(now, events::EPIC_UPDATED, &payload)?],
+        ..Decision::default()
+    })
+}
+
+/// Human-only, like deleting a project. The issues stay in the project with no
+/// epic: each leaves it by its own `issue.updated` (so its history and its
+/// involved members' feeds show it), then `epic.deleted` closes the epic.
+pub(super) fn delete_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<Decision> {
+    who.require_human()?;
+    let epic = find_epic(tx, id)?;
+    let keys = tx.epic_issue_keys(&epic.id)?;
+    let mut events = Vec::with_capacity(keys.len() + 1);
+    for key in &keys {
+        let update = IssueUpdated {
+            epic: Some(Delta {
+                from: Some(epic.id.clone()),
+                to: None,
+            }),
+            ..IssueUpdated::default()
+        };
+        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(key), &update)?);
+    }
+    let payload = EpicDeleted {
+        issues: i64::try_from(keys.len()).unwrap_or(i64::MAX),
+        id: epic.id,
+        project_id: epic.project_id,
+        name: epic.name,
+    };
+    events.push(who.event(now, events::EPIC_DELETED, &payload)?);
+    Ok(Decision {
+        events,
         ..Decision::default()
     })
 }
@@ -513,7 +567,7 @@ fn delta<T: PartialEq + Clone>(from: &T, to: T) -> Option<Delta<T>> {
 mod tests {
     use crate::apply::apply;
     use crate::events::{
-        EPIC_CREATED, EPIC_UPDATED, LABEL_CREATED, PROJECT_CREATED, PROJECT_UPDATED,
+        EPIC_CREATED, EPIC_DELETED, EPIC_UPDATED, LABEL_CREATED, PROJECT_CREATED, PROJECT_UPDATED,
     };
     use crate::model::{Actor, Command, Event};
     use crate::store::{SqliteStore, Store};
@@ -655,6 +709,7 @@ mod tests {
             Command::CreateEpic {
                 project_id: project_id.clone(),
                 name: "Web app".into(),
+                description: None,
             },
         )
         .unwrap();
@@ -668,6 +723,7 @@ mod tests {
             Command::UpdateEpic {
                 id: epic_id.clone(),
                 name: Some("Web".into()),
+                description: None,
             },
         )
         .unwrap();
@@ -678,10 +734,12 @@ mod tests {
             Command::CreateEpic {
                 project_id: "nope".into(),
                 name: "X".into(),
+                description: None,
             },
             Command::UpdateEpic {
                 id: "nope".into(),
                 name: Some("X".into()),
+                description: None,
             },
         ] {
             assert_eq!(run(&store, &actor, command).unwrap_err(), "not_found");
@@ -689,8 +747,132 @@ mod tests {
         let blank = Command::CreateEpic {
             project_id,
             name: " ".into(),
+            description: None,
         };
         assert_eq!(run(&store, &actor, blank).unwrap_err(), "invalid");
+    }
+
+    #[test]
+    fn an_epic_has_a_description_that_anyone_can_set_and_a_no_op_writes_nothing() {
+        let store = store();
+        let actor = agent(&store);
+        let project_id = project(&store, &actor, "ZIR");
+        let created = run(
+            &store,
+            &actor,
+            Command::CreateEpic {
+                project_id,
+                name: "Web".into(),
+                description: Some("  The web app  ".into()),
+            },
+        )
+        .unwrap();
+        let id = created[0].payload["id"].as_str().unwrap().to_string();
+        assert_eq!(store.epic(&id).unwrap().unwrap().description, "The web app");
+
+        let update = |description: &str| Command::UpdateEpic {
+            id: id.clone(),
+            name: None,
+            description: Some(description.into()),
+        };
+        let edited = run(&store, &actor, update("Sign-in and settings")).unwrap();
+        assert_eq!(edited[0].kind, EPIC_UPDATED);
+        assert_eq!(edited[0].payload["description"]["from"], "The web app");
+        assert_eq!(
+            store.epic(&id).unwrap().unwrap().description,
+            "Sign-in and settings"
+        );
+        assert!(run(&store, &actor, update("Sign-in and settings"))
+            .unwrap()
+            .is_empty());
+
+        // An empty description is allowed: it clears the text.
+        run(&store, &actor, update("")).unwrap();
+        assert_eq!(store.epic(&id).unwrap().unwrap().description, "");
+    }
+
+    #[test]
+    fn deleting_an_epic_is_for_humans_and_its_issues_stay_without_an_epic() {
+        let w = World::new();
+        let epic = w
+            .do_as(
+                &w.human,
+                Command::CreateEpic {
+                    project_id: w.project_id.clone(),
+                    name: "Ingestion".into(),
+                    description: None,
+                },
+            )
+            .unwrap()[0]
+            .payload["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let inside = |title: &str| {
+            w.do_as(
+                &w.human,
+                Command::CreateIssue(IssueDraft {
+                    epic_id: Some(epic.clone()),
+                    ..w.draft(title)
+                }),
+            )
+            .unwrap()[0]
+                .issue_key
+                .clone()
+                .unwrap()
+        };
+        let (a, b) = (inside("A"), inside("B"));
+        let outside = w.create("C", Status::Backlog);
+        let before = w.store.issue(&a).unwrap().unwrap();
+
+        let delete = Command::DeleteEpic { id: epic.clone() };
+        assert_eq!(w.do_as(&w.agent, delete.clone()).unwrap_err(), "human_only");
+        assert!(w.store.epic(&epic).unwrap().is_some());
+
+        let events = w.do_as(&w.human, delete.clone()).unwrap();
+        let kinds: Vec<_> = events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, [ISSUE_UPDATED, ISSUE_UPDATED, EPIC_DELETED]);
+        assert_eq!(events[0].issue_key.as_deref(), Some(a.as_str()));
+        assert_eq!(events[0].payload["epic"]["from"], epic.as_str());
+        assert_eq!(events[0].payload["epic"]["to"], serde_json::Value::Null);
+        assert_eq!(events[1].issue_key.as_deref(), Some(b.as_str()));
+        assert_eq!(events[2].payload["id"], epic.as_str());
+        assert_eq!(events[2].payload["name"], "Ingestion");
+        assert_eq!(events[2].payload["issues"], 2);
+
+        assert!(w.store.epic(&epic).unwrap().is_none());
+        for key in [&a, &b] {
+            let issue = w.store.issue(key).unwrap().unwrap();
+            assert_eq!(issue.epic_id, None);
+        }
+        let after = w.store.issue(&a).unwrap().unwrap();
+        assert_eq!((after.status, after.rank), (before.status, before.rank));
+        assert_eq!(w.store.issue(&outside).unwrap().unwrap().epic_id, None);
+
+        assert_eq!(w.do_as(&w.human, delete).unwrap_err(), "not_found");
+    }
+
+    #[test]
+    fn deleting_an_empty_epic_writes_one_event() {
+        let w = World::new();
+        let epic = w
+            .do_as(
+                &w.human,
+                Command::CreateEpic {
+                    project_id: w.project_id.clone(),
+                    name: "Empty".into(),
+                    description: None,
+                },
+            )
+            .unwrap()[0]
+            .payload["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let events = w.do_as(&w.human, Command::DeleteEpic { id: epic }).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, EPIC_DELETED);
+        assert_eq!(events[0].payload["issues"], 0);
     }
 
     #[test]
@@ -987,6 +1169,7 @@ mod tests {
                 Command::CreateEpic {
                     project_id: w.project_id.clone(),
                     name: "Web".into(),
+                    description: None,
                 },
             )
             .unwrap()[0]
@@ -1030,6 +1213,7 @@ mod tests {
                 Command::CreateEpic {
                     project_id: other_project,
                     name: "Search".into(),
+                    description: None,
                 },
             )
             .unwrap()[0]

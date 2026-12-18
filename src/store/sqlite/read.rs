@@ -13,7 +13,7 @@ use crate::model::{
 use crate::store::{AssigneeFilter, IssueFilter, RequestFilter};
 
 const PROJECT_COLUMNS: &str = "id, key, name, next_number, created_at";
-const EPIC_COLUMNS: &str = "id, project_id, name, created_at";
+const EPIC_COLUMNS: &str = "id, project_id, name, description, created_at";
 
 fn project_from_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -30,7 +30,8 @@ fn epic_from_row(r: &Row) -> rusqlite::Result<Epic> {
         id: r.get(0)?,
         project_id: r.get(1)?,
         name: r.get(2)?,
-        created_at: r.get(3)?,
+        description: r.get(3)?,
+        created_at: r.get(4)?,
     })
 }
 

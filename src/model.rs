@@ -74,6 +74,7 @@ pub struct Epic {
     pub id: EpicId,
     pub project_id: ProjectId,
     pub name: String,
+    pub description: String,
     pub created_at: i64,
 }
 
@@ -582,10 +583,16 @@ pub enum Command {
     CreateEpic {
         project_id: ProjectId,
         name: String,
+        description: Option<String>,
     },
     UpdateEpic {
         id: EpicId,
         name: Option<String>,
+        description: Option<String>,
+    },
+    /// Remove an epic. Human-only. Its issues stay in the project, without an epic.
+    DeleteEpic {
+        id: EpicId,
     },
     /// Labels are workspace-wide names.
     CreateLabel {

@@ -4,9 +4,10 @@ use rusqlite::{params, Connection};
 
 use crate::error::{Error, Result};
 use crate::events::{
-    self, Change, CommentCreated, EpicCreated, EpicUpdated, IssueClaimed, IssueCreated,
-    IssueRanked, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked, MemberUpdated,
-    ProjectCreated, ProjectDeleted, ProjectUpdated, RequestAnswered, RequestCreated, TextSettled,
+    self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, IssueClaimed,
+    IssueCreated, IssueRanked, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked,
+    MemberUpdated, ProjectCreated, ProjectDeleted, ProjectUpdated, RequestAnswered, RequestCreated,
+    TextSettled,
 };
 use crate::model::{Answer, Event, RequestState};
 
@@ -101,8 +102,9 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         events::EPIC_CREATED => {
             let p: EpicCreated = serde_json::from_value(event.payload.clone())?;
             conn.execute(
-                "INSERT INTO epics (id, project_id, name, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![p.id, p.project_id, p.name, event.at],
+                "INSERT INTO epics (id, project_id, name, description, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![p.id, p.project_id, p.name, p.description, event.at],
             )?;
         }
         events::EPIC_UPDATED => {
@@ -113,6 +115,17 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     params![to, p.id],
                 )?;
             }
+            if let Some(Change { to, .. }) = p.description {
+                conn.execute(
+                    "UPDATE epics SET description = ?1 WHERE id = ?2",
+                    params![to, p.id],
+                )?;
+            }
+        }
+        // The epic's issues were taken out of it by their own `issue.updated`.
+        events::EPIC_DELETED => {
+            let p: EpicDeleted = serde_json::from_value(event.payload.clone())?;
+            conn.execute("DELETE FROM epics WHERE id = ?1", params![p.id])?;
         }
         events::LABEL_CREATED => {
             let p: LabelCreated = serde_json::from_value(event.payload.clone())?;
