@@ -1,5 +1,4 @@
 import { ProjectIcon } from '../ui/ProjectIcon'
-import { Fragment } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Link } from 'react-router'
 import { projectsPersonalFirst } from '../replica/personal'
@@ -51,16 +50,17 @@ export function Projects() {
       />
       <div className="content">
         <div className="page">
-          <div className="m-list">
-            {projects.map((p, k) => (
-              <Fragment key={p.id}>
-                <ProjectItem project={p} />
-                {/* The personal project is its own group at the top, set apart from the shared ones. */}
-                {p.owner_id === me && k < projects.length - 1 && <div className="m-div" role="separator" />}
-              </Fragment>
+          {/* The personal project is its own card at the top, set apart from the shared ones. */}
+          {[projects.filter((p) => p.owner_id === me), projects.filter((p) => p.owner_id !== me)]
+            .filter((group) => group.length)
+            .map((group) => (
+              <div className="m-list" key={group[0].id}>
+                {group.map((p) => (
+                  <ProjectItem key={p.id} project={p} />
+                ))}
+              </div>
             ))}
-            {!projects.length && <div className="m-role">No projects yet.</div>}
-          </div>
+          {!projects.length && <div className="m-role">No projects yet.</div>}
         </div>
       </div>
     </>

@@ -43,11 +43,6 @@
   margin-left: -4px;
   box-shadow: 0 0 0 1.5px var(--bg);
 }
-.m-div {
-  height: 10px;
-  background: var(--wash);
-  border-bottom: 1px solid var(--line);
-}
 .personal-people {
   position: relative;
 }

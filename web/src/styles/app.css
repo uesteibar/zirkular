@@ -391,6 +391,7 @@ code{font:var(--fs-sm)/1 var(--mono);background:var(--hover);border-radius:4px;p
 .m-list{border:1px solid var(--line);border-radius:11px;overflow:hidden}
 .m-row{display:grid;grid-template-columns:28px minmax(0,1fr) 72px 88px;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);text-decoration:none;transition:background .12s}
 .m-row:last-child{border-bottom:0}
+.m-list + .m-list{margin-top:12px}
 .m-row:hover{background:var(--wash)}
 .m-row.new{animation:flash 1.6s var(--ease)}
 .m-name{font-weight:500}
