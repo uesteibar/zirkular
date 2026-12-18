@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AnswerInput } from '../../replica/actions'
 import type { AgentRequest } from '../../replica/types'
 import { Icon } from '../../ui/icons'
@@ -7,12 +7,15 @@ import { Rich } from '../../ui/rich'
 import { useAutoGrow } from '../../ui/autogrow'
 import { recommendedFirst } from '../answerOptions'
 import { keyGuard } from '../keyGuard'
-import { answerSummary, askers } from '../requestGroups'
+import { answerNote, answerSummary, askers } from '../requestGroups'
 import { AnswerText, TYPE_ICON } from '../requests'
 import { answerForKey, neighbour, nextOpenId, openOf, recommendedPicks } from './groupModel'
 import { AnsweredBy, GroupBar, GroupHead, Pips, useAgentNames, useAnswers, useGroupKeys, type Group } from './shared'
 
 type Field = HTMLInputElement | HTMLTextAreaElement
+
+/** How long a line takes to open or fold; matches `--ag-reveal` in the stylesheet. */
+const REVEAL_MS = 150
 
 const recommendedLabel = (r: AgentRequest) => r.options.find((o) => o.recommended)?.label
 
@@ -25,7 +28,9 @@ export function AgendaDetail({ g, onAllSent, onEdge }: { g: Group; onAllSent: ()
   const ids = rs.map((r) => r.id)
   const { send, undo, undoable, accept } = useAnswers(rs)
   const [active, setActive] = useState<string | null>(openOf(rs)[0]?.id ?? null)
-  const field = useRef<Field>(null)
+  /** The answer field of each open line, so a line that folds cannot take the focus target of the next one. */
+  const fields = useRef(new Map<string, Field>())
+  const fieldOf = (id: string) => (el: Field | null) => void (el ? fields.current.set(id, el) : fields.current.delete(id))
   const list = useRef<HTMLDivElement>(null)
   const names = useAgentNames(askers(rs))
   const cur = rs.find((r) => r.id === active)
@@ -34,7 +39,7 @@ export function AgendaDetail({ g, onAllSent, onEdge }: { g: Group; onAllSent: ()
   useEffect(() => {
     if (!active) return
     const el = list.current?.querySelector<HTMLElement>(`[data-ag="${active}"]`)
-    const t = setTimeout(() => el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 30)
+    const t = setTimeout(() => el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), REVEAL_MS)
     return () => clearTimeout(t)
   }, [active])
 
@@ -76,12 +81,12 @@ export function AgendaDetail({ g, onAllSent, onEdge }: { g: Group; onAllSent: ()
       if (!cur) return
       const k = answerForKey(cur, n)
       if (k && 'send' in k) answer(cur, k.send)
-      else if (k) field.current?.focus()
+      else if (k) (active ? fields.current.get(active) : undefined)?.focus()
     },
     enter: () => {
       if (!cur) return moveTo(openOf(rs)[0]?.id ?? null)
       if (cur.state !== 'pending') return
-      if (cur.type === 'question') field.current?.focus()
+      if (cur.type === 'question') (active ? fields.current.get(active) : undefined)?.focus()
       else if (cur.type === 'choice') {
         const pick = recommendedPicks([cur])[0]
         if (pick) answer(cur, { kind: 'choose', index: pick.index })
@@ -103,7 +108,7 @@ export function AgendaDetail({ g, onAllSent, onEdge }: { g: Group; onAllSent: ()
               r={r}
               on={r.id === active}
               undoable={undoable(r)}
-              field={field}
+              field={fieldOf(r.id)}
               onToggle={() => moveTo(r.id === active ? null : r.id)}
               onAnswer={answer}
               onUndo={(x) => {
@@ -136,7 +141,7 @@ function Line({
   r: AgentRequest
   on: boolean
   undoable: boolean
-  field: RefObject<Field | null>
+  field: (el: Field | null) => void
   onToggle: () => void
   onAnswer: (r: AgentRequest, a: AnswerInput) => void
   onUndo: (r: AgentRequest) => void
@@ -153,7 +158,25 @@ function Line({
           {!on && (done ? <Answer r={r} undoable={undoable} onUndo={onUndo} /> : rec && <Recommended label={rec} />)}
         </span>
       </button>
-      {on && (done ? <ReadOnly r={r} undoable={undoable} onUndo={onUndo} /> : <Open r={r} field={field} onAnswer={onAnswer} />)}
+      <Reveal open={on}>{done ? <ReadOnly r={r} undoable={undoable} onUndo={onUndo} /> : <Open r={r} field={field} onAnswer={onAnswer} />}</Reveal>
+    </div>
+  )
+}
+
+/** Opens and folds its content with a short height transition. It keeps the last content while it folds. */
+function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open)
+  const last = useRef(children)
+  if (open) last.current = children
+  useEffect(() => {
+    if (open) return setMounted(true) as undefined
+    const t = setTimeout(() => setMounted(false), REVEAL_MS)
+    return () => clearTimeout(t)
+  }, [open])
+  if (!open && !mounted) return null
+  return (
+    <div className={'ag-reveal' + (open ? '' : ' out')} inert={!open || undefined}>
+      <div className="ag-reveal-in">{last.current}</div>
     </div>
   )
 }
@@ -172,6 +195,7 @@ function Answer({ r, undoable, onUndo }: { r: AgentRequest; undoable: boolean; o
   return (
     <span className="ag-meta ans-l">
       <span className="ag-a">{answerSummary(r)}</span>
+      {answerNote(r) && <span className="ag-n">{answerNote(r)}</span>}
       <AnsweredBy r={r} />
       {undoable && <UndoLink onClick={() => onUndo(r)} />}
     </span>
@@ -207,7 +231,7 @@ function Body({ r }: { r: AgentRequest }) {
 }
 
 /** The open line: the question, then the answers as a compact list. */
-function Open({ r, field, onAnswer }: { r: AgentRequest; field: RefObject<Field | null>; onAnswer: (r: AgentRequest, a: AnswerInput) => void }) {
+function Open({ r, field, onAnswer }: { r: AgentRequest; field: (el: Field | null) => void; onAnswer: (r: AgentRequest, a: AnswerInput) => void }) {
   const agent = useMember(r.from)?.short ?? 'the agent'
   const [text, setText] = useState('')
   const area = useRef<HTMLTextAreaElement>(null)
@@ -230,7 +254,7 @@ function Open({ r, field, onAnswer }: { r: AgentRequest; field: RefObject<Field 
           <div className="ag-opt other">
             <span className="opt-n">{n + 1}</span>
             <input
-              ref={field as RefObject<HTMLInputElement>}
+              ref={field}
               className="other-in"
               placeholder="Something else…"
               aria-label="Something else: write your own answer"
@@ -263,7 +287,7 @@ function Open({ r, field, onAnswer }: { r: AgentRequest; field: RefObject<Field 
           ))}
           <div className="ag-opt other">
             <input
-              ref={field as RefObject<HTMLInputElement>}
+              ref={field}
               className="other-in"
               placeholder={`Add a note for ${agent} (optional)`}
               aria-label="Note"
@@ -283,7 +307,7 @@ function Open({ r, field, onAnswer }: { r: AgentRequest; field: RefObject<Field 
       <textarea
         ref={(el) => {
           area.current = el
-          ;(field as { current: Field | null }).current = el
+          field(el)
         }}
         className="note ag-note"
         rows={3}
@@ -332,10 +356,8 @@ function ReadOnly({ r, undoable, onUndo }: { r: AgentRequest; undoable: boolean;
           })}
         </ul>
       )}
-      <div className="ag-given">
-        <div className="ag-given-t">
-          <AnswerText r={r} />
-        </div>
+      <div className={'ag-given' + (a?.kind === 'choose' && !a.note ? ' bare' : '')}>
+        <div className="ag-given-t">{a?.kind === 'choose' && !a.note ? null : <AnswerText r={r} />}</div>
         <AnsweredBy r={r} />
         {undoable && <UndoLink onClick={() => onUndo(r)} />}
       </div>

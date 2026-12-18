@@ -208,6 +208,8 @@ export function useAnswers(rs: AgentRequest[]) {
 
 const TYPING = /^(input|textarea|select)$/i
 const CLICKABLE = /^(button|a)$/i
+/** A focused button or link keeps its Enter, except the row of the group being read: the list keeps focus after a click. */
+const ownsEnter = (t: HTMLElement) => CLICKABLE.test(t.tagName) && !t.matches('.ib-item.on')
 
 export type KeyHandlers = {
   /** ↑ ↓ J K. */
@@ -239,7 +241,7 @@ export function useGroupKeys(h: KeyHandlers) {
         if (keyGuard.blocked(Date.now(), e.repeat)) return
         e.preventDefault()
         ref.current.digit(Number(k))
-      } else if (k === 'enter' && ref.current.enter && !CLICKABLE.test(t.tagName)) {
+      } else if (k === 'enter' && ref.current.enter && !ownsEnter(t)) {
         if (keyGuard.blocked(Date.now(), e.repeat)) return
         e.preventDefault()
         ref.current.enter()
