@@ -139,8 +139,8 @@ export function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean
         <AvById id={issue.assignee_id} />
         <ClaimDot issue={issue} />
       </MenuButton>
-      <span className="time" data-tip={'Updated ' + abs(issue.updated_at)}>
-        {shortDate(issue.updated_at)}
+      <span className="time" data-tip={'Created ' + abs(issue.created_at)}>
+        {shortDate(issue.created_at)}
       </span>
     </div>
   )

@@ -9,7 +9,7 @@ import { requestNewIssue } from '../../shell/Topbar'
 import { Chevron, Icon, StatusIcon } from '../../ui/icons'
 import { Av, AvById, useMember } from '../../ui/people'
 import { useUi } from '../../ui/state'
-import { abs, shortDate, useNow } from '../../ui/time'
+import { useNow } from '../../ui/time'
 import { MenuButton, PausedMark, WaitingMark } from '../IssueRow'
 import { ParentCrumb, RelationMarks, useHasMarks } from '../issue/RelationMarks'
 import { BOARD_COLUMNS, canceledKey, doneKey, laneDefs, laneKey, type Grouping, type Lane } from './lanes'
@@ -32,7 +32,7 @@ export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
   const doneId = doneKey(scope)
   const lanes = laneDefs(view, projectId, issues, by)
   const columns = canceledOpen ? [...BOARD_COLUMNS, CANCELED] : BOARD_COLUMNS
-  const template = columns.map((s) => (s === 'done' && !doneOpen ? 'var(--donew)' : 'minmax(var(--colmin), 1fr)')).join(' ')
+  const template = columns.map((s) => (s === 'done' && !doneOpen ? 'var(--donew)' : 'minmax(var(--colmin), var(--colmax))')).join(' ')
   const open = columns.length - (doneOpen ? 0 : 1)
   const minWidth = `calc(${open} * var(--colmin) + ${doneOpen ? 0 : 1} * var(--donew) + ${gridExtraPx(columns.length)}px)`
   const canceled = issues.filter((i) => i.status === 'canceled').length
@@ -214,9 +214,6 @@ export function KCard({ issue, hideEpic }: { issue: Issue; hideEpic: boolean }) 
           ))}
         </div>
       )}
-      <div className="k-upd" data-tip={abs(issue.updated_at)}>
-        Updated {shortDate(issue.updated_at)}
-      </div>
     </div>
   )
 }

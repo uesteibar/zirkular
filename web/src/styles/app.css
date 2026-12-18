@@ -145,7 +145,7 @@ button.list-foot:focus-visible,button.k-foot:focus-visible{outline:2px solid #8e
 .group-btn b{color:var(--t1);font-weight:500}
 .group-btn .i{color:var(--t3)}
 .content.boardc{display:flex;flex-direction:column;overflow:hidden}
-.board{--colmin:240px;--donew:132px;--colgap:16px;--pad:18px;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative}
+.board{--colmin:240px;--colmax:360px;--donew:132px;--colgap:12px;--pad:18px;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative}
 .bgrid{display:grid;column-gap:var(--colgap);padding:0 var(--pad) var(--pad);align-content:start;min-height:100%;box-sizing:border-box}
 .bgrid.single{grid-template-rows:auto 1fr}
 .kh{position:sticky;top:0;z-index:3;background:#fff;display:flex;align-items:center;gap:8px;height:46px;margin-bottom:2px;padding:0 0 0 2px;font-weight:500;white-space:nowrap}
@@ -171,7 +171,7 @@ button.list-foot:focus-visible,button.k-foot:focus-visible{outline:2px solid #8e
 body.dragging .kcell.nodrop,body.dragging .kcell.nodrop *,body.dragging .lrows.nodrop,body.dragging .lrows.nodrop *{cursor:not-allowed!important}
 .kcell-done{background:transparent;border:1px solid transparent;padding:0;align-self:start;min-height:0}
 .kcell-done.over{background:#f1f1f3;border-color:#c9c9cf;box-shadow:none}
-.done-sum{all:unset;display:block;padding:6px 9px;border-radius:8px;font-size:12.5px;line-height:1.45;color:var(--t3);cursor:pointer}
+.done-sum{all:unset;display:block;padding:6px 9px;border-radius:8px;font-size:var(--fs-sm);line-height:1.45;color:var(--t3);cursor:pointer}
 .done-sum:hover{background:var(--hover)}
 .done-sum:focus-visible{outline:2px solid #8e8e98}
 .done-sum.kflash{animation:kflash 1.4s var(--ease)}
@@ -180,20 +180,20 @@ body.dragging .kcell.nodrop,body.dragging .kcell.nodrop *,body.dragging .lrows.n
 .k-top{display:flex;align-items:center;gap:6px;margin-bottom:7px;min-height:22px}
 .k-top .time{margin-left:auto}
 .k-top .add-chip{margin-left:2px}
-.k-title{font-size:13px;line-height:1.42;font-weight:500;color:var(--t1);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;text-wrap:pretty;padding:0 2px}
+.k-title{font-size:var(--fs-md);line-height:20px;font-weight:500;color:var(--t1);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;text-wrap:pretty;padding:0 2px}
 .k-meta{display:flex;flex-wrap:wrap;gap:5px;margin-top:12px}
 /* The hidden +label button must never wrap onto a line of its own: its margin box is zero wide. */
 .k-meta{position:relative;padding-right:25px}
 .k-meta .add-chip{position:absolute;right:0;bottom:0;margin:0}
-.k-meta .chip,.r-meta .chip,.k-top .chip{height:20px;padding:0 7px;font-size:11.5px}
+.k-meta .chip,.r-meta .chip,.k-top .chip{height:var(--h-chip);padding:0 8px;border-radius:12px;font-size:var(--fs-sm)}
 .kcard.placeholder{background:transparent;border-style:dashed;border-color:#cfcfd5;box-shadow:none}
 .kcard.placeholder > *{visibility:hidden}
 .drag-ghost{position:fixed!important;z-index:70;pointer-events:none;margin:0;box-shadow:var(--shadow-lg);will-change:transform;cursor:grabbing}
-.drag-hint{position:absolute;left:0;top:calc(100% + 6px);white-space:nowrap;font-size:11.5px;color:var(--t3);background:var(--side);border-radius:6px;padding:2px 7px}
+.drag-hint{position:absolute;left:0;top:calc(100% + 6px);white-space:nowrap;font-size:var(--fs-xs);color:var(--t3);background:var(--side);border-radius:6px;padding:2px 7px}
 .row.drag-ghost{background:#fff;border:1px solid var(--line2);border-radius:9px}
 .kcard.kflash{animation:kflash 1.4s var(--ease)}
 @keyframes kflash{0%{box-shadow:0 0 0 3px #d4d4d8}100%{box-shadow:0 1px 1px rgba(24,24,27,.03)}}
-.k-foot{position:sticky;left:0;color:var(--t3);font-size:12px;padding:0 var(--pad) 16px}
+.k-foot{position:sticky;left:0;color:var(--t3);font-size:var(--fs-sm);padding:0 var(--pad) 16px}
 button.k-foot{display:block;padding:0 var(--pad) 16px}
 body.dragging,body.dragging *{cursor:grabbing!important}
 body.dragging,body.panning{user-select:none;-webkit-user-select:none}
@@ -921,8 +921,7 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 .k-main{display:flex;align-items:flex-start;gap:8px}
 .k-main .st-btn{flex:none;margin-top:2px}
 .k-main .k-title{padding:0;flex:1;min-width:0;font-weight:500}
-.k-meta{padding-right:0;margin-top:9px;gap:4px;align-items:center}
-.k-upd{margin-top:9px;font-size:11.5px;color:var(--t3)}
+.k-meta{padding-right:0;margin-top:12px;gap:6px;align-items:center}
 .done-sum span{display:block}
 .kh .icon-btn{opacity:1;margin-left:auto}
 .kh .icon-btn:hover{background:var(--hover);color:var(--t1)}
@@ -932,6 +931,19 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 @media (max-width:760px){
   .row{grid-template-columns:14px minmax(0,1fr) 24px 48px;height:auto;min-height:60px;padding:8px 14px;row-gap:4px;column-gap:10px}
   .row .key{grid-column:1/3;grid-row:1;font-size:var(--fs-sm)}
+/* ZIR-37: columns are gray tracks with white cards, as in Linear. Ungrouped, the header and the cards make one column; in lanes each cell is its own rounded track. */
+.bgrid.single .kh{background:var(--col);border-radius:10px 10px 0 0;margin-bottom:0;padding:0 8px 0 14px}
+.bgrid.single .kh-done{padding:0 6px}
+.bgrid.single .kh-done .kh-toggle{margin-left:0}
+.bgrid.single .kcell{background:var(--col);border-radius:0 0 10px 10px;padding:2px 8px 8px}
+.bgrid.single .kcell-done{align-self:stretch;border:0;padding:0 6px 8px}
+.bgrid:not(.single) .kcell{background:var(--col);border-radius:10px;padding:8px;min-height:64px}
+.bgrid:not(.single) .kcell-done{border:0;padding:6px}
+.kcell{gap:8px}
+.kcell.over{background:#ececef;box-shadow:none}
+.kcell-done.over{background:#ececef;border-color:transparent}
+.done-sum{width:100%;box-sizing:border-box}
+
   .row .key .parent-crumb{display:inline-flex}
   .row .r-title .parent-crumb{display:none}
   .row .st-btn{grid-column:1;grid-row:2;align-self:start;margin:3px 0 0}
