@@ -78,6 +78,7 @@
   /* Same order as on a desktop; the rail's properties are the chips under the title. */
   .mprops{margin:0 0 14px}
   .composer{position:sticky;bottom:0;z-index:5;margin:12px -16px -32px;padding:10px 16px 12px;background:linear-gradient(rgba(255,255,255,0),#fff 14px)}
+  .tl-h + .composer{margin:0 -16px 4px}
   .composer-box > .av{display:none}
   .composer-box{min-height:44px;border-radius:22px;padding-left:16px}
   .send{width:36px;height:36px}

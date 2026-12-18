@@ -41,6 +41,8 @@ const MORE_PAUSE = 'pause'
 const MORE_ADD_RELATION = 'add-relation'
 const MORE_LINK_PR = 'link-pr'
 const MORE_DELETE = 'delete'
+/** Keeps a banner's time on the line of the word before it, so it never starts a line alone. */
+const NBSP = '\u00a0'
 
 const Time = ({ at }: { at: number }) => <span className="t" data-tip={abs(at)}>· {rel(at)}</span>
 
@@ -258,7 +260,8 @@ function Banners({ issue, me }: { issue: IssueT; me: string }) {
         <div className="banner">
           <Icon name="pause" />
           <span className="ev-in">
-            Paused by {pausedBy ? <Mention id={pausedBy.id} /> : 'someone'}{' '}
+            Paused by {pausedBy ? <Mention id={pausedBy.id} /> : 'someone'}
+            {NBSP}
             <span data-tip={abs(issue.paused_at)}>· {relLong(issue.paused_at)}</span>
           </span>
           <button className="btn" onClick={() => void togglePause(issue.key)}>
@@ -270,7 +273,9 @@ function Banners({ issue, me }: { issue: IssueT; me: string }) {
       {waiting.map((r) => (
         <div className="banner" key={r.id}>
           <span className="ev-in">
-            <Mention id={r.from} /> {ASKS[r.type]} <span data-tip={abs(r.created_at)}>· {relLong(r.created_at)}</span>
+            <Mention id={r.from} /> {ASKS[r.type]}
+            {NBSP}
+            <span data-tip={abs(r.created_at)}>· {relLong(r.created_at)}</span>
           </span>
           <button className="btn" onClick={() => jumpToRequest(r.id)}>
             Answer
