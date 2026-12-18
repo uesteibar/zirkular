@@ -26,7 +26,7 @@ function AgentAv({ member, size }: { member: Member; size?: AvProps['size'] }) {
   const image = imageToShow(member, failed)
   if (image) {
     return (
-      <span className={cls('agent', size)}>
+      <span className={cls('agent', size, 'has-img')}>
         <img src={image} alt="" onError={() => setFailed(image)} />
       </span>
     )

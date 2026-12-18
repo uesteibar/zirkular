@@ -33,14 +33,17 @@ describe('Av', () => {
     const html = render(agent({ avatar_image: IMAGE }), size)
     expect(html).toContain(`<img src="${IMAGE}"`)
     expect(html).toContain('alt=""')
-    expect(html).toContain(`av agent ${size}`)
+    expect(html).toContain(`av agent ${size} has-img`)
     expect(html).not.toContain('<svg')
   })
 
   it('shows the glyph of an agent without an image, or with a cached record from before the field', () => {
-    expect(render(agent())).toContain('<svg')
-    expect(render(agent({ avatar_image: null }))).toContain('<svg')
-    expect(render(agent())).not.toContain('<img')
+    for (const m of [agent(), agent({ avatar_image: null })]) {
+      const html = render(m)
+      expect(html).toContain('<svg')
+      expect(html).not.toContain('has-img')
+      expect(html).not.toContain('<img')
+    }
   })
 
   it('shows initials for a person', () => {
