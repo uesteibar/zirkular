@@ -47,6 +47,8 @@ type MenuStore = {
 export const useMenu = create<MenuStore>(() => ({ menu: null, lastClosed: null }))
 
 const REOPEN_GUARD_MS = 250
+/** Where typing `@` opens the mention menu: a press there only closes it, and the caret stays. */
+const MENTION_HOSTS = '#comment, .ed-desc'
 
 /** Pressing the opener of a menu that just closed (the press that closed it) must not reopen it. */
 export function openMenu(anchor: Element, cfg: MenuConfig) {
@@ -163,7 +165,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
     const onDown = (e: PointerEvent) => {
       const t = e.target as Element
       if (t.closest('.menu')) return
-      const keepEditing = menu.kind === 'mention' && t.closest('#comment')
+      const keepEditing = menu.kind === 'mention' && t.closest(MENTION_HOSTS)
       closeMenu()
       if (keepEditing) return
       e.preventDefault()

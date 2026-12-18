@@ -1,0 +1,28 @@
+/* ZIR-9: the title and the description are edited where they are. Nothing about them looks different while editing. */
+.linkish{border:0;background:none;padding:0;font:inherit;color:var(--t1);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px;cursor:pointer}
+.linkish:hover{text-decoration-color:var(--t2)}
+.issue h1.issue-title{margin-bottom:12px}
+.issue-title textarea{display:block;width:100%;margin:0;padding:0;border:0;background:none;font:inherit;letter-spacing:inherit;line-height:inherit;color:inherit;text-wrap:inherit;resize:none;overflow:hidden;outline:0;caret-color:var(--t1)}
+.ed-desc .ProseMirror{outline:0;caret-color:var(--t1);min-height:1.65em}
+.ed-desc .ProseMirror > :last-child{margin-bottom:10px}
+.ed-desc .ProseMirror p.is-editor-empty:first-child::before{content:attr(data-placeholder);float:left;height:0;color:var(--t3);pointer-events:none}
+.ed-desc .ProseMirror :is(h1,h2,h3,h4){margin:12px 0 4px;font-size:inherit;line-height:inherit;font-weight:600;letter-spacing:0;color:var(--t1)}
+.ed-desc .ProseMirror :is(ul,ol){margin:0 0 10px;padding-left:20px}
+.ed-desc .ProseMirror li{margin:2px 0}
+.ed-desc .ProseMirror li > p{margin:0}
+.ed-desc .ProseMirror blockquote{margin:0 0 10px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);color:var(--t3)}
+.ed-desc .ProseMirror blockquote p{margin:0}
+.ed-desc .ProseMirror pre{margin:0 0 10px;padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px;font:12.5px/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
+.ed-desc .ProseMirror pre code{padding:0;background:none;font:inherit;border-radius:0}
+.ed-desc .ProseMirror a{cursor:text}
+.ed-desc .ProseMirror-selectednode .mention{box-shadow:0 0 0 2px var(--sel)}
+.ed-clash{max-width:68ch;margin:2px 0 0;font-size:12.5px;line-height:1.5;color:var(--t3);animation:edin .2s var(--ease)}
+.ed-clash .linkish{font-size:inherit}
+.ed-theirs{margin-top:8px;padding:2px 0 2px 12px;border-left:2px solid var(--line2)}
+.ed-theirs .desc{color:var(--t3)}
+.ed-theirs .linkish{margin-top:2px}
+@keyframes edin{from{opacity:0;transform:translateY(-2px)}}
+.ev-was{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t2)}
+.ev-prev{margin:2px 0 6px 30px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);font-size:13px;color:var(--t3)}
+.ev-prev p:last-child{margin-bottom:0}
+@media (prefers-reduced-motion:reduce){.ed-clash{animation:none}}

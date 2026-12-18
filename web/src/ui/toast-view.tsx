@@ -16,8 +16,8 @@ export function ToastView() {
             undo?.()
           }}
         >
-          <Icon name="undo-2" size="sm" />
-          Undo
+          {!toast.actionLabel && <Icon name="undo-2" size="sm" />}
+          {toast.actionLabel ?? 'Undo'}
         </button>
       )}
     </div>

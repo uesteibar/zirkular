@@ -3,6 +3,7 @@ import { matchPath, useLocation, useNavigate } from 'react-router'
 import { togglePause } from '../replica/actions'
 import { pauseOffered } from '../replica/select'
 import { useReplica } from '../replica/store'
+import { startEditing } from '../editor/editing'
 import { useMenu } from '../ui/menu'
 import { useUi } from '../ui/state'
 import { removeIssue } from '../views/removeIssue'
@@ -54,7 +55,7 @@ export function useGlobalKeys() {
         return
       }
       const t = e.target as HTMLElement
-      if (TYPING.test(t.tagName)) {
+      if (TYPING.test(t.tagName) || t.isContentEditable) {
         if (e.key === 'Escape') t.blur()
         return
       }
@@ -117,6 +118,11 @@ export function useGlobalKeys() {
       }
       if (e.key === 'Enter' && selected.current >= 0) {
         rows[selected.current]?.click()
+        return
+      }
+      if (isIssueRoute(route) && (e.key === 't' || e.key === 'd')) {
+        e.preventDefault()
+        startEditing(e.key === 't' ? 'title' : 'description')
         return
       }
       if (isIssueRoute(route) && e.key === 'p' && pauseOffered(useReplica.getState().view, issueKey!)) void togglePause(issueKey!)

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
@@ -22,6 +22,8 @@ import { Composer } from './Composer'
 import { ReqCard, ASKS } from './requests'
 import { removeIssue } from './removeIssue'
 import { activityItems, type ActivityItem } from './activity'
+import { DescriptionEdit, TitleEdit } from './IssueEdit'
+import { stopEditing } from '../editor/editing'
 import { useSession } from '../session'
 
 const MORE_COPY = 'copy-link'
@@ -39,6 +41,7 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
     return to ? s.view.epics[to]?.name : undefined
   })
   const who = <NameLink id={ev.actor} />
+  const [showPrevious, setShowPrevious] = useState(false)
   let lead = <AvLink id={ev.actor} />
   let body: React.ReactNode
   switch (change.t) {
@@ -95,10 +98,21 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       )
       break
     case 'title':
-      body = <>{who} changed the title</>
+      body = (
+        <>
+          {who} renamed it from <span className="ev-was">“{change.from}”</span>
+        </>
+      )
       break
     case 'description':
-      body = <>{who} edited the description</>
+      body = (
+        <>
+          {who} edited the{' '}
+          <button type="button" className="linkish" aria-expanded={showPrevious} onClick={() => setShowPrevious((v) => !v)}>
+            description
+          </button>
+        </>
+      )
       break
     case 'claimed':
       lead = <AvLink id={ev.actor} />
@@ -126,12 +140,17 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       break
   }
   return (
-    <div className="ev">
-      {lead}
-      <span className="ev-in">
-        {body} <Time at={ev.at} />
-      </span>
-    </div>
+    <>
+      <div className="ev">
+        {lead}
+        <span className="ev-in">
+          {body} <Time at={ev.at} />
+        </span>
+      </div>
+      {change.t === 'description' && showPrevious && (
+        <div className="ev-prev desc">{change.from ? <Rich text={change.from} /> : <p className="no-desc">Nothing before</p>}</div>
+      )}
+    </>
   )
 }
 
@@ -209,6 +228,7 @@ export function Issue() {
   useNow()
   useEffect(() => {
     void loadHistory(key)
+    return stopEditing
   }, [key])
   if (!issue || !project) return <NotFound />
 
@@ -296,7 +316,7 @@ export function Issue() {
           <div className="issue-main">
             <div className="issue-inner">
               <Banners issue={issue} me={me} />
-              <h1>{issue.title}</h1>
+              <TitleEdit key={`title-${issue.key}`} issue={issue} />
               <div className="mprops">
                 <MenuButton kind="status" issueKey={issue.key} className="chip">
                   <StatusIcon status={issue.status} />
@@ -316,9 +336,7 @@ export function Issue() {
                   Label
                 </MenuButton>
               </div>
-              <div className="desc">
-                {issue.description ? <Rich text={issue.description} /> : <p className="no-desc">No description.</p>}
-              </div>
+              <DescriptionEdit key={`description-${issue.key}`} issue={issue} />
               <section className="tl" aria-label="Activity">
                 <div className="tl-h">
                   <h2>Activity</h2>

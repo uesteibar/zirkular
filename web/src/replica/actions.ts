@@ -45,6 +45,20 @@ export async function updateIssue(key: string, p: IssuePatch): Promise<boolean> 
   return ok
 }
 
+export const SAVE_FAILED = 'Could not save'
+
+/**
+ * Save a title or description that is typed in place. The failure is the caller's to report, and it throws:
+ * the text on screen is the person's, so nothing here puts the old text back.
+ */
+export async function saveText(key: string, field: 'title' | 'description', to: string, opts?: { keepalive?: boolean }): Promise<void> {
+  const issue = view().issues[key]
+  if (!issue || issue[field] === to) return
+  const local = localEvent(me(), KIND.issueUpdated, key, delta(issue, { [field]: to }))
+  const ok = await commit([local], () => api.updateIssue(key, { [field]: to }, opts), true)
+  if (!ok) throw new Error(SAVE_FAILED)
+}
+
 export const setStatus = (key: string, status: Status) => updateIssue(key, { status })
 
 export function toggleLabel(key: string, label: string) {

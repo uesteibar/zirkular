@@ -86,7 +86,9 @@ export const api = {
   renameProject: (id: string, name: string) => patch<Written>(`/api/projects/${encodeURIComponent(id)}`, { name }),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteProject: (id: string) => request<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  updateIssue: (key: string, changes: IssuePatch) => patch<Written>(`/api/issues/${encodeURIComponent(key)}`, changes),
+  /** `keepalive` lets the write finish while the page is closing. */
+  updateIssue: (key: string, changes: IssuePatch, opts?: { keepalive?: boolean }) =>
+    request<Written>(`/api/issues/${encodeURIComponent(key)}`, { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
   createIssue: (body: NewIssue) => post<Written & { issue: Issue }>('/api/issues', body),
   moveIssue: (key: string, body: MoveBody) => post<Written>(`/api/issues/${encodeURIComponent(key)}/move`, body),
   createLabel: (name: string) => post<Written>('/api/labels', { name }),

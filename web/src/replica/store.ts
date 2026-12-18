@@ -139,7 +139,7 @@ function stage(local: LogEvent[]) {
  * Send a staged change. The local copy stays until the log has delivered what
  * the server answered. On an error it is dropped and a toast says why.
  */
-async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Written>): Promise<boolean> {
+async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Written>, quiet = false): Promise<boolean> {
   try {
     const { events } = await send()
     const confirmedSeq = events.reduce((m, e) => Math.max(m, e.seq), 0)
@@ -150,14 +150,17 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Wr
     return true
   } catch (e) {
     staged.drop()
-    showToast(e instanceof Error ? e.message : 'Something went wrong', 'x')
+    if (!quiet) showToast(e instanceof Error ? e.message : 'Something went wrong', 'x')
     return false
   }
 }
 
-/** Optimistic write: show `local` at once, send it, reconcile when the log catches up. */
-export function commit(local: LogEvent[], send: () => Promise<Written>): Promise<boolean> {
-  return transmit(stage(local), send)
+/**
+ * Optimistic write: show `local` at once, send it, reconcile when the log catches up.
+ * `quiet` leaves the failure to the caller, which has its own way of saying so.
+ */
+export function commit(local: LogEvent[], send: () => Promise<Written>, quiet = false): Promise<boolean> {
+  return transmit(stage(local), send, quiet)
 }
 
 /**

@@ -53,6 +53,12 @@ describe('paletteResults', () => {
     expect(paletteResults(r, 'an').members.map((m) => m.id)).toEqual(['m1'])
   })
 
+  it('offers the edit commands only while an issue is open', () => {
+    const r = replica([issue(1, 'Fix login', 1)])
+    expect(paletteResults(r, 'edit').commands).toEqual([])
+    expect(paletteResults(r, 'edit', 'ZIR-1').commands.map((c) => c.id)).toEqual(['edit-title', 'edit-description'])
+  })
+
   it('offers Delete issue only while an issue is open', () => {
     const r = replica([issue(1, 'Fix login', 1)])
     expect(paletteResults(r, 'delete').commands).toEqual([])
