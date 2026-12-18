@@ -1197,7 +1197,80 @@ fn issue<'a>(world: &'a Snapshot, key: &str) -> Option<&'a Issue> {
 /// exception: a new one reaches the human it is addressed to and the involved
 /// humans, an answer only the member who asked, and a request the asker closed itself
 /// only the humans (the one asked and the involved ones).
+///
+/// Events in a personal project reach only its owner and the agents invited to
+/// it. This is the feed as it stood when each event was written; a member
+/// removed from a project later loses the whole project, see `expected_feed_now`.
 fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
+    feed_model(events, member, Reach::WhenWritten)
+}
+
+/// What a member sees reading from the start once the whole log is written:
+/// `expected_feed` without the personal projects it was removed from since.
+fn expected_feed_now(events: &[Event], member: &str) -> Vec<i64> {
+    feed_model(events, member, Reach::Now)
+}
+
+/// Which membership of a personal project decides who may see its events.
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    /// The agents invited at the event.
+    WhenWritten,
+    /// The agents invited at the end of the log.
+    Now,
+}
+
+/// Who owns a personal project and who is invited to it, as the log says so.
+#[derive(Default)]
+struct Projects<'a> {
+    /// Project key to project id, for the personal projects.
+    personal: BTreeMap<&'a str, &'a str>,
+    owners: BTreeMap<&'a str, &'a str>,
+    invited: BTreeMap<&'a str, BTreeSet<&'a str>>,
+}
+
+impl<'a> Projects<'a> {
+    fn apply(&mut self, event: &'a Event) {
+        let text = |field: &str| event.payload[field].as_str();
+        match event.kind.as_str() {
+            events::PROJECT_CREATED => {
+                if let (Some(owner), Some(id), Some(key)) =
+                    (text("owner_id"), text("id"), text("key"))
+                {
+                    self.personal.insert(key, id);
+                    self.owners.insert(id, owner);
+                }
+            }
+            events::PROJECT_AGENT_INVITED => {
+                self.invited
+                    .entry(text("id").unwrap())
+                    .or_default()
+                    .insert(text("member").unwrap());
+            }
+            events::PROJECT_AGENT_REMOVED => {
+                self.invited
+                    .entry(text("id").unwrap())
+                    .or_default()
+                    .remove(text("member").unwrap());
+            }
+            _ => {}
+        }
+    }
+
+    fn sees(&self, member: &str, issue_key: &str) -> bool {
+        let key = issue_key.rsplit_once('-').map_or(issue_key, |(key, _)| key);
+        let Some(id) = self.personal.get(key) else {
+            return true;
+        };
+        self.owners.get(id) == Some(&member)
+            || self.invited.get(id).is_some_and(|m| m.contains(member))
+    }
+}
+
+fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
+    let mut at_end = Projects::default();
+    events.iter().for_each(|e| at_end.apply(e));
+    let mut projects = Projects::default();
     let mut humans: BTreeSet<&str> = BTreeSet::new();
     let mut askers: BTreeMap<&str, &str> = BTreeMap::new();
     let mut addressees: BTreeMap<&str, &str> = BTreeMap::new();
@@ -1214,6 +1287,7 @@ fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
     };
     let mut feed = vec![];
     for event in events {
+        projects.apply(event);
         if event.kind == events::MEMBER_JOINED && event.payload["kind"].as_str() == Some("human") {
             humans.insert(event.payload["id"].as_str().unwrap());
         }
@@ -1302,7 +1376,12 @@ fn expected_feed(events: &[Event], member: &str) -> Vec<i64> {
             }
             _ => was || is,
         };
-        if event.actor != member && event.kind != events::ISSUE_RANKED && relevant {
+        let reader_sees = match reach {
+            Reach::WhenWritten => &projects,
+            Reach::Now => &at_end,
+        }
+        .sees(member, key);
+        if event.actor != member && event.kind != events::ISSUE_RANKED && relevant && reader_sees {
             feed.push(event.seq);
         }
     }
@@ -1403,7 +1482,15 @@ proptest! {
         for member in store.members().unwrap() {
             let (after, seen) = &readers[&member.id];
             prop_assert!(seen.windows(2).all(|w| w[0] < w[1]), "out of order: {:?}", seen);
-            prop_assert_eq!(seen, &expected_feed(&events, &member.id));
+            // Removing an agent from a personal project takes the whole project
+            // from it, what it had already read included. So a page read before
+            // the removal may hold events a later read lacks, and none comes after.
+            let written = expected_feed(&events, &member.id);
+            let kept = expected_feed_now(&events, &member.id);
+            prop_assert!(
+                kept.iter().all(|s| seen.contains(s)) && seen.iter().all(|s| written.contains(s)),
+                "seen {:?}, between {:?} and {:?}", seen, kept, written
+            );
             prop_assert_eq!(*after, events.last().map_or(0, |e| e.seq));
         }
     }
@@ -1420,7 +1507,7 @@ proptest! {
             prop_assert!(feed.iter().all(|e| e.actor != member.id), "own event in feed");
             prop_assert!(feed.iter().all(|e| e.kind != events::ISSUE_RANKED), "reorder in feed");
             let seqs: Vec<i64> = feed.iter().map(|e| e.seq).collect();
-            prop_assert_eq!(seqs, expected_feed(&events, &member.id));
+            prop_assert_eq!(seqs, expected_feed_now(&events, &member.id));
         }
     }
 
