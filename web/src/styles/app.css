@@ -460,7 +460,7 @@ pre.snippet .c{color:#8b8b94}
 .pal-foot{display:flex;gap:14px;padding:9px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--t3)}
 .pal-foot span{display:inline-flex;align-items:center;gap:5px}
 
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 14px 9px 12px;border-radius:10px;box-shadow:var(--shadow);display:flex;align-items:center;gap:8px;z-index:60;font-size:13px;animation:toast .3s var(--ease)}
+.toast{width:max-content;max-width:calc(100vw - 32px);position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 14px 9px 12px;border-radius:10px;box-shadow:var(--shadow);display:flex;align-items:center;gap:8px;z-index:60;font-size:13px;animation:toast .3s var(--ease)}
 .toast .i{width:15px;height:15px}
 .toast.out{animation:toastout .2s ease-in forwards}
 @keyframes toast{from{opacity:0;transform:translateX(-50%) translateY(8px)}}

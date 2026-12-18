@@ -130,7 +130,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
   }, [menu.anchor, sheet])
 
   useEffect(() => {
-    if (!isMobile()) inputRef.current?.focus({ preventScroll: true })
+    inputRef.current?.focus({ preventScroll: true })
   }, [])
 
   useEffect(() => {
