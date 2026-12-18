@@ -33,13 +33,15 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (8, include_str!("migrations/0008_personal.sql")),
     (9, include_str!("migrations/0009_issue_links.sql")),
     (10, include_str!("migrations/0010_pull_requests.sql")),
+    (11, include_str!("migrations/0011_avatar_image.sql")),
 ];
 
 /// The migration that added the mention index: a database from before it has
 /// text that names issues, so the index is built from the log once.
 const MENTION_INDEX_VERSION: i64 = 9;
 
-const MEMBER_COLUMNS: &str = "id, kind, name, short, avatar, email, role, created_at, revoked_at";
+const MEMBER_COLUMNS: &str =
+    "id, kind, name, short, avatar, email, role, created_at, revoked_at, avatar_image";
 const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload";
 
 pub struct SqliteStore {
@@ -113,6 +115,7 @@ fn member_from_row(r: &Row) -> rusqlite::Result<Member> {
         role: r.get(6)?,
         created_at: r.get(7)?,
         revoked_at: r.get(8)?,
+        avatar_image: r.get(9)?,
     })
 }
 
@@ -478,7 +481,12 @@ impl Store for SqliteStore {
              WHERE m.email = ?1 AND m.kind = 'human' AND m.revoked_at IS NULL"
         );
         Ok(conn
-            .query_row(&sql, [email], |r| Ok((member_from_row(r)?, r.get(9)?)))
+            .query_row(&sql, [email], |r| {
+                Ok((
+                    member_from_row(r)?,
+                    r.get(MEMBER_COLUMNS.split(", ").count())?,
+                ))
+            })
             .optional()?)
     }
 

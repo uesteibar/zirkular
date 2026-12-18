@@ -1907,6 +1907,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "axum",
+ "base64",
  "clap",
  "futures-util",
  "http-body-util",

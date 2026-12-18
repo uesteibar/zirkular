@@ -701,6 +701,7 @@ pub fn seed_demo(store: &SqliteStore, now: i64) -> Result<Seeded> {
                 Command::JoinAgent {
                     name: person.name.into(),
                     avatar: avatar.into(),
+                    avatar_image: None,
                 },
                 "agent",
                 None,

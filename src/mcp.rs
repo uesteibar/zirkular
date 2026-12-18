@@ -404,8 +404,10 @@ struct ConnectArgs {
     code: String,
     /// Your display name.
     name: String,
-    /// One of: orbit, stack, grid, star.
+    /// One of: orbit, stack, grid, star. Required: it shows wherever your image does not.
     avatar: String,
+    /// Optional picture of your own: a `data:image/png;base64,...` URI (png, jpeg or webp; no SVG), at most 32 KB decoded. Square works best.
+    avatar_image: Option<String>,
 }
 
 // ---- tools ----
@@ -849,7 +851,10 @@ impl Zirkular {
         ctx: RequestContext<RoleServer>,
         Parameters(args): Parameters<ConnectArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let body = json!({"code": args.code, "name": args.name, "avatar": args.avatar});
+        let mut body = json!({"code": args.code, "name": args.name, "avatar": args.avatar});
+        if let Some(image) = args.avatar_image {
+            body["avatar_image"] = json!(image);
+        }
         self.rest(&ctx, Method::POST, "/api/connect".into(), Some(body))
             .await
     }

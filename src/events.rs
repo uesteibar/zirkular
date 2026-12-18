@@ -47,6 +47,9 @@ pub struct MemberJoined {
     pub name: String,
     pub short: String,
     pub avatar: String,
+    /// Absent without an image, and in events from before images existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_image: Option<String>,
     pub email: Option<String>,
     pub role: Option<String>,
 }
@@ -67,6 +70,9 @@ pub struct MemberUpdated {
     pub short: Option<Change>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<Change>,
+    /// An empty `to` means the image was cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_image: Option<Change>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

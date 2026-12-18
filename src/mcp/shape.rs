@@ -11,13 +11,14 @@ pub const MAX_LIMIT: usize = 500;
 pub const HISTORY_KEPT: usize = 50;
 
 /// Fields the UI or the store needs and an agent does not: an ordering key, a
-/// number the key already holds, a glyph, a counter, a timestamp next to `paused_by`.
-const INTERNAL_KEYS: [&str; 7] = [
+/// number the key already holds, a glyph or a picture, a counter, a timestamp next to `paused_by`.
+const INTERNAL_KEYS: [&str; 8] = [
     "rank",
     "number",
     "next_number",
     "short",
     "avatar",
+    "avatar_image",
     "paused_at",
     "created_at",
 ];

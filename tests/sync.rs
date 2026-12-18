@@ -35,6 +35,7 @@ impl Server {
             Command::JoinAgent {
                 name: "Tenex".into(),
                 avatar: "orbit".into(),
+                avatar_image: None,
             },
         )
         .unwrap();

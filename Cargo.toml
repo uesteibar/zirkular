@@ -36,6 +36,7 @@ schemars = "1.2.3"
 tower = { version = "0.5.3", features = ["util"] }
 percent-encoding = "2.3.2"
 serde_urlencoded = "0.7.1"
+base64 = "0.23.1"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

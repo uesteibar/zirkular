@@ -163,9 +163,14 @@ fn invite_and_connect_code_make_one_time_codes_for_the_operator() {
     let connect = zirkular(&home, &["connect-code", "--json"], None);
     assert_eq!(connect.status.code(), Some(0));
     let connect: Value = serde_json::from_slice(&connect.stdout).unwrap();
-    let (agent, member) =
-        zirkular::access::connect(&store, connect["code"].as_str().unwrap(), "Forge", "orbit")
-            .unwrap();
+    let (agent, member) = zirkular::access::connect(
+        &store,
+        connect["code"].as_str().unwrap(),
+        "Forge",
+        "orbit",
+        None,
+    )
+    .unwrap();
     assert!(agent.starts_with("zkt_"));
     assert_eq!(member.name, "Forge");
 }

@@ -138,26 +138,23 @@ pub fn snapshot_for(conn: &Connection, viewer: &str) -> Result<Snapshot> {
 /// Give every member who has none a personal project, as the log would have
 /// it had they joined with this version: one `project.created` by the member.
 pub fn backfill_personal_projects(conn: &Connection, now: i64) -> Result<()> {
+    // Only the columns migration 8 had: the backfill runs before later ones exist.
     let mut stmt = conn.prepare(
-        "SELECT id FROM members m
+        "SELECT id, short FROM members m
          WHERE m.revoked_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.owner_id = m.id)
          ORDER BY m.created_at, m.id",
     )?;
-    let ids: Vec<String> = stmt
-        .query_map([], |r| r.get(0))?
+    let members: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for id in ids {
-        let Some(member) = super::find_member(conn, "id = ?1", &id)? else {
-            continue;
-        };
-        let payload =
-            crate::personal::project_created(&member.id, &member.short, |key| key_used(conn, key));
+    for (id, short) in members {
+        let payload = crate::personal::project_created(&id, &short, |key| key_used(conn, key));
         let event = append_event(
             conn,
             NewEvent {
                 at: now,
-                actor: member.id.clone(),
+                actor: id,
                 kind: events::PROJECT_CREATED.into(),
                 issue_key: None,
                 payload: serde_json::to_value(payload)?,

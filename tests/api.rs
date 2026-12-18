@@ -187,6 +187,7 @@ async fn an_agent_authenticates_with_its_bearer_token() {
         Command::JoinAgent {
             name: "Tenex".into(),
             avatar: "orbit".into(),
+            avatar_image: None,
         },
     )
     .unwrap();

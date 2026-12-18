@@ -38,8 +38,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         events::MEMBER_JOINED => {
             let p: MemberJoined = serde_json::from_value(event.payload.clone())?;
             conn.execute(
-                "INSERT INTO members (id, kind, name, short, avatar, email, role, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO members (id, kind, name, short, avatar, email, role, created_at, avatar_image)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     p.id,
                     p.kind.as_str(),
@@ -48,7 +48,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     p.avatar,
                     p.email,
                     p.role,
-                    event.at
+                    event.at,
+                    p.avatar_image
                 ],
             )?;
         }
@@ -66,6 +67,13 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                         params![to, p.id],
                     )?;
                 }
+            }
+            if let Some(Change { to, .. }) = &p.avatar_image {
+                // Clearing the image is an empty `to`; the column then holds NULL.
+                conn.execute(
+                    "UPDATE members SET avatar_image = NULLIF(?1, '') WHERE id = ?2",
+                    params![to, p.id],
+                )?;
             }
         }
         events::MEMBER_REVOKED => {

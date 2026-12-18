@@ -39,6 +39,7 @@ impl Client {
             Command::JoinAgent {
                 name: name.into(),
                 avatar: "orbit".into(),
+                avatar_image: None,
             },
         )
         .unwrap();

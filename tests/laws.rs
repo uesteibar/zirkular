@@ -72,12 +72,14 @@ enum CommandSpec {
     JoinAgent {
         name: String,
         avatar: String,
+        image: Option<String>,
     },
     UpdateMember {
         /// `None` is the acting member itself.
         target: Option<usize>,
         name: Option<String>,
         avatar: Option<String>,
+        image: Option<String>,
     },
     CreateProject {
         key: String,
@@ -160,6 +162,7 @@ enum CommandSpec {
         code: usize,
         name: String,
         avatar: String,
+        image: Option<String>,
     },
     RevokeMember {
         target: usize,
@@ -268,6 +271,18 @@ fn avatar() -> impl Strategy<Value = String> {
     prop_oneof![
         6 => prop::sample::select(GLYPHS.to_vec()).prop_map(String::from),
         1 => text(),
+    ]
+}
+
+/// Mostly no image; now and then a real one, or one the server must refuse.
+fn image() -> impl Strategy<Value = Option<String>> {
+    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const WEBP: &str = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+    const SVG: &str = "data:image/svg+xml;base64,PHN2Zy8+";
+    prop_oneof![
+        6 => Just(None),
+        2 => prop::sample::select(vec![PNG, WEBP]).prop_map(|uri| Some(uri.to_string())),
+        1 => Just(Some(SVG.to_string())),
     ]
 }
 
@@ -399,16 +414,22 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
     prop_oneof![
         2 => (text(), email(), prop::option::of(text()))
             .prop_map(|(name, email, role)| CommandSpec::JoinHuman { name, email, role }),
-        4 => (text(), avatar()).prop_map(|(name, avatar)| CommandSpec::JoinAgent { name, avatar }),
+        4 => (text(), avatar(), image()).prop_map(|(name, avatar, image)| CommandSpec::JoinAgent {
+            name,
+            avatar,
+            image
+        }),
         1 => (
             prop::option::of(0..8usize),
             prop::option::of(text()),
-            prop::option::of(avatar())
+            prop::option::of(avatar()),
+            prop::option::of(image().prop_map(Option::unwrap_or_default))
         )
-            .prop_map(|(target, name, avatar)| CommandSpec::UpdateMember {
+            .prop_map(|(target, name, avatar, image)| CommandSpec::UpdateMember {
                 target,
                 name,
-                avatar
+                avatar,
+                image
             }),
         3 => (project_key(), title()).prop_map(|(key, name)| CommandSpec::CreateProject { key, name }),
         1 => (index(), prop::option::of(text()))
@@ -515,8 +536,13 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
         2 => Just(CommandSpec::CreateConnectCode),
         4 => (index(), text(), email())
             .prop_map(|(code, name, email)| CommandSpec::AcceptInvite { code, name, email }),
-        3 => (index(), text(), avatar())
-            .prop_map(|(code, name, avatar)| CommandSpec::Connect { code, name, avatar }),
+        3 => (index(), text(), avatar(), image())
+            .prop_map(|(code, name, avatar, image)| CommandSpec::Connect {
+                code,
+                name,
+                avatar,
+                image
+            }),
         1 => index().prop_map(|target| CommandSpec::RevokeMember { target }),
         10 => (index(), index(), request_shape(), title(), title()).prop_map(
             |(issue, to, (kind, options), title, body)| CommandSpec::CreateRequest {
@@ -603,6 +629,7 @@ fn setup() -> Vec<Step> {
             CommandSpec::JoinAgent {
                 name: "Bot".into(),
                 avatar: GLYPHS[0].into(),
+                image: None,
             },
         ),
         by(
@@ -765,20 +792,27 @@ impl CommandSpec {
                 role: role.clone(),
                 password_hash: "hash".into(),
             },
-            CommandSpec::JoinAgent { name, avatar } => Command::JoinAgent {
+            CommandSpec::JoinAgent {
+                name,
+                avatar,
+                image,
+            } => Command::JoinAgent {
                 name: name.clone(),
                 avatar: avatar.clone(),
+                avatar_image: image.clone(),
             },
             CommandSpec::UpdateMember {
                 target,
                 name,
                 avatar,
+                image,
             } => Command::UpdateMember {
                 short: None,
                 // No target means the actor edits itself, the one allowed case.
                 id: target.map_or_else(|| actor.id().to_string(), member),
                 name: name.clone(),
                 avatar: avatar.clone(),
+                avatar_image: image.clone(),
             },
             CommandSpec::CreateProject { key, name } => Command::CreateProject {
                 key: key.clone(),
@@ -915,10 +949,16 @@ impl CommandSpec {
                 email: email.clone(),
                 password_hash: "hash".into(),
             },
-            CommandSpec::Connect { code, name, avatar } => Command::Connect {
+            CommandSpec::Connect {
+                code,
+                name,
+                avatar,
+                image,
+            } => Command::Connect {
                 code_hash: code_of(CodeKind::Connect, *code),
                 name: name.clone(),
                 avatar: avatar.clone(),
+                avatar_image: image.clone(),
                 token_hash: hash_secret(&format!("token {nonce}")),
             },
             CommandSpec::RevokeMember { target } => Command::RevokeMember {

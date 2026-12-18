@@ -71,6 +71,7 @@ pub(super) fn accept_invite(
     Ok(decision)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn connect(
     tx: &mut dyn Tx,
     who: &Who,
@@ -78,14 +79,16 @@ pub(super) fn connect(
     code_hash: &str,
     name: &str,
     avatar: &str,
+    avatar_image: Option<&str>,
     token_hash: &str,
 ) -> Result<Decision> {
     redeemable(tx, CodeKind::Connect, code_hash, now)?;
     if token_hash.is_empty() {
         return Err(Error::Invalid("token hash is required".into()));
     }
+    // Everything about the agent is checked before the code is spent.
     glyph(avatar)?;
-    let (mut decision, id) = join_agent(who, now, name, avatar)?;
+    let (mut decision, id) = join_agent(who, now, name, avatar, avatar_image)?;
     decision.effects.push(Effect::Token {
         member_id: id,
         secret_hash: token_hash.to_string(),
@@ -128,6 +131,7 @@ pub(super) fn revoke_member(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::{hashed, payload_id, Team, T0};
+    use crate::avatar_image::fixtures::PNG_URI;
     use crate::model::{Actor, CodeKind, Command, Kind};
     use crate::store::Store;
 
@@ -148,6 +152,7 @@ mod tests {
             code_hash: hashed(code),
             name: "Scout".into(),
             avatar: avatar.into(),
+            avatar_image: None,
             token_hash: hashed("zkt_token"),
         }
     }
@@ -278,6 +283,85 @@ mod tests {
             "unprocessable"
         );
         team.run(&Actor::System, connect("a", "grid"), T0).unwrap();
+    }
+
+    fn connect_with_image(code: &str, image: &str) -> Command {
+        match connect(code, "orbit") {
+            Command::Connect {
+                code_hash,
+                name,
+                avatar,
+                token_hash,
+                ..
+            } => Command::Connect {
+                code_hash,
+                name,
+                avatar,
+                avatar_image: Some(image.into()),
+                token_hash,
+            },
+            _ => unreachable!(),
+        }
+    }
+
+    fn connect_code(team: &Team, code: &str) {
+        team.run(
+            &team.human(),
+            Command::CreateConnectCode {
+                code_hash: hashed(code),
+            },
+            T0,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_agent_connects_with_its_own_image_and_keeps_the_glyph() {
+        let team = Team::new();
+        connect_code(&team, "a");
+        let joined = team
+            .run(&Actor::System, connect_with_image("a", PNG_URI), T0)
+            .unwrap();
+        assert_eq!(joined[0].payload["avatar_image"], PNG_URI);
+        let member = team.store.member(&payload_id(&joined[0])).unwrap().unwrap();
+        assert_eq!(member.avatar_image.as_deref(), Some(PNG_URI));
+        assert_eq!(member.avatar, "orbit");
+
+        team.store.rebuild_projections().unwrap();
+        let replayed = team.store.member(&member.id).unwrap().unwrap();
+        assert_eq!(replayed, member);
+    }
+
+    #[test]
+    fn an_agent_connects_without_an_image() {
+        let team = Team::new();
+        connect_code(&team, "a");
+        let joined = team.run(&Actor::System, connect("a", "star"), T0).unwrap();
+        assert!(joined[0].payload.get("avatar_image").is_none());
+        let member = team.store.member(&payload_id(&joined[0])).unwrap().unwrap();
+        assert_eq!(member.avatar_image, None);
+    }
+
+    #[test]
+    fn a_bad_image_is_refused_and_the_code_stays_good() {
+        let team = Team::new();
+        connect_code(&team, "a");
+        let svg = "data:image/svg+xml;base64,PHN2Zy8+";
+        assert_eq!(
+            team.refused(&Actor::System, connect_with_image("a", svg), T0),
+            "unprocessable"
+        );
+        assert!(team
+            .store
+            .codes()
+            .unwrap()
+            .iter()
+            .all(|(_, c)| c.used_at.is_none()));
+        let members = team.store.members().unwrap().len();
+
+        team.run(&Actor::System, connect_with_image("a", PNG_URI), T0)
+            .unwrap();
+        assert_eq!(team.store.members().unwrap().len(), members + 1);
     }
 
     #[test]

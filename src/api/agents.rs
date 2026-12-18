@@ -154,15 +154,23 @@ struct Connection {
     code: String,
     name: String,
     avatar: String,
+    /// Optional; null or empty is no image.
+    #[serde(default)]
+    avatar_image: Option<String>,
 }
 
 async fn connect(
     State(state): State<AppState>,
     body: Body<Connection>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let Connection { code, name, avatar } = json_body(body)?;
+    let Connection {
+        code,
+        name,
+        avatar,
+        avatar_image,
+    } = json_body(body)?;
     let (token, member) = as_system(&state, move |store| {
-        access::connect(store, &code, &name, &avatar)
+        access::connect(store, &code, &name, &avatar, avatar_image.as_deref())
     })
     .await?;
     Ok((
@@ -179,6 +187,16 @@ struct ProfileChanges {
     name: Option<String>,
     short: Option<String>,
     avatar: Option<String>,
+    /// Absent leaves the image; null or empty clears it.
+    #[serde(default, deserialize_with = "present")]
+    avatar_image: Option<Option<String>>,
+}
+
+/// A field that was given, even as `null`, apart from one that was left out.
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 async fn read_member(state: &AppState, id: &str) -> Result<crate::model::Member> {
@@ -197,6 +215,7 @@ async fn update_member(
         name,
         short,
         avatar,
+        avatar_image,
     } = json_body(body)?;
     let events = state
         .apply(
@@ -206,6 +225,8 @@ async fn update_member(
                 name,
                 short,
                 avatar,
+                // Command: an empty string clears.
+                avatar_image: avatar_image.map(Option::unwrap_or_default),
             },
         )
         .await?;

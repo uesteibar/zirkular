@@ -708,6 +708,7 @@ mod tests {
             Command::JoinAgent {
                 name: "Tenex".into(),
                 avatar: "orbit".into(),
+                avatar_image: None,
             },
         )
         .unwrap();
@@ -1353,6 +1354,7 @@ mod tests {
                     Command::JoinAgent {
                         name: "Old".into(),
                         avatar: "orbit".into(),
+                        avatar_image: None,
                     },
                 )
                 .unwrap()[0]

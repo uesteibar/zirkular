@@ -21,6 +21,8 @@ use crate::store::{AssigneeFilter, Feed, IssueFilter, Snapshot};
 
 const DEFAULT_FEED_LIMIT: usize = 100;
 const MAX_FEED_LIMIT: usize = 500;
+/// The member field that holds a picture as a data URI.
+const AVATAR_IMAGE: &str = "avatar_image";
 const FILTER_ME: &str = "me";
 const FILTER_NONE: &str = "none";
 
@@ -828,9 +830,14 @@ async fn my_events(
         .unwrap_or(DEFAULT_FEED_LIMIT)
         .clamp(1, MAX_FEED_LIMIT);
     let store = state.store.clone();
-    Ok(Json(
-        blocking(move || coalesce::feed(&*store, &me.id, after, limit)).await?,
-    ))
+    let mut feed = blocking(move || coalesce::feed(&*store, &me.id, after, limit)).await?;
+    // This feed is for agents, who read text: a picture's bytes are for screens.
+    for event in &mut feed.events {
+        if let Some(payload) = event.payload.as_object_mut() {
+            payload.remove(AVATAR_IMAGE);
+        }
+    }
+    Ok(Json(feed))
 }
 
 async fn snapshot(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Snapshot>> {

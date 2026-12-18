@@ -50,8 +50,12 @@ pub struct Member {
     pub kind: Kind,
     pub name: String,
     pub short: String,
-    /// Humans: initials. Agents: a glyph name.
+    /// Humans: initials. Agents: a glyph name, which is also what shows when
+    /// there is no image or it does not load.
     pub avatar: String,
+    /// An agent's own picture, as a `data:` URI. See `avatar_image`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_image: Option<String>,
     pub email: Option<String>,
     pub role: Option<String>,
     pub created_at: i64,
@@ -644,13 +648,16 @@ pub enum Command {
     JoinAgent {
         name: String,
         avatar: String,
+        avatar_image: Option<String>,
     },
-    /// A member edits its own profile.
+    /// A member edits its own profile. `avatar_image`: `None` leaves it, an
+    /// empty string clears it.
     UpdateMember {
         id: MemberId,
         name: Option<String>,
         short: Option<String>,
         avatar: Option<String>,
+        avatar_image: Option<String>,
     },
     /// A human makes a one-time invite for a new human. Only the hash of the
     /// code is stored; the caller keeps the plaintext.
@@ -674,6 +681,7 @@ pub enum Command {
         code_hash: String,
         name: String,
         avatar: String,
+        avatar_image: Option<String>,
         token_hash: String,
     },
     /// A human cuts a member off. The member stays in history.

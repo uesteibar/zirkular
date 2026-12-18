@@ -19,6 +19,7 @@ mod tracker;
 
 use serde::Serialize;
 
+use crate::avatar_image;
 use crate::error::{Error, Result};
 use crate::events::{self, Change, MemberJoined, MemberUpdated};
 use crate::model::{
@@ -130,12 +131,17 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             role,
             password_hash,
         } => decide_join_human(tx, who, now, name, email, role.as_deref(), password_hash),
-        Command::JoinAgent { name, avatar } => decide_join_agent(who, now, name, avatar),
+        Command::JoinAgent {
+            name,
+            avatar,
+            avatar_image,
+        } => decide_join_agent(who, now, name, avatar, avatar_image.as_deref()),
         Command::UpdateMember {
             id,
             name,
             short,
             avatar,
+            avatar_image,
         } => decide_update_member(
             tx,
             who,
@@ -144,6 +150,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             name.as_deref(),
             short.as_deref(),
             avatar.as_deref(),
+            avatar_image.as_deref(),
         ),
         Command::CreateInvite { code_hash } => {
             access::create_code(who, now, CodeKind::Invite, code_hash)
@@ -161,8 +168,18 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             code_hash,
             name,
             avatar,
+            avatar_image,
             token_hash,
-        } => access::connect(tx, who, now, code_hash, name, avatar, token_hash),
+        } => access::connect(
+            tx,
+            who,
+            now,
+            code_hash,
+            name,
+            avatar,
+            avatar_image.as_deref(),
+            token_hash,
+        ),
         Command::RevokeMember { id } => access::revoke_member(tx, who, now, id),
         Command::CreateRequest {
             issue_key,
@@ -275,6 +292,7 @@ fn join_human(
         kind: Kind::Human,
         short: short_name(&name),
         avatar: initials(&name),
+        avatar_image: None,
         name,
         email: Some(email),
         role: role
@@ -291,14 +309,26 @@ fn join_human(
     })
 }
 
-fn decide_join_agent(who: &Who, now: i64, name: &str, avatar: &str) -> Result<Decision> {
+fn decide_join_agent(
+    who: &Who,
+    now: i64,
+    name: &str,
+    avatar: &str,
+    avatar_image: Option<&str>,
+) -> Result<Decision> {
     who.require_human()?;
-    join_agent(who, now, name, avatar).map(|(decision, _)| decision)
+    join_agent(who, now, name, avatar, avatar_image).map(|(decision, _)| decision)
 }
 
 /// A new agent joins; also returns its id. The caller has decided that `who`
 /// may do this.
-fn join_agent(who: &Who, now: i64, name: &str, avatar: &str) -> Result<(Decision, MemberId)> {
+fn join_agent(
+    who: &Who,
+    now: i64,
+    name: &str,
+    avatar: &str,
+    avatar_image: Option<&str>,
+) -> Result<(Decision, MemberId)> {
     let name = required(name, "name")?;
     let id = new_member_id();
     let payload = MemberJoined {
@@ -306,6 +336,7 @@ fn join_agent(who: &Who, now: i64, name: &str, avatar: &str) -> Result<(Decision
         kind: Kind::Agent,
         short: short_name(&name),
         avatar: glyph(avatar)?,
+        avatar_image: image(avatar_image)?,
         name,
         email: None,
         role: None,
@@ -315,6 +346,14 @@ fn join_agent(who: &Who, now: i64, name: &str, avatar: &str) -> Result<(Decision
         ..Decision::default()
     };
     Ok((decision, id))
+}
+
+/// The image an agent joins with: none when it is absent or empty.
+fn image(avatar_image: Option<&str>) -> Result<Option<String>> {
+    avatar_image
+        .filter(|uri| !uri.trim().is_empty())
+        .map(avatar_image::validate)
+        .transpose()
 }
 
 /// An avatar glyph the prototype knows.
@@ -330,6 +369,7 @@ fn glyph(avatar: &str) -> Result<String> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn decide_update_member(
     tx: &mut dyn Tx,
     who: &Who,
@@ -338,6 +378,7 @@ fn decide_update_member(
     name: Option<&str>,
     short: Option<&str>,
     avatar: Option<&str>,
+    avatar_image: Option<&str>,
 ) -> Result<Decision> {
     let target: Member = tx
         .member(id)?
@@ -352,6 +393,7 @@ fn decide_update_member(
         name: None,
         short: None,
         avatar: None,
+        avatar_image: None,
     };
     let mut new_short = short.map(|s| required(s, "short")).transpose()?;
     if let Some(name) = name {
@@ -372,7 +414,21 @@ fn decide_update_member(
         };
         payload.avatar = changed(&target.avatar, avatar);
     }
-    if payload.name.is_none() && payload.short.is_none() && payload.avatar.is_none() {
+    if let Some(uri) = avatar_image {
+        if target.kind == Kind::Human {
+            return Err(Error::Unprocessable(
+                "avatar_image is for agents: people have initials".into(),
+            ));
+        }
+        // An empty value clears the image.
+        let uri = image(Some(uri))?.unwrap_or_default();
+        payload.avatar_image = changed(target.avatar_image.as_deref().unwrap_or_default(), uri);
+    }
+    if payload.name.is_none()
+        && payload.short.is_none()
+        && payload.avatar.is_none()
+        && payload.avatar_image.is_none()
+    {
         return Ok(Decision::default());
     }
     Ok(Decision {
@@ -450,8 +506,9 @@ mod tests {
         assert_eq!(initials("Ana"), "AN");
         assert_eq!(initials("(1) 42"), "");
     }
+    use crate::avatar_image::fixtures::{PNG_URI, WEBP_URI};
     use crate::events::{MEMBER_JOINED, MEMBER_UPDATED};
-    use crate::model::Kind;
+    use crate::model::{Event, Kind};
     use crate::store::SqliteStore;
 
     fn store() -> SqliteStore {
@@ -480,6 +537,7 @@ mod tests {
             Command::JoinAgent {
                 name: name.into(),
                 avatar: "orbit".into(),
+                avatar_image: None,
             },
         )
         .unwrap();
@@ -551,6 +609,7 @@ mod tests {
                     name: Some("X".into()),
                     short: None,
                     avatar: None,
+                    avatar_image: None,
                 },
                 "forbidden",
             ),
@@ -561,6 +620,7 @@ mod tests {
                     name: Some(" ".into()),
                     short: None,
                     avatar: None,
+                    avatar_image: None,
                 },
                 "invalid",
             ),
@@ -571,6 +631,7 @@ mod tests {
                     name: Some("X".into()),
                     short: None,
                     avatar: None,
+                    avatar_image: None,
                 },
                 "not_found",
             ),
@@ -604,6 +665,7 @@ mod tests {
                 name: Some("Forge".into()),
                 short: None,
                 avatar: Some("stack".into()),
+                avatar_image: None,
             },
         )
         .unwrap();
@@ -619,6 +681,113 @@ mod tests {
         );
     }
 
+    fn set_image(store: &SqliteStore, id: &str, image: Option<&str>) -> Result<Vec<Event>> {
+        apply(
+            store,
+            &Actor::Member(id.into()),
+            Command::UpdateMember {
+                id: id.into(),
+                name: None,
+                short: None,
+                avatar: None,
+                avatar_image: image.map(str::to_string),
+            },
+        )
+    }
+
+    #[test]
+    fn an_agent_sets_and_clears_its_image_and_replay_keeps_it_exact() {
+        let store = store();
+        let agent = join_agent(&store, "Tenex");
+
+        let set = set_image(&store, &agent, Some(PNG_URI)).unwrap();
+        assert_eq!(set[0].kind, MEMBER_UPDATED);
+        assert_eq!(set[0].payload["avatar_image"]["to"], PNG_URI);
+        let with_png = store.member(&agent).unwrap().unwrap();
+        assert_eq!(with_png.avatar_image.as_deref(), Some(PNG_URI));
+
+        set_image(&store, &agent, Some(WEBP_URI)).unwrap();
+        let with_webp = store.member(&agent).unwrap().unwrap();
+        store.rebuild_projections().unwrap();
+        assert_eq!(store.member(&agent).unwrap().unwrap(), with_webp);
+        assert_eq!(with_webp.avatar_image.as_deref(), Some(WEBP_URI));
+
+        let cleared = set_image(&store, &agent, Some("")).unwrap();
+        assert_eq!(cleared[0].payload["avatar_image"]["from"], WEBP_URI);
+        assert_eq!(store.member(&agent).unwrap().unwrap().avatar_image, None);
+        store.rebuild_projections().unwrap();
+        assert_eq!(store.member(&agent).unwrap().unwrap().avatar_image, None);
+    }
+
+    #[test]
+    fn every_image_change_is_an_event_even_when_the_last_was_moments_ago() {
+        let store = store();
+        let agent = join_agent(&store, "Tenex");
+        let before = store.events_after(0, 100).unwrap().len();
+        set_image(&store, &agent, Some(PNG_URI)).unwrap();
+        set_image(&store, &agent, Some(WEBP_URI)).unwrap();
+        set_image(&store, &agent, Some(PNG_URI)).unwrap();
+        assert_eq!(store.events_after(0, 100).unwrap().len(), before + 3);
+        // The same image again is no change.
+        assert!(set_image(&store, &agent, Some(PNG_URI)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_bad_image_changes_nothing() {
+        let store = store();
+        let agent = join_agent(&store, "Tenex");
+        set_image(&store, &agent, Some(PNG_URI)).unwrap();
+        let error = set_image(&store, &agent, Some("data:image/gif;base64,R0lGODlh")).unwrap_err();
+        assert_eq!(error.code(), "unprocessable");
+        assert_eq!(
+            store
+                .member(&agent)
+                .unwrap()
+                .unwrap()
+                .avatar_image
+                .as_deref(),
+            Some(PNG_URI)
+        );
+    }
+
+    #[test]
+    fn a_human_has_no_image() {
+        let store = store();
+        let human = join_human(&store, "Unai", "u@example.com");
+        for image in [PNG_URI, ""] {
+            let error = set_image(&store, &human, Some(image)).unwrap_err();
+            assert_eq!(error.code(), "unprocessable");
+        }
+    }
+
+    #[test]
+    fn a_member_joined_event_from_before_images_replays_without_one() {
+        let store = store();
+        let old = serde_json::json!({
+            "id": "m_old", "kind": "agent", "name": "Old", "short": "Old",
+            "avatar": "star", "email": null, "role": null
+        });
+        store
+            .transact(&mut |tx| {
+                let event = tx.append(NewEvent {
+                    at: 1,
+                    actor: "system".into(),
+                    kind: MEMBER_JOINED.into(),
+                    issue_key: None,
+                    payload: old.clone(),
+                })?;
+                tx.project(&event)?;
+                Ok(vec![event])
+            })
+            .unwrap();
+        store.rebuild_projections().unwrap();
+        let member = store.member("m_old").unwrap().unwrap();
+        assert_eq!(
+            (member.avatar.as_str(), member.avatar_image),
+            ("star", None)
+        );
+    }
+
     #[test]
     fn an_update_that_changes_nothing_writes_no_event() {
         let store = store();
@@ -631,6 +800,7 @@ mod tests {
                 name: Some("Unai".into()),
                 short: None,
                 avatar: None,
+                avatar_image: None,
             },
         )
         .unwrap();
@@ -649,6 +819,7 @@ mod tests {
                 &Command::JoinAgent {
                     name: "Tenex".into(),
                     avatar: "orbit".into(),
+                    avatar_image: None,
                 },
                 1,
             )?;
@@ -672,6 +843,7 @@ mod tests {
                 name: Some("Unai E".into()),
                 short: None,
                 avatar: None,
+                avatar_image: None,
             },
         )
         .unwrap();

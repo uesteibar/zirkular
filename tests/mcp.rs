@@ -209,6 +209,7 @@ impl Server {
             Command::JoinAgent {
                 name: name.into(),
                 avatar: "orbit".into(),
+                avatar_image: None,
             },
         )
         .unwrap();
@@ -1613,14 +1614,96 @@ fn has_null(value: &Value) -> bool {
     }
 }
 
+const PNG_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+#[tokio::test]
+async fn connect_agent_takes_an_image_and_no_agent_result_carries_its_bytes() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let (_, code) = server
+        .rest(&ana, "POST", "/api/connect-codes", Some(json!({})))
+        .await;
+
+    let joined = server
+        .ok(
+            &Credential::None,
+            "connect_agent",
+            json!({"code": code["code"], "name": "Forge", "avatar": "star", "avatar_image": PNG_URI}),
+        )
+        .await;
+    assert_eq!(joined["member"]["name"], "Forge");
+    assert!(!joined.to_string().contains("avatar_image"), "{joined}");
+    let forge = Credential::Bearer(joined["token"].as_str().unwrap().to_string());
+
+    // The screens still get it: the replica's snapshot is REST.
+    let (_, snapshot) = server.rest(&ana, "GET", "/api/snapshot", None).await;
+    let stored = snapshot["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "Forge")
+        .unwrap();
+    assert_eq!(stored["avatar_image"], PNG_URI);
+
+    for (name, args) in [("get_workspace", json!({})), ("get_feed", json!({}))] {
+        let result = server.ok(&forge, name, args).await;
+        assert!(
+            !result.to_string().contains("avatar_image"),
+            "{name}: {result}"
+        );
+    }
+    let feed = server.ok(&forge, "get_feed", json!({})).await;
+    assert!(feed.to_string().contains("member.joined"), "{feed}");
+}
+
+#[tokio::test]
+async fn a_bad_image_fails_alike_through_mcp_and_rest_and_keeps_the_code() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let (_, code) = server
+        .rest(&ana, "POST", "/api/connect-codes", Some(json!({})))
+        .await;
+    let svg = "data:image/svg+xml;base64,PHN2Zy8+";
+    let body =
+        json!({"code": code["code"], "name": "Forge", "avatar": "star", "avatar_image": svg});
+
+    let (status, over_rest) = server
+        .rest(
+            &Credential::None,
+            "POST",
+            "/api/connect",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let over_mcp = server.tool(&Credential::None, "connect_agent", body).await;
+    assert!(over_mcp.is_error);
+    assert_eq!(over_mcp.code(), "unprocessable");
+    assert_eq!(
+        over_mcp.json["error"]["message"], over_rest["error"]["message"],
+        "the same reason through both"
+    );
+
+    // Neither attempt spent the code.
+    let joined = server
+        .ok(
+            &Credential::None,
+            "connect_agent",
+            json!({"code": code["code"], "name": "Forge", "avatar": "star", "avatar_image": PNG_URI}),
+        )
+        .await;
+    assert_eq!(joined["member"]["name"], "Forge");
+}
+
 #[tokio::test]
 async fn results_carry_no_nulls_internal_fields_or_duplicate_events() {
-    const INTERNAL: [&str; 6] = [
+    const INTERNAL: [&str; 7] = [
         "rank",
         "number",
         "next_number",
         "short",
         "avatar",
+        "avatar_image",
         "paused_at",
     ];
     let server = Server::new();

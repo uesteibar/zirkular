@@ -491,6 +491,186 @@ async fn members_edit_only_their_own_profile() {
     );
 }
 
+const PNG_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const WEBP_URI: &str = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+
+/// The largest image the server takes, as a data URI.
+fn biggest_image() -> String {
+    use base64::Engine;
+    let mut bytes = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    bytes.resize(32 * 1024, 7);
+    format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+#[tokio::test]
+async fn an_agent_connects_with_an_image_and_a_bad_one_does_not_spend_the_code() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let (_, made) = ana.post("/api/connect-codes", json!({})).await;
+    let code = made["code"].as_str().unwrap();
+    let nobody = app.with(Credential::None);
+
+    let svg = "data:image/svg+xml;base64,PHN2Zy8+";
+    let (status, body) = nobody
+        .post(
+            "/api/connect",
+            json!({"code": code, "name": "Forge", "avatar": "star", "avatar_image": svg}),
+        )
+        .await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable")
+    );
+    assert!(body["error"]["message"].as_str().unwrap().contains("SVG"));
+
+    let (status, ok) = nobody
+        .post(
+            "/api/connect",
+            json!({"code": code, "name": "Forge", "avatar": "star", "avatar_image": PNG_URI}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{ok}");
+    assert_eq!(ok["member"]["avatar_image"], PNG_URI);
+    assert_eq!(ok["member"]["avatar"], "star");
+
+    let (_, snapshot) = ana.get("/api/snapshot").await;
+    let forge = snapshot["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "Forge")
+        .unwrap();
+    assert_eq!(forge["avatar_image"], PNG_URI);
+}
+
+#[tokio::test]
+async fn an_agent_without_an_image_has_no_such_field() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let (_, me) = forge.get("/api/me").await;
+    assert!(me.get("avatar_image").is_none(), "{me}");
+}
+
+#[tokio::test]
+async fn the_largest_image_fits_the_body_limit_and_a_huge_body_does_not() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let nobody = app.with(Credential::None);
+
+    let (_, made) = ana.post("/api/connect-codes", json!({})).await;
+    let (status, ok) = nobody
+        .post(
+            "/api/connect",
+            json!({"code": made["code"], "name": "Big", "avatar": "grid", "avatar_image": biggest_image()}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{ok}");
+
+    let (_, made) = ana.post("/api/connect-codes", json!({})).await;
+    let huge = format!("data:image/png;base64,{}", "A".repeat(5 * 1024 * 1024));
+    let (status, _) = nobody
+        .post(
+            "/api/connect",
+            json!({"code": made["code"], "name": "Huge", "avatar": "grid", "avatar_image": huge}),
+        )
+        .await;
+    assert!(status.is_client_error(), "{status}");
+    // Over the cap but small enough to be read: refused for its size.
+    let over = format!("data:image/png;base64,{}", "A".repeat(60 * 1024));
+    let (status, body) = nobody
+        .post(
+            "/api/connect",
+            json!({"code": made["code"], "name": "Over", "avatar": "grid", "avatar_image": over}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("too large"));
+}
+
+#[tokio::test]
+async fn an_agent_sets_changes_and_clears_its_image_through_patch() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let path = format!("/api/members/{}", forge.id().await);
+
+    let (status, body) = forge
+        .call("PATCH", &path, Some(json!({"avatar_image": PNG_URI})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["member"]["avatar_image"], PNG_URI);
+    assert_eq!(body["member"]["avatar"], "orbit");
+
+    // A patch that leaves the image out leaves it be.
+    let (_, body) = forge
+        .call("PATCH", &path, Some(json!({"name": "Forge 2"})))
+        .await;
+    assert_eq!(body["member"]["avatar_image"], PNG_URI);
+
+    let (_, body) = forge
+        .call("PATCH", &path, Some(json!({"avatar_image": WEBP_URI})))
+        .await;
+    assert_eq!(body["member"]["avatar_image"], WEBP_URI);
+
+    for clear in [Value::Null, json!("")] {
+        forge
+            .call("PATCH", &path, Some(json!({"avatar_image": PNG_URI})))
+            .await;
+        let (status, body) = forge
+            .call("PATCH", &path, Some(json!({"avatar_image": clear})))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["member"].get("avatar_image").is_none(), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_human_cannot_have_an_image() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let path = format!("/api/members/{}", ana.id().await);
+    let (status, body) = ana
+        .call("PATCH", &path, Some(json!({"avatar_image": PNG_URI})))
+        .await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable")
+    );
+}
+
+#[tokio::test]
+async fn the_agent_feed_tells_of_the_join_but_never_carries_image_bytes() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let (_, made) = ana.post("/api/connect-codes", json!({})).await;
+    let (_, joined) = app
+        .with(Credential::None)
+        .post(
+            "/api/connect",
+            json!({"code": made["code"], "name": "Forge", "avatar": "star", "avatar_image": PNG_URI}),
+        )
+        .await;
+    let forge = app.with(Credential::Bearer(joined["token"].as_str().unwrap().into()));
+
+    let (status, feed) = forge.get("/api/me/events").await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    let kinds: Vec<_> = feed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"member.joined"), "{kinds:?}");
+    assert!(!feed.to_string().contains("avatar_image"), "{feed}");
+}
+
 #[tokio::test]
 async fn a_choice_answer_may_say_choice_for_choose() {
     let app = Client::new();

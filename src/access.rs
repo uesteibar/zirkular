@@ -159,6 +159,7 @@ pub fn connect(
     code: &str,
     name: &str,
     avatar: &str,
+    avatar_image: Option<&str>,
 ) -> Result<(String, Member)> {
     let token = format!("{TOKEN_PREFIX}{}", random_hex(32));
     let events = apply(
@@ -168,6 +169,7 @@ pub fn connect(
             code_hash: code_hash(CodeKind::Connect, code),
             name: name.to_string(),
             avatar: avatar.to_string(),
+            avatar_image: avatar_image.map(str::to_string),
             token_hash: hash_secret(&token),
         },
     )?;
@@ -227,8 +229,14 @@ mod tests {
         let (store, ana) = store_with_human();
         let issued = create_connect_code(&store, &ana).unwrap();
         // People type codes in lower case.
-        let (token, agent) =
-            connect(&store, &issued.code.to_lowercase(), "Forge", GLYPHS[0]).unwrap();
+        let (token, agent) = connect(
+            &store,
+            &issued.code.to_lowercase(),
+            "Forge",
+            GLYPHS[0],
+            None,
+        )
+        .unwrap();
         assert_eq!(agent.kind, Kind::Agent);
         assert!(token.starts_with(TOKEN_PREFIX));
         assert_eq!(
@@ -238,7 +246,7 @@ mod tests {
                 .id,
             agent.id
         );
-        let again = connect(&store, &issued.code, "Spark", GLYPHS[1]).unwrap_err();
+        let again = connect(&store, &issued.code, "Spark", GLYPHS[1], None).unwrap_err();
         assert_eq!(again.code(), "conflict");
     }
 
