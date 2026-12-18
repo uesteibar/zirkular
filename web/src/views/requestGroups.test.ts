@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
-import { answerSummary, answeredCount, askers, groupId, groupInbox, groupIssueKey, pendingRowCount } from './requestGroups'
+import { answerNote, answerSummary, answeredCount, askers, groupId, groupInbox, groupIssueKey, pendingRowCount } from './requestGroups'
 
 const ME = 'me'
 const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -114,6 +114,19 @@ describe('answerSummary', () => {
   it('shows the first line of a longer written answer', () => {
     expect(answerSummary(withAnswer({ kind: 'answer', text: 'Yes, go\nBut keep the old route for a week.' }))).toBe('Yes, go')
     expect(answerSummary(withAnswer({ kind: 'other', text: 'Only mobile\nfirst' }))).toBe('Only mobile')
+  })
+})
+
+describe('answerNote', () => {
+  const withAnswer = (a: Partial<NonNullable<AgentRequest['answer']>>) =>
+    req('a', 'ZIR-1', { state: 'answered', answer: { kind: 'approve', at: 1, by: ME, ...a } })
+  it('is the note that came with an approval, a choice or something else', () => {
+    expect(answerNote(withAnswer({ kind: 'approve', note: 'Go, but watch the logs\nlater' }))).toBe('Go, but watch the logs')
+    expect(answerNote(withAnswer({ kind: 'other', text: 'Mobile first', note: 'Not now' }))).toBe('Not now')
+  })
+  it('is empty without a note, and for a written answer, which already is the text', () => {
+    expect(answerNote(withAnswer({ kind: 'reject' }))).toBe('')
+    expect(answerNote(withAnswer({ kind: 'answer', text: 'Yes', note: 'x' }))).toBe('')
   })
 })
 

@@ -93,5 +93,12 @@ export function answerSummary(r: AgentRequest): string {
   }
 }
 
+/** The note that came with an answer, shown after it. Nothing when the answer is the note itself. */
+export function answerNote(r: AgentRequest): string {
+  const a = r.answer
+  if (!a || a.kind === 'answer') return ''
+  return a.note?.split('\n')[0] ?? ''
+}
+
 /** Distinct askers of a group, in the order they first asked. */
 export const askers = (rs: AgentRequest[]): string[] => [...new Set(rs.map((r) => r.from))]
