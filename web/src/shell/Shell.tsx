@@ -5,6 +5,7 @@ import { closeMenu, MenuHost } from '../ui/menu'
 import { Tooltips } from '../ui/tooltip'
 import { ToastView } from '../ui/toast-view'
 import { useUi } from '../ui/state'
+import { DeleteEpicHost, NewEpicHost } from './EpicUi'
 import { ConnectSheet } from './ConnectSheet'
 import { InviteDialog } from './InviteDialog'
 import { useDragAndDrop } from '../views/board/drag'
@@ -49,6 +50,8 @@ export function Shell() {
       <NewIssue />
       <NewProjectDialog />
       <DeleteProjectDialog />
+      <NewEpicHost />
+      <DeleteEpicHost />
       <MenuHost />
       <Tooltips />
       <ToastView />

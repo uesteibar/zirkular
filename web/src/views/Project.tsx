@@ -9,6 +9,8 @@ import { Icon } from '../ui/icons'
 import { useNow } from '../ui/time'
 import { openMenu } from '../ui/menu'
 import { useUi, type Layout } from '../ui/state'
+import { openNewEpic } from '../shell/epics'
+import { EpicHeader, openEpicMenu } from '../shell/EpicUi'
 import { Board } from './board/Board'
 import { effectiveGrouping, GROUPING_LABEL, type Grouping } from './board/lanes'
 import { useFlash } from './flash'
@@ -66,14 +68,24 @@ export function Project() {
           </button>
         ))}
       </div>
+      <button className="epic-add" onClick={(e) => openNewEpic({ projectId: project.id, anchor: e.currentTarget })}>
+        <Icon name="plus" size="sm" />
+        Epic
+      </button>
     </div>
   )
   const right = (
     <>
       <LayoutSwitch />
-      <NewIssueButton />
+      <NewIssueButton iconOnly={!!epic} />
+      {epic && (
+        <button className="icon-btn more" onClick={(e) => openEpicMenu(epic.id, e.currentTarget, 'page')} title="More" aria-label="Epic menu" aria-haspopup="menu">
+          <Icon name="ellipsis" />
+        </button>
+      )}
     </>
   )
+  const header = epic && <EpicHeader epic={epic} issues={everyIssue} />
   const back = epic ? path.project(project.id) : path.projects
   if (layout === 'board')
     return (
@@ -85,6 +97,7 @@ export function Project() {
             <UnclaimedToggle />
             <GroupButton by={by} onEpic={!!epic} />
           </div>
+          {header}
           <Board projectId={project.id} scope={scope} issues={issues} by={by} hideEpic={!!epic} />
         </div>
       </>
@@ -97,6 +110,7 @@ export function Project() {
           {tabList}
           <UnclaimedToggle />
         </div>
+        {header}
         <GroupedIssues issues={issues} scope={scope} hideEpic={!!epic} />
       </div>
     </>

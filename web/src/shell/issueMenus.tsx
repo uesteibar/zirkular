@@ -7,6 +7,7 @@ import type { Replica } from '../replica/types'
 import { Icon, StatusIcon } from '../ui/icons'
 import { Av } from '../ui/people'
 import { openMenu, type MenuItem } from '../ui/menu'
+import { createEpicFor } from './epics'
 
 export type IssueMenuKind = 'status' | 'assignee' | 'epic' | 'labels'
 
@@ -94,6 +95,9 @@ export function openIssueMenu(kind: IssueMenuKind, key: string, button: Element)
         placeholder: 'Move to epic…',
         shortcut: 'E',
         onPick: (v) => void updateIssue(key, { epic_id: v || null }),
+        onCreate: (name) => void createEpicFor(issue.project_id, name, '', key),
+        createLabel: (name) => `Create epic “${name}”`,
+        startOnSelected: true,
       })
     case 'labels':
       return openMenu(anchor, {
