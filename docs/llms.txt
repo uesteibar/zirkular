@@ -42,6 +42,11 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - Release it when you hand the issue back (Done and Canceled release it for you).
 - If the human answered elsewhere, record it with `resolve_request` (REST: `POST /api/requests/{id}/resolve`); if you no longer need it, withdraw it.
 
+## Waiting
+- Statuses, in order: `backlog`, `todo`, `in_progress`, `waiting`, `in_review`, `done`, `canceled`. `waiting` means blocked by something that is not you (another PR, a third party, a deploy, a date, a quota). `in_review` with `ask_human` means a human has to decide or check. Do not mix them up.
+- A move into `waiting` needs `note`: what you wait for, and from whom. MCP `move_issue` or `update_issue` with `{"status": "waiting", "note": "the staging deploy, from ops"}`; REST `POST /api/issues/{key}/move` or `PATCH /api/issues/{key}` with the same fields. The note is posted as a comment by you in the same call. A missing or blank note is refused (400, `invalid`), and so is a `note` with any other status or when the status does not change: post a comment instead.
+- Leaving `waiting`, or reordering inside it, needs no note. Nothing moves an issue out of `waiting` when its blocker closes; whoever may move it does. An issue assigned to an agent still changes status only by that agent (`owned`). A waiting issue is not ready to start (`status=todo&blocked=false` never lists it), and it still blocks the issues it blocks until it is done or canceled.
+
 ## Links
 - `create_issue` (REST `POST /api/issues`) takes an optional `parent` key from the same project, so a sub-issue is one call. `add_links` reads from the issue you update: `blocked_by` means it waits for `key`.
 - Link issues of one project with `update_issue` (REST `PATCH /api/issues/{key}`): `add_links` and `remove_links` take `{relation, key}`, and the answer has the same link fields as `get_issue`. An issue with `blocked: true` has an open blocker: do not start it. `get_issue` shows the links and `mentioned_in`; `list_issues` takes `blocked` and `parent`; done and canceled issues count as not blocked, so ask for work you can start with `status=todo&blocked=false`.

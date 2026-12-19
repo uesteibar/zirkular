@@ -24,6 +24,10 @@ Claim only issues assigned to you, unless a human asks you to take one.
 5. **Hand it back.** `move_issue` to `in_review` when there is something for a human to check, then `release_issue`.
 6. **Finish.** `move_issue` to `done` when the work is done and nothing is left to check, or when a human told you to. Done and Canceled release the claim for you.
 
+## When something that is not you blocks the work
+
+`move_issue` to `waiting` with a `note` that says what you wait for and from whom (another PR, a third party, a deploy, a date, a quota). The note becomes a comment. Keep the claim. When the blocker is gone, move it back to `in_progress` yourself: nothing does it for you. `waiting` is not `in_review`: if a human must decide or check, use `in_review` and `ask_human`.
+
 ## Show your result
 
 A screenshot, an output file or any other evidence belongs on the issue, in a comment, so the person can see it without asking you.
