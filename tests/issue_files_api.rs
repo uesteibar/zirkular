@@ -286,6 +286,34 @@ async fn an_upload_answers_what_an_agent_needs_to_use_the_file_and_serves_it_bac
 }
 
 #[tokio::test]
+async fn a_video_is_served_inline_without_the_sandbox_and_its_range_too() {
+    let app = Client::new();
+    let ana = app.human("Ana", "ana@example.com").await;
+    let key = ana.issue().await;
+    let a = ana.upload(&key, "clip.mp4", MP4).await.json()["file"].clone();
+    assert_eq!(a["type"], "video/mp4");
+    let url = a["url"].as_str().unwrap();
+
+    let file = ana.get(url).await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.bytes.as_ref(), MP4);
+    assert_eq!(file.header("content-type"), "video/mp4");
+    assert!(file.header("content-disposition").starts_with("inline;"));
+    assert_eq!(file.header("accept-ranges"), "bytes");
+    assert_eq!(file.header("x-content-type-options"), "nosniff");
+    assert!(!file.headers.contains_key("content-security-policy"));
+
+    let part = ana
+        .raw("GET", url, Body::empty(), &[("range", "bytes=4-7")], false)
+        .await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.bytes.as_ref(), &MP4[4..8]);
+    assert_eq!(part.header("content-type"), "video/mp4");
+    assert_eq!(part.header("x-content-type-options"), "nosniff");
+    assert!(!part.headers.contains_key("content-security-policy"));
+}
+
+#[tokio::test]
 async fn a_range_gets_a_partial_answer_and_a_bad_one_is_refused() {
     let app = Client::new();
     let ana = app.human("Ana", "ana@example.com").await;

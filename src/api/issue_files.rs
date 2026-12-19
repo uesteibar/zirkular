@@ -38,12 +38,24 @@ pub fn routes(upload_limit: usize) -> Router<AppState> {
         .route("/api/files/{id}/restore", post(restore))
 }
 
+/// The handler has decided this answer is not sandboxed (an inline video).
+#[derive(Clone, Copy)]
+struct NoSandbox;
+
 /// Every answer of the file route, errors included, forbids sniffing and
-/// sandboxes whatever it is opened as.
+/// sandboxes whatever it is opened as. An inline video is the one exception
+/// the handler asks for: a video document runs no script, and a sandboxed
+/// opaque origin would keep its own media requests from sending the session
+/// cookie.
 async fn locked_down(mut response: Response) -> Response {
+    let sandbox = response.extensions().get::<NoSandbox>().is_none();
     let headers = response.headers_mut();
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static(NOSNIFF));
-    headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(SANDBOX));
+    if sandbox {
+        headers
+            .entry(CONTENT_SECURITY_POLICY)
+            .or_insert(HeaderValue::from_static(SANDBOX));
+    }
     response
 }
 
@@ -260,6 +272,9 @@ async fn serve_file(
         RawBody::from_stream(stream)
     };
     let mut response = (status, validators, body).into_response();
+    if content_type.starts_with("video/") {
+        response.extensions_mut().insert(NoSandbox);
+    }
     let out = response.headers_mut();
     out.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
     out.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
