@@ -1,4 +1,4 @@
-import type { AgentAccess, AgentRequest, AnswerDraft, Epic, Issue, IssueFile, LogEvent, Member, Project, Snapshot, Status } from './replica/types'
+import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, LogEvent, Member, Project, Snapshot, Status } from './replica/types'
 
 export type { Member }
 
@@ -96,6 +96,8 @@ export type IssuePatch = {
   epic_id?: string | null
   /** A day, `YYYY-MM-DD`; null clears it. */
   due_date?: string | null
+  /** `trivial`, `mid` or `deep`; null clears it. */
+  complexity?: Complexity | null
   labels?: string[]
   /** Links to add and to remove, by URL. */
   pull_requests?: { add?: string[]; remove?: string[] }
@@ -115,6 +117,7 @@ export type NewIssue = {
   status?: Status
   assignee_id?: string | null
   epic_id?: string | null
+  complexity?: Complexity | null
   labels?: string[]
 }
 

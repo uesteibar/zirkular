@@ -40,6 +40,7 @@ const issue = (key: string, projectId: string, extra: Partial<Issue> = {}): Issu
   paused_at: null,
   claim: null,
   due_date: null,
+  complexity: null,
   ...extra,
 })
 

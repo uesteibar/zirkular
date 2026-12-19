@@ -1,5 +1,8 @@
 export type MemberKind = 'human' | 'agent'
 
+/** How much thought an issue needs, as a person or an agent judged it. `null` until someone does. */
+export type Complexity = 'trivial' | 'mid' | 'deep'
+
 export type Status = 'backlog' | 'todo' | 'in_progress' | 'waiting' | 'in_review' | 'done' | 'canceled'
 
 export type Member = {
@@ -66,6 +69,7 @@ export type Issue = {
   assignee_id: string | null
   /** A calendar day, `YYYY-MM-DD`: no time, no zone. */
   due_date: string | null
+  complexity: Complexity | null
   labels: string[]
   /** Canonical links, in the order they were linked. */
   pull_requests: string[]

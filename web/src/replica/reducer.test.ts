@@ -316,6 +316,17 @@ describe('applyEvent', () => {
     expect(issue(r).due_date).toBeNull()
   })
 
+  it('sets, changes and clears the complexity, and an issue created before complexity has none', () => {
+    expect(issue(withIssue()).complexity).toBeNull()
+    expect(issue(applyEvents(EMPTY_REPLICA, [issueCreated('ZIR-1', { complexity: 'deep' })])).complexity).toBe('deep')
+    let r = applyEvent(withIssue(), ev('issue.updated', { complexity: { from: null, to: 'mid' } }, { issue_key: 'ZIR-1' }))
+    expect(issue(r).complexity).toBe('mid')
+    r = applyEvent(r, ev('issue.updated', { complexity: { from: 'mid', to: 'deep' } }, { issue_key: 'ZIR-1' }))
+    expect(issue(r).complexity).toBe('deep')
+    r = applyEvent(r, ev('issue.updated', { complexity: { from: 'deep', to: null } }, { issue_key: 'ZIR-1' }))
+    expect(issue(r).complexity).toBeNull()
+  })
+
   it('issue.ranked changes the rank only: not updated_at, not the history', () => {
     const base = withIssue()
     const r = applyEvent(base, ev('issue.ranked', { rank: 'a' }, { issue_key: 'ZIR-1' }))

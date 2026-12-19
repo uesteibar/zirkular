@@ -4,16 +4,16 @@ import { assignablePeople } from '../replica/agentAccess'
 import { personalProject, projectsPersonalFirst } from '../replica/personal'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { createIssue } from '../replica/actions'
-import { sortedProjects, STATUS_LABEL } from '../replica/select'
+import { COMPLEXITY_LABEL, sortedProjects, STATUS_LABEL } from '../replica/select'
 import { useReplica } from '../replica/store'
 import { useSession } from '../session'
-import type { Status } from '../replica/types'
+import type { Complexity, Status } from '../replica/types'
 import { Chevron, Icon, StatusIcon } from '../ui/icons'
 import { openMenu, useMenu, type MenuConfig } from '../ui/menu'
 import { Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
-import { epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
+import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
 import { defaultAssignee } from './newIssue'
 import { path } from './routes'
 
@@ -21,9 +21,9 @@ import { path } from './routes'
 const MODAL_STATUS_COUNT = 5
 const DEFAULT_STATUS: Status = 'todo'
 
-type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; labels: string[] }
+type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; complexity: Complexity | null; labels: string[] }
 
-type ModalMenu = 'status' | 'assignee' | 'project' | 'epic' | 'labels'
+type ModalMenu = 'status' | 'assignee' | 'project' | 'epic' | 'labels' | 'complexity'
 
 /** The page the dialog opens from decides the project and the epic. */
 function useOrigin() {
@@ -52,7 +52,7 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
   const { pathname } = useLocation()
   const me = useSession((s) => s.member?.id)
   const view = useReplica((s) => s.view)
-  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), labels: [] }))
+  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [] }))
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
   const title = useRef<HTMLInputElement>(null)
@@ -77,6 +77,7 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
       status: d.status,
       assignee_id: d.assignee,
       epic_id: d.epic,
+      ...(d.complexity ? { complexity: d.complexity } : {}),
       labels: d.labels,
     })
     if (!key) return setBusy(false)
@@ -145,6 +146,14 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
         placeholder: 'Epic…',
         onPick: (v) => set({ epic: v || null }),
       },
+      complexity: {
+        ...base,
+        title: 'Complexity',
+        items: complexityItems(),
+        selected: () => [now.current.complexity ?? NONE],
+        placeholder: 'Complexity…',
+        onPick: (v) => set({ complexity: (v || null) as Complexity | null }),
+      },
       labels: {
         ...base,
         title: 'Labels',
@@ -209,6 +218,10 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
           <button {...chip('epic', epic ? '' : ' muted')}>
             <Icon name="layers" />
             {epic ? epic.name : 'Epic'}
+          </button>
+          <button {...chip('complexity', draft.complexity ? '' : ' muted')}>
+            <Icon name="gauge" />
+            {draft.complexity ? COMPLEXITY_LABEL[draft.complexity] : 'Complexity'}
           </button>
           {draft.labels.map((l) => (
             <button key={l} {...chip('labels')}>

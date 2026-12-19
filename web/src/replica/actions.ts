@@ -3,12 +3,12 @@ import { useSession } from '../session'
 import { showToast } from '../ui/toast'
 import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './store'
 import { standingHandler } from './standing'
-import { projectIssues } from './select'
+import { COMPLEXITY_LABEL, projectIssues } from './select'
 import { planMove, type Drop } from './move'
 import { askWaitingNote, entersWaiting } from './waiting'
 import { KIND, type IssueSlice } from './reducer'
 import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
-import type { AgentAccess, AnswerDraft, Issue, Replica, Status } from './types'
+import type { AgentAccess, AnswerDraft, Complexity, Issue, Replica, Status } from './types'
 import { agentAccess, agentPickMessage, lostWork as lostWorkOf, planAgentPick } from './agentAccess'
 import type { NewIssue } from '../api'
 import { dueLabel } from '../ui/dueDate'
@@ -26,6 +26,7 @@ function delta(issue: Issue, p: IssuePatch) {
   if (p.assignee_id !== undefined) d.assignee = { from: issue.assignee_id, to: p.assignee_id }
   if (p.epic_id !== undefined) d.epic = { from: issue.epic_id, to: p.epic_id }
   if (p.due_date !== undefined) d.due_date = { from: issue.due_date, to: p.due_date }
+  if (p.complexity !== undefined) d.complexity = { from: issue.complexity, to: p.complexity }
   if (p.labels !== undefined) d.labels = { from: issue.labels, to: p.labels }
   if (p.pull_requests) {
     const to = changePullRequests(issue.pull_requests, p.pull_requests.add ?? [], p.pull_requests.remove ?? [])
@@ -81,6 +82,15 @@ export async function setDueDate(key: string, to: string | null): Promise<boolea
   if (before === to) return true
   const ok = await updateIssue(key, { due_date: to })
   if (ok) showToast(to ? `Due ${dueLabel(to)}` : 'Due date removed', 'calendar', () => void updateIssue(key, { due_date: before }))
+  return ok
+}
+
+/** Set or clear the complexity, and offer to put it back: the inverse is a real write too. */
+export async function setComplexity(key: string, to: Complexity | null): Promise<boolean> {
+  const before = view().issues[key]?.complexity ?? null
+  if (before === to) return true
+  const ok = await updateIssue(key, { complexity: to })
+  if (ok) showToast(to ? `Complexity set to ${COMPLEXITY_LABEL[to]}` : 'Complexity removed', 'gauge', () => void updateIssue(key, { complexity: before }))
   return ok
 }
 

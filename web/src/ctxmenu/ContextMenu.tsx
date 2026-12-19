@@ -42,6 +42,7 @@ const ROWS: CtxRow[][] = [
     { id: 'assignee', label: 'Assignee', lead: <Icon name="user-round" />, kind: 'assignee' },
     { id: 'labels', label: 'Labels', lead: <Icon name="tag" />, kind: 'labels' },
     { id: 'epic', label: 'Epic', lead: <Icon name="layers" />, kind: 'epic' },
+    { id: 'complexity', label: 'Complexity', lead: <Icon name="gauge" />, kind: 'complexity' },
     { id: 'parent', label: 'Make sub-issue of…', lead: <IconMore name="corner-down-right" />, kind: 'parent' },
   ],
   [

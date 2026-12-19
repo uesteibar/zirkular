@@ -1,4 +1,4 @@
-import type { AgentRequest, Issue, Member, Replica, Status } from './types'
+import type { AgentRequest, Complexity, Issue, Member, Replica, Status } from './types'
 
 export const STATUS_LABEL: Record<Status, string> = {
   in_review: 'In review',
@@ -13,6 +13,17 @@ export const STATUS_LABEL: Record<Status, string> = {
 /** The order of the list view and of the status menu. */
 export const LIST_ORDER: Status[] = ['in_review', 'waiting', 'in_progress', 'todo', 'backlog', 'done', 'canceled']
 /** The order the status menu offers. */
+export const COMPLEXITY_LABEL: Record<Complexity, string> = { trivial: 'Trivial', mid: 'Mid', deep: 'Deep' }
+
+/** What each value means, in words that do not assume code: the hint of the picker. */
+export const COMPLEXITY_MEANING: Record<Complexity, string> = {
+  trivial: 'Clear, small, mechanical',
+  mid: 'Normal work, some judgement',
+  deep: 'Ambiguous, high stakes, or new design',
+}
+
+export const COMPLEXITIES: Complexity[] = ['trivial', 'mid', 'deep']
+
 export const STATUS_FLOW: Status[] = ['backlog', 'todo', 'in_progress', 'waiting', 'in_review', 'done', 'canceled']
 
 const DONE_RECENT_MS = 24 * 60 * 60 * 1000

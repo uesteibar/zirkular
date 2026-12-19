@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
-import { pauseOffered, STATUS_LABEL } from '../replica/select'
+import { COMPLEXITY_LABEL, pauseOffered, STATUS_LABEL } from '../replica/select'
 import { loadHistory, useReplica } from '../replica/store'
 import type { Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
 import { Sep, Topbar } from '../shell/Topbar'
@@ -143,6 +143,19 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       ) : (
         <>
           {who} set the due date to <b>{dueLabel(change.to)}</b>
+        </>
+      )
+      break
+    case 'complexity':
+      body = !change.to ? (
+        <>{who} removed the complexity</>
+      ) : change.from ? (
+        <>
+          {who} changed the complexity from {COMPLEXITY_LABEL[change.from]} to <b>{COMPLEXITY_LABEL[change.to]}</b>
+        </>
+      ) : (
+        <>
+          {who} set the complexity to <b>{COMPLEXITY_LABEL[change.to]}</b>
         </>
       )
       break
@@ -477,6 +490,10 @@ export function Issue() {
                   <Icon name="calendar" />
                   <span>{issue.due_date ? `Due ${dueLabel(issue.due_date)}` : 'Due date'}</span>
                 </button>
+                <MenuButton kind="complexity" issueKey={issue.key} className="chip">
+                  <Icon name="gauge" />
+                  <span>{issue.complexity ? COMPLEXITY_LABEL[issue.complexity] : 'Complexity'}</span>
+                </MenuButton>
                 <LabelChips issue={issue} />
                 <MenuButton kind="labels" issueKey={issue.key} className="chip">
                   <Icon name="plus" />

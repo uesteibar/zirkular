@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setDueDate, updateIssue } from './actions'
+import { removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setDueDate, updateIssue } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, settledRequest, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -327,6 +327,35 @@ describe('epics', () => {
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
     await updateIssue('ZIR-1', { epic_id: null })
     expect(send).toHaveBeenCalledWith('ZIR-1', { epic_id: null })
+  })
+})
+
+describe('setComplexity', () => {
+  beforeEach(() => {
+    const base = applyEvents(EMPTY_REPLICA, [created])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+    useToast.setState({ toast: null })
+  })
+  const complexityOf = () => useReplica.getState().view.issues['ZIR-1']!.complexity
+
+  it('shows the value at once, writes it, and Undo writes what it was before', async () => {
+    const set: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'issue.updated', issue_key: 'ZIR-1', payload: { complexity: { from: null, to: 'deep' } } }
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [set] })
+    const pending = setComplexity('ZIR-1', 'deep')
+    expect(complexityOf()).toBe('deep')
+    await pending
+    receiveEvents([set])
+    expect(send).toHaveBeenLastCalledWith('ZIR-1', { complexity: 'deep' })
+    useToast.getState().toast!.undo!()
+    expect(complexityOf()).toBeNull()
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { complexity: null }))
+  })
+
+  it('writes nothing when the value does not change', async () => {
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
+    expect(await setComplexity('ZIR-1', null)).toBe(true)
+    expect(send).not.toHaveBeenCalled()
   })
 })
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { togglePause } from '../../replica/actions'
-import { pauseOffered, STATUS_LABEL } from '../../replica/select'
+import { COMPLEXITY_LABEL, pauseOffered, STATUS_LABEL } from '../../replica/select'
 import { useReplica } from '../../replica/store'
 import type { Issue } from '../../replica/types'
 import { path } from '../../shell/routes'
@@ -76,6 +76,10 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
           <Icon name="calendar" size="sm" />
           <span>{issue.due_date ? `Due ${dueLabel(issue.due_date, now)}` : 'No due date'}</span>
         </button>
+        <MenuButton kind="complexity" issueKey={issue.key} className={'pick' + (issue.complexity ? '' : ' muted')} title="Change complexity">
+          <Icon name="gauge" size="sm" />
+          <span>{issue.complexity ? COMPLEXITY_LABEL[issue.complexity] : 'No complexity'}</span>
+        </MenuButton>
         <ClaimLine issue={issue} />
       </RailSection>
       <RailSection title="Labels">

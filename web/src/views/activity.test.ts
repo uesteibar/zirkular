@@ -38,6 +38,19 @@ describe('activityItems', () => {
     ])
   })
 
+  it('reads a complexity as set, changed or removed', () => {
+    const items = activityItems([
+      ev('issue.updated', { complexity: { from: null, to: 'mid' } }),
+      ev('issue.updated', { complexity: { from: 'mid', to: 'deep' } }),
+      ev('issue.updated', { complexity: { from: 'deep', to: null } }),
+    ])
+    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([
+      { t: 'complexity', from: null, to: 'mid' },
+      { t: 'complexity', from: 'mid', to: 'deep' },
+      { t: 'complexity', from: 'deep', to: null },
+    ])
+  })
+
   it('keeps comments and requests as cards and leaves answers to the request card', () => {
     const items = activityItems(
       [

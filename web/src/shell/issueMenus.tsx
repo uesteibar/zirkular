@@ -1,9 +1,9 @@
-import { createLabelAndAdd, toggleLabel, updateIssue } from '../replica/actions'
-import { activeMembers, projectEpics, STATUS_FLOW, STATUS_LABEL } from '../replica/select'
+import { createLabelAndAdd, setComplexity, toggleLabel, updateIssue } from '../replica/actions'
+import { activeMembers, COMPLEXITIES, COMPLEXITY_LABEL, COMPLEXITY_MEANING, projectEpics, STATUS_FLOW, STATUS_LABEL } from '../replica/select'
 import { lockOwner, lockReason, mayMoveTo } from '../replica/ownership'
 import { useReplica } from '../replica/store'
 import { useSession } from '../session'
-import type { Replica } from '../replica/types'
+import type { Complexity, Replica } from '../replica/types'
 import { Icon, StatusIcon } from '../ui/icons'
 import { Av } from '../ui/people'
 import { openMenu, type MenuConfig, type MenuItem } from '../ui/menu'
@@ -11,7 +11,7 @@ import { assignablePeople } from '../replica/agentAccess'
 import { parentMenuConfig } from '../views/issue/parentMenu'
 import { createEpicFor } from './epics'
 
-export type IssueMenuKind = 'status' | 'assignee' | 'epic' | 'labels' | 'parent'
+export type IssueMenuKind = 'status' | 'assignee' | 'epic' | 'labels' | 'parent' | 'complexity'
 
 export const NONE = ''
 
@@ -69,6 +69,11 @@ export const mentionItems = (r: Replica): MenuItem[] => {
 export const epicItems = (r: Replica, projectId: string): MenuItem[] => [
   { id: NONE, label: 'No epic', lead: <Icon name="x" size="sm" /> },
   ...projectEpics(r, projectId).map((e) => ({ id: e.id, label: e.name, lead: <Icon name="layers" size="sm" /> })),
+]
+
+export const complexityItems = (): MenuItem[] => [
+  { id: NONE, label: 'No complexity', lead: <Icon name="x" size="sm" /> },
+  ...COMPLEXITIES.map((c) => ({ id: c, label: COMPLEXITY_LABEL[c], lead: <Icon name="gauge" size="sm" />, hint: COMPLEXITY_MEANING[c] })),
 ]
 
 export const labelItems = (r: Replica): MenuItem[] => r.labels.map((l) => ({ id: l, label: l, lead: <span className="dot" /> }))
@@ -134,6 +139,15 @@ export function issueMenuConfig(kind: IssueMenuKind, key: string): MenuConfig | 
         shortcut: 'L',
         onPick: (v) => void toggleLabel(key, v),
         onCreate: (name) => void createLabelAndAdd(key, name),
+      }
+    case 'complexity':
+      return {
+        ...common,
+        title: 'Complexity',
+        items: complexityItems(),
+        selected: () => [live().issues[key]?.complexity ?? NONE],
+        placeholder: 'Set complexity…',
+        onPick: (v) => void setComplexity(key, (v || null) as Complexity | null),
       }
     case 'parent':
       return parentMenuConfig(key)
