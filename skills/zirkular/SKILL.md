@@ -41,6 +41,15 @@ A screenshot, an output file or any other evidence belongs on the issue, in a co
 
 A bigger file goes up on the REST route, `POST /api/issues/{key}/files?name=<file name>` with the raw bytes as the body and your usual credentials. `get_issue` lists the files on each comment. A file you attached by mistake can be removed, and removal can be undone for ten minutes. Only images of our own attachments render inline in a comment; an image link to another address stays a link.
 
+### A file for an issue you are about to create
+
+A screenshot or a PDF that belongs on a new issue goes up first, then the issue takes it. In this order:
+
+1. `upload_file` with `name` and `data`, and **no `key`**: the issue does not exist yet. It answers `id`, `url` and `markdown`; only you can use that file.
+2. `create_issue` with `files: [id]`, and the `markdown` of an image inside `description` where it should show. A file that is not an image (a PDF) goes in `files` alone and shows as a download. One call makes the issue and puts the files on it. If an id is not yours, unknown or already used, nothing is created: upload the file again and pass the new id.
+
+Do not create the issue first and attach the file after: `upload_file` with `key` is for an issue that exists. A file nobody uses is deleted after a day.
+
 Read `get_feed` to see answers, comments, pauses and resumes. Keep the `next` cursor it returns and pass it as `after` next time.
 
 ## Links between issues

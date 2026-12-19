@@ -94,6 +94,7 @@ An issue assigned to an agent changes status only by that agent; anyone else can
         &["upload_file", "add_comment"],
         "A screenshot, a result file or any evidence belongs in a comment, not in prose. Attach it with `upload_file` (`key`, `name`, `data` as base64, up to about 5 MB), which answers `id`, `name`, `size`, `type`, `url` and `markdown`. \
 Then call `add_comment` with `attachments: [id]` to put the file on that comment, and paste its `markdown` into the body to show it there. \
+A file for an issue you have not created yet: call `upload_file` without `key`, then `create_issue` with `files: [id]` and the file's `markdown` in `description` (a file that is not an image goes in `files` alone); only you can use it, and an id that is not yours refuses the create. \
 A file over 5 MB cannot go through a tool call: send the raw bytes with `POST /api/issues/{key}/files?name=<file name>` and the same credentials (optional `comment=<comment id>`; the limit is 50 MB). \
 `get_issue` lists each comment's `attachments` and the issue's loose ones (metadata, never bytes); a file is read at its `url` with the same credentials.",
     ),
