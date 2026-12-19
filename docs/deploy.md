@@ -7,7 +7,7 @@ The scripts in `deploy/` run Zirkular as systemd user units on one host, with tw
 - `just ship` is the only way to prod: a clean `main` equal to `origin/main`, `just verify`, a rehearsal on pre, then prod with a database backup.
 - `just deploy-pre` deploys the current checkout to pre. Pre is the release rehearsal inside `just ship`; use a preview for work in progress.
 - `just rollback [prod|pre]` swaps back to the previous binary, restarts and reports the SHA now running.
-- `just pre-reset` replaces the pre database and its attached files with a copy of prod. It drops sessions and pre data, and keeps pre-only members and agent tokens. Every `just ship` runs it.
+- `just pre-reset` replaces the pre database and its files (`issue-files` and `attachments`) with a copy of prod. It drops sessions and pre data, and keeps pre-only members and agent tokens. Every `just ship` runs it.
 
 Every deploy keeps the old binary as `bin/zirkular.prev`, polls `/api/health` for the new build's SHA (about 20 s) and rolls back by itself on failure. `GET /api/version` and `GET /api/health` need no login; the SHA is also at the foot of the sidebar.
 
@@ -21,9 +21,9 @@ Settings for your host stay outside the repo:
 ## Data
 
 - Release builds keep data in `~/.local/share/zirkular` (`--home` or `$ZIRKULAR_HOME` wins). Debug builds default to `./.zirkular-dev`, so development never touches prod data.
-- Attached files are not in the database. They are files under `<home>/issue-files/<xx>/<sha256>` (`xx` is the first two hex characters), and the database only holds their names, sizes and types. A file the database no longer refers to is removed by the server after the 10-minute restore window, on start and then hourly. The size limit per file is `ZIRKULAR_MAX_ATTACHMENT_BYTES` (default 50 MB; set it in the unit's environment file, and mind that a reverse proxy in front must allow the same body size on `/api/issues/*/attachments`).
-- Prod backups go to `~/.local/share/zirkular-backups` (the last 30). Each backup is `<time>.db` and, beside it, `<time>.attachments/` with the files, made with hard links (a file is never rewritten, and the sweep only unlinks the original, so the backup stays whole; it falls back to a copy across filesystems). Retention removes both together.
-- To restore a backup: stop the service, copy `<time>.db` to `<home>/zirkular.db` (remove `zirkular.db-wal` and `-shm`), replace `<home>/issue-files` with a copy of `<time>.attachments`, start the service. Restoring only the database leaves attachment rows without bytes (the page shows a broken image), and restoring only the files is harmless but wasteful: the sweep removes what the database does not name.
+- Files are not in the database. The files of issues are under `<home>/issue-files/<xx>/<sha256>` (`xx` is the first two hex characters), and the pictures and demos of requests are under `<home>/attachments`; the database only holds their names, sizes and types. A file the database no longer refers to is removed by the server after the 10-minute restore window, on start and then hourly. The size limit per file is `ZIRKULAR_MAX_ATTACHMENT_BYTES` (default 50 MB; set it in the unit's environment file, and mind that a reverse proxy in front must allow the same body size on `/api/issues/*/files` and `/api/attachments`).
+- Prod backups go to `~/.local/share/zirkular-backups` (the last 30). Each backup is `<time>.db` and, beside it, `<time>.issue-files/` and `<time>.attachments/` with the files of each folder, made with hard links (a file is never rewritten, and the sweep only unlinks the original, so the backup stays whole; it falls back to a copy across filesystems). Retention removes a database backup and its two folders together.
+- To restore a backup: stop the service, copy `<time>.db` to `<home>/zirkular.db` (remove `zirkular.db-wal` and `-shm`), replace `<home>/issue-files` with a copy of `<time>.issue-files` and `<home>/attachments` with a copy of `<time>.attachments`, start the service. Restoring only the database leaves file rows without bytes (the page shows a broken image), and restoring only the files is harmless but wasteful: the sweep removes what the database does not name.
 
 ## Previews
 
@@ -58,7 +58,7 @@ Everything lives under `~/.local/share/zirkular-previews/`, apart from the unit 
 
 ### Data
 
-The first deploy copies prod with `sqlite3 <prod db> ".backup ..."` (a consistent snapshot while prod runs; prod is only read), then deletes `sessions`, `tokens` and `codes`. The attached files are copied too, as real copies and not links, so the preview's own sweep can never delete a prod file (`--fresh` replaces them whole). A prod session or agent token must not work on another origin. Humans keep their password, so you sign in with your normal login. Redeploys keep the data. The new binary migrates the copy on start, which is the point of a preview.
+The first deploy copies prod with `sqlite3 <prod db> ".backup ..."` (a consistent snapshot while prod runs; prod is only read), then deletes `sessions`, `tokens` and `codes`. Both files folders are copied too, as real copies and not links, so the preview's own sweep can never delete a prod file (`--fresh` replaces them whole). A prod session or agent token must not work on another origin. Humans keep their password, so you sign in with your normal login. Redeploys keep the data. The new binary migrates the copy on start, which is the point of a preview.
 
 ### Port
 

@@ -31,7 +31,7 @@ fi
 
 rm -f "$old" "$old-wal" "$old-shm"
 sqlite3 "$src" ".backup '$old'"
-copy_attachments "$(dirname "$src")" "$pre"
+copy_file_dirs "$(dirname "$src")" "$pre"
 if [ -n "$carry" ]; then
   carry_sql=${carry//\'/\'\'}
   sqlite3 "$old" <<SQL

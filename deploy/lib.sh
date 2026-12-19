@@ -86,42 +86,51 @@ swap_back() {
   wait_healthy "$running_sha"
 }
 
-# Attached files are bytes named by their hash, kept beside the database in <home>/issue-files.
+# Files kept beside the database, as bytes named by their hash. Two folders hold them: issue-files
+# (the files of issues) and attachments (the pictures and demos of requests). Backups, previews and
+# pre resets all handle the same list, so a new folder is added here once.
 # Unfinished uploads (".tmp-*") are never worth copying.
-ATTACHMENTS_DIR=issue-files
-# The folder of a database backup's files is named like the backup: <time>.attachments.
-BACKUP_FILES_SUFFIX=attachments
+FILE_DIRS=(issue-files attachments)
 
-# A private copy, never a link: the copy's own sweep must not be able to delete the source's files.
-# The old copy is replaced whole, so the new one holds exactly what the source holds.
-copy_attachments() {
-  local src="$1/$ATTACHMENTS_DIR" dest="$2/$ATTACHMENTS_DIR"
-  rm -rf "$dest.new"
-  if [ -d "$src" ]; then
-    cp -a "$src" "$dest.new"
-    find "$dest.new" -name '.tmp-*' -type f -delete
-  else
-    mkdir -p "$dest.new"
-  fi
-  rm -rf "$dest"
-  mv "$dest.new" "$dest"
+# A private copy of every files folder, never a link: the copy's own sweep must not be able to
+# delete the source's files. Each old copy is replaced whole, so the new one holds exactly what the
+# source holds.
+copy_file_dirs() {
+  local dir src dest
+  for dir in "${FILE_DIRS[@]}"; do
+    src="$1/$dir" dest="$2/$dir"
+    rm -rf "$dest.new"
+    if [ -d "$src" ]; then
+      cp -a "$src" "$dest.new"
+      find "$dest.new" -name '.tmp-*' -type f -delete
+    else
+      mkdir -p "$dest.new"
+    fi
+    rm -rf "$dest"
+    mv "$dest.new" "$dest"
+  done
 }
 
-# A backup of the files next to a database backup. A file is never rewritten once it exists, so
-# hard links keep the backup whole at no cost in space, even when the sweep later deletes the
-# original. Falls back to a copy when the backup is on another filesystem.
-backup_attachments() {
-  local src="$1/$ATTACHMENTS_DIR" dest="$2"
-  [ -d "$src" ] || return 0
-  rm -rf "$dest"
-  cp -al "$src" "$dest" 2>/dev/null || { rm -rf "$dest"; cp -a "$src" "$dest"; }
-  find "$dest" -name '.tmp-*' -type f -delete
+# A backup of the files next to a database backup: $2 is the backup's path without ".db", and each
+# folder lands in <$2>.<folder>. A file is never rewritten once it exists, so hard links keep the
+# backup whole at no cost in space, even when a sweep later deletes the original. Falls back to a
+# copy when the backup is on another filesystem. A folder that does not exist yet has no backup.
+backup_file_dirs() {
+  local dir src dest
+  for dir in "${FILE_DIRS[@]}"; do
+    src="$1/$dir" dest="$2.$dir"
+    [ -d "$src" ] || continue
+    rm -rf "$dest"
+    cp -al "$src" "$dest" 2>/dev/null || { rm -rf "$dest"; cp -a "$src" "$dest"; }
+    find "$dest" -name '.tmp-*' -type f -delete
+  done
 }
 
 # Keeps the newest $2 database backups in $1 and removes the older ones with their files.
 prune_backups() {
-  local dir="$1" keep="$2" old
+  local dir="$1" keep="$2" old files
   ls -1t "$dir"/*.db | tail -n +"$((keep + 1))" | while read -r old; do
-    rm -rf -- "$old" "${old%.db}.$BACKUP_FILES_SUFFIX"
+    rm -rf -- "$old"
+    for files in "${FILE_DIRS[@]}"; do rm -rf -- "${old%.db}.$files"; done
   done
 }

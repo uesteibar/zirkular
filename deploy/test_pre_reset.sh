@@ -77,11 +77,17 @@ pre_files="$HOME/.local/share/zirkular-pre/issue-files"
 mkdir -p "$prod_files/ab"
 printf 'attached bytes' >"$prod_files/ab/abcdef"
 printf 'half an upload' >"$prod_files/.tmp-1234"
+prod_requests="$HOME/.local/share/zirkular/attachments"
+pre_requests="$HOME/.local/share/zirkular-pre/attachments"
+mkdir -p "$prod_requests/cd"
+printf 'request bytes' >"$prod_requests/cd/cdef01"
+printf 'half a request upload' >"$prod_requests/.tmp-5678"
 
 # 1. A normal reset keeps pre-only members, their credentials and agent tokens.
 seed_prod
 seed_old_pre
 mkdir -p "$pre_files/zz" && echo stray >"$pre_files/zz/zzzz"
+mkdir -p "$pre_requests/zz" && echo stray >"$pre_requests/zz/zzzz"
 out="$(deploy/pre-reset.sh 2>&1)"
 grep -q "missing or unreadable" <<<"$out" && fail "normal reset warned: $out"
 assert_eq "$(cat "$pre_files/ab/abcdef")" "attached bytes" "pre gets prod's attached files"
@@ -89,6 +95,11 @@ assert_eq "$(stat -c %h "$pre_files/ab/abcdef")" 1 "pre has its own copy, not a 
 [ ! -e "$pre_files/zz" ] || fail "pre kept a file that prod does not have"
 [ ! -e "$pre_files/.tmp-1234" ] || fail "an unfinished upload was copied"
 assert_eq "$(cat "$prod_files/ab/abcdef")" "attached bytes" "prod files untouched"
+assert_eq "$(cat "$pre_requests/cd/cdef01")" "request bytes" "pre gets prod's request attachments"
+assert_eq "$(stat -c %h "$pre_requests/cd/cdef01")" 1 "pre has its own copy of the request attachment"
+[ ! -e "$pre_requests/zz" ] || fail "pre kept a request attachment that prod does not have"
+[ ! -e "$pre_requests/.tmp-5678" ] || fail "an unfinished request upload was copied"
+assert_eq "$(cat "$prod_requests/cd/cdef01")" "request bytes" "prod request attachments untouched"
 assert_eq "$(q "$pre" "SELECT group_concat(id || ':' || name, '|') FROM (SELECT id, name FROM members ORDER BY id);")" \
   "m_lark:Lark|m_prod_agent:Prod Agent|m_prod_human:Prod Human|m_test_human:Test Human" \
   "members after reset"

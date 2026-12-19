@@ -46,7 +46,7 @@ copy_prod_data() {
   rm -f "$dest" "$dest-wal" "$dest-shm"
   mv "$tmp" "$dest"
   rm -f "$tmp-wal" "$tmp-shm"
-  copy_attachments "$(dirname "$src_db")" "$home"
+  copy_file_dirs "$(dirname "$src_db")" "$home"
 }
 
 # Sets mode (current|pr|branch), key, branch, pr (may be empty), commit (arg modes).

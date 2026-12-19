@@ -158,7 +158,12 @@ prod_files="$HOME/.local/share/zirkular/issue-files"
 mkdir -p "$prod_files/ab"
 printf 'attached bytes' >"$prod_files/ab/abcdef"
 printf 'half an upload' >"$prod_files/.tmp-1234"
-prod_sum() { { sqlite3 "$prod" .dump; find "$prod_files" -type f | sort | xargs sha256sum; } | sha256sum; }
+# The pictures and demos of requests live in a second folder, handled the same way.
+prod_requests="$HOME/.local/share/zirkular/attachments"
+mkdir -p "$prod_requests/cd"
+printf 'request bytes' >"$prod_requests/cd/cdef01"
+printf 'half a request upload' >"$prod_requests/.tmp-5678"
+prod_sum() { { sqlite3 "$prod" .dump; find "$prod_files" "$prod_requests" -type f | sort | xargs sha256sum; } | sha256sum; }
 prod_before=$(prod_sum)
 pv="$HOME/.local/share/zirkular-previews"
 data() { echo "$pv/$1/home/zirkular.db"; }
@@ -178,6 +183,10 @@ pv_files="$HOME/.local/share/zirkular-previews/pr-7/home/issue-files"
 assert_eq "$(cat "$pv_files/ab/abcdef")" "attached bytes" "attached files copied from prod"
 assert_eq "$(stat -c %h "$pv_files/ab/abcdef")" 1 "the preview has its own copy, not a link to prod's file"
 [ ! -e "$pv_files/.tmp-1234" ] || fail "an unfinished upload was copied"
+pv_requests="$HOME/.local/share/zirkular-previews/pr-7/home/attachments"
+assert_eq "$(cat "$pv_requests/cd/cdef01")" "request bytes" "request attachments copied from prod"
+assert_eq "$(stat -c %h "$pv_requests/cd/cdef01")" 1 "the preview has its own copy of the request attachment"
+[ ! -e "$pv_requests/.tmp-5678" ] || fail "an unfinished request upload was copied"
 assert_eq "$(cat "$tmp/routes.log")" "route zirkular-pr-7 7800" "route called with name and port"
 assert_has "$(cat "$pv/pr-7/unit.env")" 'ZIRKULAR_PUBLIC_URL="https://zirkular-pr-7.example.com"' "public url handed to the unit"
 assert_has "$(cat "$pv/pr-7/unit.env")" "ZIRKULAR_PORT=7800" "port handed to the unit"
@@ -218,6 +227,7 @@ assert_eq "$(grep -c '^route zirkular-pr-7 7800$' "$tmp/routes.log")" 3 "route c
 
 # 4. --fresh recopies from prod, keeps the port.
 mkdir -p "$pv_files/zz" && echo stray >"$pv_files/zz/zzzz"
+mkdir -p "$pv_requests/zz" && echo stray >"$pv_requests/zz/zzzz"
 run "$P" up --fresh 7
 assert_eq "$rc" 0 "--fresh exit ($out)"
 assert_has "$out" "port: 7800" "--fresh keeps the port"
@@ -225,6 +235,8 @@ assert_eq "$(q "$(data pr-7)" "SELECT name FROM members WHERE id='m_human';")" H
 assert_eq "$(prod_sum)" "$prod_before" "prod database still unchanged"
 assert_eq "$(cat "$pv_files/ab/abcdef")" "attached bytes" "--fresh copies the files again"
 [ ! -e "$pv_files/zz" ] || fail "--fresh kept a file that prod does not have"
+assert_eq "$(cat "$pv_requests/cd/cdef01")" "request bytes" "--fresh copies the request attachments again"
+[ ! -e "$pv_requests/zz" ] || fail "--fresh kept a request attachment that prod does not have"
 
 # 5. No argument builds the current checkout as it is, named after its open PR, else its branch.
 git -C "$repo" checkout -q feature-a
