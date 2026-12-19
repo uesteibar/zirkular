@@ -3094,3 +3094,115 @@ async fn an_issue_has_an_optional_complexity_and_a_wrong_one_is_taught_the_same_
         refused_on_create.json
     );
 }
+
+#[tokio::test]
+async fn an_agent_uploads_a_screenshot_first_and_creates_the_issue_with_it() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.com").await;
+    let forge = server.agent("Forge");
+    let (_, project) = server
+        .rest(
+            &ana,
+            "POST",
+            "/api/projects",
+            Some(json!({"key": "ZIR", "name": "Z"})),
+        )
+        .await;
+    let project = project["project"]["id"].clone();
+
+    let shot = server
+        .ok(
+            &forge,
+            "upload_file",
+            json!({"name": "shot.png", "data": PNG_BASE64}),
+        )
+        .await;
+    let file = &shot["file"];
+    assert_eq!(file["type"], "image/png");
+    assert!(
+        file.get("issue_key").is_none() && shot.get("events").is_none(),
+        "{shot}"
+    );
+    // Nobody else sees it before the issue exists.
+    let (status, _, _) = server
+        .http("GET", file["url"].as_str().unwrap(), &ana, None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let pdf = server
+        .ok(
+            &forge,
+            "upload_file",
+            json!({"name": "report.pdf", "data": "JVBERi0xLjQgYSByZXBvcnQ="}),
+        )
+        .await;
+    let created = server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({
+                "project": project, "title": "Broken layout",
+                "description": format!("See {}", file["markdown"].as_str().unwrap()),
+                "files": [pdf["file"]["id"]],
+            }),
+        )
+        .await;
+    let attached = created["attachments"].as_array().unwrap();
+    assert_eq!(
+        attached
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["report.pdf", "shot.png"]
+    );
+    let key = created["issue"]["key"].as_str().unwrap();
+    let page = server.ok(&forge, "get_issue", json!({"key": key})).await;
+    assert_eq!(page["attachments"], created["attachments"]);
+    let (status, _, _) = server
+        .http("GET", file["url"].as_str().unwrap(), &ana, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn upload_file_without_a_key_teaches_what_it_is_for_and_a_bad_files_id_refuses_the_create() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+
+    let comment = server
+        .tool(
+            &forge,
+            "upload_file",
+            json!({"name": "a.png", "data": PNG_BASE64, "comment": "c_1"}),
+        )
+        .await;
+    assert!(comment.is_error);
+    assert_eq!(comment.code(), "invalid");
+    let message = comment.json["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("key") && message.contains("files"),
+        "{message}"
+    );
+
+    let refused = server
+        .tool(
+            &forge,
+            "create_issue",
+            json!({"project": project, "title": "T", "files": ["a_nope"]}),
+        )
+        .await;
+    assert!(refused.is_error);
+    assert_eq!(refused.code(), "unprocessable");
+    let message = refused.json["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("upload_file") && message.contains("without `key`"),
+        "{message}"
+    );
+    let listed = server.ok(&forge, "list_issues", json!({})).await;
+    assert_eq!(
+        listed["issues"].as_array().map_or(0, Vec::len),
+        0,
+        "{listed}"
+    );
+}

@@ -263,6 +263,11 @@ struct CreateIssueArgs {
     /// Key of the parent issue, in the same project: the new issue is its sub-issue.
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
+    /// Files to put on the issue, as ids from `upload_file` called WITHOUT `key` before this call
+    /// (screenshots, a PDF). Paste each file's `markdown` into `description` to show an image there.
+    /// An id that is not yours, is unknown or is already on an issue refuses the whole create.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -410,13 +415,16 @@ struct CommentArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct IssueFileArgs {
-    /// The issue key, for example `ZIR-12`.
-    key: String,
+    /// The issue key, for example `ZIR-12`. Leave it out when the issue does not exist yet (a
+    /// screenshot for an issue you are about to create): the file then waits for you, and you pass
+    /// its `id` in `files` of `create_issue`. Only you can use it, and it is deleted after a day if
+    /// no issue takes it.
+    key: Option<String>,
     /// The file's name, with its extension, like `result.png`.
     name: String,
-    /// The file's bytes, base64 encoded. Up to about 5 MB; for a bigger file use `POST /api/issues/{key}/files?name=...` with the raw bytes as the body.
+    /// The file's bytes, base64 encoded. Up to about 5 MB; for a bigger file use `POST /api/issues/{key}/files?name=...` (or `POST /api/files?name=...` without an issue) with the raw bytes as the body.
     data: String,
-    /// Optional: the id of a comment on this issue to put the file on.
+    /// Optional: the id of a comment on this issue to put the file on. Needs `key`.
     comment: Option<String>,
 }
 
@@ -698,7 +706,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Create an issue. It starts in `backlog`, first in its column, unless you set `status`. Labels must exist already. `due_date` is `YYYY-MM-DD`. Set `complexity` (trivial, mid, deep) if you can judge it. Returns the issue with its key.",
+        description = "Create an issue in `backlog` unless you set `status`. Labels must exist. `due_date` is `YYYY-MM-DD`; `complexity` trivial, mid or deep. `files`: ids from `upload_file` without `key`. Returns the issue (its key) and `attachments`.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -837,7 +845,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Attach a file (base64, up to about 5 MB) to an issue. Returns its `url` and `markdown`. Put a screenshot or a result file on a comment: attach it, then `add_comment` with `attachments: [id]`. Bigger files: the REST upload route.",
+        description = "Upload a file (base64, up to about 5 MB). With `key` it goes on that issue (then `add_comment` `attachments: [id]`). Without `key` it waits for an issue you are about to create: pass its `id` in `create_issue` `files`.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -850,8 +858,17 @@ impl Zirkular {
         ctx: RequestContext<RoleServer>,
         Parameters(args): Parameters<IssueFileArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let key = segment(&args.key);
-        let route = format!("/api/issues/{}/files", args.key.trim());
+        let key = args.key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+        if key.is_none() && args.comment.is_some() {
+            return Ok(CallToolResult::structured_error(json!({"error": {
+                "code": "invalid",
+                "message": "`comment` needs the issue `key`. Without `key` the file waits for an issue you create next: pass its `id` in `files` of `create_issue`.",
+            }})));
+        }
+        let route = key.map_or_else(
+            || "/api/files".to_string(),
+            |k| format!("/api/issues/{k}/files"),
+        );
         let too_big = || {
             let message = format!(
                 "The file is over {} MB, too big for `upload_file`. Upload the raw bytes with POST {route}?name=<file name> instead (same credentials).",
@@ -877,7 +894,10 @@ impl Zirkular {
         if let Some(comment) = args.comment {
             query.push(("comment", comment));
         }
-        let path = with_query(&format!("/api/issues/{key}/files"), &query);
+        let path = with_query(
+            &key.map_or(route, |k| format!("/api/issues/{}/files", segment(k))),
+            &query,
+        );
         let (status, mut value) = self
             .send_body(
                 &caller_headers(&ctx),
