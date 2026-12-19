@@ -7,7 +7,7 @@ The scripts in `deploy/` run Zirkular as systemd user units on one host, with tw
 - `just ship` is the only way to prod: a clean `main` equal to `origin/main`, `just verify`, a rehearsal on pre, then prod with a database backup.
 - `just deploy-pre` deploys the current checkout to pre. Pre is the release rehearsal inside `just ship`; use a preview for work in progress.
 - `just rollback [prod|pre]` swaps back to the previous binary, restarts and reports the SHA now running.
-- `just pre-reset` replaces the pre database and its files (`issue-files` and `attachments`) with a copy of prod. It drops sessions and pre data, and keeps pre-only members and agent tokens. Every `just ship` runs it.
+- `just pre-reset` replaces the pre database and its files (`issue-files` and `attachments`) with a copy of prod. It drops sessions, signed-in phones (devices) and pre data, and keeps pre-only members and agent tokens. Every `just ship` runs it.
 
 Every deploy keeps the old binary as `bin/zirkular.prev`, polls `/api/health` for the new build's SHA (about 20 s) and rolls back by itself on failure. `GET /api/version` and `GET /api/health` need no login; the SHA is also at the foot of the sidebar.
 
@@ -58,7 +58,7 @@ Everything lives under `~/.local/share/zirkular-previews/`, apart from the unit 
 
 ### Data
 
-The first deploy copies prod with `sqlite3 <prod db> ".backup ..."` (a consistent snapshot while prod runs; prod is only read), then deletes `sessions`, `tokens` and `codes`. Both files folders are copied too, as real copies and not links, so the preview's own sweep can never delete a prod file (`--fresh` replaces them whole). A prod session or agent token must not work on another origin. Humans keep their password, so you sign in with your normal login. Redeploys keep the data. The new binary migrates the copy on start, which is the point of a preview.
+The first deploy copies prod with `sqlite3 <prod db> ".backup ..."` (a consistent snapshot while prod runs; prod is only read), then deletes `sessions`, `tokens`, `codes` and `devices`. Both files folders are copied too, as real copies and not links, so the preview's own sweep can never delete a prod file (`--fresh` replaces them whole). A prod session, agent token or phone must not work on another origin. Humans keep their password, so you sign in with your normal login. Redeploys keep the data. The new binary migrates the copy on start, which is the point of a preview.
 
 ### Port
 
