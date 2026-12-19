@@ -323,7 +323,7 @@ export function MenuRow({
       {multi && <span className={'mcheck' + (on ? ' on' : '')}>{on && <Icon name="check" />}</span>}
       {x.lead && <span className="mi-lead">{x.lead}</span>}
       <span className="mi-l">{x.label}</span>
-      {x.note && <span className="mi-note">{x.note}</span>}
+      {x.note && (multi || !on) && <span className="mi-note">{x.note}</span>}
       {!multi && on ? (
         <Icon name="check" size="sm" className="mi-on" />
       ) : x.hint && showHint ? (
