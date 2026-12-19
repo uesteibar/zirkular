@@ -18,8 +18,8 @@ use crate::error::{Error, Result};
 
 /// Where the files live inside the data directory.
 pub const DIR: &str = "issue-files";
-/// Last segments the routes under `/api/attachments/{id}/` already use.
-const RESERVED_SEGMENTS: [&str; 2] = ["restore", "ticket"];
+/// The last segment the routes under `/api/files/{id}/` already use.
+const RESERVED_SEGMENTS: [&str; 1] = ["restore"];
 /// What a file named like one of them gets after its name in a URL.
 const RESERVED_SUFFIX: &str = "-file";
 /// Environment variable that sets the largest file, in bytes.
@@ -200,7 +200,7 @@ pub fn content_disposition(inline: bool, name: &str) -> String {
 
 /// The route that serves an attachment.
 pub fn url(id: &str, name: &str) -> String {
-    format!("/api/attachments/{id}/{}", url_name(name))
+    format!("/api/files/{id}/{}", url_name(name))
 }
 
 /// Markdown that shows the file: an image inline, anything else as a link.
@@ -565,17 +565,17 @@ mod tests {
         assert_eq!(url_name("///"), FALLBACK_NAME);
     }
 
-    /// `/api/attachments/{id}/restore` and `/ticket` are routes of their own.
+    /// `/api/files/{id}/restore` is a route of its own.
     #[test]
     fn a_file_is_never_served_under_the_name_of_a_sibling_route() {
-        for name in ["restore", "ticket", "Ticket"] {
+        for name in ["restore", "Restore"] {
             let served = url_name(name);
             assert!(
                 !RESERVED_SEGMENTS.contains(&served.to_ascii_lowercase().as_str()),
                 "{name} -> {served}"
             );
         }
-        assert_eq!(url_name("ticket.png"), "ticket.png");
+        assert_eq!(url_name("restore.png"), "restore.png");
         let header = content_disposition(false, "a \"b\"; c\r\nX: y/ñ.svg");
         assert!(header.starts_with("attachment; filename=\""));
         assert!(!header.contains('\r') && !header.contains('\n'));

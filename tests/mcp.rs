@@ -688,7 +688,7 @@ async fn the_tour_calls_every_tool_the_server_lists() {
     tour.ok(
         &forge,
         "add_comment",
-        json!({"key": key, "body": "Shot", "attachments": [file["attachment"]["id"]]}),
+        json!({"key": key, "body": "Shot", "attachments": [file["file"]["id"]]}),
     )
     .await;
 
@@ -2718,7 +2718,7 @@ async fn an_agent_attaches_a_file_and_a_comment_takes_it_in() {
             json!({"key": key, "name": "shot.png", "data": PNG_BASE64}),
         )
         .await;
-    let a = &file["attachment"];
+    let a = &file["file"];
     assert_eq!(a["name"], "shot.png");
     assert_eq!(a["type"], "image/png");
     assert_eq!(a["size"], 24);
@@ -2751,7 +2751,7 @@ async fn an_agent_attaches_a_file_and_a_comment_takes_it_in() {
         )
         .await;
     assert_eq!(
-        linked["attachment"]["comment_id"],
+        linked["file"]["comment_id"],
         after["comments"][0]["id"]
     );
 
@@ -2803,7 +2803,7 @@ async fn upload_file_refuses_bad_base64_and_files_too_big_for_it_and_says_what_t
     assert_eq!(too_big.code(), "too_large");
     let message = too_big.json["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains(&format!("/api/issues/{key}/attachments")),
+        message.contains(&format!("/api/issues/{key}/files")),
         "{message}"
     );
 

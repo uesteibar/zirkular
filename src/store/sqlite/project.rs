@@ -477,7 +477,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         // A file joins the issue; its bytes were stored before the command ran.
         // Adding and restoring are the same row. The row keeps the event's seq,
         // so a restored file sorts where it came back, not where it began.
-        events::ATTACHMENT_ADDED | events::ATTACHMENT_RESTORED => {
+        events::FILE_ADDED | events::FILE_RESTORED => {
             let a: IssueFile = serde_json::from_value(event.payload.clone())?;
             insert_attachment(conn, event.seq, &a)?;
             conn.execute(
@@ -486,7 +486,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             )?;
             involve_permanently(conn, &a.issue_key, &event.actor, event.seq)?;
         }
-        events::ATTACHMENT_REMOVED => {
+        events::FILE_REMOVED => {
             let a: IssueFile = serde_json::from_value(event.payload.clone())?;
             conn.execute("DELETE FROM issue_attachments WHERE id = ?1", params![a.id])?;
             conn.execute(
@@ -679,7 +679,7 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
             ],
         )?;
     }
-    for a in &slice.attachments {
+    for a in &slice.files {
         insert_attachment(conn, a.seq, &a.row)?;
     }
     links::restore(conn, &slice.links, &slice.mentions)?;

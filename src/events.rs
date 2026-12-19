@@ -36,9 +36,9 @@ pub const ISSUE_LINKED: &str = "issue.linked";
 pub const ISSUE_UNLINKED: &str = "issue.unlinked";
 pub const ISSUE_TEXT_SETTLED: &str = "issue.text_settled";
 pub const COMMENT_CREATED: &str = "comment.created";
-pub const ATTACHMENT_ADDED: &str = "attachment.added";
-pub const ATTACHMENT_REMOVED: &str = "attachment.removed";
-pub const ATTACHMENT_RESTORED: &str = "attachment.restored";
+pub const FILE_ADDED: &str = "file.added";
+pub const FILE_REMOVED: &str = "file.removed";
+pub const FILE_RESTORED: &str = "file.restored";
 pub const REQUEST_CREATED: &str = "request.created";
 pub const REQUEST_ANSWERED: &str = "request.answered";
 pub const REQUEST_RESOLVED: &str = "request.resolved";
@@ -176,9 +176,9 @@ pub struct IssueSlice {
     pub links: Vec<Kept<IssueLink>>,
     #[serde(default)]
     pub mentions: Vec<Kept<Mention>>,
-    /// Absent in events written before attachments existed.
+    /// Absent in events written before files existed.
     #[serde(default)]
-    pub attachments: Vec<Kept<IssueFile>>,
+    pub files: Vec<Kept<IssueFile>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

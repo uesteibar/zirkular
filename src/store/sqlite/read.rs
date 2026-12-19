@@ -326,17 +326,17 @@ pub fn kept_hashes(conn: &Connection, since: i64) -> Result<std::collections::Ha
          UNION SELECT json_extract(payload, '$.sha256') FROM events
            WHERE kind = ?2 AND at >= ?1
          UNION SELECT json_extract(a.value, '$.sha256')
-           FROM events e, json_each(e.payload, '$.slice.attachments') a
+           FROM events e, json_each(e.payload, '$.slice.files') a
            WHERE e.kind = ?3 AND e.at >= ?1
          UNION SELECT json_extract(a.value, '$.sha256')
            FROM events e, json_each(e.payload, '$.contents.issues') i,
-                json_each(i.value, '$.attachments') a
+                json_each(i.value, '$.files') a
            WHERE e.kind = ?4 AND e.at >= ?1",
     )?;
     let rows = stmt.query_map(
         params![
             since,
-            events::ATTACHMENT_REMOVED,
+            events::FILE_REMOVED,
             events::ISSUE_DELETED,
             events::PROJECT_DELETED
         ],
@@ -380,7 +380,7 @@ pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {ATTACHMENT_COLUMNS}, seq FROM issue_attachments WHERE issue_key = ?1 ORDER BY seq"
     ))?;
-    let attachments = stmt
+    let files = stmt
         .query_map([key], |r| {
             Ok(Kept {
                 seq: r.get(9)?,
@@ -392,7 +392,7 @@ pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
         issue,
         comments,
         requests,
-        attachments,
+        files,
         links: links::kept_links_of(conn, key)?,
         mentions: links::kept_mentions_of(conn, key)?,
     }))

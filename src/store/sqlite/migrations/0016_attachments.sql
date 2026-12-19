@@ -1,6 +1,6 @@
 -- Files attached to an issue, and to a comment of it. Metadata only: the bytes
 -- live on disk under `issue-files/<sha256>` beside the database. Projected from
--- attachment.added, attachment.removed, attachment.restored, comment.created,
+-- file.added, file.removed, file.restored, comment.created,
 -- issue.deleted, issue.restored and their project kin. Data from before this
 -- version has none.
 CREATE TABLE issue_attachments (

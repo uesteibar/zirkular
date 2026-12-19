@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::coalesce;
 use crate::error::{Error, Result};
-use crate::issue_files::view as attachment_view;
+use crate::issue_files::view as file_view;
 use crate::model::{AgentAccess, Command, Event, IssueDraft, IssuePatch, LinkRef, Member, Status};
 use crate::relations;
 use crate::server::{blocking, json_body, AppState, Auth};
@@ -610,7 +610,7 @@ async fn issue(
     let mut page = json!({
         "issue": issue,
         "comments": comments,
-        "attachments": files.iter().map(attachment_view).collect::<Vec<_>>(),
+        "attachments": files.iter().map(file_view).collect::<Vec<_>>(),
         "requests": requests,
         "history": history,
     });
@@ -718,7 +718,7 @@ async fn update_issue(
     if let Some(fields) = answer.0.as_object_mut() {
         fields.insert(
             "attachments".into(),
-            files.iter().map(attachment_view).collect(),
+            files.iter().map(file_view).collect(),
         );
     }
     Ok(answer)
@@ -877,7 +877,7 @@ async fn create_comment(
         let on_it: Vec<_> = files
             .iter()
             .filter(|a| a.comment_id.as_deref() == Some(id.as_str()))
-            .map(attachment_view)
+            .map(file_view)
             .collect();
         fields.insert("attachments".into(), on_it.into());
     }
@@ -918,12 +918,12 @@ async fn my_events(
 async fn snapshot(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
     let store = state.store.clone();
     let snapshot: Snapshot = blocking(move || store.snapshot_for(&me.id)).await?;
-    let files: Vec<Value> = snapshot.attachments.iter().map(attachment_view).collect();
+    let files: Vec<Value> = snapshot.files.iter().map(file_view).collect();
     let mut snapshot =
         serde_json::to_value(snapshot).map_err(|e| Error::Internal(e.to_string()))?;
     // The web needs each file's address, not only its metadata.
     if let Some(fields) = snapshot.as_object_mut() {
-        fields.insert("attachments".into(), files.into());
+        fields.insert("files".into(), files.into());
     }
     Ok(Json(snapshot))
 }

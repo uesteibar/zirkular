@@ -193,7 +193,7 @@ enum CommandSpec {
         issue: usize,
         text: String,
         mentions: Vec<usize>,
-        /// Files of `world.attachments` to put on the comment; `UNKNOWN` is one
+        /// Files of `world.files` to put on the comment; `UNKNOWN` is one
         /// that does not exist.
         attachments: Vec<usize>,
     },
@@ -1084,7 +1084,7 @@ impl CommandSpec {
                     attachments: attachments
                         .iter()
                         .map(|n| {
-                            nth(&world.attachments, *n)
+                            nth(&world.files, *n)
                                 .filter(|_| *n != UNKNOWN)
                                 .map_or("a_none".into(), |a| a.id.clone())
                         })
@@ -1119,13 +1119,13 @@ impl CommandSpec {
                 }
             }
             CommandSpec::RemoveAttachment { attachment } => Command::RemoveAttachment {
-                id: nth(&world.attachments, *attachment).map_or("a_none".into(), |a| a.id.clone()),
+                id: nth(&world.files, *attachment).map_or("a_none".into(), |a| a.id.clone()),
             },
             CommandSpec::RestoreAttachment { removed } => Command::RestoreAttachment {
                 id: if *removed == UNKNOWN - 1 {
-                    nth(&world.attachments, 0).map_or("a_none".into(), |a| a.id.clone())
+                    nth(&world.files, 0).map_or("a_none".into(), |a| a.id.clone())
                 } else {
-                    nth(&deleted_ids(log, events::ATTACHMENT_REMOVED), *removed)
+                    nth(&deleted_ids(log, events::FILE_REMOVED), *removed)
                         .map_or("a_none".into(), Clone::clone)
                 },
             },
@@ -1919,7 +1919,7 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
                     set.insert(m.as_str().unwrap().to_string());
                 }
             }
-            events::ATTACHMENT_ADDED | events::ATTACHMENT_RESTORED => {
+            events::FILE_ADDED | events::FILE_RESTORED => {
                 permanent
                     .entry(key)
                     .or_default()
@@ -2010,7 +2010,7 @@ fn traces(store: &SqliteStore, member: &str, project_id: &str, key: &str) -> Vec
             .iter()
             .any(|c| c.issue_key.starts_with(&prefix))
         || seen
-            .attachments
+            .files
             .iter()
             .any(|a| a.issue_key.starts_with(&prefix))
         || seen
@@ -3484,7 +3484,7 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
     let world = store.snapshot().unwrap();
     let before = &o.world_before;
 
-    for a in &world.attachments {
+    for a in &world.files {
         if issue(&world, &a.issue_key).is_none() {
             return Err(format!(
                 "{} is on {}, which does not exist",
@@ -3507,13 +3507,13 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
             return Err(format!("{} has a bad hash or name", a.id));
         }
     }
-    let ids: BTreeSet<&str> = world.attachments.iter().map(|a| a.id.as_str()).collect();
-    if ids.len() != world.attachments.len() {
+    let ids: BTreeSet<&str> = world.files.iter().map(|a| a.id.as_str()).collect();
+    if ids.len() != world.files.len() {
         return Err("two files share an id".into());
     }
 
     // The files after the step are the ones before, moved by its events.
-    let mut expected: BTreeSet<String> = before.attachments.iter().map(|a| a.id.clone()).collect();
+    let mut expected: BTreeSet<String> = before.files.iter().map(|a| a.id.clone()).collect();
     let ids_in = |rows: &serde_json::Value| -> Vec<String> {
         rows.as_array()
             .into_iter()
@@ -3523,17 +3523,17 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
     };
     for event in o.events() {
         match event.kind.as_str() {
-            events::ATTACHMENT_ADDED | events::ATTACHMENT_RESTORED => {
+            events::FILE_ADDED | events::FILE_RESTORED => {
                 expected.insert(event.payload["id"].as_str().unwrap().to_string());
             }
-            events::ATTACHMENT_REMOVED => {
+            events::FILE_REMOVED => {
                 expected.remove(event.payload["id"].as_str().unwrap());
             }
             events::ISSUE_DELETED => {
                 let key = event.issue_key.as_deref().unwrap();
                 expected.retain(|id| {
                     !before
-                        .attachments
+                        .files
                         .iter()
                         .any(|a| &a.id == id && a.issue_key == key)
                 });
@@ -3541,7 +3541,7 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
             events::PROJECT_DELETED => {
                 let project_id = event.payload["id"].as_str().unwrap();
                 expected.retain(|id| {
-                    !before.attachments.iter().any(|a| {
+                    !before.files.iter().any(|a| {
                         &a.id == id
                             && issue(before, &a.issue_key)
                                 .is_some_and(|i| i.project_id == project_id)
@@ -3557,7 +3557,7 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
             _ => {}
         }
     }
-    let actual: BTreeSet<String> = world.attachments.iter().map(|a| a.id.clone()).collect();
+    let actual: BTreeSet<String> = world.files.iter().map(|a| a.id.clone()).collect();
     if actual != expected {
         return Err(format!(
             "the files are {actual:?}, the events say {expected:?}"
@@ -3572,11 +3572,11 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
             ..
         } if o.result.is_ok() => {
             let added = o.events();
-            if added.len() != 1 || added[0].kind != events::ATTACHMENT_ADDED {
+            if added.len() != 1 || added[0].kind != events::FILE_ADDED {
                 return Err(format!("an upload wrote {added:?}"));
             }
             let row = world
-                .attachments
+                .files
                 .iter()
                 .find(|a| Some(a.id.as_str()) == added[0].payload["id"].as_str())
                 .ok_or("the new file is not in the store")?;
@@ -3586,10 +3586,10 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
             }
         }
         Command::RemoveAttachment { id } if o.result.is_ok() => {
-            if world.attachments.iter().any(|a| &a.id == id) {
+            if world.files.iter().any(|a| &a.id == id) {
                 return Err(format!("{id} is still there after its removal"));
             }
-            if !before.attachments.iter().any(|a| &a.id == id) {
+            if !before.files.iter().any(|a| &a.id == id) {
                 return Err(format!("{id} was removed and it was not there"));
             }
         }
@@ -3599,18 +3599,18 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
                 .iter()
                 .rev()
                 .find(|e| {
-                    e.kind == events::ATTACHMENT_REMOVED && e.payload["id"].as_str() == Some(id)
+                    e.kind == events::FILE_REMOVED && e.payload["id"].as_str() == Some(id)
                 })
                 .ok_or(format!("{id} restored and never removed"))?;
             let now = world
-                .attachments
+                .files
                 .iter()
                 .find(|a| &a.id == id)
                 .ok_or(format!("{id} is not back"))?;
             if serde_json::to_value(now).unwrap() != was.payload {
                 return Err(format!("{id} came back as another file"));
             }
-            if before.attachments.iter().any(|a| &a.id == id) {
+            if before.files.iter().any(|a| &a.id == id) {
                 return Err(format!("{id} restored while it was there"));
             }
         }
@@ -3621,7 +3621,7 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
         } => {
             let free = |id: &String| {
                 before
-                    .attachments
+                    .files
                     .iter()
                     .any(|a| &a.id == id && &a.issue_key == issue_key && a.comment_id.is_none())
             };
@@ -3635,7 +3635,7 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
                     .and_then(|e| e.payload["id"].as_str())
                     .ok_or("a comment without an id")?;
                 for id in attachments {
-                    let row = world.attachments.iter().find(|a| &a.id == id);
+                    let row = world.files.iter().find(|a| &a.id == id);
                     if row.and_then(|a| a.comment_id.as_deref()) != Some(comment) {
                         return Err(format!("{id} is not on the comment that named it"));
                     }
@@ -3708,7 +3708,7 @@ fn outcome_shape(result: &Result<Vec<Event>, Error>) -> String {
                     }
                 }
                 // A file is a new id by whoever adds it, and says who did.
-                if e.kind == events::ATTACHMENT_ADDED {
+                if e.kind == events::FILE_ADDED {
                     if let Some(fields) = payload.as_object_mut() {
                         fields.remove("id");
                         fields.remove("by");
@@ -3745,7 +3745,7 @@ fn in_a_closed_project(world: &Snapshot, command: &Command) -> bool {
             named.contains(&format!("\"{}\"", r.id))
                 && issue(world, &r.issue_key).is_some_and(|i| in_one(&i.project_id))
         })
-        || world.attachments.iter().any(|a| {
+        || world.files.iter().any(|a| {
             named.contains(&format!("\"{}\"", a.id))
                 && issue(world, &a.issue_key).is_some_and(|i| in_one(&i.project_id))
         })

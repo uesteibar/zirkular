@@ -25,16 +25,16 @@ const SANDBOX: &str = "sandbox";
 
 pub fn routes(upload_limit: usize) -> Router<AppState> {
     let upload = Router::new()
-        .route("/api/issues/{key}/attachments", post(upload))
+        .route("/api/issues/{key}/files", post(upload))
         .layer(DefaultBodyLimit::max(upload_limit));
     let serve = Router::new()
-        .route("/api/attachments/{id}/{name}", get(serve_file))
+        .route("/api/files/{id}/{name}", get(serve_file))
         .layer(map_response(locked_down));
     Router::new()
         .merge(upload)
         .merge(serve)
-        .route("/api/attachments/{id}", delete(remove))
-        .route("/api/attachments/{id}/restore", post(restore))
+        .route("/api/files/{id}", delete(remove))
+        .route("/api/files/{id}/restore", post(restore))
 }
 
 /// Every answer of the file route, errors included, forbids sniffing and
@@ -105,21 +105,21 @@ async fn upload(
     blocking(move || placing.place(staged)).await?;
     let events = state.apply(&me, command).await?;
     let id = payload_id(&events)?;
-    let attachment = read_attachment(&state, &id).await?;
+    let record = read_file(&state, &id).await?;
     Ok(written(
-        "attachment",
-        issue_files::view(&attachment),
+        "file",
+        issue_files::view(&record),
         &events,
     ))
 }
 
-async fn read_attachment(state: &AppState, id: &str) -> Result<IssueFile> {
+async fn read_file(state: &AppState, id: &str) -> Result<IssueFile> {
     let store = state.store.clone();
     let id = id.to_string();
     blocking(move || {
         store
             .issue_file(&id)?
-            .ok_or_else(|| not_found("attachment", &id))
+            .ok_or_else(|| not_found("file", &id))
     })
     .await
 }
@@ -134,7 +134,7 @@ async fn readable(state: &AppState, viewer: &str, id: &str) -> Result<IssueFile>
         store
             .issue_file(&id)?
             .filter(|a| !hidden.issue(&a.issue_key))
-            .ok_or_else(|| not_found("attachment", &id))
+            .ok_or_else(|| not_found("file", &id))
     })
     .await
 }
@@ -146,9 +146,9 @@ async fn serve_file(
     Path((id, _name)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let attachment = readable(&state, &me.id, &id).await?;
-    let file = state.issue_files()?.open_file(&attachment.sha256).await?;
-    let etag = format!("\"{}\"", attachment.sha256);
+    let record = readable(&state, &me.id, &id).await?;
+    let file = state.issue_files()?.open_file(&record.sha256).await?;
+    let etag = format!("\"{}\"", record.sha256);
     let cache = format!("private, max-age={}, immutable", issue_files::CACHE_SECS);
     let validators = [(ETAG, etag.clone()), (CACHE_CONTROL, cache)];
     let not_modified = headers
@@ -165,7 +165,7 @@ async fn serve_file(
     } else {
         issue_files::OCTET_STREAM
     };
-    let disposition = issue_files::content_disposition(inline, &attachment.name);
+    let disposition = issue_files::content_disposition(inline, &record.name);
     let size = file.size;
     let range = headers.get(RANGE).and_then(|v| v.to_str().ok());
     let (status, start, end, content_range) = match issue_files::parse_range(range, size) {
@@ -226,10 +226,10 @@ async fn restore(
     let events = state
         .apply(&me, Command::RestoreAttachment { id: id.clone() })
         .await?;
-    let attachment = read_attachment(&state, &id).await?;
+    let record = read_file(&state, &id).await?;
     Ok(written(
-        "attachment",
-        issue_files::view(&attachment),
+        "file",
+        issue_files::view(&record),
         &events,
     ))
 }

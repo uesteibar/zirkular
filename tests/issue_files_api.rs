@@ -1,4 +1,4 @@
-//! HTTP behaviour of attachments (law 21): upload, serve, access, limits, undo
+//! HTTP behaviour of issue files (law 21): upload, serve, access, limits, undo
 //! and the sweep, with real files in a temp data directory.
 
 use std::path::{Path, PathBuf};
@@ -174,7 +174,7 @@ impl Client {
     }
 
     async fn upload(&self, key: &str, name: &str, bytes: &[u8]) -> Reply {
-        let path = format!("/api/issues/{key}/attachments?name={}", urlencode(name));
+        let path = format!("/api/issues/{key}/files?name={}", urlencode(name));
         self.raw("POST", &path, Body::from(bytes.to_vec()), &[], false)
             .await
     }
@@ -257,17 +257,17 @@ async fn an_upload_answers_what_an_agent_needs_to_use_the_file_and_serves_it_bac
 
     let reply = ana.upload(&key, "my shot.png", PNG).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-    let a = reply.json()["attachment"].clone();
+    let a = reply.json()["file"].clone();
     assert_eq!(a["name"], "my shot.png");
     assert_eq!(a["size"], PNG.len());
     assert_eq!(a["type"], "image/png");
     let url = a["url"].as_str().unwrap();
     assert_eq!(
         url,
-        format!("/api/attachments/{}/my-shot.png", a["id"].as_str().unwrap())
+        format!("/api/files/{}/my-shot.png", a["id"].as_str().unwrap())
     );
     assert_eq!(a["markdown"], format!("![my shot.png]({url})"));
-    assert_eq!(reply.json()["events"][0]["kind"], "attachment.added");
+    assert_eq!(reply.json()["events"][0]["kind"], "file.added");
 
     let file = ana.get(url).await;
     assert_eq!(file.status, StatusCode::OK);
@@ -290,7 +290,7 @@ async fn a_range_gets_a_partial_answer_and_a_bad_one_is_refused() {
     let app = Client::new();
     let ana = app.human("Ana", "ana@example.com").await;
     let key = ana.issue().await;
-    let a = ana.upload(&key, "clip.mp4", MP4).await.json()["attachment"].clone();
+    let a = ana.upload(&key, "clip.mp4", MP4).await.json()["file"].clone();
     assert_eq!(a["type"], "video/mp4");
     let url = a["url"].as_str().unwrap();
 
@@ -354,7 +354,7 @@ async fn svg_html_and_anything_unknown_download_and_never_run() {
         ("page.html", HTML),
         ("notes.pdf", b"%PDF-1.7"),
     ] {
-        let a = ana.upload(&key, name, bytes).await.json()["attachment"].clone();
+        let a = ana.upload(&key, name, bytes).await.json()["file"].clone();
         assert_eq!(a["type"], "application/octet-stream", "{name}");
         assert!(!a["markdown"].as_str().unwrap().starts_with('!'), "{name}");
         let file = ana.get(a["url"].as_str().unwrap()).await;
@@ -378,13 +378,13 @@ async fn the_client_cannot_pick_the_type_by_a_header_or_an_extension() {
     let reply = ana
         .raw(
             "POST",
-            &format!("/api/issues/{key}/attachments?name=cat.png"),
+            &format!("/api/issues/{key}/files?name=cat.png"),
             Body::from(HTML.to_vec()),
             &[("content-type", "image/png")],
             false,
         )
         .await;
-    let a = reply.json()["attachment"].clone();
+    let a = reply.json()["file"].clone();
     assert_eq!(a["type"], "application/octet-stream");
     let file = ana.get(a["url"].as_str().unwrap()).await;
     assert!(file
@@ -398,7 +398,7 @@ async fn a_hostile_name_is_kept_as_metadata_and_made_safe_in_the_url_and_header(
     let ana = app.human("Ana", "ana@example.com").await;
     let key = ana.issue().await;
     let name = "../../.etc/ña ndú \"x\".svg";
-    let a = ana.upload(&key, name, SVG).await.json()["attachment"].clone();
+    let a = ana.upload(&key, name, SVG).await.json()["file"].clone();
     assert_eq!(a["name"], name);
     let url = a["url"].as_str().unwrap();
     assert!(
@@ -426,7 +426,7 @@ async fn a_file_over_the_limit_is_refused_with_413_and_leaves_nothing_behind() {
     let declared = ana
         .raw(
             "POST",
-            &format!("/api/issues/{key}/attachments?name=big.bin"),
+            &format!("/api/issues/{key}/files?name=big.bin"),
             Body::from(big),
             &[("content-length", &(LIMIT + 1).to_string())],
             false,
@@ -454,7 +454,7 @@ async fn a_broken_upload_leaves_no_row_and_no_bytes() {
     let reply = ana
         .raw(
             "POST",
-            &format!("/api/issues/{key}/attachments?name=half.png"),
+            &format!("/api/issues/{key}/files?name=half.png"),
             Body::from_stream(futures_util::stream::iter(chunks)),
             &[],
             false,
@@ -474,7 +474,7 @@ async fn an_upload_needs_a_name_and_a_signed_in_member_and_an_issue_that_exists(
     let nameless = ana
         .raw(
             "POST",
-            &format!("/api/issues/{key}/attachments"),
+            &format!("/api/issues/{key}/files"),
             Body::from(PNG.to_vec()),
             &[],
             false,
@@ -495,7 +495,7 @@ async fn an_agent_uploads_with_its_token_and_a_comment_takes_the_file_in() {
     let forge = ana.agent("Forge").await;
     let key = ana.issue().await;
 
-    let a = forge.upload(&key, "result.png", PNG).await.json()["attachment"].clone();
+    let a = forge.upload(&key, "result.png", PNG).await.json()["file"].clone();
     assert_eq!(a["by"], forge.call("GET", "/api/me", None).await.1["id"]);
     let id = a["id"].as_str().unwrap();
 
@@ -547,12 +547,12 @@ async fn an_upload_can_name_the_comment_it_belongs_to() {
         )
         .await;
     let comment = made["comment"]["id"].as_str().unwrap();
-    let path = format!("/api/issues/{key}/attachments?name=a.png&comment={comment}");
+    let path = format!("/api/issues/{key}/files?name=a.png&comment={comment}");
     let ok = ana
         .raw("POST", &path, Body::from(PNG.to_vec()), &[], false)
         .await;
-    assert_eq!(ok.json()["attachment"]["comment_id"], comment);
-    let path = format!("/api/issues/{key}/attachments?name=a.png&comment=c_nope");
+    assert_eq!(ok.json()["file"]["comment_id"], comment);
+    let path = format!("/api/issues/{key}/files?name=a.png&comment=c_nope");
     let bad = ana
         .raw("POST", &path, Body::from(PNG.to_vec()), &[], false)
         .await;
@@ -568,7 +568,7 @@ async fn nobody_reads_a_file_of_an_issue_they_cannot_read() {
 
     // A personal project: only its owner (and agents it invites) reads it.
     let private = ana.personal_issue().await;
-    let a = ana.upload(&private, "plan.png", PNG).await.json()["attachment"].clone();
+    let a = ana.upload(&private, "plan.png", PNG).await.json()["file"].clone();
     let url = a["url"].as_str().unwrap();
     assert_eq!(ana.get(url).await.status, StatusCode::OK);
     assert_eq!(bo.get(url).await.status, StatusCode::NOT_FOUND);
@@ -580,7 +580,7 @@ async fn nobody_reads_a_file_of_an_issue_they_cannot_read() {
     let removed = bo
         .call(
             "DELETE",
-            &format!("/api/attachments/{}", a["id"].as_str().unwrap()),
+            &format!("/api/files/{}", a["id"].as_str().unwrap()),
             None,
         )
         .await;
@@ -601,7 +601,7 @@ async fn nobody_reads_a_file_of_an_issue_they_cannot_read() {
     let project_id = project["project"]["id"].as_str().unwrap().to_string();
     let key = ana.issue_in(&project_id).await;
     let scout = ana.agent("Scout").await;
-    let b = ana.upload(&key, "shot.png", PNG).await.json()["attachment"].clone();
+    let b = ana.upload(&key, "shot.png", PNG).await.json()["file"].clone();
     let url = b["url"].as_str().unwrap();
     assert_eq!(scout.get(url).await.status, StatusCode::OK);
     let (status, closed) = ana
@@ -626,11 +626,11 @@ async fn a_removed_file_is_gone_until_undo_brings_it_back_under_the_same_id() {
     let ana = app.human("Ana", "ana@example.com").await;
     let forge = ana.agent("Forge").await;
     let key = ana.issue().await;
-    let a = forge.upload(&key, "a.png", PNG).await.json()["attachment"].clone();
+    let a = forge.upload(&key, "a.png", PNG).await.json()["file"].clone();
     let (id, url) = (a["id"].as_str().unwrap(), a["url"].as_str().unwrap());
 
     let (status, _) = ana
-        .call("DELETE", &format!("/api/attachments/{id}"), None)
+        .call("DELETE", &format!("/api/files/{id}"), None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(ana.get(url).await.status, StatusCode::NOT_FOUND);
@@ -642,14 +642,14 @@ async fn a_removed_file_is_gone_until_undo_brings_it_back_under_the_same_id() {
         .iter()
         .map(|e| e["kind"].as_str().unwrap().to_string())
         .collect();
-    assert!(kinds.contains(&"attachment.added".to_string()));
-    assert!(kinds.contains(&"attachment.removed".to_string()));
+    assert!(kinds.contains(&"file.added".to_string()));
+    assert!(kinds.contains(&"file.removed".to_string()));
 
     let (status, back) = forge
-        .call("POST", &format!("/api/attachments/{id}/restore"), None)
+        .call("POST", &format!("/api/files/{id}/restore"), None)
         .await;
     assert_eq!(status, StatusCode::CREATED, "{back}");
-    assert_eq!(back["attachment"]["url"], url);
+    assert_eq!(back["file"]["url"], url);
     assert_eq!(ana.get(url).await.bytes.as_ref(), PNG);
 }
 
@@ -658,7 +658,7 @@ async fn a_deleted_issue_hides_its_files_and_a_restore_brings_them_back() {
     let app = Client::new();
     let ana = app.human("Ana", "ana@example.com").await;
     let key = ana.issue().await;
-    let a = ana.upload(&key, "a.png", PNG).await.json()["attachment"].clone();
+    let a = ana.upload(&key, "a.png", PNG).await.json()["file"].clone();
     let url = a["url"].as_str().unwrap();
 
     ana.call("DELETE", &format!("/api/issues/{key}"), None)
@@ -688,8 +688,8 @@ async fn the_same_bytes_are_stored_once_and_removing_one_attachment_keeps_the_ot
         ana.issue_in(project_id).await,
     );
 
-    let a = ana.upload(&one, "a.png", PNG).await.json()["attachment"].clone();
-    let b = ana.upload(&two, "copy.png", PNG).await.json()["attachment"].clone();
+    let a = ana.upload(&one, "a.png", PNG).await.json()["file"].clone();
+    let b = ana.upload(&two, "copy.png", PNG).await.json()["file"].clone();
     assert_ne!(a["id"], b["id"]);
     let files = on_disk(&app.dir());
     assert_eq!(files.len(), 1);
@@ -698,7 +698,7 @@ async fn the_same_bytes_are_stored_once_and_removing_one_attachment_keeps_the_ot
 
     ana.call(
         "DELETE",
-        &format!("/api/attachments/{}", a["id"].as_str().unwrap()),
+        &format!("/api/files/{}", a["id"].as_str().unwrap()),
         None,
     )
     .await;
@@ -714,11 +714,11 @@ async fn the_sweep_removes_only_files_nothing_can_bring_back() {
     let app = Client::new();
     let ana = app.human("Ana", "ana@example.com").await;
     let key = ana.issue().await;
-    let live = ana.upload(&key, "live.png", PNG).await.json()["attachment"].clone();
-    let gone = ana.upload(&key, "gone.mp4", MP4).await.json()["attachment"].clone();
+    let live = ana.upload(&key, "live.png", PNG).await.json()["file"].clone();
+    let gone = ana.upload(&key, "gone.mp4", MP4).await.json()["file"].clone();
     ana.call(
         "DELETE",
-        &format!("/api/attachments/{}", gone["id"].as_str().unwrap()),
+        &format!("/api/files/{}", gone["id"].as_str().unwrap()),
         None,
     )
     .await;

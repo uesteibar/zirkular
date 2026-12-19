@@ -222,7 +222,7 @@ pub struct Snapshot {
     pub requests: Vec<Request>,
     pub links: Vec<IssueLink>,
     pub mentions: Vec<Mention>,
-    pub attachments: Vec<IssueFile>,
+    pub files: Vec<IssueFile>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

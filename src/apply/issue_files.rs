@@ -64,7 +64,7 @@ pub(super) fn add(tx: &mut dyn Tx, who: &Who, now: i64, file: NewAttachment) -> 
         at: now,
     };
     Ok(Decision {
-        events: vec![who.event_on(now, events::ATTACHMENT_ADDED, Some(&issue.key), &attachment)?],
+        events: vec![who.event_on(now, events::FILE_ADDED, Some(&issue.key), &attachment)?],
         ..Decision::default()
     })
 }
@@ -76,7 +76,7 @@ pub(super) fn remove(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<D
     Ok(Decision {
         events: vec![who.event_on(
             now,
-            events::ATTACHMENT_REMOVED,
+            events::FILE_REMOVED,
             Some(&attachment.issue_key),
             &attachment,
         )?],
@@ -95,7 +95,7 @@ pub(super) fn restore(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<
     let removed = undoable(
         tx,
         now,
-        [events::ATTACHMENT_REMOVED, events::ATTACHMENT_RESTORED],
+        [events::FILE_REMOVED, events::FILE_RESTORED],
         about,
         &what,
     )?;
@@ -108,7 +108,7 @@ pub(super) fn restore(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<
     Ok(Decision {
         events: vec![who.event_on(
             now,
-            events::ATTACHMENT_RESTORED,
+            events::FILE_RESTORED,
             Some(&issue.key),
             &attachment,
         )?],

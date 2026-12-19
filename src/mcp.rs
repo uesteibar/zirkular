@@ -384,7 +384,7 @@ struct IssueFileArgs {
     key: String,
     /// The file's name, with its extension, like `result.png`.
     name: String,
-    /// The file's bytes, base64 encoded. Up to about 5 MB; for a bigger file use `POST /api/issues/{key}/attachments?name=...` with the raw bytes as the body.
+    /// The file's bytes, base64 encoded. Up to about 5 MB; for a bigger file use `POST /api/issues/{key}/files?name=...` with the raw bytes as the body.
     data: String,
     /// Optional: the id of a comment on this issue to put the file on.
     comment: Option<String>,
@@ -810,7 +810,7 @@ impl Zirkular {
         Parameters(args): Parameters<IssueFileArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let key = segment(&args.key);
-        let route = format!("/api/issues/{}/attachments", args.key.trim());
+        let route = format!("/api/issues/{}/files", args.key.trim());
         let too_big = || {
             let message = format!(
                 "The file is over {} MB, too big for `upload_file`. Upload the raw bytes with POST {route}?name=<file name> instead (same credentials).",
@@ -836,7 +836,7 @@ impl Zirkular {
         if let Some(comment) = args.comment {
             query.push(("comment", comment));
         }
-        let path = with_query(&format!("/api/issues/{key}/attachments"), &query);
+        let path = with_query(&format!("/api/issues/{key}/files"), &query);
         let (status, mut value) = self
             .send_body(
                 &caller_headers(&ctx),

@@ -142,7 +142,7 @@ pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
         requests: read::requests(conn, &RequestFilter::default())?,
         links: links::links(conn)?,
         mentions: links::mentions(conn)?,
-        attachments: read::issue_files(conn, None)?,
+        files: read::issue_files(conn, None)?,
     })
 }
 
