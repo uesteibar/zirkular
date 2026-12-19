@@ -114,8 +114,8 @@ Rules that no change may break. Each law has a property test in
     cookie read or set; on the app's origin HTML is only ever a download.
 21. **Attachments.** A file belongs to one issue that exists and may be on one
     comment of that issue. Humans and agents alike add and remove files (law
-    7). Adding is `attachment.added`, removing `attachment.removed`, and an Undo
-    within the restore window is `attachment.restored`: the same file under the
+    7). Adding is `file.added`, removing `file.removed`, and an Undo
+    within the restore window is `file.restored`: the same file under the
     same id (law 17). The events carry metadata only (id, issue, name, size,
     type, sha256, comment, by); the bytes live outside the log, named by their
     sha256, and are stored once however many files share them. A comment

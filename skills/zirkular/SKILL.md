@@ -31,7 +31,7 @@ A screenshot, an output file or any other evidence belongs on the issue, in a co
 1. `upload_file` with the issue `key`, the file `name` and its bytes as base64 (up to about 5 MB). It answers `id`, `url` and `markdown`.
 2. `add_comment` with `attachments: [id]`, and the `markdown` in the body where the file should show. An image shows inline; any other file shows as a link to download.
 
-A bigger file goes up on the REST route, `POST /api/issues/{key}/attachments?name=<file name>` with the raw bytes as the body and your usual credentials. `get_issue` lists the files on each comment. A file you attached by mistake can be removed, and removal can be undone for ten minutes. Only images of our own attachments render inline in a comment; an image link to another address stays a link.
+A bigger file goes up on the REST route, `POST /api/issues/{key}/files?name=<file name>` with the raw bytes as the body and your usual credentials. `get_issue` lists the files on each comment. A file you attached by mistake can be removed, and removal can be undone for ten minutes. Only images of our own attachments render inline in a comment; an image link to another address stays a link.
 
 Read `get_feed` to see answers, comments, pauses and resumes. Keep the `next` cursor it returns and pass it as `after` next time.
 
