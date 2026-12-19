@@ -40,19 +40,21 @@ private fun style(size: Int, line: Int, weight: FontWeight, tracking: Double = 0
     lineHeightStyle = centered,
 )
 
-/** The type scale. Rows and menus read at 15, secondary text at 13, page titles at 24. */
+/** The type scale, measured against Linear Android: rows and menus read at 16, secondary text at 13, page titles at 24. */
 @Immutable
 data class ZkType(
     /** Page title, top left. */
     val title: TextStyle = style(24, 30, FontWeight.SemiBold, -0.012),
     /** A sheet's title field and other big inputs. */
     val headline: TextStyle = style(20, 26, FontWeight.SemiBold, -0.008),
+    /** A picker's title. */
+    val heading: TextStyle = style(17, 22, FontWeight.SemiBold, -0.004),
     /** Rows, menu items, fields. */
-    val body: TextStyle = style(15, 22, FontWeight.Normal),
+    val body: TextStyle = style(16, 22, FontWeight.Normal),
     /** The same, for the one thing that is chosen or named. */
-    val bodyStrong: TextStyle = style(15, 22, FontWeight.Medium),
+    val bodyStrong: TextStyle = style(16, 22, FontWeight.Medium),
     /** Tabs, chips, buttons. */
-    val label: TextStyle = style(14, 20, FontWeight.Medium),
+    val label: TextStyle = style(15, 20, FontWeight.Medium),
     /** Section headers, keys above titles, hints. */
     val secondary: TextStyle = style(13, 18, FontWeight.Normal),
     /** Micro text. */

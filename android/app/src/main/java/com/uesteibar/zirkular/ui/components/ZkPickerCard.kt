@@ -101,8 +101,8 @@ fun ZkPickerCard(
                     .clickable(remember { MutableInteractionSource() }, null) {},
             ) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ZkText(title, Modifier.weight(1f), style = Zk.type.headline)
-                    ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled, size = 36.dp, iconSize = 18.dp)
+                    ZkText(title, Modifier.weight(1f), style = Zk.type.heading)
+                    ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
                 }
                 ZkSearchField(query, onQueryChange, Modifier.padding(horizontal = 12.dp, vertical = 12.dp), searchPlaceholder, focus)
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = 8.dp), content = content)
@@ -126,7 +126,7 @@ fun ZkPickerRow(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
-            .height(ZkDimens.row)
+            .height(ZkDimens.pickerRow)
             .clip(RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }

@@ -18,8 +18,10 @@ object ZkDimens {
     val pillGap = 12.dp
     /** Space between the pill and the gesture bar. */
     val pillLift = 12.dp
-    /** List and picker rows. */
-    val row = 48.dp
+    /** List rows. */
+    val row = 50.dp
+    /** Picker rows. */
+    val pickerRow = 52.dp
     /** Menu rows (the menu that grows from the pill, popovers). */
     val menuRow = 44.dp
     /** Corner of cards, sheets and the open menu. */

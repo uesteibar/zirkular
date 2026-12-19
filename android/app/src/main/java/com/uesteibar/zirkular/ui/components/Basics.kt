@@ -148,9 +148,9 @@ fun ZkButton(
     Row(
         modifier
             .height(48.dp)
+            .alpha(if (enabled) 1f else 0.4f)
             .then(fill)
             .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick)
-            .alpha(if (enabled) 1f else 0.45f)
             .padding(horizontal = 20.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
