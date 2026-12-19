@@ -421,6 +421,7 @@ mod tests {
                      AND scope NOT IN (SELECT id FROM projects WHERE owner_id IS NOT NULL);
                  {no_update};
                  ALTER TABLE projects DROP COLUMN agents_restricted;
+                 ALTER TABLE epics DROP COLUMN archived;
                  DROP TABLE deleted_projects;
                  DELETE FROM schema_migrations WHERE version > 12;",
                 no_update = super::NO_UPDATE

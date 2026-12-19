@@ -2813,7 +2813,13 @@ fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
                 let about = |e: &Event| e.payload["id"].as_str() == Some(id);
                 let deleted = last([events::EPIC_DELETED, events::EPIC_RESTORED], &about)
                     .ok_or(format!("{id} restored without a delete to undo"))?;
-                for field in ["project_id", "name", "description", "created_at", "archived"] {
+                for field in [
+                    "project_id",
+                    "name",
+                    "description",
+                    "created_at",
+                    "archived",
+                ] {
                     if event.payload[field] != deleted.payload[field] {
                         return Err(format!("{id} came back with another {field}"));
                     }
@@ -2874,10 +2880,17 @@ fn archive_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
     let before = &o.world_before;
     let archived = |id: &str| before.epics.iter().any(|e| e.id == id && e.archived);
     match &o.command {
-        Command::UpdateEpic { id, archived: Some(_), .. } if o.result.is_ok() => {
+        Command::UpdateEpic {
+            id,
+            archived: Some(_),
+            ..
+        } if o.result.is_ok() => {
             let world = store.snapshot().map_err(|e| e.to_string())?;
             let epic_issues = |w: &Snapshot| -> Vec<(String, Option<String>)> {
-                w.issues.iter().map(|i| (i.key.clone(), i.epic_id.clone())).collect()
+                w.issues
+                    .iter()
+                    .map(|i| (i.key.clone(), i.epic_id.clone()))
+                    .collect()
             };
             if epic_issues(&world) != epic_issues(before) {
                 return Err(format!("archiving {id} moved issues"));

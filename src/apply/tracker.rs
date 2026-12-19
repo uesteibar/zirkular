@@ -696,9 +696,9 @@ fn resolve_assignee(tx: &mut dyn Tx, id: &str) -> Result<MemberId> {
 
 fn resolve_epic(tx: &mut dyn Tx, id: &str, project_id: &str) -> Result<EpicId> {
     match tx.epic(id)? {
-        Some(epic) if epic.project_id == project_id && epic.archived => Err(
-            Error::Unprocessable(format!("epic {id} is archived")),
-        ),
+        Some(epic) if epic.project_id == project_id && epic.archived => {
+            Err(Error::Unprocessable(format!("epic {id} is archived")))
+        }
         Some(epic) if epic.project_id == project_id => Ok(epic.id),
         Some(_) => Err(Error::Unprocessable(format!(
             "epic {id} belongs to another project"
@@ -1106,7 +1106,8 @@ mod tests {
         // Unarchived, it takes issues again.
         w.do_as(&w.agent, archive(false)).unwrap();
         assert!(!w.store.epic(&epic).unwrap().unwrap().archived);
-        w.do_as(&w.human, patch_epic(&outside, Some(&epic))).unwrap();
+        w.do_as(&w.human, patch_epic(&outside, Some(&epic)))
+            .unwrap();
     }
 
     #[test]
