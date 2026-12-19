@@ -27,9 +27,9 @@ use zirkular::decision::attachment_uses;
 use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, Issue,
-    IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, Relation, Request, RequestState,
-    Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS,
-    MIN_CLAIM_TTL_SECS,
+    IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, Project, Relation, Request,
+    RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS,
+    MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
 };
 use zirkular::store::{Snapshot, SqliteStore, Store};
 use zirkular::Error;
@@ -1483,22 +1483,25 @@ fn value_fits(block: &Block, v: &Value) -> bool {
     }
 }
 
-/// Whether the member may see the issue (laws 15 and 18): everyone sees their
+/// Whether the member may see the project (laws 15 and 18): everyone sees their
 /// own personal project; a human sees every shared project, an agent every
 /// project open to all agents, personal ones included, and those that list it.
-fn may_see_issue(world: &Snapshot, member: &str, key: &str) -> bool {
+fn may_see_project(world: &Snapshot, member: &str, project: &Project) -> bool {
     let agent = world
         .members
         .iter()
         .any(|m| m.id == member && m.kind == Kind::Agent);
-    issue_project(world, key).is_some_and(|p| {
-        p.owner_id.as_deref() == Some(member)
-            || if agent {
-                p.agent_access == AgentAccess::All || p.agents.iter().any(|a| a == member)
-            } else {
-                p.owner_id.is_none()
-            }
-    })
+    project.owner_id.as_deref() == Some(member)
+        || if agent {
+            project.agent_access == AgentAccess::All || project.agents.iter().any(|a| a == member)
+        } else {
+            project.owner_id.is_none()
+        }
+}
+
+/// Whether the member may see the issue: it is in a project they may see.
+fn may_see_issue(world: &Snapshot, member: &str, key: &str) -> bool {
+    issue_project(world, key).is_some_and(|p| may_see_project(world, member, p))
 }
 
 fn issue_project<'a>(world: &'a Snapshot, key: &str) -> Option<&'a zirkular::model::Project> {
@@ -3285,11 +3288,7 @@ fn came_back_as_it_was(
             .members
             .iter()
             .any(|m| m.id == id && m.revoked_at.is_none());
-        let sees = project.is_none_or(|p| {
-            p.owner_id.is_none()
-                || p.owner_id.as_deref() == Some(id)
-                || p.agents.iter().any(|a| a == id)
-        });
+        let sees = project.is_none_or(|p| may_see_project(world, id, p));
         if !new["assignee_id"].is_null() || (active && sees) {
             return Err(format!("{key} lost its assignee {id}"));
         }
