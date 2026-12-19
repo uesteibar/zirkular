@@ -15,19 +15,25 @@ type AvProps = { member?: Member; size?: 's16' | 's28' | 's40' | 's72' }
 
 const cls = (...c: (string | undefined)[]) => ['av', ...c].filter(Boolean).join(' ')
 
-/** The picture an agent shows, or null for its glyph: it has none, or this one already failed to load. */
+/** The picture a member shows, or null for its glyph or initials: it has none, or this one already failed to load. */
 export const imageToShow = (member: Member, failed: string | null): string | null =>
   member.avatar_image && member.avatar_image !== failed ? member.avatar_image : null
 
-/** The agent tile: its own picture, and its glyph when there is none or it will not load. */
-function AgentAv({ member, size }: { member: Member; size?: AvProps['size'] }) {
+/** What a tile shows: the member's picture, until that very picture fails to load. */
+function useImage(member: Member) {
   // Remembering which value failed, not that one did, gives a changed image its own try.
   const [failed, setFailed] = useState<string | null>(null)
   const image = imageToShow(member, failed)
+  return { image, onError: () => setFailed(image) }
+}
+
+/** The agent tile: its own picture, and its glyph when there is none or it will not load. */
+function AgentAv({ member, size }: { member: Member; size?: AvProps['size'] }) {
+  const { image, onError } = useImage(member)
   if (image) {
     return (
       <span className={cls('agent', size, 'has-img')}>
-        <img src={image} alt="" onError={() => setFailed(image)} />
+        <img src={image} alt="" onError={onError} />
       </span>
     )
   }
@@ -39,11 +45,24 @@ function AgentAv({ member, size }: { member: Member; size?: AvProps['size'] }) {
   )
 }
 
-/** Initials for a person, a picture or a glyph for an agent, a dashed ring for nobody. */
+/** The person tile: their picture, and their initials when there is none or it will not load. */
+function PersonAv({ member, size }: { member: Member; size?: AvProps['size'] }) {
+  const { image, onError } = useImage(member)
+  if (image) {
+    return (
+      <span className={cls(size, 'has-img')}>
+        <img src={image} alt="" onError={onError} />
+      </span>
+    )
+  }
+  return <span className={cls(size)}>{member.avatar}</span>
+}
+
+/** Initials or a picture for a person, a glyph or a picture for an agent, a dashed ring for nobody. */
 export function Av({ member, size }: AvProps) {
   if (!member) return <span className={cls('none', size)} />
   if (member.kind === 'agent') return <AgentAv member={member} size={size} />
-  return <span className={cls(size)}>{member.avatar}</span>
+  return <PersonAv member={member} size={size} />
 }
 
 export function AvById({ id, size }: { id: string | null | undefined; size?: AvProps['size'] }) {

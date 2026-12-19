@@ -65,3 +65,23 @@ describe('imageToShow', () => {
     expect(imageToShow(agent({ avatar_image: null }), null)).toBeNull()
   })
 })
+
+describe('Av for a person', () => {
+  const person = (extra: Partial<Member> = {}) => agent({ kind: 'human', avatar: 'AN', ...extra })
+
+  it('shows their picture instead of the initials, in the round tile', () => {
+    const html = render(person({ avatar_image: IMAGE }), 's40')
+    expect(html).toContain(`<img src="${IMAGE}"`)
+    expect(html).toContain('av s40 has-img')
+    expect(html).not.toContain('agent')
+    expect(html).not.toContain('AN')
+  })
+
+  it('keeps the initials when there is no picture, or a cached record from before the field', () => {
+    for (const m of [person(), person({ avatar_image: null })]) {
+      const html = render(m)
+      expect(html).toContain('AN')
+      expect(html).not.toContain('<img')
+    }
+  })
+})
