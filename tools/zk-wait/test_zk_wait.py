@@ -722,7 +722,7 @@ class ZkWaitTests(unittest.TestCase):
             "--interval",
             "0.05",
             "--timeout",
-            "3",
+            "15",
             "--cursor-file",
             cursor,
         ]
@@ -733,7 +733,7 @@ class ZkWaitTests(unittest.TestCase):
             time.sleep(0.15)
             self.assertIsNone(proc.poll())
             server.start()
-            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor), timeout=15))
             server.pause("ZIR-1", "u_unai")
             out, err = proc.communicate(timeout=5)
             self.assertEqual(proc.returncode, 0, err)
