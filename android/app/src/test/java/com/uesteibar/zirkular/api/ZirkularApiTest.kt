@@ -1,0 +1,144 @@
+package com.uesteibar.zirkular.api
+
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+class ZirkularApiTest {
+    private val server = MockWebServer()
+    private var unauthorizedCalls = 0
+    private var lastUnauthorized: Credentials? = null
+    private val api = ZirkularApi(OkHttpClient(), onUnauthorized = { unauthorizedCalls++; lastUnauthorized = it })
+    private lateinit var base: String
+
+    private val memberJson =
+        """{"id":"m_1","kind":"human","name":"Ada Lovelace","short":"ada","avatar":"AL","email":"ada@example.test","role":"owner","created_at":1700000000000,"revoked_at":null}"""
+    private val sessionJson =
+        """{"token":"zkd_secret","device":{"id":"d_1","name":"Pixel 10 Pro","platform":"android","created_at":1700000000000,"last_used_at":null,"current":true},"member":$memberJson}"""
+
+    @Before
+    fun start() {
+        server.start()
+        base = server.url("/").toString().trimEnd('/')
+    }
+
+    @After
+    fun stop() = server.close()
+
+    private fun reply(code: Int, body: String = "") =
+        server.enqueue(MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build())
+
+    private fun sentJson() = server.takeRequest().let { it to Json.parseToJsonElement(it.body!!.utf8()).jsonObject }
+
+    @Test
+    fun `pairing sends the code and this device, without a token, and returns the session`() = runTest {
+        reply(201, sessionJson)
+
+        val session = api.pair(base, code = "K7Q2-9XPM", name = "Pixel 10 Pro")
+
+        val (request, body) = sentJson()
+        assertEquals("POST", request.method)
+        assertEquals("/api/devices/pair", request.target)
+        assertNull(request.headers["Authorization"])
+        assertEquals("K7Q2-9XPM", body["code"]!!.jsonPrimitive.content)
+        assertEquals("Pixel 10 Pro", body["name"]!!.jsonPrimitive.content)
+        assertEquals("android", body["platform"]!!.jsonPrimitive.content)
+        assertEquals(Credentials(base, "zkd_secret"), session.credentials)
+        assertEquals("Ada Lovelace", session.member.name)
+        assertEquals("d_1", session.device.id)
+    }
+
+    @Test
+    fun `signing in with a password sends the email, password and this device`() = runTest {
+        reply(201, sessionJson)
+
+        val session = api.login(base, email = "ada@example.test", password = "hunter2", name = "Pixel 10 Pro")
+
+        val (request, body) = sentJson()
+        assertEquals("/api/devices/login", request.target)
+        assertEquals("ada@example.test", body["email"]!!.jsonPrimitive.content)
+        assertEquals("hunter2", body["password"]!!.jsonPrimitive.content)
+        assertEquals("android", body["platform"]!!.jsonPrimitive.content)
+        assertEquals("zkd_secret", session.credentials.token)
+    }
+
+    @Test
+    fun `a refused code or password reports the server's message and is not a lost session`() = runTest {
+        reply(401, """{"error":{"code":"unauthenticated","message":"That code has expired. Make a new one on the web."}}""")
+
+        val error = runCatching { api.pair(base, code = "OLD", name = "Pixel") }.exceptionOrNull()
+
+        assertTrue(error is ApiException)
+        error as ApiException
+        assertEquals(401, error.status)
+        assertEquals("unauthenticated", error.code)
+        assertEquals("That code has expired. Make a new one on the web.", error.message)
+        assertEquals(0, unauthorizedCalls)
+    }
+
+    @Test
+    fun `me sends the device token and returns the member`() = runTest {
+        reply(200, memberJson)
+
+        val member = api.me(Credentials(base, "zkd_secret"))
+
+        val request = server.takeRequest()
+        assertEquals("/api/me", request.target)
+        assertEquals("Bearer zkd_secret", request.headers["Authorization"])
+        assertEquals("AL", member.avatar)
+        assertFalse(member.isAgent)
+    }
+
+    @Test
+    fun `a 401 on a signed-in call reports the session as lost`() = runTest {
+        reply(401, """{"error":{"code":"unauthenticated","message":"sign in"}}""")
+
+        try {
+            api.me(Credentials(base, "zkd_revoked"))
+            fail("expected a 401")
+        } catch (e: ApiException) {
+            assertEquals(401, e.status)
+        }
+        assertEquals(1, unauthorizedCalls)
+        assertEquals(Credentials(base, "zkd_revoked"), lastUnauthorized)
+    }
+
+    @Test
+    fun `signing out revokes this device`() = runTest {
+        reply(204)
+
+        api.signOut(Credentials(base, "zkd_secret"))
+
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/api/devices/current", request.target)
+        assertEquals("Bearer zkd_secret", request.headers["Authorization"])
+    }
+
+    @Test
+    fun `a server that cannot be reached is told apart from a refusal`() = runTest {
+        server.close()
+
+        val error = runCatching { api.me(Credentials(base, "zkd_secret")) }.exceptionOrNull()
+
+        assertTrue("got $error", error is UnreachableException)
+        assertEquals(0, unauthorizedCalls)
+    }
+
+    @Test
+    fun `credentials never print their token`() {
+        assertFalse(Credentials(base, "zkd_secret").toString().contains("zkd_secret"))
+    }
+}

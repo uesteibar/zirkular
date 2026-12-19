@@ -1,0 +1,93 @@
+package com.uesteibar.zirkular.session
+
+import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.DeviceSession
+import com.uesteibar.zirkular.api.ZirkularApi
+import com.uesteibar.zirkular.connect.thisDeviceName
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+
+enum class SignOutReason {
+    /** The server stopped taking this device's token: it was revoked, or the server was reset. */
+    Expired,
+}
+
+sealed interface SessionState {
+    data object Loading : SessionState
+    data class SignedOut(val reason: SignOutReason? = null) : SessionState
+    data class SignedIn(val session: StoredSession) : SessionState
+}
+
+/**
+ * Whether this phone is connected, and to whom. Pairing or signing in stores the session;
+ * signing out or any 401 on a signed-in call wipes it and goes back to Connect.
+ */
+class SessionRepository(
+    private val store: SessionStore,
+    http: OkHttpClient,
+    private val scope: CoroutineScope,
+    private val deviceName: () -> String = ::thisDeviceName,
+) {
+    val api = ZirkularApi(http, onUnauthorized = ::expire)
+
+    private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
+    val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    /** Serialises every change to the stored session, so a late 401 cannot undo a newer sign-in. */
+    private val writes = Mutex()
+
+    fun credentials(): Credentials? = (state.value as? SessionState.SignedIn)?.session?.credentials
+
+    /** Reads the stored session, then refreshes the member in the background. */
+    suspend fun start() {
+        val stored = writes.withLock { store.load() }
+        _state.value = stored?.let { SessionState.SignedIn(it) } ?: SessionState.SignedOut()
+        if (stored != null) scope.launch { refresh() }
+    }
+
+    /** Fetches `GET /api/me` again; a server that is away keeps the member already known. */
+    suspend fun refresh() {
+        val credentials = credentials() ?: return
+        val member = runCatching { api.me(credentials) }.getOrNull() ?: return
+        writes.withLock {
+            val current = (state.value as? SessionState.SignedIn)?.session ?: return
+            if (current.credentials != credentials) return
+            val updated = current.copy(member = member)
+            store.save(updated)
+            _state.value = SessionState.SignedIn(updated)
+        }
+    }
+
+    suspend fun pair(server: String, code: String) = adopt(api.pair(server, code, deviceName()))
+
+    suspend fun login(server: String, email: String, password: String) =
+        adopt(api.login(server, email, password, deviceName()))
+
+    /** Revokes this device on the server when it can be reached, and always forgets it here. */
+    suspend fun signOut() {
+        credentials()?.let { runCatching { api.signOut(it) } }
+        forget(reason = null, onlyIf = null)
+    }
+
+    private suspend fun adopt(device: DeviceSession) = writes.withLock {
+        val session = StoredSession(device.credentials.server, device.credentials.token, device.member)
+        store.save(session)
+        _state.value = SessionState.SignedIn(session)
+    }
+
+    private fun expire(failed: Credentials) {
+        scope.launch { forget(SignOutReason.Expired, onlyIf = failed) }
+    }
+
+    private suspend fun forget(reason: SignOutReason?, onlyIf: Credentials?) = writes.withLock {
+        if (onlyIf != null && credentials() != onlyIf) return@withLock
+        store.clear()
+        _state.value = SessionState.SignedOut(reason)
+    }
+}
