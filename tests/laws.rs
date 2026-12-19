@@ -3091,11 +3091,11 @@ proptest! {
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
     }
 
-    /// Law 24. Inbox: a member's marks reach no one else; a row shows while its
+    /// Law 25. Inbox: a member's marks reach no one else; a row shows while its
     /// newest notification is newer than the archive mark, unread while newer
     /// than the read mark; a new notification brings an archived row back unread.
     #[test]
-    fn law_24_inbox(steps in steps()) {
+    fn law_25_inbox(steps in steps()) {
         let mut failure: Option<String> = None;
         let store = run(&steps, |store, o| {
             if failure.is_none() {
@@ -3729,7 +3729,7 @@ fn notifies(e: &Event, member: &str) -> bool {
         }
 }
 
-/// A member's Inbox by law 24, worked out from the log: (issue, newest
+/// A member's Inbox by law 25, worked out from the log: (issue, newest
 /// notification, notifications since the archive mark, unread), newest first.
 fn inbox_model(world: &Snapshot, log: &[Event], member: &str) -> Vec<(String, i64, usize, bool)> {
     let mut marks: BTreeMap<String, (i64, i64)> = BTreeMap::new();
@@ -3765,7 +3765,7 @@ fn inbox_model(world: &Snapshot, log: &[Event], member: &str) -> Vec<(String, i6
     rows
 }
 
-/// Law 24, for one step: every Inbox is what the law gives, and a
+/// Law 25, for one step: every Inbox is what the law gives, and a
 /// notification the step wrote put its row on top of that Inbox, unread.
 fn inbox_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
     let log = log(store);
@@ -3780,7 +3780,7 @@ fn inbox_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
         let law = inbox_model(&world, &log, &member.id);
         if rows != law {
             return Err(format!(
-                "{}'s Inbox is {rows:?}, law 24 gives {law:?}",
+                "{}'s Inbox is {rows:?}, law 25 gives {law:?}",
                 member.id
             ));
         }
