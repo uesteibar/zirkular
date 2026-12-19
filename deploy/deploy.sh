@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy the release binary to one environment on this host (systemd user units), with a health check and rollback.
 #   deploy/deploy.sh prod|pre|test      (environments: deploy/lib.sh)
-# Order: back up the database (prod, test) -> keep the current binary as bin/zirkular.prev ->
+# Order: back up the database and the attached files (prod, test) -> keep the current binary as bin/zirkular.prev ->
 # install the new one -> restart -> poll /api/health for the new build's SHA (~20 s).
 # On failure the previous binary is restored, restarted and checked, and the script exits 1.
 # Migrations are additive and an older binary ignores newer schema versions, so a binary
@@ -22,7 +22,8 @@ if [ "$backup" = yes ] && [ -f "$home/zirkular.db" ]; then
   mkdir -p "$backups" && chmod 700 "$backups"
   backup_file="$backups/$(date +%Y%m%d-%H%M%S).db"
   sqlite3 "$home/zirkular.db" ".backup '$backup_file'"
-  ls -1t "$backups"/*.db | tail -n +31 | xargs -r rm --   # keep the last 30
+  backup_attachments "$home" "${backup_file%.db}.attachments"
+  prune_backups "$backups" 30   # keep the last 30
   echo "backup: $backup_file"
 fi
 

@@ -85,3 +85,41 @@ swap_back() {
   restart_service
   wait_healthy "$running_sha"
 }
+
+# Attached files are bytes named by their hash, kept beside the database in <home>/attachments.
+# Unfinished uploads (".tmp-*") are never worth copying.
+ATTACHMENTS_DIR=attachments
+
+# A private copy, never a link: the copy's own sweep must not be able to delete the source's files.
+# The old copy is replaced whole, so the new one holds exactly what the source holds.
+copy_attachments() {
+  local src="$1/$ATTACHMENTS_DIR" dest="$2/$ATTACHMENTS_DIR"
+  rm -rf "$dest.new"
+  if [ -d "$src" ]; then
+    cp -a "$src" "$dest.new"
+    find "$dest.new" -name '.tmp-*' -type f -delete
+  else
+    mkdir -p "$dest.new"
+  fi
+  rm -rf "$dest"
+  mv "$dest.new" "$dest"
+}
+
+# A backup of the files next to a database backup. A file is never rewritten once it exists, so
+# hard links keep the backup whole at no cost in space, even when the sweep later deletes the
+# original. Falls back to a copy when the backup is on another filesystem.
+backup_attachments() {
+  local src="$1/$ATTACHMENTS_DIR" dest="$2"
+  [ -d "$src" ] || return 0
+  rm -rf "$dest"
+  cp -al "$src" "$dest" 2>/dev/null || { rm -rf "$dest"; cp -a "$src" "$dest"; }
+  find "$dest" -name '.tmp-*' -type f -delete
+}
+
+# Keeps the newest $2 database backups in $1 and removes the older ones with their files.
+prune_backups() {
+  local dir="$1" keep="$2" old
+  ls -1t "$dir"/*.db | tail -n +"$((keep + 1))" | while read -r old; do
+    rm -rf -- "$old" "${old%.db}.$ATTACHMENTS_DIR"
+  done
+}

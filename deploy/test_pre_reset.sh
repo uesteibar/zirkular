@@ -72,11 +72,23 @@ VALUES ('pre-code', 'connect', 'm_test_human', 1, 9999999999999);
 SQL
 }
 
+prod_files="$HOME/.local/share/zirkular/attachments"
+pre_files="$HOME/.local/share/zirkular-pre/attachments"
+mkdir -p "$prod_files/ab"
+printf 'attached bytes' >"$prod_files/ab/abcdef"
+printf 'half an upload' >"$prod_files/.tmp-1234"
+
 # 1. A normal reset keeps pre-only members, their credentials and agent tokens.
 seed_prod
 seed_old_pre
+mkdir -p "$pre_files/zz" && echo stray >"$pre_files/zz/zzzz"
 out="$(deploy/pre-reset.sh 2>&1)"
 grep -q "missing or unreadable" <<<"$out" && fail "normal reset warned: $out"
+assert_eq "$(cat "$pre_files/ab/abcdef")" "attached bytes" "pre gets prod's attached files"
+assert_eq "$(stat -c %h "$pre_files/ab/abcdef")" 1 "pre has its own copy, not a link to prod's file"
+[ ! -e "$pre_files/zz" ] || fail "pre kept a file that prod does not have"
+[ ! -e "$pre_files/.tmp-1234" ] || fail "an unfinished upload was copied"
+assert_eq "$(cat "$prod_files/ab/abcdef")" "attached bytes" "prod files untouched"
 assert_eq "$(q "$pre" "SELECT group_concat(id || ':' || name, '|') FROM (SELECT id, name FROM members ORDER BY id);")" \
   "m_lark:Lark|m_prod_agent:Prod Agent|m_prod_human:Prod Human|m_test_human:Test Human" \
   "members after reset"

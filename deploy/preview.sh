@@ -30,7 +30,7 @@ default_build() {
   cargo build --release
 }
 
-# The prod database, as lib.sh names it. Read only.
+# The prod database, as lib.sh names it. Read only (its attached files are too: they are copied, never linked).
 prod_db() { ( load_env prod && printf '%s/zirkular.db' "$home" ); }
 
 # A consistent snapshot of prod, without the credentials that only work on prod's origin.
@@ -46,6 +46,7 @@ copy_prod_data() {
   rm -f "$dest" "$dest-wal" "$dest-shm"
   mv "$tmp" "$dest"
   rm -f "$tmp-wal" "$tmp-shm"
+  copy_attachments "$(dirname "$src_db")" "$home"
 }
 
 # Sets mode (current|pr|branch), key, branch, pr (may be empty), commit (arg modes).

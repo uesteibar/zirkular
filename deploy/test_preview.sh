@@ -153,7 +153,12 @@ INSERT INTO tokens (secret_hash, member_id, created_at) VALUES ('prod-agent-toke
 INSERT INTO sessions (secret_hash, member_id, created_at, expires_at) VALUES ('prod-session', 'm_human', 1, 9999999999999);
 INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at) VALUES ('prod-code', 'connect', 'm_human', 1, 9999999999999);
 SQL
-prod_sum() { sqlite3 "$prod" .dump | sha256sum; }
+# Attached files: bytes named by their hash, one stale temp file of an upload that never finished.
+prod_files="$HOME/.local/share/zirkular/attachments"
+mkdir -p "$prod_files/ab"
+printf 'attached bytes' >"$prod_files/ab/abcdef"
+printf 'half an upload' >"$prod_files/.tmp-1234"
+prod_sum() { { sqlite3 "$prod" .dump; find "$prod_files" -type f | sort | xargs sha256sum; } | sha256sum; }
 prod_before=$(prod_sum)
 pv="$HOME/.local/share/zirkular-previews"
 data() { echo "$pv/$1/home/zirkular.db"; }
@@ -168,7 +173,11 @@ assert_has "$out" "port: 7800" "first port"
 assert_eq "$(q "$(data pr-7)" "SELECT count(*) FROM members;")" 2 "members copied from prod"
 assert_eq "$(q "$(data pr-7)" "SELECT count(*) FROM sessions;")|$(q "$(data pr-7)" "SELECT count(*) FROM tokens;")|$(q "$(data pr-7)" "SELECT count(*) FROM codes;")" "0|0|0" "sessions, tokens, codes dropped"
 assert_eq "$(q "$(data pr-7)" "SELECT password_hash FROM credentials;")" prod-password-hash "humans keep their password"
-assert_eq "$(prod_sum)" "$prod_before" "prod database unchanged"
+assert_eq "$(prod_sum)" "$prod_before" "prod database and files unchanged"
+pv_files="$HOME/.local/share/zirkular-previews/pr-7/home/attachments"
+assert_eq "$(cat "$pv_files/ab/abcdef")" "attached bytes" "attached files copied from prod"
+assert_eq "$(stat -c %h "$pv_files/ab/abcdef")" 1 "the preview has its own copy, not a link to prod's file"
+[ ! -e "$pv_files/.tmp-1234" ] || fail "an unfinished upload was copied"
 assert_eq "$(cat "$tmp/routes.log")" "route zirkular-pr-7 7800" "route called with name and port"
 assert_has "$(cat "$pv/pr-7/unit.env")" 'ZIRKULAR_PUBLIC_URL="https://zirkular-pr-7.example.com"' "public url handed to the unit"
 assert_has "$(cat "$pv/pr-7/unit.env")" "ZIRKULAR_PORT=7800" "port handed to the unit"
@@ -208,11 +217,14 @@ assert_eq "$("$pv/pr-7/bin/zirkular.prev" version)" "$sha7" "previous binary kep
 assert_eq "$(grep -c '^route zirkular-pr-7 7800$' "$tmp/routes.log")" 3 "route called on every deploy"
 
 # 4. --fresh recopies from prod, keeps the port.
+mkdir -p "$pv_files/zz" && echo stray >"$pv_files/zz/zzzz"
 run "$P" up --fresh 7
 assert_eq "$rc" 0 "--fresh exit ($out)"
 assert_has "$out" "port: 7800" "--fresh keeps the port"
 assert_eq "$(q "$(data pr-7)" "SELECT name FROM members WHERE id='m_human';")" Human "--fresh recopied the data"
 assert_eq "$(prod_sum)" "$prod_before" "prod database still unchanged"
+assert_eq "$(cat "$pv_files/ab/abcdef")" "attached bytes" "--fresh copies the files again"
+[ ! -e "$pv_files/zz" ] || fail "--fresh kept a file that prod does not have"
 
 # 5. No argument builds the current checkout as it is, named after its open PR, else its branch.
 git -C "$repo" checkout -q feature-a

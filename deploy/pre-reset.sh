@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Replace the pre (dev) database with a copy of prod. Pre data is volatile.
+# Replace the pre (dev) database and attached files with a copy of prod. Pre data is volatile.
 # Pre-only members and their password hashes survive, and agent tokens for every agent
 # in the new pre are carried over from the old pre. Sessions and connect codes are
 # dropped; a prod token never works on pre.
 set -euo pipefail
+. "$(dirname "$0")/lib.sh"
 src="$HOME/.local/share/zirkular/zirkular.db"
 pre="$HOME/.local/share/zirkular-pre"
 old="$pre/zirkular.db"
@@ -30,6 +31,7 @@ fi
 
 rm -f "$old" "$old-wal" "$old-shm"
 sqlite3 "$src" ".backup '$old'"
+copy_attachments "$(dirname "$src")" "$pre"
 if [ -n "$carry" ]; then
   carry_sql=${carry//\'/\'\'}
   sqlite3 "$old" <<SQL

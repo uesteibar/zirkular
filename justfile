@@ -35,6 +35,7 @@ verify:
     python3 tools/zk-auto/test_zk_auto.py
     deploy/test_pre_reset.sh
     deploy/test_preview.sh
+    deploy/test_backup.sh
 
 # A git worktree under worktrees/<name> on a new branch, with web dependencies.
 worktree name:
