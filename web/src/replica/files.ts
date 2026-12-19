@@ -9,13 +9,13 @@ const FILE_URL = /^\/api\/attachments\/(a_[0-9a-f]+)\/[^/?#\s]+$/
 export const fileUrl = (id: string) => `${FILE_ROUTE}/${encodeURIComponent(id)}/${LINK_NAME}`
 
 /** The address the server gives a file, ending in its own name so a saved copy keeps it. */
-export const fileHref = (file: Pick<IssueFile, 'id' | 'name'>) => `${FILE_ROUTE}/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name)}`
+export const fileHref = (file: Pick<IssueFile, 'id' | 'name'>) =>
+  `${FILE_ROUTE}/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))}`
 
 /** The file a Markdown address names, only when it is the server's own relative address for one. */
 export function fileIdOfUrl(url: string): string | null {
   const m = FILE_URL.exec(url)
-  if (!m || url.includes('..')) return null
-  return m[1]!
+  return m ? m[1]! : null
 }
 
 export type MediaKind = 'image' | 'video'
@@ -53,4 +53,17 @@ export function formatSize(bytes: number): string {
   }
   const text = value >= ROUND_ABOVE || unit === 0 ? String(Math.round(value)) : String(Math.round(value * 10) / 10)
   return `${text} ${SIZE_UNITS[unit]}`
+}
+
+/** What goes in a description or comment to show or offer the file: a picture or video in place, anything else as a link. */
+export function fileMarkdown(file: Pick<IssueFile, 'id' | 'name' | 'type'>): string {
+  const label = file.name.replace(/[[\]\n\r]/g, ' ')
+  return `${mediaKind(file) ? '!' : ''}[${label}](${fileHref(file)})`
+}
+
+/** The files an issue shows in its list: its own, but not those held in a comment still being written. Oldest first. */
+export function visibleFiles(files: Record<string, IssueFile>, issueKey: string, held: Record<string, true>): IssueFile[] {
+  return Object.values(files)
+    .filter((f) => f.issue_key === issueKey && (f.comment_id || !held[f.id]))
+    .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 }

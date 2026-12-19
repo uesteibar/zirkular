@@ -1,4 +1,4 @@
-import type { AgentAccess, AgentRequest, AnswerDraft, Epic, Issue, LogEvent, Member, Project, Snapshot, Status } from './replica/types'
+import type { AgentAccess, AgentRequest, AnswerDraft, Epic, Issue, IssueFile, LogEvent, Member, Project, Snapshot, Status } from './replica/types'
 
 export type { Member }
 
@@ -39,6 +39,44 @@ const patch = <T>(path: string, json: unknown) => request<T>(path, { method: 'PA
 
 /** Every write answers with the events it appended. */
 export type Written = { events: LogEvent[] }
+
+/** How far an upload is, from 0 to 1, as the browser reports the bytes it sent. */
+export type UploadOptions = { onProgress?: (fraction: number) => void; signal?: AbortSignal }
+
+const ABORTED = 'aborted'
+
+/** An upload was cancelled on purpose (the person left, or took the file back): not a failure to tell about. */
+export const isAborted = (e: unknown) => e instanceof ApiError && e.code === ABORTED
+
+/**
+ * The raw bytes of one file, with progress. `fetch` cannot report how much of a body went out, so this is an XHR.
+ * A `File` is sent as it is, never read into memory.
+ */
+function upload<T>(path: string, file: File, { onProgress, signal }: UploadOptions): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', path)
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total)
+    xhr.onerror = () => reject(new ApiError(0, 'network', 'The upload failed: check the connection and try again'))
+    xhr.onabort = () => reject(new ApiError(0, ABORTED, 'Upload cancelled'))
+    xhr.onload = () => {
+      let body: unknown = null
+      try {
+        body = JSON.parse(xhr.responseText)
+      } catch {
+        // An error page from a proxy has no JSON: the status line says what it can.
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(body as T)
+      if (xhr.status === 401) onUnauthenticated?.()
+      const error = (body as { error?: { code: string; message: string } } | null)?.error
+      reject(new ApiError(xhr.status, error?.code ?? 'unknown', error?.message ?? (xhr.statusText || `The upload failed (${xhr.status})`)))
+    }
+    if (signal?.aborted) return reject(new ApiError(0, ABORTED, 'Upload cancelled'))
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true })
+    xhr.send(file)
+  })
+}
 
 /** What the other issue is to the one being updated: the server's `relation` of a link to add or remove. */
 export type LinkRelation = 'blocks' | 'blocked_by' | 'relates' | 'duplicate_of' | 'parent' | 'sub_issue'
@@ -119,7 +157,14 @@ export const api = {
   createIssue: (body: NewIssue) => post<Written & { issue: Issue }>('/api/issues', body),
   moveIssue: (key: string, body: MoveBody) => post<Written>(`/api/issues/${encodeURIComponent(key)}/move`, body),
   createLabel: (name: string) => post<Written>('/api/labels', { name }),
-  comment: (key: string, body: string) => post<Written>(`/api/issues/${encodeURIComponent(key)}/comments`, { body }),
+  /** `attachments`: ids of files already uploaded to this issue, which the comment takes. */
+  comment: (key: string, body: string, attachments?: string[]) =>
+    post<Written>(`/api/issues/${encodeURIComponent(key)}/comments`, attachments?.length ? { body, attachments } : { body }),
+  uploadFile: (key: string, file: File, opts: UploadOptions = {}) =>
+    upload<Written & { attachment: IssueFile }>(`/api/issues/${encodeURIComponent(key)}/attachments?name=${encodeURIComponent(file.name)}`, file, opts),
+  /** 204: everyone learns of it from the log. */
+  removeFile: (id: string) => request<void>(`/api/attachments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  restoreFile: (id: string) => post<Written & { attachment: IssueFile }>(`/api/attachments/${encodeURIComponent(id)}/restore`),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteIssue: (key: string) => request<void>(`/api/issues/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   restoreIssue: (key: string) => post<Written & { issue: Issue }>(`/api/issues/${encodeURIComponent(key)}/restore`),

@@ -109,11 +109,12 @@ export async function createLabelAndAdd(key: string, name: string) {
 
 let localComment = 0
 
-export function addComment(key: string, body: string) {
+/** `attachments`: ids of files already uploaded to this issue, which the comment takes along. */
+export function addComment(key: string, body: string, attachments: string[] = []) {
   const id = `local-${++localComment}`
   return commit(
-    [localEvent(me(), KIND.commentCreated, key, { id, body, mentions: [], local: true })],
-    () => api.comment(key, body),
+    [localEvent(me(), KIND.commentCreated, key, { id, body, mentions: [], attachments, local: true })],
+    () => api.comment(key, body, attachments),
   )
 }
 
@@ -140,7 +141,7 @@ export const UNDO_WINDOW_MS = 5000
 /** A write that went out at once, and its Undo: the inverse write, sent once the first is in. */
 export type Undoable = { undo: () => Promise<boolean> }
 
-function undoable(sent: Promise<boolean>, inverse: (sent: Promise<boolean>) => Promise<boolean>): Undoable {
+export function undoable(sent: Promise<boolean>, inverse: (sent: Promise<boolean>) => Promise<boolean>): Undoable {
   let undone: Promise<boolean> | null = null
   return { undo: () => (undone ??= inverse(sent)) }
 }
@@ -179,7 +180,7 @@ function untilGone(held: (r: Replica) => boolean) {
  * A DELETE answers 204 with no events: the local removal stays until the log
  * has delivered the delete. One someone made first meets the goal.
  */
-function deleting(request: () => Promise<void>, held: (r: Replica) => boolean) {
+export function deleting(request: () => Promise<void>, held: (r: Replica) => boolean) {
   return async () => {
     try {
       await request()

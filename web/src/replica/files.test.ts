@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fileIdOfUrl, fileUrl, formatSize, mediaKind } from './files'
+import { parseMarkdown } from '../ui/markdown'
+import { fileIdOfUrl, fileMarkdown, fileUrl, formatSize, mediaKind } from './files'
 
 describe('fileIdOfUrl', () => {
   it('knows the URLs the server gives a file, whatever name they end in', () => {
@@ -51,5 +52,22 @@ describe('formatSize', () => {
     expect(formatSize(1536)).toBe('1.5 KB')
     expect(formatSize(5 * 1024 * 1024)).toBe('5 MB')
     expect(formatSize(52_428_800)).toBe('50 MB')
+  })
+})
+
+describe('fileMarkdown', () => {
+  const file = (name: string, type: string) => ({ id: 'a_0123456789ab', name, type })
+
+  it('shows a picture or a video in place, and offers anything else as a link', () => {
+    expect(fileMarkdown(file('shot.png', 'image/png'))).toMatch(/^!\[shot\.png\]\(/)
+    expect(fileMarkdown(file('clip.mp4', 'video/mp4'))).toMatch(/^!\[/)
+    expect(fileMarkdown(file('spec.pdf', 'application/pdf'))).toMatch(/^\[spec\.pdf\]\(/)
+  })
+
+  it('reads back as that very file, whatever the name holds', () => {
+    for (const name of ['shot (2).png', 'a]b[c.png', 'my shot ünï.png', '../../etc/passwd.png', '.hidden.png', 'x?y#z.png']) {
+      const [p] = parseMarkdown(fileMarkdown(file(name, 'image/png')))
+      expect(p).toMatchObject({ children: [{ t: 'file', id: 'a_0123456789ab' }] })
+    }
   })
 })
