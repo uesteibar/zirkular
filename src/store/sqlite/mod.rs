@@ -41,6 +41,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (14, include_str!("migrations/0014_epic_archived.sql")),
     (15, include_str!("migrations/0015_decisions.sql")),
     (16, include_str!("migrations/0016_attachments.sql")),
+    (17, include_str!("migrations/0017_status_waiting.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -779,5 +780,107 @@ impl SqliteStore {
     pub fn raw_exec_for_tests(&self, sql: &str) -> Result<()> {
         self.conn().execute_batch(sql)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod waiting_migration_tests {
+    use rusqlite::Connection;
+
+    use super::{migrate, MIGRATIONS};
+
+    const WAITING_VERSION: i64 = 17;
+
+    /// A database as the version before Waiting left it, with one issue per status.
+    fn before_waiting() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+        )
+        .unwrap();
+        for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < WAITING_VERSION) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+                [version],
+            )
+            .unwrap();
+        }
+        for (n, status) in [
+            "backlog",
+            "todo",
+            "in_progress",
+            "in_review",
+            "done",
+            "canceled",
+        ]
+        .iter()
+        .enumerate()
+        {
+            conn.execute(
+                "INSERT INTO issues (key, project_id, number, epic_id, title, description, status,
+                   assignee_id, rank, creator_id, created_at, updated_at, paused_by, paused_at,
+                   claim_member, claim_session, claim_label, claim_expires_at, claim_at, due_date)
+                 VALUES (?1, 'p_1', ?2, 'e_1', ?3, 'text', ?4, 'm_1', ?5, 'm_2', 10, 20, 'm_3', 30,
+                   'm_1', 'pi:1', 'label', 40, 50, '2026-01-02')",
+                rusqlite::params![
+                    format!("ZIR-{}", n + 1),
+                    n as i64 + 1,
+                    format!("Issue {n}"),
+                    status,
+                    format!("m{n}")
+                ],
+            )
+            .unwrap();
+        }
+        conn
+    }
+
+    type Row = Vec<rusqlite::types::Value>;
+
+    fn issue_rows(conn: &Connection) -> Vec<Row> {
+        let mut stmt = conn.prepare("SELECT * FROM issues ORDER BY key").unwrap();
+        let width = stmt.column_count();
+        stmt.query_map([], |r| (0..width).map(|i| r.get(i)).collect())
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn rebuilding_issues_keeps_every_row_column_and_index_and_admits_waiting() {
+        let mut conn = before_waiting();
+        let rows = issue_rows(&conn);
+        let indexes = |conn: &Connection| -> Vec<(String, String)> {
+            let mut stmt = conn
+                .prepare("SELECT name, sql FROM sqlite_master WHERE tbl_name = 'issues' AND type = 'index' AND sql IS NOT NULL ORDER BY name")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let indexes_before = indexes(&conn);
+        assert_eq!(indexes_before.len(), 3);
+
+        migrate(&mut conn).unwrap();
+
+        assert_eq!(issue_rows(&conn), rows);
+        assert_eq!(indexes(&conn), indexes_before);
+        let violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(violations, 0);
+
+        let status = |value: &str| {
+            conn.execute("UPDATE issues SET status = ?1 WHERE key = 'ZIR-1'", [value])
+        };
+        status("waiting").unwrap();
+        assert!(
+            status("paused").is_err(),
+            "the CHECK still guards the column"
+        );
     }
 }

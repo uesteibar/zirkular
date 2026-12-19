@@ -644,6 +644,8 @@ struct IssueChanges {
     remove_links: Vec<LinkRef>,
     #[serde(default)]
     close_sub_issues: bool,
+    /// With a move into `waiting`: what it waits for, and from whom.
+    note: Option<String>,
 }
 
 /// Links to add and to remove, by URL. Adding one that is linked and removing
@@ -692,6 +694,7 @@ async fn update_issue(
         add_links: b.add_links,
         remove_links: b.remove_links,
         close_sub_issues: b.close_sub_issues,
+        note: b.note,
     };
     let events = state
         .apply(
@@ -727,6 +730,8 @@ struct Move {
     status: Option<Status>,
     before: Option<String>,
     after: Option<String>,
+    /// With a move into `waiting`: what it waits for, and from whom.
+    note: Option<String>,
 }
 
 async fn move_issue(
@@ -739,6 +744,7 @@ async fn move_issue(
         status,
         before,
         after,
+        note,
     } = json_body(body)?;
     let key = normalized_key(&key);
     let events = state
@@ -749,6 +755,7 @@ async fn move_issue(
                 status,
                 before: before.as_deref().map(normalized_key),
                 after: after.as_deref().map(normalized_key),
+                note,
             },
         )
         .await?;

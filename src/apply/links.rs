@@ -566,6 +566,7 @@ mod tests {
                 status: Some(Status::Done),
                 before: None,
                 after: None,
+                note: None,
             },
             T0 + 5,
         )

@@ -113,16 +113,18 @@ pub enum Status {
     Backlog,
     Todo,
     InProgress,
+    Waiting,
     InReview,
     Done,
     Canceled,
 }
 
 impl Status {
-    pub const ALL: [Status; 6] = [
+    pub const ALL: [Status; 7] = [
         Status::Backlog,
         Status::Todo,
         Status::InProgress,
+        Status::Waiting,
         Status::InReview,
         Status::Done,
         Status::Canceled,
@@ -133,6 +135,7 @@ impl Status {
             Status::Backlog => "backlog",
             Status::Todo => "todo",
             Status::InProgress => "in_progress",
+            Status::Waiting => "waiting",
             Status::InReview => "in_review",
             Status::Done => "done",
             Status::Canceled => "canceled",
@@ -592,6 +595,8 @@ pub struct IssuePatch {
     /// With a status of Done or Canceled: close the open sub-issues too, except
     /// those the actor may not move (an agent's).
     pub close_sub_issues: bool,
+    /// What a move into Waiting waits for, and from whom. Posted as a comment.
+    pub note: Option<String>,
 }
 
 /// Who issues a command.
@@ -785,6 +790,8 @@ pub enum Command {
         before: Option<IssueKey>,
         /// The issue that ends up directly above.
         after: Option<IssueKey>,
+        /// What a move into Waiting waits for, and from whom. Posted as a comment.
+        note: Option<String>,
     },
     CreateComment {
         issue_key: IssueKey,

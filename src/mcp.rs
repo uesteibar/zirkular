@@ -123,7 +123,7 @@ struct ListIssuesArgs {
     /// Epic id.
     #[serde(skip_serializing_if = "Option::is_none")]
     epic: Option<String>,
-    /// backlog, todo, in_progress, in_review, done or canceled.
+    /// backlog, todo, in_progress, waiting, in_review, done or canceled.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
     /// `me`, `none` (unassigned) or a member id.
@@ -267,9 +267,13 @@ struct UpdateIssueArgs {
     /// New markdown description; replaces the old one.
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
-    /// backlog, todo, in_progress, in_review, done or canceled.
+    /// backlog, todo, in_progress, waiting, in_review, done or canceled. `waiting` means blocked by
+    /// something that is not you and needs `note`; `in_review` is for something a human must check.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
+    /// Only with `status: "waiting"`: what you wait for, and from whom. Posted as a comment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     /// Member id; null unassigns.
     #[serde(
         default,
@@ -358,8 +362,12 @@ where
 struct MoveIssueArgs {
     /// The issue key, for example `ZIR-12`.
     key: String,
-    /// The status to move to. Leave out to only reorder inside the current one.
+    /// The status to move to: backlog, todo, in_progress, waiting, in_review, done or canceled.
+    /// Leave out to only reorder inside the current one. `waiting` needs `note`.
     status: Option<String>,
+    /// Required with `status: "waiting"`, refused otherwise: what you wait for, and from whom (for
+    /// example "the staging deploy, from ops"). Posted as a comment by you.
+    note: Option<String>,
     /// Put the issue right above this issue (key), which must be in the target status.
     before: Option<String>,
     /// Put the issue right below this issue (key), which must be in the target status.
@@ -711,7 +719,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Move an issue to another status and/or place it right above `before` or right below `after` (issue keys). A status change alone puts it first in the new status.",
+        description = "Move an issue to another status and/or place it right above `before` or right below `after` (issue keys). A status change alone puts it first. `waiting` (blocked by something that is not you) needs `note`: what you wait for, and from whom.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -725,7 +733,12 @@ impl Zirkular {
         Parameters(args): Parameters<MoveIssueArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/move", segment(&args.key));
-        let body = json!({"status": args.status, "before": args.before, "after": args.after});
+        let body = json!({
+            "status": args.status,
+            "before": args.before,
+            "after": args.after,
+            "note": args.note,
+        });
         self.rest(&ctx, Method::POST, path, Some(body)).await
     }
 

@@ -1654,6 +1654,60 @@ async fn an_issue_assigned_to_an_agent_is_moved_only_by_that_agent() {
 }
 
 #[tokio::test]
+async fn waiting_needs_a_note_on_move_issue_and_on_update_issue() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+    for (tool, key) in [("move_issue", "ZIR-1"), ("update_issue", "ZIR-2")] {
+        server
+            .ok(
+                &forge,
+                "create_issue",
+                json!({"project": project, "title": tool, "status": "in_progress"}),
+            )
+            .await;
+
+        // An agent that only knows the old tool list still sends the status alone.
+        let bare = server
+            .tool(&forge, tool, json!({"key": key, "status": "waiting"}))
+            .await;
+        assert!(bare.is_error);
+        assert_eq!(bare.code(), "invalid");
+        let message = bare.json["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("`note`") && message.contains("from whom"),
+            "{message}"
+        );
+
+        let moved = server
+            .ok(
+                &forge,
+                tool,
+                json!({"key": key, "status": "waiting", "note": "the API review, from Ana"}),
+            )
+            .await;
+        assert_eq!(moved["issue"]["status"], "waiting", "{tool}");
+        let issue = server.ok(&forge, "get_issue", json!({"key": key})).await;
+        assert_eq!(issue["comments"].as_array().unwrap().len(), 1, "{tool}");
+        assert_eq!(issue["comments"][0]["body"], "the API review, from Ana");
+
+        let wrong = server
+            .tool(
+                &forge,
+                tool,
+                json!({"key": key, "status": "done", "note": "x"}),
+            )
+            .await;
+        assert!(wrong.is_error, "{tool}");
+        assert_eq!(wrong.code(), "invalid");
+        let back = server
+            .ok(&forge, tool, json!({"key": key, "status": "in_progress"}))
+            .await;
+        assert_eq!(back["issue"]["status"], "in_progress", "{tool}");
+    }
+}
+
+#[tokio::test]
 async fn an_unknown_argument_fails_before_anything_is_written() {
     let server = Server::new();
     let forge = server.agent("Forge");

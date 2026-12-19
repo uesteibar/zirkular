@@ -422,6 +422,133 @@ async fn moving_an_issue_between_two_others_shows_in_the_issue_list() {
 }
 
 #[tokio::test]
+async fn waiting_takes_a_note_that_becomes_a_comment_and_is_never_ready_to_start() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    let blocked = c.issue(&project, "Blocked", "in_progress").await;
+    let ready = c.issue(&project, "Ready", "todo").await;
+    let move_to = |key: String, body: Value| {
+        let c = &c;
+        async move { c.post(&format!("/api/issues/{key}/move"), body).await }
+    };
+
+    // No note, or a blank one: a teaching error, and nothing changed.
+    for body in [
+        json!({"status": "waiting"}),
+        json!({"status": "waiting", "note": " \n"}),
+    ] {
+        let (status, body) = move_to(blocked.clone(), body).await;
+        assert_eq!(
+            (status, error_code(&body)),
+            (StatusCode::BAD_REQUEST, "invalid")
+        );
+        assert!(body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("`note`"));
+    }
+    let (_, body) = c.get(&format!("/api/issues/{blocked}")).await;
+    assert_eq!(body["issue"]["status"], "in_progress");
+    assert_eq!(body["comments"].as_array().unwrap().len(), 0);
+
+    // With one: the status, and one comment by the mover.
+    let (status, body) = move_to(
+        blocked.clone(),
+        json!({"status": "waiting", "note": "the staging deploy, from ops"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["status"], "waiting");
+    let kinds: Vec<&str> = body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["issue.updated", "comment.created"]);
+    let (_, body) = c.get(&format!("/api/issues/{blocked}")).await;
+    assert_eq!(body["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(body["comments"][0]["body"], "the staging deploy, from ops");
+    assert_eq!(body["comments"][0]["author_id"], c.id);
+
+    // It is not ready to start.
+    let (_, body) = c.get("/api/issues?status=todo&blocked=false").await;
+    let keys: Vec<&str> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, [ready.as_str()]);
+    let (_, body) = c.get("/api/issues?status=waiting").await;
+    assert_eq!(body.as_array().unwrap().len(), 1);
+
+    // A note with another status, or with no change of status, is refused.
+    for (key, body) in [
+        (ready.clone(), json!({"status": "in_progress", "note": "x"})),
+        (
+            blocked.clone(),
+            json!({"status": "waiting", "note": "again"}),
+        ),
+        (blocked.clone(), json!({"note": "x"})),
+    ] {
+        let (status, body) = move_to(key, body).await;
+        assert_eq!(
+            (status, error_code(&body)),
+            (StatusCode::BAD_REQUEST, "invalid")
+        );
+        assert!(body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("comment"));
+    }
+
+    // Leaving needs none.
+    let (status, body) = move_to(blocked.clone(), json!({"status": "in_progress"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["status"], "in_progress");
+    let (_, body) = c.get(&format!("/api/issues/{blocked}")).await;
+    assert_eq!(body["comments"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn patching_into_waiting_takes_the_same_note_and_an_agents_issue_stays_its_own() {
+    let c = Client::app();
+    let forge = c.another("Forge");
+    let project = c.project("ZIR").await;
+    let (_, body) = c
+        .post(
+            "/api/issues",
+            json!({"project_id": project, "title": "Owned", "status": "in_progress", "assignee_id": forge.id}),
+        )
+        .await;
+    let key = body["issue"]["key"].as_str().unwrap().to_string();
+    let path = format!("/api/issues/{key}");
+
+    let (status, body) = c
+        .patch(&path, json!({"status": "waiting", "note": "x"}))
+        .await;
+    assert_eq!((status, error_code(&body)), (StatusCode::CONFLICT, "owned"));
+
+    let (status, body) = forge.patch(&path, json!({"status": "waiting"})).await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid")
+    );
+    let (status, body) = forge
+        .patch(
+            &path,
+            json!({"status": "waiting", "note": "a review, from Ana"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["status"], "waiting");
+    let (_, body) = c.get(&path).await;
+    assert_eq!(body["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(body["comments"][0]["author_id"], forge.id);
+}
+
+#[tokio::test]
 async fn issues_can_be_filtered() {
     let c = Client::app();
     let forge = c.another("Forge");

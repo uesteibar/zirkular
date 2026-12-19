@@ -276,6 +276,7 @@ mod tests {
                     status,
                     before: before.map(String::from),
                     after: None,
+                    note: None,
                 },
             )
             .unwrap()
@@ -310,6 +311,7 @@ mod tests {
                 status: Some(Status::Done),
                 before: None,
                 after: None,
+                note: None,
             },
         )
         .unwrap();

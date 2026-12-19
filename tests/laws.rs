@@ -182,12 +182,14 @@ enum CommandSpec {
         add_link: Option<(Relation, usize)>,
         remove_link: Option<(Relation, usize)>,
         close_sub_issues: bool,
+        note: Option<String>,
     },
     MoveIssue {
         issue: usize,
         status: Option<Status>,
         before: Option<usize>,
         after: Option<usize>,
+        note: Option<String>,
     },
     CreateComment {
         issue: usize,
@@ -413,8 +415,18 @@ fn status() -> impl Strategy<Value = Status> {
         Status::Todo,
         Status::Todo,
         Status::InProgress,
+        Status::Waiting,
         Status::Done,
     ])
+}
+
+/// The note of a move: usually none, often a reason, now and then blank.
+fn note() -> impl Strategy<Value = Option<String>> {
+    prop_oneof![
+        6 => Just(None),
+        4 => Just(Some("the deploy, from ops".to_string())),
+        1 => Just(Some("  ".to_string())),
+    ]
 }
 
 fn relation() -> impl Strategy<Value = Relation> {
@@ -576,10 +588,10 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             prop::collection::vec(pr_index(), 0..3),
             prop::option::of((relation(), index())),
             prop::option::of((relation(), index())),
-            (any::<bool>(), prop::option::of(prop::option::of(due_date_index()))),
+            (any::<bool>(), prop::option::of(prop::option::of(due_date_index())), note()),
         )
             .prop_map(
-                |(issue, title, description, status, assignee, epic, labels, pr_add, pr_remove, add_link, remove_link, (close_sub_issues, due_date))| {
+                |(issue, title, description, status, assignee, epic, labels, pr_add, pr_remove, add_link, remove_link, (close_sub_issues, due_date, note))| {
                     CommandSpec::UpdateIssue {
                         issue,
                         title,
@@ -594,11 +606,13 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                         add_link,
                         remove_link,
                         close_sub_issues,
+                        note,
                     }
                 }
             ),
         8 => (index(), relation(), index(), prop::option::of(status()), any::<bool>()).prop_map(
             |(issue, relation, other, status, close_sub_issues)| CommandSpec::UpdateIssue {
+                note: None,
                 issue,
                 title: None,
                 description: None,
@@ -619,12 +633,14 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             prop::option::of(status()),
             prop::option::of(index()),
             prop::option::of(index()),
+            note(),
         )
-            .prop_map(|(issue, status, before, after)| CommandSpec::MoveIssue {
+            .prop_map(|(issue, status, before, after, note)| CommandSpec::MoveIssue {
                 issue,
                 status,
                 before,
-                after
+                after,
+                note
             }),
         8 => (
             index(),
@@ -1034,6 +1050,7 @@ impl CommandSpec {
                 add_link,
                 remove_link,
                 close_sub_issues,
+                note,
             } => Command::UpdateIssue {
                 key: issue(*i),
                 patch: IssuePatch {
@@ -1057,6 +1074,7 @@ impl CommandSpec {
                     add_links: add_link.iter().map(|(r, n)| linked(*r, *n)).collect(),
                     remove_links: remove_link.iter().map(|(r, n)| linked(*r, *n)).collect(),
                     close_sub_issues: *close_sub_issues,
+                    note: note.clone(),
                 },
             },
             CommandSpec::MoveIssue {
@@ -1064,11 +1082,13 @@ impl CommandSpec {
                 status,
                 before,
                 after,
+                note,
             } => Command::MoveIssue {
                 key: issue(*i),
                 status: *status,
                 before: before.map(|n| neighbor(*i, *status, n)),
                 after: after.map(|n| neighbor(*i, *status, n)),
+                note: note.clone(),
             },
             CommandSpec::CreateComment {
                 issue: i,
@@ -2925,6 +2945,22 @@ proptest! {
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
     }
 
+    /// Law 22. Waiting: a move into Waiting carries its note as a comment by the
+    /// mover, in the same decision; no other move carries a comment; a refused
+    /// move leaves none.
+    #[test]
+    fn law_22_waiting_carries_its_note(steps in steps()) {
+        let mut failure: Option<String> = None;
+        run(&steps, |store, o| {
+            if failure.is_none() {
+                if let Err(why) = waiting_violation(store, o) {
+                    failure = Some(format!("{why} after {:?}", o.step));
+                }
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
+    }
+
     /// Law 15. Personal projects: every member has one, nobody deletes it, and
     /// nothing in it reaches another human: not in the stream, the feed or the
     /// snapshot. No other human is ever assigned or asked in it. Which agents
@@ -3475,6 +3511,59 @@ fn human_only(command: &Command) -> bool {
     )
 }
 
+/// Law 22, for one step.
+fn waiting_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
+    let (key, note) = match &o.command {
+        Command::MoveIssue { key, note, .. } => (key, note),
+        Command::UpdateIssue { key, patch, .. } => (key, &patch.note),
+        _ => return Ok(()),
+    };
+    let world = store.snapshot().unwrap();
+    let comments_before = o.world_before.comments.len();
+    if o.result.is_err() {
+        return match world.comments.len() == comments_before {
+            true => Ok(()),
+            false => Err("a refused move left a comment".into()),
+        };
+    }
+    let events = o.events();
+    let into_waiting = events.iter().any(|e| {
+        e.kind == events::ISSUE_UPDATED
+            && e.issue_key.as_deref() == Some(key.as_str())
+            && e.payload["status"]["to"] == Status::Waiting.as_str()
+    });
+    let posted: Vec<&Event> = events
+        .iter()
+        .filter(|e| e.kind == events::COMMENT_CREATED)
+        .collect();
+    let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    if posted.len() != usize::from(into_waiting) {
+        return Err(format!(
+            "{} comments for a move that {} into waiting",
+            posted.len(),
+            if into_waiting { "went" } else { "did not go" }
+        ));
+    }
+    if into_waiting && note.is_none() {
+        return Err("a move into waiting without a note went through".into());
+    }
+    if note.is_some() && !into_waiting {
+        return Err("a note went through with a move that is not into waiting".into());
+    }
+    if let (Some(comment), Some(note)) = (posted.first(), note) {
+        if comment.issue_key.as_deref() != Some(key.as_str())
+            || comment.actor != o.actor.id()
+            || comment.payload["body"] != note
+        {
+            return Err(format!("the note was posted as {comment:?}"));
+        }
+    }
+    if world.comments.len() != comments_before + posted.len() {
+        return Err("the comments in the read model do not match the events".into());
+    }
+    Ok(())
+}
+
 /// Law 21, for one step.
 fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
     let world = store.snapshot().unwrap();
@@ -3721,7 +3810,7 @@ fn outcome_shape(result: &Result<Vec<Event>, Error>) -> String {
 /// depends on who may see it, which is not the same for a human and an agent
 /// by design (laws 15 and 18 cover it), so parity does not apply to a command
 /// that names something in one.
-fn in_a_closed_project(world: &Snapshot, command: &Command) -> bool {
+fn in_a_closed_project(world: &Snapshot, past: &[Event], command: &Command) -> bool {
     let named = format!("{command:?}");
     let personal: Vec<&zirkular::model::Project> = world
         .projects
@@ -3742,6 +3831,15 @@ fn in_a_closed_project(world: &Snapshot, command: &Command) -> bool {
         || world.files.iter().any(|a| {
             named.contains(&format!("\"{}\"", a.id))
                 && issue(world, &a.issue_key).is_some_and(|i| in_one(&i.project_id))
+        })
+        // A removed file is not in the snapshot any more: its issue is in the log.
+        || past.iter().any(|e| {
+            e.kind == events::FILE_ADDED
+                && e.payload["id"].as_str().is_some_and(|id| named.contains(&format!("\"{id}\"")))
+                && e.issue_key
+                    .as_deref()
+                    .and_then(|key| issue(world, key))
+                    .is_some_and(|i| in_one(&i.project_id))
         })
 }
 
@@ -3808,7 +3906,7 @@ fn parity_difference(store: &SqliteStore, step: &Step, index: usize) -> Option<S
             || about_a_member
             || about_a_holder
             || about_the_assignee
-            || in_a_closed_project(&world, &command)
+            || in_a_closed_project(&world, &past, &command)
         {
             return None;
         }
@@ -3868,6 +3966,7 @@ fn order_violation(store: &SqliteStore, o: &Outcome) -> Option<String> {
             status,
             before,
             after,
+            ..
         } => {
             let (was, now) = (issue(&o.world_before, key)?, issue(&world, key)?);
             let target = status.unwrap_or(was.status);

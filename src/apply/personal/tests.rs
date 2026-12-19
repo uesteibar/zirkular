@@ -147,6 +147,7 @@ fn someone_outside_gets_not_found_for_everything_in_a_personal_project() {
             status: Some(Status::Todo),
             before: None,
             after: None,
+            note: None,
         },
         Command::DeleteIssue { key: key.clone() },
         Command::CreateEpic {

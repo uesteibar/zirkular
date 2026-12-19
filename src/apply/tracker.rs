@@ -21,6 +21,13 @@ const MAX_TITLE_CHARS: usize = 300;
 const MAX_EPIC_DESCRIPTION_CHARS: usize = 1_000;
 const MAX_TEXT_CHARS: usize = 100_000;
 const MENTION_OPEN: &str = "@{";
+const NOTE_REQUIRED: &str =
+    "Moving to waiting needs a `note`: what you are waiting for, and from whom \
+(for example \"the staging deploy, from ops\"). Send it in the same call as `status: \"waiting\"`; \
+it is posted as a comment. Waiting is for work blocked by something that is not you. If a human \
+has to decide, move it to in_review instead.";
+const NOTE_REFUSED: &str = "`note` goes only with a move into waiting, when the status changes. \
+To say anything else, post a comment.";
 const MIN_KEY_CHARS: usize = 2;
 const MAX_KEY_CHARS: usize = 8;
 
@@ -370,6 +377,31 @@ fn check_ownership(tx: &mut dyn Tx, who: &Who, issue: &Issue, to: Status) -> Res
     }
 }
 
+/// The comment that rides with a status change. A move into Waiting says what
+/// it waits for and from whom, and that text is posted as a comment by the
+/// mover in the same decision. A note with any other change is refused, so the
+/// comment exists iff the issue really moved into Waiting.
+fn note_event(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    issue: &Issue,
+    to: Option<Status>,
+    note: Option<&str>,
+) -> Result<Option<NewEvent>> {
+    let note = note.map(str::trim).filter(|note| !note.is_empty());
+    let into_waiting = to == Some(Status::Waiting) && issue.status != Status::Waiting;
+    match (into_waiting, note) {
+        (true, Some(note)) => {
+            let body = text_field(note, "note")?;
+            comment_event(tx, who, now, &issue.key, body, vec![]).map(Some)
+        }
+        (true, None) => Err(Error::Invalid(NOTE_REQUIRED.into())),
+        (false, Some(_)) => Err(Error::Invalid(NOTE_REFUSED.into())),
+        (false, None) => Ok(None),
+    }
+}
+
 pub(super) fn update_issue(
     tx: &mut dyn Tx,
     who: &Who,
@@ -389,6 +421,7 @@ pub(super) fn update_issue(
         check_ownership(tx, who, &issue, status)?;
         update.status = delta(&issue.status, status);
     }
+    let note = note_event(tx, who, now, &issue, patch.status, patch.note.as_deref())?;
     if let Some(assignee) = &patch.assignee_id {
         let assignee = match assignee {
             Some(id) => Some(resolve_assignee(tx, id)?),
@@ -459,6 +492,7 @@ pub(super) fn update_issue(
         events.extend(close_events(tx, who, now, &issue, *to, &mut tops)?);
         events.extend(subs);
     }
+    events.extend(note);
     events.extend(linked.events);
     Ok(Decision {
         events,
@@ -509,6 +543,7 @@ impl LaneTops {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn move_issue(
     tx: &mut dyn Tx,
     who: &Who,
@@ -517,11 +552,13 @@ pub(super) fn move_issue(
     status: Option<Status>,
     before: Option<&str>,
     after: Option<&str>,
+    note: Option<&str>,
 ) -> Result<Decision> {
     let issue = find_issue(tx, key)?;
     let target = status.unwrap_or(issue.status);
     let status_changed = target != issue.status;
     check_ownership(tx, who, &issue, target)?;
+    let note = note_event(tx, who, now, &issue, status, note)?;
     if before.is_none() && after.is_none() && !status_changed {
         return Err(Error::Invalid(
             "say where to move the issue: a new status, `before` or `after`".into(),
@@ -592,6 +629,7 @@ pub(super) fn move_issue(
     if status_changed {
         events.extend(release_on_close(who, now, &issue, target)?);
     }
+    events.extend(note);
     Ok(Decision {
         events,
         ..Decision::default()
@@ -623,6 +661,21 @@ pub(super) fn create_comment(
     let issue = find_issue(tx, issue_key)?;
     let body = text_field(&required(body, "body")?, "body")?;
     let attachments = super::issue_files::for_comment(tx, &issue.key, attachment_ids)?;
+    Ok(Decision {
+        events: vec![comment_event(tx, who, now, &issue.key, body, attachments)?],
+        ..Decision::default()
+    })
+}
+
+/// A comment on an issue, with the members its text mentions.
+fn comment_event(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    issue_key: &str,
+    body: String,
+    attachments: Vec<String>,
+) -> Result<NewEvent> {
     let mut mentions: Vec<MemberId> = vec![];
     for id in mentioned_ids(&body) {
         if !mentions.iter().any(|m| m == id) && tx.member(id)?.is_some() {
@@ -635,10 +688,7 @@ pub(super) fn create_comment(
         mentions,
         attachments,
     };
-    Ok(Decision {
-        events: vec![who.event_on(now, events::COMMENT_CREATED, Some(&issue.key), &payload)?],
-        ..Decision::default()
-    })
+    who.event_on(now, events::COMMENT_CREATED, Some(issue_key), &payload)
 }
 
 /// The ids in `@{id}` tokens, in order. A token is `@{`, an id and `}`.
@@ -1245,6 +1295,7 @@ mod tests {
                     status,
                     before: before.map(str::to_string),
                     after: after.map(str::to_string),
+                    note: None,
                 },
             )
         }
@@ -1294,6 +1345,7 @@ mod tests {
                     status: Some(status),
                     before: None,
                     after: None,
+                    note: None,
                 },
             )
         };
@@ -1328,6 +1380,179 @@ mod tests {
         );
     }
 
+    /// A move into Waiting as `actor`, through `move_issue` or through `update_issue`.
+    fn into_waiting(
+        w: &World,
+        actor: &Actor,
+        key: &str,
+        by_update: bool,
+        note: Option<&str>,
+    ) -> crate::error::Result<Vec<Event>> {
+        let note = note.map(str::to_string);
+        let command = if by_update {
+            Command::UpdateIssue {
+                key: key.into(),
+                patch: IssuePatch {
+                    status: Some(Status::Waiting),
+                    note,
+                    ..IssuePatch::default()
+                },
+            }
+        } else {
+            Command::MoveIssue {
+                key: key.into(),
+                status: Some(Status::Waiting),
+                before: None,
+                after: None,
+                note,
+            }
+        };
+        crate::apply::apply(&w.store, actor, command)
+    }
+
+    #[test]
+    fn a_move_into_waiting_posts_its_note_as_a_comment_by_the_mover() {
+        for by_update in [false, true] {
+            let w = World::new();
+            let key = w.create("Blocked", Status::InProgress);
+            let events = into_waiting(
+                &w,
+                &w.agent,
+                &key,
+                by_update,
+                Some("  the deploy, from ops "),
+            )
+            .unwrap();
+            let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+            assert_eq!(kinds, [ISSUE_UPDATED, ISSUE_RANKED, COMMENT_CREATED]);
+            assert_eq!(events[0].payload["status"]["to"], "waiting");
+            assert_eq!(events[2].actor, w.agent.id());
+
+            let comments = w.store.comments(&key).unwrap();
+            assert_eq!(comments.len(), 1);
+            assert_eq!(comments[0].body, "the deploy, from ops");
+            assert_eq!(comments[0].author_id, w.agent.id());
+            assert_eq!(
+                w.store.issue(&key).unwrap().unwrap().status,
+                Status::Waiting
+            );
+        }
+    }
+
+    #[test]
+    fn a_move_into_waiting_without_a_note_is_refused_and_changes_nothing() {
+        for by_update in [false, true] {
+            for note in [None, Some(""), Some("  \n ")] {
+                let w = World::new();
+                let key = w.create("Blocked", Status::InProgress);
+                let error = into_waiting(&w, &w.agent, &key, by_update, note).unwrap_err();
+                assert_eq!(error.code(), "invalid");
+                assert!(error.message().contains("`note`"), "{}", error.message());
+                assert!(error.message().contains("from whom"), "{}", error.message());
+                assert_eq!(
+                    w.store.issue(&key).unwrap().unwrap().status,
+                    Status::InProgress
+                );
+                assert!(w.store.comments(&key).unwrap().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_human_moving_their_own_issue_into_waiting_needs_the_note_too() {
+        let w = World::new();
+        let key = w.create("Mine", Status::InProgress);
+        let error = into_waiting(&w, &w.human, &key, false, None).unwrap_err();
+        assert_eq!(error.code(), "invalid");
+        into_waiting(&w, &w.human, &key, false, Some("legal, from Ana")).unwrap();
+        assert_eq!(w.store.comments(&key).unwrap()[0].author_id, w.human.id());
+    }
+
+    #[test]
+    fn a_note_goes_only_with_a_status_change_into_waiting() {
+        let w = World::new();
+        let key = w.create("Plain", Status::InProgress);
+        let other = w.create("Other", Status::Waiting);
+        let note = || Some("because".to_string());
+        let attempts = [
+            // Another status.
+            Command::MoveIssue {
+                key: key.clone(),
+                status: Some(Status::Done),
+                before: None,
+                after: None,
+                note: note(),
+            },
+            // No status at all.
+            Command::MoveIssue {
+                key: key.clone(),
+                status: None,
+                before: Some(other.clone()),
+                after: None,
+                note: note(),
+            },
+            // Already waiting.
+            Command::MoveIssue {
+                key: other.clone(),
+                status: Some(Status::Waiting),
+                before: None,
+                after: None,
+                note: note(),
+            },
+            Command::UpdateIssue {
+                key: key.clone(),
+                patch: IssuePatch {
+                    title: Some("Renamed".into()),
+                    note: note(),
+                    ..IssuePatch::default()
+                },
+            },
+        ];
+        for command in attempts {
+            let error = crate::apply::apply(&w.store, &w.agent, command).unwrap_err();
+            assert_eq!(error.code(), "invalid");
+            assert!(error.message().contains("comment"), "{}", error.message());
+        }
+        assert!(w.store.comments(&key).unwrap().is_empty());
+        assert!(w.store.comments(&other).unwrap().is_empty());
+        assert_eq!(w.store.issue(&key).unwrap().unwrap().title, "Plain");
+    }
+
+    #[test]
+    fn leaving_waiting_and_reordering_inside_it_need_no_note() {
+        let w = World::new();
+        let first = w.create("First", Status::Waiting);
+        let second = w.create("Second", Status::Waiting);
+        w.move_issue(&second, None, Some(&first), None).unwrap();
+        let events = w
+            .move_issue(&first, Some(Status::InProgress), None, None)
+            .unwrap();
+        assert!(events.iter().all(|e| e.kind != COMMENT_CREATED));
+    }
+
+    #[test]
+    fn an_agents_waiting_issue_is_still_owned_and_still_blocks_what_it_blocks() {
+        let w = World::new();
+        let key = agent_issue(&w, Status::InProgress);
+        let error = into_waiting(&w, &w.human, &key, false, Some("a reason")).unwrap_err();
+        assert_eq!(error.code(), "owned");
+        into_waiting(&w, &w.agent, &key, false, Some("a reason")).unwrap();
+        let error = w
+            .do_as(
+                &w.human,
+                Command::MoveIssue {
+                    key: key.clone(),
+                    status: Some(Status::Todo),
+                    before: None,
+                    after: None,
+                    note: None,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(error, "owned");
+        assert!(crate::relations::is_open(Status::Waiting));
+    }
+
     #[test]
     fn the_owned_error_names_the_agent_and_is_a_409() {
         let w = World::new();
@@ -1340,6 +1565,7 @@ mod tests {
                 status: Some(Status::Done),
                 before: None,
                 after: None,
+                note: None,
             },
         )
         .unwrap_err();
@@ -1365,6 +1591,7 @@ mod tests {
                 status: None,
                 before: Some(other.clone()),
                 after: None,
+                note: None,
             },
         )
         .unwrap();
@@ -1389,6 +1616,7 @@ mod tests {
                 status: Some(Status::Done),
                 before: None,
                 after: None,
+                note: None,
             },
         )
         .unwrap();

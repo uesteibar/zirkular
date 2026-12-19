@@ -212,7 +212,7 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
                  WHERE k.kind = 'parent' AND k.to_key = ?10 AND k.from_key = i.key))
          ORDER BY p.created_at, p.id,
            CASE i.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2
-             WHEN 'in_review' THEN 3 WHEN 'done' THEN 4 ELSE 5 END,
+             WHEN 'waiting' THEN 3 WHEN 'in_review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END,
            i.rank"
     );
     let mut stmt = conn.prepare(&sql)?;

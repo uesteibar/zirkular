@@ -242,6 +242,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             status,
             before,
             after,
+            note,
         } => tracker::move_issue(
             tx,
             who,
@@ -250,6 +251,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             *status,
             before.as_deref(),
             after.as_deref(),
+            note.as_deref(),
         ),
         Command::SettleText => settle::settle_text(tx, who, now),
         Command::DeleteIssue { key } => tracker::delete_issue(tx, who, now, key),

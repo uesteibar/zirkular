@@ -934,6 +934,7 @@ pub fn seed_demo(store: &SqliteStore, now: i64) -> Result<Seeded> {
                     status: None,
                     before: Some(top.key.clone()),
                     after: None,
+                    note: None,
                 },
                 now,
             )?;

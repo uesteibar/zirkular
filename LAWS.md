@@ -127,6 +127,13 @@ Rules that no change may break. Each law has a property test in
     else it is `not_found`, not `forbidden`. The events route like
     `comment.created`. A file on disk is removed only when no live attachment
     and no delete or removal inside the restore window names it.
+22. **Waiting.** A move into Waiting, by `move_issue` or by an update, carries
+    a note: what the mover waits for, and from whom. The note is posted as a
+    comment by the mover in the same decision (`issue.updated` and
+    `comment.created`, no other event kind). A move into Waiting without a
+    note, and a note with any other change, are refused whole and leave no
+    comment (law 3). Leaving Waiting and reordering inside it carry none.
+    Who may move the issue is law 13, for a human and an agent alike.
 
 ## Reads that fold the log
 

@@ -366,6 +366,7 @@ mod tests {
                         status: Some(status),
                         before: None,
                         after: None,
+                        note: None,
                     },
                     T0 + 1,
                 )
