@@ -79,3 +79,13 @@ export function referencedFileIds(text: string): Set<string> {
   }
   return ids
 }
+
+/**
+ * Which of the files a new-issue dialog holds go with the issue. A picture is wanted while the text still shows it;
+ * a file attached on its own is wanted until it is taken out. Everything else is to be deleted.
+ */
+export function sortPending(mine: { id: string; inline: boolean }[], text: string): { link: string[]; discard: string[] } {
+  const shown = referencedFileIds(text)
+  const wanted = (f: { id: string; inline: boolean }) => !f.inline || shown.has(f.id)
+  return { link: mine.filter(wanted).map((f) => f.id), discard: mine.filter((f) => !wanted(f)).map((f) => f.id) }
+}

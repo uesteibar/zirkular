@@ -119,6 +119,8 @@ export type NewIssue = {
   epic_id?: string | null
   complexity?: Complexity | null
   labels?: string[]
+  /** Ids of the uploader's own files that wait for an issue (`POST /api/files`): they become the issue's files. */
+  files?: string[]
 }
 
 export type MoveBody = { status?: Status; before?: string; after?: string; note?: string }
@@ -173,7 +175,10 @@ export const api = {
     }),
   uploadFile: (key: string, file: File, opts: UploadOptions = {}) =>
     upload<Written & { file: IssueFile }>(`/api/issues/${encodeURIComponent(key)}/files?name=${encodeURIComponent(file.name)}`, file, opts),
-  /** 204: everyone learns of it from the log. */
+  /** A file for an issue not made yet: only its uploader can read or delete it, and `createIssue` takes it with `files`. */
+  uploadPendingFile: (file: File, opts: UploadOptions = {}) =>
+    upload<Written & { file: IssueFile }>(`/api/files?name=${encodeURIComponent(file.name)}`, file, opts),
+  /** 204. For a file in the log everyone learns of it from there; one still waiting for an issue is simply gone. */
   removeFile: (id: string) => request<void>(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   restoreFile: (id: string) => post<Written & { file: IssueFile }>(`/api/files/${encodeURIComponent(id)}/restore`),
   /** 204: nothing comes back. Everyone learns of it from the log. */

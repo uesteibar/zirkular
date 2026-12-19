@@ -3,7 +3,7 @@ import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
 import { useToast } from '../ui/toast'
 import { addComment } from './actions'
-import { cancelUploads, discardHeld, holdFile, removeFile, uploadFile, useUploads } from './fileActions'
+import { cancelUploads, discardHeld, discardPending, holdFile, keepPending, removeFile, removePending, uploadFile, uploadPending, useUploads } from './fileActions'
 import { visibleFiles } from './files'
 import { applyEvents } from './reducer'
 import { receiveEvents, useReplica } from './store'
@@ -21,7 +21,7 @@ beforeEach(() => {
   const base = applyEvents(EMPTY_REPLICA, [created])
   useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
   useSession.setState({ member: { id: 'u1' } as Member })
-  useUploads.setState({ items: [], held: {} })
+  useUploads.setState({ items: [], held: {}, pending: {} })
   useToast.setState({ toast: null })
 })
 afterEach(() => vi.restoreAllMocks())
@@ -129,5 +129,81 @@ describe('removing a file', () => {
     receiveEvents([event(3, 'file.removed', meta('a_1'))])
     await Promise.resolve()
     expect(files()['a_1']).toBeUndefined()
+  })
+})
+
+describe('files waiting for an issue that is not made yet', () => {
+  const SCOPE = 'new-issue-1'
+  const waiting = (id: string, name = `${id}.png`): IssueFile => ({ id, issue_key: '', name, size: 4, type: 'image/png', sha256: 'x', by: 'u1', at: 2000 })
+  const send = (id: string) => vi.spyOn(api, 'uploadPendingFile').mockResolvedValueOnce({ events: [], file: waiting(id) })
+
+  it('shows progress like any upload, then keeps the file for the dialog, and tells the log nothing', async () => {
+    let finish!: () => void
+    vi.spyOn(api, 'uploadPendingFile').mockImplementation(
+      (_file, opts) =>
+        new Promise((resolve) => {
+          opts?.onProgress?.(0.25)
+          finish = () => resolve({ events: [], file: waiting('a_1') })
+        }),
+    )
+    const done = uploadPending(SCOPE, png(), true)
+    expect(useUploads.getState().items).toMatchObject([{ issue_key: SCOPE, name: 'shot.png', fraction: 0.25 }])
+    finish()
+    expect(await done).toMatchObject({ id: 'a_1' })
+    expect(useUploads.getState().items).toEqual([])
+    expect(useUploads.getState().pending['a_1']).toMatchObject({ scope: SCOPE, inline: true })
+    expect(files()).toEqual({})
+  })
+
+  it('a refusal is told, and leaves nothing for the dialog', async () => {
+    vi.spyOn(api, 'uploadPendingFile').mockRejectedValue(new ApiError(413, 'too_large', 'That file is over the 50 MB limit'))
+    expect(await uploadPending(SCOPE, png(), true)).toBeNull()
+    expect(useToast.getState().toast?.message).toBe('That file is over the 50 MB limit')
+    expect(useUploads.getState().pending).toEqual({})
+  })
+
+  it('closing cancels what is on its way and deletes what is up, for this dialog only', async () => {
+    send('a_1')
+    send('a_2')
+    await uploadPending(SCOPE, png(), true)
+    await uploadPending('new-issue-2', png(), false)
+    let signal: AbortSignal | undefined
+    vi.spyOn(api, 'uploadPendingFile').mockImplementation(
+      (_file, opts) =>
+        new Promise((_resolve, reject) => {
+          signal = opts?.signal
+          signal?.addEventListener('abort', () => reject(new ApiError(0, 'aborted', 'Upload cancelled')))
+        }),
+    )
+    const going = uploadPending(SCOPE, png(), true)
+    const remove = vi.spyOn(api, 'removeFile').mockResolvedValue()
+    discardPending(SCOPE)
+    expect(signal?.aborted).toBe(true)
+    expect(await going).toBeNull()
+    expect(useToast.getState().toast).toBeNull()
+    expect(remove.mock.calls).toEqual([['a_1']])
+    expect(Object.keys(useUploads.getState().pending)).toEqual(['a_2'])
+  })
+
+  it('taking one out deletes it at once; a delete that fails is left to the sweep, unheard', async () => {
+    send('a_1')
+    await uploadPending(SCOPE, png(), false)
+    const remove = vi.spyOn(api, 'removeFile').mockRejectedValue(new ApiError(404, 'not_found', 'No such file'))
+    removePending('a_1')
+    await Promise.resolve()
+    expect(remove).toHaveBeenCalledWith('a_1')
+    expect(useUploads.getState().pending).toEqual({})
+    expect(useToast.getState().toast).toBeNull()
+  })
+
+  it('once the issue is made, the files it took are forgotten and the others deleted', async () => {
+    send('a_1')
+    send('a_2')
+    await uploadPending(SCOPE, png(), true)
+    await uploadPending(SCOPE, png(), false)
+    const remove = vi.spyOn(api, 'removeFile').mockResolvedValue()
+    keepPending(SCOPE, ['a_2'])
+    expect(remove.mock.calls).toEqual([['a_1']])
+    expect(useUploads.getState().pending).toEqual({})
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseMarkdown } from '../ui/markdown'
-import { fileIdOfUrl, fileMarkdown, fileUrl, formatSize, mediaKind, referencedFileIds } from './files'
+import { fileIdOfUrl, fileMarkdown, fileUrl, formatSize, mediaKind, referencedFileIds, sortPending } from './files'
 
 describe('fileIdOfUrl', () => {
   it('knows the URLs the server gives a file, whatever name they end in', () => {
@@ -80,5 +80,26 @@ describe('referencedFileIds', () => {
       '![x](https://x.test/api/files/a_000000000003/x.png)',
     ].join('\n')
     expect([...referencedFileIds(text)].sort()).toEqual(['a_000000000001', 'a_000000000002'])
+  })
+})
+
+describe('sortPending', () => {
+  const text = '![a](/api/files/a_000000000001/a.png)'
+  const mine = [
+    { id: 'a_000000000001', inline: true },
+    { id: 'a_000000000002', inline: true },
+    { id: 'a_000000000003', inline: false },
+  ]
+
+  it('links the pictures the text still shows and every attached file, and sets the rest aside', () => {
+    expect(sortPending(mine, text)).toEqual({ link: ['a_000000000001', 'a_000000000003'], discard: ['a_000000000002'] })
+  })
+
+  it('a picture taken out of the text is not linked, an attached file stays whatever the text says', () => {
+    expect(sortPending(mine, '')).toEqual({ link: ['a_000000000003'], discard: ['a_000000000001', 'a_000000000002'] })
+  })
+
+  it('knows nothing of files that are not the dialog\'s own', () => {
+    expect(sortPending([], '![a](/api/files/a_0000000000ff/a.png)')).toEqual({ link: [], discard: [] })
   })
 })
