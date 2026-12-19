@@ -14,8 +14,8 @@ import { Project } from './views/Project'
 import { Member, Members } from './views/Members'
 import { NotFound } from './views/NotFound'
 
-// ZIR-59 mock: only in the dev server, so a production build carries none of it.
-const MockZir59 = import.meta.env.DEV ? lazy(() => import('./mock/zir-59/Page').then((m) => ({ default: m.MockZir59 }))) : null
+// ZIR-59 mock (review only, on a preview of branch zir-59): this branch never merges; the chosen variant is rebuilt for real.
+const MockZir59 = lazy(() => import('./mock/zir-59/Page').then((m) => ({ default: m.MockZir59 })))
 
 export function App() {
   const status = useSession((s) => s.status)
@@ -39,16 +39,14 @@ export function App() {
             <Route path="project/:id/epic/:epicId" element={<Project />} />
             <Route path="project/:id/archived" element={<ArchivedEpics />} />
             <Route path="issue/:key" element={<Issue />} />
-            {MockZir59 && (
-              <Route
-                path="mock/zir-59"
-                element={
-                  <Suspense>
-                    <MockZir59 />
-                  </Suspense>
-                }
-              />
-            )}
+            <Route
+              path="mock/zir-59"
+              element={
+                <Suspense>
+                  <MockZir59 />
+                </Suspense>
+              }
+            />
             <Route path="members" element={<Members />} />
             <Route path="member/:id" element={<Member />} />
             <Route path="*" element={<NotFound />} />
