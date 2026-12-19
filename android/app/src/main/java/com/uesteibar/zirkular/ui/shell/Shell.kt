@@ -26,6 +26,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.uesteibar.zirkular.connect.ServerUrl
+import com.uesteibar.zirkular.debug.SyncDebugScreen
 import com.uesteibar.zirkular.gallery.ComponentsGallery
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.ReplicaStore
@@ -90,6 +91,7 @@ fun Shell(
                             when (p) {
                                 Place.Search -> SearchPage()
                                 Place.Components -> ComponentsGallery()
+                                Place.SyncDebugPage -> SyncDebugScreen(replica, writes)
                                 else -> PlaceholderPage(p)
                             }
                         }
@@ -124,6 +126,9 @@ fun Shell(
             })
             if (Place.Components.available) {
                 MenuRow(Place.Components, place, ::go)
+            }
+            if (Place.SyncDebugPage.available) {
+                MenuRow(Place.SyncDebugPage, place, ::go)
             }
         }
     }

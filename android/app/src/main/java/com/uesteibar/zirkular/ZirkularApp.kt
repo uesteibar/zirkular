@@ -53,6 +53,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
             cache = FileReplicaCache(File(noBackupFilesDir, REPLICA_DIR)),
             scope = scope,
             initialForeground = false,
+            onLog = { Log.i("ZkSync", it) },
         )
     }
 

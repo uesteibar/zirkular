@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.shell
 
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.uesteibar.zirkular.debug.SyncDebug
 import com.uesteibar.zirkular.gallery.Gallery
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 
@@ -34,12 +35,18 @@ enum class Place(
     InviteHuman("invite", "Invite a human", ZkIcons.Plus, Slot.Menu, Slices.MEMBERS, "An invite link for a new human member."),
     Profile("profile", "Profile", ZkIcons.UserRound, Slot.Menu, Slices.MEMBERS, "Your name, picture and devices."),
     Components("components", "Components", ZkIcons.LayoutGrid, Slot.Menu, null, "Every shared component, in light and dark."),
+    SyncDebugPage("sync-debug", "Sync debug", ZkIcons.Activity, Slot.Menu, null, "Replica counts, stream state, cache and write probes."),
     ;
 
     enum class Slot { Tab, Search, Menu }
 
-    /** The Components gallery exists in debug builds only. */
-    val available: Boolean get() = this != Components || Gallery.AVAILABLE
+    /** Debug-only pages exist in debug builds only. */
+    val available: Boolean
+        get() = when (this) {
+            Components -> Gallery.AVAILABLE
+            SyncDebugPage -> SyncDebug.AVAILABLE
+            else -> true
+        }
 
     companion object {
         val start = Inbox

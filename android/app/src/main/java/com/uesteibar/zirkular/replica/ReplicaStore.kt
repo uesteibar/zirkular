@@ -179,6 +179,7 @@ class ReplicaStore(
     private val bgCatchUpIdleMs: Long = DEFAULT_BG_CATCHUP_IDLE_MS,
     private val confirmTimeoutMs: Long = CONFIRM_TIMEOUT_MS,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val onLog: (String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(ReplicaState())
     val state: StateFlow<ReplicaState> = _state.asStateFlow()
@@ -499,6 +500,7 @@ class ReplicaStore(
             val elapsed = (clock() - start).coerceAtLeast(0)
             loadedSessionKey = key
             if (cached != null) {
+                onLog("hydrate=cache ms=$elapsed seq=${cached.seq} issues=${cached.issues.size} comments=${cached.comments.values.sumOf { it.size }}")
                 _state.update { s ->
                     val settled = settle(cached, s.overlays)
                     s.copy(
@@ -748,6 +750,7 @@ class ReplicaStore(
             val snap = backend.snapshot(creds)
             val base = fromSnapshot(snap)
             val elapsed = (clock() - start).coerceAtLeast(0)
+            onLog("hydrate=snapshot initial=$isInitial ms=$elapsed seq=${base.seq} issues=${base.issues.size} comments=${base.comments.values.sumOf { it.size }}")
             _state.update { s ->
                 val settled = settle(base, s.overlays)
                 s.copy(
@@ -847,6 +850,7 @@ class ReplicaStore(
             val start = clock()
             cache.save(session.server, session.member.id, snapshot.base)
             val elapsed = (clock() - start).coerceAtLeast(0)
+            onLog("cache_save ms=$elapsed seq=${snapshot.base.seq} issues=${snapshot.base.issues.size}")
             _state.update { it.copy(lastSaveMs = elapsed) }
         }
     }
