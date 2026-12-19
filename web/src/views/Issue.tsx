@@ -36,12 +36,16 @@ import { MentionLine } from './issue/MentionLine'
 import { addRelation, RelationsRail } from './issue/RelationsRail'
 import { RelationsTop } from './issue/RelationsTop'
 import { SubIssues } from './issue/SubIssues'
+import { Attachments } from './issue/Attachments'
+import { uploadFiles } from '../replica/fileActions'
+import { pickFiles } from '../ui/pickFiles'
 
 const MORE_COPY_LINK = 'copy-link'
 const MORE_COPY_KEY = 'copy-key'
 const MORE_PAUSE = 'pause'
 const MORE_ADD_RELATION = 'add-relation'
 const MORE_LINK_PR = 'link-pr'
+const MORE_ATTACH = 'attach'
 const MORE_DELETE = 'delete'
 /** Keeps a banner's time on the line of the word before it, so it never starts a line alone. */
 const NBSP = '\u00a0'
@@ -393,6 +397,7 @@ export function Issue() {
               { id: MORE_LINK_PR, label: 'Link pull request', lead: <Icon name="plus" size="sm" /> },
             ]
           : []),
+        { id: MORE_ATTACH, label: 'Attach file', lead: <Icon name="paperclip" size="sm" /> },
         ...(canPause
           ? [{ id: MORE_PAUSE, label: paused ? 'Resume issue' : 'Pause issue', lead: <Icon name={paused ? 'play' : 'pause'} size="sm" />, hint: phone ? undefined : 'P' }]
           : []),
@@ -405,6 +410,7 @@ export function Issue() {
         // The picker closes itself after this returns, so a second one waits a beat.
         else if (id === MORE_ADD_RELATION) setTimeout(() => addRelation(anchor, issue.key))
         else if (id === MORE_LINK_PR) openPasteRow(issue.key)
+        else if (id === MORE_ATTACH) void pickFiles().then((files) => uploadFiles(issue.key, files))
         else if (id === MORE_PAUSE) pause()
         else if (id === MORE_DELETE) remove()
       },
@@ -459,6 +465,7 @@ export function Issue() {
                 </MenuButton>
               </div>
               <DescriptionEdit key={`description-${issue.key}`} issue={issue} />
+              <Attachments issueKey={issue.key} />
               <SubIssues issueKey={issue.key} />
               {phone && (
                 <div className="rl-mobile">

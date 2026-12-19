@@ -7,7 +7,7 @@ import { KIND } from './reducer'
 import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './store'
 
 /** A file on its way up: what the screen shows under the issue's files while it goes. */
-export type Uploading = { id: string; issue_key: string; name: string; size: number; type: string; fraction: number }
+export type Uploading = { id: string; issue_key: string; name: string; size: number; type: string; fraction: number; held: boolean }
 
 type UploadStore = {
   items: Uploading[]
@@ -34,7 +34,7 @@ export async function uploadFile(issueKey: string, file: File, opts: { hold?: bo
   const id = `upload-${++uploadCount}`
   const controller = new AbortController()
   running.set(id, controller)
-  useUploads.setState((s) => ({ items: [...s.items, { id, issue_key: issueKey, name: file.name, size: file.size, type: file.type, fraction: 0 }] }))
+  useUploads.setState((s) => ({ items: [...s.items, { id, issue_key: issueKey, name: file.name, size: file.size, type: file.type, fraction: 0, held: !!opts.hold }] }))
   try {
     const sent = await api.uploadFile(issueKey, file, { signal: controller.signal, onProgress: (fraction) => patchItem(id, { fraction }) })
     // Held before the log delivers it, so the issue's list never shows it for a moment.
@@ -98,4 +98,9 @@ export function removeFileWithUndo(id: string) {
   const file = view().files[id]
   const pending = removeFile(id)
   if (file && pending) showToast(`${file.name} removed`, 'trash-2', () => void pending.undo())
+}
+
+/** Upload several files, one after the other would be slow: they go together. */
+export function uploadFiles(issueKey: string, files: File[], opts: { hold?: boolean } = {}) {
+  return Promise.all(files.map((f) => uploadFile(issueKey, f, opts)))
 }
