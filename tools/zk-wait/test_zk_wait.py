@@ -59,6 +59,7 @@ class FakeZirkular:
             },
         ]
         self.feed = []
+        self.claims = {}
         self.seq = 0
         self.now = 1_000_000
         self.forced_error = None
@@ -80,6 +81,44 @@ class FakeZirkular:
             }
             self.feed.append(event)
             return copy.deepcopy(event)
+
+    def claim(self, key, session, member=None):
+        with self.lock:
+            self.claims[key] = {"member": member or self.me_id, "session": session}
+            return key
+
+    def unclaim(self, key):
+        with self.lock:
+            self.claims.pop(key, None)
+
+    def claimed_issues(self):
+        with self.lock:
+            return [
+                {
+                    "key": key,
+                    "claim": {
+                        "member": claim.get("member", self.me_id),
+                        "session": claim["session"],
+                        "label": None,
+                        "url": None,
+                        "expires_at": self.now + 100_000,
+                        "renewed_at": self.now,
+                        "stale": False,
+                    },
+                }
+                for key, claim in sorted(self.claims.items())
+            ]
+
+    def move_to_done(self, key, actor="u_unai"):
+        with self.lock:
+            self.claims.pop(key, None)
+        self._add_event(
+            actor,
+            "issue.released",
+            key,
+            {"member": self.me_id, "reason": "done"},
+        )
+        return self.set_status(key, "done", actor=actor)
 
     def comment(self, key, actor, body, mentions=None):
         return self._add_event(
@@ -218,6 +257,12 @@ class FakeZirkular:
                         limit = int((query.get("limit") or ["100"])[0])
                         self._send(200, fake._feed_page(after, limit))
                         return
+                    if parsed.path == "/api/issues":
+                        if (query.get("claimed") or ["false"])[0] != "true":
+                            self._send(200, [])
+                            return
+                        self._send(200, copy.deepcopy(fake.claimed_issues()))
+                        return
                     self._send(
                         404,
                         {"error": {"code": "not_found", "message": "no such endpoint"}},
@@ -305,6 +350,7 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_first_run_skips_history_then_comment_wakes_and_next_run_waits(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
             server.comment("ZIR-1", "u_unai", "old history")
             cursor = self.cursor_path()
 
@@ -362,6 +408,7 @@ class ZkWaitTests(unittest.TestCase):
         for name, trigger, expected in scenarios:
             with self.subTest(name=name):
                 with FakeZirkular() as server:
+                    server.claim("ZIR-1", name)
                     cursor = self.cursor_path(name)
                     proc = self.spawn(server, session=name, cursor=cursor, timeout=3)
                     self.assertTrue(wait_until(lambda p=cursor: os.path.exists(p)))
@@ -386,8 +433,10 @@ class ZkWaitTests(unittest.TestCase):
         ]
         for i, (payload, said) in enumerate(cases):
             with self.subTest(said), FakeZirkular() as server:
-                cursor = self.cursor_path("typed%d" % i)
-                proc = self.spawn(server, session="typed%d" % i, cursor=cursor, timeout=3)
+                session = "typed%d" % i
+                server.claim("ZIR-4", session)
+                cursor = self.cursor_path(session)
+                proc = self.spawn(server, session=session, cursor=cursor, timeout=3)
                 self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
                 server.answer_request("ZIR-4", "u_unai", "r_1", payload)
                 code, out, err = self.finish(proc)
@@ -396,6 +445,7 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_request_answer_mention_and_assignment_digests(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-4", "req")
             cursor = self.cursor_path("req")
             proc = self.spawn(server, session="req", cursor=cursor, timeout=3)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -413,6 +463,7 @@ class ZkWaitTests(unittest.TestCase):
             )
 
         with FakeZirkular() as server:
+            server.claim("ZIR-5", "mention")
             cursor = self.cursor_path("mention")
             proc = self.spawn(server, session="mention", cursor=cursor, timeout=3)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -430,6 +481,7 @@ class ZkWaitTests(unittest.TestCase):
             )
 
         with FakeZirkular() as server:
+            server.claim("ZIR-2", "assign")
             cursor = self.cursor_path("assign")
             proc = self.spawn(server, session="assign", cursor=cursor, timeout=3)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -445,6 +497,7 @@ class ZkWaitTests(unittest.TestCase):
             )
 
         with FakeZirkular() as server:
+            server.claim("ZIR-3", "created")
             cursor = self.cursor_path("created")
             proc = self.spawn(server, session="created", cursor=cursor, timeout=3)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -461,6 +514,8 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_events_caused_by_member_never_wake(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            server.claim("ZIR-9", "s1")
             cursor = self.cursor_path()
             proc = self.spawn(server, cursor=cursor, timeout=0.4)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -474,6 +529,7 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_text_saved_while_typing_never_wakes_and_the_next_comment_wakes_once(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
             cursor = self.cursor_path()
             proc = self.spawn(server, cursor=cursor, timeout=3)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -494,6 +550,7 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_a_settled_edit_of_an_issue_that_is_mine_wakes_once_per_run(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-9", "s1")
             cursor = self.cursor_path()
             proc = self.spawn(server, cursor=cursor, timeout=3)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -511,6 +568,7 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_a_settled_title_says_title(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-9", "s1")
             cursor = self.cursor_path()
             proc = self.spawn(server, cursor=cursor, timeout=3)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -524,6 +582,7 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_my_own_settled_edit_and_one_that_only_mentions_me_never_wake(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-9", "s1")
             cursor = self.cursor_path()
             proc = self.spawn(server, cursor=cursor, timeout=30)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -541,6 +600,7 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_digest_is_capped_at_20_lines_newest_last(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
             cursor = self.cursor_path()
             proc = self.spawn(server, cursor=cursor, timeout=3)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -614,6 +674,7 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_token_env_option_and_env_url(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-1", "envs")
             cursor = self.cursor_path("envs")
             env = os.environ.copy()
             env["ZIRKULAR_URL"] = server.base_url
@@ -647,6 +708,7 @@ class ZkWaitTests(unittest.TestCase):
         port = probe.getsockname()[1]
         probe.close()
         server = FakeZirkular(port=port)
+        server.claim("ZIR-1", "s1")
         cursor = self.cursor_path()
         env = os.environ.copy()
         env["ZIRKULAR_URL"] = server.base_url
@@ -681,6 +743,172 @@ class ZkWaitTests(unittest.TestCase):
                 proc.kill()
                 proc.wait(timeout=2)
             server.stop()
+
+
+    def test_only_events_on_issues_claimed_by_the_session_wake(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            server.claim("ZIR-2", "another-session")
+            cursor = self.cursor_path()
+            proc = self.spawn(server, session="s1", cursor=cursor, timeout=3)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            server.comment("ZIR-2", "u_unai", "for another session")
+            server.release("ZIR-2", actor="u_unai")
+            time.sleep(0.3)
+            self.assertIsNone(proc.poll(), "another session's issue woke it")
+            server.comment("ZIR-1", "u_unai", "for this session")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                [
+                    'ZIR-1 · Unai commented: "for this session"',
+                    "next: act, then run zk-wait again",
+                ],
+            )
+
+    def test_issue_option_narrows_and_repeats_but_still_requires_the_session_claim(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            server.claim("ZIR-2", "s1")
+            cursor = self.cursor_path("single-issue")
+            proc = self.spawn(
+                server,
+                session="s1",
+                cursor=cursor,
+                timeout=3,
+                extra_args=["--issue", "ZIR-1"],
+            )
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            server.comment("ZIR-2", "u_unai", "held but not selected")
+            time.sleep(0.3)
+            self.assertIsNone(proc.poll(), "--issue did not narrow the gate")
+            server.comment("ZIR-1", "u_unai", "selected")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                [
+                    'ZIR-1 · Unai commented: "selected"',
+                    "next: act, then run zk-wait again",
+                ],
+            )
+
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            server.claim("ZIR-2", "s1")
+            server.claim("ZIR-3", "another-session")
+            cursor = self.cursor_path("repeat-issue")
+            proc = self.spawn(
+                server,
+                session="s1",
+                cursor=cursor,
+                timeout=3,
+                extra_args=["--issue", "ZIR-1", "--issue", "ZIR-3"],
+            )
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            server.comment("ZIR-2", "u_unai", "held but not selected")
+            server.comment("ZIR-3", "u_unai", "selected but not held")
+            time.sleep(0.3)
+            self.assertIsNone(proc.poll(), "a non-matching key woke it")
+            server.comment("ZIR-1", "u_unai", "selected and held")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                [
+                    'ZIR-1 · Unai commented: "selected and held"',
+                    "next: act, then run zk-wait again",
+                ],
+            )
+
+    def test_move_to_done_wakes_though_the_claim_is_gone_from_the_list(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            cursor = self.cursor_path("done")
+            sidecar = cursor + ".claims"
+            proc = self.spawn(server, session="s1", cursor=cursor, timeout=3)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            self.assertTrue(wait_until(lambda: os.path.exists(sidecar)))
+            with open(sidecar, "r", encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle), ["ZIR-1"])
+            server.move_to_done("ZIR-1")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                [
+                    "ZIR-1 · claim released by Unai",
+                    "ZIR-1 · moved to Done by Unai",
+                    "next: act, then run zk-wait again",
+                ],
+            )
+            with open(sidecar, "r", encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle), [])
+
+    def test_restart_filters_the_feed_with_the_sidecar_claims(self):
+        with FakeZirkular() as server:
+            cursor = self.cursor_path("restart")
+            os.makedirs(os.path.dirname(cursor), exist_ok=True)
+            with open(cursor, "w", encoding="utf-8") as handle:
+                handle.write("0\n")
+            sidecar = cursor + ".claims"
+            with open(sidecar, "w", encoding="utf-8") as handle:
+                json.dump(["ZIR-1"], handle)
+            server.comment("ZIR-1", "u_unai", "held before the restart")
+            server.comment("ZIR-2", "u_unai", "never held by the session")
+            proc = self.spawn(server, session="restart", cursor=cursor, timeout=3)
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                [
+                    'ZIR-1 · Unai commented: "held before the restart"',
+                    "next: act, then run zk-wait again",
+                ],
+            )
+
+    def test_unclaimed_assignment_does_not_wake_a_session(self):
+        with FakeZirkular() as server:
+            cursor = self.cursor_path("unclaimed")
+            proc = self.spawn(server, session="unclaimed", cursor=cursor, timeout=0.5)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            server.assign("ZIR-1", server.me_id, "u_unai")
+            server.create_issue_assigned("ZIR-2", server.me_id, "u_unai")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 2, err)
+            self.assertEqual(out, "")
+
+    def test_missing_or_corrupt_sidecar_does_not_crash(self):
+        cases = [
+            ("missing", None),
+            ("garbage", "{not json"),
+            ("wrong-shape", '{"ZIR-1": true}'),
+        ]
+        for name, content in cases:
+            with self.subTest(name=name), FakeZirkular() as server:
+                server.claim("ZIR-1", "s1")
+                cursor = self.cursor_path("sidecar-" + name)
+                os.makedirs(os.path.dirname(cursor), exist_ok=True)
+                with open(cursor, "w", encoding="utf-8") as handle:
+                    handle.write("0\n")
+                sidecar = cursor + ".claims"
+                if content is not None:
+                    with open(sidecar, "w", encoding="utf-8") as handle:
+                        handle.write(content)
+                server.comment("ZIR-1", "u_unai", "still works")
+                proc = self.spawn(server, session="s1", cursor=cursor, timeout=3)
+                code, out, err = self.finish(proc)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(
+                    out.strip().splitlines(),
+                    [
+                        'ZIR-1 · Unai commented: "still works"',
+                        "next: act, then run zk-wait again",
+                    ],
+                )
+                with open(sidecar, "r", encoding="utf-8") as handle:
+                    self.assertEqual(json.load(handle), ["ZIR-1"])
 
 
 if __name__ == "__main__":
