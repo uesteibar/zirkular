@@ -25,6 +25,8 @@ pub enum Error {
     /// The request is well formed but names something that cannot be used: an
     /// unknown assignee, or an epic from another project.
     Unprocessable(String),
+    /// A body over the size the route accepts.
+    TooLarge(String),
     /// Storage or other server-side failure.
     Internal(String),
 }
@@ -44,6 +46,7 @@ impl Error {
             Error::Owned(_) => "owned",
             Error::Conflict(_) => "conflict",
             Error::Unprocessable(_) => "unprocessable",
+            Error::TooLarge(_) => "too_large",
             Error::Internal(_) => "internal",
         }
     }
@@ -56,6 +59,7 @@ impl Error {
             Error::NotFound(_) => 404,
             Error::Claimed(_) | Error::Owned(_) | Error::Conflict(_) => 409,
             Error::Unprocessable(_) => 422,
+            Error::TooLarge(_) => 413,
             Error::Internal(_) => 500,
         }
     }
@@ -75,6 +79,7 @@ impl Error {
             | Error::Owned(m)
             | Error::Conflict(m)
             | Error::Unprocessable(m)
+            | Error::TooLarge(m)
             | Error::Internal(m) => m.clone(),
         }
     }

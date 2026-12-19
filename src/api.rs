@@ -1,7 +1,7 @@
 //! The tracker's REST endpoints. Every write goes through `apply`.
 
 mod agents;
-mod attachments;
+mod issue_files;
 
 pub use agents::{invite_url, PUBLIC_URL_ENV};
 pub use attachments::{DEMO_CSP, DEMO_PATH};
@@ -14,6 +14,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
+use crate::issue_files::view as attachment_view;
 use crate::coalesce;
 use crate::error::{Error, Result};
 use crate::model::{AgentAccess, Command, Event, IssueDraft, IssuePatch, LinkRef, Member, Status};
@@ -60,6 +61,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/snapshot", get(snapshot))
         .merge(agents::routes())
         .merge(attachments::routes())
+}
+
+/// The routes of files, with the body limit only the upload gets.
+pub fn attachment_routes(upload_limit: usize) -> Router<AppState> {
+    issue_files::routes(upload_limit)
 }
 
 fn query<T>(params: Params<T>) -> Result<T> {
@@ -586,7 +592,7 @@ async fn issue(
 ) -> Result<Json<Value>> {
     let key = normalized_key(&key);
     let store = state.store.clone();
-    let (issue, comments, requests, history, relations) = blocking(move || {
+    let (issue, comments, requests, history, relations, files) = blocking(move || {
         let hidden = store.hidden_from(&me.id)?;
         let issue = store
             .issue(&key)?
@@ -596,12 +602,14 @@ async fn issue(
         let requests = store.issue_requests(&key)?;
         let history = coalesce::history(&*store, &key)?;
         let relations = relations::view(&*store, &issue, &hidden)?;
-        Ok((issue, comments, requests, history, relations))
+        let files = store.attachments(&key)?;
+        Ok((issue, comments, requests, history, relations, files))
     })
     .await?;
     let mut page = json!({
         "issue": issue,
         "comments": comments,
+        "attachments": files.iter().map(attachment_view).collect::<Vec<_>>(),
         "requests": requests,
         "history": history,
     });
@@ -694,16 +702,23 @@ async fn update_issue(
         )
         .await?;
     let store = state.store.clone();
-    let (issue, relations) = blocking(move || {
+    let (issue, relations, files) = blocking(move || {
         let issue = store.issue(&key)?.ok_or_else(|| not_found("issue", &key))?;
         let hidden = store.hidden_from(&me.id)?;
         let relations = relations::view(&*store, &issue, &hidden)?;
-        Ok((issue, relations))
+        let files = store.attachments(&key)?;
+        Ok((issue, relations, files))
     })
     .await?;
     let mut answer = changed("issue", issue, &events);
     if let (Some(fields), Value::Object(links)) = (answer.0.as_object_mut(), relations) {
         fields.extend(links);
+    }
+    if let Some(fields) = answer.0.as_object_mut() {
+        fields.insert(
+            "attachments".into(),
+            files.iter().map(attachment_view).collect(),
+        );
     }
     Ok(answer)
 }
@@ -750,6 +765,9 @@ async fn move_issue(
 #[serde(deny_unknown_fields)]
 struct NewComment {
     body: String,
+    /// Ids of files already on this issue and not yet on a comment.
+    #[serde(default)]
+    attachments: Vec<String>,
 }
 
 async fn delete_issue(
@@ -832,13 +850,13 @@ async fn create_comment(
     Path(key): Path<String>,
     body: Body<NewComment>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let NewComment { body } = json_body(body)?;
+    let NewComment { body, attachments } = json_body(body)?;
     let key = normalized_key(&key);
     let events = state
         .apply(
             &me,
             Command::CreateComment {
-                attachments: vec![],
+                attachments,
                 issue_key: key.clone(),
                 body,
             },
@@ -846,8 +864,22 @@ async fn create_comment(
         .await?;
     let id = payload_id(&events)?;
     let store = state.store.clone();
-    let comment =
-        blocking(move || Ok(store.comments(&key)?.into_iter().find(|c| c.id == id))).await?;
+    let (comment, files) = blocking(move || {
+        let comment = store.comments(&key)?.into_iter().find(|c| c.id == id);
+        let files = store.attachments(&key)?;
+        Ok((comment, files))
+    })
+    .await?;
+    let mut comment = serde_json::to_value(comment).map_err(|e| Error::Internal(e.to_string()))?;
+    let comment_id = comment["id"].as_str().map(str::to_string);
+    if let (Some(fields), Some(id)) = (comment.as_object_mut(), comment_id) {
+        let on_it: Vec<_> = files
+            .iter()
+            .filter(|a| a.comment_id.as_deref() == Some(id.as_str()))
+            .map(attachment_view)
+            .collect();
+        fields.insert("attachments".into(), on_it.into());
+    }
     Ok(written("comment", comment, &events))
 }
 
@@ -882,7 +914,15 @@ async fn my_events(
     Ok(Json(feed))
 }
 
-async fn snapshot(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Snapshot>> {
+async fn snapshot(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
     let store = state.store.clone();
-    Ok(Json(blocking(move || store.snapshot_for(&me.id)).await?))
+    let snapshot: Snapshot = blocking(move || store.snapshot_for(&me.id)).await?;
+    let files: Vec<Value> = snapshot.attachments.iter().map(attachment_view).collect();
+    let mut snapshot =
+        serde_json::to_value(snapshot).map_err(|e| Error::Internal(e.to_string()))?;
+    // The web needs each file's address, not only its metadata.
+    if let Some(fields) = snapshot.as_object_mut() {
+        fields.insert("attachments".into(), files.into());
+    }
+    Ok(Json(snapshot))
 }

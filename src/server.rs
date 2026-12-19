@@ -13,6 +13,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::issue_files::{self, Files};
 use crate::auth;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
@@ -27,6 +28,10 @@ pub struct AppState {
     pub hub: Arc<Hub>,
     /// What URL fetches (attachments, app icons) may reach.
     pub fetch: crate::fetch::Policy,
+    /// Where the bytes of the files attached to issues live. `None` for a store
+    /// with no data directory (the in-memory ones of most tests): uploads then
+    /// answer an error.
+    pub files: Option<Arc<Files>>,
 }
 
 impl AppState {
@@ -35,11 +40,56 @@ impl AppState {
             store,
             hub: Arc::new(Hub::default()),
             fetch: crate::fetch::Policy::default(),
+            files: None,
         }
     }
 
     pub fn with_fetch(self, fetch: crate::fetch::Policy) -> AppState {
         AppState { fetch, ..self }
+    }
+
+    pub fn with_files(store: Arc<dyn Store>, files: Arc<Files>) -> AppState {
+        AppState {
+            files: Some(files),
+            ..AppState::new(store)
+        }
+    }
+
+    /// What the upload route accepts: the biggest file there can be.
+    pub(crate) fn upload_limit(&self) -> usize {
+        let max = self
+            .files
+            .as_ref()
+            .map_or(issue_files::DEFAULT_MAX_BYTES, |f| f.max_bytes());
+        usize::try_from(max).unwrap_or(usize::MAX)
+    }
+
+    pub(crate) fn files(&self) -> Result<&Arc<Files>> {
+        self.files
+            .as_ref()
+            .ok_or_else(|| Error::Internal("attachments are not set up on this server".into()))
+    }
+
+    /// Remove files that no live attachment and no delete or removal of the last
+    /// ten minutes can bring back. Never runs beside an upload being placed.
+    pub async fn sweep_attachments(&self) -> Result<usize> {
+        let Some(files) = self.files.clone() else {
+            return Ok(0);
+        };
+        let _placing = files.lock.lock().await;
+        let keep_ms = crate::apply::restore::RESTORE_WINDOW_MS + issue_files::SWEEP_MARGIN_MS;
+        let store = self.store.clone();
+        let since = crate::now_ms() - keep_ms;
+        let kept = blocking(move || store.kept_hashes(since)).await?;
+        let unused_since =
+            std::time::SystemTime::now() - std::time::Duration::from_millis(keep_ms.unsigned_abs());
+        let sweeping = files.clone();
+        blocking(move || {
+            sweeping
+                .sweep(&kept, unused_since)
+                .map_err(|e| Error::Internal(format!("sweeping attachments: {e}")))
+        })
+        .await
     }
 
     /// Close the runs of title and description saves that have gone quiet.
@@ -99,17 +149,25 @@ fn rest_router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/sync", get(crate::sync::sync))
         .merge(crate::api::routes())
+        .merge(crate::api::attachment_routes(state.upload_limit()))
         .route("/api/{*rest}", axum::routing::any(api_not_found))
         .with_state(state)
 }
 
 pub async fn serve(
     store: Arc<dyn Store>,
+    files: Arc<Files>,
     listener: tokio::net::TcpListener,
 ) -> std::io::Result<()> {
-    let state = AppState::new(store);
+    let state = AppState::with_files(store, files);
     let hub = state.hub.clone();
+    if let Some(files) = &state.files {
+        if let Err(e) = files.clear_temp() {
+            tracing::warn!("clearing temp uploads failed: {e}");
+        }
+    }
     tokio::spawn(settle_text_forever(state.clone()));
+    tokio::spawn(sweep_attachments_forever(state.clone()));
     axum::serve(listener, router_with(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
@@ -122,6 +180,19 @@ pub async fn serve(
 /// How often quiet runs of saves are looked for. A run closes at most this
 /// much after the minute it needs to go quiet.
 const SETTLE_TICK: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Sweeps once as the server starts, then on a timer.
+async fn sweep_attachments_forever(state: AppState) {
+    let mut tick = tokio::time::interval(issue_files::SWEEP_EVERY);
+    loop {
+        tick.tick().await;
+        match state.sweep_attachments().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("swept {n} unused attachment files"),
+            Err(e) => tracing::warn!("sweeping attachments failed: {e}"),
+        }
+    }
+}
 
 async fn settle_text_forever(state: AppState) {
     let mut tick = tokio::time::interval(SETTLE_TICK);

@@ -173,6 +173,15 @@ fn init(home: &Path) -> Result<()> {
 
 fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
     let store: Arc<dyn Store> = Arc::new(open_existing(home)?);
+    let max_bytes = crate::issue_files::max_bytes_from(
+        std::env::var(crate::issue_files::MAX_BYTES_ENV)
+            .ok()
+            .as_deref(),
+    )?;
+    let files = Arc::new(
+        crate::issue_files::Files::open(home, max_bytes)
+            .map_err(|e| Error::Internal(format!("cannot open the attachments folder: {e}")))?,
+    );
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -188,7 +197,9 @@ fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
             .map_err(io_err)?;
         let addr = listener.local_addr().map_err(io_err)?;
         println!("listening on http://{addr}");
-        crate::server::serve(store, listener).await.map_err(io_err)
+        crate::server::serve(store, files, listener)
+            .await
+            .map_err(io_err)
     })
 }
 
