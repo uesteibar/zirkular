@@ -1,0 +1,49 @@
+package com.uesteibar.zirkular.ui.shell
+
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.uesteibar.zirkular.gallery.Gallery
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+
+/**
+ * The ZIR-78 sub-issue that builds each surface, in the order the epic lists them. One place to
+ * correct if the numbers move.
+ */
+object Slices {
+    const val LISTS = "ZIR-84"
+    const val INBOX = "ZIR-87"
+    const val MEMBERS = "ZIR-88"
+    const val PROJECTS = "ZIR-89"
+}
+
+/** Where the pill and its menu go. */
+enum class Place(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val slot: Slot,
+    val filledBy: String?,
+    val about: String,
+) {
+    Inbox("inbox", "Inbox", ZkIcons.Inbox, Slot.Tab, Slices.INBOX, "Updates on the issues you follow, read and unread, with archive and Undo."),
+    MyIssues("my", "My issues", ZkIcons.UserRound, Slot.Tab, Slices.LISTS, "The issues assigned to you, grouped by status."),
+    Projects("projects", "Projects", ZkIcons.Box, Slot.Tab, Slices.PROJECTS, "Every project with its epics and issues."),
+    Search("search", "Search", ZkIcons.Search, Slot.Search, Slices.LISTS, "Find issues by title, key or text, and jump to projects and people."),
+    Members("members", "Members", ZkIcons.Users, Slot.Menu, Slices.MEMBERS, "The humans and agents in this workspace."),
+    ArchivedEpics("archived-epics", "Archived epics", ZkIcons.Archive, Slot.Menu, Slices.PROJECTS, "Epics that were archived, by project, ready to restore."),
+    ConnectAgent("connect-agent", "Connect an agent", ZkIcons.Plug, Slot.Menu, Slices.MEMBERS, "A one-time code an agent trades for its token."),
+    InviteHuman("invite", "Invite a human", ZkIcons.Plus, Slot.Menu, Slices.MEMBERS, "An invite link for a new human member."),
+    Profile("profile", "Profile", ZkIcons.UserRound, Slot.Menu, Slices.MEMBERS, "Your name, picture and devices."),
+    Components("components", "Components", ZkIcons.LayoutGrid, Slot.Menu, null, "Every shared component, in light and dark."),
+    ;
+
+    enum class Slot { Tab, Search, Menu }
+
+    /** The Components gallery exists in debug builds only. */
+    val available: Boolean get() = this != Components || Gallery.AVAILABLE
+
+    companion object {
+        val start = Inbox
+        val tabs = entries.filter { it.slot == Slot.Tab }
+        fun of(route: String?): Place? = entries.firstOrNull { it.route == route }
+    }
+}
