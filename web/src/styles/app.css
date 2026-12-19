@@ -1044,3 +1044,6 @@ button.chip[data-menu-open]{background:var(--hover);border-color:#cfcfd5}
 @media (max-width:760px){#list > .lane-h{margin-left:8px;margin-right:8px}}
 .lane-add{position:relative}
 @media (hover:none) and (pointer:coarse){.lane-add{opacity:1;width:34px;height:34px}.lane-add::after{content:'';position:absolute;inset:-5px}}
+.epic-archived{font-size:var(--fs-sm);color:var(--t3)}
+.link-btn{background:none;border:0;padding:0;font:inherit;color:var(--t2);text-decoration:underline;cursor:pointer}
+.m-row.archived-row{grid-template-columns:18px minmax(0,1fr) auto auto}

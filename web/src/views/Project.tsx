@@ -61,7 +61,7 @@ export function Project() {
       {menuButton('Project menu', (a) => openProjectMenu(project.id, a))}
     </>
   )
-  const tabs: [string, string][] = [['', 'All issues'], ...epics.map((e): [string, string] => [e.id, e.name])]
+  const tabs: [string, string][] = [['', 'All issues'], ...epics.map((e): [string, string] => [e.id, e.name]), ...(epic?.archived ? [[epic.id, epic.name] as [string, string]] : [])]
   const scope = project.id + (epic?.id ?? '')
   const by = effectiveGrouping(groupBy, !!epic)
   const viewHead = (

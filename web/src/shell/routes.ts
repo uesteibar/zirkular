@@ -5,6 +5,7 @@ export const path = {
   all: '/all',
   projects: '/projects',
   project: (id: string, epicId?: string | null) => (epicId ? `/project/${id}/epic/${epicId}` : `/project/${id}`),
+  archivedEpics: (id: string) => `/project/${id}/archived`,
   issue: (key: string) => `/issue/${key}`,
   members: '/members',
   member: (id: string) => `/member/${id}`,

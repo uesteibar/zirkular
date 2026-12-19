@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { epicProgress, pauseOffered, waitingOn } from './select'
+import { archivedEpics, epicProgress, projectEpics, pauseOffered, waitingOn } from './select'
 import { EMPTY_REPLICA, type AgentRequest, type Issue, type Member, type Replica } from './types'
 
 const member = (id: string, kind: Member['kind']): Member => ({
@@ -87,6 +87,21 @@ describe('waitingOn', () => {
   it('names the person who has to answer when it is not me, the oldest request first', () => {
     const r = withRequests(request('r1', 'ZIR-1', 'x', 'pending', 5), request('r2', 'ZIR-1', 'y', 'pending', 2))
     expect(waitingOn(r, 'ZIR-1', 'h')).toEqual({ mine: false, who: 'y' })
+  })
+})
+
+describe('archived epics', () => {
+  const epic = (id: string, archived: boolean, project = 'p') => ({ id, project_id: project, name: id, description: '', created_at: id.charCodeAt(0), archived })
+  const r: Replica = { ...EMPTY_REPLICA, epics: { a: epic('a', false), b: epic('b', true), c: epic('c', true, 'q'), d: epic('d', false) } }
+
+  it('the pickable epics leave out the archived ones, which are listed on their own', () => {
+    expect(projectEpics(r, 'p').map((e) => e.id)).toEqual(['a', 'd'])
+    expect(archivedEpics(r, 'p').map((e) => e.id)).toEqual(['b'])
+  })
+
+  it('an epic cached before archiving counts as live', () => {
+    const old: Replica = { ...EMPTY_REPLICA, epics: { a: { id: 'a', project_id: 'p', name: 'a', description: '', created_at: 1 } } }
+    expect(projectEpics(old, 'p')).toHaveLength(1)
   })
 })
 

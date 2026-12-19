@@ -10,7 +10,7 @@ import { boundsFor, popoverLeft } from '../ui/place'
 import { isMobile } from '../ui/state'
 import { useAutoGrow } from '../ui/autogrow'
 import { showToast } from '../ui/toast'
-import { deleteEpic, describeEpic, renameEpic } from '../replica/actions'
+import { deleteEpic, describeEpic, renameEpic, setEpicArchived } from '../replica/actions'
 import { epicProgress } from '../replica/select'
 import {
   askDeleteEpic,
@@ -27,6 +27,7 @@ import {
 const RENAME = 'rename'
 const EDIT_DESCRIPTION = 'edit-description'
 const DELETE = 'delete'
+const ARCHIVE = 'archive'
 const POPOVER_WIDTH = 360
 
 function onEscape(close: () => void) {
@@ -50,6 +51,9 @@ export function openEpicMenu(id: string, anchor: Element, where: 'page' | 'row')
     items: [
       { id: RENAME, label: 'Rename', lead: <Icon name="pencil" size="sm" /> },
       ...(where === 'page' ? [{ id: EDIT_DESCRIPTION, label: 'Edit description', lead: <Icon name="align-left" size="sm" /> }] : []),
+      epic.archived
+        ? { id: ARCHIVE, label: 'Unarchive epic', lead: <Icon name="archive-restore" size="sm" /> }
+        : { id: ARCHIVE, label: 'Archive epic', lead: <Icon name="archive" size="sm" /> },
       { id: DELETE, label: 'Delete epic…', lead: <Icon name="trash-2" size="sm" /> },
     ],
     selected: () => [],
@@ -58,9 +62,17 @@ export function openEpicMenu(id: string, anchor: Element, where: 'page' | 'row')
         if (where === 'row') renameEpicRow(id)
         else editEpicField(id, 'name')
       } else if (item === EDIT_DESCRIPTION) editEpicField(id, 'description')
+      else if (item === ARCHIVE) toggleEpicArchived(id)
       else askDeleteEpic(id)
     },
   })
+}
+
+/** Archive or unarchive at once; the toast's Undo sends the opposite write. */
+export function toggleEpicArchived(id: string) {
+  const archived = !useReplica.getState().view.epics[id]?.archived
+  const pending = setEpicArchived(id, archived)
+  if (pending) showToast(archived ? 'Epic archived' : 'Epic unarchived', archived ? 'archive' : 'archive-restore', () => void pending.undo())
 }
 
 /** Where the new epic goes: popover on a desktop, bottom sheet on a phone. */
@@ -289,7 +301,15 @@ export function EpicHeader({ epic, issues }: { epic: Epic; issues: Issue[] }) {
   const editing = useEpicUi((s) => (s.editing?.id === epic.id && s.editing.field === 'description' ? true : false))
   const bare = !epic.description && !editing
   return (
-    <div className={'epic-head' + (bare ? ' bare' : '')}>
+    <div className={'epic-head' + (bare && !epic.archived ? ' bare' : '')}>
+      {epic.archived && (
+        <div className="epic-archived">
+          Archived <span aria-hidden="true">·</span>{' '}
+          <button type="button" className="link-btn" onClick={() => toggleEpicArchived(epic.id)}>
+            Unarchive
+          </button>
+        </div>
+      )}
       <InlineText className="epic-desc" value={epic.description} placeholder="Add a description…" label="Description" editing={editing} onEdit={() => editEpicField(epic.id, 'description')} onSave={(to) => void describeEpic(epic.id, to)} />
       <EpicProgress issues={issues} className="phone-only" />
     </div>

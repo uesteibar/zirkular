@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Link, matchPath, useLocation } from 'react-router'
 import { renameProject } from '../replica/actions'
-import { projectEpics } from '../replica/select'
+import { everyEpic } from '../replica/select'
 import { useReplica } from '../replica/store'
 import type { Project } from '../replica/types'
 import { useSession } from '../session'
@@ -21,7 +21,7 @@ const MENU_INVITE = 'invite'
 /** The row above the shared projects: the lock says who can see it, the menu renames it and invites agents. */
 export function PersonalProjectRow({ project, open, onToggle }: { project: Project; open: boolean; onToggle: () => void }) {
   const renaming = useUi((s) => s.renaming === project.id)
-  const hasEpics = useReplica((s) => projectEpics(s.view, project.id).length > 0)
+  const hasEpics = useReplica((s) => everyEpic(s.view, project.id).length > 0)
   const { pathname } = useLocation()
   if (renaming) return <PersonalRename project={project} />
   const active = !!matchPath({ path: path.project(project.id), end: true }, pathname)

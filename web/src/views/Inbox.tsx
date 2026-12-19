@@ -79,7 +79,7 @@ function Detail({ r, bar, onSent, onUndo }: { r: AgentRequest; bar?: ReactNode; 
             {epic && (
               <span className="chip">
                 <Icon name="layers" />
-                <span>{epic.name}</span>
+                <span>{epic.name}{epic.archived && ' (archived)'}</span>
               </span>
             )}
             <Icon name="chevron-right" size="sm" />

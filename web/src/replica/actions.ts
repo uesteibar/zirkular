@@ -343,6 +343,18 @@ export const renameEpic = (id: string, name: string) => changeEpic(id, 'name', n
 export const describeEpic = (id: string, description: string) => changeEpic(id, 'description', description)
 
 /**
+ * The epic leaves the lists and pickers (or comes back to them) and the write
+ * goes out at once, never after the toast. Undo sends the opposite write.
+ */
+export function setEpicArchived(id: string, archived: boolean): Undoable | null {
+  const epic = view().epics[id]
+  if (!epic || !!epic.archived === archived) return null
+  const set = (to: boolean) => localEvent(me(), KIND.epicUpdated, null, { id, archived: to })
+  const sent = commit([set(archived)], () => api.updateEpic(id, { archived }))
+  return undoable(sent, (sent) => commitAfter(sent, [set(!archived)], () => api.updateEpic(id, { archived: !archived })))
+}
+
+/**
  * The epic leaves the sidebar and its issues lose it, as the server will log
  * it, and the DELETE goes out at once. Undo restores it with its issues.
  */

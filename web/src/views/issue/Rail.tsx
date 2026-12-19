@@ -95,7 +95,7 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
         <div className="rail-tree">
           <MenuButton kind="epic" issueKey={issue.key} className={'pick' + (epic ? '' : ' muted')} title="Change epic (E)">
             <Icon name="layers" size="sm" />
-            <span>{epic ? epic.name : 'No epic'}</span>
+            <span>{epic ? epic.name + (epic.archived ? ' (archived)' : '') : 'No epic'}</span>
           </MenuButton>
         </div>
       </RailSection>

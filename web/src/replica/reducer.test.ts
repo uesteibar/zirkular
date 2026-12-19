@@ -50,6 +50,30 @@ describe('epics', () => {
     expect(r.epics.e1).toMatchObject({ name: 'Sync', description: 'Sync everywhere' })
   })
 
+  it('archives and unarchives an epic from epic.updated, and an epic starts unarchived', () => {
+    let r = base()
+    expect(r.epics.e1!.archived).toBe(false)
+    r = applyEvent(r, ev('epic.updated', { id: 'e1', archived: true }))
+    expect(r.epics.e1).toMatchObject({ name: 'Sync', archived: true })
+    r = applyEvent(r, ev('epic.updated', { id: 'e1', name: { from: 'Sync', to: 'Sync 2' } }))
+    expect(r.epics.e1!.archived).toBe(true)
+    r = applyEvent(r, ev('epic.updated', { id: 'e1', archived: false }))
+    expect(r.epics.e1!.archived).toBe(false)
+  })
+
+  it('archiving leaves the issues in the epic', () => {
+    let r = applyEvent(base(), ev('issue.updated', { epic: { from: null, to: 'e1' } }, { issue_key: 'ZIR-1' }))
+    r = applyEvent(r, ev('epic.updated', { id: 'e1', archived: true }))
+    expect(r.issues['ZIR-1']!.epic_id).toBe('e1')
+  })
+
+  it('a restored epic comes back archived as it was', () => {
+    let r = applyEvent(base(), ev('epic.updated', { id: 'e1', archived: true }))
+    r = applyEvent(r, ev('epic.deleted', { id: 'e1', project_id: 'p1', name: 'Sync', issues: 0 }))
+    r = applyEvent(r, ev('epic.restored', { id: 'e1', project_id: 'p1', name: 'Sync', description: '', created_at: 1, archived: true }))
+    expect(r.epics.e1!.archived).toBe(true)
+  })
+
   it('an epic created without a description has an empty one', () => {
     const r = applyEvent(base(), ev('epic.created', { id: 'e2', project_id: 'p1', name: 'Plain' }))
     expect(r.epics.e2!.description).toBe('')
@@ -173,7 +197,7 @@ describe('restores', () => {
   })
 
   it('an epic comes back as it was', () => {
-    const epic = { id: 'e1', project_id: 'p1', name: 'Board', description: 'Columns', created_at: 950 }
+    const epic = { id: 'e1', project_id: 'p1', name: 'Board', description: 'Columns', created_at: 950, archived: false }
     expect(applyEvent(EMPTY_REPLICA, ev('epic.restored', epic)).epics).toEqual({ e1: epic })
   })
 

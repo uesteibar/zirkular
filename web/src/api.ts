@@ -111,7 +111,7 @@ export const api = {
   restoreProject: (id: string) => post<Written>(`/api/projects/${encodeURIComponent(id)}/restore`),
   createEpic: (projectId: string, body: { name: string; description?: string }) =>
     post<Written & { epic: Epic }>(`/api/projects/${encodeURIComponent(projectId)}/epics`, body),
-  updateEpic: (id: string, body: { name?: string; description?: string }) => patch<Written>(`/api/epics/${encodeURIComponent(id)}`, body),
+  updateEpic: (id: string, body: { name?: string; description?: string; archived?: boolean }) => patch<Written>(`/api/epics/${encodeURIComponent(id)}`, body),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteEpic: (id: string) => request<void>(`/api/epics/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   restoreEpic: (id: string) => post<Written>(`/api/epics/${encodeURIComponent(id)}/restore`),

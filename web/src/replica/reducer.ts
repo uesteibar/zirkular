@@ -156,18 +156,18 @@ function reduce(s: Replica, e: LogEvent): Replica {
       return { ...s, projects: { ...s.projects, [pr.id]: next } }
     }
     case KIND.epicCreated:
-      return { ...s, epics: { ...s.epics, [p.id]: { id: p.id, project_id: p.project_id, name: p.name, description: p.description ?? '', created_at: e.at } } }
+      return { ...s, epics: { ...s.epics, [p.id]: { id: p.id, project_id: p.project_id, name: p.name, description: p.description ?? '', created_at: e.at, archived: false } } }
     case KIND.epicUpdated: {
       const ep = s.epics[p.id]
       if (!ep) return s
-      return { ...s, epics: { ...s.epics, [ep.id]: { ...ep, name: p.name?.to ?? ep.name, description: p.description?.to ?? ep.description } } }
+      return { ...s, epics: { ...s.epics, [ep.id]: { ...ep, name: p.name?.to ?? ep.name, description: p.description?.to ?? ep.description, archived: p.archived ?? ep.archived } } }
     }
     case KIND.epicDeleted: {
       const { [p.id]: _gone, ...epics } = s.epics
       return { ...s, epics }
     }
     case KIND.epicRestored: {
-      const epic: Epic = { id: p.id, project_id: p.project_id, name: p.name, description: p.description ?? '', created_at: p.created_at }
+      const epic: Epic = { id: p.id, project_id: p.project_id, name: p.name, description: p.description ?? '', created_at: p.created_at, archived: p.archived ?? false }
       return { ...s, epics: { ...s.epics, [epic.id]: epic } }
     }
     case KIND.labelCreated:

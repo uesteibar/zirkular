@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Member } from '../api'
 import { useSession } from '../session'
-import { answerRequest, createEpic, deleteEpic, deleteIssue, deleteProject, describeEpic, pickAllowedAgent, renameEpic, renameProject, setDueDate, updateIssue } from './actions'
+import { answerRequest, createEpic, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, pickAllowedAgent, renameEpic, renameProject, setDueDate, updateIssue } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -269,6 +269,28 @@ describe('epics', () => {
     receiveEvents([emptied, gone])
     expect(await undone).toBe(true)
     expect(restore).toHaveBeenCalledWith('e1')
+  })
+
+  it('archiving shows at once, keeps the issues in the epic and sends the write before any toast', async () => {
+    const send = vi.spyOn(api, 'updateEpic').mockResolvedValue({ events: [] })
+    setEpicArchived('e1', true)
+    expect(useReplica.getState().view.epics['e1']!.archived).toBe(true)
+    expect(epicOf()).toBe('e1')
+    expect(send).toHaveBeenCalledWith('e1', { archived: true })
+  })
+
+  it('Undo of an archive sends a real unarchive write and the epic is back in the lists', async () => {
+    const send = vi.spyOn(api, 'updateEpic').mockResolvedValue({ events: [] })
+    const undone = setEpicArchived('e1', true)!.undo()
+    expect(useReplica.getState().view.epics['e1']!.archived).toBe(false)
+    expect(await undone).toBe(true)
+    expect(send).toHaveBeenLastCalledWith('e1', { archived: false })
+  })
+
+  it('archiving what is archived writes nothing', () => {
+    const send = vi.spyOn(api, 'updateEpic').mockResolvedValue({ events: [] })
+    expect(setEpicArchived('e1', false)).toBeNull()
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('assigning an issue to an epic is a plain issue update', async () => {

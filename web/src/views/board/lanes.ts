@@ -1,6 +1,6 @@
 import type { Drop } from '../../replica/move'
 import { projectsPersonalFirst } from '../../replica/personal'
-import { projectEpics } from '../../replica/select'
+import { everyEpic } from '../../replica/select'
 import type { Issue, Replica, Status } from '../../replica/types'
 
 export const BOARD_COLUMNS: Status[] = ['backlog', 'todo', 'in_progress', 'in_review', 'done']
@@ -47,10 +47,11 @@ export function laneDefs(r: Replica, projectId: string | undefined, issues: Issu
     }))
   } else if (by === 'epic') {
     lanes = [
-      ...(projectId ? projectEpics(r, projectId) : []).map((e) => ({
+      // An archived epic still holds its issues, so its lane stays while it has some; nothing can be dropped into it.
+      ...(projectId ? everyEpic(r, projectId) : []).map((e) => ({
         id: e.id,
-        label: e.name,
-        set: { epic_id: e.id },
+        label: e.archived ? `${e.name} (archived)` : e.name,
+        set: e.archived ? undefined : { epic_id: e.id },
         match: (i: Issue) => i.epic_id === e.id,
       })),
       { id: NO_LANE, label: 'No epic', set: { epic_id: null }, match: (i: Issue) => !i.epic_id },

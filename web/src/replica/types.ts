@@ -34,7 +34,15 @@ export type Project = {
   agents?: string[]
 }
 
-export type Epic = { id: string; project_id: string; name: string; description: string; created_at: number }
+export type Epic = {
+  id: string
+  project_id: string
+  name: string
+  description: string
+  created_at: number
+  /** Hidden from lists and pickers; its issues stay in it. Absent on an epic cached before archiving. */
+  archived?: boolean
+}
 
 /** Who handles an issue now. `session` is opaque: the server never reads it. `stale` is worked out on the client from `expires_at`. */
 export type Claim = {

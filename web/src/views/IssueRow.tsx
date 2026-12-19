@@ -118,7 +118,7 @@ export function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean
         {epic && !hideEpic && (
           <MenuButton kind="epic" issueKey={issue.key} className="chip" title="Epic (E)">
             <Icon name="layers" />
-            <span>{epic.name}</span>
+            <span>{epic.name}{epic.archived && ' (archived)'}</span>
           </MenuButton>
         )}
         <DueChip issue={issue} />

@@ -438,7 +438,7 @@ export function Issue() {
                 </MenuButton>
                 <MenuButton kind="epic" issueKey={issue.key} className="chip">
                   <Icon name="layers" />
-                  <span>{epic ? epic.name : 'Epic'}</span>
+                  <span>{epic ? epic.name + (epic.archived ? ' (archived)' : '') : 'Epic'}</span>
                 </MenuButton>
                 <button type="button" className="chip" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
                   <Icon name="calendar" />

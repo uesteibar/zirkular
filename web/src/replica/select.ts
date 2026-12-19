@@ -28,10 +28,19 @@ export const issuesOf = (r: Replica) => Object.values(r.issues)
 export const projectIssues = (r: Replica, projectId: string, epicId?: string) =>
   issuesOf(r).filter((i) => i.project_id === projectId && (!epicId || i.epic_id === epicId))
 
-export const projectEpics = (r: Replica, projectId: string) =>
+const inProject = (r: Replica, projectId: string) =>
   Object.values(r.epics)
     .filter((e) => e.project_id === projectId)
     .sort((a, b) => a.created_at - b.created_at)
+
+/** The epics people can pick, filter by and see in lists: the ones not archived. */
+export const projectEpics = (r: Replica, projectId: string) => inProject(r, projectId).filter((e) => !e.archived)
+
+/** The epics of a project, archived or not. */
+export const everyEpic = inProject
+
+/** The archived epics of a project, in the order they were made. */
+export const archivedEpics = (r: Replica, projectId: string) => inProject(r, projectId).filter((e) => e.archived)
 
 const FINISHED: Status[] = ['done', 'canceled']
 

@@ -2,7 +2,7 @@ import { Link, NavLink, useLocation, useNavigate, matchPath } from 'react-router
 import { openMenu } from '../ui/menu'
 import { DEFAULT_TAB, tabAt, type Tab } from './tabs'
 import { useReplica } from '../replica/store'
-import { projectEpics, sortedProjects } from '../replica/select'
+import { archivedEpics, everyEpic, projectEpics, sortedProjects } from '../replica/select'
 import { pendingRowCount } from '../views/requestGroups'
 import { useSession } from '../session'
 import { Icon } from '../ui/icons'
@@ -226,8 +226,12 @@ export function Sidebar() {
             return (
               <div key={p.id} style={{ display: 'contents' }}>
                 <ProjectRow project={p} open={open} active={current} onToggle={() => toggleProject(p.id, open)} />
-                {open &&
-                  projectEpics(view, p.id).map((e) => <EpicRow key={e.id} epic={e} active={on(path.project(p.id, e.id), true)} />)}
+                {open && (
+                  <>
+                    {projectEpics(view, p.id).map((e) => <EpicRow key={e.id} epic={e} active={on(path.project(p.id, e.id), true)} />)}
+                    <ArchivedRow projectId={p.id} active={on(path.archivedEpics(p.id), true)} />
+                  </>
+                )}
               </div>
             )
           })}
@@ -258,11 +262,29 @@ function PersonalGroup({ project }: { project: Project }) {
   return (
     <>
       <PersonalProjectRow project={project} open={open} onToggle={() => toggleProject(project.id, open)} />
-      {open &&
-        projectEpics(view, project.id).map((e) => (
-          <EpicRow key={e.id} epic={e} active={!!matchPath({ path: path.project(project.id, e.id), end: true }, pathname)} />
-        ))}
+      {open && (
+        <>
+          {projectEpics(view, project.id).map((e) => (
+            <EpicRow key={e.id} epic={e} active={!!matchPath({ path: path.project(project.id, e.id), end: true }, pathname)} />
+          ))}
+          <ArchivedRow projectId={project.id} active={!!matchPath({ path: path.archivedEpics(project.id), end: true }, pathname)} />
+        </>
+      )}
     </>
+  )
+}
+
+/** "Archived epics (N)" under a project, only while there are some. It opens the plain list. */
+function ArchivedRow({ projectId, active }: { projectId: string; active: boolean }) {
+  const count = useReplica((s) => archivedEpics(s.view, projectId).length)
+  if (!count) return null
+  return (
+    <div className="nav-row">
+      <Link className={`nav-item sub${active ? ' on' : ''}`} to={path.archivedEpics(projectId)}>
+        <Icon name="archive" size="sm" />
+        <span className="nav-name">Archived epics ({count})</span>
+      </Link>
+    </div>
   )
 }
 
@@ -296,7 +318,7 @@ function ProjectRow({
   onToggle: () => void
 }) {
   const renaming = useUi((s) => s.renaming === p.id)
-  const hasEpics = useReplica((s) => projectEpics(s.view, p.id).length > 0)
+  const hasEpics = useReplica((s) => everyEpic(s.view, p.id).length > 0)
   const menu = useRowMenu(p.id)
   if (renaming) return <RenameRow project={p} />
   return (

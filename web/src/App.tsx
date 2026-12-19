@@ -8,6 +8,7 @@ import { AllProjects } from './views/AllProjects'
 import { Inbox } from './views/Inbox'
 import { Issue } from './views/Issue'
 import { MyIssues, Projects } from './views/Lists'
+import { ArchivedEpics } from './views/ArchivedEpics'
 import { Project } from './views/Project'
 import { Member, Members } from './views/Members'
 import { NotFound } from './views/NotFound'
@@ -31,6 +32,7 @@ export function App() {
             <Route path="projects" element={<Projects />} />
             <Route path="project/:id" element={<Project />} />
             <Route path="project/:id/epic/:epicId" element={<Project />} />
+            <Route path="project/:id/archived" element={<ArchivedEpics />} />
             <Route path="issue/:key" element={<Issue />} />
             <Route path="members" element={<Members />} />
             <Route path="member/:id" element={<Member />} />
