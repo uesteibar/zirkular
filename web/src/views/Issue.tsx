@@ -148,14 +148,14 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       break
     case 'complexity':
       body = !change.to ? (
-        <>{who} removed the complexity</>
+        <>{who} removed complexity</>
       ) : change.from ? (
         <>
-          {who} changed the complexity from {COMPLEXITY_LABEL[change.from]} to <b>{COMPLEXITY_LABEL[change.to]}</b>
+          {who} changed complexity from {COMPLEXITY_LABEL[change.from]} to <b>{COMPLEXITY_LABEL[change.to]}</b>
         </>
       ) : (
         <>
-          {who} set the complexity to <b>{COMPLEXITY_LABEL[change.to]}</b>
+          {who} set complexity to <b>{COMPLEXITY_LABEL[change.to]}</b>
         </>
       )
       break

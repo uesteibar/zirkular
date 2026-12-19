@@ -17,7 +17,7 @@ function changeText(c: Change): string {
     case 'due':
       return !c.to ? 'removed the due date' : c.from ? 'changed the due date' : 'set the due date'
     case 'complexity':
-      return !c.to ? 'removed the complexity' : c.from ? 'changed the complexity' : 'set the complexity'
+      return !c.to ? 'removed complexity' : c.from ? 'changed complexity' : 'set complexity'
     case 'label':
       return `${c.removed ? 'removed' : 'added'} the label ${c.label}`
     case 'pr':

@@ -17,9 +17,9 @@ export const COMPLEXITY_LABEL: Record<Complexity, string> = { trivial: 'Trivial'
 
 /** What each value means, in words that do not assume code: the hint of the picker. */
 export const COMPLEXITY_MEANING: Record<Complexity, string> = {
-  trivial: 'Clear, small, mechanical',
-  mid: 'Normal work, some judgement',
-  deep: 'Ambiguous, high stakes, or new design',
+  trivial: 'Clear and mechanical',
+  mid: 'Needs some judgement',
+  deep: 'Ambiguous or high stakes',
 }
 
 export const COMPLEXITIES: Complexity[] = ['trivial', 'mid', 'deep']

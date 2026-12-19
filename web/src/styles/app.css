@@ -265,7 +265,7 @@ button.chip:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
 .mi-lead{display:grid;place-items:center;width:16px;flex:none;color:var(--t3)}
 .mi-lead .dot{width:8px;height:8px;border-radius:50%;background:#b4b4bb}
 .mi-l{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mi-hint{font:11px var(--mono);color:var(--t4)}
+.mi-hint{flex:none;white-space:nowrap;font:11px var(--mono);color:var(--t4)}
 .mi-note{flex:none;font-size:var(--fs-sm);color:var(--t3)}
 .mi-on{color:var(--t1)}
 .mcheck{width:15px;height:15px;border-radius:4px;border:1.5px solid #c4c4ca;display:grid;place-items:center;flex:none;transition:background .1s,border-color .1s}
