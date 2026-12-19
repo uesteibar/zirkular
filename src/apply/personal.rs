@@ -24,7 +24,8 @@ use crate::events::{
 };
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile,
-    IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, Project, ReleaseReason, Request,
+    IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, PendingFile, Project, ReleaseReason,
+    Request,
     Status, SYSTEM_ACTOR,
 };
 use crate::store::{Hidden, IssueFilter, Tx};
@@ -492,6 +493,9 @@ impl Tx for Masked<'_> {
             .tx
             .issue_file(id)?
             .filter(|a| !self.hidden.issue(&a.issue_key)))
+    }
+    fn pending_file(&mut self, id: &str) -> Result<Option<PendingFile>> {
+        self.tx.pending_file(id)
     }
     fn issue_attachments(&mut self, key: &str) -> Result<Vec<IssueFile>> {
         if self.hidden.issue(key) {

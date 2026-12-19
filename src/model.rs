@@ -338,6 +338,22 @@ pub struct IssueFile {
     pub at: i64,
 }
 
+/// A file uploaded before the issue that will hold it exists (law 24). Only
+/// its uploader sees it. It is not in the log: `create_issue` turns it into an
+/// `IssueFile` under the same id, or it is deleted or swept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingFile {
+    pub id: String,
+    pub name: String,
+    pub size: i64,
+    #[serde(rename = "type")]
+    pub content_type: String,
+    pub sha256: String,
+    /// The uploader, who alone can read, delete and link it.
+    pub by: MemberId,
+    pub at: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RequestState {
@@ -525,6 +541,10 @@ pub enum Effect {
     EndAccess {
         member_id: MemberId,
     },
+    /// A pending file became a file of an issue: its row goes.
+    LinkPendingFile {
+        id: String,
+    },
 }
 
 /// One issue in a status column, in rank order.
@@ -558,6 +578,8 @@ pub struct IssueDraft {
     pub labels: Vec<String>,
     /// The key of the issue this one is a sub-issue of, in the same project.
     pub parent: Option<String>,
+    /// Ids of the creator's own pending files to link to the new issue.
+    pub files: Vec<String>,
 }
 
 /// How two issues are linked. `from <kind> to`: `from` blocks `to`; `from` is a

@@ -1069,6 +1069,7 @@ impl CommandSpec {
                 complexity: complexity.map(|n| COMPLEXITIES[n].into()),
                 labels: labels.iter().filter_map(|n| label(*n)).collect(),
                 parent: None,
+                files: vec![],
             }),
             CommandSpec::UpdateIssue {
                 issue: i,

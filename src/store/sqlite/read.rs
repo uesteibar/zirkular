@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::events::{self, IssueSlice, Kept};
 use crate::model::{
     sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Complexity, Epic, Issue,
-    IssueFile, LaneEntry, Project, Request, RequestState, Status,
+    IssueFile, LaneEntry, PendingFile, Project, Request, RequestState, Status,
 };
 use crate::store::{AssigneeFilter, IssueFilter, RequestFilter};
 
@@ -328,11 +328,32 @@ pub fn issue_file(conn: &Connection, id: &str) -> Result<Option<IssueFile>> {
         .optional()?)
 }
 
-/// Hashes of files that must stay: live attachments, and those in a removal or
-/// a delete at or after `since`, which an Undo could bring back.
+pub fn pending_file(conn: &Connection, id: &str) -> Result<Option<PendingFile>> {
+    Ok(conn
+        .query_row(
+            "SELECT id, name, size, type, sha256, by_id, at FROM pending_files WHERE id = ?1",
+            [id],
+            |r| {
+                Ok(PendingFile {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    size: r.get(2)?,
+                    content_type: r.get(3)?,
+                    sha256: r.get(4)?,
+                    by: r.get(5)?,
+                    at: r.get(6)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Hashes of files that must stay: live attachments, pending files, and those
+/// in a removal or a delete at or after `since`, which an Undo could bring back.
 pub fn kept_hashes(conn: &Connection, since: i64) -> Result<std::collections::HashSet<String>> {
     let mut stmt = conn.prepare(
         "SELECT sha256 FROM issue_attachments
+         UNION SELECT sha256 FROM pending_files
          UNION SELECT json_extract(payload, '$.sha256') FROM events
            WHERE kind = ?2 AND at >= ?1
          UNION SELECT json_extract(a.value, '$.sha256')

@@ -24,6 +24,7 @@ fn draft(project_id: &str, title: &str) -> IssueDraft {
         complexity: None,
         labels: vec![],
         parent: None,
+        files: vec![],
     }
 }
 

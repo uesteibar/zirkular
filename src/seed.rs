@@ -803,6 +803,7 @@ pub fn seed_demo(store: &SqliteStore, now: i64) -> Result<Seeded> {
                 complexity: None,
                 labels: item.labels.iter().map(|l| l.to_string()).collect(),
                 parent: None,
+                files: vec![],
             }),
             ago(created),
         )?;

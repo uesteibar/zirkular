@@ -17,7 +17,7 @@ use crate::error::Result;
 use crate::events::{self, IssueSlice};
 use crate::model::{
     Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueFile, IssueLink, Kind, LaneEntry,
-    Member, Mention, NewEvent, Project, Request, Status,
+    Member, Mention, NewEvent, PendingFile, Project, Request, Status,
 };
 
 /// The migration after which every member has a personal project.
@@ -45,6 +45,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (18, include_str!("migrations/0018_complexity.sql")),
     (19, include_str!("migrations/0019_claim_url.sql")),
     (20, include_str!("migrations/0020_comment_reply.sql")),
+    (21, include_str!("migrations/0021_pending_files.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -279,6 +280,10 @@ impl Tx for SqliteTx<'_> {
         read::issue_file(&self.0, id)
     }
 
+    fn pending_file(&mut self, id: &str) -> Result<Option<PendingFile>> {
+        read::pending_file(&self.0, id)
+    }
+
     fn issue_attachments(&mut self, key: &str) -> Result<Vec<IssueFile>> {
         read::issue_files(&self.0, Some(key))
     }
@@ -374,6 +379,9 @@ impl Tx for SqliteTx<'_> {
                     "UPDATE codes SET used_at = ?2 WHERE code_hash = ?1",
                     params![code_hash, at],
                 )?;
+            }
+            Effect::LinkPendingFile { id } => {
+                conn.execute("DELETE FROM pending_files WHERE id = ?1", [id])?;
             }
             Effect::EndAccess { member_id } => {
                 conn.execute("DELETE FROM sessions WHERE member_id = ?1", [member_id])?;
@@ -503,6 +511,33 @@ impl Store for SqliteStore {
 
     fn issue_files(&self, issue_key: &str) -> Result<Vec<IssueFile>> {
         read::issue_files(&self.conn(), Some(issue_key))
+    }
+
+    fn pending_file(&self, id: &str) -> Result<Option<PendingFile>> {
+        read::pending_file(&self.conn(), id)
+    }
+
+    fn add_pending_file(&self, f: &PendingFile) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO pending_files (id, name, size, type, sha256, by_id, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![f.id, f.name, f.size, f.content_type, f.sha256, f.by, f.at],
+        )?;
+        Ok(())
+    }
+
+    fn delete_pending_file(&self, id: &str, by: &str) -> Result<bool> {
+        let gone = self.conn().execute(
+            "DELETE FROM pending_files WHERE id = ?1 AND by_id = ?2",
+            params![id, by],
+        )?;
+        Ok(gone > 0)
+    }
+
+    fn expire_pending_files(&self, before: i64) -> Result<usize> {
+        Ok(self
+            .conn()
+            .execute("DELETE FROM pending_files WHERE at < ?1", [before])?)
     }
 
     fn kept_hashes(&self, since: i64) -> Result<std::collections::HashSet<String>> {

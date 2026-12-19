@@ -350,6 +350,7 @@ mod tests {
             epic_id: None,
             labels: vec![],
             parent: None,
+            files: vec![],
             due_date: None,
             complexity: None,
         };

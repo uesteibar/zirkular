@@ -9,7 +9,7 @@ use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
     Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueFile, IssueLink, LaneEntry, Member,
-    MemberId, Mention, NewEvent, Project, ProjectId, Request, RequestState, Status,
+    MemberId, Mention, NewEvent, PendingFile, Project, ProjectId, Request, RequestState, Status,
 };
 
 pub use sqlite::SqliteStore;
@@ -37,6 +37,8 @@ pub trait Tx {
     fn issue_links(&mut self, key: &str) -> Result<Vec<IssueLink>>;
     fn comment(&mut self, id: &str) -> Result<Option<Comment>>;
     fn issue_file(&mut self, id: &str) -> Result<Option<IssueFile>>;
+    /// A file uploaded before its issue exists, whoever uploaded it.
+    fn pending_file(&mut self, id: &str) -> Result<Option<PendingFile>>;
     /// The files of an issue, in the order they were added.
     fn issue_attachments(&mut self, key: &str) -> Result<Vec<IssueFile>>;
     /// The issue and everything that hangs off it, as a delete takes it.
@@ -108,8 +110,16 @@ pub trait Store: Send + Sync + 'static {
     fn issue_file(&self, id: &str) -> Result<Option<IssueFile>>;
     /// Files of an issue in the order they were added.
     fn issue_files(&self, issue_key: &str) -> Result<Vec<IssueFile>>;
-    /// Content hashes that must stay on disk: those of live attachments and of
-    /// the ones a delete or a removal since `since` could still bring back.
+    /// A file uploaded before its issue exists, whoever uploaded it.
+    fn pending_file(&self, id: &str) -> Result<Option<PendingFile>>;
+    fn add_pending_file(&self, file: &PendingFile) -> Result<()>;
+    /// Delete a pending file of `by`. Whether there was one.
+    fn delete_pending_file(&self, id: &str, by: &str) -> Result<bool>;
+    /// Delete the pending files uploaded before `before`. How many went.
+    fn expire_pending_files(&self, before: i64) -> Result<usize>;
+    /// Content hashes that must stay on disk: those of live attachments, of
+    /// pending files, and of the ones a delete or a removal since `since`
+    /// could still bring back.
     fn kept_hashes(&self, since: i64) -> Result<std::collections::HashSet<String>>;
     /// What happened to an issue, oldest first. Reordering is left out.
     fn issue_history(&self, issue_key: &str) -> Result<Vec<Event>>;

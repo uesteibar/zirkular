@@ -569,6 +569,7 @@ async fn create_issue(
         complexity: b.complexity,
         labels: b.labels,
         parent: b.parent.as_deref().map(normalized_key),
+        files: vec![],
     };
     let events = state.apply(&me, Command::CreateIssue(draft)).await?;
     let key = issue_key(&events)?;

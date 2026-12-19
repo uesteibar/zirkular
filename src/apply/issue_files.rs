@@ -257,6 +257,7 @@ mod tests {
             complexity: None,
             labels: vec![],
             parent: None,
+            files: vec![],
         };
         let created = team.run(&human, Command::CreateIssue(draft), T0).unwrap();
         let other = created[0].issue_key.clone().unwrap();

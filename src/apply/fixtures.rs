@@ -60,6 +60,7 @@ impl Team {
                         complexity: None,
                         labels: vec![],
                         parent: None,
+                        files: vec![],
                     }),
                     T0,
                 )
