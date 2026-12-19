@@ -450,10 +450,8 @@ def serve(args) -> None:
     server = start_server(args.bin, home, args.port, args.bind, log_path)
 
     def stop(*_):
-        server.terminate()
-        server.wait(timeout=10)
-        remove_home(home)
-        sys.exit(0)
+        # Only asks: the cleanup below runs once the wait it interrupts has let go of the server.
+        raise KeyboardInterrupt
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
@@ -465,11 +463,12 @@ def serve(args) -> None:
             grow(base, ada, args.events)
         print(f"ready: {base} home {home} log {log_path} login {ADA['email']} / {PASSWORD} seq {ada.get('/api/snapshot')['seq']}", flush=True)
         server.wait()
-    except BaseException:
+    except KeyboardInterrupt:
+        print("stopped", flush=True)
+    finally:
         server.terminate()
         server.wait(timeout=10)
         remove_home(home)
-        raise
 
 
 def main() -> None:
