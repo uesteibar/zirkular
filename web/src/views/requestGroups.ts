@@ -73,6 +73,19 @@ export function groupInbox(all: AgentRequest[], me: string): { pending: InboxEnt
   return { pending: pending.sort((a, b) => asked(a) - asked(b)), answered: answered.sort((a, b) => entryDoneAt(b) - entryDoneAt(a)) }
 }
 
+/**
+ * The bundles among the requests of one issue: what the inbox shows as a group, by the same rule,
+ * each for one recipient. Requests asked alone are not in the result, nor are withdrawn ones.
+ */
+export function bundlesOf(rs: AgentRequest[]): AgentRequest[][] {
+  const byRecipient = new Map<string, AgentRequest[]>()
+  for (const r of rs.filter((r) => r.state !== 'withdrawn')) byRecipient.set(r.to, [...(byRecipient.get(r.to) ?? []), r])
+  return [...byRecipient.values()]
+    .flatMap(clusters)
+    .filter((c) => c.length >= GROUP_MIN)
+    .map((c) => [...c].sort(byAsked))
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const entryDoneAt = (e: InboxEntry) => (e.kind === 'one' ? answeredAt(e.request) : Math.max(...e.requests.map(answeredAt)))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
-import { answerNote, answerSummary, answeredCount, askers, entryFor, groupId, groupInbox, groupIssueKey, pendingRowCount, splitAnswered } from './requestGroups'
+import { answerNote, answerSummary, answeredCount, askers, bundlesOf, entryFor, groupId, groupInbox, groupIssueKey, pendingRowCount, splitAnswered } from './requestGroups'
 
 const ME = 'me'
 const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -183,5 +183,37 @@ describe('pendingRowCount', () => {
 describe('askers', () => {
   it('lists each agent once, in the order they asked', () => {
     expect(askers([req('a', 'ZIR-1', { from: 'x' }), req('b', 'ZIR-1', { from: 'y' }), req('c', 'ZIR-1', { from: 'x' })])).toEqual(['x', 'y'])
+  })
+})
+
+describe('bundlesOf', () => {
+  const ids = (bundles: AgentRequest[][]) => bundles.map((b) => b.map((r) => r.id))
+
+  it('is what the inbox calls a group: requests of one issue that were open together, in the order asked', () => {
+    const rs = [req('b', 'ZIR-1', { created_at: 2 }), req('a', 'ZIR-1', { created_at: 1 }), answered('old', 'ZIR-1', 0, 0)]
+    expect(ids(bundlesOf(rs))).toEqual([['a', 'b']])
+  })
+
+  it('leaves a request that was open on its own out', () => {
+    expect(bundlesOf([req('a', 'ZIR-1')])).toEqual([])
+  })
+
+  it('never joins requests for different people', () => {
+    expect(bundlesOf([req('a', 'ZIR-1'), req('b', 'ZIR-1', { to: 'ane' })])).toEqual([])
+  })
+
+  it('joins requests of different askers to the same person', () => {
+    expect(ids(bundlesOf([req('a', 'ZIR-1'), req('b', 'ZIR-1', { from: 'forge', created_at: 2 })]))).toEqual([['a', 'b']])
+  })
+
+  it('does not count a withdrawn request, nor lets it hold a bundle together', () => {
+    const withdrawn = req('w', 'ZIR-1', { state: 'withdrawn', created_at: 2 })
+    expect(bundlesOf([req('a', 'ZIR-1'), withdrawn])).toEqual([])
+    expect(ids(bundlesOf([req('a', 'ZIR-1'), withdrawn, req('b', 'ZIR-1', { created_at: 3 })]))).toEqual([['a', 'b']])
+  })
+
+  it('makes one bundle per time the requests were open together', () => {
+    const rs = [answered('a', 'ZIR-1', 1, 4), answered('b', 'ZIR-1', 2, 5), answered('c', 'ZIR-1', 10, 12), answered('d', 'ZIR-1', 11, 13)]
+    expect(ids(bundlesOf(rs))).toEqual([['a', 'b'], ['c', 'd']])
   })
 })
