@@ -60,7 +60,7 @@ states, in light and dark.
   - `ZkTopBar` with `ZkIconCluster`, and `ZkPageTitle`
   - `ZkSegmentedTabs`
   - `ZkSectionHeader` and `ZkRow`
-  - `ZkEmptyState` and `ZkOfflineState`
+  - `ZkEmptyState`, `ZkOfflineState`, `ZkOfflineBanner` and `ZkWriteDisabledNote`
 - **Choosing:**
   - `ZkChip` and `ZkChipTray`
   - `ZkPopoverMenu`, anchored to the control that opens it
@@ -91,6 +91,33 @@ It is `LINE_STROKE` in `ui/icons/IconBuilder.kt`.
 (`web/src/replica/`) in Kotlin. The web is the source of truth for what an event does; `Reducer.kt`
 follows `reducer.ts` case by case. Two things differ on purpose: the phone keeps each issue's comments
 (`Replica.comments`, to show an issue offline), and `issue.text_settled` is a kind it knows.
+
+### Local store, sync and writes
+
+- **Local store (`ReplicaCache.kt`):** one atomic JSON file (`no_backup/replica/replica-cache.json`)
+  holding the confirmed `Replica` wrapped with `server`, `memberId`, and `SCHEMA_VERSION`. Any
+  mismatch or decode failure drops the file and reloads from `/api/snapshot`. Saves are debounced
+  (400 ms) on `Dispatchers.IO` and flushed immediately when the app goes to the background.
+- **Sync engine (`SyncStream.kt`, `ReplicaStore.kt`):** starts from cache when present (instant UI,
+  even offline), otherwise loads `GET /api/snapshot`, then follows `GET /api/sync?after=<seq>` over
+  OkHttp (hand-parsed SSE, batched up to 500 events, exponential backoff 1 s → 15 s reset on open).
+  A 401 goes through `SessionRepository.onUnauthorized` straight to Connect and wipes the cache.
+  An unknown event kind, malformed frame, or reducer failure drops the cache and immediately takes a
+  fresh snapshot. Activity lifecycle callbacks in `ZirkularApp` pause the stream in the background
+  and resume with `?after=` on return (no foreground service). `catchUp()` wakes a backed-off
+  foreground stream or performs a one-shot background catch-up and immediate cache flush for future
+  push wakes (ZIR-90).
+- **Writes (`api/WriteModels.kt`, `api/ZirkularApi.kt`, `ReplicaWrites.kt`):** REST client for
+  issues, comments, links, claims, pause/resume, requests, files, epics, labels, and projects
+  (clearable PATCH fields use `SetTo` so `SetTo(null)` sends an explicit JSON `null`). Writes stage
+  optimistic overlays on `ReplicaStore.state.view` until the log passes `confirmedSeq` (or 8 s
+  timeout), roll back with the server's message on refusal, and are refused immediately when offline.
+- **Offline state (`ZkOfflineBanner`, `ZkWriteDisabledNote`, `ZkReplicaOfflineState`):** driven by
+  `ConnectionState`; `Shell` shows the monochrome offline banner at the top whenever offline.
+- **Sync debug screen (`src/debug/.../debug/SyncDebugScreen.kt`):** debug builds only, next to
+  Components in the pill menu (with a release stub). Shows connection state, `seq`, start source and
+  timing, snapshot count, save timing, in-flight overlays, last error, counts per entity, "Drop
+  cache", "Simulate offline", "Catch up", and write probes.
 
 `parity/` holds the proof that both reducers agree:
 
