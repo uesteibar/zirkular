@@ -15,3 +15,12 @@ export function useFlash() {
     useUi.getState().setFlash(null)
   }, [key])
 }
+
+const CARD_FLASH = [{ boxShadow: '0 0 0 4px #e4e4e8' }, { boxShadow: '0 0 0 0 #e4e4e8' }]
+const CARD_FLASH_MS = 1200
+const CARD_FLASH_EASING = 'cubic-bezier(.22,1,.36,1)'
+
+/** Flashes the card inside an activity block, so a jump to it shows where it landed. */
+export function flashCard(block: Element | null | undefined) {
+  block?.querySelector('.card')?.animate(CARD_FLASH, { duration: CARD_FLASH_MS, easing: CARD_FLASH_EASING })
+}

@@ -133,12 +133,13 @@ export async function createLabelAndAdd(key: string, name: string) {
 
 let localComment = 0
 
-/** `attachments`: ids of files already uploaded to this issue, which the comment takes along. */
-export function addComment(key: string, body: string, attachments: string[] = []) {
+/** `attachments`: ids of files already uploaded to this issue, which the comment takes along. `reply`: the comment it answers, and its author. */
+export function addComment(key: string, body: string, attachments: string[] = [], reply?: { id: string; author: string }) {
   const id = `local-${++localComment}`
+  const answers = reply ? { reply_to: reply.id, reply_to_author: reply.author } : {}
   return commit(
-    [localEvent(me(), KIND.commentCreated, key, { id, body, mentions: [], attachments, local: true })],
-    () => api.comment(key, body, attachments),
+    [localEvent(me(), KIND.commentCreated, key, { id, body, mentions: [], attachments, local: true, ...answers })],
+    () => (reply ? api.comment(key, body, attachments, reply.id) : api.comment(key, body, attachments)),
   )
 }
 

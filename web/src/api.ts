@@ -164,9 +164,13 @@ export const api = {
   /** Everyone edits only their own profile. `avatar_image`: a `data:` URI sets the picture, `null` removes it. */
   updateMember: (id: string, body: { avatar_image: string | null }) => patch<Written>(`/api/members/${encodeURIComponent(id)}`, body),
   createLabel: (name: string) => post<Written>('/api/labels', { name }),
-  /** `attachments`: ids of files already uploaded to this issue, which the comment takes. */
-  comment: (key: string, body: string, attachments?: string[]) =>
-    post<Written>(`/api/issues/${encodeURIComponent(key)}/comments`, attachments?.length ? { body, attachments } : { body }),
+  /** `attachments`: ids of files already uploaded to this issue, which the comment takes. `replyTo`: the comment it answers. */
+  comment: (key: string, body: string, attachments?: string[], replyTo?: string) =>
+    post<Written>(`/api/issues/${encodeURIComponent(key)}/comments`, {
+      body,
+      ...(attachments?.length ? { attachments } : {}),
+      ...(replyTo ? { reply_to: replyTo } : {}),
+    }),
   uploadFile: (key: string, file: File, opts: UploadOptions = {}) =>
     upload<Written & { file: IssueFile }>(`/api/issues/${encodeURIComponent(key)}/files?name=${encodeURIComponent(file.name)}`, file, opts),
   /** 204: everyone learns of it from the log. */

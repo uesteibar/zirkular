@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setDueDate, updateIssue } from './actions'
+import { addComment, removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setDueDate, updateIssue } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, settledRequest, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -521,5 +521,32 @@ describe('moving into Waiting', () => {
     expect(await updateIssue('ZIR-1', { status: 'waiting' })).toBe(false)
     expect(asked()).toBeNull()
     expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('addComment', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    const base = applyEvents(EMPTY_REPLICA, [created])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('a reply is sent with the id it answers and shows at once as an answer to that comment and its author', async () => {
+    const send = vi.spyOn(api, 'comment').mockResolvedValue({} as never)
+    void addComment('ZIR-1', 'Left aligned', [], { id: 'c_1', author: 'a1' })
+    expect(send).toHaveBeenCalledWith('ZIR-1', 'Left aligned', [], 'c_1')
+    const shown = useReplica.getState().view.history['ZIR-1']!.filter((e) => e.kind === 'comment.created')
+    expect(shown.map((e) => [e.payload.reply_to, e.payload.reply_to_author])).toEqual([['c_1', 'a1']])
+    await vi.advanceTimersByTimeAsync(0)
+  })
+
+  it('a comment that answers nothing carries no reply fields', () => {
+    const send = vi.spyOn(api, 'comment').mockResolvedValue({} as never)
+    void addComment('ZIR-1', 'Just a note')
+    expect(send).toHaveBeenCalledWith('ZIR-1', 'Just a note', [])
+    const [shown] = useReplica.getState().view.history['ZIR-1']!.filter((e) => e.kind === 'comment.created')
+    expect(shown!.payload).not.toHaveProperty('reply_to')
   })
 })

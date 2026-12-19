@@ -1,0 +1,45 @@
+import { parseMarkdown, type Block, type Inline } from './markdown'
+
+/** The Markdown of a comment as one line of plain words: marks removed, mentions as `@Name`. */
+export function plainText(src: string, nameOf: (id: string) => string | undefined): string {
+  const inline = (parts: Inline[]): string =>
+    parts
+      .map((p): string => {
+        switch (p.t) {
+          case 'text':
+          case 'code':
+            return p.text
+          case 'br':
+            return ' '
+          case 'strong':
+          case 'em':
+          case 'link':
+            return inline(p.children)
+          case 'mention':
+            return `@${nameOf(p.id) ?? p.id}`
+          case 'issue':
+            return p.key
+          case 'file':
+            return p.alt
+        }
+      })
+      .join('')
+  const block = (b: Block): string => {
+    switch (b.t) {
+      case 'p':
+      case 'h':
+      case 'quote':
+        return inline(b.children)
+      case 'ul':
+      case 'ol':
+        return b.items.map(inline).join(' ')
+      case 'tasks':
+        return b.items.map((i) => inline(i.children)).join(' ')
+      case 'pre':
+        return b.text
+      case 'hr':
+        return ''
+    }
+  }
+  return parseMarkdown(src).map(block).join(' ').replace(/\s+/g, ' ').trim()
+}

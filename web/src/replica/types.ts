@@ -169,6 +169,16 @@ export type LogEvent = {
   payload: any
 }
 
+/** What a `comment.created` event carries. A reply names the comment it answers and that comment's author. */
+export type CommentPayload = {
+  id: string
+  body: string
+  mentions: string[]
+  attachments?: string[]
+  reply_to?: string
+  reply_to_author?: string
+}
+
 /** How two issues are linked. `from <kind> to`: `from` blocks `to`; `from` is a sub-issue of `to` (`parent`); `from` is a duplicate of `to`; the two relate. */
 export type LinkKind = 'blocks' | 'relates' | 'duplicate_of' | 'parent'
 export type IssueLink = { kind: LinkKind; from: string; to: string }
