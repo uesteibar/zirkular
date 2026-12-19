@@ -1,6 +1,8 @@
 package com.uesteibar.zirkular.replica
 
+import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.ZkJson
+import com.uesteibar.zirkular.model.IssueStatus
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
@@ -28,3 +30,36 @@ class Events {
 fun json(text: String): JsonObject = ZkJson.parseToJsonElement(text).jsonObject
 
 fun Replica.issue(key: String = "ZIR-1"): Issue = issues.getValue(key)
+
+const val HUMAN = "human"
+const val AGENT = Member.KIND_AGENT
+
+/** A member as the web's test files build one: named after its id unless the case names it. */
+fun newMember(id: String, kind: String, name: String = id, revoked: Boolean = false): Member =
+    Member(id = id, kind = kind, name = name, short = name, avatar = "X", role = "Member", createdAt = 0, revokedAt = if (revoked) 1 else null)
+
+/** An issue as the web's test files build one: empty but for what the case is about. */
+fun newIssue(
+    key: String = "ZIR-1",
+    status: String = IssueStatus.Todo.wire,
+    rank: String = "V",
+    projectId: String = "p",
+    number: Long = 1,
+    assigneeId: String? = null,
+    epicId: String? = null,
+    pausedBy: String? = null,
+): Issue = Issue(
+    key = key,
+    projectId = projectId,
+    number = number,
+    epicId = epicId,
+    title = key,
+    status = status,
+    assigneeId = assigneeId,
+    rank = rank,
+    creatorId = "h",
+    createdAt = 0,
+    updatedAt = 0,
+    pausedBy = pausedBy,
+    pausedAt = if (pausedBy != null) 1 else null,
+)
