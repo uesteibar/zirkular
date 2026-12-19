@@ -196,19 +196,21 @@ type BodyProps = {
   done?: ReactNode
   /** Shows what the request is about without the controls: it asks someone else. */
   readOnly?: boolean
+  /** What is typed stays when the body goes away, and is back when it returns. */
+  remember?: boolean
 }
 
 /**
  * What to look at, then the controls with the decision right under them and what is about to go
  * beside the button; `done` once it is answered or withdrawn. The viewer opens over everything.
  */
-export function DecisionBody({ r, deliver, onSent, phone, keys = true, done, readOnly }: BodyProps) {
+export function DecisionBody({ r, deliver, onSent, phone, keys = true, done, readOnly, remember }: BodyProps) {
   const agent = useMember(r.from)
   const flow = useFlow(r, (req, body) => {
     if (deliver) deliver(req, body)
     else sendAnswer(req, body, agent?.short ?? 'the agent')
     onSent?.(req)
-  })
+  }, remember)
   const media = mediaOf(r)
   const [view, setView] = useState<number | null>(null)
   const open = (key: string) => setView(Math.max(0, media.findIndex((m) => m.key === key)))

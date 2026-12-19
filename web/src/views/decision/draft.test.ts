@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest, Block } from '../../replica/types'
-import { blockers, formatValue, initialDraft, isPrefixUnit, mayReopen, verdictOf, payloadOf, REOPEN_WINDOW_MS, summarize, type Draft } from './draft'
+import { blockers, forgetDraft, formatValue, initialDraft, isPrefixUnit, mayReopen, verdictOf, payloadOf, recalledDraft, REOPEN_WINDOW_MS, rememberDraft, summarize, type Draft } from './draft'
 
 const ask = (blocks: Block[]): AgentRequest => ({
   id: 'r',
@@ -153,5 +153,16 @@ describe('unit placement', () => {
   it('puts a currency before the number and any other unit after it, even a one-letter one', () => {
     expect([isPrefixUnit('€'), isPrefixUnit('s'), isPrefixUnit(undefined)]).toEqual([true, false, false])
     expect([formatValue(110, '€'), formatValue(2, 's'), formatValue(1500)]).toEqual(['€110', '2 s', '1,500'])
+  })
+})
+
+describe('remembered drafts', () => {
+  it('gives back what was typed for a request, and the starting draft once it is forgotten', () => {
+    const typed: Draft = { ...initialDraft(pick), words: 'Only if it is cheap' }
+    expect(recalledDraft(pick)).toEqual(initialDraft(pick))
+    rememberDraft(pick.id, typed)
+    expect(recalledDraft(pick)).toEqual(typed)
+    forgetDraft(pick.id)
+    expect(recalledDraft(pick)).toEqual(initialDraft(pick))
   })
 })

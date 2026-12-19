@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentRequest, AnswerDraft, BlockValue } from '../../replica/types'
 import { keyGuard } from '../keyGuard'
 import { answerBlocks, approvalOf, keyedBlock, ordered, sendsOnPick } from './blocks'
-import { blockers, initialDraft, payloadOf, type Draft } from './draft'
+import { blockers, forgetDraft, initialDraft, payloadOf, recalledDraft, rememberDraft, type Draft } from './draft'
 
 export type Flow = {
   r: AgentRequest
@@ -21,9 +21,19 @@ export type Flow = {
   wordsOpen: boolean
 }
 
-/** One request's answer in the making. `deliver` sends it: with a toast, or quietly in a group. */
-export function useFlow(r: AgentRequest, deliver: (r: AgentRequest, body: AnswerDraft) => void): Flow {
-  const [draft, setDraft] = useState<Draft>(() => initialDraft(r))
+/**
+ * One request's answer in the making. `deliver` sends it: with a toast, or quietly in a group.
+ * With `remember`, what was typed outlives the component: a line of a bundle can fold and open again.
+ */
+export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerDraft) => void, remember = false): Flow {
+  const [draft, setDraft] = useState<Draft>(() => (remember ? recalledDraft(r) : initialDraft(r)))
+  useEffect(() => {
+    if (remember) rememberDraft(r.id, draft)
+  }, [remember, r.id, draft])
+  const deliver = (req: AgentRequest, body: AnswerDraft) => {
+    forgetDraft(req.id)
+    sendTo(req, body)
+  }
   const [wordsOpen, setWordsOpen] = useState(false)
   const wordsRef = useRef<HTMLTextAreaElement | null>(null)
 

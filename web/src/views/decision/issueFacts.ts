@@ -44,7 +44,7 @@ function changeText(c: Change): string {
 }
 
 const itemText = (item: ActivityItem): string =>
-  item.kind === 'comment' ? 'commented' : item.kind === 'request' ? 'asked for a decision' : changeText(item.change)
+  item.kind === 'comment' ? 'commented' : item.kind === 'request' ? 'asked for a decision' : item.kind === 'bundle' ? 'asked for decisions' : changeText(item.change)
 
 /** The last thing that happened on the issue, apart from the request being read. */
 export function latestActivity(history: LogEvent[], requestId: string): Activity | null {
