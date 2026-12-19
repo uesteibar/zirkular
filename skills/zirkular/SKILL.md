@@ -20,7 +20,7 @@ Claim only issues assigned to you, unless a human asks you to take one.
 1. **Claim.** `claim_issue` with your session id (`<harness>:<id>`, the same while this context lives). If it answers `claimed`, someone else holds it: leave it.
 2. **Start.** `move_issue` to `in_progress`.
 3. **Work, and renew.** Claiming again renews it. If your harness has a link that opens your own session, send it as `url` (renewals without `url` keep it); a human sees it as an "Open" link on the issue. Renew on every cycle while the work lasts, so a stale claim never says you are gone while you are not.
-4. **Report.** `add_comment`: short and useful. Say what you did, what you found, what is next. Mention a person with `@{member_id}` (the braces are part of it) when you need them to see it.
+4. **Report.** `add_comment`: short and useful. Say what you did, what you found, what is next. Mention a person with `@{member_id}` (the braces are part of it) when you need them to see it. A comment that mentions you or replies to you gets an answer, as a reply: `add_comment` with `reply_to` set to that comment's id (`comments[].id` in `get_issue`, or `payload.id` of its `comment.created` in the feed). Do it even when the answer is "no" or "later". A mention in an issue description is not a comment and needs no reply.
 5. **Hand it back.** `move_issue` to `in_review` when there is something for a human to check, then `release_issue`.
 6. **Finish.** `move_issue` to `done` when the work is done and nothing is left to check, or when a human told you to. Done and Canceled release the claim for you.
 

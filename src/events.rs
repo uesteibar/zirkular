@@ -297,6 +297,12 @@ pub struct CommentCreated {
     /// Files of the issue that the comment takes in, by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    /// The earlier comment of the same issue this one answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    /// Who wrote that comment: a reply counts as a mention of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to_author: Option<MemberId>,
 }
 
 /// A person stopped editing a title or a description. It closes one run of

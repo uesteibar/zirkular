@@ -200,6 +200,9 @@ enum CommandSpec {
         /// Files of `world.files` to put on the comment; `UNKNOWN` is one
         /// that does not exist.
         attachments: Vec<usize>,
+        /// A comment of `world.comments`, of any issue, to answer;
+        /// `UNKNOWN` is one that does not exist.
+        reply: Option<usize>,
     },
     AddAttachment {
         issue: usize,
@@ -664,13 +667,15 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             title(),
             prop::collection::vec(index(), 0..3),
             prop::collection::vec(index(), 0..3),
+            prop::option::of(index()),
         )
             .prop_map(
-                |(issue, text, mentions, attachments)| CommandSpec::CreateComment {
+                |(issue, text, mentions, attachments, reply)| CommandSpec::CreateComment {
                     issue,
                     text,
                     mentions,
-                    attachments
+                    attachments,
+                    reply
                 }
             ),
         6 => (index(), prop::option::of(index()), index(), 0..ATTACHMENT_CONTENTS)
@@ -1126,6 +1131,7 @@ impl CommandSpec {
                 text,
                 mentions,
                 attachments,
+                reply,
             } => {
                 let tokens: Vec<String> = mentions
                     .iter()
@@ -1140,6 +1146,11 @@ impl CommandSpec {
                                 .map_or("a_none".into(), |a| a.id.clone())
                         })
                         .collect(),
+                    reply_to: reply.map(|n| {
+                        nth(&world.comments, n)
+                            .filter(|_| n != UNKNOWN)
+                            .map_or("c_none".into(), |c| c.id.clone())
+                    }),
                     issue_key: issue(*i),
                     body: format!("{text} {}", tokens.join(" ")),
                 }
@@ -2990,6 +3001,22 @@ proptest! {
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
     }
 
+    /// Law 23. Replies: a comment may answer one earlier comment of its own
+    /// issue; one that names any other comment is refused whole (law 3). The
+    /// reply keeps that comment's id and author.
+    #[test]
+    fn law_23_replies(steps in steps()) {
+        let mut failure: Option<String> = None;
+        run(&steps, |store, o| {
+            if failure.is_none() {
+                if let Err(why) = reply_violation(store, o) {
+                    failure = Some(format!("{why} after {:?}", o.step));
+                }
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
+    }
+
     /// Law 22. Waiting: a move into Waiting carries its note as a comment by the
     /// mover, in the same decision; no other move carries a comment; a refused
     /// move leaves none.
@@ -3554,6 +3581,54 @@ fn human_only(command: &Command) -> bool {
             | Command::RestoreEpic { .. }
             | Command::ReopenRequest { .. }
     )
+}
+
+/// Law 23, for one step.
+fn reply_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
+    let Command::CreateComment {
+        issue_key,
+        reply_to,
+        ..
+    } = &o.command
+    else {
+        return Ok(());
+    };
+    let before = &o.world_before;
+    let target = reply_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| before.comments.iter().find(|c| c.id == id));
+    let allowed = match target {
+        None => true,
+        Some(found) => found.is_some_and(|c| &c.issue_key == issue_key),
+    };
+    if let (false, Ok(_)) = (allowed, &o.result) {
+        return Err(format!("a reply to {reply_to:?} went through"));
+    }
+    if o.result.is_err() {
+        return Ok(());
+    }
+    let world = store.snapshot().unwrap();
+    for c in &world.comments {
+        let Some(id) = &c.reply_to else {
+            if c.reply_to_author.is_some() {
+                return Err(format!("{} has a reply author and no reply", c.id));
+            }
+            continue;
+        };
+        let position = |id: &str| world.comments.iter().position(|x| x.id == id);
+        let Some(original) = position(id).map(|n| &world.comments[n]) else {
+            return Err(format!("{} replies to {id}, which does not exist", c.id));
+        };
+        if original.issue_key != c.issue_key
+            || position(id) >= position(&c.id)
+            || c.reply_to_author.as_deref() != Some(original.author_id.as_str())
+        {
+            return Err(format!("{} is a bad reply to {id}", c.id));
+        }
+    }
+    Ok(())
 }
 
 /// Law 22, for one step.

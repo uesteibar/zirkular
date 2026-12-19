@@ -44,6 +44,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (17, include_str!("migrations/0017_status_waiting.sql")),
     (18, include_str!("migrations/0018_complexity.sql")),
     (19, include_str!("migrations/0019_claim_url.sql")),
+    (20, include_str!("migrations/0020_comment_reply.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,

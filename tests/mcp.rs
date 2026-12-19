@@ -1211,6 +1211,92 @@ async fn a_human_closes_a_shared_project_to_an_agent_through_the_tools() {
 }
 
 #[tokio::test]
+async fn a_reply_over_mcp_or_rest_shows_in_get_issue_and_a_bad_reply_to_teaches() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let spark = server.agent("Spark");
+    let project = server.project(&forge, "ZIR").await;
+    let issue = |title: &str| {
+        let args = json!({"project": project, "title": title});
+        let server = &server;
+        let forge = &forge;
+        async move {
+            server.ok(forge, "create_issue", args).await["issue"]["key"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+    let (key, other) = (issue("T").await, issue("U").await);
+    let comment = |c: &Value| c["comment"]["id"].as_str().unwrap().to_string();
+    let first = server
+        .ok(
+            &forge,
+            "add_comment",
+            json!({"key": key, "body": "question"}),
+        )
+        .await;
+    let foreign = server
+        .ok(
+            &forge,
+            "add_comment",
+            json!({"key": other, "body": "elsewhere"}),
+        )
+        .await;
+
+    let forge_id = my_id(&server, &forge).await;
+    let by_mcp = server
+        .ok(
+            &spark,
+            "add_comment",
+            json!({"key": key, "body": "answer", "reply_to": comment(&first)}),
+        )
+        .await;
+    let (status, by_rest) = server
+        .rest(
+            &spark,
+            "POST",
+            &format!("/api/issues/{key}/comments"),
+            Some(json!({"body": "again", "reply_to": comment(&first)})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    for reply in [&by_mcp["comment"], &by_rest["comment"]] {
+        assert_eq!(reply["reply_to"], comment(&first).as_str());
+        assert_eq!(reply["reply_to_author"], forge_id.as_str());
+    }
+    let read = server.ok(&spark, "get_issue", json!({"key": key})).await;
+    let comments = read["comments"].as_array().unwrap();
+    assert!(comments[0].get("reply_to").is_none());
+    assert_eq!(comments[1]["reply_to"], comment(&first).as_str());
+    assert_eq!(comments[1]["reply_to_author"], forge_id.as_str());
+
+    for bad in [comment(&foreign), "c_nope".to_string()] {
+        let tool = server
+            .tool(
+                &spark,
+                "add_comment",
+                json!({"key": key, "body": "x", "reply_to": bad}),
+            )
+            .await;
+        assert_eq!((tool.is_error, tool.code()), (true, "unprocessable"));
+        let (status, body) = server
+            .rest(
+                &spark,
+                "POST",
+                &format!("/api/issues/{key}/comments"),
+                Some(json!({"body": "x", "reply_to": bad})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("comments[].id"));
+    }
+}
+
+#[tokio::test]
 async fn tool_errors_carry_the_rest_codes() {
     let server = Server::new();
     let forge = server.agent("Forge");

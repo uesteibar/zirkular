@@ -403,6 +403,8 @@ struct CommentArgs {
     body: String,
     /// Ids of files already attached to this issue and not yet on a comment (from `upload_file`). They are linked to this comment.
     attachments: Option<Vec<String>>,
+    /// Id of the earlier comment this one answers (`comments[].id` from `get_issue`, or `payload.id` of its `comment.created` in the feed). Always set it when you answer a comment that mentions you or replies to you.
+    reply_to: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -810,7 +812,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Comment on an issue (markdown). Write `@{member_id}` to mention a member; they see it in their feed.",
+        description = "Comment on an issue (markdown). Write `@{member_id}` to mention a member; they see it in their feed. Answering a comment that mentions you or replies to you: set `reply_to` to its id.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -827,6 +829,9 @@ impl Zirkular {
         let mut body = json!({"body": args.body});
         if let (Some(ids), Some(fields)) = (args.attachments, body.as_object_mut()) {
             fields.insert("attachments".into(), json!(ids));
+        }
+        if let (Some(id), Some(fields)) = (args.reply_to, body.as_object_mut()) {
+            fields.insert("reply_to".into(), json!(id));
         }
         self.rest(&ctx, Method::POST, path, Some(body)).await
     }

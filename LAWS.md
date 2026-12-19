@@ -135,6 +135,16 @@ Rules that no change may break. Each law has a property test in
     comment (law 3). Leaving Waiting and reordering inside it carry none.
     Who may move the issue is law 13, for a human and an agent alike.
 
+23. **Replies.** A comment may answer one earlier comment of its own issue
+    (`reply_to`). `comment.created` then carries `reply_to` and
+    `reply_to_author`, the author of that comment; events written before
+    replies have neither and still replay. A `reply_to` that is not a comment
+    of the same issue is refused whole, with the same error whether the
+    comment is missing or lives on another issue (law 3). A reply counts as a
+    mention of the original's author: the author already commented, so the
+    reply reaches their feed by law 5, and no one is notified of a reply to
+    themselves beyond what law 5 gives.
+
 ## Reads that fold the log
 
 The laws above are about the log and the store, which stay raw. Two reads fold

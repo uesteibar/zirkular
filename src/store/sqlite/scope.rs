@@ -377,6 +377,7 @@ mod tests {
             &team.agent(),
             Command::CreateComment {
                 attachments: vec![],
+                reply_to: None,
                 issue_key: team.issue.clone(),
                 body: "On it".into(),
             },
@@ -443,6 +444,8 @@ mod tests {
                  {no_update};
                  ALTER TABLE projects DROP COLUMN agents_restricted;
                  ALTER TABLE epics DROP COLUMN archived;
+                 ALTER TABLE comments DROP COLUMN reply_to;
+                 ALTER TABLE comments DROP COLUMN reply_to_author;
                  DROP TABLE deleted_projects;
                  DROP TABLE issue_attachments;
                  DELETE FROM schema_migrations WHERE version > 12;",

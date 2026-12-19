@@ -325,6 +325,7 @@ mod tests {
         .unwrap();
         let comment = Command::CreateComment {
             attachments: vec![],
+            reply_to: None,
             issue_key: key.clone(),
             body: "Looks right".into(),
         };
@@ -354,6 +355,33 @@ mod tests {
         let late = T0 + 4 + RESTORE_WINDOW_MS + 1;
         assert_eq!(team.refused(&human, restore(), late), "not_found");
         assert_eq!(team.store.issue(&key).unwrap(), None);
+    }
+
+    #[test]
+    fn a_restored_issue_keeps_which_comment_each_reply_answers() {
+        let team = Team::new();
+        let human = team.human();
+        let key = team.issue.clone();
+        let post = |reply_to: Option<String>| {
+            let command = Command::CreateComment {
+                attachments: vec![],
+                reply_to,
+                issue_key: key.clone(),
+                body: "text".into(),
+            };
+            payload_id(&team.run(&human, command, T0).unwrap()[0])
+        };
+        let original = post(None);
+        post(Some(original));
+        let before = team.store.comments(&key).unwrap();
+        assert!(before[1].reply_to.is_some() && before[1].reply_to_author.is_some());
+
+        team.run(&human, Command::DeleteIssue { key: key.clone() }, T0 + 1)
+            .unwrap();
+        team.run(&human, Command::RestoreIssue { key: key.clone() }, T0 + 2)
+            .unwrap();
+
+        assert_eq!(team.store.comments(&key).unwrap(), before);
     }
 
     #[test]

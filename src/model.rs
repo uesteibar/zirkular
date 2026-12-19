@@ -307,6 +307,12 @@ pub struct Comment {
     pub body: String,
     /// Members the body mentions, in order, once each.
     pub mentions: Vec<MemberId>,
+    /// The earlier comment of the same issue this one answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    /// Who wrote that comment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to_author: Option<MemberId>,
     pub at: i64,
 }
 
@@ -860,6 +866,8 @@ pub enum Command {
         /// Ids of files already on the issue and not yet in a comment: they
         /// belong to the new comment from its event on.
         attachments: Vec<String>,
+        /// Id of an earlier comment of the same issue that this one answers.
+        reply_to: Option<String>,
     },
     /// Attach a file whose bytes are already stored under `sha256`.
     AddAttachment {

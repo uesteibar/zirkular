@@ -457,8 +457,9 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             let p: CommentCreated = serde_json::from_value(event.payload.clone())?;
             let key = issue_key(event)?;
             conn.execute(
-                "INSERT INTO comments (id, seq, issue_key, author_id, body, mentions, at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO comments
+                   (id, seq, issue_key, author_id, body, mentions, at, reply_to, reply_to_author)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     p.id,
                     event.seq,
@@ -466,7 +467,9 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     event.actor,
                     p.body,
                     serde_json::to_string(&p.mentions)?,
-                    event.at
+                    event.at,
+                    p.reply_to,
+                    p.reply_to_author
                 ],
             )?;
             conn.execute(
@@ -654,8 +657,9 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
     set_pull_requests(conn, &i.key, &i.pull_requests)?;
     for c in &slice.comments {
         conn.execute(
-            "INSERT INTO comments (id, seq, issue_key, author_id, body, mentions, at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO comments
+               (id, seq, issue_key, author_id, body, mentions, at, reply_to, reply_to_author)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 c.row.id,
                 c.seq,
@@ -663,7 +667,9 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
                 c.row.author_id,
                 c.row.body,
                 serde_json::to_string(&c.row.mentions)?,
-                c.row.at
+                c.row.at,
+                c.row.reply_to,
+                c.row.reply_to_author
             ],
         )?;
     }

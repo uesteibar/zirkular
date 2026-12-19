@@ -751,6 +751,7 @@ mod tests {
             &team.agent(),
             Command::CreateComment {
                 attachments: vec![],
+                reply_to: None,
                 issue_key: team.issue.clone(),
                 body: "still working".into(),
             },

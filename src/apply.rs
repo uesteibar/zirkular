@@ -277,7 +277,16 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             issue_key,
             body,
             attachments,
-        } => tracker::create_comment(tx, who, now, issue_key, body, attachments),
+            reply_to,
+        } => tracker::create_comment(
+            tx,
+            who,
+            now,
+            issue_key,
+            body,
+            attachments,
+            reply_to.as_deref(),
+        ),
         Command::AddAttachment {
             issue_key,
             comment_id,

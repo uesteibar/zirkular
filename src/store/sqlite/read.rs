@@ -255,6 +255,9 @@ pub fn lane(conn: &Connection, project_id: &str, status: Status) -> Result<Vec<L
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+const COMMENT_COLUMNS: &str =
+    "id, issue_key, author_id, body, mentions, at, reply_to, reply_to_author";
+
 fn comment_from_row(r: &Row) -> rusqlite::Result<Comment> {
     let mentions: String = r.get(4)?;
     Ok(Comment {
@@ -264,15 +267,17 @@ fn comment_from_row(r: &Row) -> rusqlite::Result<Comment> {
         body: r.get(3)?,
         mentions: serde_json::from_str(&mentions).unwrap_or_default(),
         at: r.get(5)?,
+        reply_to: r.get(6)?,
+        reply_to_author: r.get(7)?,
     })
 }
 
 /// Comments of one issue, or of all issues, in the order they were written.
 pub fn comments(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<Comment>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, issue_key, author_id, body, mentions, at FROM comments
-         WHERE ?1 IS NULL OR issue_key = ?1 ORDER BY seq",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COMMENT_COLUMNS} FROM comments
+         WHERE ?1 IS NULL OR issue_key = ?1 ORDER BY seq"
+    ))?;
     let rows = stmt.query_map([issue_key], comment_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -280,7 +285,7 @@ pub fn comments(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<Commen
 pub fn comment(conn: &Connection, id: &str) -> Result<Option<Comment>> {
     Ok(conn
         .query_row(
-            "SELECT id, issue_key, author_id, body, mentions, at FROM comments WHERE id = ?1",
+            &format!("SELECT {COMMENT_COLUMNS} FROM comments WHERE id = ?1"),
             [id],
             comment_from_row,
         )
@@ -359,14 +364,13 @@ pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
     let Some(issue) = issue(conn, key)? else {
         return Ok(None);
     };
-    let mut stmt = conn.prepare(
-        "SELECT id, issue_key, author_id, body, mentions, at, seq FROM comments
-         WHERE issue_key = ?1 ORDER BY seq",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COMMENT_COLUMNS}, seq FROM comments WHERE issue_key = ?1 ORDER BY seq"
+    ))?;
     let comments = stmt
         .query_map([key], |r| {
             Ok(Kept {
-                seq: r.get(6)?,
+                seq: r.get(8)?,
                 row: comment_from_row(r)?,
             })
         })?

@@ -780,6 +780,9 @@ struct NewComment {
     /// Ids of files already on this issue and not yet on a comment.
     #[serde(default)]
     attachments: Vec<String>,
+    /// Id of an earlier comment of this issue that the new one answers.
+    #[serde(default)]
+    reply_to: Option<String>,
 }
 
 async fn delete_issue(
@@ -865,13 +868,18 @@ async fn create_comment(
     Path(key): Path<String>,
     body: Body<NewComment>,
 ) -> Result<(StatusCode, Json<Value>)> {
-    let NewComment { body, attachments } = json_body(body)?;
+    let NewComment {
+        body,
+        attachments,
+        reply_to,
+    } = json_body(body)?;
     let key = normalized_key(&key);
     let events = state
         .apply(
             &me,
             Command::CreateComment {
                 attachments,
+                reply_to,
                 issue_key: key.clone(),
                 body,
             },

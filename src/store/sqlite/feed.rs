@@ -165,6 +165,26 @@ mod tests {
         events[0].payload["id"].as_str().unwrap().to_string()
     }
 
+    fn comment_event(
+        t: &Team,
+        by: &Actor,
+        key: &str,
+        body: &str,
+        reply_to: Option<&str>,
+    ) -> Vec<Event> {
+        apply(
+            &t.store,
+            by,
+            Command::CreateComment {
+                attachments: vec![],
+                reply_to: reply_to.map(String::from),
+                issue_key: key.into(),
+                body: body.into(),
+            },
+        )
+        .unwrap()
+    }
+
     impl Team {
         fn new() -> Team {
             let store = SqliteStore::open_in_memory().unwrap();
@@ -233,16 +253,7 @@ mod tests {
         }
 
         fn comment(&self, by: &Actor, key: &str, body: &str) {
-            apply(
-                &self.store,
-                by,
-                Command::CreateComment {
-                    attachments: vec![],
-                    issue_key: key.into(),
-                    body: body.into(),
-                },
-            )
-            .unwrap();
+            comment_event(self, by, key, body, None);
         }
 
         /// The whole feed, member events included.
@@ -436,6 +447,27 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_reaches_the_author_it_answers_and_a_reply_to_yourself_reaches_no_one_new() {
+        let t = Team::new();
+        let key = t.issue(&t.ann, None);
+        let original = id_of(&comment_event(&t, &t.bob, &key, "question", None));
+        let seen_by_bob = |t: &Team| {
+            t.issue_feed(&t.bob)
+                .into_iter()
+                .filter(|e| e.kind == events::COMMENT_CREATED)
+                .count()
+        };
+        assert_eq!(seen_by_bob(&t), 0);
+
+        let reply = comment_event(&t, &t.cy, &key, "answer", Some(&original));
+        assert_eq!(reply[0].payload["reply_to_author"], t.bob.id());
+        assert_eq!(seen_by_bob(&t), 1);
+
+        comment_event(&t, &t.cy, &key, "more", Some(&id_of(&reply)));
+        assert!(t.issue_feed(&t.cy).iter().all(|e| e.actor != t.cy.id()));
+    }
+
+    #[test]
     fn handing_an_issue_on_still_tells_the_old_assignee_but_nothing_after() {
         let t = Team::new();
         let key = t.issue(&t.ann, Some(&t.bob));
@@ -567,6 +599,7 @@ mod tests {
                 &Actor::Member(by.into()),
                 Command::CreateComment {
                     attachments: vec![],
+                    reply_to: None,
                     issue_key: team.issue.clone(),
                     body: body.into(),
                 },

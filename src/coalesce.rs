@@ -311,6 +311,7 @@ mod tests {
                 by,
                 Command::CreateComment {
                     attachments: vec![],
+                    reply_to: None,
                     issue_key: self.key.clone(),
                     body: "hi".into(),
                 },

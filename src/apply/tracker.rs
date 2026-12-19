@@ -400,7 +400,7 @@ fn note_event(
     match (into_waiting, note) {
         (true, Some(note)) => {
             let body = text_field(note, "note")?;
-            comment_event(tx, who, now, &issue.key, body, vec![]).map(Some)
+            comment_event(tx, who, now, &issue.key, body, vec![], None).map(Some)
         }
         (true, None) => Err(Error::Invalid(NOTE_REQUIRED.into())),
         (false, Some(_)) => Err(Error::Invalid(NOTE_REFUSED.into())),
@@ -670,14 +670,44 @@ pub(super) fn create_comment(
     issue_key: &str,
     body: &str,
     attachment_ids: &[String],
+    reply_to: Option<&str>,
 ) -> Result<Decision> {
     let issue = find_issue(tx, issue_key)?;
     let body = text_field(&required(body, "body")?, "body")?;
     let attachments = super::issue_files::for_comment(tx, &issue.key, attachment_ids)?;
+    let reply = reply_target(tx, &issue.key, reply_to)?;
     Ok(Decision {
-        events: vec![comment_event(tx, who, now, &issue.key, body, attachments)?],
+        events: vec![comment_event(
+            tx,
+            who,
+            now,
+            &issue.key,
+            body,
+            attachments,
+            reply,
+        )?],
         ..Decision::default()
     })
+}
+
+/// The comment a new comment answers: its id and author. Blank means none.
+/// One check for REST and MCP. A comment of another issue is refused with the
+/// same words as a missing one, so the error does not say where it lives.
+fn reply_target(
+    tx: &mut dyn Tx,
+    issue_key: &str,
+    reply_to: Option<&str>,
+) -> Result<Option<(String, MemberId)>> {
+    let Some(id) = reply_to.map(str::trim).filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    match tx.comment(id)? {
+        Some(c) if c.issue_key == issue_key => Ok(Some((c.id, c.author_id))),
+        _ => Err(Error::Unprocessable(format!(
+            "reply_to {id:?} is not a comment of {issue_key}. It takes the id of an earlier \
+             comment on this issue: read it from `get_issue` (`comments[].id`), or leave it out."
+        ))),
+    }
 }
 
 /// A comment on an issue, with the members its text mentions.
@@ -688,6 +718,7 @@ fn comment_event(
     issue_key: &str,
     body: String,
     attachments: Vec<String>,
+    reply: Option<(String, MemberId)>,
 ) -> Result<NewEvent> {
     let mut mentions: Vec<MemberId> = vec![];
     for id in mentioned_ids(&body) {
@@ -695,11 +726,14 @@ fn comment_event(
             mentions.push(id.to_string());
         }
     }
+    let (reply_to, reply_to_author) = reply.unzip();
     let payload = CommentCreated {
         id: format!("c_{}", crate::auth::random_hex(6)),
         body,
         mentions,
         attachments,
+        reply_to,
+        reply_to_author,
     };
     who.event_on(now, events::COMMENT_CREATED, Some(issue_key), &payload)
 }
@@ -2285,6 +2319,88 @@ mod tests {
         assert_eq!(w.store.issue(&a).unwrap().unwrap().updated_at, before);
     }
 
+    fn comment_with_reply(
+        w: &World,
+        by: &Actor,
+        key: &str,
+        reply_to: Option<&str>,
+    ) -> Result<Vec<Event>, String> {
+        w.do_as(
+            by,
+            Command::CreateComment {
+                attachments: vec![],
+                reply_to: reply_to.map(String::from),
+                issue_key: key.into(),
+                body: "text".into(),
+            },
+        )
+    }
+
+    #[test]
+    fn a_reply_keeps_the_original_comment_and_its_author_through_the_log() {
+        let w = World::new();
+        let key = w.create("T", Status::Todo);
+        let first = comment_with_reply(&w, &w.human, &key, None).unwrap();
+        assert!(first[0].payload.get("reply_to").is_none());
+        let original = first[0].payload["id"].as_str().unwrap().to_string();
+
+        let reply = comment_with_reply(&w, &w.agent, &key, Some(&format!(" {original} "))).unwrap();
+        assert_eq!(reply[0].payload["reply_to"], original.as_str());
+        assert_eq!(reply[0].payload["reply_to_author"], w.human.id());
+        let blank = comment_with_reply(&w, &w.agent, &key, Some("  ")).unwrap();
+        assert!(blank[0].payload.get("reply_to").is_none());
+
+        let comments = w.store.comments(&key).unwrap();
+        assert_eq!(comments[1].reply_to.as_deref(), Some(original.as_str()));
+        assert_eq!(comments[1].reply_to_author.as_deref(), Some(w.human.id()));
+        assert_eq!(comments[2].reply_to, None);
+        w.store.rebuild_projections().unwrap();
+        assert_eq!(w.store.comments(&key).unwrap(), comments);
+    }
+
+    #[test]
+    fn a_reply_to_a_missing_comment_or_one_of_another_issue_is_refused_the_same_way() {
+        let w = World::new();
+        let (a, b) = (w.create("A", Status::Todo), w.create("B", Status::Todo));
+        let elsewhere = comment_with_reply(&w, &w.human, &b, None).unwrap()[0].payload["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let refusal = |id: &str| {
+            let command = Command::CreateComment {
+                attachments: vec![],
+                reply_to: Some(id.into()),
+                issue_key: a.clone(),
+                body: "text".into(),
+            };
+            let err = apply(&w.store, &w.agent, command).unwrap_err();
+            assert_eq!(err.status(), 422);
+            err.message().replace(id, "ID")
+        };
+        let message = refusal(&elsewhere);
+        assert_eq!(message, refusal("c_nope"));
+        assert!(message.contains("get_issue") && message.contains("comments[].id"));
+        assert!(w.store.comments(&a).unwrap().is_empty());
+    }
+
+    #[test]
+    fn comments_written_before_replies_still_replay() {
+        let w = World::new();
+        let key = w.create("T", Status::Todo);
+        comment_with_reply(&w, &w.human, &key, None).unwrap();
+        w.store
+            .raw_exec_for_tests(
+                "DROP TRIGGER events_no_update;
+                 UPDATE events SET payload = json_remove(payload, '$.reply_to', '$.reply_to_author')
+                 WHERE kind = 'comment.created'",
+            )
+            .unwrap();
+        w.store.rebuild_projections().unwrap();
+        let comments = w.store.comments(&key).unwrap();
+        assert_eq!((comments.len(), &comments[0].reply_to), (1, &None));
+    }
+
     #[test]
     fn a_comment_records_its_mentions_once_and_ignores_unknown_ids() {
         let w = World::new();
@@ -2297,6 +2413,7 @@ mod tests {
                 &w.agent,
                 Command::CreateComment {
                     attachments: vec![],
+                    reply_to: None,
                     issue_key: key.clone(),
                     body: format!(" {body}\n"),
                 },
@@ -2323,12 +2440,14 @@ mod tests {
         let key = w.create("T", Status::Todo);
         let blank = Command::CreateComment {
             attachments: vec![],
+            reply_to: None,
             issue_key: key,
             body: "  ".into(),
         };
         assert_eq!(w.do_as(&w.agent, blank).unwrap_err(), "invalid");
         let orphan = Command::CreateComment {
             attachments: vec![],
+            reply_to: None,
             issue_key: "ZIR-9".into(),
             body: "x".into(),
         };
@@ -2345,6 +2464,7 @@ mod tests {
             &w.agent,
             Command::CreateComment {
                 attachments: vec![],
+                reply_to: None,
                 issue_key: a.clone(),
                 body: "hi".into(),
             },

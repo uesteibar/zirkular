@@ -186,6 +186,7 @@ mod tests {
             issue_key: key.into(),
             body: "see the file".into(),
             attachments: ids.iter().map(|s| s.to_string()).collect(),
+            reply_to: None,
         }
     }
 
