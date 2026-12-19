@@ -26,10 +26,10 @@ use zirkular::auth::hash_secret;
 use zirkular::decision::attachment_uses;
 use zirkular::events;
 use zirkular::model::{
-    Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, Issue,
-    IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, PendingFile, Project, Relation,
-    Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS,
-    MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
+    Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, InboxMark,
+    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, PendingFile, Project,
+    Relation, Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS,
+    MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
 };
 use zirkular::store::{Snapshot, SqliteStore, Store};
 use zirkular::Error;
@@ -297,6 +297,48 @@ enum CommandSpec {
         /// Act as the member who answered, when the request has an answer.
         as_answerer: bool,
     },
+    /// Inbox marks on issues of `world.issues`: (issue, read through,
+    /// archived through). None at all is refused.
+    MarkInbox {
+        marks: Vec<(usize, MarkSeq, MarkSeq)>,
+        /// Act as a human, who has an Inbox, when there is one.
+        as_human: bool,
+    },
+}
+
+/// The `seq` a mark names: none, an event counted back from the newest, the
+/// newest, or one the rules refuse.
+#[derive(Debug, Clone)]
+enum MarkSeq {
+    Zero,
+    Back(usize),
+    Head,
+    Negative,
+    PastHead,
+}
+
+impl MarkSeq {
+    fn resolve(&self, log: &[Event]) -> i64 {
+        let head = log.last().map_or(0, |e| e.seq);
+        match self {
+            MarkSeq::Zero => 0,
+            MarkSeq::Back(n) => log.iter().rev().nth(*n).map_or(0, |e| e.seq),
+            MarkSeq::Head => head,
+            MarkSeq::Negative => -1,
+            // Far enough ahead to cover notifications still to come.
+            MarkSeq::PastHead => head + MAX_STEPS as i64,
+        }
+    }
+}
+
+fn mark_seq() -> impl Strategy<Value = MarkSeq> {
+    prop_oneof![
+        3 => Just(MarkSeq::Zero),
+        4 => index().prop_map(MarkSeq::Back),
+        8 => Just(MarkSeq::Head),
+        1 => Just(MarkSeq::Negative),
+        1 => Just(MarkSeq::PastHead),
+    ]
 }
 
 /// The session a claim names: mostly one of three, now and then one the limits refuse.
@@ -781,6 +823,14 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
         1 => index().prop_map(|deleted| CommandSpec::RestoreProject { deleted }),
         4 => (index(), prop_oneof![3 => Just(true), 1 => Just(false)])
             .prop_map(|(request, as_answerer)| CommandSpec::ReopenRequest { request, as_answerer }),
+        6 => (
+            prop_oneof![
+                1 => Just(vec![]),
+                8 => prop::collection::vec((index(), mark_seq(), mark_seq()), 1..3),
+            ],
+            prop_oneof![3 => Just(true), 1 => Just(false)],
+        )
+            .prop_map(|(marks, as_human)| CommandSpec::MarkInbox { marks, as_human }),
     ]
 }
 
@@ -1345,6 +1395,16 @@ impl CommandSpec {
             CommandSpec::ReopenRequest { request: r, .. } => {
                 Command::ReopenRequest { id: request(*r) }
             }
+            CommandSpec::MarkInbox { marks, .. } => Command::MarkInbox {
+                marks: marks
+                    .iter()
+                    .map(|(i, read, archived)| InboxMark {
+                        issue_key: issue(*i),
+                        read_through: read.resolve(log),
+                        archived_through: archived.resolve(log),
+                    })
+                    .collect(),
+            },
         }
     }
 }
@@ -1609,6 +1669,15 @@ impl Step {
                 return Actor::Member(by.clone());
             }
         }
+        if let CommandSpec::MarkInbox { as_human: true, .. } = &self.command {
+            let human = world
+                .members
+                .iter()
+                .find(|m| m.kind == Kind::Human && m.revoked_at.is_none());
+            if let Some(human) = human {
+                return Actor::Member(human.id.clone());
+            }
+        }
         if let ActorSpec::OwnerOf(n) = &self.actor {
             let owner = nth(&world.projects, *n).and_then(|p| p.owner_id.clone());
             return owner.map_or(Actor::System, Actor::Member);
@@ -1633,21 +1702,25 @@ fn log(store: &SqliteStore) -> Vec<Event> {
     store.events_after(0, ALL).unwrap()
 }
 
-/// State that is not in the snapshot: the codes (with whether each is spent)
-/// and whether each member can still get in.
-type Extras = (Vec<(String, Code)>, Vec<(String, bool)>);
+/// State that is not in the snapshot: the codes (with whether each is spent),
+/// whether each member can still get in, and each member's Inbox.
+type Extras = (
+    Vec<(String, Code)>,
+    Vec<(String, bool)>,
+    Vec<(String, Vec<InboxRow>)>,
+);
 
 fn extras(store: &SqliteStore) -> Extras {
-    let access = store
-        .members()
-        .unwrap()
-        .into_iter()
-        .map(|m| {
-            let open = store.has_access(&m.id).unwrap();
-            (m.id, open)
-        })
+    let members = store.members().unwrap();
+    let access = members
+        .iter()
+        .map(|m| (m.id.clone(), store.has_access(&m.id).unwrap()))
         .collect();
-    (store.codes().unwrap(), access)
+    let inboxes = members
+        .iter()
+        .map(|m| (m.id.clone(), store.inbox(&m.id).unwrap()))
+        .collect();
+    (store.codes().unwrap(), access, inboxes)
 }
 
 /// Everything about one executed step.
@@ -2213,7 +2286,7 @@ proptest! {
     }
 
     /// Law 6. Human-only: answering, pausing, resuming, inviting, connect codes,
-    /// revoking and adding members succeed only for humans (or the operator),
+    /// revoking, adding members and marking an Inbox succeed only for humans (or the operator),
     /// and an agent is always told so. Requests only go to humans.
     #[test]
     fn law_6_human_only(steps in steps()) {
@@ -3018,6 +3091,82 @@ proptest! {
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
     }
 
+    /// Law 24. Inbox: a member's marks reach no one else; a row shows while its
+    /// newest notification is newer than the archive mark, unread while newer
+    /// than the read mark; a new notification brings an archived row back unread.
+    #[test]
+    fn law_24_inbox(steps in steps()) {
+        let mut failure: Option<String> = None;
+        let store = run(&steps, |store, o| {
+            if failure.is_none() {
+                if let Err(why) = inbox_violation(store, o) {
+                    failure = Some(format!("{why} after {:?}", o.step));
+                }
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
+        for marked in log(&store).iter().filter(|e| e.kind == events::INBOX_MARKED) {
+            for m in marked.payload["marks"].as_array().unwrap() {
+                for field in ["read_through", "archived_through"] {
+                    let seq = m[field].as_i64().unwrap();
+                    prop_assert!((0..marked.seq).contains(&seq), "{field} {seq} in {marked:?}");
+                }
+            }
+        }
+        for member in store.members().unwrap() {
+            let (streamed, _) = store.events_after_for(&member.id, 0, ALL).unwrap();
+            let fed = store.feed(&member.id, 0, ALL).unwrap().events;
+            for e in streamed.iter().chain(&fed) {
+                prop_assert!(
+                    e.kind != events::INBOX_MARKED || e.actor == member.id,
+                    "{}'s marks reached {}", e.actor, member.id
+                );
+            }
+            prop_assert!(fed.iter().all(|e| e.kind != events::INBOX_MARKED), "marks in a feed");
+        }
+
+        // Whatever came before, archiving a row and then being mentioned on
+        // its issue by someone else brings it back, unread, with one notification.
+        let now = CLOCK_START + CLOCK_TICK * i64::try_from(steps.len()).unwrap();
+        let world = store.snapshot().unwrap();
+        let live: Vec<&Member> = world.members.iter().filter(|m| m.revoked_at.is_none()).collect();
+        for human in live.iter().filter(|m| m.kind == Kind::Human) {
+            for issue in world.issues.iter().filter(|i| may_see_issue(&world, &human.id, &i.key)) {
+                let Some(other) = live
+                    .iter()
+                    .find(|m| m.id != human.id && may_see_issue(&world, &m.id, &issue.key))
+                else {
+                    continue;
+                };
+                let head = log(&store).last().map_or(0, |e| e.seq);
+                let mark = InboxMark {
+                    issue_key: issue.key.clone(),
+                    read_through: head,
+                    archived_through: head,
+                };
+                let archive = Command::MarkInbox { marks: vec![mark] };
+                let as_human = Actor::Member(human.id.clone());
+                store.transact(&mut |tx| apply_in(tx, &as_human, &archive, now)).unwrap();
+                prop_assert!(store.inbox(&human.id).unwrap().iter().all(|r| r.issue_key != issue.key));
+                let mention = Command::CreateComment {
+                    issue_key: issue.key.clone(),
+                    body: format!("@{{{}}}", human.id),
+                    attachments: vec![],
+                    reply_to: None,
+                };
+                let as_other = Actor::Member(other.id.clone());
+                let told = store.transact(&mut |tx| apply_in(tx, &as_other, &mention, now)).unwrap();
+                let rows = store.inbox(&human.id).unwrap();
+                let row = rows.iter().find(|r| r.issue_key == issue.key);
+                prop_assert_eq!(
+                    row.map(|r| (r.latest.seq, r.count, r.unread)),
+                    Some((told[0].seq, 1, true)),
+                    "{} archived by {}", issue.key, human.id
+                );
+            }
+        }
+    }
+
     /// Law 22. Waiting: a move into Waiting carries its note as a comment by the
     /// mover, in the same decision; no other move carries a comment; a refused
     /// move leaves none.
@@ -3564,6 +3713,93 @@ fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the event notifies the member: a comment by someone else that
+/// answers or mentions them, or a description someone else settled naming them.
+fn notifies(e: &Event, member: &str) -> bool {
+    let named = |field: &str| {
+        e.payload[field]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == member))
+    };
+    e.actor != member
+        && match e.kind.as_str() {
+            events::COMMENT_CREATED => e.payload["reply_to_author"] == member || named("mentions"),
+            events::ISSUE_TEXT_SETTLED => e.payload["field"] == "description" && named("mentions"),
+            _ => false,
+        }
+}
+
+/// A member's Inbox by law 24, worked out from the log: (issue, newest
+/// notification, notifications since the archive mark, unread), newest first.
+fn inbox_model(world: &Snapshot, log: &[Event], member: &str) -> Vec<(String, i64, usize, bool)> {
+    let mut marks: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    for e in log
+        .iter()
+        .filter(|e| e.kind == events::INBOX_MARKED && e.actor == member)
+    {
+        for m in e.payload["marks"].as_array().unwrap() {
+            let seq = |field: &str| m[field].as_i64().unwrap();
+            marks.insert(
+                m["issue_key"].as_str().unwrap().into(),
+                (seq("read_through"), seq("archived_through")),
+            );
+        }
+    }
+    let mut notified: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for e in log.iter().filter(|e| notifies(e, member)) {
+        let key = e.issue_key.clone().unwrap();
+        if may_see_issue(world, member, &key) {
+            notified.entry(key).or_default().push(e.seq);
+        }
+    }
+    let mut rows: Vec<_> = notified
+        .into_iter()
+        .filter_map(|(key, seqs)| {
+            let (read, archived) = marks.get(&key).copied().unwrap_or((0, 0));
+            let since: Vec<i64> = seqs.into_iter().filter(|s| *s > archived).collect();
+            let newest = *since.last()?;
+            Some((key, newest, since.len(), newest > read))
+        })
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.1));
+    rows
+}
+
+/// Law 24, for one step: every Inbox is what the law gives, and a
+/// notification the step wrote put its row on top of that Inbox, unread.
+fn inbox_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
+    let log = log(store);
+    let world = store.snapshot().unwrap();
+    for member in &world.members {
+        let rows: Vec<(String, i64, usize, bool)> = store
+            .inbox(&member.id)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.issue_key, r.latest.seq, r.count, r.unread))
+            .collect();
+        let law = inbox_model(&world, &log, &member.id);
+        if rows != law {
+            return Err(format!(
+                "{}'s Inbox is {rows:?}, law 24 gives {law:?}",
+                member.id
+            ));
+        }
+        for e in o.events().iter().filter(|e| notifies(e, &member.id)) {
+            let key = e.issue_key.as_deref().unwrap();
+            let back = rows
+                .iter()
+                .any(|(k, seq, _, unread)| k == key && *seq == e.seq && *unread);
+            if may_see_issue(&world, &member.id, key) && !back {
+                return Err(format!(
+                    "{} did not bring {key} back unread for {}",
+                    e.kind, member.id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The commands only humans (or the operator) may give.
 fn human_only(command: &Command) -> bool {
     matches!(
@@ -3581,6 +3817,7 @@ fn human_only(command: &Command) -> bool {
             | Command::RestoreProject { .. }
             | Command::RestoreEpic { .. }
             | Command::ReopenRequest { .. }
+            | Command::MarkInbox { .. }
     )
 }
 

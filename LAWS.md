@@ -14,8 +14,9 @@ Rules that no change may break. Each law has a property test in
    when writes happen between pages.
 5. **Feed relevance.** An actor's feed never contains events the actor caused, nor `issue.ranked`.
 6. **Human-only.** Answering a request or taking the answer back, pausing/resuming,
-   inviting, creating connect codes, revoking, and deleting or restoring a project
-   or an epic succeed only for humans. Requests only go to humans.
+   inviting, creating connect codes, revoking, deleting or restoring a project
+   or an epic, and marking an Inbox succeed only for humans. Requests only go
+   to humans.
 7. **Parity.** Every other command gives the same result for an agent as for a
    human.
 8. **Order.** Within one status of one project, issue ranks are unique and
@@ -158,6 +159,19 @@ Rules that no change may break. Each law has a property test in
     and writes nothing (law 3), and every pending file stays. A pending file no
     issue took is deleted after 24 hours. Replay (law 1) neither needs nor
     touches pending files.
+
+25. **Inbox.** A human's Inbox has a row for each issue they can see where
+    someone else mentioned them in a comment, answered a comment of theirs
+    (one notification, also when it mentions them), or settled a description
+    that newly names them. Each member keeps a read mark and an archive mark
+    per issue, set for a list of issues in one `inbox.marked`; a mark is 0 or
+    the `seq` of an event already in the log. The marks are private to the
+    member: `inbox.marked` reaches only its actor, never another member's
+    stream, feed or snapshot. A row shows while its newest notification is
+    newer than the archive mark and is unread while newer than the read mark,
+    so a new notification brings an archived row back, unread. A deleted
+    issue, or one the member can no longer see, leaves the Inbox; restored or
+    seen again, it comes back with its marks. Agents have no Inbox (law 6).
 
 ## Reads that fold the log
 
