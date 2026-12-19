@@ -8,6 +8,7 @@ import {
   type Claim,
   type Epic,
   type Issue,
+  type IssueFile,
   type IssueLink,
   type LogEvent,
   type Mention,
@@ -46,6 +47,9 @@ export const KIND = {
   issueClaimed: 'issue.claimed',
   issueReleased: 'issue.released',
   commentCreated: 'comment.created',
+  attachmentAdded: 'attachment.added',
+  attachmentRemoved: 'attachment.removed',
+  attachmentRestored: 'attachment.restored',
   requestCreated: 'request.created',
   requestAnswered: 'request.answered',
   requestResolved: 'request.resolved',
@@ -56,6 +60,19 @@ export const KIND = {
 export const LOCAL_SEQ = 0
 
 const toRequest = (r: ServerRequest): AgentRequest => ({ ...r, blocks: r.blocks ?? [], answer: r.answer ?? null })
+
+/** The metadata the replica keeps of a file: the server's `url` and `markdown` are built from the id, not stored. */
+const toFile = (f: IssueFile): IssueFile => ({
+  id: f.id,
+  issue_key: f.issue_key,
+  ...(f.comment_id ? { comment_id: f.comment_id } : {}),
+  name: f.name,
+  size: f.size,
+  type: f.type,
+  sha256: f.sha256,
+  by: f.by,
+  at: f.at,
+})
 
 export function fromSnapshot(s: Snapshot): Replica {
   return {
@@ -69,6 +86,7 @@ export function fromSnapshot(s: Snapshot): Replica {
     requests: Object.fromEntries((s.requests ?? []).map((r) => [r.id, toRequest(r)])),
     links: s.links ?? [],
     mentions: s.mentions ?? [],
+    files: Object.fromEntries((s.attachments ?? []).map((f) => [f.id, toFile(f)])),
   }
 }
 
@@ -189,6 +207,10 @@ function reduce(s: Replica, e: LogEvent): Replica {
     case KIND.issueClaimed:
     case KIND.issueReleased:
       return onClaim(s, e)
+    case KIND.attachmentAdded:
+    case KIND.attachmentRestored:
+    case KIND.attachmentRemoved:
+      return onFile(s, e)
     case KIND.issueUpdated:
     case KIND.commentCreated:
     case KIND.issuePaused:
@@ -246,6 +268,7 @@ function projectDeleted(s: Replica, id: string): Replica {
     epics: keep(s.epics, (e) => e.project_id === id),
     issues: keep(s.issues, (i) => i.project_id === id),
     requests: keep(s.requests, (r) => gone.has(r.issue_key)),
+    files: keep(s.files, (f) => gone.has(f.issue_key)),
     links: s.links.filter((l) => !gone.has(l.from) && !gone.has(l.to)),
     mentions: s.mentions.filter((m) => !gone.has(m.from) && !gone.has(m.to)),
     history: Object.fromEntries(Object.entries(s.history).filter(([k]) => !gone.has(k))),
@@ -261,7 +284,8 @@ function issueDeleted(s: Replica, e: LogEvent): Replica {
   const requests = Object.fromEntries(Object.entries(s.requests).filter(([, r]) => r.issue_key !== key))
   const links = s.links.filter((l) => l.from !== key && l.to !== key)
   const mentions = s.mentions.filter((m) => m.from !== key && m.to !== key)
-  return { ...s, issues, requests, links, mentions, history }
+  const files = Object.fromEntries(Object.entries(s.files).filter(([, f]) => f.issue_key !== key))
+  return { ...s, issues, requests, links, mentions, files, history }
 }
 
 /** What an issue's delete took, as `issue.restored` and `project.restored` carry it back. Rows keep their log `seq`. */
@@ -270,6 +294,8 @@ export type IssueSlice = {
   requests: (ServerRequest & { seq?: number })[]
   links: (IssueLink & { seq?: number })[]
   mentions: (Mention & { seq?: number })[]
+  /** Absent on a restore logged before files. */
+  attachments?: (IssueFile & { seq?: number })[]
 }
 
 /** The issue comes back with its requests, links and mentions. Its comments are in its history, read when it opens. */
@@ -283,7 +309,9 @@ function issueRestored(s: Replica, slice: IssueSlice): Replica {
   for (const { seq: _seq, ...m } of slice.mentions ?? []) {
     if (!mentions.some((x) => x.from === m.from && x.to === m.to && x.comment_id === m.comment_id)) mentions.push(m)
   }
-  return { ...s, issues: { ...s.issues, [issue.key]: issue }, requests, links, mentions }
+  const files = { ...s.files }
+  for (const { seq: _seq, ...f } of slice.attachments ?? []) files[f.id] = toFile(f)
+  return { ...s, issues: { ...s.issues, [issue.key]: issue }, requests, links, mentions, files }
 }
 
 const sameLink = (a: IssueLink, b: IssueLink) => a.kind === b.kind && a.from === b.from && a.to === b.to
@@ -337,6 +365,25 @@ function onClaim(s: Replica, e: LogEvent): Replica {
   return withHistory({ ...s, issues: { ...s.issues, [key]: { ...issue, claim } } }, key, e)
 }
 
+/** The files a comment names now belong to it. */
+function takenByComment(files: Record<string, IssueFile>, comment: string, ids: unknown): Record<string, IssueFile> {
+  if (!Array.isArray(ids) || !ids.length) return files
+  const next = { ...files }
+  for (const id of ids) if (next[id]) next[id] = { ...next[id]!, comment_id: comment }
+  return next
+}
+
+/** A file comes (added, restored) or goes (removed). The event is in the issue's history either way. */
+function onFile(s: Replica, e: LogEvent): Replica {
+  const key = e.issue_key
+  if (!key || !s.issues[key]) return s
+  const file = toFile(e.payload as IssueFile)
+  const files = { ...s.files }
+  if (e.kind === KIND.attachmentRemoved) delete files[file.id]
+  else files[file.id] = file
+  return withHistory({ ...s, files }, key, e)
+}
+
 /** Events that belong to an issue's history and move its `updated_at`. */
 function onIssue(s: Replica, e: LogEvent): Replica {
   const key = e.issue_key
@@ -346,9 +393,11 @@ function onIssue(s: Replica, e: LogEvent): Replica {
   let next: Issue = { ...issue, updated_at: e.at }
   let requests = s.requests
   let mentions = s.mentions
+  let files = s.files
   switch (e.kind) {
     case KIND.commentCreated:
       mentions = commentMentions(mentions, e, key, p.id, String(p.body ?? ''))
+      files = takenByComment(files, p.id, p.attachments)
       break
     case KIND.issueUpdated:
       if (p.title) next.title = p.title.to
@@ -398,7 +447,7 @@ function onIssue(s: Replica, e: LogEvent): Replica {
       break
     }
   }
-  return withHistory({ ...s, requests, mentions, issues: { ...s.issues, [key]: next } }, key, e)
+  return withHistory({ ...s, requests, mentions, files, issues: { ...s.issues, [key]: next } }, key, e)
 }
 
 /** The answer an event carries: values or own words, by the event's actor at its time. */

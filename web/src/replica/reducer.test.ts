@@ -618,3 +618,84 @@ describe('agent access', () => {
     expect(r.projects.p1).toMatchObject({ agent_access: 'selected', agents: ['a1'] })
   })
 })
+
+describe('files on issues', () => {
+  const file = (id: string, key = 'ZIR-1', extra: object = {}) => ({
+    id,
+    issue_key: key,
+    name: `${id}.png`,
+    size: 70,
+    type: 'image/png',
+    sha256: 'f'.repeat(64),
+    by: 'u1',
+    at: 1_500,
+    ...extra,
+  })
+  const added = (id: string, key = 'ZIR-1', extra: object = {}) => ev('attachment.added', file(id, key, extra), { issue_key: key })
+
+  it('shows a file once it is added, and lists the event in the issue history', () => {
+    const r = applyEvent(withIssue(), added('a_1'))
+    expect(r.files['a_1']).toEqual(file('a_1'))
+    expect(r.history['ZIR-1']!.map((e) => e.kind)).toEqual(['issue.created', 'attachment.added'])
+  })
+
+  it('takes a removed file away, and puts it back when it is restored', () => {
+    let r = applyEvents(withIssue(), [added('a_1'), added('a_2')])
+    r = applyEvent(r, ev('attachment.removed', file('a_1'), { issue_key: 'ZIR-1' }))
+    expect(Object.keys(r.files)).toEqual(['a_2'])
+    r = applyEvent(r, ev('attachment.restored', file('a_1'), { issue_key: 'ZIR-1' }))
+    expect(Object.keys(r.files).sort()).toEqual(['a_1', 'a_2'])
+    expect(r.history['ZIR-1']!.map((e) => e.kind).slice(-2)).toEqual(['attachment.removed', 'attachment.restored'])
+  })
+
+  it('a comment that names files takes them: they now belong to it', () => {
+    let r = applyEvents(withIssue(), [added('a_1'), added('a_2')])
+    r = applyEvent(r, ev('comment.created', { id: 'c1', body: 'here', mentions: [], attachments: ['a_1'] }, { issue_key: 'ZIR-1' }))
+    expect(r.files['a_1']!.comment_id).toBe('c1')
+    expect(r.files['a_2']!.comment_id).toBeUndefined()
+  })
+
+  it('a file restored after it left a comment is still on that comment', () => {
+    let r = applyEvents(withIssue(), [added('a_1', 'ZIR-1', { comment_id: 'c1' })])
+    r = applyEvent(r, ev('attachment.removed', file('a_1', 'ZIR-1', { comment_id: 'c1' }), { issue_key: 'ZIR-1' }))
+    r = applyEvent(r, ev('attachment.restored', file('a_1', 'ZIR-1', { comment_id: 'c1' }), { issue_key: 'ZIR-1' }))
+    expect(r.files['a_1']!.comment_id).toBe('c1')
+  })
+
+  it('reads the files of a snapshot, and an old snapshot has none', () => {
+    const snapshot: Snapshot = { seq: 3, members: [], projects: [], epics: [], labels: [], issues: [], attachments: [file('a_1')] }
+    expect(Object.keys(fromSnapshot(snapshot).files)).toEqual(['a_1'])
+    const { attachments: _none, ...old } = snapshot
+    expect(fromSnapshot(old).files).toEqual({})
+  })
+
+  it('a deleted issue takes its files, and its restore brings them back', () => {
+    let r = applyEvents(EMPTY_REPLICA, [issueCreated('ZIR-1'), issueCreated('ZIR-2'), added('a_1'), added('a_2', 'ZIR-2')])
+    const was = { issue: issue(r), requests: [], links: [], mentions: [], attachments: [{ seq: 9, ...file('a_1') }] }
+    r = applyEvent(r, ev('issue.deleted', { key: 'ZIR-1', title: 'First', project_id: 'p1' }, { issue_key: 'ZIR-1' }))
+    expect(Object.keys(r.files)).toEqual(['a_2'])
+    r = applyEvent(r, ev('issue.restored', was, { issue_key: 'ZIR-1' }))
+    expect(r.files['a_1']).toEqual(file('a_1'))
+  })
+
+  it('a deleted project takes the files of its issues, and its restore brings them back', () => {
+    const project = { id: 'p1', key: 'ZIR', name: 'Zirkular', next_number: 3, created_at: 900 }
+    let r = applyEvents(EMPTY_REPLICA, [
+      ev('project.created', { id: 'p1', key: 'ZIR', name: 'Zirkular' }),
+      ev('project.created', { id: 'p2', key: 'OTH', name: 'Other' }),
+      issueCreated('ZIR-1'),
+      issueCreated('OTH-1', { project_id: 'p2' }),
+      added('a_1'),
+      added('a_2', 'OTH-1'),
+    ])
+    const slice = { issue: issue(r), requests: [], links: [], mentions: [], attachments: [{ seq: 9, ...file('a_1') }] }
+    r = applyEvent(r, ev('project.deleted', { id: 'p1', key: 'ZIR', name: 'Zirkular', issues: 1 }))
+    expect(Object.keys(r.files)).toEqual(['a_2'])
+    r = applyEvent(r, ev('project.restored', { id: 'p1', project, epics: [], issues: [slice] }))
+    expect(Object.keys(r.files).sort()).toEqual(['a_1', 'a_2'])
+  })
+
+  it('are kinds this bundle knows, so a cache is not dropped for them', () => {
+    for (const kind of ['attachment.added', 'attachment.removed', 'attachment.restored']) expect(isKnownKind(kind)).toBe(true)
+  })
+})

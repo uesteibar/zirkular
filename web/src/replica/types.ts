@@ -170,6 +170,23 @@ export type IssueLink = { kind: LinkKind; from: string; to: string }
 /** `from`'s description (no `comment_id`) or one of its comments names the issue `to`. */
 export type Mention = { from: string; to: string; comment_id: string | null; actor: string; at: number }
 
+/**
+ * A file attached to an issue, as the log holds it: metadata only. The bytes are fetched by URL when shown and
+ * never kept here. `comment_id` is set once a comment has taken the file.
+ */
+export type IssueFile = {
+  id: string
+  issue_key: string
+  comment_id?: string | null
+  name: string
+  size: number
+  /** Decided by the server from the bytes. */
+  type: string
+  sha256: string
+  by: string
+  at: number
+}
+
 /** The whole read model at one point of the log. */
 export type Replica = {
   /** The seq of the last event applied. */
@@ -182,6 +199,8 @@ export type Replica = {
   requests: Record<string, AgentRequest>
   links: IssueLink[]
   mentions: Mention[]
+  /** Every file on an issue, by id. */
+  files: Record<string, IssueFile>
   /** What happened to each issue, oldest first, reorders left out. Filled as issues are opened and as events arrive. */
   history: Record<string, LogEvent[]>
 }
@@ -197,6 +216,8 @@ export type Snapshot = {
   requests?: ServerRequest[]
   links?: IssueLink[]
   mentions?: Mention[]
+  /** The files on issues. Their `url` and `markdown` are not kept: the replica builds links from the id. */
+  attachments?: IssueFile[]
 }
 
 /** A request as the server reads it. */
@@ -212,5 +233,6 @@ export const EMPTY_REPLICA: Replica = {
   requests: {},
   links: [],
   mentions: [],
+  files: {},
   history: {},
 }
