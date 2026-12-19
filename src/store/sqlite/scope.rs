@@ -33,16 +33,27 @@ fn sees_project(reader: usize) -> String {
     )
 }
 
+/// Kinds of events only their actor ever sees, whatever their scope: a
+/// member's own Inbox marks.
+const PRIVATE_KINDS: &[&str] = &[events::INBOX_MARKED];
+
 /// The events a reader may see, as a SQL condition on `events` aliased `e`,
-/// for the reader bound to `?{reader}`.
+/// for the reader bound to `?{reader}`. The sync stream and the feed both read
+/// through it.
 pub fn visible_events(reader: usize) -> String {
     format!(
-        "(e.scope IS NULL
-          OR e.scope IN (SELECT id FROM
-                           (SELECT id, owner_id, agents_restricted FROM projects
-                            UNION ALL SELECT id, owner_id, agents_restricted FROM deleted_projects)
-                         WHERE {sees})
-          OR (e.kind = '{removed}' AND json_extract(e.payload, '$.member') = ?{reader}))",
+        "((e.kind NOT IN ({private}) OR e.actor = ?{reader})
+          AND (e.scope IS NULL
+               OR e.scope IN (SELECT id FROM
+                                (SELECT id, owner_id, agents_restricted FROM projects
+                                 UNION ALL SELECT id, owner_id, agents_restricted FROM deleted_projects)
+                              WHERE {sees})
+               OR (e.kind = '{removed}' AND json_extract(e.payload, '$.member') = ?{reader})))",
+        private = PRIVATE_KINDS
+            .iter()
+            .map(|k| format!("'{k}'"))
+            .collect::<Vec<_>>()
+            .join(", "),
         sees = sees_project(reader),
         removed = events::PROJECT_AGENT_REMOVED,
     )
