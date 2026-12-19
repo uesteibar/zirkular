@@ -10,6 +10,7 @@ import type { IssueFile } from '../replica/types'
 import { Icon } from '../ui/icons'
 import { pickFiles } from '../ui/pickFiles'
 import { SendButton } from './composerParts'
+import { useReply } from './replyTarget'
 
 /** A file uploaded for this comment, and whether the text shows it (a picture pasted in) or a chip does. */
 type Held = { file: IssueFile; inline: boolean }
@@ -20,6 +21,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
   const [held, setHeld] = useState<Held[]>([])
   const heldNow = useRef(held)
   heldNow.current = held
+  const reply = useReply((s) => (s.target?.issueKey === issueKey ? s.target : null))
   const going = useUploads((s) => s.items).filter((u) => u.issue_key === issueKey && u.held)
 
   // Files never sent with a comment are not kept: leaving the page, or the box, takes them back.
@@ -40,6 +42,14 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
   })
   const chips = (all: Held[]) => all.filter((h) => !h.inline)
   const shown = chips(held)
+  const box = useRef<HTMLDivElement>(null)
+
+  // Choosing a comment to answer brings the box into view with the caret in it.
+  useEffect(() => {
+    if (!reply || !editor) return
+    editor.commands.focus('end')
+    box.current?.closest('.composer-box')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [reply?.id, editor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = () => {
     if (!editor || going.length) return
@@ -51,7 +61,8 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
     editor.commands.clearContent(true)
     setEmpty(true)
     setHeld([])
-    void addComment(issueKey, body, kept.map((h) => h.file.id))
+    void addComment(issueKey, body, kept.map((h) => h.file.id), reply ? { id: reply.id, author: reply.author } : undefined)
+    useReply.getState().cancel()
     releaseFiles(kept.map((h) => h.file.id))
     discardHeld(dropped.map((h) => h.file.id))
   }
@@ -66,7 +77,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
   }
 
   return (
-    <div className="composer-main">
+    <div className="composer-main" ref={box}>
       {(shown.length > 0 || going.length > 0) && (
         <ul className="composer-files" aria-label="Files for this comment">
           {shown.map(({ file }) => (

@@ -36,10 +36,12 @@
 
 /* ── the comment box: one line, grows while typing ── */
 .composer{display:flex;align-items:flex-end;margin-top:16px}
-.composer-box > .av{flex:none;margin-bottom:2px;align-self:flex-end}
+.composer-in > .av{flex:none;margin-bottom:2px;align-self:flex-end}
 .send-wrap{flex:none;display:grid}
 .send:disabled{pointer-events:none}
-.composer-box{flex:1;min-width:0;display:flex;align-items:flex-end;gap:8px;min-height:40px;padding:4px 4px 4px 6px;border:1px solid var(--line2);border-radius:20px;background:#fff;transition:border-color .15s,box-shadow .15s}
+.composer-box{flex:1;min-width:0;display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:20px;background:#fff;transition:border-color .15s,box-shadow .15s,border-radius .15s}
+.composer-box.replying{border-radius:14px}
+.composer-in{display:flex;align-items:flex-end;gap:8px;min-height:40px;padding:4px 4px 4px 6px}
 .composer-box:focus-within{border-color:#c9c9cf;box-shadow:0 0 0 3px #f1f1f3}
 .composer-main{flex:1;min-width:0;display:flex;flex-direction:column}
 .composer-row{display:flex;align-items:flex-end;gap:8px}
@@ -47,6 +49,31 @@
 .attach:hover{background:var(--hover);color:var(--t1)}
 .attach:disabled{cursor:default;color:var(--t4);pointer-events:none}
 .attach:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
+/* ── answering a comment: the icon in the header, the quote on the reply, the bar over the box ── */
+.card-h.cm{min-height:31px;padding:6px 6px 0 12px;flex-wrap:nowrap}
+.card-h.cm > span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.reply-btn{all:unset;box-sizing:border-box;flex:none;margin-left:auto;width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--t3);cursor:pointer;opacity:0;transition:opacity .12s,background .12s,color .12s}
+.reply-btn .i{width:15px;height:15px}
+.block:hover .reply-btn,.block:focus-within .reply-btn,.reply-btn:focus-visible{opacity:1}
+.reply-btn:hover{background:var(--hover);color:var(--t1)}
+.reply-btn:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
+@media (hover:none) and (pointer:coarse),(max-width:760px){.reply-btn{opacity:1}}
+.quote{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:6px;max-width:100%;margin:2px 0 6px;padding:1px 8px;border-left:2px solid var(--line2);font-size:var(--fs-sm);line-height:20px;color:var(--t3);transition:color .12s,border-color .12s}
+button.quote{cursor:pointer}
+button.quote:hover{color:var(--t2);border-left-color:#c9c9cf}
+button.quote:focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-radius:2px}
+.quote .who{flex:none;color:var(--t2);font-weight:500}
+.quote .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.replybar{display:flex;align-items:center;gap:6px;margin:6px 6px 0;padding:4px 4px 4px 10px;border-radius:9px;background:var(--wash);font-size:var(--fs-sm);color:var(--t3);overflow:hidden}
+.replybar .i{flex:none;width:14px;height:14px}
+.replybar .lbl{flex:none}
+.replybar .lbl b{color:var(--t2);font-weight:500}
+.replybar .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t4)}
+.replybar .x{all:unset;box-sizing:border-box;flex:none;margin-left:auto;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:var(--t3);cursor:pointer}
+.replybar .x:hover{background:var(--hover);color:var(--t1)}
+.replybar .x:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
+.replybar .x .i{width:13px;height:13px}
+
 .composer-files{list-style:none;margin:0;padding:8px 8px 4px 0;display:flex;flex-wrap:wrap;gap:6px}
 .composer-chip{position:relative;display:flex;align-items:center;gap:6px;max-width:100%;height:var(--h-chip);padding:0 4px 0 8px;border:1px solid var(--line2);border-radius:var(--h-chip);background:var(--wash);font-size:var(--fs-xs);color:var(--t2);overflow:hidden}
 .composer-chip .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -92,8 +119,9 @@
   .mprops{margin:0 0 14px}
   .composer{position:sticky;bottom:0;z-index:5;margin:12px -16px -32px;padding:10px 16px 12px;background:linear-gradient(rgba(255,255,255,0),#fff 14px)}
   .tl-h + .composer{margin:0 -16px 4px}
-  .composer-box > .av{display:none}
-  .composer-box{min-height:44px;border-radius:22px;padding-left:16px}
+  .composer-in > .av{display:none}
+  .composer-box{border-radius:22px}
+  .composer-in{min-height:44px;padding-left:16px}
   .send{width:36px;height:36px}
   .composer-text{font-size:16px}
   .copy-btn{display:none!important}

@@ -4,13 +4,14 @@ import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
 import { COMPLEXITY_LABEL, pauseOffered, STATUS_LABEL } from '../replica/select'
 import { loadHistory, useReplica } from '../replica/store'
-import type { Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
+import type { CommentPayload, Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
 import { Sep, Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
 import { copyText } from '../ui/clipboard'
 import { Icon, StatusIcon } from '../ui/icons'
 import { openMenu } from '../ui/menu'
 import { Av, AvLink, Mention, NameLink, useMember } from '../ui/people'
+import { plainText } from '../ui/plainText'
 import { Rich } from '../ui/rich'
 import { isMobile, usePhone, useUi } from '../ui/state'
 import { openDuePicker } from '../ui/DueDatePicker'
@@ -22,6 +23,9 @@ import { ClaimLine } from './Claim'
 import { MenuButton } from './IssueRow'
 import { NotFound } from './NotFound'
 import { Composer } from './Composer'
+import { flashCard } from './flash'
+import { useReply } from './replyTarget'
+import { KIND } from '../replica/reducer'
 import { BundleCard, LINE_ATTR, OPEN_LINE } from './BundleCard'
 import { ReqCard } from './requests'
 import { askers, waitingBanners } from './requestGroups'
@@ -267,18 +271,67 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
   )
 }
 
-function CommentCard({ ev }: { ev: LogEvent }) {
+const COMMENT_ID_PREFIX = 'cm-'
+
+/** Scrolls to a comment and flashes its card. */
+function jumpToComment(id: string) {
+  const el = document.getElementById(COMMENT_ID_PREFIX + id)
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  flashCard(el)
+}
+
+/** One line on a reply: who it answers and the start of that comment. A comment the replica lacks shows no link. */
+function ReplyQuote({ replyTo, author, original }: { replyTo: string; author: string; original: LogEvent | undefined }) {
+  const members = useReplica((s) => s.view.members)
+  const who = members[author]?.short ?? 'someone'
+  if (!original) {
+    return (
+      <div className="quote">
+        <span className="who">{who}</span>
+      </div>
+    )
+  }
+  const text = plainText(original.payload.body, (id) => members[id]?.short)
   return (
-    <div className="block">
+    <button type="button" className="quote" onClick={() => jumpToComment(replyTo)} title={`Go to ${who}'s comment`}>
+      <span className="who">{who}</span>
+      <span className="txt">{text}</span>
+    </button>
+  )
+}
+
+function CommentCard({ ev }: { ev: LogEvent }) {
+  const p: CommentPayload & { local?: boolean } = ev.payload
+  const members = useReplica((s) => s.view.members)
+  const original = useReplica((s) =>
+    p.reply_to ? s.view.history[ev.issue_key ?? '']?.find((e) => e.kind === KIND.commentCreated && e.payload.id === p.reply_to) : undefined,
+  )
+  const name = members[ev.actor]?.short ?? 'someone'
+  const reply = () =>
+    useReply.getState().reply({
+      issueKey: ev.issue_key ?? '',
+      id: p.id,
+      author: ev.actor,
+      text: plainText(p.body, (id) => members[id]?.short),
+    })
+  return (
+    <div className="block" id={COMMENT_ID_PREFIX + p.id}>
       <AvLink id={ev.actor} size="s28" />
       <div className="card">
-        <div className="card-h">
+        <div className="card-h cm">
           <NameLink id={ev.actor} />
           <span data-tip={abs(ev.at)}>· {rel(ev.at)}</span>
+          {!p.local && (
+            <button type="button" className="reply-btn" aria-label={`Reply to ${name}`} data-tip="Reply" onClick={reply}>
+              <Icon name="reply" />
+            </button>
+          )}
         </div>
         <div className="card-b">
-          <Rich text={ev.payload.body} />
-          <CommentFiles comment={ev.payload.id} body={ev.payload.body} />
+          {p.reply_to && <ReplyQuote replyTo={p.reply_to} author={original?.actor ?? p.reply_to_author ?? ''} original={original} />}
+          <Rich text={p.body} />
+          <CommentFiles comment={p.id} body={p.body} />
         </div>
       </div>
     </div>
@@ -293,10 +346,7 @@ function jumpToRequest(id: string) {
   const block = inBundle ? el.closest('.block') : el
   if (inBundle) el.dispatchEvent(new CustomEvent(OPEN_LINE, { bubbles: true, detail: { id } }))
   else el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  block?.querySelector('.card')?.animate([{ boxShadow: '0 0 0 4px #e4e4e8' }, { boxShadow: '0 0 0 0 #e4e4e8' }], {
-    duration: 1200,
-    easing: 'cubic-bezier(.22,1,.36,1)',
-  })
+  flashCard(block)
 }
 
 function Banners({ issue, me }: { issue: IssueT; me: string }) {
