@@ -16,7 +16,7 @@
 .md-list li{margin:2px 0}
 .md-quote{margin:0 0 10px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);color:var(--t3)}
 .md-pre{margin:0 0 10px;padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px;font:var(--fs-sm)/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
-.desc a,.card-b a,.req-body a,.ib-body a{color:var(--t1);text-decoration-color:#b4b4bb;text-underline-offset:2px}
+.desc a,.card-b a,.req-body a,.ib-body a,.rq-text a{color:var(--t1);text-decoration-color:#b4b4bb;text-underline-offset:2px;overflow-wrap:anywhere}
 
 /* A picture or video of an issue's file, on its own line at the width of the text. */
 .md-file{display:block;max-width:100%;margin:8px 0}
