@@ -28,6 +28,13 @@ Wake-ups: when a turn has ended but the issue still carries the zk-auto claim
 comment, an answered request, a pause, a status change or a settled text edit
 on that issue resumes the session with a digest of what happened. Events that
 arrive while zk-auto follows a turn of that session wait until it ends.
+
+Mentions: a comment by someone else that mentions this agent or replies to one of its
+comments, on an issue it holds no `hermes:KEY` claim on, starts the issue's session (or
+resumes the one titled KEY) to answer it with `reply_to`. No claim is made: the session
+claims only if it takes on the work. A claim of this member for another session is left
+alone. These turns run outside --max-running, never beside a live turn of the same issue
+(the mention waits in pending.json).
 --max-running counts sessions on a zk-auto turn plus sessions that own a live
 notifying background process; a session idle while it waits on a person costs
 nothing.
@@ -120,6 +127,18 @@ zk-auto resumed this session: something happened on Zirkular issue {key} after y
 - Your claim on {key} is still live: session `{session}`, label `{label}`.
 
 Read the full current state first (the issue, and the answers to your requests): you may already have handled some of these events. Then continue the issue as the Zirkular skill says. A question about how something looks, moves or reads goes to the human as `variants` with an `image` or a `demo` per option, not a plain `choice`; without `ask_human` or `attach_file`, use REST (`POST /api/attachments` with `{{"html": ..., "name": ...}}`, then `POST /api/issues/{key}/requests` with `{{to, title, blocks}}`). When you must wait on a person again, keep the claim and end your turn; zk-auto wakes you again.
+"""
+
+MENTION_PROMPT = """\
+zk-auto started this turn because a comment on Zirkular issue {key} is addressed to you.
+
+{digest}
+
+- Board: {board}
+- zk-auto did not claim {key} for you. If you take on work here, the claim is yours to make: session `{session}`, label `{label}`, TTL 24 h.
+
+Read the issue and its comments first, and the Zirkular skill served by the zirkular MCP server. Answer with `add_comment` on {key} and `reply_to` set to the id of the comment that addressed you (named above), even if the answer is "not now". Without `add_comment`, use REST: `POST {board}/api/issues/{key}/comments` with `{{"body": "...", "reply_to": "<comment id>"}}`.
+The comment may ask for work. You may do it as after a normal start. Claim {key} only if you take it on; if the claim is refused (409), someone else holds it: still answer the comment and leave the work to them. A decision only a human can take goes to that human's Zirkular inbox as a request on {key}. When you must wait on a person, keep your claim (if any) and end your turn.
 """
 
 # Event kinds that wake an idle session (same set as zk-wait, filtered per issue).
@@ -246,6 +265,15 @@ def is_wake_event(event, me_id):
     return False
 
 
+def is_mention_trigger(event, me_id):
+    """True for a comment by someone else that names ``me_id`` in `mentions` or replies to one of its
+    comments (`reply_to_author`). Read from the payload: no lookups."""
+    p = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    mentions = p.get("mentions")
+    return (event.get("kind") == "comment.created" and event.get("actor") != me_id
+            and (p.get("reply_to_author") == me_id or (isinstance(mentions, list) and me_id in mentions)))
+
+
 def excerpt(text, limit=200):
     text = " ".join(str(text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
@@ -290,11 +318,16 @@ def answer_summary(payload):
     return excerpt(" · ".join(parts) or "answered")
 
 
-def describe(event, names):
+def describe(event, names, me_id=None):
     """One digest line for a wake event."""
     kind = event.get("kind")
     p = event.get("payload") if isinstance(event.get("payload"), dict) else {}
     who = names.get(event.get("actor"), event.get("actor") or "someone")
+    if kind == "comment.created" and me_id and is_mention_trigger(event, me_id):
+        what = (f"replied to your comment {p.get('reply_to')} with comment {p.get('id')}"
+                if p.get("reply_to_author") == me_id else f"mentioned you in comment {p.get('id')}")
+        return (f'- {who} {what}: "{excerpt(p.get("body"))}". '
+                f"Answer it with `add_comment` and `reply_to` set to {p.get('id')}.")
     if kind == "comment.created":
         return f'- {who} commented: "{excerpt(p.get("body"))}"'
     if kind == "request.answered":
@@ -645,6 +678,11 @@ def render_wake(args, key, lines, board_url):
         key=key, digest="\n".join(lines), board=board_url, session=session_id(args, key), label=args.label)
 
 
+def render_mention(args, key, lines, board_url):
+    return MENTION_PROMPT.format(
+        key=key, digest="\n".join(lines), board=board_url, session=session_id(args, key), label=args.label)
+
+
 def spawn(args, key, prompt):
     """Write the turn's prompt, then run the harness for ``key`` in a detached ``_run``."""
     run_dir = args.state_dir / key
@@ -740,34 +778,80 @@ def start(args, board, issue, names):
     return True
 
 
+def mention_verdict(args, board, key, me_id):
+    """What a mention on ``key`` (an issue this agent holds no zk-auto claim on) calls for:
+    "answer", or "leave" when this member claimed it for a session of its own. Another member's
+    claim and a stale one do not stop an answer. None: the issue cannot be read."""
+    try:
+        claim = ((board.call("GET", f"/api/issues/{key}") or {}).get("issue") or {}).get("claim") or {}
+    except ApiError as e:
+        if e.status == 404:
+            return None
+        raise
+    if (claim.get("member") == me_id and claim.get("session") != session_id(args, key)
+            and not claim.get("stale")):
+        return "leave"
+    return "answer"
+
+
+def stored_mention_lists(args, claimed):
+    """{key: pending list} for every issue folder that holds a pending list and is not ``claimed``."""
+    found = {}
+    if args.state_dir.is_dir():
+        for d in sorted(args.state_dir.iterdir()):
+            if d.name not in claimed and (d / "pending.json").is_file():
+                found[d.name] = read_json(d / "pending.json", [])
+    return found
+
+
 def collect_wakes(args, board, claimed, save):
     """Read the feed since the saved cursor and add wake events on ``claimed`` issues to
-    each issue's pending list. Returns {key: [digest lines]} of everything pending.
+    each issue's pending list. Comments that mention this agent or reply to it, on issues not in
+    ``claimed``, go to the pending list of that issue as mentions, unless this member claimed the
+    issue for another session. Returns ({key: [digest lines]}, {key: [mention entries]}).
 
     The first run only records the feed end: it never replays old events."""
     cursor_file = args.state_dir / "feed.cursor"
     cursor = read_json(cursor_file, None)
     pending = {k: read_json(args.state_dir / k / "pending.json", []) for k in claimed}
+    others = stored_mention_lists(args, claimed)
+
+    def result():
+        mentions = {k: [e for e in v if isinstance(e, dict) and e.get("mention")] for k, v in others.items()}
+        return ({k: [e["line"] for e in v] for k, v in pending.items() if v},
+                {k: v for k, v in mentions.items() if v})
+
     if not isinstance(cursor, int):
         _, end = board.feed(0)
         if save:
             write_json(cursor_file, end)
-        return {k: [e["line"] for e in v] for k, v in pending.items() if v}
+        return result()
     events, nxt = board.feed(cursor)
     me_id = board.me()["id"]
-    added = set()
+    added, verdicts = set(), {}
     for e in sorted(events, key=lambda e: e.get("seq", 0)):
         key = e.get("issue_key")
-        if key in claimed and is_wake_event(e, me_id):
-            if all(p.get("seq") != e.get("seq") for p in pending[key]):
-                pending[key].append({"seq": e.get("seq"), "line": describe(e, board.names())})
+        if key in claimed:
+            if is_wake_event(e, me_id) and all(p.get("seq") != e.get("seq") for p in pending[key]):
+                pending[key].append({"seq": e.get("seq"), "line": describe(e, board.names(), me_id)})
                 added.add(key)
+        elif is_mention_trigger(e, me_id) and (not args.project or project_key(key) == args.project):
+            if key not in verdicts:
+                verdicts[key] = mention_verdict(args, board, key, me_id)
+                if verdicts[key] == "leave":
+                    log(f"{key}: mentioned, but this agent holds a claim for another session; left alone")
+            if verdicts[key] == "answer":
+                entries = others.setdefault(key, read_json(args.state_dir / key / "pending.json", []))
+                if all(p.get("seq") != e.get("seq") for p in entries):
+                    entries.append({"seq": e.get("seq"), "line": describe(e, board.names(), me_id), "mention": True,
+                                    "by": board.names().get(e.get("actor"), e.get("actor") or "someone")})
+                    added.add(key)
     if save:
         for key in added:
             (args.state_dir / key).mkdir(parents=True, exist_ok=True)
-            write_json(args.state_dir / key / "pending.json", pending[key])
+            write_json(args.state_dir / key / "pending.json", pending[key] if key in pending else others[key])
         write_json(cursor_file, nxt)
-    return {k: [e["line"] for e in v] for k, v in pending.items() if v}
+    return result()
 
 
 def wake(args, board, key, lines):
@@ -777,6 +861,16 @@ def wake(args, board, key, lines):
     if pending_file.exists():
         pending_file.unlink()
     log(f"{key}: {len(lines)} event(s) while idle; resuming session '{title(args, key)}' (pid {pid})")
+    return True
+
+
+def answer_mention(args, board, key, entries):
+    """Start or resume the session of ``key`` to answer the pending mentions, then clear them."""
+    pid = spawn(args, key, render_mention(args, key, [e["line"] for e in entries], board.url))
+    pending_file = args.state_dir / key / "pending.json"
+    if pending_file.exists():
+        pending_file.unlink()
+    log(f"{key}: {len(entries)} mention(s) to answer; session '{title(args, key)}' (pid {pid})")
     return True
 
 
@@ -848,6 +942,7 @@ def run_one(args, board, harness):
     log(f"{key}: {'resuming session ' + resume.id if resume else 'new session'}: {' '.join(cmd)}")
     if resume:
         link_claim(args, board, harness, key, resume.id)
+    sid = resume.id if resume else None
     with open(run_dir / "hermes.log", "ab") as out:
         out.write(f"\n=== {time.strftime('%F %T')} zk-auto start {key}\n".encode())
         out.flush()
@@ -857,14 +952,16 @@ def run_one(args, board, harness):
         for line in child.stdout:
             out.write(line)
             out.flush()
-            sid = None if named else harness.new_session_id(line)
-            if sid:
-                named = True
+            new = None if named else harness.new_session_id(line)
+            if new:
+                named, sid = True, new
                 link_claim(args, board, harness, key, sid)
                 log(f"{key}: session {sid} titled '{name}'" if harness.name_session(sid, name)
                     else f"{key}: could not title session {sid}")
         code = child.wait()
     log(f"{key}: {harness.label} exited {code}")
+    if sid:
+        link_claim(args, board, harness, key, sid)  # a claim the session made itself has no link yet
     if code != 0:
         release_failed_claim(args, board, key, f"exit {code}", run_dir / "hermes.log")
     return code
@@ -872,11 +969,17 @@ def run_one(args, board, harness):
 
 def link_claim(args, board, harness, key, sid):
     """Once the session id is known, renew the claim with the link to that session. The server
-    keeps the link on later renewals that omit it, so this is the only call that sends it."""
+    keeps the link on later renewals that omit it, so this is the only call that sends it.
+    Only a claim this agent holds for this session gets it: a session that answered a mention
+    without taking on the work holds none, and one must not be made for it."""
     url = harness.session_url(sid)
     if not url:
         return
     try:
+        claim = ((board.call("GET", f"/api/issues/{key}") or {}).get("issue") or {}).get("claim") or {}
+        if (claim.get("member") != board.me()["id"] or claim.get("session") != session_id(args, key)
+                or claim.get("stale") or claim.get("url") == url):
+            return
         board.call("POST", f"/api/issues/{key}/claim",
                    {"session": session_id(args, key), "label": args.label, "ttl_secs": CLAIM_TTL, "url": url})
     except ApiError as e:
@@ -891,10 +994,10 @@ def one_pass(args, board, harness, dry=False):
                if (i.get("claim") or {}).get("session") == session_id(args, i["key"])}
     waiting = board.waiting(args.project, args.status)
     names = board.project_names() if waiting else {}
-    pending = collect_wakes(args, board, set(claimed), save=not dry)
+    pending, mentions = collect_wakes(args, board, set(claimed), save=not dry)
     live = live_runs(args)                          # a zk-auto run follows a turn of this session
     watch = watching(args, harness, set(claimed))   # the session waits on its own background work
-    busy = live | watch
+    busy = (live & set(claimed)) | watch            # a turn that only answers a mention takes no slot
     free = max(0, args.max_running - len(busy))
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
@@ -908,6 +1011,10 @@ def one_pass(args, board, harness, dry=False):
             free -= 1
         else:
             queued_wakes.append(key)
+    # A mention is answered outside the slot limit, but never beside a live turn of that issue, and
+    # never on an issue that starts now (its pending mention then goes out as a wake).
+    starting = {i["key"] for i in waiting[:free] if i["key"] not in live}
+    to_answer = [k for k in sorted(mentions) if k not in live and k not in starting]
     if dry:
         print(f"board {board.url} · project {args.project or 'all'} · "
               f"busy {len(busy)}/{args.max_running} · zk-auto claims {len(claimed)}")
@@ -927,15 +1034,24 @@ def one_pass(args, board, harness, dry=False):
             print(f"  {'would wake' if key in woken else 'queued wake'} {key}:")
             for line in pending[key]:
                 print(f"    {line}")
+        for key in sorted(mentions):
+            who = ", ".join(dict.fromkeys(e.get("by") or "someone" for e in mentions[key]))
+            if key in to_answer:
+                print(f"  would answer mention {key} (by {who})")
+            else:
+                print(f"  mention {key} (by {who}) waits: " + ("its zk-auto turn runs" if key in live else "the issue starts first"))
         archive_done(args, board, harness, live, dry=True)
-        if not claimed and not waiting:
+        if not claimed and not waiting and not mentions:
             print("  nothing waits for this agent")
         return
     for key in woken:
         wake(args, board, key, pending[key])
     started = len(woken)
     for issue in waiting[:free]:
-        started += start(args, board, issue, names)
+        if issue["key"] not in live:  # a turn that answers a mention still runs there
+            started += start(args, board, issue, names)
+    for key in to_answer:
+        started += answer_mention(args, board, key, mentions[key])
     archive_done(args, board, harness, live)
     queued = sorted([f"wake {k}" for k in queued_wakes] + [i["key"] for i in waiting[free:]])
     if queued and queued != getattr(args, "_queued", None):

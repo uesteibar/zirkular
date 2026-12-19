@@ -25,6 +25,15 @@ Two Zirkular projects with the same name share one Hermes project.
 The prompt names no one: it gives the claim, says to read the Zirkular skill from the zirkular MCP server, and sends decisions only a human can take to that human's inbox as a request. It also carries one rule for how to ask: a question about how something looks, moves or reads is shown (`variants` with an `image` or a `demo`, `compare`, `draft`), not asked as a plain `choice`, with the REST routes (`POST /api/attachments`, `POST /api/issues/{key}/requests`) for a session whose tool list lacks `ask_human` or `attach_file`. The wake prompt repeats it in one sentence.
 Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {title} {project} {link} {board} {session} {label}`).
 
+## Mentions and replies
+
+A comment by someone else that mentions the agent, or replies to one of its comments (`mentions` or `reply_to_author` in the event), is answered. Description mentions are not comments and do not count.
+- The agent holds the issue as `hermes:KEY`: the session wakes with a digest line that says who mentioned or replied and to answer with `reply_to`. Same as any wake, so a comment is never delivered twice.
+- This member holds it for another session (`chat:...`): left alone, one log line.
+- No claim, a stale one, or another member's: zk-auto starts the issue's session, or resumes the one titled `KEY`. It makes no claim. The session claims `hermes:KEY` itself only if it takes on the work, and answers even when the claim is refused (409).
+- These turns run outside `--max-running`. A mention that arrives during a live turn of that issue waits in `KEY/pending.json`. If the issue is started while a mention waits, the mention goes out as a wake after that turn.
+- `status` lists `would answer mention KEY (by Name)`. When the issue later goes to Todo for the agent, the normal start resumes the same session by title. Done archives it as before.
+
 ## Router: a model and effort per issue
 
 By default every new session uses `--model` or the profile's own model. `--router CMD` lets a command of yours choose, for each new session, from the issue itself, for example from its `complexity` (`trivial`, `mid`, `deep`, or none).

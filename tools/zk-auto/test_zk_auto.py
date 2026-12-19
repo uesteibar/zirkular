@@ -22,6 +22,7 @@ PROFILE = "agent-a"
 TOKEN = "zkt_test_secret_token"
 ME = "m_agent"
 HUMAN = "u_human"
+OTHER = "u_other"
 SESSION_PROMPT_WAIT = 15
 
 FAKE_HERMES = r'''#!__PYTHON__
@@ -211,8 +212,8 @@ class FakeBoard:
         self.issues[key] = {"key": key, "number": number, "title": title or f"Issue {key}", "status": status,
                             "rank": rank or f"a{number:03}", "paused_at": None, "claim": claim, **more}
 
-    def add_event(self, key, kind, **payload):
-        self.events.append({"seq": len(self.events) + 1, "issue_key": key, "kind": kind, "actor": HUMAN,
+    def add_event(self, key, kind, actor=HUMAN, **payload):
+        self.events.append({"seq": len(self.events) + 1, "issue_key": key, "kind": kind, "actor": actor,
                             "payload": payload})
 
     def calls(self, method, suffix):
@@ -224,7 +225,7 @@ class FakeBoard:
         if path == "/api/projects":
             return 200, self.projects
         if path == "/api/members":
-            return 200, [{"id": HUMAN, "name": "Alex", "short": "Alex"}]
+            return 200, [{"id": HUMAN, "name": "Alex", "short": "Alex"}, {"id": OTHER, "name": "Sam", "short": "Sam"}]
         if path == "/api/issues" and method == "GET":
             found = [i for i in self.issues.values()
                      if (q.get("status") in (None, i["status"]))
@@ -244,7 +245,8 @@ class FakeBoard:
                     return 409, {"error": "claimed"}
                 # Like the server: a renewal without a url keeps the held one.
                 url = body.get("url") or (held or {}).get("url")
-                issue["claim"] = {"session": body["session"], "label": body["label"], "url": url, "stale": False}
+                issue["claim"] = {"member": ME, "session": body["session"], "label": body["label"], "url": url,
+                                  "stale": False}
                 return 200, {"issue": issue}
             if path.endswith("/claim") and method == "DELETE":
                 issue["claim"] = None
@@ -343,7 +345,7 @@ class ZkAutoCase(unittest.TestCase):
         return [c for c in self.board.calls("POST", "/claim") if "url" not in c["body"]]
 
     def claim(self, key, label="zk-auto", prefix=""):
-        return {"session": f"hermes:{prefix}{key}", "label": label, "stale": False}
+        return {"member": ME, "session": f"hermes:{prefix}{key}", "label": label, "stale": False}
 
     def live_run(self, key):
         """A process that looks like zk-auto's detached `_run` for ``key``: a turn is live."""
@@ -743,6 +745,178 @@ class WakeTests(ZkAutoCase):
         self.once()
         time.sleep(0.3)
         self.assertEqual(self.chats(), [])
+
+
+class MentionTests(ZkAutoCase):
+    """A comment that mentions the agent, or replies to one of its comments, on an issue the agent
+    does not hold: zk-auto starts or resumes the issue's session so it can answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-4", status="in_progress")
+        self.once()  # the first pass only records the end of the feed
+
+    def mention(self, key="ZIR-4", cid="c_1", **more):
+        self.board.add_event(key, "comment.created", id=cid, body="@m_agent can you check this?",
+                             mentions=[ME], **more)
+
+    def turn_ended(self, key="ZIR-4"):
+        log = self.state_dir / key / "zk-auto.log"
+        n = len(self.chats())
+        self.assertTrue(wait_for(lambda: log.exists() and log.read_text().count("exited 0") >= n))
+        con = sqlite3.connect(self.home / "state.db")
+        self.assertTrue(wait_for(lambda: ("ZIR-4",) in con.execute("SELECT title FROM sessions").fetchall()))
+        con.close()
+
+    def test_a_mention_on_an_unclaimed_issue_starts_the_session_without_claiming(self):
+        self.mention()
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertFalse(chat["resume"])
+        self.assertEqual(chat["workdir"], str(self.folder))
+        for text in ("ZIR-4", "Alex mentioned you in comment c_1", "can you check this?", "`reply_to`"):
+            self.assertIn(text, chat["prompt"])
+        time.sleep(0.3)
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+
+    def test_the_next_mention_resumes_the_session_of_that_issue(self):
+        self.mention()
+        self.once()
+        self.wait_chats(1)
+        self.turn_ended()
+        self.mention(cid="c_2")
+        self.once()
+        second = self.wait_chats(2)[1]
+        self.assertTrue(second["resume"])
+        self.assertEqual(second["title"], "ZIR-4")
+        self.assertIn("comment c_2", second["prompt"])
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+
+    def test_a_reply_to_a_comment_of_the_agent_is_answered_like_a_mention(self):
+        self.board.add_event("ZIR-4", "comment.created", id="c_9", body="No, use the first one",
+                             mentions=[], reply_to="c_3", reply_to_author=ME)
+        self.once()
+        prompt = self.wait_chats(1)[0]["prompt"]
+        self.assertIn("Alex replied to your comment c_3 with comment c_9", prompt)
+        self.assertIn("No, use the first one", prompt)
+
+    def test_a_mention_on_an_issue_with_the_agents_own_claim_is_one_wake(self):
+        self.seed_session("sess-6", "ZIR-6", cwd=self.folder)
+        self.board.add_issue("ZIR-6", status="in_progress", claim=self.claim("ZIR-6"))
+        self.mention("ZIR-6")
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertTrue(chat["resume"])
+        self.assertIn("Alex mentioned you in comment c_1", chat["prompt"])
+        self.assertIn("Your claim on ZIR-6 is still live", chat["prompt"])
+        self.once()
+        time.sleep(0.3)
+        self.assertEqual(len(self.chats()), 1)
+
+    def test_an_issue_the_agent_claimed_with_another_session_is_left_alone(self):
+        self.board.add_issue("ZIR-5", status="in_progress",
+                             claim={**self.claim("ZIR-5"), "session": "chat:somewhere", "label": "PM chat"})
+        self.mention("ZIR-5")
+        run = self.once()
+        time.sleep(0.3)
+        self.assertEqual(self.chats(), [])
+        self.assertIn("ZIR-5", run.stderr + run.stdout)
+        self.assertFalse((self.state_dir / "ZIR-5" / "pending.json").exists())
+
+    def test_an_issue_claimed_by_another_member_still_gets_an_answer_and_no_claim(self):
+        self.board.add_issue("ZIR-7", status="in_progress",
+                             claim={**self.claim("ZIR-7"), "member": OTHER, "session": "chat:sam", "label": "Sam"})
+        self.mention("ZIR-7")
+        self.once()
+        self.wait_chats(1)
+        time.sleep(0.3)
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        self.assertEqual(self.board.issues["ZIR-7"]["claim"]["member"], OTHER)
+
+    def test_a_stale_claim_of_another_session_does_not_hold_the_answer_back(self):
+        self.board.add_issue("ZIR-5", status="in_progress",
+                             claim={**self.claim("ZIR-5"), "session": "chat:old", "stale": True})
+        self.mention("ZIR-5")
+        self.once()
+        self.wait_chats(1)
+
+    def test_comments_that_do_not_address_the_agent_start_nothing(self):
+        self.board.add_event("ZIR-4", "comment.created", id="c_1", body="just a note", mentions=[])
+        self.board.add_event("ZIR-4", "comment.created", id="c_2", body="@u_other look", mentions=[OTHER])
+        self.board.add_event("ZIR-4", "comment.created", id="c_3", body="agreed", mentions=[],
+                             reply_to="c_0", reply_to_author=OTHER)
+        self.board.add_event("ZIR-4", "comment.created", actor=ME, id="c_4", body="@m_agent me", mentions=[ME])
+        self.board.add_event("ZIR-4", "issue.updated", status={"from": "todo", "to": "in_progress"})
+        self.once()
+        time.sleep(0.3)
+        self.assertEqual(self.chats(), [])
+        self.assertFalse((self.state_dir / "ZIR-4" / "pending.json").exists())
+
+    def test_mention_turns_take_no_slot_and_a_live_one_does_not_hold_back_a_start(self):
+        self.board.add_issue("ZIR-8", status="todo")
+        self.live_run("ZIR-9")
+        self.board.add_issue("ZIR-9", status="in_progress")
+        self.mention("ZIR-4")
+        self.mention("ZIR-7", cid="c_2")
+        self.board.add_issue("ZIR-7", status="in_progress")
+        self.once("--max-running", "1")
+        chats = self.wait_chats(3)
+        self.assertEqual(sorted(("ZIR-8" if "ZIR-8" in c["prompt"] else "ZIR-4" if "ZIR-4" in c["prompt"] else "ZIR-7")
+                                for c in chats), ["ZIR-4", "ZIR-7", "ZIR-8"])
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-8/claim"])
+
+    def test_a_mention_during_a_live_turn_waits_in_pending_and_goes_out_after_it(self):
+        run = self.live_run("ZIR-4")
+        self.mention()
+        self.once()
+        time.sleep(0.3)
+        self.assertEqual(self.chats(), [])
+        self.assertTrue((self.state_dir / "ZIR-4" / "pending.json").exists())
+        run.kill()
+        run.wait()
+        self.once()
+        self.assertIn("comment c_1", self.wait_chats(1)[0]["prompt"])
+        self.assertFalse((self.state_dir / "ZIR-4" / "pending.json").exists())
+
+    def test_a_later_start_of_the_issue_resumes_the_session_the_mention_made(self):
+        self.mention()
+        self.once()
+        self.wait_chats(1)
+        self.turn_ended()
+        self.board.issues["ZIR-4"]["status"] = "todo"
+        self.once()
+        second = self.wait_chats(2)[1]
+        self.assertTrue(second["resume"])
+        self.assertEqual(second["title"], "ZIR-4")
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-4/claim"])
+
+    def test_a_turn_links_the_claim_only_when_the_issue_holds_the_session_claim(self):
+        self.mention()
+        self.once()
+        self.wait_chats(1)
+        self.turn_ended()
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+
+    def test_a_claim_the_session_made_during_a_mention_turn_gets_the_session_link(self):
+        self.mention()
+        self.once()
+        self.wait_chats(1)
+        self.turn_ended()
+        self.board.issues["ZIR-4"]["claim"] = {**self.claim("ZIR-4"), "url": None}
+        self.mention(cid="c_2")
+        self.once()
+        self.wait_chats(2)
+        self.assertTrue(wait_for(lambda: self.board.calls("POST", "/claim")))
+        self.assertTrue(self.board.calls("POST", "/claim")[0]["body"]["url"].startswith("hermes://open/sess-"))
+
+    def test_status_lists_the_mentions_it_would_answer_and_changes_nothing(self):
+        self.mention()
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("would answer mention ZIR-4 (by Alex)", run.stdout)
+        self.assertEqual(self.chats(), [])
+        self.assertFalse((self.state_dir / "ZIR-4" / "pending.json").exists())
 
 
 class ArchiveTests(ZkAutoCase):
