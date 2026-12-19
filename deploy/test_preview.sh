@@ -335,6 +335,7 @@ publish_pr 12 feature-a OPEN
 : >"$tmp/routes.log"
 run "$P" up 12
 assert_eq "$rc" 1 "failed first deploy exit"
+assert_not_has "$out" "unbound variable" "failed first deploy has no unbound variable"
 assert_has "$out" "did not become healthy with sha bad" "health failure reported"
 assert_has "$out" "removing the half-made instance" "first deploy cleaned up"
 [ ! -d "$pv/pr-12" ] || fail "half-made instance left files"
@@ -347,6 +348,9 @@ good=$("$pv/br-feat-cool-thing/bin/zirkular" version)
 touch "$tmp/bad-build"
 run "$P" up feat/Cool_Thing
 assert_eq "$rc" 1 "failed redeploy exit"
+assert_not_has "$out" "unbound variable" "failed redeploy has no unbound variable"
+assert_has "$out" "the data was migrated by an older build of this branch; rerun with --fresh" "failed redeploy hints at --fresh"
+assert_has "$out" "just preview --fresh feat/Cool_Thing" "failed redeploy names the exact command"
 assert_has "$out" "ROLLED BACK" "rollback reported"
 assert_eq "$("$pv/br-feat-cool-thing/bin/zirkular" version)" "$good" "previous binary is current again"
 assert_eq "$(cat "$tmp/running/7802")" "$good" "previous binary is running again"

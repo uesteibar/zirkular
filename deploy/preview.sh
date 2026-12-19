@@ -17,6 +17,14 @@ usage() {
 # The current build of the preview, for arg-less runs and for arg runs alike, lands here.
 export CARGO_TARGET_DIR="$PREVIEW_ROOT/.target"
 
+# The EXIT trap runs after cmd_up's locals are gone, so the state it reads lives at script scope.
+created_new=no
+key=""
+
+hint_fresh() {
+  echo "the data was migrated by an older build of this branch; rerun with --fresh: just preview --fresh $1" >&2
+}
+
 # Web dependencies are reinstalled only when package-lock.json changed.
 default_build() {
   ( cd web
@@ -121,9 +129,10 @@ cmd_up() {
   done
   for tool in git sqlite3 flock; do command -v "$tool" >/dev/null || die "$tool is required"; done
 
-  local repo mode key branch pr commit existing=no created_new=no
+  local repo mode branch pr commit existing=no
   repo=$(pwd)
   resolve_target "$target"
+  local hint_target=${target:-${pr:-$branch}}
 
   acquire_lock "preview $key"
   load_preview "$key"
@@ -204,7 +213,21 @@ cmd_up() {
   else
     had_current=yes
   fi
-  ZIRKULAR_HOME="$home" "$bin" init >/dev/null
+  if ! ZIRKULAR_HOME="$home" "$bin" init >/dev/null; then
+    echo "ERROR: $key: init failed with the new binary." >&2
+    [ "$created_new" = no ] || exit 1
+    hint_fresh "$hint_target"
+    if [ "$built" = yes ] && [ "$had_current" = yes ] && [ -f "$prev" ]; then
+      if swap_back; then
+        echo "ROLLED BACK $key to sha $running_sha, healthy again. The failed build is kept as $prev." >&2
+      else
+        echo "ERROR: rollback to sha ${running_sha:-?} is NOT healthy either ($health_body). Check: journalctl --user -u $svc" >&2
+      fi
+    else
+      echo "ERROR: $key has no previous binary to roll back to." >&2
+    fi
+    exit 1
+  fi
 
   local url
   url=$(resolve_url)
@@ -242,6 +265,7 @@ cmd_up() {
     echo "ERROR: $key is new, so there is nothing to roll back to." >&2
     exit 1
   fi
+  hint_fresh "$hint_target"
   if [ "$built" = no ] || [ "$had_current" = no ]; then
     echo "ERROR: $key is down with the binary it already had. Check: journalctl --user -u $svc" >&2
     exit 1
