@@ -31,6 +31,12 @@ as `Authorization: Bearer zkd_…`. The server address and token are sealed with
 the Android Keystore and stored in DataStore. Backups are off. Sign out forgets the session on the
 phone, then revokes the token (`DELETE /api/devices/current`).
 
+A pairing link opened while signed in asks first: *Connect to <server> as a new device? This signs this
+phone out of <current server>.* If its code is for the server and member the phone already is, it says
+*This phone is already connected* and changes nothing. The server tells whom a code is for only by
+redeeming it, so a link to the same server is redeemed first, and the token it gave is revoked if it
+goes unused.
+
 Cleartext HTTP is allowed for any host, because Zirkular servers usually run on a private network over
 plain HTTP.
 
@@ -59,6 +65,7 @@ states, in light and dark.
   - `ZkPopoverMenu`, anchored to the control that opens it
   - `ZkPickerCard`, a searchable list with a check
   - `ZkSheet`, a bottom sheet with a header and a send button
+  - `ZkConfirmSheet`, a small card at the bottom that asks one thing
 - **Basics:** `ZkText`, `ZkButton`, `ZkIconButton`, `ZkTextField`, `ZkSearchField`, `ZkSpinner`,
   `ZkDivider`, `ZkAvatar`, `ZkMark` and the status glyphs.
 
