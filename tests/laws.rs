@@ -3778,7 +3778,9 @@ fn parity_difference(store: &SqliteStore, step: &Step, index: usize) -> Option<S
             | CommandSpec::SetAgentAccess { .. }
     );
     // A status change of an issue assigned to one of the two is the case where
-    // who acts decides the result: only the assignee may make it (law 13).
+    // who acts decides the result: only the assignee may make it (law 13). The
+    // same holds for the open sub-issues a close takes along: those assigned to
+    // the agent stay open when a human closes the parent.
     let about_the_assignee = {
         let command = step.command.resolve(
             &world,
@@ -3791,9 +3793,15 @@ fn parity_difference(store: &SqliteStore, step: &Step, index: usize) -> Option<S
             Command::MoveIssue { key, .. } | Command::UpdateIssue { key, .. } => Some(key),
             _ => None,
         };
-        key.and_then(|key| issue(&world, key))
-            .and_then(|issue| issue.assignee_id.as_deref())
-            .is_some_and(|id| id == human.id || id == agent.id)
+        let takes_sub_issues = matches!(
+            &command,
+            Command::UpdateIssue { patch, .. } if patch.close_sub_issues
+        );
+        takes_sub_issues
+            || key
+                .and_then(|key| issue(&world, key))
+                .and_then(|issue| issue.assignee_id.as_deref())
+                .is_some_and(|id| id == human.id || id == agent.id)
     };
     let now = CLOCK_START + CLOCK_TICK * i64::try_from(index).unwrap();
     let mut shapes = vec![];
