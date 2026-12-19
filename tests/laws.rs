@@ -27,9 +27,9 @@ use zirkular::decision::attachment_uses;
 use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, Issue,
-    IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, Project, Relation, Request,
-    RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS,
-    MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PendingFile,
+    IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, PendingFile, Project, Relation,
+    Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS,
+    MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
 };
 use zirkular::store::{Snapshot, SqliteStore, Store};
 use zirkular::Error;
