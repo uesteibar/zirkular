@@ -1,6 +1,11 @@
 package com.uesteibar.zirkular.api
 
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -15,6 +20,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.system.measureTimeMillis
 
 class ZirkularApiTest {
     private val server = MockWebServer()
@@ -58,6 +66,23 @@ class ZirkularApiTest {
         assertEquals(Credentials(base, "zkd_secret"), session.credentials)
         assertEquals("Ada Lovelace", session.member.name)
         assertEquals("d_1", session.device.id)
+    }
+
+    @Test
+    fun `the caller's thread stays free while a slow answer arrives`() = runBlocking {
+        server.enqueue(
+            MockResponse.Builder().code(201).addHeader("Content-Type", "application/json").body(sessionJson)
+                .bodyDelay(2, TimeUnit.SECONDS).build(),
+        )
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { caller ->
+            val login = async(caller) { api.login(base, email = "ada@example.test", password = "hunter2", name = "Pixel 10 Pro") }
+            delay(300) // The headers are in, the body is still on its way.
+
+            val waited = measureTimeMillis { withContext(caller) {} }
+
+            assertEquals("zkd_secret", login.await().credentials.token)
+            assertTrue("the caller's thread was held for $waited ms", waited < 500)
+        }
     }
 
     @Test

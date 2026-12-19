@@ -60,18 +60,15 @@ class ZirkularApi(
         call(builder.header("Authorization", "Bearer ${credentials.token}").build(), credentials)
 
     private suspend fun call(request: Request, signedIn: Credentials?): String {
-        val response = try {
+        val answer = try {
             http.newCall(request.newBuilder().header("Accept", "application/json").build()).await()
         } catch (e: IOException) {
             throw UnreachableException(e)
         }
-        response.use {
-            val text = it.body.string()
-            if (it.isSuccessful) return text
-            val error = runCatching { ZkJson.decodeFromString(ErrorBody.serializer(), text).error }.getOrNull()
-            if (signedIn != null && it.code == 401) onUnauthorized(signedIn)
-            throw ApiException(it.code, error?.code.orEmpty(), error?.message?.ifBlank { null } ?: "The server answered ${it.code}.")
-        }
+        if (answer.isSuccessful) return answer.text
+        val error = runCatching { ZkJson.decodeFromString(ErrorBody.serializer(), answer.text).error }.getOrNull()
+        if (signedIn != null && answer.code == 401) onUnauthorized(signedIn)
+        throw ApiException(answer.code, error?.code.orEmpty(), error?.message?.ifBlank { null } ?: "The server answered ${answer.code}.")
     }
 
     private fun json(text: String): RequestBody = text.toRequestBody(JSON)
@@ -81,11 +78,28 @@ class ZirkularApi(
     }
 }
 
-/** Runs the call without blocking a thread, cancelling it with the coroutine. */
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+/** A status and body, read in full. */
+private class Answer(val code: Int, val text: String) {
+    val isSuccessful: Boolean get() = code in 200..299
+}
+
+/**
+ * Runs the call on OkHttp's threads, cancelling it with the coroutine. The body is read there too:
+ * it can arrive after the headers, and reading it on the caller's thread would block it (Main, on Android).
+ */
+private suspend fun Call.await(): Answer = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
-        override fun onResponse(call: Call, response: Response) = cont.resume(response) { _, r, _ -> r.close() }
+        override fun onResponse(call: Call, response: Response) {
+            val answer = try {
+                response.use { Answer(it.code, it.body.string()) }
+            } catch (e: IOException) {
+                cont.resumeWithException(e)
+                return
+            }
+            cont.resume(answer)
+        }
+
         override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
     })
 }
