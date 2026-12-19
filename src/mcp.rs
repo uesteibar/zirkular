@@ -430,6 +430,9 @@ struct AskArgs {
     app: Option<Value>,
     /// Context first, then up to 4 things to answer (an approval or a draft goes
     /// alone); mark your recommendation.
+    /// A question about how something looks, moves, is laid out or reads is shown, not described:
+    /// `variants` with an `image` or a `demo` per option, `compare` for before and after, `draft` for a text.
+    /// A plain `choice` is for trade-offs with no visual side.
     /// The options and drafts are yours to make: do not ask for them. Examples:
     /// `[{"type":"text","text":"Two layouts."},{"type":"variants","options":[{"label":"Dense","image":"att_1","recommended":true},{"label":"Airy","demo":"att_2"}]}]`,
     /// `[{"type":"draft","label":"Publish","text":"v2.3 adds…"}]`,
@@ -921,7 +924,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Ask a human for one decision instead of guessing: blocks to read, then blocks to answer. Make the options and drafts yourself first (a demo is HTML you write, via `attach_file`). They may answer in their own words. The answer arrives in your feed.",
+        description = "Ask a human one decision instead of guessing. About how something looks, moves, is laid out or reads: show it, `variants` with a `demo` or `image` per option (write the HTML, `attach_file` first), not a plain `choice`. Answer comes in your feed.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
