@@ -42,7 +42,8 @@ session starts (never on a wake), with the issue as JSON on stdin (key, title, d
 project_key, project_name, labels, status, complexity) and must print a JSON object on stdout with any
 of model, provider, reasoning. A missing key means the --model option or the profile's default. A slow
 (10 s), failing or unreadable router is logged and the session starts with the defaults. `status`
-runs it too, so it must have no side effects.
+runs it too, so it must have no side effects. The default of --router is $ZK_AUTO_ROUTER; `install
+--router` writes it for that profile only, as a systemd drop-in.
 
 Commands:
   zk-auto watch                  poll every --interval seconds (default 120)
@@ -84,6 +85,8 @@ HTTP_TIMEOUT = 30
 CLAIM_TTL = 24 * 3600
 EXIT_LOCAL, EXIT_TOKEN, EXIT_API = 1, 3, 4
 SERVICE_TEMPLATE = "zk-auto@.service"
+ROUTER_ENV = "ZK_AUTO_ROUTER"
+ROUTER_DROPIN = "router.conf"
 SERVICE_CMD_TIMEOUT = 60
 ROUTER_TIMEOUT = 10
 ROUTER_REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -983,11 +986,10 @@ def _python_ok(path):
     return bool(m) and (int(m.group(1)), int(m.group(2))) >= (3, 9)
 
 
-def service_unit(router=None):
+def service_unit():
     script = os.path.abspath(__file__)
     python = unit_python()
     path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin").replace("%", "%%")
-    router_option = f" --router {unit_quote(router)}" if router else ""
     return f"""\
 [Unit]
 Description=zk-auto: start agent sessions for Zirkular issues (profile %i)
@@ -997,7 +999,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment="PATH={path}"
-ExecStart={unit_quote(python)} {unit_quote(script)} watch --profile %i{router_option}
+ExecStart={unit_quote(python)} {unit_quote(script)} watch --profile %i
 # Stopping the watcher must never kill the sessions it started.
 KillMode=process
 Restart=on-failure
@@ -1013,6 +1015,30 @@ WantedBy=default.target
 def foreground_hint(args):
     router = f" --router {shlex.quote(installed_router(args.router))}" if args.router else ""
     return f"{os.path.abspath(__file__)} watch --profile {args.profile}{router}"
+
+
+def router_dropin(profile):
+    """The drop-in that gives one instance of the template its router. The template stays router-free."""
+    return systemd_unit_dir() / f"zk-auto@{profile}.service.d" / ROUTER_DROPIN
+
+
+def router_dropin_text(router):
+    # Environment= takes C-style escapes inside double quotes; systemd expands % there, not $.
+    value = f"{ROUTER_ENV}={router}".replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'[Service]\nEnvironment="{value}"\n'
+
+
+def remove_router_dropin(profile):
+    """Returns True when there was one. The folder goes with it when nothing else is in it."""
+    dropin = router_dropin(profile)
+    if not dropin.exists():
+        return False
+    dropin.unlink()
+    try:
+        dropin.parent.rmdir()
+    except OSError:
+        pass
+    return True
 
 
 def installed_router(router):
@@ -1057,8 +1083,15 @@ def install(args, harness):
         return 0
     unit_dir = systemd_unit_dir()
     unit_dir.mkdir(parents=True, exist_ok=True)
-    (unit_dir / SERVICE_TEMPLATE).write_text(service_unit(router))
+    (unit_dir / SERVICE_TEMPLATE).write_text(service_unit())
     print(f"wrote {unit_dir / SERVICE_TEMPLATE}")
+    if router:
+        dropin = router_dropin(args.profile)
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text(router_dropin_text(router))
+        print(f"wrote {dropin}: the router of this profile only")
+    elif remove_router_dropin(args.profile):
+        print(f"removed the router of profile {args.profile}: new sessions use the profile's model")
     unit = f"zk-auto@{args.profile}.service"
     for step in (("daemon-reload",), ("enable", "--now", unit)):
         run = systemctl(*step)
@@ -1081,6 +1114,9 @@ def uninstall(args, harness):
         raise HarnessError(f"`systemctl --user disable --now {unit}` exited {run.returncode}: {run.stderr.strip()[:200]}")
     print(f"stopped and disabled {unit}; sessions it started keep running")
     unit_dir = systemd_unit_dir()
+    if remove_router_dropin(args.profile):
+        systemctl("daemon-reload")
+        print(f"removed the router of profile {args.profile}")
     others = list(unit_dir.glob("*.target.wants/zk-auto@*.service"))
     if not others and (unit_dir / SERVICE_TEMPLATE).exists():
         (unit_dir / SERVICE_TEMPLATE).unlink()
@@ -1113,7 +1149,8 @@ def parse(argv):
         add("--label", default="zk-auto", help="claim label that marks zk-auto sessions")
         add("--model", default=None, help="model for new sessions (default: the profile's)")
         add("--router", default=None, help="command that picks the model and effort of a new session: the issue as "
-                                           "JSON on stdin, {model, provider, reasoning} on stdout")
+                                           f"JSON on stdin, {{model, provider, reasoning}} on stdout (default: ${ROUTER_ENV}; "
+                                           "install: a drop-in for this profile only)")
         add("--prompt-file", default=None, help="prompt template with {key} {title} {project} {link} {board} "
                                                 "{session} {label}")
         add("--hermes", default=shutil.which("hermes") or "hermes", help="hermes executable")
@@ -1128,6 +1165,8 @@ def parse(argv):
     run.add_argument("key")
     args = p.parse_args(argv)
     args.status = args.status or ["todo"]
+    if args.command not in ("install", "uninstall"):  # install takes the flag alone: a shell variable must not leak into a unit
+        args.router = args.router or os.environ.get(ROUTER_ENV) or None
     return args
 
 

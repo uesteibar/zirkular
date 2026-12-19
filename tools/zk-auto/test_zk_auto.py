@@ -550,6 +550,11 @@ class RouterTests(ZkAutoCase):
         self.assertEqual((chat["model"], chat["provider"], chat["reasoning"]), ("big", "acme", "high"))
         self.assertIn("ZIR-1: complexity=deep → big (provider acme) high", self.log_text())
 
+    def test_the_router_defaults_to_the_environment_variable(self):
+        self.board.add_issue("ZIR-1", complexity="deep")
+        self.once(env={"ZK_AUTO_ROUTER": self.router(self.MAP)})
+        self.assertEqual(self.wait_chats(1)[0]["model"], "big")
+
     def test_the_router_gets_the_issue_as_json(self):
         self.start(title="Fix it", description="Typo", labels=["bug"], complexity="trivial")
         self.assertEqual(json.loads(self.stdin_file.read_text()), {
@@ -807,14 +812,50 @@ class InstallTests(ZkAutoCase):
         self.assertIn(f"journalctl --user -u zk-auto@{PROFILE}.service -f", run.stdout)
         self.assertNotIn(TOKEN, run.stdout + run.stderr)
 
-    def test_install_router_lands_in_the_units_exec_start_as_an_absolute_path(self):
-        router = self.root / "route.py"
+    def make_router(self, name="route.py"):
+        router = self.root / name
         router.write_text("#!/bin/sh\necho '{}'\n")
         router.chmod(0o755)
-        run = self.zk("install", "--profile", PROFILE, "--router", f"{router} --map x")
+        return router
+
+    def dropin(self, profile):
+        return self.unit_dir() / f"zk-auto@{profile}.service.d" / "router.conf"
+
+    def test_install_router_is_a_drop_in_of_that_profile_and_the_template_has_none(self):
+        router = self.make_router()
+        run = self.zk("install", "--profile", PROFILE, "--router", f"{router} --map 'a b'")
         self.assertEqual(run.returncode, 0, run.stderr)
-        unit = (self.unit_dir() / "zk-auto@.service").read_text()
-        self.assertIn(f'watch --profile %i --router "{router} --map x"', unit)
+        self.assertNotIn("--router", (self.unit_dir() / "zk-auto@.service").read_text())
+        self.assertEqual(self.dropin(PROFILE).read_text(),
+                         f'[Service]\nEnvironment="ZK_AUTO_ROUTER={router} --map \'a b\'"\n')
+        other = self.zk("install", "--profile", "other", env={"FAKE_HERMES_PROFILE": "other"})
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertFalse(self.dropin("other").exists())
+        self.assertTrue(self.dropin(PROFILE).exists())
+
+    def test_the_drop_in_escapes_what_systemd_would_expand(self):
+        router = self.make_router("100%.sh")
+        self.zk("install", "--profile", PROFILE, "--router", f"{router} 'say \"x\"'")
+        text = self.dropin(PROFILE).read_text()
+        self.assertIn("100%%.sh", text)
+        self.assertIn('say \\"x\\"', text)
+
+    def test_install_without_a_router_removes_the_drop_in_and_ignores_the_shell_variable(self):
+        router = self.make_router()
+        self.zk("install", "--profile", PROFILE, "--router", str(router))
+        self.assertTrue(self.dropin(PROFILE).exists())
+        run = self.zk("install", "--profile", PROFILE, env={"ZK_AUTO_ROUTER": str(router)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(self.dropin(PROFILE).exists())
+        self.assertFalse(self.dropin(PROFILE).parent.exists())
+
+    def test_uninstall_removes_the_drop_in_and_its_folder(self):
+        router = self.make_router()
+        self.zk("install", "--profile", PROFILE, "--router", str(router))
+        run = self.zk("uninstall", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(self.dropin(PROFILE).parent.exists())
+        self.assertEqual(self.systemctl_calls()[-1], ["--user", "daemon-reload"])
 
     def test_install_refuses_a_router_that_is_not_an_executable_file(self):
         run = self.zk("install", "--profile", PROFILE, "--router", str(self.root / "nowhere"))

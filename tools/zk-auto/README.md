@@ -33,7 +33,7 @@ zk-auto runs `CMD` once, when a session starts, and never when it wakes a sessio
 It prints a JSON object on stdout with any of `model`, `provider`, `reasoning` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), which become `hermes chat -m`, `--provider` and `--reasoning`. A key it leaves out falls back to `--model` or the profile's default.
 It has 10 seconds. If it times out, exits non-zero or prints something that is not that JSON, zk-auto logs why, starts the session with the defaults anyway, and the issue is not held back.
 Every start logs one line: `ZIR-3: complexity=deep → <model> <reasoning>`, or `→ profile default` (with the reason when the router failed). `zk-auto status` runs the router for every waiting issue and shows the same line, so the router must have no side effects. The start prompt does not mention the complexity.
-`zk-auto install --profile NAME --router PATH` writes it into the unit's `ExecStart` (the program as an absolute path). The unit is one template shared by every profile.
+The default of `--router` is `$ZK_AUTO_ROUTER`. `zk-auto install --profile NAME --router PATH` makes it per profile: a drop-in `zk-auto@NAME.service.d/router.conf` sets `ZK_AUTO_ROUTER` (the program as an absolute path) for that instance only, and the shared template stays router-free. Installing again without `--router`, or `uninstall`, removes the drop-in.
 
 A router is any executable. This one maps the three values to a model and effort; edit the names to what your harness offers, and leave `{}` where the profile's default is right:
 
