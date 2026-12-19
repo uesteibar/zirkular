@@ -173,6 +173,16 @@ Rules that no change may break. Each law has a property test in
     issue, or one the member can no longer see, leaves the Inbox; restored or
     seen again, it comes back with its marks. Agents have no Inbox (law 6).
 
+26. **Devices.** A human may sign in a device, such as a phone, which gets a
+    `zkd_` token of its own: with a pairing code that human made (one use, ten
+    minutes) or with their email and password. The token acts as that human
+    wherever a session does (REST, the sync stream, files, MCP) and as no one
+    else. The device is kept beside the log, never in it, and its token only as
+    a hash. Revoking the device, or its human, ends the token at once: the next
+    request with it is `unauthenticated`. Only its human sees or revokes a
+    device. An agent never holds a device and cannot make a pairing code
+    (law 6).
+
 ## Reads that fold the log
 
 The laws above are about the log and the store, which stay raw. Two reads fold

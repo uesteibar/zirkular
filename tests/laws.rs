@@ -27,9 +27,9 @@ use zirkular::decision::attachment_uses;
 use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, InboxMark,
-    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, PendingFile, Project,
-    Relation, Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS,
-    MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
+    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, PendingFile,
+    Platform, Project, Relation, Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS,
+    GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
 };
 use zirkular::store::{Snapshot, SqliteStore, Store};
 use zirkular::Error;
@@ -4506,5 +4506,246 @@ proptest! {
         for (id, _) in &waiting {
             prop_assert!(store.pending_file(id).unwrap().is_some(), "replay lost {id}");
         }
+    }
+}
+
+/// Who acts on devices (law 26): Ada, Bot (an agent), Cy, then the system.
+const DEVICE_ACTORS: usize = 4;
+const DEVICE_SYSTEM: usize = 3;
+const DEVICE_AGENT: usize = 1;
+const MINUTE: i64 = 60_000;
+
+/// What happens to a human's devices (law 26).
+#[derive(Debug, Clone)]
+enum DeviceOp {
+    /// `who` asks for a pairing code.
+    MakeCode {
+        who: usize,
+    },
+    /// `by` redeems the n-th pairing code made so far, or an unknown one.
+    Pair {
+        by: usize,
+        code: usize,
+    },
+    /// `by` signs in a device for member `who`, as after a password check.
+    Login {
+        by: usize,
+        who: usize,
+    },
+    /// Member `by` revokes the n-th device signed in so far.
+    Revoke {
+        by: usize,
+        device: usize,
+    },
+    /// Ada revokes member `who`.
+    RevokeMember {
+        who: usize,
+    },
+    Wait {
+        minutes: i64,
+    },
+}
+
+fn device_ops() -> impl Strategy<Value = Vec<DeviceOp>> {
+    // Mostly the system, as the server signs devices in.
+    let by = || prop_oneof![3 => Just(DEVICE_SYSTEM), 1 => 0..DEVICE_SYSTEM];
+    let make = (0..DEVICE_ACTORS).prop_map(|who| DeviceOp::MakeCode { who });
+    let pair = (by(), 0..6usize).prop_map(|(by, code)| DeviceOp::Pair { by, code });
+    let login = (by(), 0..DEVICE_SYSTEM).prop_map(|(by, who)| DeviceOp::Login { by, who });
+    let revoke =
+        (0..DEVICE_SYSTEM, 0..6usize).prop_map(|(by, device)| DeviceOp::Revoke { by, device });
+    let revoke_member = (1..DEVICE_SYSTEM).prop_map(|who| DeviceOp::RevokeMember { who });
+    let wait = (1..8i64).prop_map(|minutes| DeviceOp::Wait { minutes });
+    prop::collection::vec(
+        prop_oneof![3 => make, 4 => pair, 2 => login, 2 => revoke, 1 => revoke_member, 2 => wait],
+        1..30,
+    )
+}
+
+/// A device signed in during a run: its token, id, owner and whether it should work.
+struct HeldDevice {
+    token: String,
+    id: String,
+    owner: usize,
+    live: bool,
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    /// Law 26. A device token acts as its human and no one else; revoking the
+    /// device or its human ends it at once; an agent never holds a device nor
+    /// makes a pairing code; a pairing code signs in one device, within ten
+    /// minutes, as the human who made it. Devices stay out of the log and
+    /// survive a replay.
+    #[test]
+    fn law_26_devices(ops in device_ops()) {
+        let store = std::sync::Arc::new(run(&setup(), |_, _| {}));
+        let mut now = CLOCK_START + CLOCK_TICK * 100;
+        let cy = Command::JoinHuman {
+            name: "Cy".into(),
+            email: "cy@x.io".into(),
+            role: None,
+            password_hash: "hash".into(),
+        };
+        store.transact(&mut |tx| apply_in(tx, &Actor::System, &cy, now)).unwrap();
+        let world = store.snapshot().unwrap();
+        let id_of = |name: &str| world.members.iter().find(|m| m.name == name).unwrap().id.clone();
+        let members = [id_of("Ada"), id_of("Bot"), id_of("Cy")];
+        let actor = |n: usize| match n {
+            DEVICE_SYSTEM => Actor::System,
+            n => Actor::Member(members[n].clone()),
+        };
+        let devices_now = |store: &SqliteStore| -> Vec<Vec<String>> {
+            members
+                .iter()
+                .map(|m| store.devices(m).unwrap().into_iter().map(|d| d.id).collect())
+                .collect()
+        };
+        let mut revoked = [false; DEVICE_SYSTEM];
+        let can_hold = |who: usize, revoked: &[bool; DEVICE_SYSTEM]| {
+            who != DEVICE_AGENT && who != DEVICE_SYSTEM && !revoked[who]
+        };
+        // Every pairing code made: hash, maker, made at, used.
+        let mut codes: Vec<(String, usize, i64, bool)> = Vec::new();
+        let mut held: Vec<HeldDevice> = Vec::new();
+
+        for (n, op) in ops.iter().enumerate() {
+            now += CLOCK_TICK;
+            let before = (store.codes().unwrap(), devices_now(&store), state(&store).0.len());
+            let token = format!("zkd_{n}");
+            let sign_in = |by: usize, command: Command| {
+                store.transact(&mut |tx| apply_in(tx, &actor(by), &command, now))
+            };
+            let (result, expected) = match op {
+                DeviceOp::MakeCode { who } => {
+                    let hash = hash_secret(&format!("pair {n}"));
+                    let made = sign_in(*who, Command::CreatePairingCode { code_hash: hash.clone() });
+                    if *who == DEVICE_AGENT && !revoked[DEVICE_AGENT] {
+                        prop_assert!(matches!(made, Err(Error::HumanOnly)), "{:?}", made);
+                    }
+                    if made.is_ok() {
+                        codes.push((hash, *who, now, false));
+                    }
+                    (made, *who == DEVICE_SYSTEM || can_hold(*who, &revoked))
+                }
+                DeviceOp::Pair { by, code } => {
+                    let picked = codes.get(*code).cloned();
+                    let expected = *by == DEVICE_SYSTEM
+                        && picked.as_ref().is_some_and(|(_, maker, at, used)| {
+                            !used && now < at + CodeKind::Pair.ttl_ms() && can_hold(*maker, &revoked)
+                        });
+                    let paired = sign_in(*by, Command::PairDevice {
+                        code_hash: picked.as_ref().map_or_else(|| hash_secret("nope"), |c| c.0.clone()),
+                        name: "Phone".into(),
+                        platform: Platform::Android,
+                        token_hash: hash_secret(&token),
+                    });
+                    if paired.is_ok() {
+                        codes[*code].3 = true;
+                        let (_, device) = store.device_for_token(&hash_secret(&token)).unwrap().unwrap();
+                        held.push(HeldDevice { token, id: device.id, owner: picked.unwrap().1, live: true });
+                    }
+                    (paired, expected)
+                }
+                DeviceOp::Login { by, who } => {
+                    let signed = sign_in(*by, Command::LoginDevice {
+                        member_id: members[*who].clone(),
+                        name: "Phone".into(),
+                        platform: Platform::Android,
+                        token_hash: hash_secret(&token),
+                    });
+                    if signed.is_ok() {
+                        let (_, device) = store.device_for_token(&hash_secret(&token)).unwrap().unwrap();
+                        held.push(HeldDevice { token, id: device.id, owner: *who, live: true });
+                    }
+                    (signed, *by == DEVICE_SYSTEM && can_hold(*who, &revoked))
+                }
+                DeviceOp::Revoke { by, device } => {
+                    let picked = held.get_mut(*device);
+                    let id = picked.as_ref().map_or_else(|| "d_none".to_string(), |d| d.id.clone());
+                    let ended = store.revoke_device(&members[*by], &id, now).unwrap();
+                    let expected = picked.as_ref().is_some_and(|d| d.owner == *by && d.live);
+                    prop_assert_eq!(ended, expected, "{} revoking {}", by, id);
+                    if let Some(d) = picked.filter(|_| ended) {
+                        d.live = false;
+                    }
+                    (Ok(vec![]), true)
+                }
+                DeviceOp::RevokeMember { who } => {
+                    let cut = sign_in(0, Command::RevokeMember { id: members[*who].clone() });
+                    revoked[*who] = true;
+                    for d in held.iter_mut().filter(|d| d.owner == *who) {
+                        d.live = false;
+                    }
+                    (cut.map(|_| vec![]), true)
+                }
+                DeviceOp::Wait { minutes } => {
+                    now += minutes * MINUTE;
+                    (Ok(vec![]), true)
+                }
+            };
+            prop_assert_eq!(result.is_ok(), expected, "{:?} gave {:?}", op, result);
+            match &result {
+                Err(_) => prop_assert_eq!(
+                    (store.codes().unwrap(), devices_now(&store), state(&store).0.len()),
+                    before,
+                    "a refused {:?} changed something", op
+                ),
+                // Credentials stay out of the log.
+                Ok(events) => prop_assert!(events.is_empty(), "{:?} wrote {:?}", op, events),
+            }
+
+            for d in &held {
+                match zirkular::auth::token_bearer(&*store, &d.token, now).unwrap() {
+                    Some((member, Some(device))) => {
+                        prop_assert!(d.live, "{} still works after its revoke", d.id);
+                        prop_assert_eq!(&member.id, &members[d.owner]);
+                        prop_assert_eq!(member.kind, Kind::Human);
+                        prop_assert_eq!(&device.id, &d.id);
+                    }
+                    Some((member, None)) => prop_assert!(false, "{} read as {}'s token", d.token, member.name),
+                    None => prop_assert!(!d.live, "{} stopped working", d.id),
+                }
+            }
+            prop_assert!(store.devices(&members[DEVICE_AGENT]).unwrap().is_empty());
+            for (_, code) in store.codes().unwrap() {
+                prop_assert!(code.kind != CodeKind::Pair || code.created_by != members[DEVICE_AGENT]);
+            }
+            for (i, listed) in devices_now(&store).into_iter().enumerate() {
+                let mut listed = listed;
+                listed.sort();
+                let mut expected: Vec<String> =
+                    held.iter().filter(|d| d.owner == i && d.live).map(|d| d.id.clone()).collect();
+                expected.sort();
+                prop_assert_eq!(listed, expected, "the devices of {}", members[i]);
+            }
+        }
+
+        // Over HTTP: a live token is its human; a revoked one is unauthenticated.
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let app = zirkular::server::router(store.clone());
+        for d in &held {
+            let request = HttpRequest::get("/api/me")
+                .header(header::AUTHORIZATION, format!("Bearer {}", d.token))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let (status, body) = runtime.block_on(async {
+                let response = app.clone().oneshot(request).await.unwrap();
+                let status = response.status();
+                (status, response.into_body().collect().await.unwrap().to_bytes())
+            });
+            if d.live {
+                prop_assert_eq!(status, StatusCode::OK);
+                let me: Value = serde_json::from_slice(&body).unwrap();
+                prop_assert_eq!(me["id"].as_str(), Some(members[d.owner].as_str()));
+            } else {
+                prop_assert_eq!(status, StatusCode::UNAUTHORIZED);
+            }
+        }
+
+        let live = (state(&store), devices_now(&store));
+        store.rebuild_projections().unwrap();
+        prop_assert_eq!((state(&store), devices_now(&store)), live);
     }
 }
