@@ -18,6 +18,7 @@ import { Palette } from './Palette'
 import { Sidebar, Tabbar } from './Sidebar'
 import { CloseHost } from '../views/issue/CloseConfirm'
 import { WaitingHost } from '../views/issue/WaitingPrompt'
+import { useInboxFeed } from '../views/inbox/store'
 
 /** Signed-in frame: sidebar, the page, the tab bar on a phone, and the overlays. */
 export function Shell() {
@@ -27,6 +28,7 @@ export function Shell() {
   const { pathname } = useLocation()
   useGlobalKeys()
   useDragAndDrop()
+  useInboxFeed()
 
   // Opening another page closes whatever floated over the last one.
   useEffect(() => {

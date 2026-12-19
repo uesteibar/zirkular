@@ -55,14 +55,16 @@ describe('markInbox', () => {
     expect(keys()).toEqual(['A-2', 'A-3'])
   })
 
-  it('keeps a later write on screen when an earlier one answers after it', async () => {
+  it('sends a write once the one before it is answered, so an Undo lands after its action, and keeps the later one on screen', async () => {
     void markInbox([{ issue_key: 'A-1', read_through: 9, archived_through: 9 }])
     void markInbox([{ issue_key: 'A-2', read_through: 8, archived_through: 8 }])
-    const [first, second] = [calls.shift()!, calls.shift()!]
-    first.answer({ rows: [row('A-2', 8)], events: [{ seq: 10 }] })
+    expect(keys()).toEqual([])
+    expect(calls).toHaveLength(1)
+    calls.shift()!.answer({ rows: [row('A-2', 8)], events: [{ seq: 10 }] })
     await settle()
     expect(keys()).toEqual([])
-    second.answer({ rows: [], events: [{ seq: 11 }] })
+    expect(calls.map((c) => c.body)).toEqual([{ marks: [{ issue_key: 'A-2', read_through: 8, archived_through: 8 }] }])
+    calls.shift()!.answer({ rows: [], events: [{ seq: 11 }] })
     await settle()
     expect(keys()).toEqual([])
   })
