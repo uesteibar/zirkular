@@ -89,6 +89,8 @@ swap_back() {
 # Attached files are bytes named by their hash, kept beside the database in <home>/issue-files.
 # Unfinished uploads (".tmp-*") are never worth copying.
 ATTACHMENTS_DIR=issue-files
+# The folder of a database backup's files is named like the backup: <time>.attachments.
+BACKUP_FILES_SUFFIX=attachments
 
 # A private copy, never a link: the copy's own sweep must not be able to delete the source's files.
 # The old copy is replaced whole, so the new one holds exactly what the source holds.
@@ -120,6 +122,6 @@ backup_attachments() {
 prune_backups() {
   local dir="$1" keep="$2" old
   ls -1t "$dir"/*.db | tail -n +"$((keep + 1))" | while read -r old; do
-    rm -rf -- "$old" "${old%.db}.$ATTACHMENTS_DIR"
+    rm -rf -- "$old" "${old%.db}.$BACKUP_FILES_SUFFIX"
   done
 }

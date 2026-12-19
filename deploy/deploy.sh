@@ -22,7 +22,7 @@ if [ "$backup" = yes ] && [ -f "$home/zirkular.db" ]; then
   mkdir -p "$backups" && chmod 700 "$backups"
   backup_file="$backups/$(date +%Y%m%d-%H%M%S).db"
   sqlite3 "$home/zirkular.db" ".backup '$backup_file'"
-  backup_attachments "$home" "${backup_file%.db}.attachments"
+  backup_attachments "$home" "${backup_file%.db}.$BACKUP_FILES_SUFFIX"
   prune_backups "$backups" 30   # keep the last 30
   echo "backup: $backup_file"
 fi
