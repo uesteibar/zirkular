@@ -1,6 +1,7 @@
 import { foldTextEdits } from '../replica/coalesce'
 import { KIND } from '../replica/reducer'
-import type { LinkKind, LogEvent, Mention, Status } from '../replica/types'
+import type { AgentRequest, LinkKind, LogEvent, Mention, Status } from '../replica/types'
+import { bundlesOf } from './requestGroups'
 
 export type Change =
   | { t: 'created' }
@@ -26,6 +27,8 @@ export type ActivityItem =
   | { kind: 'line'; ev: LogEvent; change: Change }
   | { kind: 'comment'; ev: LogEvent }
   | { kind: 'request'; ev: LogEvent; requestId: string }
+  /** Requests asked together, as one item at the place of the first one asked. `requestIds` is oldest first. */
+  | { kind: 'bundle'; ev: LogEvent; requestIds: string[] }
 
 type Pair<T> = { from: T; to: T }
 
@@ -71,15 +74,40 @@ function claimChange(ev: LogEvent, previous: LogEvent | undefined): Change | nul
 }
 
 const NO_FILES: ReadonlySet<string> = new Set()
+const NO_REQUESTS: Readonly<Record<string, AgentRequest>> = {}
 
-/** One entry per thing that happened, oldest first. */
-/** `held` are files waiting for a comment that is not sent yet: the comment will tell about them. */
-export function activityItems(rawHistory: LogEvent[], viewed?: string, held: ReadonlySet<string> = NO_FILES): ActivityItem[] {
+/**
+ * The requests that form a bundle (the inbox's group rule) become one item, at the first one's place.
+ * A request that is alone, withdrawn or not known stays the item it was.
+ */
+function foldBundles(items: ActivityItem[], requests: Readonly<Record<string, AgentRequest>>): ActivityItem[] {
+  const asked = items.flatMap((i) => (i.kind === 'request' && requests[i.requestId] ? [requests[i.requestId]!] : []))
+  const bundleOf = new Map<string, AgentRequest[]>()
+  for (const b of bundlesOf(asked)) for (const r of b) bundleOf.set(r.id, b)
+  return items.flatMap((item): ActivityItem[] => {
+    if (item.kind !== 'request') return [item]
+    const bundle = bundleOf.get(item.requestId)
+    if (!bundle) return [item]
+    return bundle[0]!.id === item.requestId ? [{ kind: 'bundle', ev: item.ev, requestIds: bundle.map((r) => r.id) }] : []
+  })
+}
+
+/**
+ * One entry per thing that happened, oldest first.
+ * `held` are files waiting for a comment that is not sent yet: the comment will tell about them.
+ * `requests` tell which requests form a bundle; without them every request is an item of its own.
+ */
+export function activityItems(
+  rawHistory: LogEvent[],
+  viewed?: string,
+  held: ReadonlySet<string> = NO_FILES,
+  requests: Readonly<Record<string, AgentRequest>> = NO_REQUESTS,
+): ActivityItem[] {
   const history = foldTextEdits(rawHistory)
   const claims = history.filter((e) => e.kind === KIND.issueClaimed || e.kind === KIND.issueReleased)
   // A comment shows the files it carries, so their arrival is not told twice.
   const inComments = new Set(history.flatMap((e) => (e.kind === KIND.commentCreated && Array.isArray(e.payload.attachments) ? (e.payload.attachments as string[]) : [])))
-  return history.flatMap((ev): ActivityItem[] => {
+  const items = history.flatMap((ev): ActivityItem[] => {
     switch (ev.kind) {
       case KIND.fileAdded:
       case KIND.fileRestored:
@@ -122,6 +150,7 @@ export function activityItems(rawHistory: LogEvent[], viewed?: string, held: Rea
         return []
     }
   })
+  return foldBundles(items, requests)
 }
 
 export type MentionItem = { kind: 'mention'; mention: Mention }

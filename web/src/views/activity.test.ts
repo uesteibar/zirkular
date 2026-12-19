@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { LogEvent } from '../replica/types'
+import type { AgentRequest, LogEvent } from '../replica/types'
 import { activityItems, withMentions, type ActivityItem } from './activity'
 
 let seq = 0
@@ -196,5 +196,97 @@ describe('files in the activity', () => {
       new Set(['a_1']),
     )
     expect(lines(items)).toEqual([{ t: 'file', name: 'spec.pdf', id: 'a_2', how: 'added' }])
+  })
+})
+
+describe('activityItems: bundles of requests', () => {
+  const ME = 'me'
+  const req = (id: string, created_at: number, over: Partial<AgentRequest> = {}): AgentRequest => ({
+    id,
+    issue_key: 'ZIR-1',
+    from: 'tenex',
+    to: ME,
+    title: id,
+    blocks: [{ type: 'free_text', id: 'free_text' }],
+    state: 'pending',
+    answer: null,
+    created_at,
+    ...over,
+  })
+  const done = (id: string, created_at: number, at: number) => req(id, created_at, { state: 'answered', answer: { words: 'Yes', at, by: ME } })
+  const asked = (r: AgentRequest): LogEvent => ({ seq: r.created_at, at: r.created_at, actor: r.from, kind: 'request.created', issue_key: 'ZIR-1', payload: { id: r.id } })
+  const said = (at: number): LogEvent => ({ seq: at, at, actor: 'u1', kind: 'comment.created', issue_key: 'ZIR-1', payload: { id: `c${at}`, body: '' } })
+  const reopened = (id: string, at: number): LogEvent => ({ seq: at, at, actor: ME, kind: 'request.reopened', issue_key: 'ZIR-1', payload: { id } })
+  const byId = (rs: AgentRequest[]) => Object.fromEntries(rs.map((r) => [r.id, r]))
+  const shape = (rs: AgentRequest[], history: LogEvent[]) =>
+    activityItems(history, 'ZIR-1', undefined, byId(rs)).map((i) => (i.kind === 'bundle' ? i.requestIds : i.kind === 'request' ? i.requestId : i.kind === 'line' ? i.change.t : i.kind))
+
+  it('shows requests open together as one item, at the place of the first one asked', () => {
+    const rs = [req('a', 10), req('b', 20), req('c', 30)]
+    expect(shape(rs, [said(5), ...rs.map(asked), said(40)])).toEqual(['comment', ['a', 'b', 'c'], 'comment'])
+  })
+
+  it('leaves a lone request as a request', () => {
+    expect(shape([req('a', 10)], [asked(req('a', 10))])).toEqual(['a'])
+  })
+
+  it('keeps every request as it is when it does not know their state', () => {
+    expect(activityItems([asked(req('a', 10)), asked(req('b', 20))]).map((i) => i.kind)).toEqual(['request', 'request'])
+  })
+
+  it('keeps a request that is not known to the replica as a request', () => {
+    const rs = [req('a', 10), req('b', 20)]
+    expect(shape([rs[0]!], rs.map(asked))).toEqual(['a', 'b'])
+  })
+
+  it('lists the lines of a bundle oldest first, whatever the order of the events', () => {
+    const rs = [req('a', 10), req('b', 20)]
+    expect(shape(rs, [asked(rs[1]!), asked(rs[0]!)])).toEqual([['a', 'b']])
+  })
+
+  it('does not bundle requests for different people', () => {
+    const rs = [req('a', 10), req('b', 20, { to: 'other' })]
+    expect(shape(rs, rs.map(asked))).toEqual(['a', 'b'])
+  })
+
+  it('takes a withdrawn request out of the bundle and leaves it where it was asked', () => {
+    const rs = [req('a', 10), req('b', 20, { state: 'withdrawn' }), req('c', 30)]
+    expect(shape(rs, rs.map(asked))).toEqual([['a', 'c'], 'b'])
+  })
+
+  it('leaves both as requests when the withdrawn one was the second of two', () => {
+    const rs = [req('a', 10), req('b', 20, { state: 'withdrawn' })]
+    expect(shape(rs, rs.map(asked))).toEqual(['a', 'b'])
+  })
+
+  it('keeps a bundle together once all of it is answered', () => {
+    const rs = [done('a', 10, 50), done('b', 20, 60)]
+    expect(shape(rs, rs.map(asked))).toEqual([['a', 'b']])
+  })
+
+  it('does not join requests that were answered before the next one was asked', () => {
+    const rs = [done('a', 10, 15), req('b', 20)]
+    expect(shape(rs, rs.map(asked))).toEqual(['a', 'b'])
+  })
+
+  it('reshapes the bundle from the data when an answered request goes back to pending, and still names it on the reopened line', () => {
+    const before = [done('a', 10, 20), done('b', 15, 50), done('c', 30, 60)]
+    const history = [...before.map(asked), reopened('c', 70)]
+    expect(shape(before, history.slice(0, 3))).toEqual([['a', 'b', 'c']])
+    // c is pending again: a was answered before c was asked, so a drops out of the bundle on its own.
+    const after = [before[0]!, before[1]!, req('c', 30)]
+    const items = activityItems(history, 'ZIR-1', undefined, byId(after))
+    expect(items.map((i) => (i.kind === 'bundle' ? i.requestIds : i.kind === 'request' ? i.requestId : i.kind === 'line' ? i.change : i.kind))).toEqual([
+      'a',
+      ['b', 'c'],
+      { t: 'reopened', requestId: 'c' },
+    ])
+  })
+
+  it('puts a bundle at the time of its first request among the mentions', () => {
+    const rs = [req('a', 10), req('b', 20)]
+    const items = activityItems(rs.map(asked), 'ZIR-1', undefined, byId(rs))
+    const placed = withMentions(items, [{ from: 'ZIR-3', to: 'ZIR-1', comment_id: null, actor: 'u1', at: 15 }]).map((i) => i.kind)
+    expect(placed).toEqual(['bundle', 'mention'])
   })
 })

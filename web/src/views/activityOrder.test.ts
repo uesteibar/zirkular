@@ -20,4 +20,14 @@ describe('orderedActivity', () => {
   it('reverses the whole mix when newest comes first', () => {
     expect(kinds('newest')).toEqual(['request', 'mention', 'comment'])
   })
+
+  it('moves a bundle as one item at its first request\'s time, and keeps its lines oldest first either way', () => {
+    const bundle: ActivityItem = { kind: 'bundle', requestIds: ['a', 'b', 'c'], ev: { seq: 40, at: 40, actor: 'u1', kind: 'request.created', issue_key: 'ZIR-1', payload: {} } as LogEvent }
+    for (const order of ['oldest', 'newest'] as const) {
+      const out = orderedActivity([comment(10), bundle, comment(90)], [link(50)], order)
+      const at = out.findIndex((i) => i.kind === 'bundle')
+      expect(out.map((i) => i.kind)).toEqual(order === 'oldest' ? ['comment', 'bundle', 'mention', 'comment'] : ['comment', 'mention', 'bundle', 'comment'])
+      expect(out[at]).toMatchObject({ requestIds: ['a', 'b', 'c'] })
+    }
+  })
 })

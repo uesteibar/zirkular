@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
-import { answerNote, answerSummary, answeredCount, askers, bundlesOf, entryFor, groupId, groupInbox, groupIssueKey, pendingRowCount, splitAnswered } from './requestGroups'
+import { answerNote, answerSummary, answeredCount, askers, bundlesOf, entryFor, groupId, groupInbox, groupIssueKey, pendingRowCount, splitAnswered, waitingBanners } from './requestGroups'
 
 const ME = 'me'
 const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -215,5 +215,32 @@ describe('bundlesOf', () => {
   it('makes one bundle per time the requests were open together', () => {
     const rs = [answered('a', 'ZIR-1', 1, 4), answered('b', 'ZIR-1', 2, 5), answered('c', 'ZIR-1', 10, 12), answered('d', 'ZIR-1', 11, 13)]
     expect(ids(bundlesOf(rs))).toEqual([['a', 'b'], ['c', 'd']])
+  })
+})
+
+describe('waitingBanners', () => {
+  const summary = (rs: AgentRequest[]) => waitingBanners(rs, ME).map((b) => ({ waiting: b.waiting.map((r) => r.id), answer: b.answer }))
+
+  it('is one banner for a bundle, counting what is still pending, and Answer goes to its first pending request', () => {
+    const rs = [answered('a', 'ZIR-1', 1, 5), req('b', 'ZIR-1', { created_at: 2 }), req('c', 'ZIR-1', { created_at: 3 })]
+    expect(summary(rs)).toEqual([{ waiting: ['b', 'c'], answer: 'b' }])
+  })
+
+  it('keeps a banner of its own for a single pending request', () => {
+    expect(summary([req('a', 'ZIR-1')])).toEqual([{ waiting: ['a'], answer: 'a' }])
+  })
+
+  it('has none for a bundle that is answered, or one that is asked of somebody else', () => {
+    expect(summary([answered('a', 'ZIR-1', 1, 5), answered('b', 'ZIR-1', 2, 6)])).toEqual([])
+    expect(summary([req('a', 'ZIR-1', { to: 'ane' }), req('b', 'ZIR-1', { to: 'ane', created_at: 2 })])).toEqual([])
+  })
+
+  it('goes back to a single banner when the others of the bundle are withdrawn', () => {
+    expect(summary([req('a', 'ZIR-1'), req('w', 'ZIR-1', { state: 'withdrawn', created_at: 2 })])).toEqual([{ waiting: ['a'], answer: 'a' }])
+  })
+
+  it('has no banner for a bundle that was answered before a new request came', () => {
+    const rs = [answered('a', 'ZIR-1', 1, 5), answered('b', 'ZIR-1', 2, 6), req('s', 'ZIR-1', { created_at: 30 })]
+    expect(summary(rs)).toEqual([{ waiting: ['s'], answer: 's' }])
   })
 })

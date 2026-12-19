@@ -90,6 +90,21 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 const entryDoneAt = (e: InboxEntry) => (e.kind === 'one' ? answeredAt(e.request) : Math.max(...e.requests.map(answeredAt)))
 
+/** What a banner on an issue says: the requests still pending in one bundle (or one alone), and which one Answer goes to. */
+export type WaitingBanner = { id: string; waiting: AgentRequest[]; answer: string }
+
+/** The banners of the requests on one issue that wait for `me`: one per bundle, one per request outside any. */
+export function waitingBanners(rs: AgentRequest[], me: string): WaitingBanner[] {
+  const bundles = bundlesOf(rs)
+  const inBundle = new Set(bundles.flat().map((r) => r.id))
+  const pendingForMe = (r: AgentRequest) => r.state === 'pending' && r.to === me
+  return [...bundles, ...rs.filter((r) => pendingForMe(r) && !inBundle.has(r.id)).map((r) => [r])]
+    .map((b) => ({ first: b[0]!, waiting: b.filter(pendingForMe) }))
+    .filter((b) => b.waiting.length)
+    .sort((a, b) => byAsked(a.first, b.first))
+    .map(({ first, waiting }) => ({ id: first.id, waiting, answer: waiting[0]!.id }))
+}
+
 /** Splits answered rows, newest first, into those answered less than a day ago and the rest. */
 export function splitAnswered(entries: InboxEntry[], now = Date.now()): { recent: InboxEntry[]; older: InboxEntry[] } {
   const recent: InboxEntry[] = []
