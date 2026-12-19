@@ -2,9 +2,12 @@ import type { Node as TiptapNode } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type ReactNodeViewProps } from '@tiptap/react'
 import { useEffect, useMemo, useRef, type ComponentType } from 'react'
 import { useReplica } from '../replica/store'
+import { fileIdOfUrl } from '../replica/files'
+import { FileMedia } from '../ui/file-media'
 import { IssueRef } from '../ui/issue-ref'
 import { Mention } from '../ui/people'
-import { descriptionExtensions, ISSUE_NODE, MENTION_NODE } from './extensions'
+import { descriptionExtensions, FILE_NODE, FILE_UPLOAD_NODE, ISSUE_NODE, MENTION_NODE } from './extensions'
+import { filesOf, uploadInto, type FileUploader } from './fileUploads'
 import { isBareUrl } from './links'
 import { inlineOnly } from './paste'
 import { closeTriggerMenu, trackTriggers } from './triggerMenu'
@@ -29,7 +32,33 @@ function IssueView({ node }: ReactNodeViewProps) {
   )
 }
 
-const NODE_VIEWS: Record<string, ComponentType<ReactNodeViewProps>> = { [MENTION_NODE]: MentionView, [ISSUE_NODE]: IssueView }
+/** A picture or video of one of the issue's files, shown as it will read. */
+function FileView({ node }: ReactNodeViewProps) {
+  const id = fileIdOfUrl(String(node.attrs.src))
+  return (
+    <NodeViewWrapper as="span" contentEditable={false}>
+      {id ? <FileMedia id={id} alt={String(node.attrs.alt)} /> : null}
+    </NodeViewWrapper>
+  )
+}
+
+/** The place a file will appear, while it goes up. */
+function UploadView({ node }: ReactNodeViewProps) {
+  return (
+    <NodeViewWrapper as="span" contentEditable={false}>
+      <span className="md-file uploading" role="status">
+        Uploading {String(node.attrs.name)}…
+      </span>
+    </NodeViewWrapper>
+  )
+}
+
+const NODE_VIEWS: Record<string, ComponentType<ReactNodeViewProps>> = {
+  [MENTION_NODE]: MentionView,
+  [ISSUE_NODE]: IssueView,
+  [FILE_NODE]: FileView,
+  [FILE_UPLOAD_NODE]: UploadView,
+}
 
 export const markdownOf = (editor: Editor) => editor.getMarkdown().trim()
 export const setMarkdown = (editor: Editor, text: string) => editor.commands.setContent(text, { contentType: MARKDOWN, emitUpdate: false })
@@ -46,13 +75,15 @@ export type RichEditorOptions = {
   onBlur?: () => void
   /** Called with the Markdown after every change made in the editor. */
   onChange?: (markdown: string, editor: Editor) => void
+  /** Where pasted and dropped files go. Without it, files are left to the browser. */
+  uploader?: FileUploader
 }
 
 /** The one editor of the app: Markdown in, Markdown out, with `@` mentions of people and issues and a `/` menu. */
-export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, onBlur, onChange }: RichEditorOptions) {
+export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, onBlur, onChange, uploader }: RichEditorOptions) {
   const editorRef = useRef<Editor | null>(null)
-  const latest = useRef({ onSubmit, onFocus, onBlur, onChange })
-  latest.current = { onSubmit, onFocus, onBlur, onChange }
+  const latest = useRef({ onSubmit, onFocus, onBlur, onChange, uploader })
+  latest.current = { onSubmit, onFocus, onBlur, onChange, uploader }
 
   const extensions = useMemo(
     () =>
@@ -72,6 +103,12 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
       // Plain text that is Markdown becomes what it says. A paste from a web page carries HTML and goes the usual way,
       // and so does an address pasted over selected text: that makes the selection a link.
       handlePaste: (view, event) => {
+        const files = latest.current.uploader ? filesOf(event.clipboardData, { textWins: true }) : []
+        if (files.length && editorRef.current) {
+          event.preventDefault()
+          uploadInto(editorRef.current, files, latest.current.uploader!)
+          return true
+        }
         const text = event.clipboardData?.getData('text/plain')
         if (!text || event.clipboardData?.getData('text/html') || view.state.selection.$from.parent.type.spec.code) return false
         if (isBareUrl(text) && !view.state.selection.empty) return false
@@ -79,6 +116,14 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
         if (!ed) return false
         const inline = inlineOnly(ed.markdown?.parse(text) ?? { type: 'doc' })
         return inline ? ed.commands.insertContent(inline) : ed.commands.insertContent(text, { contentType: MARKDOWN })
+      },
+      handleDrop: (view, event, _slice, moved) => {
+        const files = !moved && latest.current.uploader ? filesOf(event.dataTransfer) : []
+        if (!files.length || !editorRef.current) return false
+        event.preventDefault()
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+        uploadInto(editorRef.current, files, latest.current.uploader!, at)
+        return true
       },
       handleClick: (_view, _pos, event) => {
         const a = (event.target as Element).closest('a')

@@ -4,6 +4,7 @@ import { stopEditing, useEditing, type CaretAt } from '../editor/editing'
 import { markdownOf, setMarkdown, useRichEditor } from '../editor/useRichEditor'
 import { useTextAutosave } from '../editor/useTextAutosave'
 import { saveText } from '../replica/actions'
+import { uploadFile } from '../replica/fileActions'
 import { useReplica } from '../replica/store'
 import type { Issue, LogEvent } from '../replica/types'
 import { useSession } from '../session'
@@ -40,6 +41,7 @@ export default function DescriptionEdit({ issue }: { issue: Issue }) {
   const editor = useRichEditor({
     content: issue.description,
     label: 'Description',
+    uploader: (file) => uploadFile(issue.key, file),
     onFocus: () => {
       focused.current = true
       typed.current = false
