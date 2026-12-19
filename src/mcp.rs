@@ -689,7 +689,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Create an issue. It starts in `backlog`, first in its column, unless you set `status`. Labels must exist already. `due_date` is an optional day, `YYYY-MM-DD`. `complexity` (`trivial`, `mid` or `deep`) says how much thought it needs: set it if you can judge. Returns the issue with its new key.",
+        description = "Create an issue. It starts in `backlog`, first in its column, unless you set `status`. Labels must exist already. `due_date` is `YYYY-MM-DD`. Set `complexity` (trivial, mid, deep) if you can judge it. Returns the issue with its key.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -713,7 +713,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Change fields of an issue. Only the fields you send change; nothing is logged if nothing differs. `due_date` is `YYYY-MM-DD`, null removes it. `complexity` is `trivial`, `mid` or `deep`: set it when you first triage an issue, and change it when the work turns out lighter or heavier; null removes it. `pull_requests` adds or removes PR links by URL. Status and position together: `move_issue`.",
+        description = "Change fields of an issue. Only the fields you send change. `due_date` is `YYYY-MM-DD`; `complexity` is trivial, mid or deep; null removes either. `pull_requests` adds or removes PR links by URL. Status and position together: `move_issue`.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
