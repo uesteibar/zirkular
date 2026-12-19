@@ -780,6 +780,16 @@ class MentionTests(ZkAutoCase):
         time.sleep(0.3)
         self.assertEqual(self.board.calls("POST", "/claim"), [])
 
+    def test_a_mention_turn_that_fails_says_so_on_the_issue_without_a_claim(self):
+        self.mention()
+        self.once(env={"FAKE_HERMES_CHAT_EXIT": "3"})
+        self.assertTrue(wait_for(lambda: self.board.calls("POST", "/comments")))
+        body = self.board.calls("POST", "/comments")[0]["body"]["body"]
+        for text in ("could not answer", "`ZIR-4`", "exit 3", "hermes.log"):
+            self.assertIn(text, body)
+        self.assertEqual(self.board.calls("DELETE", "/claim"), [])
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+
     def test_the_next_mention_resumes_the_session_of_that_issue(self):
         self.mention()
         self.once()

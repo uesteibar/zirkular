@@ -31,6 +31,7 @@ A comment by someone else that mentions the agent, or replies to one of its comm
 - The agent holds the issue as `hermes:KEY`: the session wakes with a digest line that says who mentioned or replied and to answer with `reply_to`. Same as any wake, so a comment is never delivered twice.
 - This member holds it for another session (`chat:...`): left alone, one log line.
 - No claim, a stale one, or another member's: zk-auto starts the issue's session, or resumes the one titled `KEY`. It makes no claim. The session claims `hermes:KEY` itself only if it takes on the work, and answers even when the claim is refused (409).
+- If such a turn fails and the session holds no claim, zk-auto posts one short comment on the issue (it could not answer, the exit code, where the log is), so the person who asked knows. A turn that does hold the claim keeps the older behaviour: release it and comment.
 - These turns run outside `--max-running`. A mention that arrives during a live turn of that issue waits in `KEY/pending.json`. If the issue is started while a mention waits, the mention goes out as a wake after that turn.
 - `status` lists `would answer mention KEY (by Name)`. When the issue later goes to Todo for the agent, the normal start resumes the same session by title. Done archives it as before.
 

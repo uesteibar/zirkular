@@ -886,6 +886,7 @@ def passthrough(args):
 
 
 def release_failed_claim(args, board, key, why, log_path):
+    """A failed turn frees the claim this session held and says why; with no claim it only says why."""
     try:
         detail = board.call("GET", f"/api/issues/{key}") or {}
         claim = (detail.get("issue") or {}).get("claim") or {}
@@ -894,6 +895,10 @@ def release_failed_claim(args, board, key, why, log_path):
             board.call("POST", f"/api/issues/{key}/comments", {"body": (
                 f"zk-auto could not run the session `{title(args, key)}` ({why}), so it released "
                 f"the claim. Log on the agent host: `{log_path}`.")})
+        else:  # a turn that only answered a mention holds no claim: tell the person who asked
+            board.call("POST", f"/api/issues/{key}/comments", {"body": (
+                f"zk-auto could not answer on the session `{title(args, key)}` ({why}). "
+                f"Log on the agent host: `{log_path}`.")})
     except ApiError as e:
         log(f"{key}: cleanup failed: {e}")
 
