@@ -88,6 +88,36 @@ pub fn trim_history(value: &mut Value) {
     }
 }
 
+/// A file on a comment is shown with that comment, as the comment's `attachments`;
+/// the issue's own `attachments` keeps only the files not on any comment yet.
+pub fn nest_attachments(value: &mut Value) {
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    let Some(Value::Array(files)) = map.remove("attachments") else {
+        return;
+    };
+    let (linked, loose): (Vec<Value>, Vec<Value>) = files
+        .into_iter()
+        .partition(|f| f.get("comment_id").is_some_and(|c| !c.is_null()));
+    if let Some(Value::Array(comments)) = map.get_mut("comments") {
+        for comment in comments {
+            let id = comment["id"].clone();
+            let mine: Vec<Value> = linked
+                .iter()
+                .filter(|f| f["comment_id"] == id)
+                .cloned()
+                .collect();
+            if let (false, Some(fields)) = (mine.is_empty(), comment.as_object_mut()) {
+                fields.insert("attachments".into(), Value::Array(mine));
+            }
+        }
+    }
+    if !loose.is_empty() {
+        map.insert("attachments".into(), Value::Array(loose));
+    }
+}
+
 /// The error for a result over the cap, or `None` when it fits.
 pub fn too_large(value: &Value) -> Option<Value> {
     let bytes = value.to_string().len();

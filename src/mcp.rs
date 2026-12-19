@@ -11,6 +11,8 @@ use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE};
 use axum::http::{request::Parts, HeaderMap, Method, Request, StatusCode};
 use axum::response::IntoResponse;
 use axum::Router;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -32,6 +34,7 @@ use std::collections::BTreeMap;
 use tower::ServiceExt;
 
 use crate::decision::{App, Block, BlockValue};
+use crate::issue_files;
 
 mod catalog;
 mod instructions;
@@ -47,6 +50,7 @@ You get a token by calling the `connect_agent` tool with a one-time code from a 
 /// The JSON-RPC code for a protocol request (not a tool call) from a caller with no credentials.
 const UNAUTHENTICATED_CODE: i32 = -32001;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_REQUEST_BYTES: usize = issue_files::MCP_MAX_BYTES / 3 * 4 + 64 * 1024;
 
 /// The MCP endpoint. A query string that asks for an unknown toolset is refused
 /// with `400` before MCP sees it.
@@ -76,6 +80,8 @@ fn streamable_service(api: Router) -> StreamableHttpService<Zirkular, NeverSessi
         // Every request carries its own credentials, so no session is kept.
         .with_legacy_session_mode(false)
         .with_json_response(true)
+        // Room for the biggest `attach_file`: its bytes in base64, plus the envelope.
+        .with_max_request_body_bytes(MAX_REQUEST_BYTES)
         // The server sits behind a proxy under its own host name.
         .disable_allowed_hosts();
     StreamableHttpService::new(
@@ -367,6 +373,21 @@ struct CommentArgs {
     key: String,
     /// Markdown. Mention a member with `@{member_id}`; the braces are part of it.
     body: String,
+    /// Ids of files already attached to this issue and not yet on a comment (from `attach_file`). They are linked to this comment.
+    attachments: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AttachArgs {
+    /// The issue key, for example `ZIR-12`.
+    key: String,
+    /// The file's name, with its extension, like `result.png`.
+    name: String,
+    /// The file's bytes, base64 encoded. Up to about 5 MB; for a bigger file use `POST /api/issues/{key}/attachments?name=...` with the raw bytes as the body.
+    data: String,
+    /// Optional: the id of a comment on this issue to put the file on.
+    comment: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -639,6 +660,7 @@ impl Zirkular {
             .send(&caller_headers(&ctx), Method::GET, &path, None)
             .await?;
         shape::trim_history(&mut value);
+        shape::nest_attachments(&mut value);
         Ok(into_result(status, value))
     }
 
@@ -766,8 +788,66 @@ impl Zirkular {
         Parameters(args): Parameters<CommentArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/comments", segment(&args.key));
-        let body = json!({"body": args.body});
+        let mut body = json!({"body": args.body});
+        if let (Some(ids), Some(fields)) = (args.attachments, body.as_object_mut()) {
+            fields.insert("attachments".into(), json!(ids));
+        }
         self.rest(&ctx, Method::POST, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "Attach a file (base64, up to about 5 MB) to an issue. Returns its `url` and `markdown`. Put a screenshot or a result file on a comment: attach it, then `add_comment` with `attachments: [id]`. Bigger files: the REST upload route.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn attach_file(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<AttachArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let key = segment(&args.key);
+        let route = format!("/api/issues/{}/attachments", args.key.trim());
+        let too_big = || {
+            let message = format!(
+                "The file is over {} MB, too big for `attach_file`. Upload the raw bytes with POST {route}?name=<file name> instead (same credentials).",
+                issue_files::MCP_MAX_BYTES / (1024 * 1024)
+            );
+            CallToolResult::structured_error(
+                json!({"error": {"code": "too_large", "message": message}}),
+            )
+        };
+        // The size is known from the text before anything is decoded.
+        if args.data.len() / 4 * 3 > issue_files::MCP_MAX_BYTES + 3 {
+            return Ok(too_big());
+        }
+        let Ok(bytes) = STANDARD.decode(args.data.trim()) else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": {"code": "invalid", "message": "`data` is not valid base64"}}),
+            ));
+        };
+        if bytes.len() > issue_files::MCP_MAX_BYTES {
+            return Ok(too_big());
+        }
+        let mut query = vec![("name", args.name)];
+        if let Some(comment) = args.comment {
+            query.push(("comment", comment));
+        }
+        let path = with_query(&format!("/api/issues/{key}/attachments"), &query);
+        let (status, mut value) = self
+            .send_body(
+                &caller_headers(&ctx),
+                Method::POST,
+                &path,
+                Body::from(bytes),
+                None,
+            )
+            .await?;
+        shape::drop_events(&mut value);
+        Ok(into_result(status, value))
     }
 
     #[tool(
@@ -1115,19 +1195,36 @@ impl Zirkular {
         path: &str,
         body: Option<Value>,
     ) -> Result<(StatusCode, Value), ErrorData> {
+        match body {
+            Some(b) => {
+                let body = Body::from(b.to_string());
+                self.send_body(caller, method, path, body, Some("application/json"))
+                    .await
+            }
+            None => {
+                self.send_body(caller, method, path, Body::empty(), None)
+                    .await
+            }
+        }
+    }
+
+    async fn send_body(
+        &self,
+        caller: &HeaderMap,
+        method: Method,
+        path: &str,
+        body: Body,
+        content_type: Option<&str>,
+    ) -> Result<(StatusCode, Value), ErrorData> {
         let mut req = Request::builder().method(method).uri(path);
         for name in [AUTHORIZATION, COOKIE] {
             for value in caller.get_all(&name) {
                 req = req.header(&name, value);
             }
         }
-        let body = match body {
-            Some(b) => {
-                req = req.header(CONTENT_TYPE, "application/json");
-                Body::from(b.to_string())
-            }
-            None => Body::empty(),
-        };
+        if let Some(content_type) = content_type {
+            req = req.header(CONTENT_TYPE, content_type);
+        }
         let req = req
             .body(body)
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;

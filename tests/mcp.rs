@@ -8,9 +8,10 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use zirkular::apply::apply;
+use zirkular::issue_files::Files;
 use zirkular::auth;
 use zirkular::model::{Actor, Command};
-use zirkular::server::{router, SESSION_COOKIE};
+use zirkular::server::{router_with, AppState, SESSION_COOKIE};
 use zirkular::store::{SqliteStore, Store};
 
 const PASSWORD: &str = "correct horse";
@@ -30,6 +31,7 @@ const MEMBER_TOOLS: [(&str, &str); 19] = [
     ("delete_issue", "issues"),
     ("restore_issue", "issues"),
     ("add_comment", "issues"),
+    ("attach_file", "issues"),
     ("get_feed", "feed"),
     ("claim_issue", "claims"),
     ("release_issue", "claims"),
@@ -56,6 +58,9 @@ enum Credential {
 #[derive(Clone)]
 struct Server {
     store: Arc<SqliteStore>,
+    state: AppState,
+    /// Keeps the attachment files alive as long as the server.
+    _home: Arc<tempfile::TempDir>,
 }
 
 /// What a tool call returned: the error flag and the JSON in its text.
@@ -72,8 +77,13 @@ impl Reply {
 
 impl Server {
     fn new() -> Server {
+        let home = Arc::new(tempfile::tempdir().unwrap());
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let files = Arc::new(Files::open(home.path(), 1_000_000).unwrap());
         Server {
-            store: Arc::new(SqliteStore::open_in_memory().unwrap()),
+            state: AppState::with_files(store.clone(), files),
+            store,
+            _home: home,
         }
     }
 
@@ -102,7 +112,7 @@ impl Server {
             }
             None => Body::empty(),
         };
-        let res = router(self.store.clone())
+        let res = router_with(self.state.clone())
             .oneshot(req.body(body).unwrap())
             .await
             .unwrap();
@@ -666,6 +676,21 @@ async fn the_tour_calls_every_tool_the_server_lists() {
         )
         .await;
     assert_eq!(resolved["request"]["answer"]["via"], "elsewhere");
+
+    // a file on the issue, then on a comment
+    let file = tour
+        .ok(
+            &forge,
+            "attach_file",
+            json!({"key": key, "name": "shot.png", "data": PNG_BASE64}),
+        )
+        .await;
+    tour.ok(
+        &forge,
+        "add_comment",
+        json!({"key": key, "body": "Shot", "attachments": [file["attachment"]["id"]]}),
+    )
+    .await;
 
     // delete and restore
     let deleted = tour.ok(&forge, "delete_issue", json!({"key": key})).await;
@@ -2660,4 +2685,128 @@ async fn a_caller_without_credentials_cannot_read_the_skill() {
     assert_eq!(listed["resources"], json!([]));
     let skills = server.rpc(&nobody, "skills/list", json!({})).await;
     assert_eq!(skills["skills"], json!([]));
+}
+
+const PNG_BASE64: &str = "iVBORw0KGgowMTIzNDU2Nzg5YWJjZGVm";
+
+#[tokio::test]
+async fn an_agent_attaches_a_file_and_a_comment_takes_it_in() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.com").await;
+    let forge = server.agent("Forge");
+    let (_, project) = server
+        .rest(
+            &ana,
+            "POST",
+            "/api/projects",
+            Some(json!({"key": "ZIR", "name": "Z"})),
+        )
+        .await;
+    let created = server
+        .ok(
+            &ana,
+            "create_issue",
+            json!({"project": project["project"]["id"], "title": "T"}),
+        )
+        .await;
+    let key = created["issue"]["key"].as_str().unwrap().to_string();
+
+    let file = server
+        .ok(
+            &forge,
+            "attach_file",
+            json!({"key": key, "name": "shot.png", "data": PNG_BASE64}),
+        )
+        .await;
+    let a = &file["attachment"];
+    assert_eq!(a["name"], "shot.png");
+    assert_eq!(a["type"], "image/png");
+    assert_eq!(a["size"], 24);
+    let (id, url) = (a["id"].as_str().unwrap(), a["url"].as_str().unwrap());
+    assert_eq!(a["markdown"], format!("![shot.png]({url})"));
+    assert!(file.get("events").is_none());
+
+    let before = server.ok(&forge, "get_issue", json!({"key": key})).await;
+    assert_eq!(before["attachments"][0]["id"], id, "{before}");
+
+    let comment = server
+        .ok(
+            &forge,
+            "add_comment",
+            json!({"key": key, "body": format!("Done {}", a["markdown"].as_str().unwrap()), "attachments": [id]}),
+        )
+        .await;
+    assert_eq!(comment["comment"]["attachments"][0]["id"], id);
+
+    // A linked file moves under its comment; the issue lists only the loose ones.
+    let after = server.ok(&forge, "get_issue", json!({"key": key})).await;
+    assert_eq!(after["comments"][0]["attachments"][0]["url"], url);
+    assert!(after.get("attachments").is_none(), "{after}");
+
+    let linked = server
+        .ok(
+            &forge,
+            "attach_file",
+            json!({"key": key, "name": "again.png", "data": PNG_BASE64, "comment": after["comments"][0]["id"]}),
+        )
+        .await;
+    assert_eq!(
+        linked["attachment"]["comment_id"],
+        after["comments"][0]["id"]
+    );
+
+    // The file the agent was given is the one the server serves.
+    let (status, _, _) = server.http("GET", url, &forge, None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn attach_file_refuses_bad_base64_and_files_too_big_for_it_and_says_what_to_do() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.com").await;
+    let (_, project) = server
+        .rest(
+            &ana,
+            "POST",
+            "/api/projects",
+            Some(json!({"key": "ZIR", "name": "Z"})),
+        )
+        .await;
+    let created = server
+        .ok(
+            &ana,
+            "create_issue",
+            json!({"project": project["project"]["id"], "title": "T"}),
+        )
+        .await;
+    let key = created["issue"]["key"].as_str().unwrap();
+
+    let bad = server
+        .tool(
+            &ana,
+            "attach_file",
+            json!({"key": key, "name": "a.png", "data": "not base64!!"}),
+        )
+        .await;
+    assert!(bad.is_error);
+    assert_eq!(bad.code(), "invalid");
+
+    let big = "A".repeat(zirkular::issue_files::MCP_MAX_BYTES * 4 / 3 + 8);
+    let too_big = server
+        .tool(
+            &ana,
+            "attach_file",
+            json!({"key": key, "name": "big.bin", "data": big}),
+        )
+        .await;
+    assert!(too_big.is_error);
+    assert_eq!(too_big.code(), "too_large");
+    let message = too_big.json["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("/api/issues/{key}/attachments")),
+        "{message}"
+    );
+
+    let page = server.ok(&ana, "get_issue", json!({"key": key})).await;
+    assert!(page.get("attachments").is_none(), "{page}");
 }
