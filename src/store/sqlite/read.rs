@@ -99,7 +99,7 @@ const ISSUE_COLUMNS: &str = "i.key, i.project_id, i.number, i.epic_id, i.title, 
     i.status, i.assignee_id, i.rank, i.creator_id, i.created_at, i.updated_at,
     i.paused_by, i.paused_at,
     i.claim_member, i.claim_session, i.claim_label, i.claim_expires_at, i.claim_at,
-    i.due_date, i.complexity";
+    i.due_date, i.complexity, i.claim_url";
 
 fn issue_from_row(r: &Row) -> rusqlite::Result<Issue> {
     let status: String = r.get(6)?;
@@ -129,7 +129,7 @@ fn issue_from_row(r: &Row) -> rusqlite::Result<Issue> {
     })
 }
 
-/// The claim columns (14 to 18) of an issue row, if the issue is claimed.
+/// The claim columns (14 to 18, and 21) of an issue row, if the issue is claimed.
 fn claim_from_row(r: &Row) -> rusqlite::Result<Option<Claim>> {
     let Some(member) = r.get::<_, Option<String>>(14)? else {
         return Ok(None);
@@ -138,6 +138,7 @@ fn claim_from_row(r: &Row) -> rusqlite::Result<Option<Claim>> {
         member,
         session: r.get(15)?,
         label: r.get(16)?,
+        url: r.get(21)?,
         expires_at: r.get(17)?,
         renewed_at: r.get(18)?,
     }))

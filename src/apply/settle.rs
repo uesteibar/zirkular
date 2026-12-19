@@ -459,6 +459,7 @@ mod tests {
             key,
             session: "s".into(),
             label: None,
+            url: None,
             ttl_secs: Some(120),
         };
         t.run(&Actor::Member(t.scout.clone()), claim, T0).unwrap();

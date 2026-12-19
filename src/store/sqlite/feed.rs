@@ -460,6 +460,7 @@ mod tests {
                 key: key.clone(),
                 session: "hermes-1".into(),
                 label: None,
+                url: None,
                 ttl_secs: None,
             },
         )

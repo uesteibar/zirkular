@@ -272,6 +272,8 @@ enum CommandSpec {
         /// A session out of a few, so renewals and conflicts both happen.
         session: ClaimSession,
         label: Option<String>,
+        /// A link, now and then one the validation refuses.
+        url: Option<&'static str>,
         ttl_secs: Option<i64>,
     },
     ReleaseIssue {
@@ -747,6 +749,13 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             ],
             prop::option::of(text()),
             prop::option::of(prop_oneof![
+                4 => Just("hermes://open/abc?profile=p"),
+                2 => Just("https://example.test/chat/1"),
+                1 => Just("javascript:alert(1)"),
+                1 => Just("no scheme"),
+                1 => Just("  "),
+            ]),
+            prop::option::of(prop_oneof![
                 Just(MIN_CLAIM_TTL_SECS - 1),
                 Just(MIN_CLAIM_TTL_SECS),
                 Just(DEFAULT_CLAIM_TTL_SECS),
@@ -754,10 +763,11 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 Just(MAX_CLAIM_TTL_SECS + 1),
             ]),
         )
-            .prop_map(|(issue, session, label, ttl_secs)| CommandSpec::ClaimIssue {
+            .prop_map(|(issue, session, label, url, ttl_secs)| CommandSpec::ClaimIssue {
                 issue,
                 session,
                 label,
+                url,
                 ttl_secs
             }),
         4 => index().prop_map(|issue| CommandSpec::ReleaseIssue { issue }),
@@ -818,6 +828,7 @@ fn setup() -> Vec<Step> {
                 issue: 0,
                 session: ClaimSession::Known(0),
                 label: None,
+                url: None,
                 ttl_secs: None,
             },
         ),
@@ -1284,11 +1295,13 @@ impl CommandSpec {
                 issue: i,
                 session,
                 label,
+                url,
                 ttl_secs,
             } => Command::ClaimIssue {
                 key: issue(*i),
                 session: session.text(),
                 label: label.clone(),
+                url: url.map(str::to_string),
                 ttl_secs: *ttl_secs,
             },
             CommandSpec::ReleaseIssue { issue: i } => Command::ReleaseIssue { key: issue(*i) },
@@ -2599,13 +2612,24 @@ proptest! {
                 if !same {
                     failure = Some(format!("a claim changed {key} after {:?}", o.step));
                 }
+                // Renewing without a url keeps the held one; a claim that starts fresh has none.
+                if matches!(o.step.command, CommandSpec::ClaimIssue { url: None, .. }) {
+                    let renewed = before.claim.as_ref().filter(|held| {
+                        !held.is_stale(event.at)
+                            && event.payload["session"].as_str() == Some(held.session.as_str())
+                    });
+                    let logged = event.payload["url"].as_str();
+                    if logged != renewed.and_then(|held| held.url.as_deref()) {
+                        failure = Some(format!("{key} renewed with the wrong url after {:?}", o.step));
+                    }
+                }
             }
         });
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
 
         // Fold the log: who holds each issue, and until when.
         let events = log(&store);
-        let mut held: BTreeMap<String, (String, String, i64)> = BTreeMap::new();
+        let mut held: BTreeMap<String, (String, String, i64, Option<String>)> = BTreeMap::new();
         let mut project_of: BTreeMap<String, String> = BTreeMap::new();
         for event in &events {
             if event.kind == events::PROJECT_DELETED {
@@ -2621,13 +2645,14 @@ proptest! {
                         event.payload["member"].as_str().unwrap().to_string(),
                         event.payload["session"].as_str().unwrap().to_string(),
                     );
-                    if let Some((member, session, expires_at)) = held.get(&key) {
+                    if let Some((member, session, expires_at, _)) = held.get(&key) {
                         prop_assert!(
                             *expires_at <= event.at || (member, session) == (&who.0, &who.1),
                             "{key} was claimed over an active claim"
                         );
                     }
-                    held.insert(key, (who.0, who.1, event.payload["expires_at"].as_i64().unwrap()));
+                    let url = event.payload["url"].as_str().map(str::to_string);
+                    held.insert(key, (who.0, who.1, event.payload["expires_at"].as_i64().unwrap(), url));
                 }
                 events::ISSUE_CREATED => {
                     project_of.insert(key, event.payload["project_id"].as_str().unwrap().to_string());
@@ -2653,7 +2678,7 @@ proptest! {
             let shown = now
                 .claim
                 .as_ref()
-                .map(|c| (c.member.clone(), c.session.clone(), c.expires_at));
+                .map(|c| (c.member.clone(), c.session.clone(), c.expires_at, c.url.clone()));
             prop_assert_eq!(shown.as_ref(), held.get(&now.key), "{}", now.key);
         }
     }

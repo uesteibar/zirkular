@@ -222,6 +222,10 @@ struct ClaimArgs {
     session: String,
     /// What a human reads, at most 80 characters, for example `PM chat`.
     label: Option<String>,
+    /// Link a human opens to reach your session: an absolute URL with a scheme, at most 500
+    /// characters, not javascript:, data:, vbscript:, file: or blob:. Zirkular only shows it.
+    /// Omit it when renewing to keep the held one.
+    url: Option<String>,
     /// Seconds the claim lasts without renewing: 60 to 604800 (default 86400).
     ttl_secs: Option<i64>,
 }
@@ -900,6 +904,7 @@ impl Zirkular {
         let body = json!({
             "session": args.session,
             "label": args.label,
+            "url": args.url,
             "ttl_secs": args.ttl_secs,
         });
         self.rest(&ctx, Method::POST, path, Some(body)).await

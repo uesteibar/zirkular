@@ -313,15 +313,23 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             let key = issue_key(event)?;
             conn.execute(
                 "UPDATE issues SET claim_member = ?1, claim_session = ?2, claim_label = ?3,
-                   claim_expires_at = ?4, claim_at = ?5 WHERE key = ?6",
-                params![&p.member, &p.session, &p.label, p.expires_at, event.at, key],
+                   claim_expires_at = ?4, claim_at = ?5, claim_url = ?6 WHERE key = ?7",
+                params![
+                    &p.member,
+                    &p.session,
+                    &p.label,
+                    p.expires_at,
+                    event.at,
+                    &p.url,
+                    key
+                ],
             )?;
             involve_permanently(conn, key, &p.member, event.seq)?;
         }
         events::ISSUE_RELEASED => {
             conn.execute(
                 "UPDATE issues SET claim_member = NULL, claim_session = NULL, claim_label = NULL,
-                   claim_expires_at = NULL, claim_at = NULL WHERE key = ?1",
+                   claim_expires_at = NULL, claim_at = NULL, claim_url = NULL WHERE key = ?1",
                 params![issue_key(event)?],
             )?;
         }

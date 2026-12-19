@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::events::{self, IssueClaimed, IssueReleased};
 use crate::model::{
     Issue, NewEvent, ReleaseReason, Status, DEFAULT_CLAIM_TTL_SECS, MAX_CLAIM_LABEL_CHARS,
-    MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
+    MAX_CLAIM_TTL_SECS, MAX_CLAIM_URL_CHARS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
 };
 use crate::store::Tx;
 
@@ -37,6 +37,49 @@ fn ttl_secs(requested: Option<i64>) -> Result<i64> {
     }
 }
 
+/// Schemes refused because the claimer is not the viewer: opening them would
+/// run the claimer's script, or read the viewer's files, in the viewer's browser.
+const REFUSED_URL_SCHEMES: [&str; 5] = ["javascript", "data", "vbscript", "file", "blob"];
+
+/// The one check of a claim's `url`, shared by REST and MCP (both end here):
+/// an absolute URL with a scheme, at most `MAX_CLAIM_URL_CHARS` characters.
+/// Blank means no url.
+pub fn claim_url(url: Option<&str>) -> Result<Option<String>> {
+    let Some(url) = url.map(str::trim).filter(|url| !url.is_empty()) else {
+        return Ok(None);
+    };
+    let teach = |why: String| {
+        Error::Unprocessable(format!(
+            "url {why}. Send the link a human opens to reach your session, for example \
+             `hermes://open/<id>`: an absolute URL with a scheme, at most {MAX_CLAIM_URL_CHARS} \
+             characters, not javascript:, data:, vbscript:, file: or blob:. Omit it to keep the held one"
+        ))
+    };
+    if url.chars().count() > MAX_CLAIM_URL_CHARS {
+        return Err(teach(format!("is over {MAX_CLAIM_URL_CHARS} characters")));
+    }
+    let scheme = url
+        .split_once(':')
+        .map(|(scheme, _)| scheme)
+        .filter(|scheme| {
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        });
+    let Some(scheme) = scheme else {
+        return Err(teach("has no scheme".into()));
+    };
+    if REFUSED_URL_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str()) {
+        return Err(teach(format!("uses the refused scheme `{scheme}:`")));
+    }
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(teach("has whitespace or control characters".into()));
+    }
+    Ok(Some(url.to_string()))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn claim_issue(
     tx: &mut dyn Tx,
     who: &Who,
@@ -44,6 +87,7 @@ pub(super) fn claim_issue(
     key: &str,
     session: &str,
     label: Option<&str>,
+    url: Option<&str>,
     ttl_secs_requested: Option<i64>,
 ) -> Result<Decision> {
     if who.kind.is_none() {
@@ -54,6 +98,7 @@ pub(super) fn claim_issue(
         .map(|label| bounded(label, "label", MAX_CLAIM_LABEL_CHARS))
         .transpose()?
         .filter(|label| !label.is_empty());
+    let url = claim_url(url)?;
     let ttl = ttl_secs(ttl_secs_requested)?;
 
     let issue = find_issue(tx, key)?;
@@ -64,20 +109,24 @@ pub(super) fn claim_issue(
             issue.status.as_str()
         )));
     }
-    let label = match &issue.claim {
+    let (label, url) = match &issue.claim {
         Some(held) if !held.is_stale(now) => {
             if !held.is_held_by(&who.id, &session) {
                 return Err(Error::Claimed(Box::new(held.clone())));
             }
-            // Renewing without a label keeps the one the claim has.
-            label.or_else(|| held.label.clone())
+            // Renewing without a label or url keeps the ones the claim has.
+            (
+                label.or_else(|| held.label.clone()),
+                url.or_else(|| held.url.clone()),
+            )
         }
-        _ => label,
+        _ => (label, url),
     };
     let payload = IssueClaimed {
         member: who.id.clone(),
         session,
         label,
+        url,
         expires_at: now.saturating_add(ttl * MILLIS_PER_SEC),
     };
     Ok(Decision {
@@ -147,6 +196,7 @@ mod tests {
             key: team.issue.clone(),
             session: session.into(),
             label: Some("PM chat".into()),
+            url: None,
             ttl_secs: None,
         }
     }
@@ -208,6 +258,7 @@ mod tests {
             key: team.issue.clone(),
             session: "s1".into(),
             label: None,
+            url: None,
             ttl_secs: Some(120),
         };
         team.run(&team.agent(), renew, T0 + HOUR).unwrap();
@@ -264,6 +315,7 @@ mod tests {
             key: team.issue.clone(),
             session: session.into(),
             label: Some(label.into()),
+            url: None,
             ttl_secs: ttl,
         };
         for bad in [
@@ -288,10 +340,78 @@ mod tests {
             key: fresh.issue.clone(),
             session: "s".into(),
             label: Some("  ".into()),
+            url: None,
             ttl_secs: Some(7 * 24 * 3600),
         };
         fresh.run(&fresh.agent(), blank_label, T0).unwrap();
         assert_eq!(held(&fresh).unwrap().label, None);
+    }
+
+    fn claim_with_url(team: &Team, session: &str, url: Option<&str>) -> Command {
+        Command::ClaimIssue {
+            key: team.issue.clone(),
+            session: session.into(),
+            label: None,
+            url: url.map(str::to_string),
+            ttl_secs: None,
+        }
+    }
+
+    #[test]
+    fn a_url_stays_on_renewals_and_starts_fresh_for_another_session() {
+        let team = Team::new();
+        let link = "hermes://open/abc?profile=p";
+        team.run(&team.agent(), claim_with_url(&team, "s1", Some(link)), T0)
+            .unwrap();
+        team.run(&team.agent(), claim_with_url(&team, "s1", None), T0 + HOUR)
+            .unwrap();
+        assert_eq!(held(&team).unwrap().url.as_deref(), Some(link));
+        team.run(
+            &Actor::Member(team.scout.clone()),
+            claim_with_url(&team, "s2", None),
+            T0 + 2 * DAY,
+        )
+        .unwrap();
+        assert_eq!(held(&team).unwrap().url, None);
+    }
+
+    #[test]
+    fn a_url_must_be_an_absolute_link_that_is_safe_to_open() {
+        let team = Team::new();
+        for bad in [
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "data:text/html,x",
+            "vbscript:x",
+            "file:///etc/passwd",
+            "blob:https://a/b",
+            "/relative/path",
+            "no scheme",
+            "https://a.test/x y",
+        ] {
+            assert_eq!(
+                team.refused(&team.agent(), claim_with_url(&team, "s", Some(bad)), T0),
+                "unprocessable",
+                "{bad}"
+            );
+        }
+        let long = format!("https://a.test/{}", "x".repeat(500));
+        assert_eq!(
+            team.refused(&team.agent(), claim_with_url(&team, "s", Some(&long)), T0),
+            "unprocessable"
+        );
+        team.run(&team.agent(), claim_with_url(&team, "s", Some("  ")), T0)
+            .unwrap();
+        assert_eq!(held(&team).unwrap().url, None);
+    }
+
+    #[test]
+    fn a_claim_logged_before_urls_existed_still_replays() {
+        let old = serde_json::json!({
+            "member": "m_1", "session": "s", "label": null, "expires_at": 5
+        });
+        let claimed: crate::events::IssueClaimed = serde_json::from_value(old).unwrap();
+        assert_eq!(claimed.url, None);
     }
 
     #[test]
@@ -301,6 +421,7 @@ mod tests {
             key: "TST-99".into(),
             session: "s".into(),
             label: None,
+            url: None,
             ttl_secs: None,
         };
         assert_eq!(team.refused(&team.agent(), ghost, T0), "not_found");

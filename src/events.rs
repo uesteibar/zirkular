@@ -402,6 +402,9 @@ pub struct IssueClaimed {
     pub member: MemberId,
     pub session: String,
     pub label: Option<String>,
+    /// Absent in events logged before claims carried a link.
+    #[serde(default)]
+    pub url: Option<String>,
     pub expires_at: i64,
 }
 

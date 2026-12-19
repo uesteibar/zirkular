@@ -815,6 +815,7 @@ async fn restore_issue(
 struct NewClaim {
     session: String,
     label: Option<String>,
+    url: Option<String>,
     ttl_secs: Option<i64>,
 }
 
@@ -827,6 +828,7 @@ async fn claim_issue(
     let NewClaim {
         session,
         label,
+        url,
         ttl_secs,
     } = json_body(body)?;
     let key = normalized_key(&key);
@@ -837,6 +839,7 @@ async fn claim_issue(
                 key: key.clone(),
                 session,
                 label,
+                url,
                 ttl_secs,
             },
         )

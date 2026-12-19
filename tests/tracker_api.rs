@@ -1083,6 +1083,24 @@ async fn a_claim_shows_on_the_issue_blocks_others_and_filters_the_list() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, _) = tenex.get("/api/issues?claimed=maybe").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A claim carries the link its claimer gives, keeps it on a renewal without one,
+    // and refuses a link that is not safe to open.
+    let link = "hermes://open/abc?profile=p";
+    let (status, body) = tenex
+        .post(&path, json!({"session": "hermes-2", "url": link}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["claim"]["url"], link);
+    let (_, body) = tenex.post(&path, json!({"session": "hermes-2"})).await;
+    assert_eq!(body["issue"]["claim"]["url"], link);
+    let (status, body) = tenex
+        .post(
+            &path,
+            json!({"session": "hermes-2", "url": "javascript:alert(1)"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 }
 
 #[tokio::test]

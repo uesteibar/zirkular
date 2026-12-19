@@ -238,6 +238,7 @@ pub const MIN_CLAIM_TTL_SECS: i64 = 60;
 pub const MAX_CLAIM_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 pub const MAX_SESSION_CHARS: usize = 200;
 pub const MAX_CLAIM_LABEL_CHARS: usize = 80;
+pub const MAX_CLAIM_URL_CHARS: usize = 500;
 
 /// Which session handles an issue. `session` is opaque: the client chooses it
 /// and Zirkular never reads it.
@@ -247,6 +248,8 @@ pub struct Claim {
     pub session: String,
     /// What a human reads ("PM chat").
     pub label: Option<String>,
+    /// Where a human opens the session. Set by the claimer; stored and shown, never built.
+    pub url: Option<String>,
     pub expires_at: i64,
     /// When the claim was made or last renewed.
     pub renewed_at: i64,
@@ -271,10 +274,11 @@ impl Serialize for Claim {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut claim = serializer.serialize_struct("Claim", 6)?;
+        let mut claim = serializer.serialize_struct("Claim", 7)?;
         claim.serialize_field("member", &self.member)?;
         claim.serialize_field("session", &self.session)?;
         claim.serialize_field("label", &self.label)?;
+        claim.serialize_field("url", &self.url)?;
         claim.serialize_field("expires_at", &self.expires_at)?;
         claim.serialize_field("renewed_at", &self.renewed_at)?;
         claim.serialize_field("stale", &self.is_stale(crate::now_ms()))?;
@@ -880,6 +884,7 @@ pub enum Command {
         key: IssueKey,
         session: String,
         label: Option<String>,
+        url: Option<String>,
         ttl_secs: Option<i64>,
     },
     ReleaseIssue {
