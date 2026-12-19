@@ -112,6 +112,21 @@ Rules that no change may break. Each law has a property test in
     through a ticket given to someone who may see it, served from `/demo/`
     with a sandbox CSP (scripts in an opaque origin, no network) and no
     cookie read or set; on the app's origin HTML is only ever a download.
+21. **Attachments.** A file belongs to one issue that exists and may be on one
+    comment of that issue. Humans and agents alike add and remove files (law
+    7). Adding is `attachment.added`, removing `attachment.removed`, and an Undo
+    within the restore window is `attachment.restored`: the same file under the
+    same id (law 17). The events carry metadata only (id, issue, name, size,
+    type, sha256, comment, by); the bytes live outside the log, named by their
+    sha256, and are stored once however many files share them. A comment
+    names the files it takes (`attachments`); one that names a file that is not
+    on its issue or is already on a comment is refused whole and writes nothing
+    (law 3). Deleting an issue or a project keeps its files in the delete
+    event, and the restore brings them back with their comments. Who may read a
+    file, or its events, is who may read its issue (laws 15 and 18): to anybody
+    else it is `not_found`, not `forbidden`. The events route like
+    `comment.created`. A file on disk is removed only when no live attachment
+    and no delete or removal inside the restore window names it.
 
 ## Reads that fold the log
 

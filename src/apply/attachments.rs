@@ -1,4 +1,4 @@
-//! Files on issues (law 20). The bytes are stored before the command runs, under
+//! Files on issues (law 21). The bytes are stored before the command runs, under
 //! their sha256 (see `crate::issue_files`); the command only decides whether the
 //! file may join the issue and writes its metadata to the log.
 

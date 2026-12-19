@@ -1,4 +1,4 @@
-//! HTTP behaviour of attachments (law 20): upload, serve, access, limits, undo
+//! HTTP behaviour of attachments (law 21): upload, serve, access, limits, undo
 //! and the sweep, with real files in a temp data directory.
 
 use std::path::{Path, PathBuf};

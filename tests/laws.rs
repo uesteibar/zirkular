@@ -193,6 +193,24 @@ enum CommandSpec {
         issue: usize,
         text: String,
         mentions: Vec<usize>,
+        /// Files of `world.attachments` to put on the comment; `UNKNOWN` is one
+        /// that does not exist.
+        attachments: Vec<usize>,
+    },
+    AddAttachment {
+        issue: usize,
+        /// A comment of that issue; `UNKNOWN`, one that does not exist.
+        comment: Option<usize>,
+        name: usize,
+        content: usize,
+    },
+    RemoveAttachment {
+        attachment: usize,
+    },
+    /// Undo a removal: the nth removed attachment, and now and then one that
+    /// was never removed.
+    RestoreAttachment {
+        removed: usize,
     },
     CreateInvite,
     CreateConnectCode,
@@ -431,6 +449,18 @@ fn due_date_index() -> impl Strategy<Value = usize> {
     0..DUE_DATES.len()
 }
 
+/// Names a file may have, the last two not allowed.
+const ATTACHMENT_NAMES: [&str; 6] = [
+    "shot.png",
+    "report final.pdf",
+    "../notes.txt",
+    "ñandú.svg",
+    "",
+    " ",
+];
+/// Different contents, so that some files share their bytes and some do not.
+const ATTACHMENT_CONTENTS: usize = 3;
+
 const DUE_DATES: [&str; 6] = [
     "2026-12-20",
     "2026-12-21",
@@ -596,13 +626,29 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 before,
                 after
             }),
-        8 => (index(), title(), prop::collection::vec(index(), 0..3)).prop_map(
-            |(issue, text, mentions)| CommandSpec::CreateComment {
+        8 => (
+            index(),
+            title(),
+            prop::collection::vec(index(), 0..3),
+            prop::collection::vec(index(), 0..3),
+        )
+            .prop_map(
+                |(issue, text, mentions, attachments)| CommandSpec::CreateComment {
+                    issue,
+                    text,
+                    mentions,
+                    attachments
+                }
+            ),
+        6 => (index(), prop::option::of(index()), index(), 0..ATTACHMENT_CONTENTS)
+            .prop_map(|(issue, comment, name, content)| CommandSpec::AddAttachment {
                 issue,
-                text,
-                mentions
-            }
-        ),
+                comment,
+                name,
+                content
+            }),
+        3 => index().prop_map(|attachment| CommandSpec::RemoveAttachment { attachment }),
+        2 => index().prop_map(|removed| CommandSpec::RestoreAttachment { removed }),
         2 => Just(CommandSpec::CreateInvite),
         2 => Just(CommandSpec::CreateConnectCode),
         4 => (index(), text(), email())
@@ -1028,17 +1074,61 @@ impl CommandSpec {
                 issue: i,
                 text,
                 mentions,
+                attachments,
             } => {
                 let tokens: Vec<String> = mentions
                     .iter()
                     .map(|n| format!("@{{{}}}", member(*n)))
                     .collect();
                 Command::CreateComment {
-                    attachments: vec![],
+                    attachments: attachments
+                        .iter()
+                        .map(|n| {
+                            nth(&world.attachments, *n)
+                                .filter(|_| *n != UNKNOWN)
+                                .map_or("a_none".into(), |a| a.id.clone())
+                        })
+                        .collect(),
                     issue_key: issue(*i),
                     body: format!("{text} {}", tokens.join(" ")),
                 }
             }
+            CommandSpec::AddAttachment {
+                issue: i,
+                comment,
+                name,
+                content,
+            } => {
+                let key = issue(*i);
+                let of_issue: Vec<_> = world
+                    .comments
+                    .iter()
+                    .filter(|c| c.issue_key == key)
+                    .collect();
+                Command::AddAttachment {
+                    comment_id: comment.map(|n| {
+                        nth(&of_issue, n)
+                            .filter(|_| n != UNKNOWN)
+                            .map_or("c_none".into(), |c| c.id.clone())
+                    }),
+                    issue_key: key,
+                    name: ATTACHMENT_NAMES[name % ATTACHMENT_NAMES.len()].into(),
+                    size: i64::try_from(*content).unwrap() + 1,
+                    content_type: "image/png".into(),
+                    sha256: hash_secret(&format!("content {content}")),
+                }
+            }
+            CommandSpec::RemoveAttachment { attachment } => Command::RemoveAttachment {
+                id: nth(&world.attachments, *attachment).map_or("a_none".into(), |a| a.id.clone()),
+            },
+            CommandSpec::RestoreAttachment { removed } => Command::RestoreAttachment {
+                id: if *removed == UNKNOWN - 1 {
+                    nth(&world.attachments, 0).map_or("a_none".into(), |a| a.id.clone())
+                } else {
+                    nth(&deleted_ids(log, events::ATTACHMENT_REMOVED), *removed)
+                        .map_or("a_none".into(), Clone::clone)
+                },
+            },
             CommandSpec::CreateInvite => Command::CreateInvite {
                 code_hash: hash_secret(&format!("invite {nonce}")),
             },
@@ -1829,6 +1919,12 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
                     set.insert(m.as_str().unwrap().to_string());
                 }
             }
+            events::ATTACHMENT_ADDED | events::ATTACHMENT_RESTORED => {
+                permanent
+                    .entry(key)
+                    .or_default()
+                    .insert(event.actor.clone());
+            }
             events::ISSUE_CLAIMED => {
                 permanent
                     .entry(key)
@@ -1913,6 +2009,10 @@ fn traces(store: &SqliteStore, member: &str, project_id: &str, key: &str) -> Vec
             .comments
             .iter()
             .any(|c| c.issue_key.starts_with(&prefix))
+        || seen
+            .attachments
+            .iter()
+            .any(|a| a.issue_key.starts_with(&prefix))
         || seen
             .requests
             .iter()
@@ -2807,6 +2907,24 @@ proptest! {
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
     }
 
+    /// Law 21. Attachments: a file belongs to an issue that exists and is on at
+    /// most one comment of that issue; the set of files changes only by what
+    /// the step's events say (added, removed, restored, taken by a delete,
+    /// brought back by a restore); a comment takes the files it names or is
+    /// refused whole. Who may read them is laws 15 and 18, and replay is law 1.
+    #[test]
+    fn law_21_attachments(steps in steps()) {
+        let mut failure: Option<String> = None;
+        run(&steps, |store, o| {
+            if failure.is_none() {
+                if let Err(why) = attachment_violation(store, o) {
+                    failure = Some(format!("{why} after {:?}", o.step));
+                }
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
+    }
+
     /// Law 15. Personal projects: every member has one, nobody deletes it, and
     /// nothing in it reaches another human: not in the stream, the feed or the
     /// snapshot. No other human is ever assigned or asked in it. Which agents
@@ -3361,6 +3479,174 @@ fn human_only(command: &Command) -> bool {
     )
 }
 
+/// Law 21, for one step.
+fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
+    let world = store.snapshot().unwrap();
+    let before = &o.world_before;
+
+    for a in &world.attachments {
+        if issue(&world, &a.issue_key).is_none() {
+            return Err(format!(
+                "{} is on {}, which does not exist",
+                a.id, a.issue_key
+            ));
+        }
+        if let Some(comment) = &a.comment_id {
+            let there = world
+                .comments
+                .iter()
+                .any(|c| &c.id == comment && c.issue_key == a.issue_key);
+            if !there {
+                return Err(format!(
+                    "{} is on a comment {comment} that is not of its issue",
+                    a.id
+                ));
+            }
+        }
+        if a.sha256.len() != 64 || a.name.trim().is_empty() {
+            return Err(format!("{} has a bad hash or name", a.id));
+        }
+    }
+    let ids: BTreeSet<&str> = world.attachments.iter().map(|a| a.id.as_str()).collect();
+    if ids.len() != world.attachments.len() {
+        return Err("two files share an id".into());
+    }
+
+    // The files after the step are the ones before, moved by its events.
+    let mut expected: BTreeSet<String> = before.attachments.iter().map(|a| a.id.clone()).collect();
+    let ids_in = |rows: &serde_json::Value| -> Vec<String> {
+        rows.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["id"].as_str().map(String::from))
+            .collect()
+    };
+    for event in o.events() {
+        match event.kind.as_str() {
+            events::ATTACHMENT_ADDED | events::ATTACHMENT_RESTORED => {
+                expected.insert(event.payload["id"].as_str().unwrap().to_string());
+            }
+            events::ATTACHMENT_REMOVED => {
+                expected.remove(event.payload["id"].as_str().unwrap());
+            }
+            events::ISSUE_DELETED => {
+                let key = event.issue_key.as_deref().unwrap();
+                expected.retain(|id| {
+                    !before
+                        .attachments
+                        .iter()
+                        .any(|a| &a.id == id && a.issue_key == key)
+                });
+            }
+            events::PROJECT_DELETED => {
+                let project_id = event.payload["id"].as_str().unwrap();
+                expected.retain(|id| {
+                    !before.attachments.iter().any(|a| {
+                        &a.id == id
+                            && issue(before, &a.issue_key)
+                                .is_some_and(|i| i.project_id == project_id)
+                    })
+                });
+            }
+            events::ISSUE_RESTORED => expected.extend(ids_in(&event.payload["attachments"])),
+            events::PROJECT_RESTORED => {
+                for slice in event.payload["issues"].as_array().into_iter().flatten() {
+                    expected.extend(ids_in(&slice["attachments"]));
+                }
+            }
+            _ => {}
+        }
+    }
+    let actual: BTreeSet<String> = world.attachments.iter().map(|a| a.id.clone()).collect();
+    if actual != expected {
+        return Err(format!(
+            "the files are {actual:?}, the events say {expected:?}"
+        ));
+    }
+
+    match &o.command {
+        Command::AddAttachment {
+            issue_key,
+            comment_id,
+            sha256,
+            ..
+        } if o.result.is_ok() => {
+            let added = o.events();
+            if added.len() != 1 || added[0].kind != events::ATTACHMENT_ADDED {
+                return Err(format!("an upload wrote {added:?}"));
+            }
+            let row = world
+                .attachments
+                .iter()
+                .find(|a| Some(a.id.as_str()) == added[0].payload["id"].as_str())
+                .ok_or("the new file is not in the store")?;
+            if &row.issue_key != issue_key || &row.sha256 != sha256 || row.comment_id != *comment_id
+            {
+                return Err(format!("{} is not what was uploaded", row.id));
+            }
+        }
+        Command::RemoveAttachment { id } if o.result.is_ok() => {
+            if world.attachments.iter().any(|a| &a.id == id) {
+                return Err(format!("{id} is still there after its removal"));
+            }
+            if !before.attachments.iter().any(|a| &a.id == id) {
+                return Err(format!("{id} was removed and it was not there"));
+            }
+        }
+        Command::RestoreAttachment { id } if o.result.is_ok() => {
+            let was = o
+                .log_before
+                .iter()
+                .rev()
+                .find(|e| {
+                    e.kind == events::ATTACHMENT_REMOVED && e.payload["id"].as_str() == Some(id)
+                })
+                .ok_or(format!("{id} restored and never removed"))?;
+            let now = world
+                .attachments
+                .iter()
+                .find(|a| &a.id == id)
+                .ok_or(format!("{id} is not back"))?;
+            if serde_json::to_value(now).unwrap() != was.payload {
+                return Err(format!("{id} came back as another file"));
+            }
+            if before.attachments.iter().any(|a| &a.id == id) {
+                return Err(format!("{id} restored while it was there"));
+            }
+        }
+        Command::CreateComment {
+            attachments,
+            issue_key,
+            ..
+        } => {
+            let free = |id: &String| {
+                before
+                    .attachments
+                    .iter()
+                    .any(|a| &a.id == id && &a.issue_key == issue_key && a.comment_id.is_none())
+            };
+            if !attachments.iter().all(free) && o.result.is_ok() {
+                return Err("a comment took a file that was not free on its issue".into());
+            }
+            if let Ok(events) = &o.result {
+                let comment = events
+                    .iter()
+                    .find(|e| e.kind == events::COMMENT_CREATED)
+                    .and_then(|e| e.payload["id"].as_str())
+                    .ok_or("a comment without an id")?;
+                for id in attachments {
+                    let row = world.attachments.iter().find(|a| &a.id == id);
+                    if row.and_then(|a| a.comment_id.as_deref()) != Some(comment) {
+                        return Err(format!("{id} is not on the comment that named it"));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Law 19, for one step.
 fn archive_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
     let before = &o.world_before;
@@ -3421,6 +3707,13 @@ fn outcome_shape(result: &Result<Vec<Event>, Error>) -> String {
                         fields.remove("owner_id");
                     }
                 }
+                // A file is a new id by whoever adds it, and says who did.
+                if e.kind == events::ATTACHMENT_ADDED {
+                    if let Some(fields) = payload.as_object_mut() {
+                        fields.remove("id");
+                        fields.remove("by");
+                    }
+                }
                 format!("{} {:?} {payload}", e.kind, e.issue_key)
             })
             .collect::<Vec<_>>()
@@ -3451,6 +3744,10 @@ fn in_a_closed_project(world: &Snapshot, command: &Command) -> bool {
         || world.requests.iter().any(|r| {
             named.contains(&format!("\"{}\"", r.id))
                 && issue(world, &r.issue_key).is_some_and(|i| in_one(&i.project_id))
+        })
+        || world.attachments.iter().any(|a| {
+            named.contains(&format!("\"{}\"", a.id))
+                && issue(world, &a.issue_key).is_some_and(|i| in_one(&i.project_id))
         })
 }
 

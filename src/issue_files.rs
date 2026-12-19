@@ -1,4 +1,4 @@
-//! The bytes of attachments (law 20). A file is stored once under the sha256 of
+//! The bytes of attachments (law 21). A file is stored once under the sha256 of
 //! its content, in `<home>/attachments/<first two hex digits>/<sha256>`. The
 //! database holds only metadata, and a row is written only after its bytes are
 //! in place, so a crash leaves at worst a file no row points to, which the sweep
