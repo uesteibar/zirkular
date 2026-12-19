@@ -18,7 +18,9 @@ use serde_json::{json, Value};
 use crate::coalesce;
 use crate::error::{Error, Result};
 use crate::issue_files::view as file_view;
-use crate::model::{AgentAccess, Command, Event, IssueDraft, IssuePatch, LinkRef, Member, Status};
+use crate::model::{
+    AgentAccess, Command, Event, InboxMark, IssueDraft, IssuePatch, Kind, LinkRef, Member, Status,
+};
 use crate::relations;
 use crate::server::{blocking, json_body, AppState, Auth};
 use crate::store::{AssigneeFilter, Feed, IssueFilter, Snapshot};
@@ -59,6 +61,8 @@ pub fn routes() -> Router<AppState> {
             post(claim_issue).delete(release_issue),
         )
         .route("/api/me/events", get(my_events))
+        .route("/api/me/inbox", get(my_inbox))
+        .route("/api/me/inbox/marks", post(mark_inbox))
         .route("/api/snapshot", get(snapshot))
         .merge(agents::routes())
         .merge(attachments::routes())
@@ -917,6 +921,59 @@ async fn create_comment(
         fields.insert("attachments".into(), on_it.into());
     }
     Ok(written("comment", comment, &events))
+}
+
+// ---- inbox ----
+
+/// Only a human has an Inbox: an agent reads its feed.
+fn require_human(me: &Member) -> Result<()> {
+    match me.kind {
+        Kind::Human => Ok(()),
+        Kind::Agent => Err(Error::HumanOnly),
+    }
+}
+
+async fn my_inbox(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
+    require_human(&me)?;
+    let store = state.store.clone();
+    let rows = blocking(move || store.inbox(&me.id)).await?;
+    Ok(Json(json!({ "rows": rows })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InboxMarks {
+    marks: Vec<MarkBody>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MarkBody {
+    issue_key: String,
+    read_through: i64,
+    archived_through: i64,
+}
+
+/// Sets the marks in one event and answers the whole Inbox after it: a row
+/// archived here is no longer in it.
+async fn mark_inbox(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    body: Body<InboxMarks>,
+) -> Result<Json<Value>> {
+    let InboxMarks { marks } = json_body(body)?;
+    let marks = marks
+        .into_iter()
+        .map(|m| InboxMark {
+            issue_key: normalized_key(&m.issue_key),
+            read_through: m.read_through,
+            archived_through: m.archived_through,
+        })
+        .collect();
+    let events = state.apply(&me, Command::MarkInbox { marks }).await?;
+    let store = state.store.clone();
+    let rows = blocking(move || store.inbox(&me.id)).await?;
+    Ok(changed("rows", rows, &events))
 }
 
 // ---- feed and snapshot ----
