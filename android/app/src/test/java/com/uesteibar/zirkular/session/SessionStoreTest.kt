@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,9 +32,12 @@ class SessionStoreTest {
     @After
     fun close() = scopes.forEach { it.cancel() }
 
-    /** A store as the app opens it after a restart: a fresh DataStore over the same file. */
-    private fun open(secretKey: SecretKey = key): SessionStore {
-        scopes.forEach { it.cancel() }
+    /**
+     * A store as the app opens it after a restart: a fresh DataStore over the same file.
+     * DataStore lets go of the file only once the old scope has finished, not when it is cancelled.
+     */
+    private suspend fun open(secretKey: SecretKey = key): SessionStore {
+        scopes.forEach { it.coroutineContext.job.cancelAndJoin() }
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob()).also(scopes::add)
         return SessionStore(PreferenceDataStoreFactory.create(scope = scope) { file }, AesGcmBox { secretKey })
     }

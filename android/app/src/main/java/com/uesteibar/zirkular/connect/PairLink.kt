@@ -41,7 +41,8 @@ data class PairLink(val server: String, val code: String) {
                 decode(key) to decode(value)
             }
 
-        private fun decode(s: String) = runCatching { URLDecoder.decode(s, Charsets.UTF_8) }.getOrDefault(s)
+        // The Charset overload of decode needs API 33; the charset-name one works from minSdk.
+        private fun decode(s: String) = runCatching { URLDecoder.decode(s, Charsets.UTF_8.name()) }.getOrDefault(s)
     }
 }
 

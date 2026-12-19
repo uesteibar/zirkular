@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -62,7 +63,7 @@ fun ZkSegmentedTabs(
 
     Box(modifier.height(ZkDimens.tab)) {
         if (widths[selected] != null) {
-            Box(Modifier.offset(x = indicatorX).width(indicatorW).fillMaxHeight().zkFloating(CircleShape))
+            Box(Modifier.offset { IntOffset(indicatorX.roundToPx(), 0) }.width(indicatorW).fillMaxHeight().zkFloating(CircleShape))
         }
         Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
             tabs.forEachIndexed { i, label ->

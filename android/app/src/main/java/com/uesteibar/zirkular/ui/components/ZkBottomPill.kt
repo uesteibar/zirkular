@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -188,7 +189,7 @@ private fun PillTabs(
     Box(modifier.fillMaxSize().padding(horizontal = PillPadding), contentAlignment = Alignment.CenterStart) {
         Box(
             Modifier
-                .offset(x = x)
+                .offset { IntOffset(x.roundToPx(), 0) }
                 .size(ZkDimens.pillSlot, SlotHeight)
                 .graphicsLayer { alpha = shown }
                 .clip(CircleShape)
