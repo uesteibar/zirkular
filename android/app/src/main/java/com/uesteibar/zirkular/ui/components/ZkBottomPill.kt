@@ -1,0 +1,295 @@
+package com.uesteibar.zirkular.ui.components
+
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import com.uesteibar.zirkular.ui.icons.ZkIcon
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
+import com.uesteibar.zirkular.ui.theme.zkFloating
+import kotlin.coroutines.cancellation.CancellationException
+
+/** One destination of the bottom pill. */
+data class ZkPillTab(val key: String, val label: String, val icon: ImageVector)
+
+private const val SLOTS = 4
+private val PillPadding = 4.dp
+private val PillWidth = ZkDimens.pillSlot * SLOTS + PillPadding * 2
+private val SlotHeight = 46.dp
+private val CardShape = RoundedCornerShape(ZkDimens.cardRadius)
+
+/**
+ * The bottom navigation, after Linear's: a floating pill with three tabs and a menu slot, and
+ * a round search button beside it. Tapping the menu slot grows the pill upward into a card
+ * holding [menu] (rows of [ZkMenuRow] under a [ZkMenuHeader]); a tap outside, back, or a
+ * choice shrinks it back. Fills the screen so it can catch that outside tap; put it over the
+ * page content.
+ *
+ * @param selectedKey the tab that is showing, or null when a menu page or search is.
+ * @param menuIcon the icon of the menu page that is showing, if one is: the menu slot then
+ *   shows it, selected, beside the up-down chevrons.
+ */
+@Composable
+fun ZkNavBar(
+    tabs: List<ZkPillTab>,
+    selectedKey: String?,
+    onSelect: (ZkPillTab) -> Unit,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
+    onSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+    searchSelected: Boolean = false,
+    menuIcon: ImageVector? = null,
+    menu: @Composable ColumnScope.() -> Unit,
+) {
+    Box(modifier.fillMaxSize()) {
+        if (menuOpen) {
+            Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { onMenuOpenChange(false) })
+        }
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = ZkDimens.pillLift),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, menuIcon = menuIcon, menu = menu)
+            Spacer(Modifier.width(ZkDimens.pillGap))
+            ZkSearchButton(onSearch, selected = searchSelected)
+        }
+    }
+}
+
+/** The pill alone, with its menu. Most screens want [ZkNavBar]. */
+@Composable
+fun ZkBottomPill(
+    tabs: List<ZkPillTab>,
+    selectedKey: String?,
+    onSelect: (ZkPillTab) -> Unit,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    menuIcon: ImageVector? = null,
+    menu: @Composable ColumnScope.() -> Unit,
+) {
+    require(tabs.size == SLOTS - 1) { "the pill holds three tabs and the menu" }
+    val morph = remember { Animatable(if (menuOpen) 1f else 0f) }
+    LaunchedEffect(menuOpen) {
+        morph.animateTo(
+            if (menuOpen) 1f else 0f,
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = if (menuOpen) 520f else 700f),
+        )
+    }
+    PredictiveBackHandler(enabled = menuOpen) { events ->
+        try {
+            events.collect { morph.snapTo(1f - it.progress * 0.25f) }
+            onMenuOpenChange(false)
+        } catch (e: CancellationException) {
+            morph.animateTo(1f)
+            throw e
+        }
+    }
+    val p = morph.value
+    Layout(
+        modifier = modifier
+            .width(PillWidth)
+            .zkFloating(CardShape, lift = p),
+        content = {
+            PillTabs(
+                tabs, selectedKey, menuIcon, enabled = !menuOpen,
+                onSelect = onSelect, onMenu = { onMenuOpenChange(true) },
+                modifier = Modifier.graphicsLayer { alpha = (1f - p / 0.45f).coerceIn(0f, 1f) },
+            )
+            if (p > 0f || menuOpen) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                            translationY = (1f - p) * 12.dp.toPx()
+                        }
+                        .padding(vertical = 8.dp),
+                    content = menu,
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val pillHeight = ZkDimens.pill.roundToPx()
+        val pill = measurables[0].measure(Constraints.fixed(width, pillHeight))
+        val card = measurables.getOrNull(1)?.measure(Constraints(minWidth = width, maxWidth = width))
+        val height = if (card == null) pillHeight else lerp(pillHeight.toFloat(), maxOf(pillHeight, card.height).toFloat(), p).toInt()
+        layout(width, height) {
+            pill.place(0, height - pillHeight)
+            card?.place(0, 0)
+        }
+    }
+}
+
+@Composable
+private fun PillTabs(
+    tabs: List<ZkPillTab>,
+    selectedKey: String?,
+    menuIcon: ImageVector?,
+    enabled: Boolean,
+    onSelect: (ZkPillTab) -> Unit,
+    onMenu: () -> Unit,
+    modifier: Modifier,
+) {
+    val c = Zk.colors
+    val index = tabs.indexOfFirst { it.key == selectedKey }.takeIf { it >= 0 } ?: if (menuIcon != null) SLOTS - 1 else -1
+    val motion = spring<androidx.compose.ui.unit.Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+    val x by animateDpAsState(ZkDimens.pillSlot * maxOf(index, 0), motion, label = "slot")
+    val shown by animateFloatAsState(if (index >= 0) 1f else 0f, label = "slotShown")
+    Box(modifier.fillMaxSize().padding(horizontal = PillPadding), contentAlignment = Alignment.CenterStart) {
+        Box(
+            Modifier
+                .offset(x = x)
+                .size(ZkDimens.pillSlot, SlotHeight)
+                .graphicsLayer { alpha = shown }
+                .clip(CircleShape)
+                .background(c.sel),
+        )
+        Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+            tabs.forEachIndexed { i, tab ->
+                Slot(tab.label, i == index, enabled, { onSelect(tab) }) {
+                    ZkIcon(tab.icon, tint = if (i == index) c.t1 else c.t2, size = 22.dp)
+                }
+            }
+            Slot("Menu", index == SLOTS - 1, enabled, onMenu) {
+                if (menuIcon != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ZkIcon(menuIcon, tint = c.t1, size = 20.dp)
+                        ZkIcon(ZkIcons.ChevronsUpDown, Modifier.padding(start = 2.dp), tint = c.t3, size = 13.dp)
+                    }
+                } else {
+                    ZkIcon(ZkIcons.ChevronsUpDown, tint = c.t2, size = 22.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Slot(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit, icon: @Composable BoxScope.() -> Unit) {
+    Box(
+        Modifier
+            .size(ZkDimens.pillSlot, SlotHeight)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Tab, onClickLabel = label, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                this.selected = selected
+            },
+        contentAlignment = Alignment.Center,
+        content = icon,
+    )
+}
+
+/** The round search button that sits beside the pill. */
+@Composable
+fun ZkSearchButton(onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
+    val c = Zk.colors
+    Box(
+        modifier
+            .size(ZkDimens.pill)
+            .zkFloating(CircleShape)
+            .clickable(role = Role.Button, onClickLabel = "Search", onClick = onClick)
+            .semantics {
+                contentDescription = "Search"
+                if (selected) stateDescription = "Showing"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Box(Modifier.size(SlotHeight).clip(CircleShape).background(c.sel))
+        ZkIcon(ZkIcons.Search, tint = c.t1, size = 22.dp)
+    }
+}
+
+/** The top of the pill's menu: who is signed in. */
+@Composable
+fun ZkMenuHeader(title: String, modifier: Modifier = Modifier, subtitle: String? = null, leading: (@Composable () -> Unit)? = null) {
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                ZkText(title, style = Zk.type.bodyStrong)
+                if (subtitle != null) ZkText(subtitle, style = Zk.type.caption, color = Zk.colors.t3)
+            }
+        }
+        ZkDivider(Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp))
+    }
+}
+
+/** A row of a menu: icon and label, a grey stadium when [selected]. */
+@Composable
+fun ZkMenuRow(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
+    val c = Zk.colors
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(ZkDimens.menuRow)
+            .padding(horizontal = 11.dp)
+            .clip(CircleShape)
+            .then(if (selected) Modifier.background(c.sel) else Modifier)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ZkIcon(icon, tint = if (selected) c.t1 else c.t2)
+        Spacer(Modifier.width(12.dp))
+        ZkText(label)
+    }
+}
+
+/** A thin line between groups of menu rows. */
+@Composable
+fun ZkMenuDivider() = ZkDivider(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))

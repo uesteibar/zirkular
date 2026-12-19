@@ -1,0 +1,144 @@
+package com.uesteibar.zirkular.ui.components
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import com.uesteibar.zirkular.ui.icons.ZkIcon
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
+import com.uesteibar.zirkular.ui.theme.zkFloating
+
+/**
+ * A floating card near the top of the screen for choosing a value: a title, a round close
+ * button, a search field (focused, with the keyboard up, when [autoFocus]) and the choices
+ * as [ZkPickerRow]s. A light scrim behind it; a tap on it or back closes the card.
+ */
+@Composable
+fun ZkPickerCard(
+    visible: Boolean,
+    title: String,
+    onDismiss: () -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    searchPlaceholder: String = "Search",
+    autoFocus: Boolean = true,
+    content: LazyListScope.() -> Unit,
+) {
+    ZkOverlay(visible, onDismiss) { transition ->
+        val c = Zk.colors
+        val p by transition.animateFloat(
+            { if (targetState) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f) else tween(140) },
+            label = "picker",
+        ) { if (it) 1f else 0f }
+        val scrim = if (c.isDark) c.scrim.copy(alpha = c.scrim.alpha * 0.7f) else Color.Black.copy(alpha = 0.07f)
+        val focus = remember { FocusRequester() }
+        if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = p }
+                    .background(scrim)
+                    .clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
+            )
+            Column(
+                modifier
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .graphicsLayer {
+                        alpha = p
+                        val s = lerp(0.96f, 1f, p)
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - p) * -12.dp.toPx()
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                    }
+                    .fillMaxWidth()
+                    .zkFloating(RoundedCornerShape(ZkDimens.cardRadius), lift = 1f, color = c.sheet)
+                    .clickable(remember { MutableInteractionSource() }, null) {},
+            ) {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ZkText(title, Modifier.weight(1f), style = Zk.type.headline)
+                    ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled, size = 36.dp, iconSize = 18.dp)
+                }
+                ZkSearchField(query, onQueryChange, Modifier.padding(horizontal = 12.dp, vertical = 12.dp), searchPlaceholder, focus)
+                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = 8.dp), content = content)
+            }
+        }
+    }
+}
+
+/** One choice in a [ZkPickerCard]: a leading icon (or [leading]), a label, a check when [selected]. */
+@Composable
+fun ZkPickerRow(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    val c = Zk.colors
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .height(ZkDimens.row)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            leading != null -> Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { leading() }
+            icon != null -> ZkIcon(icon, tint = c.t2)
+        }
+        if (leading != null || icon != null) Spacer(Modifier.width(12.dp))
+        ZkText(label, Modifier.weight(1f))
+        if (selected) ZkIcon(ZkIcons.Check, tint = c.t1, size = 18.dp)
+    }
+}
