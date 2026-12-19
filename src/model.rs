@@ -661,6 +661,59 @@ pub struct Mention {
     pub at: i64,
 }
 
+/// Where one member's Inbox stands on one issue: the `seq` of the newest
+/// notification read and of the newest archived, 0 for none. A row shows while
+/// a notification is newer than `archived_through`, and is unread while one is
+/// newer than `read_through`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InboxMark {
+    pub issue_key: IssueKey,
+    pub read_through: i64,
+    pub archived_through: i64,
+}
+
+/// What brought an issue to a member's Inbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationKind {
+    /// A comment mentions the member.
+    Mention,
+    /// A comment answers one of theirs (whether it mentions them or not).
+    Reply,
+    /// The description now mentions them.
+    Description,
+}
+
+/// One event that reached a member's Inbox: a comment that mentions or answers
+/// them, or a description that newly mentions them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notification {
+    pub seq: i64,
+    pub at: i64,
+    pub actor: MemberId,
+    pub kind: NotificationKind,
+    /// The comment, or `None` for the description.
+    pub comment_id: Option<String>,
+}
+
+/// One issue in a member's Inbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxRow {
+    pub issue_key: IssueKey,
+    /// The newest notification.
+    pub latest: Notification,
+    /// The newest notification's comment body, or the issue's description: Markdown with `@{id}` tokens.
+    pub text: String,
+    /// The notifications since the archive mark, `notifications.len()`.
+    pub count: usize,
+    pub unread: bool,
+    pub read_through: i64,
+    pub archived_through: i64,
+    /// The notifications since the archive mark, oldest first.
+    pub notifications: Vec<Notification>,
+}
+
 /// Changes to an issue. `None` leaves a field alone; for the nullable
 /// fields, `Some(None)` clears it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

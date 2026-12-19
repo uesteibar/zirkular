@@ -8,8 +8,9 @@ use crate::attachments::{Attachment, Files};
 use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
-    Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueFile, IssueLink, LaneEntry, Member,
-    MemberId, Mention, NewEvent, PendingFile, Project, ProjectId, Request, RequestState, Status,
+    Code, CodeKind, Comment, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink, LaneEntry,
+    Member, MemberId, Mention, NewEvent, PendingFile, Project, ProjectId, Request, RequestState,
+    Status,
 };
 
 pub use sqlite::SqliteStore;
@@ -128,6 +129,9 @@ pub trait Store: Send + Sync + 'static {
     fn head_seq(&self) -> Result<i64>;
     /// Events that matter to `member`, with the cursor for the next page.
     fn feed(&self, member: &str, after: i64, limit: usize) -> Result<Feed>;
+    /// `member`'s Inbox: one row per issue they can see with a notification
+    /// newer than its archive mark, newest first.
+    fn inbox(&self, member: &str) -> Result<Vec<InboxRow>>;
     /// The whole read model at one point of the log.
     fn snapshot(&self) -> Result<Snapshot>;
     /// The read model as `viewer` may see it: without the personal projects

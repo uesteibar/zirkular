@@ -1,4 +1,5 @@
 mod feed;
+mod inbox;
 mod links;
 mod project;
 mod read;
@@ -16,8 +17,8 @@ use crate::attachments::{Attachment, Files};
 use crate::error::Result;
 use crate::events::{self, IssueSlice};
 use crate::model::{
-    Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueFile, IssueLink, Kind, LaneEntry,
-    Member, Mention, NewEvent, PendingFile, Project, Request, Status,
+    Code, CodeKind, Comment, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink, Kind,
+    LaneEntry, Member, Mention, NewEvent, PendingFile, Project, Request, Status,
 };
 
 /// The migration after which every member has a personal project.
@@ -554,6 +555,10 @@ impl Store for SqliteStore {
 
     fn feed(&self, member: &str, after: i64, limit: usize) -> Result<Feed> {
         feed::feed(&self.conn(), member, after, limit)
+    }
+
+    fn inbox(&self, member: &str) -> Result<Vec<InboxRow>> {
+        inbox::rows(&self.conn(), member)
     }
 
     fn snapshot(&self) -> Result<Snapshot> {
