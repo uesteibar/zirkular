@@ -1,10 +1,10 @@
 import type { IssueFile } from './types'
 
 /** Where the server serves the bytes of a file. The name after the id is only for people: the id decides. */
-const FILE_ROUTE = '/api/attachments'
+const FILE_ROUTE = '/api/files'
 /** The name segment the replica builds links with. It can never equal a sibling route; the download gets its real name from the server. */
 const LINK_NAME = 'file'
-const FILE_URL = /^\/api\/attachments\/(a_[0-9a-f]+)\/[^/?#\s]+$/
+const FILE_URL = /^\/api\/files\/(a_[0-9a-f]+)\/[^/?#\s]+$/
 
 export const fileUrl = (id: string) => `${FILE_ROUTE}/${encodeURIComponent(id)}/${LINK_NAME}`
 
@@ -68,7 +68,7 @@ export function visibleFiles(files: Record<string, IssueFile>, issueKey: string,
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 }
 
-const REFERENCE = /\]\((\/api\/attachments\/a_[0-9a-f]+\/[^/?#\s)]+)\)/g
+const REFERENCE = /\]\((\/api\/files\/a_[0-9a-f]+\/[^/?#\s)]+)\)/g
 
 /** The files a text points at, as a picture or a link: what a comment already shows by itself. */
 export function referencedFileIds(text: string): Set<string> {

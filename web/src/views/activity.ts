@@ -81,11 +81,11 @@ export function activityItems(rawHistory: LogEvent[], viewed?: string, held: Rea
   const inComments = new Set(history.flatMap((e) => (e.kind === KIND.commentCreated && Array.isArray(e.payload.attachments) ? (e.payload.attachments as string[]) : [])))
   return history.flatMap((ev): ActivityItem[] => {
     switch (ev.kind) {
-      case KIND.attachmentAdded:
-      case KIND.attachmentRestored:
-      case KIND.attachmentRemoved: {
+      case KIND.fileAdded:
+      case KIND.fileRestored:
+      case KIND.fileRemoved: {
         const { id, name } = ev.payload as { id: string; name: string }
-        const how = ev.kind === KIND.attachmentRemoved ? 'removed' : ev.kind === KIND.attachmentRestored ? 'restored' : 'added'
+        const how = ev.kind === KIND.fileRemoved ? 'removed' : ev.kind === KIND.fileRestored ? 'restored' : 'added'
         if (how === 'added' && (inComments.has(id) || held.has(id))) return []
         return [{ kind: 'line', ev, change: { t: 'file', id, name, how } }]
       }

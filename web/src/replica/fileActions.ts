@@ -38,9 +38,9 @@ export async function uploadFile(issueKey: string, file: File, opts: { hold?: bo
   try {
     const sent = await api.uploadFile(issueKey, file, { signal: controller.signal, onProgress: (fraction) => patchItem(id, { fraction }) })
     // Held before the log delivers it, so the issue's list never shows it for a moment.
-    if (opts.hold) holdFile(sent.attachment.id)
+    if (opts.hold) holdFile(sent.file.id)
     receiveEvents(sent.events)
-    return sent.attachment
+    return sent.file
   } catch (e) {
     if (!isAborted(e)) showToast(e instanceof Error ? e.message : 'The upload failed', 'x')
     return null
@@ -76,10 +76,10 @@ function takeOut(id: string): Undoable | null {
   const file = view().files[id]
   if (!file) return null
   const sent = commit(
-    [localEvent(me(), KIND.attachmentRemoved, file.issue_key, file)],
+    [localEvent(me(), KIND.fileRemoved, file.issue_key, file)],
     deleting(() => api.removeFile(id), (r) => !!r.files[id]),
   )
-  return undoable(sent, (sent) => commitAfter(sent, [localEvent(me(), KIND.attachmentRestored, file.issue_key, file)], () => api.restoreFile(id)))
+  return undoable(sent, (sent) => commitAfter(sent, [localEvent(me(), KIND.fileRestored, file.issue_key, file)], () => api.restoreFile(id)))
 }
 
 /** Remove a file from an issue. The Undo is a real restore: the server keeps it for a while. */

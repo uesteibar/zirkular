@@ -217,7 +217,7 @@ export type Snapshot = {
   links?: IssueLink[]
   mentions?: Mention[]
   /** The files on issues. Their `url` and `markdown` are not kept: the replica builds links from the id. */
-  attachments?: IssueFile[]
+  files?: IssueFile[]
 }
 
 /** A request as the server reads it. */

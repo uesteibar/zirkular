@@ -47,9 +47,9 @@ export const KIND = {
   issueClaimed: 'issue.claimed',
   issueReleased: 'issue.released',
   commentCreated: 'comment.created',
-  attachmentAdded: 'attachment.added',
-  attachmentRemoved: 'attachment.removed',
-  attachmentRestored: 'attachment.restored',
+  fileAdded: 'file.added',
+  fileRemoved: 'file.removed',
+  fileRestored: 'file.restored',
   requestCreated: 'request.created',
   requestAnswered: 'request.answered',
   requestResolved: 'request.resolved',
@@ -86,7 +86,7 @@ export function fromSnapshot(s: Snapshot): Replica {
     requests: Object.fromEntries((s.requests ?? []).map((r) => [r.id, toRequest(r)])),
     links: s.links ?? [],
     mentions: s.mentions ?? [],
-    files: Object.fromEntries((s.attachments ?? []).map((f) => [f.id, toFile(f)])),
+    files: Object.fromEntries((s.files ?? []).map((f) => [f.id, toFile(f)])),
   }
 }
 
@@ -207,9 +207,9 @@ function reduce(s: Replica, e: LogEvent): Replica {
     case KIND.issueClaimed:
     case KIND.issueReleased:
       return onClaim(s, e)
-    case KIND.attachmentAdded:
-    case KIND.attachmentRestored:
-    case KIND.attachmentRemoved:
+    case KIND.fileAdded:
+    case KIND.fileRestored:
+    case KIND.fileRemoved:
       return onFile(s, e)
     case KIND.issueUpdated:
     case KIND.commentCreated:
@@ -295,7 +295,7 @@ export type IssueSlice = {
   links: (IssueLink & { seq?: number })[]
   mentions: (Mention & { seq?: number })[]
   /** Absent on a restore logged before files. */
-  attachments?: (IssueFile & { seq?: number })[]
+  files?: (IssueFile & { seq?: number })[]
 }
 
 /** The issue comes back with its requests, links and mentions. Its comments are in its history, read when it opens. */
@@ -310,7 +310,7 @@ function issueRestored(s: Replica, slice: IssueSlice): Replica {
     if (!mentions.some((x) => x.from === m.from && x.to === m.to && x.comment_id === m.comment_id)) mentions.push(m)
   }
   const files = { ...s.files }
-  for (const { seq: _seq, ...f } of slice.attachments ?? []) files[f.id] = toFile(f)
+  for (const { seq: _seq, ...f } of slice.files ?? []) files[f.id] = toFile(f)
   return { ...s, issues: { ...s.issues, [issue.key]: issue }, requests, links, mentions, files }
 }
 
@@ -379,7 +379,7 @@ function onFile(s: Replica, e: LogEvent): Replica {
   if (!key || !s.issues[key]) return s
   const file = toFile(e.payload as IssueFile)
   const files = { ...s.files }
-  if (e.kind === KIND.attachmentRemoved) delete files[file.id]
+  if (e.kind === KIND.fileRemoved) delete files[file.id]
   else files[file.id] = file
   return withHistory({ ...s, files }, key, e)
 }

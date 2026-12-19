@@ -55,7 +55,7 @@ describe('the description editor reads and writes the stored Markdown', () => {
 })
 
 describe('files of the issue in the editor', () => {
-  const shot = '![the shot](/api/attachments/a_ef1a8a4c6ae9/shot.png)'
+  const shot = '![the shot](/api/files/a_ef1a8a4c6ae9/shot.png)'
 
   it('keeps a picture of an issue file as it was written, and as a node, not text', () => {
     expect(roundTrip(`Look:\n\n${shot}`)).toBe(`Look:\n\n${shot}`)

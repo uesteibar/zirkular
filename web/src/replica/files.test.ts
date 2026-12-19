@@ -4,18 +4,18 @@ import { fileIdOfUrl, fileMarkdown, fileUrl, formatSize, mediaKind, referencedFi
 
 describe('fileIdOfUrl', () => {
   it('knows the URLs the server gives a file, whatever name they end in', () => {
-    expect(fileIdOfUrl('/api/attachments/a_ef1a8a4c6ae9/shot-one.png')).toBe('a_ef1a8a4c6ae9')
-    expect(fileIdOfUrl('/api/attachments/a_ef1a8a4c6ae9/file')).toBe('a_ef1a8a4c6ae9')
+    expect(fileIdOfUrl('/api/files/a_ef1a8a4c6ae9/shot-one.png')).toBe('a_ef1a8a4c6ae9')
+    expect(fileIdOfUrl('/api/files/a_ef1a8a4c6ae9/file')).toBe('a_ef1a8a4c6ae9')
   })
 
   it('knows nothing else: another host, another route, a path that climbs', () => {
     for (const url of [
-      'https://evil.test/api/attachments/a_ef1a8a4c6ae9/x.png',
-      '//evil.test/api/attachments/a_ef1a8a4c6ae9/x.png',
-      '/api/attachments/att_ef1a8a4c6ae9/x.png',
-      '/api/attachments/a_ef1a8a4c6ae9',
-      '/api/attachments/a_ef1a8a4c6ae9/../../me',
-      '/api/attachments/a_ef1a8a4c6ae9/x.png?x=1',
+      'https://evil.test/api/files/a_ef1a8a4c6ae9/x.png',
+      '//evil.test/api/files/a_ef1a8a4c6ae9/x.png',
+      '/api/files/att_ef1a8a4c6ae9/x.png',
+      '/api/files/a_ef1a8a4c6ae9',
+      '/api/files/a_ef1a8a4c6ae9/../../me',
+      '/api/files/a_ef1a8a4c6ae9/x.png?x=1',
       'https://x.test/cat.png',
     ]) {
       expect(fileIdOfUrl(url)).toBeNull()
@@ -75,9 +75,9 @@ describe('fileMarkdown', () => {
 describe('referencedFileIds', () => {
   it('lists the files a text shows or links, once each, and nothing from other addresses', () => {
     const text = [
-      '![a](/api/attachments/a_000000000001/a.png)',
-      'and [b](/api/attachments/a_000000000002/b.pdf) and again ![a](/api/attachments/a_000000000001/a.png)',
-      '![x](https://x.test/api/attachments/a_000000000003/x.png)',
+      '![a](/api/files/a_000000000001/a.png)',
+      'and [b](/api/files/a_000000000002/b.pdf) and again ![a](/api/files/a_000000000001/a.png)',
+      '![x](https://x.test/api/files/a_000000000003/x.png)',
     ].join('\n')
     expect([...referencedFileIds(text)].sort()).toEqual(['a_000000000001', 'a_000000000002'])
   })

@@ -12,7 +12,7 @@ import { EMPTY_REPLICA, type IssueFile, type LogEvent } from './types'
 const event = (seq: number, kind: string, payload: object): LogEvent => ({ seq, at: seq * 1000, actor: 'u1', kind, issue_key: 'ZIR-1', payload })
 const created = event(1, 'issue.created', { project_id: 'p1', number: 1, epic_id: null, title: 'First', description: '', status: 'todo', assignee_id: null, labels: [], rank: 'V' })
 const meta = (id: string): IssueFile => ({ id, issue_key: 'ZIR-1', name: `${id}.png`, size: 4, type: 'image/png', sha256: 'x', by: 'u1', at: 2000 })
-const added = (seq: number, id: string) => event(seq, 'attachment.added', meta(id))
+const added = (seq: number, id: string) => event(seq, 'file.added', meta(id))
 
 const files = () => useReplica.getState().view.files
 const png = (name = 'shot.png') => new File([new Uint8Array([1, 2, 3, 4])], name, { type: 'image/png' })
@@ -33,7 +33,7 @@ describe('uploading a file', () => {
       (_key, _file, opts) =>
         new Promise((resolve) => {
           opts?.onProgress?.(0.5)
-          finish = () => resolve({ events: [added(2, 'a_1')], attachment: meta('a_1') })
+          finish = () => resolve({ events: [added(2, 'a_1')], file: meta('a_1') })
         }),
     )
     const done = uploadFile('ZIR-1', png())
@@ -72,7 +72,7 @@ describe('uploading a file', () => {
 
 describe('files held for a comment that is not sent yet', () => {
   it('stay out of the issue\'s files until the comment goes', async () => {
-    vi.spyOn(api, 'uploadFile').mockResolvedValue({ events: [added(2, 'a_1')], attachment: meta('a_1') })
+    vi.spyOn(api, 'uploadFile').mockResolvedValue({ events: [added(2, 'a_1')], file: meta('a_1') })
     await uploadFile('ZIR-1', png(), { hold: true })
     const state = () => visibleFiles(files(), 'ZIR-1', useUploads.getState().held).map((f) => f.id)
     expect(state()).toEqual([])
@@ -111,14 +111,14 @@ describe('removing a file', () => {
 
   it('Undo is a real restore, sent as soon as the removal is in, and the file is back at once', async () => {
     vi.spyOn(api, 'removeFile').mockResolvedValue()
-    const restore = vi.spyOn(api, 'restoreFile').mockResolvedValue({ events: [event(4, 'attachment.restored', meta('a_1'))], attachment: meta('a_1') })
+    const restore = vi.spyOn(api, 'restoreFile').mockResolvedValue({ events: [event(4, 'file.restored', meta('a_1'))], file: meta('a_1') })
     const pending = removeFile('a_1')!
-    receiveEvents([event(3, 'attachment.removed', meta('a_1'))])
+    receiveEvents([event(3, 'file.removed', meta('a_1'))])
     const undone = pending.undo()
     expect(files()['a_1']).toBeDefined()
     expect(await undone).toBe(true)
     expect(restore).toHaveBeenCalledWith('a_1')
-    receiveEvents([event(4, 'attachment.restored', meta('a_1'))])
+    receiveEvents([event(4, 'file.restored', meta('a_1'))])
     expect(files()['a_1']).toBeDefined()
     expect(useReplica.getState().overlays).toHaveLength(0)
   })
@@ -126,7 +126,7 @@ describe('removing a file', () => {
   it('a file somebody already removed is gone all the same', async () => {
     vi.spyOn(api, 'removeFile').mockRejectedValue(new ApiError(404, 'not_found', 'No such file'))
     removeFile('a_1')
-    receiveEvents([event(3, 'attachment.removed', meta('a_1'))])
+    receiveEvents([event(3, 'file.removed', meta('a_1'))])
     await Promise.resolve()
     expect(files()['a_1']).toBeUndefined()
   })

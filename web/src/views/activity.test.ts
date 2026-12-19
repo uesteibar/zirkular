@@ -160,9 +160,9 @@ describe('files in the activity', () => {
 
   it('says who attached, removed and restored a file, by its name', () => {
     const items = activityItems([
-      ev('attachment.added', file('a_1', 'spec.pdf')),
-      ev('attachment.removed', file('a_1', 'spec.pdf')),
-      ev('attachment.restored', file('a_1', 'spec.pdf')),
+      ev('file.added', file('a_1', 'spec.pdf')),
+      ev('file.removed', file('a_1', 'spec.pdf')),
+      ev('file.restored', file('a_1', 'spec.pdf')),
     ])
     expect(lines(items)).toEqual([
       { t: 'file', name: 'spec.pdf', id: 'a_1', how: 'added' },
@@ -173,8 +173,8 @@ describe('files in the activity', () => {
 
   it('leaves out the attaching of a file that a comment carries: the comment shows it', () => {
     const items = activityItems([
-      ev('attachment.added', file('a_1', 'shot.png')),
-      ev('attachment.added', file('a_2', 'spec.pdf')),
+      ev('file.added', file('a_1', 'shot.png')),
+      ev('file.added', file('a_2', 'spec.pdf')),
       ev('comment.created', { id: 'c_1', body: 'see', attachments: ['a_1'] }),
     ])
     expect(lines(items)).toEqual([{ t: 'file', name: 'spec.pdf', id: 'a_2', how: 'added' }, 'comment'])
@@ -182,16 +182,16 @@ describe('files in the activity', () => {
 
   it('still tells that a file of a comment was removed', () => {
     const items = activityItems([
-      ev('attachment.added', file('a_1', 'shot.png')),
+      ev('file.added', file('a_1', 'shot.png')),
       ev('comment.created', { id: 'c_1', body: 'see', attachments: ['a_1'] }),
-      ev('attachment.removed', file('a_1', 'shot.png')),
+      ev('file.removed', file('a_1', 'shot.png')),
     ])
     expect(lines(items)).toEqual(['comment', { t: 'file', name: 'shot.png', id: 'a_1', how: 'removed' }])
   })
 
   it('leaves out the attaching of a file held for a comment that is not sent yet', () => {
     const items = activityItems(
-      [ev('attachment.added', file('a_1', 'shot.png')), ev('attachment.added', file('a_2', 'spec.pdf'))],
+      [ev('file.added', file('a_1', 'shot.png')), ev('file.added', file('a_2', 'spec.pdf'))],
       undefined,
       new Set(['a_1']),
     )

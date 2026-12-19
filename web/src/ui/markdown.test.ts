@@ -97,7 +97,7 @@ describe('parseMarkdown', () => {
 })
 
 describe('pictures and video from our own files', () => {
-  const url = '/api/attachments/a_ef1a8a4c6ae9/shot-one.png'
+  const url = '/api/files/a_ef1a8a4c6ae9/shot-one.png'
 
   it('turns an image of one of our files into a file, with its own alt text', () => {
     expect(parseMarkdown(`![shot one](${url})`)).toEqual([{ t: 'p', children: [{ t: 'file', id: 'a_ef1a8a4c6ae9', alt: 'shot one' }] }])
@@ -120,7 +120,7 @@ describe('pictures and video from our own files', () => {
   })
 
   it('an image that looks like ours on another host is a plain link too', () => {
-    const [p] = parseMarkdown('![x](https://evil.test/api/attachments/a_ef1a8a4c6ae9/x.png)')
+    const [p] = parseMarkdown('![x](https://evil.test/api/files/a_ef1a8a4c6ae9/x.png)')
     expect(p).toMatchObject({ children: [{ t: 'link' }] })
   })
 
@@ -129,8 +129,8 @@ describe('pictures and video from our own files', () => {
   })
 
   it('a link to one of our files is still a link, not a picture', () => {
-    const [p] = parseMarkdown(`[report](/api/attachments/a_ef1a8a4c6ae9/report.pdf)`)
-    expect(p).toMatchObject({ children: [{ t: 'link', href: '/api/attachments/a_ef1a8a4c6ae9/report.pdf' }] })
+    const [p] = parseMarkdown(`[report](/api/files/a_ef1a8a4c6ae9/report.pdf)`)
+    expect(p).toMatchObject({ children: [{ t: 'link', href: '/api/files/a_ef1a8a4c6ae9/report.pdf' }] })
   })
 })
 

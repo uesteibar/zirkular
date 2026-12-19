@@ -161,10 +161,10 @@ export const api = {
   comment: (key: string, body: string, attachments?: string[]) =>
     post<Written>(`/api/issues/${encodeURIComponent(key)}/comments`, attachments?.length ? { body, attachments } : { body }),
   uploadFile: (key: string, file: File, opts: UploadOptions = {}) =>
-    upload<Written & { attachment: IssueFile }>(`/api/issues/${encodeURIComponent(key)}/attachments?name=${encodeURIComponent(file.name)}`, file, opts),
+    upload<Written & { file: IssueFile }>(`/api/issues/${encodeURIComponent(key)}/files?name=${encodeURIComponent(file.name)}`, file, opts),
   /** 204: everyone learns of it from the log. */
-  removeFile: (id: string) => request<void>(`/api/attachments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  restoreFile: (id: string) => post<Written & { attachment: IssueFile }>(`/api/attachments/${encodeURIComponent(id)}/restore`),
+  removeFile: (id: string) => request<void>(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  restoreFile: (id: string) => post<Written & { file: IssueFile }>(`/api/files/${encodeURIComponent(id)}/restore`),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteIssue: (key: string) => request<void>(`/api/issues/${encodeURIComponent(key)}`, { method: 'DELETE' }),
   restoreIssue: (key: string) => post<Written & { issue: Issue }>(`/api/issues/${encodeURIComponent(key)}/restore`),
