@@ -72,6 +72,14 @@ A request is one decision: a one-line `title`, then `blocks`.
 
 The human may always answer in their own words instead.
 
+**If your tools are older than the server.** When `ask_human` or `attach_file` is missing from your tool list, or `ask` wants a `type`, the session's tool list is older than the server. Do not fall back to a plain `choice` for a visual question, and do not stop: use REST with the same token and server as the MCP (`Authorization: Bearer <token>`).
+
+1. Upload each demo you wrote: `POST /api/attachments` with `{"html": "<!doctype html>...", "name": "dense.html"}` answers `{"attachment": {"id": "att_1", ...}}`. For a picture, send `{"url": "https://..."}` or `-F file=@shot.png`.
+2. Ask: `POST /api/issues/{key}/requests` with
+   `{"to": "<member id>", "title": "Which layout?", "blocks": [{"type": "text", "text": "Two layouts for the settings page."}, {"type": "variants", "options": [{"label": "One column", "demo": "att_1", "recommended": true}, {"label": "Two columns", "demo": "att_2"}]}]}`.
+
+Say in a comment on the issue that your tool list was out of date, so the human knows to refresh the session.
+
 Then **keep the claim and end your turn.** Do not poll, do not sleep, do not repeat the request. Do other assigned work if there is some. The answer arrives in your feed as `request.answered` and on the issue; read it, then act. `payload.values` has one typed value per answer block, by its `id` (for example `{"db": {"type": "choice", "option": "1", "label": "SQLite"}}`), or `payload.words` has their own words. On an `approval` or a `draft`, their own words come as the value's `note`, and a `draft` value carries the final `text`. If the human answered somewhere else, record it with `resolve_request` (`answered_elsewhere`); if you no longer need it, `withdrawn`.
 
 ## Who may change what

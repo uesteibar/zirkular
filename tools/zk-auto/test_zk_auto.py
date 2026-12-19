@@ -633,6 +633,15 @@ class RouterTests(ZkAutoCase):
         self.assertNotIn("deep", chat["prompt"])
         self.assertNotIn("complexity", chat["prompt"])
 
+    def test_the_start_prompt_teaches_rich_blocks_and_the_rest_fallback(self):
+        prompt = self.start()["prompt"]
+        self.assertIn("`variants` with an `image` or a `demo`", prompt)
+        self.assertIn("A plain `choice` is for trade-offs with no visual side", prompt)
+        self.assertIn("POST /api/attachments", prompt)
+        self.assertIn('{"html": "<!doctype html>...", "name": "x.html"}', prompt)
+        self.assertIn("POST /api/issues/ZIR-1/requests", prompt)
+        self.assertIn('"type": "variants"', prompt)
+
     def test_status_shows_the_route_each_waiting_issue_would_get(self):
         self.board.add_issue("ZIR-1", complexity="deep")
         self.board.add_issue("ZIR-2")
@@ -662,6 +671,9 @@ class WakeTests(ZkAutoCase):
         self.assertEqual(chat["workdir"], str(self.folder))
         self.assertIn('- Alex commented: "Please use the second quote"', chat["prompt"])
         self.assertIn("session `hermes:ZIR-2`", chat["prompt"])
+        self.assertIn("`variants` with an `image` or a `demo`", chat["prompt"])
+        self.assertIn("POST /api/attachments", chat["prompt"])
+        self.assertIn("POST /api/issues/ZIR-2/requests", chat["prompt"])
         self.once()
         time.sleep(0.3)
         self.assertEqual(len(self.chats()), 1)  # delivered once
