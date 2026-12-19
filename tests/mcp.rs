@@ -390,7 +390,10 @@ async fn every_tool_is_annotated_described_briefly_and_strict() {
             assert!(!property["type"].is_array(), "{name}.{field}: {property}");
             let nullable = property.to_string().contains("null");
             let clears = name == "update_issue"
-                && (field == "assignee_id" || field == "epic_id" || field == "due_date");
+                && (field == "assignee_id"
+                    || field == "epic_id"
+                    || field == "due_date"
+                    || field == "complexity");
             assert_eq!(nullable, clears, "{name}.{field}: {property}");
             assert!(property["description"].is_string(), "{name}.{field}");
         }
@@ -2900,4 +2903,64 @@ async fn upload_file_refuses_bad_base64_and_files_too_big_for_it_and_says_what_t
 
     let page = server.ok(&ana, "get_issue", json!({"key": key})).await;
     assert!(page.get("attachments").is_none(), "{page}");
+}
+
+#[tokio::test]
+async fn an_issue_has_an_optional_complexity_and_a_wrong_one_is_taught_the_same_by_rest_and_tool() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    server.project(&forge, "ZIR").await;
+
+    let made = server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": "ZIR", "title": "Ship", "complexity": "deep"}),
+        )
+        .await;
+    assert_eq!(made["issue"]["complexity"], "deep", "{made}");
+    let plain = server
+        .ok(&forge, "create_issue", json!({"project": "ZIR", "title": "Later"}))
+        .await;
+    assert_eq!(plain["issue"]["complexity"], Value::Null, "{plain}");
+
+    let moved = server
+        .ok(&forge, "update_issue", json!({"key": "ZIR-1", "complexity": "mid"}))
+        .await;
+    assert_eq!(moved["issue"]["complexity"], "mid", "{moved}");
+    let listed = server.ok(&forge, "list_issues", json!({})).await;
+    let values: Vec<&Value> = listed["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["complexity"])
+        .collect();
+    assert!(values.contains(&&json!("mid")), "{listed}");
+    let read = server.ok(&forge, "get_issue", json!({"key": "ZIR-1"})).await;
+    assert_eq!(read["issue"]["complexity"], "mid", "{read}");
+    let untouched = server
+        .ok(&forge, "update_issue", json!({"key": "ZIR-1", "title": "Ship it"}))
+        .await;
+    assert_eq!(untouched["issue"]["complexity"], "mid", "{untouched}");
+    let cleared = server
+        .ok(&forge, "update_issue", json!({"key": "ZIR-1", "complexity": null}))
+        .await;
+    assert_eq!(cleared["issue"]["complexity"], Value::Null, "{cleared}");
+
+    let refused = server
+        .tool(&forge, "update_issue", json!({"key": "ZIR-1", "complexity": "hard"}))
+        .await;
+    assert_eq!(refused.code(), "unprocessable", "{}", refused.json);
+    let text = refused.json.to_string();
+    for word in ["trivial", "mid", "deep", "clear, small, mechanical", "judgement", "ambiguous"] {
+        assert!(text.contains(word), "{word}: {text}");
+    }
+    let refused_on_create = server
+        .tool(
+            &forge,
+            "create_issue",
+            json!({"project": "ZIR", "title": "X", "complexity": "Deep"}),
+        )
+        .await;
+    assert_eq!(refused_on_create.code(), "unprocessable", "{}", refused_on_create.json);
 }

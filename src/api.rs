@@ -540,6 +540,8 @@ struct NewIssue {
     epic_id: Option<String>,
     /// `YYYY-MM-DD`.
     due_date: Option<String>,
+    /// `trivial`, `mid` or `deep`.
+    complexity: Option<String>,
     #[serde(default)]
     labels: Vec<String>,
     /// The key of the parent issue, in the same project.
@@ -564,6 +566,7 @@ async fn create_issue(
         assignee_id: b.assignee_id,
         epic_id: b.epic_id,
         due_date: b.due_date,
+        complexity: b.complexity,
         labels: b.labels,
         parent: b.parent.as_deref().map(normalized_key),
     };
@@ -636,6 +639,9 @@ struct IssueChanges {
     /// `YYYY-MM-DD`; null removes it.
     #[serde(default, deserialize_with = "nullable")]
     due_date: Option<Option<String>>,
+    /// `trivial`, `mid` or `deep`; null removes it.
+    #[serde(default, deserialize_with = "nullable")]
+    complexity: Option<Option<String>>,
     labels: Option<Vec<String>>,
     pull_requests: Option<PullRequestChanges>,
     #[serde(default)]
@@ -688,6 +694,7 @@ async fn update_issue(
         assignee_id,
         epic_id: b.epic_id,
         due_date: b.due_date,
+        complexity: b.complexity,
         labels: b.labels,
         pull_requests_add: pull_requests.add,
         pull_requests_remove: pull_requests.remove,

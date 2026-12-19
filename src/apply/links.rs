@@ -306,6 +306,7 @@ mod tests {
                     assignee_id: assignee.map(str::to_string),
                     epic_id: None,
                     due_date: None,
+                    complexity: None,
                     labels: vec![],
                     parent: None,
                 }),

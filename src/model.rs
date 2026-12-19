@@ -147,6 +147,56 @@ impl Status {
     }
 }
 
+/// How much thought an issue needs. People and agents set it; a router can pick
+/// a model and effort from it. Nothing in the server depends on its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Complexity {
+    Trivial,
+    Mid,
+    Deep,
+}
+
+impl Complexity {
+    pub const ALL: [Complexity; 3] = [Complexity::Trivial, Complexity::Mid, Complexity::Deep];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Complexity::Trivial => "trivial",
+            Complexity::Mid => "mid",
+            Complexity::Deep => "deep",
+        }
+    }
+
+    /// The meaning in words that assume no code, as shown to people and agents.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Complexity::Trivial => "clear, small, mechanical",
+            Complexity::Mid => "normal work with some judgement",
+            Complexity::Deep => "ambiguous, high stakes, or new structure or design",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Complexity> {
+        Complexity::ALL.into_iter().find(|c| c.as_str() == s)
+    }
+
+    /// The one validation REST and MCP share: a value that is none of the three
+    /// is refused with an error that says what each means.
+    pub fn validate(s: &str) -> crate::error::Result<Complexity> {
+        Complexity::parse(s).ok_or_else(|| {
+            let values: Vec<String> = Complexity::ALL
+                .iter()
+                .map(|c| format!("{}: {}", c.as_str(), c.meaning()))
+                .collect();
+            crate::error::Error::Unprocessable(format!(
+                "complexity must be one of trivial, mid or deep, not {s:?}. {}. Send null to remove it.",
+                values.join("; ")
+            ))
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Issue {
     pub key: IssueKey,
@@ -161,6 +211,9 @@ pub struct Issue {
     /// A calendar date, `YYYY-MM-DD`. Absent in issues written before it existed.
     #[serde(default)]
     pub due_date: Option<String>,
+    /// Absent in issues written before it existed, and until someone sets it.
+    #[serde(default)]
+    pub complexity: Option<Complexity>,
     /// Sorted by `sorted_labels`.
     pub labels: Vec<String>,
     /// Normalised links (`pull_request::normalize`), in the order they were added.
@@ -490,6 +543,8 @@ pub struct IssueDraft {
     pub epic_id: Option<EpicId>,
     /// `YYYY-MM-DD`.
     pub due_date: Option<String>,
+    /// `trivial`, `mid` or `deep`, as sent: checked when the command runs.
+    pub complexity: Option<String>,
     pub labels: Vec<String>,
     /// The key of the issue this one is a sub-issue of, in the same project.
     pub parent: Option<String>,
@@ -585,6 +640,8 @@ pub struct IssuePatch {
     pub epic_id: Option<Option<EpicId>>,
     /// `YYYY-MM-DD`.
     pub due_date: Option<Option<String>>,
+    /// `trivial`, `mid` or `deep`, as sent; `Some(None)` removes it.
+    pub complexity: Option<Option<String>>,
     /// Replaces the whole set.
     pub labels: Option<Vec<String>>,
     /// Pull request links to add, then to remove, as given (not yet normalised).

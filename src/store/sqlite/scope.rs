@@ -351,6 +351,7 @@ mod tests {
             labels: vec![],
             parent: None,
             due_date: None,
+            complexity: None,
         };
         let create = |key: &str| {
             let events = team

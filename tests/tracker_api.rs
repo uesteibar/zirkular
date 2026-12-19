@@ -1399,3 +1399,38 @@ async fn an_issue_says_where_it_is_mentioned() {
         .iter()
         .any(|m| m["title"] == json!("D") && m["comment_id"].is_string()));
 }
+
+#[tokio::test]
+async fn a_complexity_is_set_on_create_changed_cleared_and_a_wrong_one_is_taught() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    let (status, body) = c
+        .post(
+            "/api/issues",
+            json!({"project_id": project, "title": "T", "complexity": "trivial"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["issue"]["complexity"], "trivial");
+
+    let (status, body) = c
+        .patch("/api/issues/ZIR-1", json!({"complexity": "deep"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["complexity"], "deep");
+    let (_, body) = c
+        .patch("/api/issues/ZIR-1", json!({"complexity": null}))
+        .await;
+    assert_eq!(body["issue"]["complexity"], Value::Null);
+
+    for bad in [json!("hard"), json!("Deep"), json!("")] {
+        let (status, body) = c
+            .patch("/api/issues/ZIR-1", json!({"complexity": bad}))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
+        let text = body.to_string();
+        assert!(text.contains("trivial") && text.contains("mid") && text.contains("deep"), "{text}");
+    }
+    let (_, body) = c.get("/api/issues/ZIR-1").await;
+    assert_eq!(body["issue"]["complexity"], Value::Null);
+}

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AgentAccess, Comment, Epic, EpicId, Issue, IssueFile, IssueLink, Kind, LinkKind, MemberId,
+    AgentAccess, Comment, Complexity, Epic, EpicId, Issue, IssueFile, IssueLink, Kind, LinkKind, MemberId,
     Mention, Project, ProjectId, ReleaseReason, Request, Status,
 };
 
@@ -241,6 +241,9 @@ pub struct IssueCreated {
     /// Absent in events written before issues had a due date.
     #[serde(default)]
     pub due_date: Option<String>,
+    /// Absent in events written before issues had a complexity.
+    #[serde(default)]
+    pub complexity: Option<Complexity>,
     pub labels: Vec<String>,
     pub rank: String,
 }
@@ -266,6 +269,8 @@ pub struct IssueUpdated {
     pub epic: Option<Delta<Option<EpicId>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_date: Option<Delta<Option<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity: Option<Delta<Option<Complexity>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Delta<Vec<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

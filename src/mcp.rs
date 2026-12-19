@@ -248,6 +248,11 @@ struct CreateIssueArgs {
     /// Due date, a calendar day `YYYY-MM-DD`.
     #[serde(skip_serializing_if = "Option::is_none")]
     due_date: Option<String>,
+    /// How much thought the issue needs: `trivial` (clear, small, mechanical), `mid` (normal work
+    /// with some judgement) or `deep` (ambiguous, high stakes, or new structure or design). Set it
+    /// when you create the issue if you can judge; leave it out if you cannot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    complexity: Option<String>,
     /// Names of labels that exist already.
     #[serde(skip_serializing_if = "Option::is_none")]
     labels: Option<Vec<String>>,
@@ -298,6 +303,17 @@ struct UpdateIssueArgs {
     )]
     #[schemars(with = "Option<String>")]
     due_date: Option<Option<String>>,
+    /// How much thought the issue needs: `trivial` (clear, small, mechanical), `mid` (normal work
+    /// with some judgement) or `deep` (ambiguous, high stakes, or new structure or design). Set it
+    /// when you first triage an issue if you can judge; change it when you learn the work is lighter
+    /// or heavier than it looked; null removes it.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    complexity: Option<Option<String>>,
     /// The complete new set of label names; replaces the old set.
     #[serde(skip_serializing_if = "Option::is_none")]
     labels: Option<Vec<String>>,
@@ -673,7 +689,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Create an issue. It starts in `backlog`, first in its column, unless you set `status`. Labels must exist already. `due_date` is an optional day, `YYYY-MM-DD`. Returns the issue with its new key.",
+        description = "Create an issue. It starts in `backlog`, first in its column, unless you set `status`. Labels must exist already. `due_date` is an optional day, `YYYY-MM-DD`. `complexity` (`trivial`, `mid` or `deep`) says how much thought it needs: set it if you can judge. Returns the issue with its new key.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -697,7 +713,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Change fields of an issue. Only the fields you send change; nothing is logged if nothing differs. `due_date` is `YYYY-MM-DD`, null removes it. `pull_requests` adds or removes PR links by URL. Status and position together: `move_issue`.",
+        description = "Change fields of an issue. Only the fields you send change; nothing is logged if nothing differs. `due_date` is `YYYY-MM-DD`, null removes it. `complexity` is `trivial`, `mid` or `deep`: set it when you first triage an issue, and change it when the work turns out lighter or heavier; null removes it. `pull_requests` adds or removes PR links by URL. Status and position together: `move_issue`.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

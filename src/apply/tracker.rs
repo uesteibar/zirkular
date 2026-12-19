@@ -10,7 +10,7 @@ use crate::events::{
     ProjectDeleted, ProjectUpdated,
 };
 use crate::model::{
-    sorted_labels, Epic, EpicId, Issue, IssueDraft, IssuePatch, Kind, LaneEntry, MemberId,
+    sorted_labels, Complexity, Epic, EpicId, Issue, IssueDraft, IssuePatch, Kind, LaneEntry, MemberId,
     NewEvent, Project, Status,
 };
 use crate::store::{IssueFilter, Tx};
@@ -320,6 +320,11 @@ pub(super) fn create_issue(
         None => None,
     };
     let due_date = draft.due_date.as_deref().map(due_date).transpose()?;
+    let complexity = draft
+        .complexity
+        .as_deref()
+        .map(Complexity::validate)
+        .transpose()?;
     let labels = resolve_labels(tx, &draft.labels)?;
     let rank = first_rank(tx, &project.id, status)?;
 
@@ -344,6 +349,7 @@ pub(super) fn create_issue(
         status,
         assignee_id,
         due_date,
+        complexity,
         labels,
         rank,
     };
@@ -441,6 +447,13 @@ pub(super) fn update_issue(
     if let Some(date) = &patch.due_date {
         let date = date.as_deref().map(due_date).transpose()?;
         update.due_date = delta(&issue.due_date, date);
+    }
+    if let Some(complexity) = &patch.complexity {
+        let complexity = complexity
+            .as_deref()
+            .map(Complexity::validate)
+            .transpose()?;
+        update.complexity = delta(&issue.complexity, complexity);
     }
     if let Some(labels) = &patch.labels {
         update.labels = delta(&issue.labels, resolve_labels(tx, labels)?);
@@ -1210,7 +1223,7 @@ mod tests {
     // ---- issues, ranks and comments ----
 
     use crate::events::{COMMENT_CREATED, ISSUE_CREATED, ISSUE_RANKED, ISSUE_UPDATED};
-    use crate::model::{IssueDraft, IssuePatch, Status};
+    use crate::model::{Complexity, IssueDraft, IssuePatch, Status};
     use crate::store::IssueFilter;
 
     /// A store with one project, an agent and a human, plus helpers.
@@ -1961,6 +1974,112 @@ mod tests {
 
         let issue = w.store.issue(&key).unwrap().unwrap();
         assert_eq!((issue.title.as_str(), issue.due_date), ("Older", None));
+    }
+
+    #[test]
+    fn a_complexity_is_set_changed_and_cleared_and_replays_from_the_log() {
+        let w = World::new();
+        let key = w.create("Think", Status::Todo);
+        let patch = |value: Option<Option<&str>>| IssuePatch {
+            complexity: value.map(|c| c.map(String::from)),
+            ..IssuePatch::default()
+        };
+        let stored = || w.store.issue(&key).unwrap().unwrap().complexity;
+
+        let set = w.update(&key, patch(Some(Some("mid")))).unwrap();
+        assert_eq!(
+            set[0].payload["complexity"],
+            serde_json::json!({"from": null, "to": "mid"})
+        );
+        assert_eq!(stored(), Some(Complexity::Mid));
+        assert!(w.update(&key, patch(Some(Some("mid")))).unwrap().is_empty());
+        let moved = w.update(&key, patch(Some(Some("deep")))).unwrap();
+        assert_eq!(
+            moved[0].payload["complexity"],
+            serde_json::json!({"from": "mid", "to": "deep"})
+        );
+        let unrelated = w
+            .update(
+                &key,
+                IssuePatch {
+                    title: Some("Think harder".into()),
+                    ..IssuePatch::default()
+                },
+            )
+            .unwrap();
+        assert!(unrelated[0].payload.get("complexity").is_none());
+        let cleared = w.update(&key, patch(Some(None))).unwrap();
+        assert_eq!(
+            cleared[0].payload["complexity"],
+            serde_json::json!({"from": "deep", "to": null})
+        );
+        assert_eq!(stored(), None);
+
+        w.update(&key, patch(Some(Some("trivial")))).unwrap();
+        let live = w.store.issues(&IssueFilter::default()).unwrap();
+        w.store.rebuild_projections().unwrap();
+        assert_eq!(w.store.issues(&IssueFilter::default()).unwrap(), live);
+        assert_eq!(stored(), Some(Complexity::Trivial));
+    }
+
+    #[test]
+    fn an_issue_can_be_created_with_a_complexity() {
+        let w = World::new();
+        w.do_as(
+            &w.agent,
+            Command::CreateIssue(IssueDraft {
+                complexity: Some("deep".into()),
+                ..w.draft("Design")
+            }),
+        )
+        .unwrap();
+        let issue = w.store.issue("ZIR-1").unwrap().unwrap();
+        assert_eq!(issue.complexity, Some(Complexity::Deep));
+    }
+
+    #[test]
+    fn a_complexity_must_be_one_of_the_three_and_the_refusal_says_what_they_mean() {
+        let w = World::new();
+        let key = w.create("Think", Status::Todo);
+        for bad in ["hard", "Deep", "MID", " mid", "medium", ""] {
+            let patch = IssuePatch {
+                complexity: Some(Some(bad.into())),
+                ..IssuePatch::default()
+            };
+            let err = w.update(&key, patch).unwrap_err();
+            assert_eq!(err, "unprocessable", "{bad:?}");
+            let draft = IssueDraft {
+                complexity: Some(bad.into()),
+                ..w.draft("New")
+            };
+            assert!(
+                w.do_as(&w.agent, Command::CreateIssue(draft)).is_err(),
+                "{bad:?}"
+            );
+        }
+        let message = Complexity::validate("hard").unwrap_err().message();
+        for meaning in Complexity::ALL.map(|c| c.meaning()) {
+            assert!(message.contains(meaning), "{message}");
+        }
+        assert_eq!(w.store.issue(&key).unwrap().unwrap().complexity, None);
+        assert_eq!(w.store.issues(&IssueFilter::default()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn events_written_before_complexities_still_replay() {
+        let w = World::new();
+        let key = w.create("Old", Status::Todo);
+        w.store
+            .raw_exec_for_tests(
+                "DROP TRIGGER events_no_update;
+                 UPDATE events SET payload = json_remove(payload, '$.complexity') WHERE kind = 'issue.created'",
+            )
+            .unwrap();
+
+        w.store.rebuild_projections().unwrap();
+
+        let issue = w.store.issue(&key).unwrap().unwrap();
+        assert_eq!((issue.title.as_str(), issue.complexity), ("Old", None));
     }
 
     #[test]

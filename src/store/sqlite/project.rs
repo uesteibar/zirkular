@@ -12,7 +12,7 @@ use crate::events::{
     RequestResolved, ResolveOutcome, TextSettled,
 };
 use crate::model::{
-    AgentAccess, Answer, AnswerDraft, AnswerVia, Epic, Event, IssueFile, RequestState, Withdrawal,
+    AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, RequestState, Withdrawal,
 };
 
 /// Projection tables, children before parents, so they can be cleared in order.
@@ -252,8 +252,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             let key = issue_key(event)?;
             conn.execute(
                 "INSERT INTO issues (key, project_id, number, epic_id, title, description,
-                   status, assignee_id, due_date, rank, creator_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+                   status, assignee_id, due_date, complexity, rank, creator_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
                 params![
                     key,
                     p.project_id,
@@ -264,6 +264,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     p.status.as_str(),
                     p.assignee_id,
                     p.due_date,
+                    p.complexity.map(Complexity::as_str),
                     p.rank,
                     event.actor,
                     event.at
@@ -550,6 +551,12 @@ fn project_issue_updated(
             params![d.to, key],
         )?;
     }
+    if let Some(d) = &p.complexity {
+        conn.execute(
+            "UPDATE issues SET complexity = ?1 WHERE key = ?2",
+            params![d.to.map(Complexity::as_str), key],
+        )?;
+    }
     if let Some(d) = &p.labels {
         set_labels(conn, key, &d.to)?;
     }
@@ -613,8 +620,8 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
     let i = &slice.issue;
     conn.execute(
         "INSERT INTO issues (key, project_id, number, epic_id, title, description, status,
-           assignee_id, due_date, rank, creator_id, created_at, updated_at, paused_by, paused_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+           assignee_id, due_date, complexity, rank, creator_id, created_at, updated_at, paused_by, paused_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             i.key,
             i.project_id,
@@ -625,6 +632,7 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
             i.status.as_str(),
             i.assignee_id,
             i.due_date,
+            i.complexity.map(Complexity::as_str),
             i.rank,
             i.creator_id,
             i.created_at,
