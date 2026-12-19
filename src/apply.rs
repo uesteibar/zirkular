@@ -453,11 +453,6 @@ fn decide_update_member(
         payload.avatar = changed(&target.avatar, avatar);
     }
     if let Some(uri) = avatar_image {
-        if target.kind == Kind::Human {
-            return Err(Error::Unprocessable(
-                "avatar_image is for agents: people have initials".into(),
-            ));
-        }
         // An empty value clears the image.
         let uri = image(Some(uri))?.unwrap_or_default();
         if target.avatar_image.as_deref().unwrap_or_default() != uri {
@@ -838,13 +833,18 @@ mod tests {
     }
 
     #[test]
-    fn a_human_has_no_image() {
+    fn a_human_sets_and_clears_their_picture_and_replay_agrees() {
         let store = store();
         let human = join_human(&store, "Unai", "u@example.com");
-        for image in [PNG_URI, ""] {
-            let error = set_image(&store, &human, Some(image)).unwrap_err();
-            assert_eq!(error.code(), "unprocessable");
-        }
+        set_image(&store, &human, Some(PNG_URI)).unwrap();
+        let set = store.member(&human).unwrap().unwrap();
+        assert_eq!(set.avatar_image.as_deref(), Some(PNG_URI));
+        assert_eq!(set.avatar, "UN", "initials stay as the fallback");
+        store.rebuild_projections().unwrap();
+        assert_eq!(store.member(&human).unwrap().unwrap(), set);
+
+        set_image(&store, &human, Some("")).unwrap();
+        assert_eq!(store.member(&human).unwrap().unwrap().avatar_image, None);
     }
 
     #[test]

@@ -636,17 +636,110 @@ async fn an_agent_sets_changes_and_clears_its_image_through_patch() {
 }
 
 #[tokio::test]
-async fn a_human_cannot_have_an_image() {
+async fn a_human_sets_replaces_and_clears_their_own_picture() {
     let app = Client::new();
     let ana = app.human("Ana Ruiz", "ana@example.com").await;
     let path = format!("/api/members/{}", ana.id().await);
+
     let (status, body) = ana
         .call("PATCH", &path, Some(json!({"avatar_image": PNG_URI})))
         .await;
-    assert_eq!(
-        (status, error_code(&body)),
-        (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable")
-    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["member"]["avatar_image"], PNG_URI);
+    // The initials stay: they are the fallback.
+    assert_eq!(body["member"]["avatar"], "AR");
+
+    let (_, body) = ana
+        .call("PATCH", &path, Some(json!({"avatar_image": WEBP_URI})))
+        .await;
+    assert_eq!(body["member"]["avatar_image"], WEBP_URI);
+
+    // The screens read it from the snapshot and the member list.
+    let (_, snapshot) = ana.get("/api/snapshot").await;
+    let me = snapshot["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "Ana Ruiz")
+        .unwrap();
+    assert_eq!(me["avatar_image"], WEBP_URI);
+    let (_, members) = ana.get("/api/members").await;
+    assert_eq!(members[0]["avatar_image"], WEBP_URI);
+
+    for clear in [Value::Null, json!("")] {
+        ana.call("PATCH", &path, Some(json!({"avatar_image": PNG_URI})))
+            .await;
+        let (status, body) = ana
+            .call("PATCH", &path, Some(json!({"avatar_image": clear})))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["member"].get("avatar_image").is_none(), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn nobody_sets_another_persons_picture() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let ana_path = format!("/api/members/{}", ana.id().await);
+    let forge_path = format!("/api/members/{}", forge.id().await);
+
+    // An agent cannot set a person's, and a person cannot set an agent's.
+    for (who, path) in [(&forge, &ana_path), (&ana, &forge_path)] {
+        let (status, body) = who
+            .call("PATCH", path, Some(json!({"avatar_image": PNG_URI})))
+            .await;
+        assert_eq!(
+            (status, error_code(&body)),
+            (StatusCode::FORBIDDEN, "forbidden")
+        );
+    }
+    let (_, snapshot) = ana.get("/api/snapshot").await;
+    assert!(!snapshot.to_string().contains("avatar_image"), "{snapshot}");
+}
+
+#[tokio::test]
+async fn a_persons_picture_must_be_a_small_raster_image() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let path = format!("/api/members/{}", ana.id().await);
+
+    let svg = "data:image/svg+xml;base64,PHN2Zy8+";
+    let over = format!("data:image/png;base64,{}", "A".repeat(60 * 1024));
+    for bad in [svg.to_string(), over, "not a data uri".to_string()] {
+        let (status, body) = ana
+            .call("PATCH", &path, Some(json!({"avatar_image": bad})))
+            .await;
+        assert_eq!(
+            (status, error_code(&body)),
+            (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable")
+        );
+    }
+    // The largest image still fits, body and all.
+    let (status, body) = ana
+        .call(
+            "PATCH",
+            &path,
+            Some(json!({"avatar_image": biggest_image()})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", body.to_string().len());
+}
+
+#[tokio::test]
+async fn saving_the_same_picture_again_writes_nothing() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let path = format!("/api/members/{}", ana.id().await);
+    let (_, first) = ana
+        .call("PATCH", &path, Some(json!({"avatar_image": PNG_URI})))
+        .await;
+    let (_, again) = ana
+        .call("PATCH", &path, Some(json!({"avatar_image": PNG_URI})))
+        .await;
+    assert!(!first["events"].as_array().unwrap().is_empty(), "{first}");
+    assert!(again["events"].as_array().unwrap().is_empty(), "{again}");
 }
 
 #[tokio::test]

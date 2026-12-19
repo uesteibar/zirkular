@@ -1767,6 +1767,46 @@ async fn connect_agent_takes_an_image_and_no_agent_result_carries_its_bytes() {
 }
 
 #[tokio::test]
+async fn a_persons_picture_never_reaches_an_agent_result() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let (_, code) = server
+        .rest(&ana, "POST", "/api/connect-codes", Some(json!({})))
+        .await;
+    let joined = server
+        .ok(
+            &Credential::None,
+            "connect_agent",
+            json!({"code": code["code"], "name": "Forge", "avatar": "star"}),
+        )
+        .await;
+    let forge = Credential::Bearer(joined["token"].as_str().unwrap().to_string());
+
+    let (_, me) = server.rest(&ana, "GET", "/api/me", None).await;
+    let (status, _) = server
+        .rest(
+            &ana,
+            "PATCH",
+            &format!("/api/members/{}", me["id"].as_str().unwrap()),
+            Some(json!({"avatar_image": PNG_URI})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The screens still get it.
+    let (_, snapshot) = server.rest(&ana, "GET", "/api/snapshot", None).await;
+    assert!(snapshot.to_string().contains(PNG_URI), "{snapshot}");
+
+    for (name, args) in [("get_workspace", json!({})), ("get_feed", json!({}))] {
+        let result = server.ok(&forge, name, args).await;
+        assert!(
+            !result.to_string().contains("avatar_image"),
+            "{name}: {result}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_bad_image_fails_alike_through_mcp_and_rest_and_keeps_the_code() {
     let server = Server::new();
     let ana = server.human("Ana", "ana@example.test").await;
