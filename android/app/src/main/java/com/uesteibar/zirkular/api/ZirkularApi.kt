@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.api
 
 import com.uesteibar.zirkular.connect.PLATFORM
+import com.uesteibar.zirkular.replica.Snapshot
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
@@ -13,6 +14,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.net.URLEncoder
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -47,6 +49,22 @@ class ZirkularApi(
     suspend fun signOut(credentials: Credentials) {
         signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices/current").delete())
     }
+
+    /** Full viewer-filtered replica snapshot (`GET /api/snapshot`). */
+    suspend fun snapshot(credentials: Credentials): Snapshot =
+        ZkJson.decodeFromString(
+            Snapshot.serializer(),
+            signedIn(credentials, Request.Builder().url("${credentials.server}/api/snapshot").get()),
+        )
+
+    /** One issue with its comments, requests, attachments and full history (`GET /api/issues/{key}`). */
+    suspend fun issueDetail(credentials: Credentials, key: String): IssueDetail =
+        ZkJson.decodeFromString(
+            IssueDetail.serializer(),
+            signedIn(credentials, Request.Builder().url("${credentials.server}/api/issues/${pathPart(key)}").get()),
+        )
+
+    private fun pathPart(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private suspend fun session(server: String, request: Request): DeviceSession {
         val body = ZkJson.decodeFromString(SessionBody.serializer(), call(request, signedIn = null))

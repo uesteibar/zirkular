@@ -1,15 +1,22 @@
 package com.uesteibar.zirkular
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import android.util.Log
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.uesteibar.zirkular.replica.ApiReplicaBackend
+import com.uesteibar.zirkular.replica.FileReplicaCache
+import com.uesteibar.zirkular.replica.OkHttpSyncStream
+import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
 import com.uesteibar.zirkular.session.SessionRepository
+import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.session.SessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** The app's few long-lived objects, made by hand: there is no DI framework. */
@@ -37,12 +45,58 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         SessionRepository(SessionStore(data, AesGcmBox { KeystoreKey.getOrCreate(KEY_ALIAS) }), http, scope)
     }
 
+    val replica: ReplicaStore by lazy {
+        ReplicaStore(
+            backend = ApiReplicaBackend(sessions.api),
+            stream = OkHttpSyncStream(http, onUnauthorized = sessions::onUnauthorized),
+            cache = FileReplicaCache(File(noBackupFilesDir, REPLICA_DIR)),
+            scope = scope,
+            initialForeground = false,
+        )
+    }
+
     /** The text of a `zirkular://pair` link that opened the app, until Connect takes it. */
     val pendingLink = MutableStateFlow<String?>(null)
 
     override fun onCreate() {
         super.onCreate()
+        registerForegroundObserver()
         scope.launch { sessions.start() }
+        scope.launch {
+            sessions.state.collect { state ->
+                when (state) {
+                    SessionState.Loading -> Unit
+                    is SessionState.SignedIn -> replica.start(state.session)
+                    is SessionState.SignedOut -> replica.wipe()
+                }
+            }
+        }
+    }
+
+    private fun registerForegroundObserver() {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var started = 0
+            private var changingConfig = false
+
+            override fun onActivityStarted(activity: Activity) {
+                val enteredForeground = started == 0 && !changingConfig
+                changingConfig = false
+                started++
+                if (enteredForeground) replica.setForeground(true)
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                changingConfig = activity.isChangingConfigurations
+                started = (started - 1).coerceAtLeast(0)
+                if (started == 0 && !changingConfig) replica.setForeground(false)
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
     }
 
     /** Only the back camera reads codes, so CameraX need not look for others when it starts. */
@@ -55,5 +109,6 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     private companion object {
         const val SESSION_FILE = "session"
         const val KEY_ALIAS = "zirkular.session"
+        const val REPLICA_DIR = "replica"
     }
 }

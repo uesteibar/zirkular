@@ -1,0 +1,386 @@
+package com.uesteibar.zirkular.replica
+
+import com.uesteibar.zirkular.api.ApiException
+import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.api.UnreachableException
+import com.uesteibar.zirkular.session.StoredSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReplicaStoreTest {
+    private val ada = Member(id = "m_ada", kind = "human", name = "Ada", short = "ada", avatar = "AD")
+    private val session = StoredSession("http://example.test", "zkd_tok", ada)
+
+    private fun labelEvent(seq: Long, name: String) = LogEvent(
+        seq = seq,
+        at = 1_000L + seq,
+        actor = ada.id,
+        kind = Kind.LABEL_CREATED,
+        payload = buildJsonObject { put("name", name) },
+    )
+
+    private class MemoryCache(initial: Replica? = null) : ReplicaCache {
+        var saved: Replica? = initial
+        var saveCount = 0
+        var clearCount = 0
+
+        override suspend fun load(server: String, memberId: String): Replica? = saved
+        override suspend fun save(server: String, memberId: String, replica: Replica) {
+            saveCount++
+            saved = replica
+        }
+
+        override suspend fun clear() {
+            clearCount++
+            saved = null
+        }
+    }
+
+    private class FakeBackend(
+        var snapshotFn: suspend () -> Snapshot = { Snapshot(seq = 10, labels = listOf("initial")) },
+        var meFn: suspend () -> Unit = {},
+        var historyFn: suspend (String) -> List<LogEvent> = { emptyList() },
+    ) : ReplicaBackend {
+        var snapshotCalls = 0
+        var meCalls = 0
+
+        override suspend fun snapshot(credentials: Credentials): Snapshot {
+            snapshotCalls++
+            return snapshotFn()
+        }
+
+        override suspend fun me(credentials: Credentials) {
+            meCalls++
+            meFn()
+        }
+
+        override suspend fun issueHistory(credentials: Credentials, key: String): List<LogEvent> =
+            historyFn(key)
+    }
+
+    private class ScriptedStream(
+        private val script: suspend (attempt: Int, after: Long, emit: suspend (StreamItem) -> Unit) -> Unit,
+    ) : SyncStream {
+        val afterArgs = mutableListOf<Long>()
+        var attempts = 0
+
+        override fun follow(credentials: Credentials, after: Long): Flow<StreamItem> = flow {
+            val attempt = ++attempts
+            afterArgs += after
+            script(attempt, after) { emit(it) }
+        }
+    }
+
+    @Test
+    fun coldStartFetchesSnapshotThenFollowsStreamAndSavesAfterDebounce() = runTest {
+        val cache = MemoryCache()
+        val backend = FakeBackend(snapshotFn = { Snapshot(seq = 10, labels = listOf("bug")) })
+        val liveEvents = Channel<StreamItem>(Channel.UNLIMITED)
+        val stream = ScriptedStream { _, _, emit ->
+            emit(StreamItem.Opened)
+            for (item in liveEvents) emit(item)
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+
+        assertTrue(store.state.value.ready)
+        assertEquals(StartSource.Snapshot, store.state.value.lastStartSource)
+        assertEquals(ConnectionState.Live, store.state.value.connection)
+        assertEquals(10L, store.state.value.seq)
+        assertEquals(listOf("bug"), store.state.value.view.labels)
+        assertEquals(1, backend.snapshotCalls)
+        assertEquals(listOf(10L), stream.afterArgs)
+
+        // Rapid events coalesce into one debounced save.
+        liveEvents.send(StreamItem.Events(listOf(labelEvent(11, "docs"))))
+        liveEvents.send(StreamItem.Events(listOf(labelEvent(12, "ux"))))
+        runCurrent()
+        assertEquals(12L, store.state.value.seq)
+        assertEquals(listOf("bug", "docs", "ux"), store.state.value.view.labels)
+        assertEquals(0, cache.saveCount)
+
+        advanceTimeBy(401)
+        runCurrent()
+        assertEquals(1, cache.saveCount)
+        assertEquals(12L, cache.saved?.seq)
+    }
+
+    @Test
+    fun warmStartHydratesFromCacheAndFollowsCursorWithoutSnapshot() = runTest {
+        val cached = Replica(seq = 42, labels = listOf("cached"))
+        val cache = MemoryCache(initial = cached)
+        val backend = FakeBackend()
+        val stream = ScriptedStream { _, _, emit ->
+            emit(StreamItem.Opened)
+            emit(StreamItem.Events(listOf(labelEvent(43, "fresh"))))
+            awaitCancellation()
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+
+        assertEquals(0, backend.snapshotCalls)
+        assertEquals(StartSource.Cache, store.state.value.lastStartSource)
+        assertEquals(listOf(42L), stream.afterArgs)
+        assertEquals(43L, store.state.value.seq)
+        assertEquals(listOf("cached", "fresh"), store.state.value.view.labels)
+        assertEquals(ConnectionState.Live, store.state.value.connection)
+    }
+
+    @Test
+    fun warmStartWhileOfflineShowsCachedDataAndBacksOffWith1sTo15s() = runTest {
+        val cache = MemoryCache(initial = Replica(seq = 20, labels = listOf("offline-ok")))
+        val backend = FakeBackend()
+        val stream = ScriptedStream { attempt, _, emit ->
+            if (attempt <= 5) throw UnreachableException(IOException("refused"))
+            emit(StreamItem.Opened)
+            emit(StreamItem.Events(listOf(labelEvent(21, "caught-up"))))
+            awaitCancellation()
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+
+        assertTrue(store.state.value.ready)
+        assertEquals(listOf("offline-ok"), store.state.value.view.labels)
+        assertEquals(ConnectionState.Offline, store.state.value.connection)
+        assertNotNull(store.state.value.writeRefusedReason)
+        assertEquals(1, stream.attempts)
+
+        // Backoff schedule: 1s, 2s, 4s, 8s, 15s (capped)
+        advanceTimeBy(999); runCurrent(); assertEquals(1, stream.attempts)
+        advanceTimeBy(1); runCurrent(); assertEquals(2, stream.attempts)
+        advanceTimeBy(1_999); runCurrent(); assertEquals(2, stream.attempts)
+        advanceTimeBy(1); runCurrent(); assertEquals(3, stream.attempts)
+        advanceTimeBy(4_000); runCurrent(); assertEquals(4, stream.attempts)
+        advanceTimeBy(8_000); runCurrent(); assertEquals(5, stream.attempts)
+        advanceTimeBy(14_999); runCurrent(); assertEquals(5, stream.attempts)
+        advanceTimeBy(1); runCurrent(); assertEquals(6, stream.attempts)
+
+        assertEquals(ConnectionState.Live, store.state.value.connection)
+        assertNull(store.state.value.writeRefusedReason)
+        assertEquals(0, backend.snapshotCalls)
+        assertEquals(21L, store.state.value.seq)
+    }
+
+    @Test
+    fun unknownEventKindDropsCacheAndTakesFreshSnapshot() = runTest {
+        val cache = MemoryCache(initial = Replica(seq = 10, labels = listOf("old")))
+        val backend = FakeBackend(snapshotFn = { Snapshot(seq = 15, labels = listOf("old", "from-snapshot")) })
+        val stream = ScriptedStream { attempt, _, emit ->
+            emit(StreamItem.Opened)
+            if (attempt == 1) {
+                emit(StreamItem.Events(listOf(LogEvent(seq = 11, at = 1_000, actor = ada.id, kind = "future.thing"))))
+            }
+            awaitCancellation()
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+
+        assertEquals(1, cache.clearCount)
+        assertEquals(1, backend.snapshotCalls)
+        assertEquals(1, store.state.value.snapshotCount)
+        assertEquals(listOf(10L, 15L), stream.afterArgs)
+        assertEquals(15L, store.state.value.seq)
+        assertEquals(listOf("old", "from-snapshot"), store.state.value.view.labels)
+        assertEquals(ConnectionState.Live, store.state.value.connection)
+    }
+
+    @Test
+    fun reducerFailureDropsCacheAndTakesFreshSnapshot() = runTest {
+        val cache = MemoryCache(initial = Replica(seq = 10, labels = listOf("old")))
+        val backend = FakeBackend(snapshotFn = { Snapshot(seq = 12, labels = listOf("recovered")) })
+        val stream = ScriptedStream { attempt, _, emit ->
+            emit(StreamItem.Opened)
+            if (attempt == 1) {
+                // label.created without required `name` field throws IllegalArgumentException in reducer.
+                emit(StreamItem.Events(listOf(LogEvent(seq = 11, at = 1_000, actor = ada.id, kind = Kind.LABEL_CREATED))))
+            }
+            awaitCancellation()
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+
+        assertEquals(1, cache.clearCount)
+        assertEquals(1, backend.snapshotCalls)
+        assertEquals(listOf(10L, 12L), stream.afterArgs)
+        assertEquals(listOf("recovered"), store.state.value.view.labels)
+    }
+
+    @Test
+    fun backgroundPausesStreamFlushesSaveAndForegroundResumesFromCursor() = runTest {
+        val cache = MemoryCache(initial = Replica(seq = 10))
+        val backend = FakeBackend()
+        val liveEvents = Channel<StreamItem>(Channel.UNLIMITED)
+        var cancelledCount = 0
+        val stream = ScriptedStream { attempt, _, emit ->
+            emit(StreamItem.Opened)
+            try {
+                if (attempt == 1) {
+                    for (item in liveEvents) emit(item)
+                } else {
+                    emit(StreamItem.Events(listOf(labelEvent(12, "after-resume"))))
+                    awaitCancellation()
+                }
+            } finally {
+                cancelledCount++
+            }
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+        liveEvents.send(StreamItem.Events(listOf(labelEvent(11, "before-bg"))))
+        runCurrent()
+        assertEquals(0, cache.saveCount) // Still inside 400ms debounce.
+
+        // Going to background pauses stream and flushes pending save right away.
+        store.setForeground(false)
+        runCurrent()
+        assertEquals(1, cancelledCount)
+        assertEquals(1, cache.saveCount)
+        assertEquals(11L, cache.saved?.seq)
+
+        // Returning to foreground resumes at seq 11 without a snapshot.
+        store.setForeground(true)
+        runCurrent()
+        assertEquals(0, backend.snapshotCalls)
+        assertEquals(listOf(10L, 11L), stream.afterArgs)
+        assertEquals(12L, store.state.value.seq)
+        assertEquals(ConnectionState.Live, store.state.value.connection)
+    }
+
+    @Test
+    fun unauthorizedStopsRetryingAndLiveDropChecksMe() = runTest {
+        val cache = MemoryCache(initial = Replica(seq = 5))
+        val backend = FakeBackend()
+        val stream = ScriptedStream { attempt, _, emit ->
+            if (attempt == 1) {
+                emit(StreamItem.Opened)
+                // Clean EOF after being live -> triggers /api/me check.
+            } else {
+                throw ApiException(401, "unauthorized", "revoked")
+            }
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+        assertEquals(1, backend.meCalls)
+        assertEquals(ConnectionState.Offline, store.state.value.connection)
+
+        // Next retry hits 401 and stops permanently.
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals(2, stream.attempts)
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(2, stream.attempts)
+    }
+
+    @Test
+    fun catchUpInForegroundCancelsBackoffAndBackgroundCatchUpPersistsOneShot() = runTest {
+        val cache = MemoryCache(initial = Replica(seq = 5))
+        val backend = FakeBackend()
+        var failNetwork = true
+        val stream = ScriptedStream { _, _, emit ->
+            if (failNetwork) throw UnreachableException(IOException("down"))
+            emit(StreamItem.Opened)
+            emit(StreamItem.Events(listOf(labelEvent(6, "pushed"))))
+            awaitCancellation()
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+        assertEquals(ConnectionState.Offline, store.state.value.connection)
+
+        // Server returns while we are sleeping in backoff; catchUp wakes immediately.
+        failNetwork = false
+        val fgOk = async { store.catchUp(minSeq = 6) }
+        runCurrent()
+        assertTrue(fgOk.await())
+        assertEquals(6L, store.state.value.seq)
+        assertEquals(ConnectionState.Live, store.state.value.connection)
+
+        // Now go to background and simulate a push wake for seq 7.
+        store.setForeground(false)
+        runCurrent()
+        val bgStream = ScriptedStream { _, _, emit ->
+            emit(StreamItem.Opened)
+            emit(StreamItem.Events(listOf(labelEvent(7, "from-push"))))
+            awaitCancellation()
+        }
+        val bgCache = MemoryCache(initial = Replica(seq = 6))
+        val bgStore = ReplicaStore(backend, bgStream, bgCache, backgroundScope, initialForeground = false)
+        bgStore.start(session)
+        runCurrent()
+        assertEquals(0, bgStream.attempts) // Background start does not open a long-lived stream.
+
+        val bgOk = async { bgStore.catchUp(minSeq = 7) }
+        runCurrent()
+        assertTrue(bgOk.await())
+        assertEquals(7L, bgStore.state.value.seq)
+        assertEquals(7L, bgCache.saved?.seq)
+        assertEquals(listOf(6L), bgStream.afterArgs)
+    }
+
+    @Test
+    fun simulatedOfflineAndDropCacheWorkAsExpected() = runTest {
+        val cache = MemoryCache(initial = Replica(seq = 10, labels = listOf("cached")))
+        val backend = FakeBackend(snapshotFn = { Snapshot(seq = 10, labels = listOf("reloaded")) })
+        val gate = CompletableDeferred<Unit>()
+        val stream = ScriptedStream { _, _, emit ->
+            emit(StreamItem.Opened)
+            gate.await()
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(session)
+        runCurrent()
+        assertEquals(ConnectionState.Live, store.state.value.connection)
+
+        store.setSimulatedOffline(true)
+        runCurrent()
+        assertEquals(ConnectionState.Offline, store.state.value.connection)
+        assertTrue(store.state.value.simulatedOffline)
+        assertEquals(OFFLINE_WRITE_REASON, store.state.value.writeRefusedReason)
+
+        store.setSimulatedOffline(false)
+        runCurrent()
+        assertEquals(ConnectionState.Live, store.state.value.connection)
+        assertFalse(store.state.value.simulatedOffline)
+        assertEquals(0, backend.snapshotCalls)
+
+        store.dropCache()
+        runCurrent()
+        assertEquals(1, cache.clearCount)
+        assertEquals(1, backend.snapshotCalls)
+        assertEquals(listOf("reloaded"), store.state.value.view.labels)
+    }
+}

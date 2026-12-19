@@ -1,5 +1,10 @@
 package com.uesteibar.zirkular.api
 
+import com.uesteibar.zirkular.replica.AgentRequest
+import com.uesteibar.zirkular.replica.Comment
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.IssueFile
+import com.uesteibar.zirkular.replica.LogEvent
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -57,6 +62,16 @@ internal data class PairBody(val code: String, val name: String, val platform: S
 internal data class LoginBody(val email: String, val password: String, val name: String, val platform: String) {
     override fun toString() = "LoginBody(email=$email, name=$name, platform=$platform)"
 }
+
+/** What `GET /api/issues/{key}` returns: the issue, its comments, requests, attachments and history. */
+@Serializable
+data class IssueDetail(
+    val issue: Issue,
+    val comments: List<Comment> = emptyList(),
+    val attachments: List<IssueFile> = emptyList(),
+    val requests: List<AgentRequest> = emptyList(),
+    val history: List<LogEvent> = emptyList(),
+)
 
 @Serializable
 internal data class ErrorBody(val error: ErrorDetail)

@@ -1,0 +1,699 @@
+package com.uesteibar.zirkular.replica
+
+import com.uesteibar.zirkular.api.ApiException
+import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.ZirkularApi
+import com.uesteibar.zirkular.session.StoredSession
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
+
+/** Connection state of the live sync stream. */
+enum class ConnectionState {
+    /** Stream is open and receiving live events. */
+    Live,
+
+    /** Loading a snapshot or opening/reconnecting the sync stream. */
+    Connecting,
+
+    /** Disconnected (network error, server down, or simulated offline). Writes are refused. */
+    Offline,
+}
+
+/** Where the current replica was hydrated from when this session started. */
+enum class StartSource { Cache, Snapshot }
+
+/** Shown on disabled write controls and returned when a write is attempted offline. */
+const val OFFLINE_WRITE_REASON = "You're offline. Reconnect to make changes."
+
+/** Shown when a write is attempted while still connecting. */
+const val CONNECTING_WRITE_REASON = "Connecting to server…"
+
+/** One optimistic write staged on top of the confirmed log until the stream passes [confirmedSeq]. */
+data class Overlay(
+    val id: Long,
+    val events: List<LogEvent>,
+    /** Highest seq appended by the server once the write succeeded; null while still in flight. */
+    val confirmedSeq: Long? = null,
+)
+
+/** Snapshot of everything screens and the debug view observe from [ReplicaStore]. */
+data class ReplicaState(
+    val ready: Boolean = false,
+    /** Confirmed server state in log order. */
+    val base: Replica = Replica.EMPTY,
+    /** [base] with in-flight optimistic overlays applied: what screens render. */
+    val view: Replica = Replica.EMPTY,
+    val overlays: List<Overlay> = emptyList(),
+    val connection: ConnectionState = ConnectionState.Offline,
+    val lastError: String? = null,
+    val simulatedOffline: Boolean = false,
+    val snapshotCount: Int = 0,
+    val lastStartSource: StartSource? = null,
+    val lastLoadMs: Long? = null,
+    val lastSaveMs: Long? = null,
+) {
+    val seq: Long get() = base.seq
+    val isOffline: Boolean get() = connection == ConnectionState.Offline
+
+    /** Why writes are currently disabled, or null when live and ready to write. */
+    val writeRefusedReason: String?
+        get() = when {
+            simulatedOffline || connection == ConnectionState.Offline -> OFFLINE_WRITE_REASON
+            connection == ConnectionState.Connecting -> CONNECTING_WRITE_REASON
+            else -> null
+        }
+}
+
+/** REST operations [ReplicaStore] needs for sync and history loading. */
+interface ReplicaBackend {
+    suspend fun snapshot(credentials: Credentials): Snapshot
+    suspend fun me(credentials: Credentials)
+    suspend fun issueHistory(credentials: Credentials, key: String): List<LogEvent>
+}
+
+class ApiReplicaBackend(private val api: ZirkularApi) : ReplicaBackend {
+    override suspend fun snapshot(credentials: Credentials): Snapshot = api.snapshot(credentials)
+    override suspend fun me(credentials: Credentials) {
+        api.me(credentials)
+    }
+
+    override suspend fun issueHistory(credentials: Credentials, key: String): List<LogEvent> =
+        api.issueDetail(credentials, key).history
+}
+
+private data class SyncControl(
+    val session: StoredSession? = null,
+    val foreground: Boolean = true,
+    val simulatedOffline: Boolean = false,
+    val skipCacheOnce: Boolean = false,
+    val generation: Long = 0,
+)
+
+private class ForceSnapshotException(val failedSeq: Long?) : CancellationException("force fresh snapshot")
+
+/**
+ * Owns the phone's local replica and live sync loop:
+ * - Starts from [ReplicaCache] immediately when valid, else fetches `GET /api/snapshot`.
+ * - Follows `GET /api/sync?after=<seq>` with exponential backoff (1 s → 15 s, reset on open).
+ * - Unknown event kinds, malformed frames, or reducer failures drop the cache and take a fresh snapshot.
+ * - Pauses the stream in the background (flushing any pending save) and resumes with `after=` on return.
+ * - Exposes [catchUp] for manual retries and future push/background wake (ZIR-90).
+ */
+class ReplicaStore(
+    private val backend: ReplicaBackend,
+    private val stream: SyncStream,
+    private val cache: ReplicaCache,
+    private val scope: CoroutineScope,
+    initialForeground: Boolean = true,
+    private val retryMinMs: Long = DEFAULT_RETRY_MIN_MS,
+    private val retryMaxMs: Long = DEFAULT_RETRY_MAX_MS,
+    private val saveDebounceMs: Long = DEFAULT_SAVE_DEBOUNCE_MS,
+    private val bgCatchUpIdleMs: Long = DEFAULT_BG_CATCHUP_IDLE_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val _state = MutableStateFlow(ReplicaState())
+    val state: StateFlow<ReplicaState> = _state.asStateFlow()
+
+    private val _logEvents = MutableSharedFlow<List<LogEvent>>(extraBufferCapacity = 64)
+
+    /** Confirmed batches as they arrive from the log (for screens like Inbox that watch events beside the replica). */
+    val logEvents: SharedFlow<List<LogEvent>> = _logEvents.asSharedFlow()
+
+    private val control = MutableStateFlow(SyncControl(foreground = initialForeground))
+    private val saveMutex = Mutex()
+    private val bgCatchUpMutex = Mutex()
+    private var saveJob: Job? = null
+    private var dirtySave = false
+
+    @Volatile
+    private var loadedSessionKey: String? = null
+
+    init {
+        scope.launch {
+            control.collectLatest { ctrl ->
+                runSyncLoop(ctrl)
+            }
+        }
+    }
+
+    /** Current signed-in session, or null while signed out. */
+    fun activeSession(): StoredSession? = control.value.session
+
+    /** Current credentials, or null while signed out. */
+    fun activeCredentials(): Credentials? = control.value.session?.credentials
+
+    /** Starts syncing for [session]. Calling again for the same session is a no-op. */
+    fun start(session: StoredSession) {
+        val current = control.value.session
+        if (current != null &&
+            current.server == session.server &&
+            current.token == session.token &&
+            current.member.id == session.member.id
+        ) {
+            return
+        }
+        cancelPendingSave()
+        loadedSessionKey = null
+        val simulated = control.value.simulatedOffline
+        _state.value = ReplicaState(
+            connection = if (simulated) ConnectionState.Offline else ConnectionState.Connecting,
+            lastError = if (simulated) SIMULATED_OFFLINE_ERROR else null,
+            simulatedOffline = simulated,
+        )
+        control.update {
+            it.copy(
+                session = session,
+                skipCacheOnce = false,
+                generation = it.generation + 1,
+            )
+        }
+    }
+
+    /** Stops syncing and clears in-memory state (leaving cache on disk). */
+    fun stop() {
+        cancelPendingSave()
+        loadedSessionKey = null
+        control.update { it.copy(session = null, skipCacheOnce = false, generation = it.generation + 1) }
+        _state.value = ReplicaState(simulatedOffline = control.value.simulatedOffline)
+    }
+
+    /** Stops syncing and deletes the persisted cache (called on sign out or 401). */
+    suspend fun wipe() {
+        stop()
+        cache.clear()
+    }
+
+    /** Pauses the SSE stream in the background (flushing any pending save) and resumes on return. */
+    fun setForeground(foreground: Boolean) {
+        val previous = control.value.foreground
+        if (previous == foreground) return
+        if (!foreground) {
+            scope.launch { flushSaveNow() }
+        }
+        control.update { it.copy(foreground = foreground) }
+    }
+
+    /** Debug control: drops the on-disk cache and reloads from a fresh snapshot. */
+    suspend fun dropCache() {
+        cancelPendingSave()
+        cache.clear()
+        val session = control.value.session
+        val simulated = control.value.simulatedOffline
+        loadedSessionKey = session?.let(::sessionKey)
+        _state.update {
+            ReplicaState(
+                connection = if (simulated || session == null) ConnectionState.Offline else ConnectionState.Connecting,
+                lastError = if (simulated) SIMULATED_OFFLINE_ERROR else null,
+                simulatedOffline = simulated,
+                snapshotCount = it.snapshotCount,
+            )
+        }
+        if (session != null) {
+            control.update { it.copy(skipCacheOnce = true, generation = it.generation + 1) }
+        }
+    }
+
+    /** Debug control: forces the engine offline without stopping the server, or reconnects from the cursor. */
+    fun setSimulatedOffline(offline: Boolean) {
+        if (control.value.simulatedOffline == offline) return
+        if (offline) {
+            _state.update {
+                it.copy(
+                    connection = ConnectionState.Offline,
+                    lastError = SIMULATED_OFFLINE_ERROR,
+                    simulatedOffline = true,
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    connection = if (control.value.session != null && control.value.foreground) {
+                        ConnectionState.Connecting
+                    } else {
+                        ConnectionState.Offline
+                    },
+                    lastError = null,
+                    simulatedOffline = false,
+                )
+            }
+        }
+        control.update { it.copy(simulatedOffline = offline, generation = it.generation + 1) }
+    }
+
+    /**
+     * Catches the replica up with the server.
+     * - In the foreground: immediately cancels any backoff sleep and reconnects (or returns true if already live and past [minSeq]).
+     * - In the background (e.g. a push wake in ZIR-90): opens a one-shot catch-up against `/api/sync?after=<seq>` (or `/api/snapshot`
+     *   if uncached), persists the updated replica immediately, and closes the stream without keeping a background service alive.
+     */
+    suspend fun catchUp(minSeq: Long? = null, timeoutMs: Long = DEFAULT_CATCHUP_TIMEOUT_MS): Boolean {
+        val ctrl = control.value
+        val session = ctrl.session ?: return false
+        if (ctrl.simulatedOffline) return false
+
+        val current = _state.value
+        if (current.ready && current.connection == ConnectionState.Live && (minSeq == null || current.seq >= minSeq)) {
+            return true
+        }
+
+        if (ctrl.foreground) {
+            if (current.connection != ConnectionState.Live) {
+                _state.update { it.copy(connection = ConnectionState.Connecting, lastError = null) }
+                control.update { it.copy(generation = it.generation + 1) }
+            }
+            return withTimeoutOrNull(timeoutMs) {
+                state.first { s ->
+                    s.ready && s.connection == ConnectionState.Live && (minSeq == null || s.seq >= minSeq)
+                }
+                true
+            } ?: false
+        }
+
+        return catchUpInBackground(session, minSeq, timeoutMs)
+    }
+
+    /** Fetches an issue's history (`GET /api/issues/{key}`) and folds it into the replica. */
+    suspend fun loadHistory(key: String): Boolean {
+        val creds = activeCredentials() ?: return false
+        if (control.value.simulatedOffline) return false
+        return try {
+            val history = backend.issueHistory(creds, key)
+            updateBase { mergeHistory(it, key, history) }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** Internal state hook used by write overlays (Item 5) to update [overlays] and re-project [view]. */
+    internal fun updateOverlays(transform: (List<Overlay>) -> List<Overlay>) {
+        _state.update { s ->
+            val next = transform(s.overlays)
+            s.copy(overlays = next, view = project(s.base, next))
+        }
+    }
+
+    private suspend fun runSyncLoop(ctrl: SyncControl) {
+        val session = ctrl.session ?: return
+        val key = sessionKey(session)
+
+        // Hydrate from cache once per session unless dropCache() explicitly asked for a fresh snapshot.
+        if (loadedSessionKey != key && !ctrl.skipCacheOnce) {
+            val start = clock()
+            val cached = cache.load(session.server, session.member.id)
+            val elapsed = (clock() - start).coerceAtLeast(0)
+            loadedSessionKey = key
+            if (cached != null) {
+                _state.update { s ->
+                    val settled = settle(cached, s.overlays)
+                    s.copy(
+                        ready = true,
+                        base = cached,
+                        overlays = settled,
+                        view = project(cached, settled),
+                        lastStartSource = StartSource.Cache,
+                        lastLoadMs = elapsed,
+                    )
+                }
+            }
+        }
+
+        if (ctrl.simulatedOffline) {
+            _state.update {
+                it.copy(
+                    connection = ConnectionState.Offline,
+                    lastError = SIMULATED_OFFLINE_ERROR,
+                    simulatedOffline = true,
+                )
+            }
+            return
+        }
+
+        if (!ctrl.foreground) {
+            // Stream is paused while backgrounded; keep existing data visible for instant resume.
+            if (_state.value.connection == ConnectionState.Live || _state.value.connection == ConnectionState.Connecting) {
+                _state.update { it.copy(connection = ConnectionState.Offline) }
+            }
+            return
+        }
+
+        var backoff = retryMinMs
+        var firstAttempt = true
+        val creds = session.credentials
+
+        while (coroutineContext.isActive) {
+            if (!_state.value.ready) {
+                if (firstAttempt) {
+                    _state.update { it.copy(connection = ConnectionState.Connecting, lastError = null) }
+                }
+                when (val outcome = fetchAndApplySnapshot(creds, isInitial = _state.value.lastStartSource == null)) {
+                    SnapshotOutcome.Ok -> {
+                        backoff = retryMinMs
+                    }
+                    is SnapshotOutcome.Unauthorized -> {
+                        _state.update { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
+                        return
+                    }
+                    is SnapshotOutcome.Failed -> {
+                        firstAttempt = false
+                        _state.update { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
+                        delay(backoff)
+                        backoff = nextBackoff(backoff)
+                        continue
+                    }
+                }
+            }
+
+            if (firstAttempt) {
+                _state.update { it.copy(connection = ConnectionState.Connecting, lastError = null) }
+            }
+
+            var wasLive = false
+            var dropError: String? = null
+            var forceSnapshot: ForceSnapshotException? = null
+
+            try {
+                stream.follow(creds, after = _state.value.base.seq).collect { item ->
+                    when (item) {
+                        StreamItem.Opened -> {
+                            wasLive = true
+                            firstAttempt = false
+                            backoff = retryMinMs
+                            _state.update { it.copy(connection = ConnectionState.Live, lastError = null) }
+                        }
+                        is StreamItem.Events -> {
+                            applyIncomingBatch(item.events)
+                        }
+                        is StreamItem.Malformed -> {
+                            throw ForceSnapshotException(failedSeq = null)
+                        }
+                    }
+                }
+                // Stream closed cleanly (EOF) — reconnect after backoff.
+                dropError = "Sync stream closed"
+            } catch (e: ForceSnapshotException) {
+                forceSnapshot = e
+            } catch (e: ApiException) {
+                if (e.unauthorized) {
+                    _state.update { it.copy(connection = ConnectionState.Offline, lastError = e.message) }
+                    return
+                }
+                dropError = e.message
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                dropError = e.message ?: "The server can't be reached"
+            }
+
+            if (forceSnapshot != null) {
+                cache.clear()
+                _state.update { it.copy(connection = ConnectionState.Connecting, lastError = null) }
+                when (val outcome = fetchAndApplySnapshot(creds, isInitial = false)) {
+                    SnapshotOutcome.Ok -> {
+                        backoff = retryMinMs
+                        val failedSeq = forceSnapshot.failedSeq
+                        if (failedSeq != null && _state.value.base.seq < failedSeq) {
+                            // Defensive: if a server snapshot lags behind the unparseable event, avoid a hot loop.
+                            delay(backoff)
+                            backoff = nextBackoff(backoff)
+                        }
+                    }
+                    is SnapshotOutcome.Unauthorized -> {
+                        _state.update { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
+                        return
+                    }
+                    is SnapshotOutcome.Failed -> {
+                        firstAttempt = false
+                        _state.update { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
+                        delay(backoff)
+                        backoff = nextBackoff(backoff)
+                    }
+                }
+                continue
+            }
+
+            firstAttempt = false
+            _state.update { it.copy(connection = ConnectionState.Offline, lastError = dropError) }
+            if (wasLive) {
+                // Ask /api/me after a live drop so a revoked device hits 401 -> Connect without waiting for backoff.
+                scope.launch {
+                    try {
+                        backend.me(creds)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // A 401 already ran onUnauthorized; any other error will retry on backoff.
+                    }
+                }
+            }
+            delay(backoff)
+            backoff = nextBackoff(backoff)
+        }
+    }
+
+    private suspend fun catchUpInBackground(session: StoredSession, minSeq: Long?, timeoutMs: Long): Boolean =
+        bgCatchUpMutex.withLock {
+            val creds = session.credentials
+            if (!_state.value.ready) {
+                val cached = cache.load(session.server, session.member.id)
+                if (cached != null) {
+                    loadedSessionKey = sessionKey(session)
+                    _state.update { s ->
+                        val settled = settle(cached, s.overlays)
+                        s.copy(
+                            ready = true,
+                            base = cached,
+                            overlays = settled,
+                            view = project(cached, settled),
+                            lastStartSource = StartSource.Cache,
+                        )
+                    }
+                } else {
+                    when (fetchAndApplySnapshot(creds, isInitial = true)) {
+                        SnapshotOutcome.Ok -> Unit
+                        else -> return@withLock false
+                    }
+                }
+            }
+
+            if (minSeq != null && _state.value.base.seq >= minSeq) {
+                flushSaveNow()
+                return@withLock true
+            }
+
+            var forceSnapshot = false
+            var ok = false
+            try {
+                withTimeout(timeoutMs) {
+                    var idleJob: Job? = null
+                    val collector = coroutineContext[Job]
+                    fun resetIdle() {
+                        idleJob?.cancel()
+                        idleJob = scope.launch {
+                            delay(bgCatchUpIdleMs)
+                            collector?.cancel(CaughtUpIdleException())
+                        }
+                    }
+                    try {
+                        stream.follow(creds, after = _state.value.base.seq).collect { item ->
+                            when (item) {
+                                StreamItem.Opened -> {
+                                    ok = true
+                                    resetIdle()
+                                }
+                                is StreamItem.Events -> {
+                                    applyIncomingBatch(item.events)
+                                    if (minSeq != null && _state.value.base.seq >= minSeq) {
+                                        idleJob?.cancel()
+                                        throw CaughtUpIdleException()
+                                    }
+                                    resetIdle()
+                                }
+                                is StreamItem.Malformed -> {
+                                    idleJob?.cancel()
+                                    throw ForceSnapshotException(failedSeq = null)
+                                }
+                            }
+                        }
+                    } finally {
+                        idleJob?.cancel()
+                    }
+                }
+            } catch (_: CaughtUpIdleException) {
+                ok = true
+            } catch (_: ForceSnapshotException) {
+                forceSnapshot = true
+            } catch (_: TimeoutCancellationException) {
+                ok = minSeq == null || _state.value.base.seq >= minSeq
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                return@withLock false
+            }
+
+            if (forceSnapshot) {
+                cache.clear()
+                ok = fetchAndApplySnapshot(creds, isInitial = false) is SnapshotOutcome.Ok
+            }
+            flushSaveNow()
+            ok && (minSeq == null || _state.value.base.seq >= minSeq)
+        }
+
+    private class CaughtUpIdleException : CancellationException("background catch-up idle")
+
+    private sealed interface SnapshotOutcome {
+        data object Ok : SnapshotOutcome
+        data class Unauthorized(val message: String) : SnapshotOutcome
+        data class Failed(val message: String) : SnapshotOutcome
+    }
+
+    private suspend fun fetchAndApplySnapshot(creds: Credentials, isInitial: Boolean): SnapshotOutcome {
+        val start = clock()
+        return try {
+            val snap = backend.snapshot(creds)
+            val base = fromSnapshot(snap)
+            val elapsed = (clock() - start).coerceAtLeast(0)
+            _state.update { s ->
+                val settled = settle(base, s.overlays)
+                s.copy(
+                    ready = true,
+                    base = base,
+                    overlays = settled,
+                    view = project(base, settled),
+                    lastError = null,
+                    snapshotCount = s.snapshotCount + 1,
+                    lastStartSource = if (isInitial && s.lastStartSource == null) StartSource.Snapshot else s.lastStartSource,
+                    lastLoadMs = if (isInitial) elapsed else s.lastLoadMs,
+                )
+            }
+            scheduleSave()
+            SnapshotOutcome.Ok
+        } catch (e: ApiException) {
+            if (e.unauthorized) {
+                SnapshotOutcome.Unauthorized(e.message ?: "Unauthorized")
+            } else {
+                SnapshotOutcome.Failed(e.message ?: "Could not load snapshot")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            SnapshotOutcome.Failed(e.message ?: "The server can't be reached")
+        }
+    }
+
+    /**
+     * Reduces [events] onto [ReplicaState.base]. If any event has an unknown kind or fails reduction
+     * (missing required field, serialization mismatch), throws [ForceSnapshotException] without
+     * advancing [ReplicaState.base] so the caller drops the cache and loads a fresh snapshot.
+     */
+    private fun applyIncomingBatch(events: List<LogEvent>) {
+        if (events.isEmpty()) return
+        val unknown = events.firstOrNull { !isKnownKind(it.kind) }
+        if (unknown != null) throw ForceSnapshotException(failedSeq = unknown.seq)
+
+        val currentBase = _state.value.base
+        val nextBase = try {
+            applyEvents(currentBase, events)
+        } catch (_: Throwable) {
+            throw ForceSnapshotException(failedSeq = events.maxOfOrNull { it.seq })
+        }
+
+        _state.update { s ->
+            val recomputed = if (s.base === currentBase) nextBase else {
+                try {
+                    applyEvents(s.base, events)
+                } catch (_: Throwable) {
+                    throw ForceSnapshotException(failedSeq = events.maxOfOrNull { it.seq })
+                }
+            }
+            val settled = settle(recomputed, s.overlays)
+            s.copy(
+                base = recomputed,
+                overlays = settled,
+                view = project(recomputed, settled),
+            )
+        }
+        scheduleSave()
+        _logEvents.tryEmit(events)
+    }
+
+    private fun updateBase(transform: (Replica) -> Replica) {
+        _state.update { s ->
+            val nextBase = transform(s.base)
+            val settled = settle(nextBase, s.overlays)
+            s.copy(base = nextBase, overlays = settled, view = project(nextBase, settled))
+        }
+        scheduleSave()
+    }
+
+    private fun scheduleSave() {
+        dirtySave = true
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            delay(saveDebounceMs)
+            flushSaveNow()
+        }
+    }
+
+    private fun cancelPendingSave() {
+        dirtySave = false
+        saveJob?.cancel()
+        saveJob = null
+    }
+
+    /** Persists the current confirmed replica immediately if dirty (called on debounce or backgrounding). */
+    suspend fun flushSaveNow() {
+        saveMutex.withLock {
+            if (!dirtySave) return
+            val session = control.value.session ?: return
+            val snapshot = _state.value
+            if (!snapshot.ready) return
+            dirtySave = false
+            val start = clock()
+            cache.save(session.server, session.member.id, snapshot.base)
+            val elapsed = (clock() - start).coerceAtLeast(0)
+            _state.update { it.copy(lastSaveMs = elapsed) }
+        }
+    }
+
+    private fun nextBackoff(current: Long): Long = (current * 2).coerceAtMost(retryMaxMs)
+
+    private fun sessionKey(session: StoredSession): String = "${session.server}|${session.member.id}"
+
+    companion object {
+        const val DEFAULT_RETRY_MIN_MS = 1_000L
+        const val DEFAULT_RETRY_MAX_MS = 15_000L
+        const val DEFAULT_SAVE_DEBOUNCE_MS = 400L
+        const val DEFAULT_BG_CATCHUP_IDLE_MS = 500L
+        const val DEFAULT_CATCHUP_TIMEOUT_MS = 10_000L
+        const val CONFIRM_TIMEOUT_MS = 8_000L
+        const val SIMULATED_OFFLINE_ERROR = "Offline (simulated)"
+
+        internal fun settle(base: Replica, overlays: List<Overlay>): List<Overlay> =
+            overlays.filter { it.confirmedSeq == null || it.confirmedSeq > base.seq }
+
+        internal fun project(base: Replica, overlays: List<Overlay>): Replica =
+            overlays.fold(base) { r, o -> applyEvents(r, o.events) }
+    }
+}

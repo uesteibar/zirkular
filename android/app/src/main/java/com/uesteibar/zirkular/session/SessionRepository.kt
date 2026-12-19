@@ -103,6 +103,9 @@ class SessionRepository(
         credentials?.let { runCatching { api.signOut(it) } }
     }
 
+    /** Called by any signed-in transport (REST or SSE) when the server answers 401. */
+    fun onUnauthorized(failed: Credentials) = expire(failed)
+
     private suspend fun adopt(device: DeviceSession) = writes.withLock {
         val session = StoredSession(device.credentials.server, device.credentials.token, device.member)
         store.save(session)
