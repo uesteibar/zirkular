@@ -456,6 +456,8 @@ pub enum CodeKind {
     Invite,
     /// An agent connects with it. Valid for ten minutes.
     Connect,
+    /// A human's phone signs in with it. Valid for ten minutes.
+    Pair,
 }
 
 impl CodeKind {
@@ -463,11 +465,12 @@ impl CodeKind {
         match self {
             CodeKind::Invite => "invite",
             CodeKind::Connect => "connect",
+            CodeKind::Pair => "pair",
         }
     }
 
     pub fn parse(s: &str) -> Option<CodeKind> {
-        [CodeKind::Invite, CodeKind::Connect]
+        [CodeKind::Invite, CodeKind::Connect, CodeKind::Pair]
             .into_iter()
             .find(|kind| kind.as_str() == s)
     }
@@ -476,12 +479,12 @@ impl CodeKind {
     pub fn ttl_ms(self) -> i64 {
         match self {
             CodeKind::Invite => 7 * 24 * 60 * 60 * 1000,
-            CodeKind::Connect => 10 * 60 * 1000,
+            CodeKind::Connect | CodeKind::Pair => 10 * 60 * 1000,
         }
     }
 }
 
-/// An invite or connect code as stored. The plaintext is never kept.
+/// An invite, connect or pairing code as stored. The plaintext is never kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Code {
     pub kind: CodeKind,
@@ -513,6 +516,41 @@ impl Code {
     }
 }
 
+/// What a device says it runs. Only Android for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Android,
+}
+
+impl Platform {
+    pub const ALL: [Platform; 1] = [Platform::Android];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Platform::Android => "android",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Platform> {
+        Platform::ALL.into_iter().find(|p| p.as_str() == s)
+    }
+}
+
+/// A human's signed-in device, such as a phone. Its bearer token is stored
+/// only as a hash. Not in the log: credentials stay out of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Device {
+    pub id: String,
+    pub member_id: MemberId,
+    pub name: String,
+    pub platform: Platform,
+    pub created_at: i64,
+    /// Noted at most once per `auth::DEVICE_TOUCH_MS`.
+    pub last_used_at: i64,
+    pub revoked_at: Option<i64>,
+}
+
 /// A write that is stored next to the log, never in it. Applied in the same
 /// transaction as the events, after them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -537,7 +575,12 @@ pub enum Effect {
         code_hash: String,
         at: i64,
     },
-    /// Drop the member's sessions and tokens.
+    /// A human signed in on a device: the device and its token hash.
+    AddDevice {
+        device: Device,
+        secret_hash: String,
+    },
+    /// Drop the member's sessions, tokens and devices.
     EndAccess {
         member_id: MemberId,
     },
@@ -805,6 +848,25 @@ pub enum Command {
         name: String,
         avatar: String,
         avatar_image: Option<String>,
+        token_hash: String,
+    },
+    /// A human asks for a code to pair a phone with.
+    CreatePairingCode {
+        code_hash: String,
+    },
+    /// Whoever holds the pairing code signs in a device as the human who made
+    /// it. The caller hashes the device token.
+    PairDevice {
+        code_hash: String,
+        name: String,
+        platform: Platform,
+        token_hash: String,
+    },
+    /// The system signs in a device as a human whose password it checked.
+    LoginDevice {
+        member_id: MemberId,
+        name: String,
+        platform: Platform,
         token_hash: String,
     },
     /// A human cuts a member off. The member stays in history.

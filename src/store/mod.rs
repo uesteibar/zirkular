@@ -8,9 +8,9 @@ use crate::attachments::{Attachment, Files};
 use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
-    Code, CodeKind, Comment, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink, LaneEntry,
-    Member, MemberId, Mention, NewEvent, PendingFile, Project, ProjectId, Request, RequestState,
-    Status,
+    Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
+    LaneEntry, Member, MemberId, Mention, NewEvent, PendingFile, Project, ProjectId, Request,
+    RequestState, Status,
 };
 
 pub use sqlite::SqliteStore;
@@ -160,9 +160,17 @@ pub trait Store: Send + Sync + 'static {
     fn delete_session(&self, secret_hash: &str) -> Result<()>;
 
     fn create_token(&self, member_id: &str, secret_hash: &str, now: i64) -> Result<()>;
-    /// Whether the member still has a session or a token.
+    /// Whether the member still has a session, a token or a live device.
     fn has_access(&self, member_id: &str) -> Result<bool>;
     fn token_member(&self, secret_hash: &str) -> Result<Option<Member>>;
+    /// The live device with this token hash, and its human.
+    fn device_for_token(&self, secret_hash: &str) -> Result<Option<(Member, Device)>>;
+    /// Note that a device was used at `at`.
+    fn touch_device(&self, id: &str, at: i64) -> Result<()>;
+    /// A member's live devices, the most recently used first.
+    fn devices(&self, member_id: &str) -> Result<Vec<Device>>;
+    /// End one of the member's live devices. False when there is none by that id.
+    fn revoke_device(&self, member_id: &str, id: &str, at: i64) -> Result<bool>;
 
     /// Schema version, integrity check result and counts, for `doctor`.
     fn health(&self) -> Result<Health>;

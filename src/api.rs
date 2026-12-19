@@ -2,6 +2,7 @@
 
 mod agents;
 mod attachments;
+mod devices;
 mod issue_files;
 
 pub use agents::{invite_url, PUBLIC_URL_ENV};
@@ -66,6 +67,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/snapshot", get(snapshot))
         .merge(agents::routes())
         .merge(attachments::routes())
+        .merge(devices::routes())
 }
 
 /// The routes of files, with the body limit only the upload gets.

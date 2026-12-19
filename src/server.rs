@@ -258,25 +258,51 @@ where
         .map_err(|e| Error::Internal(format!("task failed: {e}")))?
 }
 
-/// The signed-in member: an agent by bearer token, or a human by session cookie.
+/// The signed-in member: an agent by bearer token, or a human by session
+/// cookie or device token.
 pub struct Auth(pub Member);
 
 impl FromRequestParts<AppState> for Auth {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        Ok(Auth(Caller::from_request_parts(parts, state).await?.member))
+    }
+}
+
+/// `Auth`, and the device whose token made the request, if one did.
+pub struct Caller {
+    pub member: Member,
+    pub device: Option<String>,
+}
+
+impl FromRequestParts<AppState> for Caller {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
         let store = state.store.clone();
         let bearer = bearer_token(&parts.headers)?;
         let session = session_secret(&parts.headers);
-        let member = blocking(move || match (bearer, session) {
-            (Some(token), _) => auth::member_for_token(&*store, &token),
-            (None, Some(secret)) => auth::member_for_session(&*store, &secret, crate::now_ms()),
-            (None, None) => Ok(None),
+        let caller = blocking(move || {
+            let now = crate::now_ms();
+            Ok(match (bearer, session) {
+                (Some(token), _) => {
+                    auth::token_bearer(&*store, &token, now)?.map(|(member, device)| Caller {
+                        member,
+                        device: device.map(|d| d.id),
+                    })
+                }
+                (None, Some(secret)) => {
+                    auth::member_for_session(&*store, &secret, now)?.map(|member| Caller {
+                        member,
+                        device: None,
+                    })
+                }
+                (None, None) => None,
+            })
         })
         .await?;
-        member
-            .map(Auth)
-            .ok_or_else(|| Error::Unauthenticated("not signed in".into()))
+        caller.ok_or_else(|| Error::Unauthenticated("not signed in".into()))
     }
 }
 

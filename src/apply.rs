@@ -7,6 +7,7 @@
 
 mod access;
 mod claims;
+mod devices;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod inbox;
@@ -183,6 +184,21 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             avatar_image.as_deref(),
             token_hash,
         ),
+        Command::CreatePairingCode { code_hash } => {
+            access::create_code(who, now, CodeKind::Pair, code_hash)
+        }
+        Command::PairDevice {
+            code_hash,
+            name,
+            platform,
+            token_hash,
+        } => devices::pair(tx, who, now, code_hash, name, *platform, token_hash),
+        Command::LoginDevice {
+            member_id,
+            name,
+            platform,
+            token_hash,
+        } => devices::login(tx, who, now, member_id, name, *platform, token_hash),
         Command::RevokeMember { id } => access::revoke_member(tx, who, now, id),
         Command::CreateRequest {
             issue_key,

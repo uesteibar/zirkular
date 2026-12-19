@@ -7,11 +7,15 @@ use rand::RngExt;
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-use crate::model::Member;
+use crate::model::{Device, Member};
 use crate::store::Store;
 
 pub const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 pub const TOKEN_PREFIX: &str = "zkt_";
+/// A human's device token. It lives until the device is revoked.
+pub const DEVICE_TOKEN_PREFIX: &str = "zkd_";
+/// A device's `last_used_at` moves at most this often, so requests do not write.
+pub const DEVICE_TOUCH_MS: i64 = 5 * 60 * 1000;
 
 pub fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
@@ -53,17 +57,22 @@ fn decoy_hash() -> &'static str {
 
 /// Check email and password, open a session, return the member and the cookie secret.
 pub fn login(store: &dyn Store, email: &str, password: &str, now: i64) -> Result<(Member, String)> {
+    let member = check_password(store, email, password)?;
+    let secret = start_session(store, &member.id, now)?;
+    Ok((member, secret))
+}
+
+/// The human with this email and password. Takes as long when the email is unknown.
+pub fn check_password(store: &dyn Store, email: &str, password: &str) -> Result<Member> {
     let candidate = store.login_candidate(email.trim().to_lowercase().as_str())?;
-    let (member, hash) = match &candidate {
-        Some((member, hash)) => (Some(member), hash.as_str()),
-        None => (None, decoy_hash()),
+    let (member, hash) = match candidate {
+        Some((member, hash)) => (Some(member), hash),
+        None => (None, decoy_hash().to_string()),
     };
-    let password_ok = verify_password(password, hash);
+    // Verified before looking at `member`, so an unknown email costs the same.
+    let password_ok = verify_password(password, &hash);
     match member {
-        Some(member) if password_ok => {
-            let secret = start_session(store, &member.id, now)?;
-            Ok((member.clone(), secret))
-        }
+        Some(member) if password_ok => Ok(member),
         _ => Err(Error::Unauthenticated("wrong email or password".into())),
     }
 }
@@ -93,8 +102,27 @@ pub fn member_for_session(store: &dyn Store, secret: &str, now: i64) -> Result<O
     store.session_member(&hash_secret(secret), now)
 }
 
+/// The member a bearer token speaks for: an agent's `zkt_` token, or a
+/// human's `zkd_` device token together with that device.
+pub fn token_bearer(
+    store: &dyn Store,
+    token: &str,
+    now: i64,
+) -> Result<Option<(Member, Option<Device>)>> {
+    if !token.starts_with(DEVICE_TOKEN_PREFIX) {
+        return Ok(store.token_member(&hash_secret(token))?.map(|m| (m, None)));
+    }
+    let Some((member, device)) = store.device_for_token(&hash_secret(token))? else {
+        return Ok(None);
+    };
+    if now - device.last_used_at >= DEVICE_TOUCH_MS {
+        store.touch_device(&device.id, now)?;
+    }
+    Ok(Some((member, Some(device))))
+}
+
 pub fn member_for_token(store: &dyn Store, token: &str) -> Result<Option<Member>> {
-    store.token_member(&hash_secret(token))
+    Ok(token_bearer(store, token, crate::now_ms())?.map(|(member, _)| member))
 }
 
 pub fn end_session(store: &dyn Store, secret: &str) -> Result<()> {

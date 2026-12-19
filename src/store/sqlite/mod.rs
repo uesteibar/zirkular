@@ -17,8 +17,8 @@ use crate::attachments::{Attachment, Files};
 use crate::error::Result;
 use crate::events::{self, IssueSlice};
 use crate::model::{
-    Code, CodeKind, Comment, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink, Kind,
-    LaneEntry, Member, Mention, NewEvent, PendingFile, Project, Request, Status,
+    Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
+    Kind, LaneEntry, Member, Mention, NewEvent, PendingFile, Platform, Project, Request, Status,
 };
 
 /// The migration after which every member has a personal project.
@@ -48,6 +48,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("migrations/0020_comment_reply.sql")),
     (21, include_str!("migrations/0021_pending_files.sql")),
     (22, include_str!("migrations/0022_inbox.sql")),
+    (23, include_str!("migrations/0023_devices.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -65,6 +66,8 @@ const MENTION_INDEX_VERSION: i64 = 9;
 const MEMBER_COLUMNS: &str =
     "id, kind, name, short, avatar, email, role, created_at, revoked_at, avatar_image";
 const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload";
+const DEVICE_COLUMNS: &str =
+    "d.id, d.member_id, d.name, d.platform, d.created_at, d.last_used_at, d.revoked_at";
 
 /// The folder beside the database file that holds attachment bytes.
 const FILES_DIR: &str = "attachments";
@@ -150,6 +153,20 @@ fn member_from_row(r: &Row) -> rusqlite::Result<Member> {
         created_at: r.get(7)?,
         revoked_at: r.get(8)?,
         avatar_image: r.get(9)?,
+    })
+}
+
+/// A device from `DEVICE_COLUMNS`, starting at column `at`.
+fn device_from_row(r: &Row, at: usize) -> rusqlite::Result<Device> {
+    let platform: String = r.get(at + 3)?;
+    Ok(Device {
+        id: r.get(at)?,
+        member_id: r.get(at + 1)?,
+        name: r.get(at + 2)?,
+        platform: Platform::parse(&platform).unwrap_or(Platform::Android),
+        created_at: r.get(at + 4)?,
+        last_used_at: r.get(at + 5)?,
+        revoked_at: r.get(at + 6)?,
     })
 }
 
@@ -389,9 +406,29 @@ impl Tx for SqliteTx<'_> {
             Effect::LinkPendingFile { id } => {
                 conn.execute("DELETE FROM pending_files WHERE id = ?1", [id])?;
             }
+            Effect::AddDevice {
+                device,
+                secret_hash,
+            } => {
+                conn.execute(
+                    "INSERT INTO devices
+                       (id, member_id, name, platform, secret_hash, created_at, last_used_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        device.id,
+                        device.member_id,
+                        device.name,
+                        device.platform.as_str(),
+                        secret_hash,
+                        device.created_at,
+                        device.last_used_at
+                    ],
+                )?;
+            }
             Effect::EndAccess { member_id } => {
                 conn.execute("DELETE FROM sessions WHERE member_id = ?1", [member_id])?;
                 conn.execute("DELETE FROM tokens WHERE member_id = ?1", [member_id])?;
+                conn.execute("DELETE FROM devices WHERE member_id = ?1", [member_id])?;
             }
         }
         Ok(())
@@ -650,7 +687,8 @@ impl Store for SqliteStore {
         let conn = self.conn();
         Ok(conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM sessions WHERE member_id = ?1)
-                 OR EXISTS (SELECT 1 FROM tokens WHERE member_id = ?1)",
+                 OR EXISTS (SELECT 1 FROM tokens WHERE member_id = ?1)
+                 OR EXISTS (SELECT 1 FROM devices WHERE member_id = ?1 AND revoked_at IS NULL)",
             [member_id],
             |r| r.get(0),
         )?)
@@ -666,6 +704,50 @@ impl Store for SqliteStore {
         Ok(conn
             .query_row(&sql, [secret_hash], member_from_row)
             .optional()?)
+    }
+
+    fn device_for_token(&self, secret_hash: &str) -> Result<Option<(Member, Device)>> {
+        let conn = self.conn();
+        let columns = prefixed_member_columns();
+        let sql = format!(
+            "SELECT {columns}, {DEVICE_COLUMNS} FROM devices d JOIN members m ON m.id = d.member_id
+             WHERE d.secret_hash = ?1 AND d.revoked_at IS NULL
+               AND m.kind = 'human' AND m.revoked_at IS NULL"
+        );
+        let member_columns = MEMBER_COLUMNS.split(", ").count();
+        Ok(conn
+            .query_row(&sql, [secret_hash], |r| {
+                Ok((member_from_row(r)?, device_from_row(r, member_columns)?))
+            })
+            .optional()?)
+    }
+
+    fn touch_device(&self, id: &str, at: i64) -> Result<()> {
+        self.conn().execute(
+            "UPDATE devices SET last_used_at = ?2 WHERE id = ?1 AND last_used_at < ?2",
+            params![id, at],
+        )?;
+        Ok(())
+    }
+
+    fn devices(&self, member_id: &str) -> Result<Vec<Device>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {DEVICE_COLUMNS} FROM devices d
+             WHERE d.member_id = ?1 AND d.revoked_at IS NULL
+             ORDER BY d.last_used_at DESC, d.created_at DESC, d.id"
+        ))?;
+        let rows = stmt.query_map([member_id], |r| device_from_row(r, 0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn revoke_device(&self, member_id: &str, id: &str, at: i64) -> Result<bool> {
+        let changed = self.conn().execute(
+            "UPDATE devices SET revoked_at = ?3
+             WHERE id = ?1 AND member_id = ?2 AND revoked_at IS NULL",
+            params![id, member_id, at],
+        )?;
+        Ok(changed > 0)
     }
 
     fn health(&self) -> Result<Health> {

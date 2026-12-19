@@ -1,13 +1,18 @@
-//! Getting people and agents in: invite links, connect codes, and the secrets
-//! they hand out. The commands live in `apply`; this makes the plaintext
+//! Getting people, agents and phones in: invite links, connect and pairing
+//! codes, and the secrets they hand out. The commands live in `apply`; this makes the plaintext
 //! secrets, which only the caller ever sees, and passes their hashes on.
 
 use serde::Serialize;
 
 use crate::apply::apply;
-use crate::auth::{hash_password, hash_secret, random_hex, start_session, TOKEN_PREFIX};
+use crate::auth::{
+    check_password, hash_password, hash_secret, random_hex, start_session, DEVICE_TOKEN_PREFIX,
+    TOKEN_PREFIX,
+};
 use crate::error::{Error, Result};
-use crate::model::{Actor, Code, CodeKind, CodeProblem, Command, Member, MemberId};
+use crate::model::{
+    Actor, Code, CodeKind, CodeProblem, Command, Device, Member, MemberId, Platform,
+};
 use crate::store::Store;
 
 pub const MIN_PASSWORD_LEN: usize = 8;
@@ -46,11 +51,11 @@ fn new_connect_code() -> String {
         .join(&CONNECT_SEPARATOR.to_string())
 }
 
-/// People type connect codes: case and spaces do not matter.
+/// People type connect and pairing codes: case and spaces do not matter.
 fn normalized(kind: CodeKind, code: &str) -> String {
     match kind {
         CodeKind::Invite => code.trim().to_string(),
-        CodeKind::Connect => code.trim().to_ascii_uppercase(),
+        CodeKind::Connect | CodeKind::Pair => code.trim().to_ascii_uppercase(),
     }
 }
 
@@ -68,7 +73,7 @@ pub struct IssuedCode {
 fn issue(store: &dyn Store, actor: &Actor, kind: CodeKind) -> Result<IssuedCode> {
     let code = match kind {
         CodeKind::Invite => new_invite_code(),
-        CodeKind::Connect => new_connect_code(),
+        CodeKind::Connect | CodeKind::Pair => new_connect_code(),
     };
     let hash = code_hash(kind, &code);
     let command = match kind {
@@ -76,6 +81,9 @@ fn issue(store: &dyn Store, actor: &Actor, kind: CodeKind) -> Result<IssuedCode>
             code_hash: hash.clone(),
         },
         CodeKind::Connect => Command::CreateConnectCode {
+            code_hash: hash.clone(),
+        },
+        CodeKind::Pair => Command::CreatePairingCode {
             code_hash: hash.clone(),
         },
     };
@@ -95,6 +103,10 @@ pub fn create_invite(store: &dyn Store, actor: &Actor) -> Result<IssuedCode> {
 
 pub fn create_connect_code(store: &dyn Store, actor: &Actor) -> Result<IssuedCode> {
     issue(store, actor, CodeKind::Connect)
+}
+
+pub fn create_pairing_code(store: &dyn Store, actor: &Actor) -> Result<IssuedCode> {
+    issue(store, actor, CodeKind::Pair)
 }
 
 /// What anyone holding an invite link may learn about it.
@@ -174,6 +186,62 @@ pub fn connect(
         },
     )?;
     Ok((token, joined(store, &events)?))
+}
+
+/// A device just signed in: its token, shown once, the device and its human.
+#[derive(Debug, Clone)]
+pub struct SignedInDevice {
+    pub token: String,
+    pub device: Device,
+    pub member: Member,
+}
+
+/// A phone signs in as the human who made the pairing code.
+pub fn pair_device(
+    store: &dyn Store,
+    code: &str,
+    name: &str,
+    platform: Platform,
+) -> Result<SignedInDevice> {
+    sign_in_device(store, |token_hash| Command::PairDevice {
+        code_hash: code_hash(CodeKind::Pair, code),
+        name: name.to_string(),
+        platform,
+        token_hash,
+    })
+}
+
+/// A phone signs in with its human's email and password. No session opens.
+pub fn login_device(
+    store: &dyn Store,
+    email: &str,
+    password: &str,
+    name: &str,
+    platform: Platform,
+) -> Result<SignedInDevice> {
+    let member = check_password(store, email, password)?;
+    sign_in_device(store, |token_hash| Command::LoginDevice {
+        member_id: member.id,
+        name: name.to_string(),
+        platform,
+        token_hash,
+    })
+}
+
+fn sign_in_device(
+    store: &dyn Store,
+    command: impl FnOnce(String) -> Command,
+) -> Result<SignedInDevice> {
+    let token = format!("{DEVICE_TOKEN_PREFIX}{}", random_hex(32));
+    apply(store, &Actor::System, command(hash_secret(&token)))?;
+    let (member, device) = store
+        .device_for_token(&hash_secret(&token))?
+        .ok_or_else(|| Error::Internal("signed-in device is missing".into()))?;
+    Ok(SignedInDevice {
+        token,
+        device,
+        member,
+    })
 }
 
 fn joined(store: &dyn Store, events: &[crate::model::Event]) -> Result<Member> {

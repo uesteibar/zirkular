@@ -47,7 +47,7 @@ pub fn routes() -> Router<AppState> {
 
 /// A write the server did for an actor that is not a member: the code in the
 /// request is its credential. Streams wake up like for any other write.
-async fn as_system<T, F>(state: &AppState, f: F) -> Result<T>
+pub(super) async fn as_system<T, F>(state: &AppState, f: F) -> Result<T>
 where
     F: FnOnce(&dyn crate::store::Store) -> Result<T> + Send + 'static,
     T: Send + 'static,
@@ -61,7 +61,7 @@ where
 // ---- invites ----
 
 /// `https://host`, from the environment or else from the request.
-fn public_base(headers: &HeaderMap) -> String {
+pub(super) fn public_base(headers: &HeaderMap) -> String {
     if let Ok(url) = std::env::var(PUBLIC_URL_ENV) {
         return url.trim_end_matches('/').to_string();
     }
