@@ -2920,12 +2920,20 @@ async fn an_issue_has_an_optional_complexity_and_a_wrong_one_is_taught_the_same_
         .await;
     assert_eq!(made["issue"]["complexity"], "deep", "{made}");
     let plain = server
-        .ok(&forge, "create_issue", json!({"project": "ZIR", "title": "Later"}))
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": "ZIR", "title": "Later"}),
+        )
         .await;
     assert_eq!(plain["issue"]["complexity"], Value::Null, "{plain}");
 
     let moved = server
-        .ok(&forge, "update_issue", json!({"key": "ZIR-1", "complexity": "mid"}))
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "complexity": "mid"}),
+        )
         .await;
     assert_eq!(moved["issue"]["complexity"], "mid", "{moved}");
     let listed = server.ok(&forge, "list_issues", json!({})).await;
@@ -2936,23 +2944,44 @@ async fn an_issue_has_an_optional_complexity_and_a_wrong_one_is_taught_the_same_
         .map(|i| &i["complexity"])
         .collect();
     assert!(values.contains(&&json!("mid")), "{listed}");
-    let read = server.ok(&forge, "get_issue", json!({"key": "ZIR-1"})).await;
+    let read = server
+        .ok(&forge, "get_issue", json!({"key": "ZIR-1"}))
+        .await;
     assert_eq!(read["issue"]["complexity"], "mid", "{read}");
     let untouched = server
-        .ok(&forge, "update_issue", json!({"key": "ZIR-1", "title": "Ship it"}))
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "title": "Ship it"}),
+        )
         .await;
     assert_eq!(untouched["issue"]["complexity"], "mid", "{untouched}");
     let cleared = server
-        .ok(&forge, "update_issue", json!({"key": "ZIR-1", "complexity": null}))
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "complexity": null}),
+        )
         .await;
     assert_eq!(cleared["issue"]["complexity"], Value::Null, "{cleared}");
 
     let refused = server
-        .tool(&forge, "update_issue", json!({"key": "ZIR-1", "complexity": "hard"}))
+        .tool(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "complexity": "hard"}),
+        )
         .await;
     assert_eq!(refused.code(), "unprocessable", "{}", refused.json);
     let text = refused.json.to_string();
-    for word in ["trivial", "mid", "deep", "clear, small, mechanical", "judgement", "ambiguous"] {
+    for word in [
+        "trivial",
+        "mid",
+        "deep",
+        "clear, small, mechanical",
+        "judgement",
+        "ambiguous",
+    ] {
         assert!(text.contains(word), "{word}: {text}");
     }
     let refused_on_create = server
@@ -2962,5 +2991,10 @@ async fn an_issue_has_an_optional_complexity_and_a_wrong_one_is_taught_the_same_
             json!({"project": "ZIR", "title": "X", "complexity": "Deep"}),
         )
         .await;
-    assert_eq!(refused_on_create.code(), "unprocessable", "{}", refused_on_create.json);
+    assert_eq!(
+        refused_on_create.code(),
+        "unprocessable",
+        "{}",
+        refused_on_create.json
+    );
 }

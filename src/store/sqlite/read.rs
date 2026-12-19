@@ -10,8 +10,8 @@ use crate::attachments::Attachment;
 use crate::error::Result;
 use crate::events::{self, IssueSlice, Kept};
 use crate::model::{
-    sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Complexity, Epic, Issue, IssueFile,
-    LaneEntry, Project, Request, RequestState, Status,
+    sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Complexity, Epic, Issue,
+    IssueFile, LaneEntry, Project, Request, RequestState, Status,
 };
 use crate::store::{AssigneeFilter, IssueFilter, RequestFilter};
 

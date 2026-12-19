@@ -12,7 +12,8 @@ use crate::events::{
     RequestResolved, ResolveOutcome, TextSettled,
 };
 use crate::model::{
-    AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, RequestState, Withdrawal,
+    AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, RequestState,
+    Withdrawal,
 };
 
 /// Projection tables, children before parents, so they can be cleared in order.

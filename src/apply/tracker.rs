@@ -10,8 +10,8 @@ use crate::events::{
     ProjectDeleted, ProjectUpdated,
 };
 use crate::model::{
-    sorted_labels, Complexity, Epic, EpicId, Issue, IssueDraft, IssuePatch, Kind, LaneEntry, MemberId,
-    NewEvent, Project, Status,
+    sorted_labels, Complexity, Epic, EpicId, Issue, IssueDraft, IssuePatch, Kind, LaneEntry,
+    MemberId, NewEvent, Project, Status,
 };
 use crate::store::{IssueFilter, Tx};
 use crate::{pull_request, rank};

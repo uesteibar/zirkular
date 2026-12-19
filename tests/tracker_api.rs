@@ -1429,7 +1429,10 @@ async fn a_complexity_is_set_on_create_changed_cleared_and_a_wrong_one_is_taught
             .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
         let text = body.to_string();
-        assert!(text.contains("trivial") && text.contains("mid") && text.contains("deep"), "{text}");
+        assert!(
+            text.contains("trivial") && text.contains("mid") && text.contains("deep"),
+            "{text}"
+        );
     }
     let (_, body) = c.get("/api/issues/ZIR-1").await;
     assert_eq!(body["issue"]["complexity"], Value::Null);

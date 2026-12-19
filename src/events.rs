@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AgentAccess, Comment, Complexity, Epic, EpicId, Issue, IssueFile, IssueLink, Kind, LinkKind, MemberId,
-    Mention, Project, ProjectId, ReleaseReason, Request, Status,
+    AgentAccess, Comment, Complexity, Epic, EpicId, Issue, IssueFile, IssueLink, Kind, LinkKind,
+    MemberId, Mention, Project, ProjectId, ReleaseReason, Request, Status,
 };
 
 pub const MEMBER_JOINED: &str = "member.joined";
