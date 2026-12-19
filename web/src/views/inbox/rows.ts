@@ -83,7 +83,9 @@ export function applyMarks(rows: InboxRow[], marks: InboxMark[], had: InboxRow[]
 }
 
 /** What on the issue page reached me: its comments by id, the description, and the newest (null: the description). */
-export function forYou(r: InboxRow): { comments: Set<string>; description: boolean; newest: string | null } {
+export type ForYou = { comments: Set<string>; description: boolean; newest: string | null }
+
+export function forYou(r: InboxRow): ForYou {
   const comments = new Set(r.notifications.flatMap((n) => (n.comment_id ? [n.comment_id] : [])))
   return { comments, description: r.notifications.some((n) => n.kind === 'description'), newest: r.latest.comment_id }
 }

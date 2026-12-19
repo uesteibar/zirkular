@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
@@ -13,7 +13,7 @@ import { openMenu } from '../ui/menu'
 import { Av, AvLink, Mention, NameLink, useMember } from '../ui/people'
 import { plainText } from '../ui/plainText'
 import { Rich } from '../ui/rich'
-import { isMobile, usePhone, useUi } from '../ui/state'
+import { isMobile, reducedMotion, usePhone, useUi } from '../ui/state'
 import { openDuePicker } from '../ui/DueDatePicker'
 import { dueLabel } from '../ui/dueDate'
 import { abs, rel, relLong, useNow } from '../ui/time'
@@ -46,6 +46,7 @@ import { SubIssues } from './issue/SubIssues'
 import { Attachments, CommentFiles } from './issue/Attachments'
 import { uploadFiles, useUploads } from '../replica/fileActions'
 import { pickFiles } from '../ui/pickFiles'
+import type { ForYou } from './inbox/rows'
 
 const MORE_COPY_LINK = 'copy-link'
 const MORE_COPY_KEY = 'copy-key'
@@ -272,6 +273,20 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
 }
 
 const COMMENT_ID_PREFIX = 'cm-'
+/** The description's id on the page when it reached the viewer, so it can be scrolled to. */
+const FOR_YOU_DESCRIPTION_ID = 'for-you-description'
+
+/** What on this issue reached the viewer, when the page shows in the Inbox. */
+const ForYouContext = createContext<ForYou | null>(null)
+
+function ForYouTag() {
+  return (
+    <span className="for-you-tag">
+      <i />
+      For you
+    </span>
+  )
+}
 
 /** Scrolls to a comment and flashes its card. */
 function jumpToComment(id: string) {
@@ -308,6 +323,7 @@ function CommentCard({ ev }: { ev: LogEvent }) {
     p.reply_to ? s.view.history[ev.issue_key ?? '']?.find((e) => e.kind === KIND.commentCreated && e.payload.id === p.reply_to) : undefined,
   )
   const name = members[ev.actor]?.short ?? 'someone'
+  const forYou = !!useContext(ForYouContext)?.comments.has(p.id)
   const reply = () =>
     useReply.getState().reply({
       issueKey: ev.issue_key ?? '',
@@ -318,10 +334,11 @@ function CommentCard({ ev }: { ev: LogEvent }) {
   return (
     <div className="block" id={COMMENT_ID_PREFIX + p.id}>
       <AvLink id={ev.actor} size="s28" />
-      <div className="card">
+      <div className={'card' + (forYou ? ' for-you' : '')}>
         <div className="card-h cm">
           <NameLink id={ev.actor} />
           <span data-tip={abs(ev.at)}>· {rel(ev.at)}</span>
+          {forYou && <ForYouTag />}
           {!p.local && (
             <button type="button" className="reply-btn" aria-label={`Reply to ${name}`} data-tip="Reply" onClick={reply}>
               <Icon name="reply" />
@@ -398,29 +415,12 @@ function Banners({ issue, me }: { issue: IssueT; me: string }) {
 export function Issue() {
   const { key = '' } = useParams()
   const navigate = useNavigate()
-  const me = useSession((s) => s.member!.id)
   const issue = useReplica((s) => s.view.issues[key])
-  const history = useReplica((s) => s.view.history[key])
   const project = useReplica((s) => (issue ? s.view.projects[issue.project_id] : undefined))
   const epic = useReplica((s) => (issue?.epic_id ? s.view.epics[issue.epic_id] : undefined))
-  const assignee = useMember(issue?.assignee_id)
   const canPause = useReplica((s) => pauseOffered(s.view, key))
-  const replica = useReplica((s) => s.view)
-  const phone = usePhone()
-  const tlOrder = useUi((s) => s.tlOrder)
-  const toggleOrder = useUi((s) => s.toggleTlOrder)
-  useNow()
-  const heldFiles = useUploads((s) => s.held)
-  useEffect(() => {
-    void loadHistory(key)
-    return stopEditing
-  }, [key])
   if (!issue || !project) return <NotFound />
 
-  const newest = tlOrder === 'newest'
-  const orderLabel = newest ? 'Newest first' : 'Oldest first'
-  const items = orderedActivity(activityItems(history ?? [], key, new Set(Object.keys(heldFiles)), replica.requests), mentionsOf(replica, key), tlOrder)
-  const composer = <Composer issueKey={issue.key} />
   const back = epic ? path.project(project.id, epic.id) : path.project(project.id)
   const paused = !!issue.paused_by
   const pause = () => void togglePause(issue.key)
@@ -518,82 +518,152 @@ export function Issue() {
         }
       />
       <div className="content">
-        <div className="issue">
-          <div className="issue-main">
-            <div className="issue-inner">
-              <Banners issue={issue} me={me} />
-              <RelationsTop issueKey={issue.key} />
-              <TitleEdit key={`title-${issue.key}`} issue={issue} />
-              <div className="mprops">
-                <MenuButton kind="status" issueKey={issue.key} className="chip">
-                  <StatusIcon status={issue.status} />
-                  <span>{STATUS_LABEL[issue.status]}</span>
-                </MenuButton>
-                <MenuButton kind="assignee" issueKey={issue.key} className="chip">
-                  <Av member={assignee} size="s16" />
-                  <span>{assignee ? assignee.short : 'Assignee'}</span>
-                </MenuButton>
-                <MenuButton kind="epic" issueKey={issue.key} className="chip">
-                  <Icon name="layers" />
-                  <span>{epic ? epic.name + (epic.archived ? ' (archived)' : '') : 'Epic'}</span>
-                </MenuButton>
-                <button type="button" className="chip" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
-                  <Icon name="calendar" />
-                  <span>{issue.due_date ? `Due ${dueLabel(issue.due_date)}` : 'Due date'}</span>
-                </button>
-                <MenuButton kind="complexity" issueKey={issue.key} className="chip">
-                  <Icon name="gauge" />
-                  <span>{issue.complexity ? COMPLEXITY_LABEL[issue.complexity] : 'Complexity'}</span>
-                </MenuButton>
-                <LabelChips issue={issue} />
-                <MenuButton kind="labels" issueKey={issue.key} className="chip">
-                  <Icon name="plus" />
-                  <span>Label</span>
-                </MenuButton>
-              </div>
-              {phone && <ClaimLine issue={issue} />}
-              <DescriptionEdit key={`description-${issue.key}`} issue={issue} />
-              <Attachments issueKey={issue.key} />
-              <SubIssues issueKey={issue.key} />
-              {phone && (
-                <div className="rl-mobile">
-                  <RelationsRail issueKey={issue.key} hideEmpty />
-                  <PullRequestsRail issueKey={issue.key} place="phone" />
-                </div>
-              )}
-              <section className="tl" aria-label="Activity">
-                <div className="tl-h">
-                  <h2>Activity</h2>
-                  <button
-                    className="btn ghost tl-order"
-                    onClick={toggleOrder}
-                    aria-label={`Order: ${orderLabel.toLowerCase()}. Change for every issue`}
-                    title="Change the order for every issue"
-                  >
-                    <Icon name="arrow-down-up" size="sm" />
-                    <span>{orderLabel}</span>
-                  </button>
-                </div>
-                {newest && composer}
-                <div className={'tl-list' + (newest ? ' newest' : '')}>
-                  {items.map((item, k) =>
-                    item.kind === 'mention' ? (
-                      <MentionLine key={`m-${item.mention.from}`} mention={item.mention} />
-                    ) : item.kind === 'comment' ? (
-                      <CommentCard key={item.ev.seq || `l${k}`} ev={item.ev} />
-                    ) : item.kind === 'request' ? (
-                      <ReqCard key={item.requestId} id={item.requestId} me={me} />
-                    ) : item.kind === 'bundle' ? (
-                      <BundleCard key={`bundle-${item.requestIds[0]}`} ids={item.requestIds} me={me} />
-                    ) : (
-                      <Line key={`${item.ev.seq || 'l' + k}-${item.change.t}-${k}`} item={item} />
-                    ),
-                  )}
-                </div>
-                {!newest && composer}
-              </section>
+        <IssueBody issue={issue} />
+      </div>
+    </>
+  )
+}
+
+/**
+ * Scrolls to the newest of what reached the viewer and flashes all of it once, for each new `flash`.
+ * It waits until the activity holds the newest one.
+ */
+function useForYouFlash(forYou: ForYou | null, flash: number, history: LogEvent[] | undefined) {
+  const done = useRef(0)
+  useEffect(() => {
+    if (!forYou || !flash || done.current === flash) return
+    const at = (comment: string | null) => document.getElementById(comment ? COMMENT_ID_PREFIX + comment : FOR_YOU_DESCRIPTION_ID)
+    const frame = requestAnimationFrame(() => {
+      const newest = at(forYou.newest)
+      if (!newest) return
+      done.current = flash
+      newest.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' })
+      const hits = [...forYou.comments].map(at)
+      if (forYou.description) hits.push(at(null))
+      for (const el of hits) if (el) flashCard(el)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [forYou, flash, history])
+}
+
+/**
+ * The issue under its top bar: title, properties, description, sub-issues and activity, all editable.
+ * In a pane (the Inbox) it is one column with the properties as chips, as on a phone. There, what reached
+ * the viewer is marked For you, and each new `flash` scrolls to the newest of it and flashes it once.
+ */
+export function IssueBody({ issue, pane = false, forYou = null, flash = 0 }: { issue: IssueT; pane?: boolean; forYou?: ForYou | null; flash?: number }) {
+  const key = issue.key
+  const me = useSession((s) => s.member!.id)
+  const history = useReplica((s) => s.view.history[key])
+  const epic = useReplica((s) => (issue.epic_id ? s.view.epics[issue.epic_id] : undefined))
+  const assignee = useMember(issue.assignee_id)
+  const replica = useReplica((s) => s.view)
+  const phone = usePhone()
+  const narrow = phone || pane
+  const tlOrder = useUi((s) => s.tlOrder)
+  const toggleOrder = useUi((s) => s.toggleTlOrder)
+  useNow()
+  const heldFiles = useUploads((s) => s.held)
+  useEffect(() => {
+    void loadHistory(key)
+    return stopEditing
+  }, [key])
+  useForYouFlash(forYou, flash, history)
+
+  const newest = tlOrder === 'newest'
+  const orderLabel = newest ? 'Newest first' : 'Oldest first'
+  const items = orderedActivity(activityItems(history ?? [], key, new Set(Object.keys(heldFiles)), replica.requests), mentionsOf(replica, key), tlOrder)
+  const composer = <Composer issueKey={issue.key} />
+  const description = <DescriptionEdit key={`description-${issue.key}`} issue={issue} />
+
+  return (
+    <ForYouContext.Provider value={forYou}>
+      <div className={'issue' + (pane ? ' pane' : '')}>
+        <div className="issue-main">
+          <div className="issue-inner">
+            <Banners issue={issue} me={me} />
+            <RelationsTop issueKey={issue.key} />
+            <TitleEdit key={`title-${issue.key}`} issue={issue} />
+            <div className="mprops">
+              <MenuButton kind="status" issueKey={issue.key} className="chip">
+                <StatusIcon status={issue.status} />
+                <span>{STATUS_LABEL[issue.status]}</span>
+              </MenuButton>
+              <MenuButton kind="assignee" issueKey={issue.key} className="chip">
+                <Av member={assignee} size="s16" />
+                <span>{assignee ? assignee.short : 'Assignee'}</span>
+              </MenuButton>
+              <MenuButton kind="epic" issueKey={issue.key} className="chip">
+                <Icon name="layers" />
+                <span>{epic ? epic.name + (epic.archived ? ' (archived)' : '') : 'Epic'}</span>
+              </MenuButton>
+              <button type="button" className="chip" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
+                <Icon name="calendar" />
+                <span>{issue.due_date ? `Due ${dueLabel(issue.due_date)}` : 'Due date'}</span>
+              </button>
+              <MenuButton kind="complexity" issueKey={issue.key} className="chip">
+                <Icon name="gauge" />
+                <span>{issue.complexity ? COMPLEXITY_LABEL[issue.complexity] : 'Complexity'}</span>
+              </MenuButton>
+              <LabelChips issue={issue} />
+              <MenuButton kind="labels" issueKey={issue.key} className="chip">
+                <Icon name="plus" />
+                <span>Label</span>
+              </MenuButton>
             </div>
+            {narrow && <ClaimLine issue={issue} />}
+            {forYou?.description ? (
+              <div className="block for-you-desc" id={FOR_YOU_DESCRIPTION_ID}>
+                <div className="card for-you">
+                  <ForYouTag />
+                  {description}
+                </div>
+              </div>
+            ) : (
+              description
+            )}
+            <Attachments issueKey={issue.key} />
+            <SubIssues issueKey={issue.key} />
+            {narrow && (
+              <div className="rl-mobile">
+                <RelationsRail issueKey={issue.key} hideEmpty />
+                <PullRequestsRail issueKey={issue.key} place={phone ? 'phone' : 'rail'} />
+              </div>
+            )}
+            <section className="tl" aria-label="Activity">
+              <div className="tl-h">
+                <h2>Activity</h2>
+                <button
+                  className="btn ghost tl-order"
+                  onClick={toggleOrder}
+                  aria-label={`Order: ${orderLabel.toLowerCase()}. Change for every issue`}
+                  title="Change the order for every issue"
+                >
+                  <Icon name="arrow-down-up" size="sm" />
+                  <span>{orderLabel}</span>
+                </button>
+              </div>
+              {newest && composer}
+              <div className={'tl-list' + (newest ? ' newest' : '')}>
+                {items.map((item, k) =>
+                  item.kind === 'mention' ? (
+                    <MentionLine key={`m-${item.mention.from}`} mention={item.mention} />
+                  ) : item.kind === 'comment' ? (
+                    <CommentCard key={item.ev.seq || `l${k}`} ev={item.ev} />
+                  ) : item.kind === 'request' ? (
+                    <ReqCard key={item.requestId} id={item.requestId} me={me} />
+                  ) : item.kind === 'bundle' ? (
+                    <BundleCard key={`bundle-${item.requestIds[0]}`} ids={item.requestIds} me={me} />
+                  ) : (
+                    <Line key={`${item.ev.seq || 'l' + k}-${item.change.t}-${k}`} item={item} />
+                  ),
+                )}
+              </div>
+              {!newest && composer}
+            </section>
           </div>
+        </div>
+        {!pane && (
           <Rail issue={issue}>
             {!phone && (
               <>
@@ -602,8 +672,8 @@ export function Issue() {
               </>
             )}
           </Rail>
-        </div>
+        )}
       </div>
-    </>
+    </ForYouContext.Provider>
   )
 }
