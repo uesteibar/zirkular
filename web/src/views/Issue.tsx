@@ -18,6 +18,7 @@ import { dueLabel } from '../ui/dueDate'
 import { abs, rel, relLong, useNow } from '../ui/time'
 import { orderedActivity } from './activityOrder'
 import { showToast } from '../ui/toast'
+import { ClaimLine } from './Claim'
 import { MenuButton } from './IssueRow'
 import { NotFound } from './NotFound'
 import { Composer } from './Composer'
@@ -500,6 +501,7 @@ export function Issue() {
                   <span>Label</span>
                 </MenuButton>
               </div>
+              {phone && <ClaimLine issue={issue} />}
               <DescriptionEdit key={`description-${issue.key}`} issue={issue} />
               <Attachments issueKey={issue.key} />
               <SubIssues issueKey={issue.key} />

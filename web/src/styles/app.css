@@ -219,6 +219,7 @@ body.panning,body.panning *{cursor:grabbing!important}
 .filter-chip.on .i{color:var(--t1)}
 .filter-chip:focus-visible{outline:2px solid #8e8e98}
 .claim-line{padding:0 8px 8px;margin-top:-4px;font-size:var(--fs-sm);color:var(--t3);line-height:1.5;text-wrap:balance}
+.issue-inner>.claim-line{padding:0 0 12px;margin-top:0}
 .claim-text em{font-style:normal;margin-left:6px;padding:0 5px;border-radius:4px;background:var(--hover);color:var(--t4);font-size:11px}
 .claim-line.stale .claim-text{color:var(--t4)}
 .claim-release{all:unset;cursor:pointer;color:var(--t2);font-size:var(--fs-sm);border-radius:4px;padding:0 3px;margin-left:6px;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:2px}
