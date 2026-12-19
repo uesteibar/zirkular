@@ -1,4 +1,4 @@
-//! Property tests for the laws in `LAWS.md` (all eighteen).
+//! Property tests for the laws in `LAWS.md`.
 //!
 //! Each case runs a random sequence of commands from random actors against a
 //! fresh in-memory store, then checks the laws on the result.
@@ -29,7 +29,7 @@ use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, Issue,
     IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, Project, Relation, Request,
     RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS,
-    MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
+    MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PendingFile,
 };
 use zirkular::store::{Snapshot, SqliteStore, Store};
 use zirkular::Error;
@@ -4115,5 +4115,159 @@ fn order_violation(store: &SqliteStore, o: &Outcome) -> Option<String> {
             (!ok).then(|| format!("moved issue is in the wrong place {context}: {lane_now:?}"))
         }
         _ => None,
+    }
+}
+
+/// What a member does with files that wait for an issue (law 24).
+#[derive(Debug, Clone)]
+enum PendingOp {
+    /// Member `who` uploads a file that waits for an issue.
+    Upload { who: usize },
+    /// Member `who` creates an issue naming files by index into what waits (or unknown).
+    Create {
+        who: usize,
+        files: Vec<usize>,
+        embedded: Vec<usize>,
+    },
+}
+
+fn pending_ops() -> impl Strategy<Value = Vec<PendingOp>> {
+    let upload = (0..2usize).prop_map(|who| PendingOp::Upload { who });
+    let create = (
+        0..2usize,
+        prop::collection::vec(0..9usize, 0..3),
+        prop::collection::vec(0..9usize, 0..3),
+    )
+        .prop_map(|(who, files, embedded)| PendingOp::Create {
+            who,
+            files,
+            embedded,
+        });
+    prop::collection::vec(prop_oneof![3 => upload, 3 => create], 1..25)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    /// Law 24. Files that wait for an issue: a create that names a file that is
+    /// not its creator's pending upload is refused whole (law 3) and leaves every
+    /// pending file where it was; one that names only the creator's own writes
+    /// `issue.created` and one `file.added` per file in that one command, under
+    /// the same ids, and those files stop waiting. A creator's own pending file
+    /// linked in the description joins them, another member's is left alone.
+    /// Pending files are outside the log: replay (law 1) neither needs nor
+    /// touches them.
+    #[test]
+    fn law_24_pending_files(ops in pending_ops()) {
+        let store = run(&setup(), |_, _| {});
+        let world = store.snapshot().unwrap();
+        let members: Vec<String> = world.members.iter().map(|m| m.id.clone()).collect();
+        let project = world.projects[2].id.clone();
+        // Every pending file there is, with its uploader, oldest first.
+        let mut waiting: Vec<(String, String)> = Vec::new();
+        let mut made = 0u64;
+        for (n, op) in ops.iter().enumerate() {
+            let now = CLOCK_START + CLOCK_TICK * i64::try_from(n + 100).unwrap();
+            match op {
+                PendingOp::Upload { who } => {
+                    made += 1;
+                    let id = format!("a_{made:012x}");
+                    store
+                        .add_pending_file(&PendingFile {
+                            id: id.clone(),
+                            name: "shot.png".into(),
+                            size: 8,
+                            content_type: "image/png".into(),
+                            sha256: format!("{made:064x}"),
+                            by: members[*who].clone(),
+                            at: now,
+                        })
+                        .unwrap();
+                    waiting.push((id, members[*who].clone()));
+                }
+                PendingOp::Create { who, files, embedded } => {
+                    let me = &members[*who];
+                    // Index 8 and up is an id nobody uploaded.
+                    let pick = |i: &usize| {
+                        waiting.get(*i).map_or_else(
+                            || ("a_000000000000".to_string(), String::new()),
+                            Clone::clone,
+                        )
+                    };
+                    let named: Vec<(String, String)> = files.iter().map(pick).collect();
+                    let linked: Vec<(String, String)> = embedded.iter().map(pick).collect();
+                    let description: String = linked
+                        .iter()
+                        .map(|(id, _)| format!("![x](/api/files/{id}/shot.png) "))
+                        .collect();
+                    let before = state(&store);
+                    let log_len = before.0.len();
+                    let command = Command::CreateIssue(IssueDraft {
+                        project_id: project.clone(),
+                        title: "With files".into(),
+                        description: Some(description),
+                        status: None,
+                        assignee_id: None,
+                        epic_id: None,
+                        due_date: None,
+                        complexity: None,
+                        labels: vec![],
+                        parent: None,
+                        files: named.iter().map(|(id, _)| id.clone()).collect(),
+                    });
+                    let result = store.transact(&mut |tx| {
+                        apply_in(tx, &Actor::Member(me.clone()), &command, now)
+                    });
+                    let all_mine = named.iter().all(|(_, by)| by == me);
+                    prop_assert_eq!(result.is_ok(), all_mine, "{:?}", result);
+                    match result {
+                        Err(_) => {
+                            prop_assert_eq!(state(&store), before, "a refused create changed something");
+                            for (id, _) in &waiting {
+                                prop_assert!(store.pending_file(id).unwrap().is_some());
+                            }
+                        }
+                        Ok(events) => {
+                            let mut expected: Vec<String> = Vec::new();
+                            for (id, _) in &named {
+                                if !expected.contains(id) {
+                                    expected.push(id.clone());
+                                }
+                            }
+                            for (id, by) in &linked {
+                                if by == me && !expected.contains(id) {
+                                    expected.push(id.clone());
+                                }
+                            }
+                            let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+                            let mut want = vec![events::ISSUE_CREATED];
+                            want.extend(expected.iter().map(|_| events::FILE_ADDED));
+                            prop_assert_eq!(kinds, want);
+                            prop_assert_eq!(state(&store).0.len(), log_len + events.len());
+                            let after = store.snapshot().unwrap();
+                            let key = events[0].issue_key.clone().unwrap();
+                            for (event, id) in events[1..].iter().zip(&expected) {
+                                prop_assert_eq!(event.payload["id"].as_str(), Some(id.as_str()));
+                                prop_assert!(
+                                    after.files.iter().any(|f| &f.id == id && f.issue_key == key),
+                                    "{id} is not on {key}"
+                                );
+                                prop_assert!(store.pending_file(id).unwrap().is_none());
+                            }
+                            waiting.retain(|(id, _)| !expected.contains(id));
+                            for (id, _) in &waiting {
+                                prop_assert!(store.pending_file(id).unwrap().is_some(), "{id} was taken");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let live = state(&store);
+        store.rebuild_projections().unwrap();
+        prop_assert_eq!(state(&store), live);
+        for (id, _) in &waiting {
+            prop_assert!(store.pending_file(id).unwrap().is_some(), "replay lost {id}");
+        }
     }
 }

@@ -145,6 +145,20 @@ Rules that no change may break. Each law has a property test in
     reply reaches their feed by law 5, and no one is notified of a reply to
     themselves beyond what law 5 gives.
 
+24. **Pending files.** A member (human or agent alike, law 7) may upload a file
+    before its issue exists. It waits as a pending file, owned by its uploader
+    and kept beside the log, not in it. Only its uploader may read or delete
+    it; to anybody else it is `not_found`, not `forbidden`. `create_issue`
+    takes the ids of pending files (`files`). If every id is a pending file of
+    the creator, one command writes `issue.created` and one `file.added` per
+    file, under the same ids and so the same URLs, and the files stop waiting.
+    A file of the creator's own, linked in the description by its address, joins
+    them; another member's, or one that is not pending, is left alone there. An
+    id that is unknown, not pending or someone else's refuses the whole create
+    and writes nothing (law 3), and every pending file stays. A pending file no
+    issue took is deleted after 24 hours. Replay (law 1) neither needs nor
+    touches pending files.
+
 ## Reads that fold the log
 
 The laws above are about the log and the store, which stay raw. Two reads fold
