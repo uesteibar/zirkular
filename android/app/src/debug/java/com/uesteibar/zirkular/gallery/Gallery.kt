@@ -38,6 +38,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.ConnectionState
+import com.uesteibar.zirkular.replica.OFFLINE_WRITE_REASON
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkBottomPill
 import com.uesteibar.zirkular.ui.components.ZkButton
@@ -52,7 +54,9 @@ import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkIconCluster
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
+import com.uesteibar.zirkular.ui.components.ZkOfflineBanner
 import com.uesteibar.zirkular.ui.components.ZkOfflineState
+import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
 import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkPillTab
@@ -459,4 +463,8 @@ private fun States() {
     Box(Modifier.fillMaxWidth().border(1.dp, Zk.colors.line, RoundedCornerShape(16.dp)).padding(vertical = 24.dp)) {
         ZkOfflineState(onRetry = {})
     }
+    Box(Modifier.fillMaxWidth().border(1.dp, Zk.colors.line, RoundedCornerShape(16.dp))) {
+        ZkOfflineBanner(connection = ConnectionState.Offline, onRetry = {}, includeStatusBar = false)
+    }
+    ZkWriteDisabledNote(OFFLINE_WRITE_REASON)
 }

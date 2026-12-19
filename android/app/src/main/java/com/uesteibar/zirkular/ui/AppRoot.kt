@@ -44,7 +44,12 @@ fun AppRoot(app: ZirkularApp) {
                 }
                 // A new session starts the shell afresh: its pages belong to the old one.
                 key(s.session.token) {
-                    Shell(session = s.session, onSignOut = { app.scope.launch { app.sessions.signOut() } })
+                    Shell(
+                        session = s.session,
+                        replica = app.replica,
+                        writes = app.writes,
+                        onSignOut = { app.scope.launch { app.sessions.signOut() } },
+                    )
                 }
                 PairLinkSheet(links)
             }

@@ -5,14 +5,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -21,42 +27,72 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.gallery.ComponentsGallery
+import com.uesteibar.zirkular.replica.ConnectionState
+import com.uesteibar.zirkular.replica.ReplicaStore
+import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
 import com.uesteibar.zirkular.ui.components.ZkNavBar
+import com.uesteibar.zirkular.ui.components.ZkOfflineBanner
 import com.uesteibar.zirkular.ui.components.ZkPillTab
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
+import kotlinx.coroutines.launch
 
 private val TABS = Place.tabs.map { ZkPillTab(it.route, it.label, it.icon) }
 
 /** The signed-in app: pages under the floating pill, the search button and the pill's menu. */
 @Composable
-fun Shell(session: StoredSession, onSignOut: () -> Unit) {
+fun Shell(
+    session: StoredSession,
+    replica: ReplicaStore,
+    writes: ReplicaWrites,
+    onSignOut: () -> Unit,
+) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val place = Place.of(entry?.destination?.route) ?: Place.start
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val replicaState by replica.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     fun go(to: Place) {
         menuOpen = false
         nav.goTo(to)
     }
 
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
-        NavHost(
-            navController = nav,
-            startDestination = Place.start.route,
-            enterTransition = { fadeIn(tween(160)) },
-            exitTransition = { fadeOut(tween(120)) },
-        ) {
-            Place.entries.filter { it.available }.forEach { p ->
-                composable(p.route) {
-                    when (p) {
-                        Place.Search -> SearchPage()
-                        Place.Components -> ComponentsGallery()
-                        else -> PlaceholderPage(p)
+        Column(Modifier.fillMaxSize()) {
+            ZkOfflineBanner(
+                connection = replicaState.connection,
+                onRetry = { scope.launch { replica.catchUp() } },
+            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .then(
+                        if (replicaState.connection == ConnectionState.Offline) {
+                            Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                NavHost(
+                    navController = nav,
+                    startDestination = Place.start.route,
+                    enterTransition = { fadeIn(tween(160)) },
+                    exitTransition = { fadeOut(tween(120)) },
+                ) {
+                    Place.entries.filter { it.available }.forEach { p ->
+                        composable(p.route) {
+                            when (p) {
+                                Place.Search -> SearchPage()
+                                Place.Components -> ComponentsGallery()
+                                else -> PlaceholderPage(p)
+                            }
+                        }
                     }
                 }
             }
