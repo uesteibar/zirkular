@@ -12,6 +12,16 @@ export const fileUrl = (id: string) => `${FILE_ROUTE}/${encodeURIComponent(id)}/
 export const fileHref = (file: Pick<IssueFile, 'id' | 'name'>) =>
   `${FILE_ROUTE}/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))}`
 
+/**
+ * Version of the raw video page opened by the play tile. Browsers hold a year-old sandboxed copy
+ * of the page under the plain address; bump the number only if a header change must ever reach
+ * cached pages again.
+ */
+const VIDEO_PAGE_VERSION = 2
+
+/** The address the play tile opens a video at, with a version query so a cached old page is not reused. */
+export const videoPageHref = (file: Pick<IssueFile, 'id' | 'name'>) => `${fileHref(file)}?v=${VIDEO_PAGE_VERSION}`
+
 /** The file a Markdown address names, only when it is the server's own relative address for one. */
 export function fileIdOfUrl(url: string): string | null {
   const m = FILE_URL.exec(url)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { cancelUpload, cancelUploads, removeFileWithUndo, useUploads, type Uploading } from '../../replica/fileActions'
-import { fileHref, formatSize, mediaKind, referencedFileIds, visibleFiles } from '../../replica/files'
+import { fileHref, formatSize, mediaKind, referencedFileIds, videoPageHref, visibleFiles } from '../../replica/files'
 import { useReplica } from '../../replica/store'
 import type { IssueFile } from '../../replica/types'
 import { Icon } from '../../ui/icons'
@@ -29,7 +29,7 @@ export function FileTile({ file, onView, onRemove, mark = true }: { file: IssueF
   return (
     <div className={'att-tile' + (video ? ' video' : '')}>
       {video ? (
-        <a href={fileHref(file)} target="_blank" rel="noreferrer noopener" aria-label={`Play ${file.name}`} title={file.name}>
+        <a href={videoPageHref(file)} target="_blank" rel="noreferrer noopener" aria-label={`Play ${file.name}`} title={file.name}>
           <Icon name="play" />
         </a>
       ) : (

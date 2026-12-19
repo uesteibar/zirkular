@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseMarkdown } from '../ui/markdown'
-import { fileIdOfUrl, fileMarkdown, fileUrl, formatSize, mediaKind, referencedFileIds, sortPending } from './files'
+import { fileHref, fileIdOfUrl, fileMarkdown, fileUrl, formatSize, mediaKind, referencedFileIds, sortPending, videoPageHref } from './files'
 
 describe('fileIdOfUrl', () => {
   it('knows the URLs the server gives a file, whatever name they end in', () => {
@@ -24,6 +24,15 @@ describe('fileIdOfUrl', () => {
 
   it('reads back the URL the replica builds from an id', () => {
     expect(fileIdOfUrl(fileUrl('a_0123456789ab'))).toBe('a_0123456789ab')
+  })
+})
+
+describe('videoPageHref', () => {
+  it('starts with the plain file address and carries the version query', () => {
+    const file = { id: 'a_0123456789ab', name: 'clip.mp4' }
+    const href = videoPageHref(file)
+    expect(href.startsWith(fileHref(file))).toBe(true)
+    expect(href).toContain('?v=2')
   })
 })
 
