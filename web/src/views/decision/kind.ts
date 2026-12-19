@@ -38,7 +38,8 @@ export function kindOf(r: AgentRequest): Kind {
 
 /** Everything a request carries to look at. `key` is `v<block index>` or `o:<option id>`. */
 export type Media =
-  | { key: string; kind: 'image'; label: string; attachment: string }
+  /** `src` is the address of a picture that is not a request's own attachment, such as a file on an issue. */
+  | { key: string; kind: 'image'; label: string; attachment: string; src?: string }
   | { key: string; kind: 'compare'; label: string; a: Pane; b: Pane }
   | { key: string; kind: 'demo'; label: string; attachment: string; frame: DemoFrame; option?: string }
 

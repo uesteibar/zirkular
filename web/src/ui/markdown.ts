@@ -1,4 +1,5 @@
 /** A small Markdown subset: what agents and people write in issues and comments. */
+import { fileIdOfUrl } from '../replica/files'
 
 export type Inline =
   | { t: 'text'; text: string }
@@ -8,6 +9,8 @@ export type Inline =
   | { t: 'link'; href: string; children: Inline[] }
   | { t: 'mention'; id: string }
   | { t: 'issue'; key: string }
+  /** A picture or video of one of the issue files; which one is told by the file's type. */
+  | { t: 'file'; id: string; alt: string }
 
 export type Block =
   | { t: 'p'; children: Inline[] }
@@ -29,7 +32,7 @@ const QUOTE = /^>\s?(.*)$/
 
 // One alternative per inline form; the first that matches at the earliest position wins.
 const INLINE =
-  /@\{(\w+)\}|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])/
+  /@\{(\w+)\}|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])|!\[([^\]\n]*)\]\(([^)\s]+)\)/
 
 export function parseInline(src: string): Inline[] {
   const out: Inline[] = []
@@ -43,12 +46,24 @@ export function parseInline(src: string): Inline[] {
     else if (m[3] !== undefined) out.push({ t: 'strong', children: parseInline(m[3]) })
     else if (m[4] !== undefined) out.push({ t: 'em', children: parseInline(m[4]) })
     else if (m[7] !== undefined) out.push({ t: 'issue', key: m[7] })
+    else if (m[9] !== undefined) out.push(image(m[0], m[8]!, m[9]))
     else if (SAFE_HREF.test(m[6]!)) out.push({ t: 'link', href: m[6]!, children: unissue(parseInline(m[5]!)) })
     else out.push({ t: 'text', text: m[0] })
     rest = rest.slice(m.index + m[0].length)
   }
   if (rest) out.push({ t: 'text', text: rest })
   return merge(out)
+}
+
+/**
+ * `![alt](url)` shows a picture only for one of our own files. Any other address stays a link the reader may follow:
+ * nothing is fetched from a page the writer chose just because it was read.
+ */
+function image(whole: string, alt: string, url: string): Inline {
+  const id = fileIdOfUrl(url)
+  if (id) return { t: 'file', id, alt }
+  if (SAFE_HREF.test(url)) return { t: 'link', href: url, children: [{ t: 'text', text: alt || url }] }
+  return { t: 'text', text: whole }
 }
 
 /** A link's label is not a place for another link: a key in it stays text. */

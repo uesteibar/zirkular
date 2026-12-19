@@ -95,3 +95,42 @@ describe('parseMarkdown', () => {
     expect(JSON.stringify(parseMarkdown('xZIR-12 and `ZIR-12` and [ZIR-12](https://x.test)'))).not.toContain('"issue"')
   })
 })
+
+describe('pictures and video from our own files', () => {
+  const url = '/api/attachments/a_ef1a8a4c6ae9/shot-one.png'
+
+  it('turns an image of one of our files into a file, with its own alt text', () => {
+    expect(parseMarkdown(`![shot one](${url})`)).toEqual([{ t: 'p', children: [{ t: 'file', id: 'a_ef1a8a4c6ae9', alt: 'shot one' }] }])
+  })
+
+  it('keeps the text around it and the rest of the line', () => {
+    const [p] = parseMarkdown(`before ![x](${url}) **after**`)
+    expect(p).toMatchObject({
+      children: [{ t: 'text', text: 'before ' }, { t: 'file', id: 'a_ef1a8a4c6ae9' }, { t: 'text', text: ' ' }, { t: 'strong' }],
+    })
+  })
+
+  it('an image from anywhere else is a plain link, so nothing is fetched on its own', () => {
+    expect(parseMarkdown('![cat](https://x.test/cat.png)')).toEqual([
+      { t: 'p', children: [{ t: 'link', href: 'https://x.test/cat.png', children: [{ t: 'text', text: 'cat' }] }] },
+    ])
+    expect(parseMarkdown('![](https://x.test/cat.png)')).toEqual([
+      { t: 'p', children: [{ t: 'link', href: 'https://x.test/cat.png', children: [{ t: 'text', text: 'https://x.test/cat.png' }] }] },
+    ])
+  })
+
+  it('an image that looks like ours on another host is a plain link too', () => {
+    const [p] = parseMarkdown('![x](https://evil.test/api/attachments/a_ef1a8a4c6ae9/x.png)')
+    expect(p).toMatchObject({ children: [{ t: 'link' }] })
+  })
+
+  it('an image with an unsafe address stays text', () => {
+    expect(parseMarkdown('![x](javascript:alert(1))')).toEqual([{ t: 'p', children: [{ t: 'text', text: '![x](javascript:alert(1))' }] }])
+  })
+
+  it('a link to one of our files is still a link, not a picture', () => {
+    const [p] = parseMarkdown(`[report](/api/attachments/a_ef1a8a4c6ae9/report.pdf)`)
+    expect(p).toMatchObject({ children: [{ t: 'link', href: '/api/attachments/a_ef1a8a4c6ae9/report.pdf' }] })
+  })
+})
+

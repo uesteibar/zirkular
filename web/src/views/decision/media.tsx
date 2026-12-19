@@ -70,8 +70,8 @@ export function DemoFrame({ attachment, title, frame, max = 1, live = true }: { 
   )
 }
 
-export function Img({ attachment, alt, className }: { attachment: string; alt: string; className?: string }) {
-  return <img className={className} src={attachmentUrl(attachment)} alt={alt} draggable={false} />
+export function Img({ attachment, alt, className, src }: { attachment: string; alt: string; className?: string; src?: string }) {
+  return <img className={className} src={src ?? attachmentUrl(attachment)} alt={alt} draggable={false} />
 }
 
 export function CompareView({ a, b, mode }: { a: Pane; b: Pane; mode: 'side' | 'swipe' }) {
@@ -314,7 +314,7 @@ export function Viewer({ items, index, onIndex, onClose, dock, chosen }: { items
         <div className={'rq-viewer-stage ' + m.kind} key={m.key}>
           {m.kind === 'image' ? (
             <Zoomable>
-              <Img className="rq-media-img" attachment={m.attachment} alt={m.label} />
+              <Img className="rq-media-img" attachment={m.attachment} alt={m.label} src={m.src} />
             </Zoomable>
           ) : m.kind === 'compare' ? (
             <CompareView a={m.a} b={m.b} mode={compare} />
