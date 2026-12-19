@@ -50,7 +50,6 @@ import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkIconCluster
-import com.uesteibar.zirkular.ui.components.ZkMenuDivider
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
 import com.uesteibar.zirkular.ui.components.ZkOfflineState
@@ -361,7 +360,6 @@ private fun Pill() {
                     ZkMenuHeader("Ada Lovelace", subtitle = "zirkular.example.com", leading = { ZkAvatar("AL", isAgent = false, size = 32.dp) })
                     ZkMenuRow(ZkIcons.Users, "Members", onClick = { open = false })
                     ZkMenuRow(ZkIcons.Archive, "Archived epics", onClick = { open = false }, selected = true)
-                    ZkMenuDivider()
                     ZkMenuRow(ZkIcons.LogOut, "Sign out", onClick = { open = false })
                 }
                 Spacer(Modifier.width(ZkDimens.pillGap))

@@ -47,7 +47,8 @@ states, in light and dark.
   - `Modifier.zkFloating` is the soft shadow of everything that floats.
 - **Navigation:**
   - `ZkNavBar` places `ZkBottomPill` and `ZkSearchButton`.
-  - The pill's menu morphs out of it. It is built from `ZkMenuHeader`, `ZkMenuRow` and `ZkMenuDivider`.
+  - The pill's menu morphs out of it. It is built from `ZkMenuHeader` and `ZkMenuRow`. As in Linear,
+    the rows have no dividers, and the row of the place you are on sits on a grey stadium.
 - **Page:**
   - `ZkTopBar` with `ZkIconCluster`, and `ZkPageTitle`
   - `ZkSegmentedTabs`

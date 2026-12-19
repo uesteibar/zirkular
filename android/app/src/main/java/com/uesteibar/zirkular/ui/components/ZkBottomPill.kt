@@ -153,7 +153,7 @@ fun ZkBottomPill(
                             alpha = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
                             translationY = (1f - p) * 12.dp.toPx()
                         }
-                        .padding(vertical = 8.dp),
+                        .padding(top = 6.dp, bottom = 12.dp),
                     content = menu,
                 )
             }
@@ -251,11 +251,14 @@ fun ZkSearchButton(onClick: () -> Unit, modifier: Modifier = Modifier, selected:
     }
 }
 
-/** The top of the pill's menu: who is signed in. */
+/**
+ * The top of the pill's menu: who is signed in, over a hairline. As in Linear, the avatar,
+ * the hairline and the rows' icons line up at [MENU_INSET] from the card's edge.
+ */
 @Composable
 fun ZkMenuHeader(title: String, modifier: Modifier = Modifier, subtitle: String? = null, leading: (@Composable () -> Unit)? = null) {
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = MENU_INSET), verticalAlignment = Alignment.CenterVertically) {
             if (leading != null) {
                 leading()
                 Spacer(Modifier.width(12.dp))
@@ -265,11 +268,11 @@ fun ZkMenuHeader(title: String, modifier: Modifier = Modifier, subtitle: String?
                 if (subtitle != null) ZkText(subtitle, style = Zk.type.caption, color = Zk.colors.t3)
             }
         }
-        ZkDivider(Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp))
+        ZkDivider(Modifier.padding(horizontal = MENU_INSET).padding(top = 7.dp, bottom = 12.dp))
     }
 }
 
-/** A row of a menu: icon and label, a grey stadium when [selected]. */
+/** A row of a menu: icon and label, a grey stadium when [selected], for the place you are on. */
 @Composable
 fun ZkMenuRow(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
     val c = Zk.colors
@@ -277,12 +280,12 @@ fun ZkMenuRow(icon: ImageVector, label: String, onClick: () -> Unit, modifier: M
         modifier
             .fillMaxWidth()
             .height(ZkDimens.menuRow)
-            .padding(horizontal = 11.dp)
+            .padding(horizontal = MENU_ROW_INSET)
             .clip(CircleShape)
             .then(if (selected) Modifier.background(c.sel) else Modifier)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = MENU_INSET - MENU_ROW_INSET),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ZkIcon(icon, tint = if (selected) c.t1 else c.t2)
@@ -291,6 +294,8 @@ fun ZkMenuRow(icon: ImageVector, label: String, onClick: () -> Unit, modifier: M
     }
 }
 
-/** A thin line between groups of menu rows. */
-@Composable
-fun ZkMenuDivider() = ZkDivider(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+/** Where the menu's content starts, from the card's edge. */
+private val MENU_INSET = 24.dp
+
+/** Where a menu row's highlight starts, from the card's edge. */
+private val MENU_ROW_INSET = 12.dp

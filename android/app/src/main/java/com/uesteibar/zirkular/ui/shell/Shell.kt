@@ -22,7 +22,6 @@ import androidx.navigation.compose.rememberNavController
 import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.gallery.ComponentsGallery
 import com.uesteibar.zirkular.session.StoredSession
-import com.uesteibar.zirkular.ui.components.ZkMenuDivider
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
 import com.uesteibar.zirkular.ui.components.ZkNavBar
@@ -80,17 +79,14 @@ fun Shell(session: StoredSession, onSignOut: () -> Unit) {
             )
             MenuRow(Place.Members, place, ::go)
             MenuRow(Place.ArchivedEpics, place, ::go)
-            ZkMenuDivider()
             MenuRow(Place.ConnectAgent, place, ::go)
             MenuRow(Place.InviteHuman, place, ::go)
-            ZkMenuDivider()
             MenuRow(Place.Profile, place, ::go)
             ZkMenuRow(ZkIcons.LogOut, "Sign out", onClick = {
                 menuOpen = false
                 onSignOut()
             })
             if (Place.Components.available) {
-                ZkMenuDivider()
                 MenuRow(Place.Components, place, ::go)
             }
         }
