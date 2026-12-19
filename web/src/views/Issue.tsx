@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
-import { pauseOffered, pendingOnIssue, STATUS_LABEL } from '../replica/select'
+import { pauseOffered, STATUS_LABEL } from '../replica/select'
 import { loadHistory, useReplica } from '../replica/store'
 import type { Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
 import { Sep, Topbar } from '../shell/Topbar'
@@ -21,7 +21,9 @@ import { showToast } from '../ui/toast'
 import { MenuButton } from './IssueRow'
 import { NotFound } from './NotFound'
 import { Composer } from './Composer'
+import { BundleCard, LINE_ATTR, OPEN_LINE } from './BundleCard'
 import { ReqCard } from './requests'
+import { askers, waitingBanners } from './requestGroups'
 import { removeIssue } from './removeIssue'
 import { activityItems, type ActivityItem } from './activity'
 import { LabelChips, Rail } from './issue/Rail'
@@ -269,18 +271,23 @@ function CommentCard({ ev }: { ev: LogEvent }) {
   )
 }
 
+/** Scrolls to a request and flashes its card. A request inside a bundle is opened there by the bundle. */
 function jumpToRequest(id: string) {
-  const block = document.getElementById(`req-${id}`)
-  if (!block) return
-  block.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  block.querySelector('.card')?.animate([{ boxShadow: '0 0 0 4px #e4e4e8' }, { boxShadow: '0 0 0 0 #e4e4e8' }], {
+  const el = document.getElementById(`req-${id}`)
+  if (!el) return
+  const inBundle = el.hasAttribute(LINE_ATTR)
+  const block = inBundle ? el.closest('.block') : el
+  if (inBundle) el.dispatchEvent(new CustomEvent(OPEN_LINE, { bubbles: true, detail: { id } }))
+  else el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  block?.querySelector('.card')?.animate([{ boxShadow: '0 0 0 4px #e4e4e8' }, { boxShadow: '0 0 0 0 #e4e4e8' }], {
     duration: 1200,
     easing: 'cubic-bezier(.22,1,.36,1)',
   })
 }
 
 function Banners({ issue, me }: { issue: IssueT; me: string }) {
-  const waiting = useReplica(useShallow((s) => pendingOnIssue(s.view, issue.key).filter((r) => r.to === me)))
+  const issueRequests = useReplica(useShallow((s) => Object.values(s.view.requests).filter((r) => r.issue_key === issue.key)))
+  const waiting = waitingBanners(issueRequests, me)
   const pausedBy = useMember(issue.paused_by)
   return (
     <>
@@ -298,18 +305,28 @@ function Banners({ issue, me }: { issue: IssueT; me: string }) {
           </button>
         </div>
       )}
-      {waiting.map((r) => (
-        <div className="banner" key={r.id}>
-          <span className="ev-in">
-            <Mention id={r.from} /> asks you to decide: {r.title}
-            {NBSP}
-            <span data-tip={abs(r.created_at)}>· {relLong(r.created_at)}</span>
-          </span>
-          <button className="btn" onClick={() => jumpToRequest(r.id)}>
-            Answer
-          </button>
-        </div>
-      ))}
+      {waiting.map((b) => {
+        const from = askers(b.waiting)
+        const first = b.waiting[0]!
+        return (
+          <div className="banner" key={b.id}>
+            <span className="ev-in">
+              {from.map((id, i) => (
+                <span key={id}>
+                  {i > 0 && (i === from.length - 1 ? ' and ' : ', ')}
+                  <Mention id={id} />
+                </span>
+              ))}{' '}
+              {from.length > 1 ? 'ask' : 'asks'} you to decide{b.waiting.length > 1 ? ` ${b.waiting.length} requests` : `: ${first.title}`}
+              {NBSP}
+              <span data-tip={abs(first.created_at)}>· {relLong(first.created_at)}</span>
+            </span>
+            <button className="btn" onClick={() => jumpToRequest(b.answer)}>
+              Answer
+            </button>
+          </div>
+        )
+      })}
     </>
   )
 }
@@ -338,7 +355,7 @@ export function Issue() {
 
   const newest = tlOrder === 'newest'
   const orderLabel = newest ? 'Newest first' : 'Oldest first'
-  const items = orderedActivity(activityItems(history ?? [], key, new Set(Object.keys(heldFiles))), mentionsOf(replica, key), tlOrder)
+  const items = orderedActivity(activityItems(history ?? [], key, new Set(Object.keys(heldFiles)), replica.requests), mentionsOf(replica, key), tlOrder)
   const composer = <Composer issueKey={issue.key} />
   const back = epic ? path.project(project.id, epic.id) : path.project(project.id)
   const paused = !!issue.paused_by
@@ -497,6 +514,8 @@ export function Issue() {
                       <CommentCard key={item.ev.seq || `l${k}`} ev={item.ev} />
                     ) : item.kind === 'request' ? (
                       <ReqCard key={item.requestId} id={item.requestId} me={me} />
+                    ) : item.kind === 'bundle' ? (
+                      <BundleCard key={`bundle-${item.requestIds[0]}`} ids={item.requestIds} me={me} />
                     ) : (
                       <Line key={`${item.ev.seq || 'l' + k}-${item.change.t}-${k}`} item={item} />
                     ),

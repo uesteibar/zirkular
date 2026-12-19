@@ -10,6 +10,7 @@ import './styles/issue.css'
 import './views/issue/relations.css'
 import './styles/backlog.css'
 import './styles/inboxGroup.css'
+import './styles/bundle.css'
 import './styles/requests.css'
 
 import { StrictMode } from 'react'

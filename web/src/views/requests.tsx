@@ -84,7 +84,7 @@ export function ReqCard({ id, me }: { id: string; me: string }) {
         <div className="card-b">
           <div className="req-title">{r.title}</div>
           <div className="rq-d rq-embed">
-            <DecisionBody r={r} phone={phone} keys={false} readOnly={!answerable} />
+            <DecisionBody r={r} phone={phone} keys={false} readOnly={!answerable} remember />
           </div>
         </div>
         {tail}

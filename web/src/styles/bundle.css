@@ -1,0 +1,57 @@
+/* A bundle of requests on the Activity: one card, a line per request, one open at a time. The reveal and the answer text are the agenda's. */
+.bd .card-h{padding-bottom:10px}
+.bd .card-h .chip{margin-left:auto}
+
+/* The asker avatars: two like a group in the inbox, any more counted */
+.bd-stack{position:relative;flex:none;width:16px;height:26px;margin-top:10px;align-self:flex-start}
+.bd-stack .av-link{display:block}
+.bd-stack > .av{position:absolute;left:0;top:10px;box-shadow:0 0 0 2px #fff}
+.bd-more{position:absolute;left:0;top:28px;width:16px;text-align:center;font-size:var(--fs-xs);color:var(--t3);font-variant-numeric:tabular-nums}
+
+/* Options in the card are plain rows, as in the agenda: no box in a box */
+.bd .rq-opts{gap:2px;margin:0 -10px}
+.bd .rq-opt{padding:7px 10px;border-color:transparent;border-radius:7px;background:none}
+.bd .rq-opt:hover{background:var(--hover);border-color:transparent}
+.bd .rq-opt.on{border-color:transparent;box-shadow:none;background:var(--hover)}
+.bd .ag-given{margin-top:2px}
+
+.bd-lines{border-top:1px solid var(--line)}
+.bd-line{border-bottom:1px solid var(--line);scroll-margin-block:12px}
+.bd-line:last-child{border-bottom:0}
+.bd-head{display:grid;grid-template-columns:16px 16px minmax(0,1fr);align-items:center;column-gap:10px;width:100%;min-height:40px;padding:0 12px;border:0;background:none;font:inherit;text-align:left;color:inherit;cursor:pointer}
+.bd-head:hover{background:var(--wash)}
+.bd-line:last-child:not(.on) .bd-head{border-radius:0 0 9px 9px}
+.bd-head:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+.bd-head .pips{justify-content:center}
+.bd-type{color:var(--t4)}
+/* The title takes the room it needs and truncates last: what is said on the right goes under it when the two do not fit. */
+.bd-main{display:flex;flex-wrap:wrap;align-items:center;column-gap:16px;row-gap:1px;min-width:0;padding:8px 0}
+.bd-q{flex:0 1 auto;min-width:0;max-width:100%;font-size:var(--fs-md);color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bd-gap{flex:1 1 0;min-width:0}
+.bd-main > .ag-meta{flex:0 1 auto;max-width:100%}
+/* The answer is never the part that is cut: its note gives way first. */
+.bd-meta .ag-n{flex:0 100 auto}
+.bd-line.done .bd-q{color:var(--t3)}
+.bd-line.on .bd-q{white-space:normal;font-weight:600;line-height:1.4;letter-spacing:-.005em;color:var(--t1)}
+.bd-line.on .bd-head{align-items:start;padding-top:2px;padding-bottom:0}
+.bd-line.on .bd-head .pips{margin-top:13px}
+.bd-line.on .bd-type{margin-top:10px}
+.bd-line.on .pip:not(.on){border-color:var(--ink)}
+.bd-body{padding:0 12px 14px 64px}
+
+@media (max-width:760px){
+  .bd .rq-opt{min-height:44px;align-items:center}
+  .bd-head{grid-template-columns:16px minmax(0,1fr);min-height:44px}
+  .bd-type{display:none}
+  .bd-main{flex-direction:column;align-items:flex-start;gap:2px;padding:9px 0}
+  .bd-gap{display:none}
+  .bd-main .bd-q{max-width:100%;flex:none}
+  .bd-line.on .bd-head{padding-top:0;padding-bottom:0}
+  .bd-line.on .bd-main{padding:12px 0 6px}
+  .bd-line.on .bd-head .pips{margin-top:17px}
+  .bd-head:has(.ag-meta) .pips{align-self:start;margin-top:14px}
+  .bd-body{padding:0 12px 16px}
+  .bd .card-h .chip{margin-left:0}
+  /* an opened line clears the tab bar when it scrolls into view */
+  .bd-line{scroll-margin-bottom:84px}
+}

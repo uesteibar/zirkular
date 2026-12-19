@@ -13,12 +13,12 @@ import { neighbour, nextOpenId, openOf, pickAnswer, recommendedPicks } from './g
 import { AnsweredBy, GroupBar, GroupHead, Pips, useAgentNames, useAnswers, useGroupKeys, type Group } from './shared'
 
 /** How long a line takes to open or fold; matches `--ag-reveal` in the stylesheet. */
-const REVEAL_MS = 150
+export const REVEAL_MS = 150
 
 const recommendedLabel = (r: AgentRequest) => keyedBlock(r)?.options.find((o) => o.recommended)?.label
 
 /** Whether the line around a part is open: a line that is folding keeps its content but not the keys. */
-const LineOpen = createContext(false)
+export const LineOpen = createContext(false)
 
 /**
  * A · Agenda. One line per request, open one at a time: the line being answered opens in place and
@@ -154,7 +154,7 @@ function Line({
 }
 
 /** Opens and folds its content with a short height transition. It keeps the last content while it folds. */
-function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+export function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
   const [mounted, setMounted] = useState(open)
   const last = useRef(children)
   if (open) last.current = children
