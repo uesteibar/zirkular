@@ -374,3 +374,48 @@ fn numbers_and_ranges_carry_their_unit_and_the_side_a_currency_goes_on() {
         json!({"values": {"wait": {"type": "number", "value": 45, "unit": "s"}}})
     );
 }
+
+fn hint_for(title: &str, blocks_json: Value) -> Option<&'static str> {
+    visual_hint(title, &blocks(blocks_json))
+}
+
+fn plain_choice() -> Value {
+    json!({"type": "choice", "options": [{"label": "A"}, {"label": "B"}]})
+}
+
+#[test]
+fn a_text_and_choice_request_about_how_something_looks_gets_the_design_hint() {
+    let by_title = hint_for("Which layout for settings?", json!([plain_choice()]));
+    assert_eq!(by_title, Some(VISUAL_HINT));
+    let by_text = hint_for(
+        "Pick one",
+        json!([{"type": "text", "text": "The Icon set is too busy."}, plain_choice()]),
+    );
+    assert_eq!(by_text, Some(VISUAL_HINT));
+}
+
+#[test]
+fn a_text_and_choice_request_that_is_not_visual_gets_no_hint() {
+    let blocks_json = json!([{"type": "text", "text": "The PR is green."}, plain_choice()]);
+    assert_eq!(hint_for("Merge the PR now?", blocks_json), None);
+}
+
+#[test]
+fn visual_words_match_whole_words_only() {
+    let blocks_json = json!([{"type": "text", "text": "Somewhere in the lookup table."}, plain_choice()]);
+    assert_eq!(hint_for("Redesigned? Showcase it", blocks_json), None);
+}
+
+#[test]
+fn a_request_with_rich_or_other_blocks_gets_no_hint() {
+    let with_variants = json!([{"type": "variants", "options": [
+        {"label": "Dense", "image": "att_1"}, {"label": "Airy", "image": "att_2"}
+    ]}]);
+    assert_eq!(hint_for("Which layout?", with_variants), None);
+    let with_demo = json!([{"type": "demo", "attachment": "att_1"}, plain_choice()]);
+    assert_eq!(hint_for("Which layout?", with_demo), None);
+    let with_number = json!([plain_choice(), {"type": "number", "min": 0, "max": 9}]);
+    assert_eq!(hint_for("Which layout?", with_number), None);
+    let approval = json!([{"type": "approval"}]);
+    assert_eq!(hint_for("Ship the new design?", approval), None);
+}

@@ -219,6 +219,30 @@ async fn an_agent_connects_asks_a_choice_and_reads_the_answer_in_its_feed() {
 }
 
 #[tokio::test]
+async fn a_words_only_question_about_a_design_is_answered_with_a_hint_and_stored_untouched() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let key = ana.issue().await;
+    let to = ana.id().await;
+    let path = format!("/api/issues/{key}/requests");
+    let choice = json!({"type": "choice", "options": [{"label": "One column"}, {"label": "Two columns"}]});
+
+    let (status, visual) = forge
+        .post(&path, json!({"to": to, "title": "Which layout?", "blocks": [choice]}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{visual}");
+    assert!(visual["hint"].as_str().unwrap().contains("variants"), "{visual}");
+    assert_eq!(visual["request"]["blocks"].as_array().unwrap().len(), 1);
+    assert!(visual["request"].get("hint").is_none());
+
+    let (_, plain) = forge
+        .post(&path, json!({"to": to, "title": "Merge now?", "blocks": [choice]}))
+        .await;
+    assert!(plain.get("hint").is_none(), "{plain}");
+}
+
+#[tokio::test]
 async fn the_human_who_answered_takes_the_answer_back_and_the_asker_hears_of_it() {
     let app = Client::new();
     let ana = app.human("Ana Ruiz", "ana@example.com").await;

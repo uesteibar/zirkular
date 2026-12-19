@@ -1172,5 +1172,55 @@ pub fn labelled(blocks: &[Block], mut answer: AnswerDraft) -> AnswerDraft {
     answer
 }
 
+/// Said in the answer to a request that asks about a design in words only.
+pub const VISUAL_HINT: &str =
+    "If this is about a design, `variants` with a `demo` or `image` lets the human see it.";
+
+/// Words that mark a question as being about how something looks, moves or reads.
+const VISUAL_WORDS: [&str; 20] = [
+    "layout",
+    "layouts",
+    "design",
+    "designs",
+    "where",
+    "look",
+    "looks",
+    "show",
+    "screen",
+    "screens",
+    "copy",
+    "colour",
+    "colours",
+    "color",
+    "colors",
+    "icon",
+    "icons",
+    "animation",
+    "animations",
+    "spacing",
+];
+
+fn mentions_visual_word(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|word| VISUAL_WORDS.contains(&word.to_lowercase().as_str()))
+}
+
+/// A nudge for a request made only of `text` and `choice` blocks whose title or
+/// text is about something to look at. It never changes what is stored.
+pub fn visual_hint(title: &str, blocks: &[Block]) -> Option<&'static str> {
+    let only_text_and_choice = blocks
+        .iter()
+        .all(|b| matches!(b, Block::Text { .. } | Block::Choice { .. }));
+    let has_choice = blocks.iter().any(|b| matches!(b, Block::Choice { .. }));
+    if !only_text_and_choice || !has_choice {
+        return None;
+    }
+    let in_text = blocks.iter().any(|b| match b {
+        Block::Text { text } => mentions_visual_word(text),
+        _ => false,
+    });
+    (mentions_visual_word(title) || in_text).then_some(VISUAL_HINT)
+}
+
 #[cfg(test)]
 mod tests;

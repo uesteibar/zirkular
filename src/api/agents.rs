@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use super::{changed, normalized_key, not_found, payload_id, query, written, Body, Params};
 use crate::access;
+use crate::decision::visual_hint;
 use crate::error::{Error, Result};
 use crate::events::ResolveOutcome;
 use crate::model::{
@@ -275,6 +276,7 @@ async fn create_request(
         app,
         blocks,
     } = json_body(body)?;
+    let hint = visual_hint(&title, &blocks);
     let events = state
         .apply(
             &me,
@@ -288,7 +290,11 @@ async fn create_request(
         )
         .await?;
     let request = read_request(&state, &payload_id(&events)?).await?;
-    Ok(written("request", request, &events))
+    let (status, Json(mut body)) = written("request", request, &events);
+    if let Some(hint) = hint {
+        body["hint"] = json!(hint);
+    }
+    Ok((status, Json(body)))
 }
 
 #[derive(Deserialize)]
