@@ -328,6 +328,7 @@ class Harness:
     command(...)                     argv of the turn: a resume, or a new session
     new_session_id(line)             the id a new session announces on an output line, or None
     name_session(id, title)          give a new session its title; True on success
+    session_url(id)                  the link a human opens to reach that session, or None
     background_owners()              ids of sessions that own a live notifying background process
     archive(session, title)          archive that one session; True when done
     """
@@ -335,6 +336,9 @@ class Harness:
 
     def __init__(self, profile, exe):
         self.profile, self.exe = profile, exe
+
+    def session_url(self, sid):
+        return None
 
 
 def slugify(name):
@@ -480,6 +484,10 @@ class HermesHarness(Harness):
     def new_session_id(self, line):
         m = self.SESSION_ANNOUNCE.match(line)
         return m.group(1).decode() if m else None
+
+    def session_url(self, sid):
+        """The Hermes Desktop route to a session: `hermes://open/<id>?profile=<profile>`."""
+        return f"hermes://open/{urllib.parse.quote(sid, safe='')}?profile={urllib.parse.quote(self.profile, safe='')}"
 
     def name_session(self, sid, title):
         return subprocess.call([self.exe, "-p", self.profile, "sessions", "rename", sid, title],
@@ -838,6 +846,8 @@ def run_one(args, board, harness):
     cmd = harness.command(name, bool(resume), run_dir / "prompt.md", workdir,
                           route.get("model") or args.model, route.get("provider"), route.get("reasoning"))
     log(f"{key}: {'resuming session ' + resume.id if resume else 'new session'}: {' '.join(cmd)}")
+    if resume:
+        link_claim(args, board, harness, key, resume.id)
     with open(run_dir / "hermes.log", "ab") as out:
         out.write(f"\n=== {time.strftime('%F %T')} zk-auto start {key}\n".encode())
         out.flush()
@@ -850,6 +860,7 @@ def run_one(args, board, harness):
             sid = None if named else harness.new_session_id(line)
             if sid:
                 named = True
+                link_claim(args, board, harness, key, sid)
                 log(f"{key}: session {sid} titled '{name}'" if harness.name_session(sid, name)
                     else f"{key}: could not title session {sid}")
         code = child.wait()
@@ -857,6 +868,19 @@ def run_one(args, board, harness):
     if code != 0:
         release_failed_claim(args, board, key, f"exit {code}", run_dir / "hermes.log")
     return code
+
+
+def link_claim(args, board, harness, key, sid):
+    """Once the session id is known, renew the claim with the link to that session. The server
+    keeps the link on later renewals that omit it, so this is the only call that sends it."""
+    url = harness.session_url(sid)
+    if not url:
+        return
+    try:
+        board.call("POST", f"/api/issues/{key}/claim",
+                   {"session": session_id(args, key), "label": args.label, "ttl_secs": CLAIM_TTL, "url": url})
+    except ApiError as e:
+        log(f"{key}: could not link the claim to session {sid}: {e}")
 
 
 def one_pass(args, board, harness, dry=False):

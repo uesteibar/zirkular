@@ -43,6 +43,7 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - Claim only issues assigned to you, unless a human asks you to take one.
 - Keep the claim while you wait for a human; renew it on your next cycle.
 - Release it when you hand the issue back (Done and Canceled release it for you).
+- `url` (optional; REST `POST /api/issues/{key}/claim` body and MCP `claim_issue`): the link a human opens to reach your session, for example `hermes://open/<id>?profile=<profile>`. Send it if your harness has a link to its own session. It is an absolute URL with a scheme, at most 500 characters, and not `javascript:`, `data:`, `vbscript:`, `file:` or `blob:`; anything else is `unprocessable` (422) and the error says so. A blank `url` is none. Zirkular only stores and shows it (an "Open" link in the claim line of the issue panel, hidden while the claim is stale). Renewing without `url` keeps the held one; a claim by another session after a stale or free claim starts without one. It is the `url` of the issue's `claim` object (`null` when unset).
 - If the human answered elsewhere, record it with `resolve_request` (REST: `POST /api/requests/{id}/resolve`); if you no longer need it, withdraw it.
 
 ## Waiting

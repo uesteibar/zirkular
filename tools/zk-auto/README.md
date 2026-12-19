@@ -15,7 +15,7 @@ Follow it with `journalctl --user -u zk-auto@NAME -f`; add `loginctl enable-ling
 `zk-auto uninstall --profile NAME` stops it and removes the template when no profile uses it.
 Without `systemctl --user`, install prints the command to run in the foreground.
 
-Each issue is claimed first (session `hermes:KEY`, label `zk-auto`, 24 h), then a detached run starts the session titled `KEY`. If another watcher claimed it first, it is skipped.
+Each issue is claimed first (session `hermes:KEY`, label `zk-auto`, 24 h), then a detached run starts the session titled `KEY`. If another watcher claimed it first, it is skipped. Once the Hermes session id is known (a new session announces it; a resume already has it), zk-auto renews the claim with `url` = `hermes://open/<session id>?profile=<profile>`, which the issue panel shows as an "Open" link. Later renewals omit it and the server keeps it.
 Hermes projects match Zirkular projects by name, ignoring case and punctuation.
 A project with a folder runs its sessions in the primary folder (`--in`).
 A missing project is created on its first issue, with its own empty folder `<profile home>/zk-projects/<slug>`, so the session shows under that project in the desktop app.

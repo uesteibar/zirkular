@@ -239,9 +239,12 @@ class FakeBoard:
         if key in self.issues:
             issue = self.issues[key]
             if path.endswith("/claim") and method == "POST":
-                if key in self.claim_conflicts or issue["claim"]:
+                held = issue["claim"]
+                if key in self.claim_conflicts or (held and held["session"] != body["session"]):
                     return 409, {"error": "claimed"}
-                issue["claim"] = {"session": body["session"], "label": body["label"], "stale": False}
+                # Like the server: a renewal without a url keeps the held one.
+                url = body.get("url") or (held or {}).get("url")
+                issue["claim"] = {"session": body["session"], "label": body["label"], "url": url, "stale": False}
                 return 200, {"issue": issue}
             if path.endswith("/claim") and method == "DELETE":
                 issue["claim"] = None
@@ -335,6 +338,10 @@ class ZkAutoCase(unittest.TestCase):
         finally:
             con.close()
 
+    def first_claims(self):
+        """The claims that start a run; the renewal that carries the session link has a url."""
+        return [c for c in self.board.calls("POST", "/claim") if "url" not in c["body"]]
+
     def claim(self, key, label="zk-auto", prefix=""):
         return {"session": f"hermes:{prefix}{key}", "label": label, "stale": False}
 
@@ -355,7 +362,7 @@ class StartTests(ZkAutoCase):
         self.once()
         chats = self.wait_chats(1)
         self.assertEqual([c["title"] for c in chats], [None])
-        claims = self.board.calls("POST", "/claim")
+        claims = self.first_claims()
         self.assertEqual([c["path"] for c in claims], ["/api/issues/ZIR-1/claim", "/api/issues/ZIR-2/claim"])
         self.assertEqual(claims[1]["body"]["session"], "hermes:ZIR-2")
         self.assertEqual(claims[1]["body"]["label"], "zk-auto")
@@ -422,13 +429,37 @@ class StartTests(ZkAutoCase):
         con.close()
         self.assertEqual(self.chats()[0]["source"], "cli")
 
+    def test_a_new_session_renews_the_claim_with_its_link_once_the_id_is_known(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.wait_chats(1)
+        self.assertTrue(wait_for(lambda: len(self.board.calls("POST", "/claim")) == 2))
+        first, renewal = self.board.calls("POST", "/claim")
+        self.assertNotIn("url", first["body"])  # no session yet
+        sid = self.board.issues["ZIR-1"]["claim"]["url"].split("/open/")[1].split("?")[0]
+        self.assertTrue(sid.startswith("sess-"))
+        self.assertEqual(renewal["body"], {"session": "hermes:ZIR-1", "label": "zk-auto", "ttl_secs": 24 * 3600,
+                                           "url": f"hermes://open/{sid}?profile={PROFILE}"})
+
+    def test_a_resume_renews_the_claim_with_the_link_of_the_session_it_resumes(self):
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.seed_session("sess-2", "ZIR-2", cwd=self.folder)
+        self.board.add_issue("ZIR-2", status="in_progress", claim=self.claim("ZIR-2"))
+        self.once()  # the first pass only records the end of the feed
+        self.board.add_event("ZIR-2", "comment.created", body="More")
+        self.once()
+        self.assertTrue(self.wait_chats(1)[0]["resume"])
+        self.assertEqual([c["body"]["url"] for c in self.board.calls("POST", "/claim")],
+                         [f"hermes://open/sess-2?profile={PROFILE}"])
+
     def test_the_slot_limit_holds_back_the_second_issue(self):
         self.add_project("zirkular", "Zirkular", [self.folder])
         self.board.add_issue("ZIR-1")
         self.board.add_issue("ZIR-2")
         self.once("--max-running", "1")
         self.wait_chats(1)
-        self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-1/claim"])
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-1/claim"])
 
     def test_a_session_with_a_live_notifying_background_process_holds_a_slot(self):
         self.board.add_issue("ZIR-1", status="in_progress", claim=self.claim("ZIR-1"))
@@ -440,7 +471,7 @@ class StartTests(ZkAutoCase):
         self.assertEqual(self.board.calls("POST", "/claim"), [])
         (self.home / "processes.json").write_text("[]")
         self.once("--max-running", "1")
-        self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-2/claim"])
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-2/claim"])
 
     def test_an_issue_in_waiting_is_never_started(self):
         self.board.add_issue("ZIR-1", status="waiting")
@@ -448,7 +479,7 @@ class StartTests(ZkAutoCase):
         self.add_project("zirkular", "Zirkular", [self.folder])
         self.once()
         self.wait_chats(1)
-        self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-2/claim"])
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-2/claim"])
 
     def test_project_filter_limits_the_issues_it_picks(self):
         self.board.add_issue("ZIR-1")
@@ -456,7 +487,7 @@ class StartTests(ZkAutoCase):
         self.add_project("zirkular", "Zirkular", [self.folder])
         self.once("--project", "ZIR")
         self.wait_chats(1)
-        self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-1/claim"])
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-1/claim"])
 
     def test_the_title_prefix_keeps_a_test_run_off_real_sessions(self):
         self.add_project("zirkular", "Zirkular", [self.folder])
