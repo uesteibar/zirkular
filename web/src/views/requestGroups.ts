@@ -69,8 +69,19 @@ export function groupInbox(all: AgentRequest[], me: string): { pending: InboxEnt
     }
   }
   const asked = (e: InboxEntry) => (e.kind === 'one' ? e.request.created_at : e.requests[0]!.created_at)
-  const done = (e: InboxEntry) => (e.kind === 'one' ? answeredAt(e.request) : Math.max(...e.requests.map(answeredAt)))
-  return { pending: pending.sort((a, b) => asked(a) - asked(b)), answered: answered.sort((a, b) => done(a) - done(b)) }
+  return { pending: pending.sort((a, b) => asked(a) - asked(b)), answered: answered.sort((a, b) => entryDoneAt(b) - entryDoneAt(a)) }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+const entryDoneAt = (e: InboxEntry) => (e.kind === 'one' ? answeredAt(e.request) : Math.max(...e.requests.map(answeredAt)))
+
+/** Splits answered rows, newest first, into those answered less than a day ago and the rest. */
+export function splitAnswered(entries: InboxEntry[], now = Date.now()): { recent: InboxEntry[]; older: InboxEntry[] } {
+  const recent: InboxEntry[] = []
+  const older: InboxEntry[] = []
+  for (const e of entries) (now - entryDoneAt(e) < DAY_MS ? recent : older).push(e)
+  return { recent, older }
 }
 
 /** What the inbox badge counts: rows to answer, an issue group being one. */

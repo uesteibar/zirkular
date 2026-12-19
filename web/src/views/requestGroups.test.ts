@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
-import { answerNote, answerSummary, answeredCount, askers, groupId, groupInbox, groupIssueKey, pendingRowCount } from './requestGroups'
+import { answerNote, answerSummary, answeredCount, askers, groupId, groupInbox, groupIssueKey, pendingRowCount, splitAnswered } from './requestGroups'
 
 const ME = 'me'
 const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -68,13 +68,31 @@ describe('groupInbox', () => {
     const rs = [answered('a', 'ZIR-1', 1, 10), answered('b', 'ZIR-1', 2, 12), answered('z', 'ZIR-3', 1, 5)]
     const { pending, answered: done } = groupInbox(rs, ME)
     expect(pending).toEqual([])
-    expect(done.map((e) => e.id)).toEqual(['z', groupId('ZIR-1')])
-    expect(done[1]!.kind === 'group' && done[1]!.requests.map((r) => r.id)).toEqual(['a', 'b'])
+    expect(done.map((e) => e.id)).toEqual([groupId('ZIR-1'), 'z'])
+    expect(done[0]!.kind === 'group' && done[0]!.requests.map((r) => r.id)).toEqual(['a', 'b'])
   })
 
   it('keeps answered requests asked one after the other as separate rows', () => {
     const { answered: done } = groupInbox([answered('a', 'ZIR-1', 1, 10), answered('b', 'ZIR-1', 11, 12)], ME)
-    expect(done.map((e) => e.id)).toEqual(['a', 'b'])
+    expect(done.map((e) => e.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('splitAnswered', () => {
+  it('keeps answers less than a day old recent and puts the rest in older, newest first', () => {
+    const now = 10 * 24 * 60 * 60 * 1000
+    const hour = 60 * 60 * 1000
+    const rs = [
+      answered('new', 'ZIR-1', 1, now - hour),
+      answered('edge', 'ZIR-2', 1, now - 24 * hour),
+      answered('old', 'ZIR-3', 1, now - 25 * hour),
+      answered('a', 'ZIR-4', 1, now - 30 * hour),
+      answered('b', 'ZIR-4', 2, now - 2 * hour),
+    ]
+    const { answered: done } = groupInbox(rs, ME)
+    const { recent, older } = splitAnswered(done, now)
+    expect(recent.map((e) => e.id)).toEqual(['new', groupId('ZIR-4')])
+    expect(older.map((e) => e.id)).toEqual(['edge', 'old'])
   })
 })
 
