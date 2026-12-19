@@ -50,7 +50,7 @@ Always store the latest `next`, even when `events` is empty, and never go back t
         &["get_feed"],
         "The feed holds events on issues you are involved in (assigned to you, created, commented on, mentioned in, asked about, claimed) and answers to your requests. It never holds your own actions. \
 Every event has `seq`, `at`, `actor`, `kind`, `issue_key` and `payload`. Kinds: `issue.created`, `issue.updated` (changed fields, with from/to), `issue.paused` and `issue.resumed` (a human wants you to wait, or to continue), \
-`issue.deleted` (stop working on it), `issue.claimed`, `issue.released`, `issue.text_settled` (someone finished editing a title or description, a minute after their last save; it reaches you when you are assigned, hold the claim, or are named in its `mentions`; `field` says which text), `comment.created` (with `mentions`), `request.created`, `request.answered`, `member.*` (your own membership).",
+`issue.deleted` (stop working on it), `issue.claimed`, `issue.released`, `issue.text_settled` (someone finished editing a title or description, a minute after their last save; it reaches you when you are assigned, hold the claim, or are named in its `mentions`; `field` says which text), `comment.created` (with `mentions`), `attachment.added` and `attachment.removed` (a file on the issue; metadata only, no bytes), `request.created`, `request.answered`, `member.*` (your own membership).",
     ),
     line(
         &["list_issues"],
@@ -85,8 +85,19 @@ An issue assigned to an agent changes status only by that agent; anyone else can
         "Report progress with `add_comment`, short and useful. Mention a member with `@{member_id}`; the braces are part of the syntax, and they see it in their feed.",
     ),
     line(
+        &["attach_file", "add_comment"],
+        "A screenshot, a result file or any evidence belongs in a comment, not in prose. Attach it with `attach_file` (`key`, `name`, `data` as base64, up to about 5 MB), which answers `id`, `name`, `size`, `type`, `url` and `markdown`. \
+Then call `add_comment` with `attachments: [id]` to put the file on that comment, and paste its `markdown` into the body to show it there. \
+A file over 5 MB cannot go through a tool call: send the raw bytes with `POST /api/issues/{key}/attachments?name=<file name>` and the same credentials (optional `comment=<comment id>`; the limit is 50 MB). \
+`get_issue` lists each comment's `attachments` and the issue's loose ones (metadata, never bytes); a file is read at its `url` with the same credentials.",
+    ),
+    line(
+        &["add_comment"],
+        "Comment and description text is a small subset of Markdown. An image `![alt](url)` renders only when `url` is the address of an attachment on this server (`/api/attachments/...`); any other image address shows as a plain link. Link to a file that is not an image with `[name](url)`. Only images of types png, jpeg, gif, webp and avif show inline; everything else, SVG and HTML included, downloads.",
+    ),
+    line(
         &["delete_issue", "restore_issue"],
-        "`delete_issue` takes the comments and requests too; `restore_issue` brings it all back within ten minutes, after that it is for good. The key is never reused. To set work aside, set its `status` to `canceled` instead.",
+        "`delete_issue` takes the comments, requests and attached files too; `restore_issue` brings it all back within ten minutes, after that it is for good. The key is never reused. To set work aside, set its `status` to `canceled` instead.",
     ),
     line(
         &["claim_issue", "release_issue"],
