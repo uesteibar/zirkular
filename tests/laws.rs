@@ -2009,10 +2009,7 @@ fn traces(store: &SqliteStore, member: &str, project_id: &str, key: &str) -> Vec
             .comments
             .iter()
             .any(|c| c.issue_key.starts_with(&prefix))
-        || seen
-            .files
-            .iter()
-            .any(|a| a.issue_key.starts_with(&prefix))
+        || seen.files.iter().any(|a| a.issue_key.starts_with(&prefix))
         || seen
             .requests
             .iter()
@@ -3598,9 +3595,7 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
                 .log_before
                 .iter()
                 .rev()
-                .find(|e| {
-                    e.kind == events::FILE_REMOVED && e.payload["id"].as_str() == Some(id)
-                })
+                .find(|e| e.kind == events::FILE_REMOVED && e.payload["id"].as_str() == Some(id))
                 .ok_or(format!("{id} restored and never removed"))?;
             let now = world
                 .files

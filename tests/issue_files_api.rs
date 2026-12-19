@@ -629,9 +629,7 @@ async fn a_removed_file_is_gone_until_undo_brings_it_back_under_the_same_id() {
     let a = forge.upload(&key, "a.png", PNG).await.json()["file"].clone();
     let (id, url) = (a["id"].as_str().unwrap(), a["url"].as_str().unwrap());
 
-    let (status, _) = ana
-        .call("DELETE", &format!("/api/files/{id}"), None)
-        .await;
+    let (status, _) = ana.call("DELETE", &format!("/api/files/{id}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(ana.get(url).await.status, StatusCode::NOT_FOUND);
     let (_, page) = ana.call("GET", &format!("/api/issues/{key}"), None).await;

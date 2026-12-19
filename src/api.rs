@@ -716,10 +716,7 @@ async fn update_issue(
         fields.extend(links);
     }
     if let Some(fields) = answer.0.as_object_mut() {
-        fields.insert(
-            "attachments".into(),
-            files.iter().map(file_view).collect(),
-        );
+        fields.insert("attachments".into(), files.iter().map(file_view).collect());
     }
     Ok(answer)
 }

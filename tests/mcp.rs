@@ -2750,10 +2750,7 @@ async fn an_agent_attaches_a_file_and_a_comment_takes_it_in() {
             json!({"key": key, "name": "again.png", "data": PNG_BASE64, "comment": after["comments"][0]["id"]}),
         )
         .await;
-    assert_eq!(
-        linked["file"]["comment_id"],
-        after["comments"][0]["id"]
-    );
+    assert_eq!(linked["file"]["comment_id"], after["comments"][0]["id"]);
 
     // The file the agent was given is the one the server serves.
     let (status, _, _) = server.http("GET", url, &forge, None).await;

@@ -106,12 +106,7 @@ pub(super) fn restore(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<
     let issue = find_issue(tx, &key)?;
     let attachment: IssueFile = serde_json::from_value(removed.payload)?;
     Ok(Decision {
-        events: vec![who.event_on(
-            now,
-            events::FILE_RESTORED,
-            Some(&issue.key),
-            &attachment,
-        )?],
+        events: vec![who.event_on(now, events::FILE_RESTORED, Some(&issue.key), &attachment)?],
         ..Decision::default()
     })
 }
