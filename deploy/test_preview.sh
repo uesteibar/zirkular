@@ -349,7 +349,7 @@ touch "$tmp/bad-build"
 run "$P" up feat/Cool_Thing
 assert_eq "$rc" 1 "failed redeploy exit"
 assert_not_has "$out" "unbound variable" "failed redeploy has no unbound variable"
-assert_has "$out" "the data was migrated by an older build of this branch; rerun with --fresh" "failed redeploy hints at --fresh"
+assert_has "$out" "if the data was migrated by an older build of this branch, rerun with --fresh" "failed redeploy hints at --fresh"
 assert_has "$out" "just preview --fresh feat/Cool_Thing" "failed redeploy names the exact command"
 assert_has "$out" "ROLLED BACK" "rollback reported"
 assert_eq "$("$pv/br-feat-cool-thing/bin/zirkular" version)" "$good" "previous binary is current again"

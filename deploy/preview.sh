@@ -265,7 +265,7 @@ cmd_up() {
     echo "ERROR: $key is new, so there is nothing to roll back to." >&2
     exit 1
   fi
-  hint_fresh "$hint_target"
+  echo "if the data was migrated by an older build of this branch, rerun with --fresh: just preview --fresh $hint_target" >&2
   if [ "$built" = no ] || [ "$had_current" = no ]; then
     echo "ERROR: $key is down with the binary it already had. Check: journalctl --user -u $svc" >&2
     exit 1
