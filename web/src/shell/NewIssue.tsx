@@ -14,6 +14,7 @@ import { Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
+import { defaultAssignee } from './newIssue'
 import { path } from './routes'
 
 /** The dialog offers the open statuses; canceled is for existing issues. */
@@ -49,8 +50,9 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
   const origin = asked ? { project: asked, epic: null } : found
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  const me = useSession((s) => s.member?.id)
   const view = useReplica((s) => s.view)
-  const [draft, setDraft] = useState<Draft>({ ...origin, status, assignee: null, labels: [] })
+  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), labels: [] }))
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
   const title = useRef<HTMLInputElement>(null)
@@ -80,7 +82,7 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
     if (!key) return setBusy(false)
     close()
     useUi.getState().setFlash(key)
-    if (!matchPath(`/project/${d.project}/*`, pathname) && !matchPath(path.all, pathname)) void navigate(path.project(d.project))
+    if (!matchPath(`/project/${d.project}/*`, pathname) && !matchPath(path.all, pathname) && !matchPath(path.my, pathname)) void navigate(path.project(d.project))
     showToast(`${key} created`)
   }
   const createRef = useRef(create)
