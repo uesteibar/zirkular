@@ -89,11 +89,13 @@ sha=$(git rev-parse --short HEAD)
 git status --porcelain --untracked-files=no | grep -q . && sha="$sha-dirty"
 [ -f "$ZK_TEST_TMP/bad-build" ] && sha=bad
 mkdir -p "$CARGO_TARGET_DIR/release"
+init_cmd='mkdir -p "$ZIRKULAR_HOME"'
+if [ -f "$ZK_TEST_TMP/bad-init" ]; then init_cmd='echo "table attachments already exists" >&2; exit 1'; fi
 cat >"$CARGO_TARGET_DIR/release/zirkular" <<STUB
 #!/usr/bin/env bash
 case "\$1" in
   version) echo $sha ;;
-  init) mkdir -p "\$ZIRKULAR_HOME" ;;
+  init) $init_cmd ;;
 esac
 STUB
 chmod +x "$CARGO_TARGET_DIR/release/zirkular"
@@ -351,7 +353,41 @@ assert_eq "$(cat "$tmp/running/7802")" "$good" "previous binary is running again
 assert_eq "$(sed -n 's/^sha=//p' "$pv/br-feat-cool-thing/meta.env")" "$good" "meta keeps the sha that is running"
 rm "$tmp/bad-build" "$tmp/unhealthy"
 
-# 11. Without route settings the instance is on its port only.
+# 11. A failed init on a redeploy rolls back and hints at --fresh; a first deploy is removed.
+commit_on feat/init-fail one
+git -C "$repo" checkout -q main
+publish_pr 13 feat/init-fail OPEN
+run "$P" up 13
+assert_eq "$rc" 0 "create pr-13 ($out)"
+init_old=$(git -C "$repo" rev-parse --short feat/init-fail)
+init_port=$(sed -n 's/^port=//p' "$pv/pr-13/meta.env")
+q "$(data pr-13)" "UPDATE members SET name='Kept while init fails' WHERE id='m_human';"
+commit_on feat/init-fail two
+git -C "$repo" checkout -q main
+publish_pr 13 feat/init-fail OPEN
+init_new=$(git -C "$repo" rev-parse --short feat/init-fail)
+touch "$tmp/bad-init"
+run "$P" up 13
+assert_eq "$rc" 1 "failed init redeploy exit"
+assert_not_has "$out" "unbound variable" "failed init redeploy has no unbound variable"
+assert_has "$out" "the data was migrated by an older build of this branch; rerun with --fresh" "failed init redeploy hints at --fresh"
+assert_has "$out" "just preview --fresh 13" "failed init redeploy names the exact command"
+assert_eq "$(grep -cF 'the data was migrated by an older build of this branch; rerun with --fresh' <<<"$out")" 1 "hint printed once"
+assert_eq "$("$pv/pr-13/bin/zirkular" version)" "$init_old" "failed init redeploy restores the previous binary"
+assert_eq "$(cat "$tmp/running/$init_port")" "$init_old" "failed init redeploy runs the previous sha"
+assert_eq "$(sed -n 's/^sha=//p' "$pv/pr-13/meta.env")" "$init_old" "failed init redeploy keeps meta sha"
+assert_eq "$(q "$(data pr-13)" "SELECT name FROM members WHERE id='m_human';")" "Kept while init fails" "failed init redeploy keeps the data"
+assert_eq "$("$pv/pr-13/bin/zirkular.prev" version)" "$init_new" "failed build kept as prev"
+touch "$tmp/bad-init"
+publish_pr 14 feature-a OPEN
+run "$P" up 14
+assert_eq "$rc" 1 "failed init first deploy exit"
+assert_not_has "$out" "unbound variable" "failed init first deploy has no unbound variable"
+assert_has "$out" "removing the half-made instance" "failed init first deploy cleaned up"
+[ ! -d "$pv/pr-14" ] || fail "half-made instance left files after failed init"
+rm "$tmp/bad-init"
+
+# 12. Without route settings the instance is on its port only.
 export ZK_DEPLOY_ENV="$tmp/empty.env"
 : >"$tmp/routes.log"
 run "$P" up 7
