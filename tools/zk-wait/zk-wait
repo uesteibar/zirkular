@@ -3,6 +3,11 @@
 
 Polls the member feed and exits 0 with a short digest when something needs the
 chat's attention.  Stdlib only.
+
+By default it wakes only for events on issues whose live claim has session X
+(the --session value), plus issue.released of such an issue.  Optional --issue
+KEY (repeatable) narrows it further to those keys, still only when claimed by X.
+There is no flag to turn the filter off.
 """
 
 import argparse
@@ -110,7 +115,7 @@ def ensure_parent_dir(path):
             pass
 
 
-def save_cursor(path, cursor):
+def write_private_atomic(path, text):
     ensure_parent_dir(path)
     parent = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".zk-wait-", dir=parent)
@@ -120,7 +125,7 @@ def save_cursor(path, cursor):
         except OSError:
             pass
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write("%d\n" % cursor)
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, path)
@@ -134,6 +139,25 @@ def save_cursor(path, cursor):
         except OSError:
             pass
         raise
+
+
+def save_cursor(path, cursor):
+    write_private_atomic(path, "%d\n" % cursor)
+
+
+def save_claims(path, keys):
+    write_private_atomic(path, json.dumps(sorted(keys)) + "\n")
+
+
+def read_claims(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(data, list):
+        return set()
+    return {key for key in data if isinstance(key, str) and key}
 
 
 def read_cursor(path):
@@ -356,14 +380,47 @@ def format_event_lines(event, me, names):
     return []
 
 
-def poll_once(api, names, me, cursor):
+def fetch_claimed_keys(api, session):
+    data = api.get("/api/issues?claimed=true")
+    if not isinstance(data, list):
+        raise NetworkError("unexpected issues response")
+    keys = set()
+    for issue in data:
+        if not isinstance(issue, dict):
+            continue
+        key = issue.get("key")
+        claim = issue.get("claim")
+        if (
+            isinstance(key, str)
+            and key
+            and isinstance(claim, dict)
+            and claim.get("session") == session
+        ):
+            keys.add(key)
+    return keys
+
+
+def event_issue_key(event):
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    key = event.get("issue_key") or payload.get("key")
+    return key if isinstance(key, str) and key else None
+
+
+def poll_once(api, names, me, cursor, session, known, issue_filter=None):
+    snapshot = fetch_claimed_keys(api, session)
+    gate = set(known) | snapshot
+    if issue_filter:
+        gate &= issue_filter
     events, next_cursor = fetch_feed(api, cursor)
     events.sort(key=lambda e: e.get("seq", 0))
     lines = []
     for event in events:
+        key = event_issue_key(event)
+        if key is None or key not in gate:
+            continue
         if is_wake_event(event, me["id"]):
             lines.extend(format_event_lines(event, me, names))
-    return lines[-MAX_DIGEST_LINES:], next_cursor
+    return lines[-MAX_DIGEST_LINES:], next_cursor, snapshot
 
 
 def print_digest(lines):
@@ -401,7 +458,25 @@ def main(argv=None):
     )
     parser.add_argument("--url", default=None)
     parser.add_argument("--token-env", default=None)
-    parser.add_argument("--session", required=True)
+    parser.add_argument(
+        "--session",
+        required=True,
+        help=(
+            "Wake only for events on issues whose live claim has this session, plus "
+            "issue.released of such an issue; also names the default cursor file. "
+            "There is no flag to turn the filter off."
+        ),
+    )
+    parser.add_argument(
+        "--issue",
+        action="append",
+        default=None,
+        metavar="KEY",
+        help=(
+            "Narrow to this issue key (repeatable): only those keys, and still only "
+            "when claimed by --session."
+        ),
+    )
     parser.add_argument("--interval", type=float, default=20.0)
     parser.add_argument("--timeout", type=float, default=6 * 60 * 60)
     parser.add_argument("--cursor-file", default=None)
@@ -427,11 +502,14 @@ def main(argv=None):
         "~/.cache/zk-wait/%s.cursor" % args.session
     )
     cursor_path = os.path.expanduser(cursor_path)
+    claims_path = cursor_path + ".claims"
+    issue_filter = set(args.issue) if args.issue else None
     try:
         cursor = read_cursor(cursor_path)
     except ValueError as exc:
         sys.stderr.write("zk-wait: %s\n" % exc)
         return EXIT_LOCAL
+    known = read_claims(claims_path)
 
     api = Api(url, token)
     names = Names(api)
@@ -457,8 +535,13 @@ def main(argv=None):
                     initialized = True
                     backoff = backoff_base
                     continue
-                lines, next_cursor = poll_once(api, names, me, cursor)
+                lines, next_cursor, snapshot = poll_once(
+                    api, names, me, cursor, args.session, known, issue_filter
+                )
                 backoff = backoff_base
+                if snapshot != known:
+                    save_claims(claims_path, snapshot)
+                known = snapshot
                 if lines:
                     print_digest(lines)
                     save_cursor(cursor_path, next_cursor)
