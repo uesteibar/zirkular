@@ -1,8 +1,11 @@
 name: CI
 
+# Android has its own workflow (android.yml); nothing here checks android/.
 on:
   push:
+    paths-ignore: ["android/**"]
   pull_request:
+    paths-ignore: ["android/**"]
 
 jobs:
   verify:
