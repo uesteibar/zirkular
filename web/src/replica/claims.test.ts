@@ -8,6 +8,7 @@ const claim = (over: Partial<Claim> = {}): Claim => ({
   member: 'a1',
   session: 's1',
   label: 'PM chat',
+  url: null,
   expires_at: NOW + 60 * MINUTE,
   renewed_at: NOW - 12 * MINUTE,
   ...over,

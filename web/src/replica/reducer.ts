@@ -361,7 +361,7 @@ function onClaim(s: Replica, e: LogEvent): Replica {
   const p = e.payload ?? {}
   const claim: Claim | null =
     e.kind === KIND.issueClaimed
-      ? { member: p.member, session: p.session, label: p.label ?? null, expires_at: p.expires_at, renewed_at: e.at }
+      ? { member: p.member, session: p.session, label: p.label ?? null, url: p.url ?? null, expires_at: p.expires_at, renewed_at: e.at }
       : null
   return withHistory({ ...s, issues: { ...s.issues, [key]: { ...issue, claim } } }, key, e)
 }

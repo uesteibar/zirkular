@@ -28,6 +28,11 @@ export function ClaimLine({ issue }: { issue: Issue }) {
         Handled by {claimSummary(claim, holder, now)}
         {stale && <em>stale</em>}
       </span>
+      {claim.url && !stale && (
+        <a className="claim-release claim-open" href={claim.url} rel="noreferrer">
+          Open
+        </a>
+      )}
       {human && (
         <button className="claim-release" onClick={() => void releaseClaim(issue.key)}>
           Release

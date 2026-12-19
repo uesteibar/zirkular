@@ -52,6 +52,8 @@ export type Claim = {
   member: string
   session: string
   label: string | null
+  /** Where a human opens the session. Set by the claimer; the server only stores it. */
+  url: string | null
   expires_at: number
   /** When it was claimed or last renewed. */
   renewed_at: number

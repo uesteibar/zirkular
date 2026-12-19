@@ -460,7 +460,7 @@ describe('claims', () => {
     const before = withIssue()
     const e = claimed()
     const r = applyEvent(before, e)
-    expect(issue(r).claim).toEqual({ member: 'a1', session: 's1', label: 'PM chat', expires_at: 5_000_000, renewed_at: e.at })
+    expect(issue(r).claim).toEqual({ member: 'a1', session: 's1', label: 'PM chat', url: null, expires_at: 5_000_000, renewed_at: e.at })
     expect(issue(r).updated_at).toBe(issue(before).updated_at)
     expect(r.history['ZIR-1']).toHaveLength(2)
   })
@@ -470,6 +470,11 @@ describe('claims', () => {
     const e = claimed({ expires_at: 9_000_000 })
     r = applyEvent(r, e)
     expect(issue(r).claim).toMatchObject({ expires_at: 9_000_000, renewed_at: e.at })
+  })
+
+  it('shows the url the event carries', () => {
+    const r = applyEvent(withIssue(), claimed({ url: 'hermes://open/abc?profile=p' }))
+    expect(issue(r).claim?.url).toBe('hermes://open/abc?profile=p')
   })
 
   it('drops the claim on a release, whatever the reason', () => {
@@ -491,7 +496,7 @@ describe('claims', () => {
   })
 
   it('takes the claim from a snapshot', () => {
-    const claim = { member: 'a1', session: 's1', label: null, expires_at: 5, renewed_at: 1 }
+    const claim = { member: 'a1', session: 's1', label: null, url: null, expires_at: 5, renewed_at: 1 }
     const r = fromSnapshot({ seq: 3, members: [], projects: [], epics: [], labels: [], issues: [{ ...issue(withIssue()), claim }] })
     expect(issue(r).claim).toEqual(claim)
   })

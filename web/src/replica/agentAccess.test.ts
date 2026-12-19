@@ -128,7 +128,7 @@ describe('the Allowed agents picker', () => {
     r.issues = {
       'OPS-1': issue('OPS-1', 'ops', { assignee_id: 'moss' }),
       'OPS-2': issue('OPS-2', 'ops', { assignee_id: 'moss' }),
-      'OPS-3': issue('OPS-3', 'ops', { assignee_id: 'ana', claim: { member: 'moss', session: 's', label: null, expires_at: 9, renewed_at: 1 } }),
+      'OPS-3': issue('OPS-3', 'ops', { assignee_id: 'ana', claim: { member: 'moss', session: 's', label: null, url: null, expires_at: 9, renewed_at: 1 } }),
       'LAB-1': issue('LAB-1', 'lab', { assignee_id: 'moss' }),
     }
     const ops = r.projects.ops!
