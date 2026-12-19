@@ -1,24 +1,48 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
+import { reopenRequest } from '../replica/actions'
 import { useReplica } from '../replica/store'
-import type { AgentRequest } from '../replica/types'
+import type { AgentRequest, AnswerDraft } from '../replica/types'
 import { useSession } from '../session'
 import { Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
 import { Chevron, Icon } from '../ui/icons'
 import { useMember } from '../ui/people'
-import { isMobile, usePhone, useUi } from '../ui/state'
+import { isMobile, reducedMotion, usePhone, useUi } from '../ui/state'
 import { useNow } from '../ui/time'
+import { approvalOf } from './decision/blocks'
 import { Detail, Row } from './decision/Detail'
+import { sendAnswer } from './decision/send'
 import { AgendaDetail } from './inboxGroup/Agenda'
 import { GroupRow } from './inboxGroup/shared'
-import { answeredCount, entryFor, groupInbox, splitAnswered, type InboxEntry } from './requestGroups'
+import { answerLine, nextEntryId, takeBack, type SentAnswer } from './inboxReceipt'
+import { keyGuard } from './keyGuard'
+import { Receipt } from './Receipt'
+import { answeredCount, askers, entryFor, groupInbox, splitAnswered, type InboxEntry } from './requestGroups'
 
 const LEAVE_MS = 240
 const PAGE_SIZE = 25
+/** How long the picked option shows before the request folds: a tap, an approval, a bundle's last pip. */
+const HOLD_MS = { pick: 200, approval: 160, bundle: 260 } as const
+const FOLD_MS = 260
+/** The height a request folds down to, where the receipt takes over. */
+const FOLD_TO_PX = 64
 
-/** The request an entry opens on: itself, or the first of a group still waiting. */
-const firstOf = (e: InboxEntry): AgentRequest => (e.kind === 'one' ? e.request : (e.requests.find((r) => r.state === 'pending') ?? e.requests[0]!))
+/** What stays after an item closed: the receipt, where the next request opens, and what Undo takes back. */
+type Closed = {
+  n: number
+  entryId: string
+  /** The entry that opened next, or none after the last one. */
+  to: string | null
+  summary: string
+  title: string
+  askers: string[]
+  answers: SentAnswer[]
+  many: boolean
+}
+
+/** An item whose answer went out and that folds away before the next one shows. */
+type Closing = { entry: InboxEntry; request?: AgentRequest; holdMs: number }
 
 const viewerOpen = () => !!document.querySelector('.rq-viewer')
 
@@ -31,8 +55,10 @@ export function Inbox() {
   const open = useUi((s) => s.answeredOpen)
   const toggleAnswered = useUi((s) => s.toggleAnswered)
   const [leaving, setLeaving] = useState<string | null>(null)
-  // The request just answered stays on screen; Next (J) goes on to the one that followed it.
-  const [justSent, setJustSent] = useState<{ id: string; at: number } | null>(null)
+  const [closed, setClosed] = useState<Closed | null>(null)
+  const [closing, setClosing] = useState<Closing | null>(null)
+  const closes = useRef(0)
+  const arrived = useRef(false)
   const [pages, setPages] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
   const phone = usePhone()
@@ -56,7 +82,7 @@ export function Inbox() {
         then()
       }
       const el = listRef.current?.querySelector<HTMLElement>(`[data-item="${entryId}"]`)
-      if (!el || !el.offsetParent) return finish()
+      if (!el || !el.offsetParent || reducedMotion()) return finish()
       el.style.overflow = 'hidden'
       const anim = el.animate(
         [
@@ -71,29 +97,97 @@ export function Inbox() {
 
   const entryTarget = (e: InboxEntry) => e.id
 
-  const sent = (r: AgentRequest) => {
-    setJustSent({ id: r.id, at: Math.max(0, pending.findIndex((e) => e.id === r.id)) })
-    void navigate(to(r.id), { replace: true })
-    collapse(r.id, () => {})
+  /**
+   * The item's answers are out: it leaves the list and the next one opens at once, under a receipt.
+   * The write is already on its way; what follows is only how it looks.
+   */
+  const close = (c: Omit<Closed, 'n' | 'to'>, closingNow: Closing) => {
+    const to = nextEntryId(pending, c.entryId)
+    arrived.current = false
+    setClosed({ ...c, n: ++closes.current, to })
+    if (reducedMotion()) keyGuard.focusMoved(Date.now())
+    else setClosing(closingNow)
+    void navigate(to ? path.inbox(to) : phone ? path.inbox(c.entryId) : path.inbox(), { replace: true })
+    collapse(c.entryId, () => {})
   }
-  const after = justSent && justSent.id === selId && !pending.some((e) => e.id === selId) ? pending[Math.min(justSent.at, pending.length - 1)] : undefined
-  // The last answer of a group: the agenda stays, with what was answered, while the row moves to Answered.
-  const groupSent = (groupId: string) => {
-    void navigate(to(groupId), { replace: true })
-    collapse(groupId, () => {})
+  const answerOne = (r: AgentRequest, body: AnswerDraft) => {
+    const handle = sendAnswer(r, body, useReplica.getState().view.members[r.from]?.short ?? 'the agent', { quiet: true })
+    if (!handle) return
+    close(
+      { entryId: r.id, summary: answerLine(r, body), title: r.title, askers: [r.from], answers: [{ id: r.id, handle, at: Date.now() }], many: false },
+      { entry: { kind: 'one', id: r.id, request: r }, request: r, holdMs: approvalOf(r) ? HOLD_MS.approval : HOLD_MS.pick },
+    )
   }
+  const answerGroup = (g: Extract<InboxEntry, { kind: 'group' }>, answers: SentAnswer[]) =>
+    close(
+      {
+        entryId: g.id,
+        summary: `${g.requests.length} answers`,
+        title: useReplica.getState().view.issues[g.issue_key]?.title ?? g.issue_key,
+        askers: askers(g.requests),
+        answers,
+        many: true,
+      },
+      { entry: g, holdMs: HOLD_MS.bundle },
+    )
+  const undo = () => {
+    if (!closed) return
+    void takeBack(closed.answers, Date.now(), reopenRequest)
+    keyGuard.focusMoved(Date.now())
+    setClosed(null)
+    void navigate(to(closed.entryId), { replace: true })
+  }
+
+  // Where the receipt belongs: above the entry that opened next, or on the empty inbox after the last one.
+  const onReceiptPage = !!closed && (closed.to ? id === closed.to : phone ? id === closed.entryId : !id)
+  // Moving to another request takes the receipt away.
+  useEffect(() => {
+    if (!closed) return
+    if (onReceiptPage) arrived.current = true
+    else if (arrived.current) {
+      setClosed(null)
+      setClosing(null)
+    }
+  }, [closed, onReceiptPage])
+
+  // The answered request folds up into where the receipt goes, then the next one takes its place.
+  const folds = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!closing) return
+    const finish = () => {
+      keyGuard.focusMoved(Date.now())
+      setClosing(null)
+    }
+    let anim: Animation | undefined
+    const t = setTimeout(() => {
+      const card = folds.current?.querySelector<HTMLElement>(':scope > .ib-detail > :is(.rq-a-inner, .ib-inner)')
+      if (!card) return finish()
+      card.style.overflow = 'hidden'
+      anim = card.animate(
+        [
+          { height: card.offsetHeight + 'px', opacity: 1 },
+          { height: FOLD_TO_PX + 'px', opacity: 0 },
+        ],
+        { duration: FOLD_MS, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' },
+      )
+      anim.onfinish = finish
+    }, closing.holdMs)
+    return () => {
+      clearTimeout(t)
+      anim?.cancel()
+    }
+  }, [closing])
 
   const all = [...pending, ...(open ? visibleAnswered : [])]
   const step = useCallback(
     (dir: 1 | -1) => {
-      if (dir === 1 && after) return void navigate(to(after.id))
       if (!all.length) return
       const at = all.findIndex((x) => x.id === selId)
       const next = all[Math.max(0, Math.min(all.length - 1, at + dir))]
       if (next && next.id !== selId) void navigate(to(entryTarget(next)))
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pending, visibleAnswered, open, selId, after, navigate],
+    [pending, visibleAnswered, open, selId, navigate],
   )
 
   useEffect(() => {
@@ -103,7 +197,7 @@ export function Inbox() {
       if (e.metaKey || e.ctrlKey || e.altKey || /^(input|textarea|select)$/i.test(t.tagName) || viewerOpen()) return
       const k = e.key.toLowerCase()
       const dir = k === 'j' || k === 'arrowdown' ? 1 : k === 'k' || k === 'arrowup' ? -1 : 0
-      if (!dir || (!all.length && !after) || e.repeat) return
+      if (!dir || !all.length || e.repeat) return
       e.preventDefault()
       step(dir)
     }
@@ -111,9 +205,12 @@ export function Inbox() {
     return () => window.removeEventListener('keydown', onKey)
   }, [step, selected?.kind]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const asker = selected ? (selected.kind === 'one' ? selected.request.from : selected.requests[0]!.from) : null
+  // What the detail column shows: the item that is folding away, the receipt over All clear, or the selected one.
+  const receiptShown = !!closed && !closing && onReceiptPage
+  const view = closing ? (closing.entry.kind === 'group' ? (entryFor(closing.entry.id, [...pending, ...answered], requests, me) ?? closing.entry) : closing.entry) : receiptShown && !closed.to ? undefined : selected
+  const asker = view ? (view.kind === 'one' ? view.request.from : view.requests[0]!.from) : null
   const crumbs =
-    id && selected ? (
+    id && view ? (
       <>
         <Link className="hide-m" to={to()}>
           Inbox
@@ -125,11 +222,49 @@ export function Inbox() {
       <b>Inbox</b>
     )
   const counter =
-    selected?.kind === 'group' ? (
+    view?.kind === 'group' ? (
       <span className="top-count num show-m" role="status">
-        {answeredCount(selected.requests)} of {selected.requests.length} answered
+        {answeredCount(view.requests)} of {view.requests.length} answered
       </span>
     ) : undefined
+  const receipt =
+    receiptShown && closed ? (
+      <Receipt
+        key={closed.n}
+        summary={closed.summary}
+        title={closed.title}
+        askers={closed.askers}
+        many={closed.many}
+        grp={view?.kind === 'group'}
+        onUndo={undo}
+        onGone={() => setClosed(null)}
+      />
+    ) : undefined
+  const detail =
+    view?.kind === 'one' ? (
+      <Detail
+        key={view.id}
+        r={closing?.request ?? view.request}
+        phone={phone}
+        keys={!closing}
+        closing={!!closing}
+        receipt={receipt}
+        deliver={answerOne}
+      />
+    ) : view ? (
+      <AgendaDetail key={view.id} g={view} closing={!!closing} receipt={receipt} onAllSent={(answers) => answerGroup(view, answers)} onEdge={step} />
+    ) : (
+      <div className={'ib-detail' + (receipt ? ' has-receipt' : '')}>
+        {receipt}
+        <div className="empty">
+          <div>
+            <Icon name="inbox" />
+            <h2>{pending.length ? 'Pick a request' : 'All clear'}</h2>
+            <p>{pending.length ? 'Use J and K to move through the list.' : 'You answered everything.'}</p>
+          </div>
+        </div>
+      </div>
+    )
   const row = (e: InboxEntry, done?: boolean) =>
     e.kind === 'one' ? (
       <Row key={e.id} r={e.request} on={e.id === selId} to={to(e.id)} leaving={e.id === leaving} />
@@ -146,7 +281,7 @@ export function Inbox() {
         root={!id}
       />
       <div className="content">
-        <div className={'inbox rq-inbox' + (id ? ' has-sel' : '')}>
+        <div className={'inbox rq-inbox' + (id ? ' has-sel' : '')} ref={folds}>
           <div className="ib-list rq-list" id="list" ref={listRef}>
             {shown.length ? (
               shown.map((e) => row(e))
@@ -174,28 +309,7 @@ export function Inbox() {
               </>
             )}
           </div>
-          {selected?.kind === 'one' ? (
-            <Detail
-              key={selected.id}
-              r={selected.request}
-              phone={phone}
-              onSent={sent}
-              next={after && firstOf(after)}
-              onNext={after && (() => void navigate(to(after.id)))}
-            />
-          ) : selected ? (
-            <AgendaDetail key={selected.id} g={selected} onAllSent={() => groupSent(selected.id)} onEdge={step} />
-          ) : (
-            <div className="ib-detail">
-              <div className="empty">
-                <div>
-                  <Icon name="inbox" />
-                  <h2>{pending.length ? 'Pick a request' : 'All clear'}</h2>
-                  <p>{pending.length ? 'Use J and K to move through the list.' : 'You answered everything.'}</p>
-                </div>
-              </div>
-            </div>
-          )}
+          {detail}
         </div>
       </div>
     </>

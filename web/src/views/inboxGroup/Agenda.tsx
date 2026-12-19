@@ -10,6 +10,7 @@ import { keyGuard } from '../keyGuard'
 import { answerNote, answerSummary, askers } from '../requestGroups'
 import { AnswerText } from '../requests'
 import { neighbour, nextOpenId, openOf, pickAnswer, recommendedPicks } from './groupModel'
+import type { SentAnswer } from '../inboxReceipt'
 import { AnsweredBy, GroupBar, GroupHead, Pips, useAgentNames, useAnswers, useGroupKeys, type Group } from './shared'
 
 /** How long a line takes to open or fold; matches `--ag-reveal` in the stylesheet. */
@@ -24,10 +25,25 @@ export const LineOpen = createContext(false)
  * A · Agenda. One line per request, open one at a time: the line being answered opens in place and
  * folds back to a line when it is answered, the next open one opens after it.
  */
-export function AgendaDetail({ g, onAllSent, onEdge }: { g: Group; onAllSent: () => void; onEdge: (dir: 1 | -1) => void }) {
+export function AgendaDetail({
+  g,
+  onAllSent,
+  onEdge,
+  receipt,
+  closing,
+}: {
+  g: Group
+  /** The last open line was answered, by hand or by "accept all": the answers that closed the group. */
+  onAllSent: (closing: SentAnswer[]) => void
+  onEdge: (dir: 1 | -1) => void
+  /** The receipt of the answer that opened this group, above it. */
+  receipt?: ReactNode
+  /** The group is folding away: nothing in it takes input. */
+  closing?: boolean
+}) {
   const rs = g.requests
   const ids = rs.map((r) => r.id)
-  const { send, undo, undoable, accept } = useAnswers(rs)
+  const { send, undo, undoable, accept, sentOf } = useAnswers(rs)
   const [active, setActive] = useState<string | null>(openOf(rs)[0]?.id ?? null)
   const list = useRef<HTMLDivElement>(null)
   const names = useAgentNames(askers(rs))
@@ -46,15 +62,17 @@ export function AgendaDetail({ g, onAllSent, onEdge }: { g: Group; onAllSent: ()
     setActive(id)
   }
 
-  /** After answering `done`: on to the next open request, or finish when none is left. */
+  /** After answering `done`: on to the next open request, or finish when none is left. Whether it finished. */
   const advance = (from: string, done: string[]) => {
     const left = rs.map((r) => (done.includes(r.id) ? { ...r, state: 'answered' as const } : r))
     const next = nextOpenId(left, from)
-    if (next) moveTo(next, true)
-    else {
-      setActive(null)
-      onAllSent()
+    if (next) {
+      moveTo(next, true)
+      return false
     }
+    setActive(null)
+    onAllSent(sentOf(done))
+    return true
   }
 
   const answer = (r: AgentRequest, a: AnswerDraft) => {
@@ -65,8 +83,8 @@ export function AgendaDetail({ g, onAllSent, onEdge }: { g: Group; onAllSent: ()
       const done = picked.map((r) => r.id)
       // Stay where you are when that request is still open, else go to the first one left.
       const still = rs.find((r) => r.id === active && !done.includes(r.id) && r.state === 'pending')
-      if (still) return
-      advance(active ?? ids[0]!, done)
+      if (still) return false
+      return advance(active ?? ids[0]!, done)
     })
 
   useGroupKeys({
@@ -87,7 +105,8 @@ export function AgendaDetail({ g, onAllSent, onEdge }: { g: Group; onAllSent: ()
   const open = openOf(rs).length
 
   return (
-    <div className="ib-detail">
+    <div className={'ib-detail' + (receipt ? ' has-receipt' : '')} inert={closing || undefined}>
+      {receipt}
       <div className="ib-inner grp ag">
         <GroupHead g={g} />
         <GroupBar rs={rs} accept={acceptAll} />

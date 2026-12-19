@@ -22,13 +22,14 @@ const DRAFT_LABEL = (b: B<'draft'>) => b.label ?? (b.format === 'email' ? 'Email
 
 export function ChoiceCtl({ b, flow, keys = true }: { b: B<'choice'>; flow: Flow; keys?: boolean }) {
   const v = flow.draft.values[b.id]
-  const sel = v?.type === 'choice' ? v.option : undefined
+  const sentValue = flow.sent?.values?.[b.id]
+  const sel = v?.type === 'choice' ? v.option : sentValue?.type === 'choice' ? sentValue.option : undefined
   const direct = sendsOnPick(flow.r)
   return (
     <div className="rq-opts" role="radiogroup" aria-label={b.label ?? flow.r.title}>
       {ordered(b.options).map((o, i) => (
-        <button key={o.id} role="radio" aria-checked={sel === o.id} className={'rq-opt' + (sel === o.id ? ' on' : '')} onClick={() => flow.pick(i)}>
-          {keys ? <Key n={i} /> : <span className="rq-radio" />}
+        <button key={o.id} role="radio" aria-checked={sel === o.id} className={'rq-opt' + (sel === o.id ? ' on' : '') + (flow.sent && sel === o.id ? ' sent' : '')} onClick={() => flow.pick(i)}>
+          {flow.sent && sel === o.id ? <Icon name="check" size="sm" className="rq-sent-ck" /> : keys ? <Key n={i} /> : <span className="rq-radio" />}
           <span className="rq-opt-body">
             <span className="rq-opt-label">
               {o.label}
@@ -326,11 +327,11 @@ export function Decide({ flow, compact }: { flow: Flow; compact?: boolean }) {
       : 'Approve'
   return (
     <div className="rq-decide">
-      <button className="btn" onClick={() => flow.decide(false)} title={b.type === 'approval' ? 'Reject · X' : 'Reject'}>
+      <button className={'btn' + (flow.sent?.approved === false ? ' sent' : '')} onClick={() => flow.decide(false)} title={b.type === 'approval' ? 'Reject · X' : 'Reject'}>
         <Icon name="x" size="sm" />
         Reject
       </button>
-      <button className="btn primary" onClick={() => flow.decide(true)} title="Approve · ⌘↵">
+      <button className={'btn primary' + (flow.sent?.approved ? ' sent' : '')} onClick={() => flow.decide(true)} title="Approve · ⌘↵">
         <Icon name="check" size="sm" />
         {approve}
       </button>

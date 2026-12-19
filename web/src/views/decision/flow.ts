@@ -19,6 +19,8 @@ export type Flow = {
   wordsRef: React.RefObject<HTMLTextAreaElement | null>
   openWords: () => void
   wordsOpen: boolean
+  /** Set once the answer went out: the pressed control shows it for the moment the request stays. `approved` for an approval. */
+  sent: { approved?: boolean; values: AnswerDraft['values'] } | null
 }
 
 /**
@@ -30,8 +32,10 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
   useEffect(() => {
     if (remember) rememberDraft(r.id, draft)
   }, [remember, r.id, draft])
-  const deliver = (req: AgentRequest, body: AnswerDraft) => {
+  const [sent, setSent] = useState<Flow['sent']>(null)
+  const deliver = (req: AgentRequest, body: AnswerDraft, approved?: boolean) => {
     forgetDraft(req.id)
+    setSent({ approved, values: body.values })
     sendTo(req, body)
   }
   const [wordsOpen, setWordsOpen] = useState(false)
@@ -49,7 +53,7 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
 
   const decide = (approved: boolean) => {
     if (!approvalOf(r)) return send()
-    deliver(r, payloadOf(r, draft, approved))
+    deliver(r, payloadOf(r, draft, approved), approved)
   }
 
   const pick = (n: number) => {
@@ -73,7 +77,7 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
     requestAnimationFrame(() => wordsRef.current?.focus())
   }
 
-  return { r, draft, set, setWords, missing, send, decide, pick, wordsRef, openWords, wordsOpen: wordsOpen || !!draft.words }
+  return { r, draft, set, setWords, missing, send, decide, pick, wordsRef, openWords, wordsOpen: wordsOpen || !!draft.words, sent }
 }
 
 export const typing = (t: EventTarget | null) => {

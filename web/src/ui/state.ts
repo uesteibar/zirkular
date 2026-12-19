@@ -6,6 +6,9 @@ import { ALL_GROUPINGS, GROUPINGS, type Grouping } from '../views/board/lanes'
 export const MOBILE_MAX_WIDTH = 760
 export const isMobile = () => window.innerWidth <= MOBILE_MAX_WIDTH
 
+/** Whether motion should be left out: every change is then instant. */
+export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 const PHONE_QUERY = `(max-width: ${MOBILE_MAX_WIDTH}px)`
 const subscribePhone = (notify: () => void) => {
   const q = window.matchMedia(PHONE_QUERY)

@@ -288,37 +288,22 @@ function Withdrawn({ r }: { r: AgentRequest }) {
 }
 
 export type DetailProps = Omit<BodyProps, 'done' | 'readOnly'> & {
-  /** The pending request after this one, for "Next". */
-  next?: AgentRequest
-  onNext?: () => void
+  /** The receipt of the answer that opened this request, above it. */
+  receipt?: ReactNode
+  /** The answer went out and the request is folding away: nothing in it takes input. */
+  closing?: boolean
 }
 
 /** One request in the inbox, read top to bottom. Answered, it shows the answer as sent and stays. */
-export function Detail({ r, next, onNext, phone, keys = true, ...rest }: DetailProps) {
+export function Detail({ r, receipt, closing, phone, keys = true, ...rest }: DetailProps) {
   const showKeys = keys && !phone
   return (
-    <div className="ib-detail rq-a rq-d">
+    <div className={'ib-detail rq-a rq-d' + (receipt ? ' has-receipt' : '')} inert={closing || undefined}>
+      {receipt}
       <div className="rq-a-inner rq-d-inner">
         <Head r={r} keys={showKeys} />
         <h1 className="rq-title">{r.title}</h1>
-        <DecisionBody
-          r={r}
-          phone={phone}
-          keys={keys}
-          {...rest}
-          done={
-            <>
-              {r.answer ? <AnsweredView r={r} a={r.answer} /> : <Withdrawn r={r} />}
-              {next && onNext && (
-                <button className="rq-next" onClick={onNext}>
-                  <Icon name="arrow-right" size="sm" />
-                  Next: {next.title}
-                  {showKeys && <kbd>J</kbd>}
-                </button>
-              )}
-            </>
-          }
-        />
+        <DecisionBody r={r} phone={phone} keys={keys} {...rest} done={r.answer ? <AnsweredView r={r} a={r.answer} /> : <Withdrawn r={r} />} />
       </div>
     </div>
   )

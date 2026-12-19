@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { UNDO_WINDOW_MS, type Undoable } from '../../replica/actions'
+import { UNDO_WINDOW_MS } from '../../replica/actions'
 import { useReplica } from '../../replica/store'
 import type { AgentRequest, AnswerDraft } from '../../replica/types'
 import { path } from '../../shell/routes'
@@ -9,6 +9,7 @@ import { Av, AvLink, NameLink, useMember } from '../../ui/people'
 import { abs, rel, relLong } from '../../ui/time'
 import { showToast } from '../../ui/toast'
 import { keyGuard } from '../keyGuard'
+import type { SentAnswer } from '../inboxReceipt'
 import { answeredCount, askers, type InboxEntry } from '../requestGroups'
 import { sendAnswer } from '../decision/send'
 import { appName } from '../decision/kind'
@@ -164,7 +165,7 @@ export function AnsweredBy({ r }: { r: AgentRequest }) {
   )
 }
 
-type Sent = { handle: Undoable; at: number }
+type Sent = Omit<SentAnswer, 'id'>
 
 /**
  * Sending from a form that shows each answer itself: no toast per answer, an Undo on the line for
@@ -201,19 +202,22 @@ export function useAnswers(rs: AgentRequest[]) {
     const s = sent.current.get(r.id)
     return r.state === 'answered' && !!s && Date.now() - s.at < UNDO_WINDOW_MS
   }
-  const accept = (after?: (picked: AgentRequest[]) => void) => {
+  /** The answers just sent for these requests, as the receipt of a closed group takes them back. */
+  const sentOf = (ids: string[]): SentAnswer[] => ids.flatMap((id) => (sent.current.has(id) ? [{ id, ...sent.current.get(id)! }] : []))
+  /** Sends every recommended pick; `after` says whether that closed the group, which then shows a receipt instead of the toast. */
+  const accept = (after?: (picked: AgentRequest[]) => boolean) => {
     const picks = recommendedPicks(rsRef.current)
     const done = picks.flatMap((p) => {
       const h = send(p.request, pickAnswer(p))
       return h ? [{ r: p.request, h }] : []
     })
     if (!done.length) return
+    if (after?.(done.map((d) => d.r))) return
     showToast(`${done.length} recommended ${done.length === 1 ? 'answer' : 'answers'} sent`, 'check', () => {
       for (const d of done) undo(d.r)
     })
-    after?.(done.map((d) => d.r))
   }
-  return { send, undo, undoable, accept }
+  return { send, undo, undoable, accept, sentOf }
 }
 
 const TYPING = /^(input|textarea|select)$/i
