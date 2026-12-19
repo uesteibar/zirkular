@@ -679,6 +679,16 @@ async fn the_tour_calls_every_tool_the_server_lists() {
         )
         .await;
     assert_eq!(resolved["request"]["answer"]["via"], "elsewhere");
+    assert!(asked.get("hint").is_none());
+    let worded = tour
+        .ok(
+            &forge,
+            "ask_human",
+            json!({"key": key, "to": ana_id, "title": "Which layout?", "blocks": [
+                {"type": "choice", "options": [{"label": "Dense"}, {"label": "Airy"}]}]}),
+        )
+        .await;
+    assert!(worded["hint"].as_str().unwrap().contains("variants"));
 
     // a file on the issue, then on a comment
     let file = tour
