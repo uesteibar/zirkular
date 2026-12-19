@@ -18,8 +18,12 @@ fun PairLinkSheet(vm: PairLinkViewModel) {
     when (val p = shown) {
         is LinkPrompt.Confirm -> ZkConfirmSheet(
             visible = prompt != null,
-            title = "Connect to ${ServerUrl.display(p.server)} as a new device?",
-            message = "This signs this phone out of ${ServerUrl.display(p.current)}.",
+            title = if (p.member != null) "Connect as ${p.member}?" else "Connect to ${ServerUrl.display(p.server)} as a new device?",
+            message = if (p.currentMember != null) {
+                "This signs ${p.currentMember} out of this phone."
+            } else {
+                "This signs this phone out of ${ServerUrl.display(p.current)}."
+            },
             confirmLabel = "Connect",
             onConfirm = vm::connect,
             onDismiss = vm::dismiss,

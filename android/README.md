@@ -32,7 +32,8 @@ the Android Keystore and stored in DataStore. Backups are off. Sign out forgets 
 phone, then revokes the token (`DELETE /api/devices/current`).
 
 A pairing link opened while signed in asks first: *Connect to <server> as a new device? This signs this
-phone out of <current server>.* If its code is for the server and member the phone already is, it says
+phone out of <current server>.* For another member of the same server it asks *Connect as <member>? This
+signs <current member> out of this phone.* If its code is for the member the phone already is, it says
 *This phone is already connected* and changes nothing. The server tells whom a code is for only by
 redeeming it, so a link to the same server is redeemed first, and the token it gave is revoked if it
 goes unused.

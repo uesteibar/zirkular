@@ -15,8 +15,17 @@ import kotlinx.coroutines.launch
 
 /** What the phone asks or says about a pairing link opened while it is signed in. */
 sealed interface LinkPrompt {
-    /** Connect to [server] as a new device, signing out of [current]? Both are base URLs. */
-    data class Confirm(val server: String, val current: String, val busy: Boolean = false) : LinkPrompt
+    /**
+     * Connect to [server] as a new device, signing out of [current]? Both are base URLs. On the
+     * same server, the names of the [member] the link signs in as and of the [currentMember].
+     */
+    data class Confirm(
+        val server: String,
+        val current: String,
+        val member: String? = null,
+        val currentMember: String? = null,
+        val busy: Boolean = false,
+    ) : LinkPrompt
 
     /** The link's code is for the server and member this phone is already signed in as. */
     data object AlreadyConnected : LinkPrompt
@@ -61,7 +70,7 @@ class PairLinkViewModel(private val sessions: SessionRepository) : ViewModel() {
                         prompt = LinkPrompt.AlreadyConnected
                     } else {
                         pending = device
-                        prompt = LinkPrompt.Confirm(target.server, current.server)
+                        prompt = LinkPrompt.Confirm(target.server, current.server, device.member.name, current.member.name)
                     }
                 }
             }

@@ -49,9 +49,9 @@ class PairLinkViewModelTest {
     private fun MockWebServer.reply(code: Int, body: String = "") =
         enqueue(MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build())
 
-    private fun session(token: String, member: String) =
+    private fun session(token: String, member: String, name: String = member) =
         """{"token":"$token","device":{"id":"d_$token","name":"Pixel","platform":"android","created_at":1,"current":true},""" +
-            """"member":{"id":"$member","kind":"human","name":"$member","short":"$member","avatar":"M","created_at":1}}"""
+            """"member":{"id":"$member","kind":"human","name":"$name","short":"$member","avatar":"M","created_at":1}}"""
 
     private fun link(server: String, code: String) = "zirkular://pair?server=${URLEncoder.encode(server, "UTF-8")}&code=$code"
 
@@ -75,7 +75,7 @@ class PairLinkViewModelTest {
         otherBase = other.base()
         val store = SessionStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "s.preferences_pb") }, AesGcmBox { key })
         sessions = SessionRepository(store, OkHttpClient(), scope)
-        here.reply(201, session("zkd_ada", member = "m_ada"))
+        here.reply(201, session("zkd_ada", member = "m_ada", name = "Ada Lovelace"))
         sessions.pair(hereBase, "ADA")
         here.next()
         vm = PairLinkViewModel(sessions)
@@ -131,11 +131,14 @@ class PairLinkViewModelTest {
 
     @Test
     fun `a link for another member of the same server asks first, and Cancel revokes the token the code made`() = runBlocking {
-        here.reply(201, session("zkd_bea", member = "m_bea"))
+        here.reply(201, session("zkd_bea", member = "m_bea", name = "Bea Ortiz"))
         here.reply(204)
 
         vm.open(link(hereBase, "BEA"))
-        assertEquals(LinkPrompt.Confirm(server = hereBase, current = hereBase), awaitPrompt { it != null })
+        assertEquals(
+            LinkPrompt.Confirm(server = hereBase, current = hereBase, member = "Bea Ortiz", currentMember = "Ada Lovelace"),
+            awaitPrompt { it != null },
+        )
         vm.dismiss()
 
         here.next()
