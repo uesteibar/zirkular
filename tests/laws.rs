@@ -3545,10 +3545,10 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
                     })
                 });
             }
-            events::ISSUE_RESTORED => expected.extend(ids_in(&event.payload["attachments"])),
+            events::ISSUE_RESTORED => expected.extend(ids_in(&event.payload["files"])),
             events::PROJECT_RESTORED => {
                 for slice in event.payload["issues"].as_array().into_iter().flatten() {
-                    expected.extend(ids_in(&slice["attachments"]));
+                    expected.extend(ids_in(&slice["files"]));
                 }
             }
             _ => {}
