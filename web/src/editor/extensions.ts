@@ -6,6 +6,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Placeholder } from '@tiptap/extensions'
 import StarterKit from '@tiptap/starter-kit'
 import { DESCRIPTION_PLACEHOLDER } from './placeholder'
+import { fileIdOfUrl } from '../replica/files'
 import { checklistMarker, typedLink, type TypedLink } from './links'
 
 export const MENTION_NODE = 'mention'
@@ -16,6 +17,10 @@ export const ISSUE_NODE = 'issueMention'
 const ISSUE_KEY_AT_START = /^[A-Z][A-Z0-9]{1,9}-\d+(?![\w-])/
 const ISSUE_KEY_ANYWHERE = /(?<![\w-])[A-Z][A-Z0-9]{1,9}-\d+(?![\w-])/
 const ISSUE_KEY_THEN_SPACE = /(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+) $/
+
+export const FILE_NODE = 'issueFile'
+export const FILE_UPLOAD_NODE = 'fileUpload'
+const IMAGE_AT_START = /^!\[([^\]\n]*)\]\(([^)\s]+)\)/
 
 export type DescriptionOptions = {
   /** What an empty editor says. */
@@ -85,6 +90,50 @@ const issueMentionNode = (knownIssue: (key: string) => boolean) =>
       ]
     },
   })
+
+/**
+ * `![alt](url)` of one of the issue's files: an atom in the editor, the same text going back out.
+ * A picture from anywhere else stays the text it was: nothing the editor does may drop an address.
+ */
+export const IssueFileNode = Node.create({
+  name: FILE_NODE,
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes: () => ({ src: { default: '' }, alt: { default: '' } }),
+  parseHTML: () => [{ tag: 'span[data-file]' }],
+  renderHTML: ({ node }) => ['span', { 'data-file': node.attrs.src }, node.attrs.alt],
+  markdownTokenName: FILE_NODE,
+  markdownTokenizer: {
+    name: FILE_NODE,
+    level: 'inline',
+    start: (src) => src.indexOf('!['),
+    tokenize: (src) => {
+      const m = IMAGE_AT_START.exec(src)
+      if (!m) return undefined
+      return fileIdOfUrl(m[2]!) ? { type: FILE_NODE, raw: m[0], alt: m[1], src: m[2] } : { type: 'text', raw: m[0], text: m[0] }
+    },
+  },
+  parseMarkdown: (token) => {
+    const t = token as unknown as { src: string; alt: string }
+    return { type: FILE_NODE, attrs: { src: t.src, alt: t.alt } }
+  },
+  renderMarkdown: (node) => `![${node.attrs?.alt ?? ''}](${node.attrs?.src})`,
+})
+
+/** A file still going up, standing where it will appear. It is never written out: a save in the meantime holds nothing of it. */
+export const FileUploadNode = Node.create({
+  name: FILE_UPLOAD_NODE,
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: false,
+  addAttributes: () => ({ token: { default: '' }, name: { default: '' } }),
+  parseHTML: () => [],
+  renderHTML: ({ node }) => ['span', { 'data-upload': node.attrs.token }, node.attrs.name],
+  renderMarkdown: () => '',
+})
 
 const BULLET_ITEM = 'listItem'
 const TASK_ITEM = 'taskItem'
@@ -167,6 +216,8 @@ export const descriptionExtensions = ({ knownIssue = () => true, placeholder = D
   ChecklistFromBullet,
   MentionNode,
   issueMentionNode(knownIssue),
+  IssueFileNode,
+  FileUploadNode,
   TypedLinks,
   CodeLanguageLabel,
   Placeholder.configure({ placeholder }),

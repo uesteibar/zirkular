@@ -53,3 +53,28 @@ describe('the description editor reads and writes the stored Markdown', () => {
     expect(doc.match(/"type":"issueMention"/g)).toHaveLength(1)
   })
 })
+
+describe('files of the issue in the editor', () => {
+  const shot = '![the shot](/api/attachments/a_ef1a8a4c6ae9/shot.png)'
+
+  it('keeps a picture of an issue file as it was written, and as a node, not text', () => {
+    expect(roundTrip(`Look:\n\n${shot}`)).toBe(`Look:\n\n${shot}`)
+    expect(JSON.stringify(manager().parse(shot))).toContain('"type":"issueFile"')
+  })
+
+  it('keeps a picture in the middle of a sentence where it is', () => {
+    expect(roundTrip(`before ${shot} after`)).toBe(`before ${shot} after`)
+  })
+
+  it('keeps a picture from anywhere else as the text it was, so saving the description loses nothing', () => {
+    const md = '![cat](https://x.test/cat.png)'
+    expect(roundTrip(md)).toContain('https://x.test/cat.png')
+    expect(JSON.stringify(manager().parse(md))).not.toContain('"type":"issueFile"')
+  })
+
+  it('writes nothing for a file still going up, so a save in the meantime holds no half-made text', () => {
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a ' }, { type: 'fileUpload', attrs: { token: 'u1' } }, { type: 'text', text: ' b' }] }] }
+    expect(manager().serialize(doc).trim()).toBe('a  b')
+  })
+})
+
