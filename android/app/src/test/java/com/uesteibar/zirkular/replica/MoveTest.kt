@@ -31,7 +31,7 @@ class MoveTest {
         val plan = planMove(r, "D", Drop(status = todo, before = "B", after = "A"))!!
         assertEquals(MoveBody(status = todo, before = "B", after = "A"), plan.move)
         assertNull(plan.patch)
-        assertTrue(plan.rank!! > "D" && plan.rank!! < "M")
+        assertTrue(plan.rank!! > "D" && plan.rank < "M")
     }
 
     @Test
