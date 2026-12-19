@@ -267,6 +267,7 @@ def status_label(status):
         "backlog": "Backlog",
         "todo": "Todo",
         "in_progress": "In progress",
+        "waiting": "Waiting",
         "in_review": "In review",
         "done": "Done",
         "canceled": "Canceled",

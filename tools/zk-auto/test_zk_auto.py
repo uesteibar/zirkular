@@ -441,6 +441,14 @@ class StartTests(ZkAutoCase):
         self.once("--max-running", "1")
         self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-2/claim"])
 
+    def test_an_issue_in_waiting_is_never_started(self):
+        self.board.add_issue("ZIR-1", status="waiting")
+        self.board.add_issue("ZIR-2")
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.once()
+        self.wait_chats(1)
+        self.assertEqual([c["path"] for c in self.board.calls("POST", "/claim")], ["/api/issues/ZIR-2/claim"])
+
     def test_project_filter_limits_the_issues_it_picks(self):
         self.board.add_issue("ZIR-1")
         self.board.add_issue("BLD-1")

@@ -352,6 +352,8 @@ class ZkWaitTests(unittest.TestCase):
              "ZIR-1 · resumed by Unai"),
             ("status", lambda s: s.set_status("ZIR-1", "backlog", "u_unai"),
              "ZIR-1 · moved to Backlog by Unai"),
+            ("waiting", lambda s: s.set_status("ZIR-1", "waiting", "u_unai"),
+             "ZIR-1 · moved to Waiting by Unai"),
             ("release", lambda s: s.release("ZIR-1", actor="u_unai"),
              "ZIR-1 · claim released by Unai"),
             ("delete", lambda s: s.delete_issue("ZIR-1", "u_unai"),
