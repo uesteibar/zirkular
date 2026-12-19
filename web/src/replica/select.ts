@@ -3,6 +3,7 @@ import type { AgentRequest, Issue, Member, Replica, Status } from './types'
 export const STATUS_LABEL: Record<Status, string> = {
   in_review: 'In review',
   in_progress: 'In progress',
+  waiting: 'Waiting',
   todo: 'Todo',
   backlog: 'Backlog',
   done: 'Done',
@@ -10,9 +11,9 @@ export const STATUS_LABEL: Record<Status, string> = {
 }
 
 /** The order of the list view and of the status menu. */
-export const LIST_ORDER: Status[] = ['in_review', 'in_progress', 'todo', 'backlog', 'done', 'canceled']
+export const LIST_ORDER: Status[] = ['in_review', 'waiting', 'in_progress', 'todo', 'backlog', 'done', 'canceled']
 /** The order the status menu offers. */
-export const STATUS_FLOW: Status[] = ['backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled']
+export const STATUS_FLOW: Status[] = ['backlog', 'todo', 'in_progress', 'waiting', 'in_review', 'done', 'canceled']
 
 const DONE_RECENT_MS = 24 * 60 * 60 * 1000
 

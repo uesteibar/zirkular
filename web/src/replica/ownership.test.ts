@@ -29,6 +29,8 @@ describe('ownership', () => {
     expect(mayMoveTo(r, issue(r), 'h1', 'backlog')).toBe(true)
     expect(mayMoveTo(r, issue(r), 'h1', 'in_review')).toBe(false)
     expect(mayMoveTo(r, issue(r), 'a1', 'in_review')).toBe(true)
+    expect(mayMoveTo(r, issue(r), 'h1', 'waiting')).toBe(false)
+    expect(mayMoveTo(r, issue(r), 'a1', 'waiting')).toBe(true)
   })
 
   it('says what the server says', () => {

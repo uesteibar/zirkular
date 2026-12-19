@@ -3,7 +3,7 @@ import { projectsPersonalFirst } from '../../replica/personal'
 import { everyEpic } from '../../replica/select'
 import type { Issue, Replica, Status } from '../../replica/types'
 
-export const BOARD_COLUMNS: Status[] = ['backlog', 'todo', 'in_progress', 'in_review', 'done']
+export const BOARD_COLUMNS: Status[] = ['backlog', 'todo', 'in_progress', 'waiting', 'in_review', 'done']
 
 export const GROUPINGS = ['none', 'epic', 'assignee'] as const
 /** The rows of the all-projects page: a project's own page has no use for `project`, and that page no use for `epic`. */

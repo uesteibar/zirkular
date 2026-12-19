@@ -103,6 +103,8 @@ export type IssuePatch = {
   remove_links?: LinkArg[]
   /** With a Done or Canceled `status`: close the open sub-issues the caller may move. */
   close_sub_issues?: boolean
+  /** With a move into Waiting: what is awaited, and from whom. The server posts it as a comment. */
+  note?: string
 }
 
 /** The body of `POST /api/issues`. */
@@ -116,7 +118,7 @@ export type NewIssue = {
   labels?: string[]
 }
 
-export type MoveBody = { status?: Status; before?: string; after?: string }
+export type MoveBody = { status?: Status; before?: string; after?: string; note?: string }
 
 export type InviteInfo = {
   valid: boolean

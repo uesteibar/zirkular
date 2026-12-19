@@ -1,6 +1,6 @@
 export type MemberKind = 'human' | 'agent'
 
-export type Status = 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | 'canceled'
+export type Status = 'backlog' | 'todo' | 'in_progress' | 'waiting' | 'in_review' | 'done' | 'canceled'
 
 export type Member = {
   id: string

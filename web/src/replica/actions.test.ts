@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, pickAllowedAgent, renameEpic, renameProject, setDueDate, updateIssue } from './actions'
+import { removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setDueDate, updateIssue } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, settledRequest, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
 import { useToast } from '../ui/toast'
+import { dismissWaitingAsk, useWaitingAsk } from './waiting'
 
 const created: LogEvent = {
   seq: 1,
@@ -419,5 +420,77 @@ describe('the picture of the signed-in person', () => {
     toast.undo!()
     expect(picture()).toBe(OLD)
     expect(send).toHaveBeenLastCalledWith('u1', { avatar_image: OLD })
+  })
+})
+
+describe('moving into Waiting', () => {
+  const comment: LogEvent = { seq: 3, at: 3_000, actor: 'u1', kind: 'comment.created', issue_key: 'ZIR-1', payload: { id: 'c1', body: 'The deploy, from ops', mentions: [], attachments: [] } }
+  const moved: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'issue.updated', issue_key: 'ZIR-1', payload: { status: { from: 'todo', to: 'waiting' } } }
+  const statusOf = () => useReplica.getState().view.issues['ZIR-1']!.status
+  const asked = () => useWaitingAsk.getState().ask
+
+  beforeEach(() => {
+    const base = applyEvents(EMPTY_REPLICA, [created])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+    useToast.setState({ toast: null })
+    dismissWaitingAsk()
+  })
+  afterEach(() => dismissWaitingAsk())
+
+  it('a status change asks for the note first and sends nothing until it is given', async () => {
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [moved, comment] })
+    expect(await updateIssue('ZIR-1', { status: 'waiting' })).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    expect(statusOf()).toBe('todo')
+    expect(asked()?.key).toBe('ZIR-1')
+
+    await asked()!.send('The deploy, from ops')
+    expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'waiting', note: 'The deploy, from ops' })
+  })
+
+  it('a board drop asks too, and sends the note with the move', async () => {
+    const send = vi.spyOn(api, 'moveIssue').mockResolvedValue({ events: [moved, comment] } as never)
+    expect(await moveIssue('ZIR-1', { status: 'waiting' })).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    expect(statusOf()).toBe('todo')
+
+    await asked()!.send('The deploy, from ops')
+    expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'waiting', note: 'The deploy, from ops' })
+    expect(statusOf()).toBe('waiting')
+  })
+
+  it('Undo is a real move back to where it was, with no note', async () => {
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [moved, comment] })
+    await updateIssue('ZIR-1', { status: 'waiting', note: 'The deploy, from ops' })
+    receiveEvents([moved, comment])
+    send.mockClear()
+    useToast.getState().toast!.undo!()
+    expect(statusOf()).toBe('todo')
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'todo' }))
+  })
+
+  it('leaving Waiting and a move to any other status ask for nothing', async () => {
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
+    await updateIssue('ZIR-1', { status: 'in_review' })
+    expect(asked()).toBeNull()
+    expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'in_review' })
+
+    const base = applyEvents(EMPTY_REPLICA, [created, moved])
+    useReplica.setState({ base, view: base, overlays: [] })
+    send.mockClear()
+    await updateIssue('ZIR-1', { status: 'todo' })
+    expect(asked()).toBeNull()
+    expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'todo' })
+  })
+
+  it('an issue an agent owns is refused as owned, not asked about', async () => {
+    const agent = { id: 'a1', kind: 'agent', name: 'Tenex', short: 'Tenex' } as Member
+    const base = applyEvents({ ...EMPTY_REPLICA, members: { a1: agent } }, [created, { ...moved, payload: { assignee: { from: null, to: 'a1' } } }])
+    useReplica.setState({ base, view: base, overlays: [] })
+    const send = vi.spyOn(api, 'updateIssue')
+    expect(await updateIssue('ZIR-1', { status: 'waiting' })).toBe(false)
+    expect(asked()).toBeNull()
+    expect(send).not.toHaveBeenCalled()
   })
 })

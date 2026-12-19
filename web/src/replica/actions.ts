@@ -5,6 +5,7 @@ import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './st
 import { standingHandler } from './standing'
 import { projectIssues } from './select'
 import { planMove, type Drop } from './move'
+import { askWaitingNote, entersWaiting } from './waiting'
 import { KIND, type IssueSlice } from './reducer'
 import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
 import type { AgentAccess, AnswerDraft, Issue, Replica, Status } from './types'
@@ -46,16 +47,29 @@ function refusedAsOwned(issue: Issue, status: Status | undefined): boolean {
  */
 export const statusGate: { current: ((key: string, status: Status) => boolean) | null } = { current: null }
 
+/** A move into Waiting waits for its note: the prompt sends the same move again with it. */
+function askForNote(key: string, send: (note: string) => Promise<boolean>): false {
+  askWaitingNote({ key, send })
+  return false
+}
+
+/** After a move into Waiting: Undo is a real move back with no note. The comment stays. */
+function offerBack(key: string, from: Status) {
+  showToast(`${key} moved to Waiting`, 'check', () => void updateIssue(key, { status: from }))
+}
+
 export async function updateIssue(key: string, p: IssuePatch): Promise<boolean> {
   const issue = view().issues[key]
   if (!issue) return false
   if (refusedAsOwned(issue, p.status)) return false
   if (p.status && statusGate.current?.(key, p.status)) return false
+  if (p.note === undefined && entersWaiting(issue, p.status)) return askForNote(key, (note) => updateIssue(key, { ...p, note }))
   const d = delta(issue, p)
   // Only what really changes goes out, like the server's own no-op rule.
   for (const f of Object.keys(d)) if (JSON.stringify(d[f]!.from) === JSON.stringify(d[f]!.to)) delete d[f]
   if (!Object.keys(d).length) return true
   const ok = await commit([localEvent(me(), KIND.issueUpdated, key, d)], () => api.updateIssue(key, p))
+  if (ok && p.note !== undefined) offerBack(key, issue.status)
   const to = p.assignee_id && view().members[p.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
   return ok
@@ -260,22 +274,24 @@ export async function removePicture(): Promise<string | null> {
  * A drop on the board or the list: one `move` call for status and place, and a
  * PATCH when the lane also changes the epic or the assignee. Shown at once.
  */
-export async function moveIssue(key: string, drop: Drop): Promise<boolean> {
+export async function moveIssue(key: string, drop: Drop, note?: string): Promise<boolean> {
   const issue = view().issues[key]
   const plan = issue && planMove(view(), key, drop)
   if (!issue || !plan) return false
   if (refusedAsOwned(issue, plan.move?.status)) return false
   if (plan.move?.status && statusGate.current?.(key, plan.move.status)) return false
+  if (note === undefined && entersWaiting(issue, plan.move?.status)) return askForNote(key, (n) => moveIssue(key, drop, n))
   const local = []
   const changes = delta(issue, { ...plan.patch, ...(plan.move?.status ? { status: plan.move.status } : {}) })
   if (Object.keys(changes).length) local.push(localEvent(me(), KIND.issueUpdated, key, changes))
   if (plan.move && plan.rank !== null) local.push(localEvent(me(), KIND.issueRanked, key, { rank: plan.rank }))
   const send = async () => {
-    const events = plan.move ? (await api.moveIssue(key, plan.move)).events : []
+    const events = plan.move ? (await api.moveIssue(key, note === undefined ? plan.move : { ...plan.move, note })).events : []
     if (plan.patch) events.push(...(await api.updateIssue(key, plan.patch)).events)
     return { events }
   }
   const ok = await commit(local, send)
+  if (ok && note !== undefined) offerBack(key, issue.status)
   const to = plan.patch?.assignee_id && view().members[plan.patch.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
   return ok

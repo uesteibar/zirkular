@@ -51,6 +51,8 @@ const STATUS_SVG: Record<Status, string> = {
   todo: '<circle cx="7" cy="7" r="5.6" fill="none" stroke="#8b8b94" stroke-width="1.5"/>',
   in_progress:
     '<circle cx="7" cy="7" r="5.6" fill="none" stroke="#52525b" stroke-width="1.5"/><path d="M7 3.4A3.6 3.6 0 0 1 7 10.6Z" fill="#52525b"/>',
+  waiting:
+    '<circle cx="7" cy="7" r="5.6" fill="none" stroke="#52525b" stroke-width="1.5"/><path d="M7 4v3.2l2 1.2" fill="none" stroke="#52525b" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
   in_review:
     '<circle cx="7" cy="7" r="5.6" fill="none" stroke="#3f3f46" stroke-width="1.5"/><path d="M7 3.4A3.6 3.6 0 1 1 3.4 7H7Z" fill="#3f3f46"/>',
   done: '<circle cx="7" cy="7" r="6.3" fill="#27272a"/><path d="M4.4 7.2l1.8 1.8 3.5-3.7" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
