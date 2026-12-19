@@ -11,7 +11,7 @@ export function NotFound() {
           <div>
             <h2>Nothing here</h2>
             <p>
-              <Link to={path.inbox()}>Go to the inbox</Link>
+              <Link to={path.decisions()}>Go to Decisions</Link>
             </p>
           </div>
         </div>

@@ -46,7 +46,7 @@ type Closing = { entry: InboxEntry; request?: AgentRequest; holdMs: number }
 
 const viewerOpen = () => !!document.querySelector('.rq-viewer')
 
-export function Inbox() {
+export function Decisions() {
   const { id } = useParams()
   const navigate = useNavigate()
   const me = useSession((s) => s.member!.id)
@@ -72,7 +72,7 @@ export function Inbox() {
   const shown = gone ? [...pending, gone] : pending
   const selected = id ? entryFor(id, [...pending, ...answered], requests, me) : !isMobile() ? pending[0] : undefined
   const selId = selected?.id
-  const to = (target?: string) => path.inbox(target)
+  const to = (target?: string) => path.decisions(target)
   const collapse = (entryId: string, then: () => void) => {
     setLeaving(entryId)
     // The collapse runs on the item the list still shows.
@@ -107,7 +107,7 @@ export function Inbox() {
     setClosed({ ...c, n: ++closes.current, to })
     if (reducedMotion()) keyGuard.focusMoved(Date.now())
     else setClosing(closingNow)
-    void navigate(to ? path.inbox(to) : phone ? path.inbox(c.entryId) : path.inbox(), { replace: true })
+    void navigate(to ? path.decisions(to) : phone ? path.decisions(c.entryId) : path.decisions(), { replace: true })
     collapse(c.entryId, () => {})
   }
   const answerOne = (r: AgentRequest, body: AnswerDraft) => {
@@ -213,13 +213,13 @@ export function Inbox() {
     id && view ? (
       <>
         <Link className="hide-m" to={to()}>
-          Inbox
+          Decisions
         </Link>
         <span className="sep hide-m">/</span>
         <b>{asker && <Short id={asker} />}</b>
       </>
     ) : (
-      <b>Inbox</b>
+      <b>Decisions</b>
     )
   const counter =
     view?.kind === 'group' ? (
@@ -258,7 +258,7 @@ export function Inbox() {
         {receipt}
         <div className="empty">
           <div>
-            <Icon name="inbox" />
+            <Icon name="split" />
             <h2>{pending.length ? 'Pick a request' : 'All clear'}</h2>
             <p>{pending.length ? 'Use J and K to move through the list.' : 'You answered everything.'}</p>
           </div>
@@ -288,7 +288,7 @@ export function Inbox() {
             ) : (
               <div className="empty" style={{ height: 'auto', padding: '56px 24px' }}>
                 <div>
-                  <Icon name="inbox" />
+                  <Icon name="split" />
                   <h2>Nothing needs you</h2>
                   <p>Agent requests land here.</p>
                 </div>

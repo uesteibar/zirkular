@@ -3,8 +3,10 @@ import { DEFAULT_TAB, tabAt } from './tabs'
 
 describe('tabAt', () => {
   it.each([
+    ['/decisions', 'decisions'],
+    ['/decisions/r_1', 'decisions'],
     ['/inbox', 'inbox'],
-    ['/inbox/r1', 'inbox'],
+    ['/inbox/ZIR-1', 'inbox'],
     ['/my', 'my'],
     ['/projects', 'projects'],
     ['/project/p1', 'projects'],

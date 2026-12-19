@@ -50,7 +50,7 @@ export function GroupRow({ g, on, done, leaving }: { g: Group; on: boolean; done
   const newest = Math.max(...g.requests.map((r) => (done ? (r.answer?.at ?? r.created_at) : r.created_at)))
   return (
     <div className="ib-group" data-item={g.id} aria-hidden={leaving || undefined}>
-      <Link className={'ib-item group' + (on ? ' on' : '') + (done ? ' done' : '')} to={path.inbox(g.id)}>
+      <Link className={'ib-item group' + (on ? ' on' : '') + (done ? ' done' : '')} to={path.decisions(g.id)}>
         {second ? (
           <span className="ib-stack">
             <Av member={first} size="s16" />

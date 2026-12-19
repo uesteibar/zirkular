@@ -4,6 +4,8 @@ import { DEFAULT_TAB, tabAt, type Tab } from './tabs'
 import { useReplica } from '../replica/store'
 import { archivedEpics, everyEpic, projectEpics, sortedProjects } from '../replica/select'
 import { pendingRowCount } from '../views/requestGroups'
+import { unreadCount } from '../views/inbox/rows'
+import { useInbox } from '../views/inbox/store'
 import { useSession } from '../session'
 import { Icon } from '../ui/icons'
 import { AvById } from '../ui/people'
@@ -43,11 +45,14 @@ export function Count({ n }: { n: number }) {
   ) : null
 }
 
-export function useInboxCount() {
+export function useDecisionsCount() {
   const me = useSession((s) => s.member!.id)
-  // One row per issue group, as the inbox list shows it.
+  // One row per issue group, as the Decisions list shows it.
   return useReplica((s) => pendingRowCount(Object.values(s.view.requests), me))
 }
+
+/** Unread rows of my Inbox. */
+const useInboxCount = () => useInbox((s) => unreadCount(s.rows))
 
 type Build = { sha: string; built_at: string }
 
@@ -164,6 +169,7 @@ export function Sidebar() {
   const view = useReplica((s) => s.view)
   const { pathname } = useLocation()
   const { projOpen, toggleProject, setPalette, sectionsClosed } = useUi()
+  const decisions = useDecisionsCount()
   const inbox = useInboxCount()
   const on = (p: string, end = false) => !!matchPath({ path: p, end }, pathname)
   const personal = personalProject(view.projects, me.id)
@@ -181,7 +187,14 @@ export function Sidebar() {
           <Icon name="square-pen" />
         </button>
       </div>
-      <Link className={cls(on('/inbox'))} to={path.inbox()}>
+      <Link className={cls(on(path.decisions()))} to={path.decisions()}>
+        <Icon name="split" />
+        <span>Decisions</span>
+        <span className="end">
+          <Count n={decisions} />
+        </span>
+      </Link>
+      <Link className={cls(on(path.inbox()))} to={path.inbox()}>
         <Icon name="inbox" />
         <span>Inbox</span>
         <span className="end">
@@ -370,6 +383,7 @@ function RenameRow({ project: p }: { project: Project }) {
 
 export function Tabbar() {
   const { pathname } = useLocation()
+  const decisions = useDecisionsCount()
   const inbox = useInboxCount()
   // An issue belongs to the tab the user came from; opened from nowhere, to Projects.
   const origin = useRef<Tab>(DEFAULT_TAB)
@@ -385,6 +399,7 @@ export function Tabbar() {
   )
   return (
     <nav className="tabbar" aria-label="Sections">
+      {tab('decisions', path.decisions(), 'split', 'Decisions', <Count n={decisions} />)}
       {tab('inbox', path.inbox(), 'inbox', 'Inbox', <Count n={inbox} />)}
       {tab('my', path.my, 'user-round', 'My issues')}
       {tab('projects', path.projects, 'box', 'Projects')}

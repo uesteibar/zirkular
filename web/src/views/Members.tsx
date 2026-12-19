@@ -154,7 +154,7 @@ export function Member() {
                     className="row"
                     key={r.id}
                     role="link"
-                    onClick={() => void navigate(r.to === me ? path.inbox(r.id) : path.issue(r.issue_key))}
+                    onClick={() => void navigate(r.to === me ? path.decisions(r.id) : path.issue(r.issue_key))}
                   >
                     <Icon name={kindOf(r).icon} size="sm" />
                     <span className="key">{r.issue_key}</span>

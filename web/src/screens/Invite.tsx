@@ -36,7 +36,7 @@ export function Invite() {
     try {
       const member = await api.acceptInvite(code, { name: name.trim(), email: email.trim(), password })
       useSession.getState().adopt(member)
-      void navigate(path.inbox(), { replace: true })
+      void navigate(path.decisions(), { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not accept the invite')
       setBusy(false)

@@ -5,8 +5,10 @@ import { useSession } from './session'
 import { Invite } from './screens/Invite'
 import { Login } from './screens/Login'
 import { Shell } from './shell/Shell'
+import { path } from './shell/routes'
 import { AllProjects } from './views/AllProjects'
-import { Inbox } from './views/Inbox'
+import { Decisions } from './views/Decisions'
+import { Inbox } from './views/inbox/Inbox'
 import { Issue } from './views/Issue'
 import { MyIssues, Projects } from './views/Lists'
 import { ArchivedEpics } from './views/ArchivedEpics'
@@ -27,8 +29,9 @@ export function App() {
         <Route path="/invite/:code" element={<Invite />} />
         {status === 'signed-in' ? (
           <Route element={<Shell />}>
-            <Route index element={<Navigate to="/inbox" replace />} />
-            <Route path="inbox/:id?" element={<Inbox />} />
+            <Route index element={<Navigate to={path.decisions()} replace />} />
+            <Route path="decisions/:id?" element={<Decisions />} />
+            <Route path="inbox/:key?" element={<Inbox />} />
             <Route path="my" element={<MyIssues />} />
             <Route path="all" element={<AllProjects />} />
             <Route path="projects" element={<Projects />} />

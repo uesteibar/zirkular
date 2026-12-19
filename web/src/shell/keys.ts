@@ -18,8 +18,10 @@ const SELECTED = 'sel'
 const HOVERABLE = '.row[data-key], .kcard[data-key]'
 
 const isIssueRoute = (p: string) => !!matchPath('/issue/:key', p)
+/** Pages that handle their own keys, Esc included. */
+const OWN_KEYS = [path.decisions(), path.inbox()]
 
-/** The app-wide keyboard shortcuts. Views with their own keys (the inbox) handle those themselves. */
+/** The app-wide keyboard shortcuts. Views with their own keys (Decisions, the Inbox) handle those themselves. */
 export function useGlobalKeys() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -68,6 +70,7 @@ export function useGlobalKeys() {
       const route = here.current
       if (goPending.current) {
         goPending.current = false
+        if (e.key === 'd') void navigate(path.decisions())
         if (e.key === 'i') void navigate(path.inbox())
         if (e.key === 'm') void navigate(path.my)
         return
@@ -86,11 +89,11 @@ export function useGlobalKeys() {
         const m = matchPath('/issue/:key', route)
         if (m) {
           const i = useReplica.getState().view.issues[m.params.key!]
-          void navigate(i ? path.project(i.project_id, i.epic_id) : path.inbox())
-        } else if (matchPath('/inbox/:id', route)) void navigate(path.inbox())
+          void navigate(i ? path.project(i.project_id, i.epic_id) : path.decisions())
+        } else if (matchPath('/decisions/:id', route)) void navigate(path.decisions())
         return
       }
-      if (route.startsWith('/inbox')) return
+      if (OWN_KEYS.some((p) => route.startsWith(p))) return
 
       const issueKey = isIssueRoute(route) ? matchPath('/issue/:key', route)!.params.key! : hover.current
       const kind = PROPERTY_KEYS[e.key]

@@ -1,13 +1,14 @@
 import { matchPath } from 'react-router'
 import { path } from './routes'
 
-export type Tab = 'inbox' | 'my' | 'projects' | 'members'
+export type Tab = 'decisions' | 'inbox' | 'my' | 'projects' | 'members'
 
 /** Where an issue opened from nowhere in particular is filed. */
 export const DEFAULT_TAB: Tab = 'projects'
 
 const TAB_PATHS: [Tab, string[]][] = [
-  ['inbox', ['/inbox']],
+  ['decisions', [path.decisions()]],
+  ['inbox', [path.inbox()]],
   ['my', [path.my]],
   ['projects', [path.projects, '/project', path.all]],
   ['members', [path.members, '/member']],
