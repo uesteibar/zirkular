@@ -1034,6 +1034,7 @@ impl CommandSpec {
                     .map(|n| format!("@{{{}}}", member(*n)))
                     .collect();
                 Command::CreateComment {
+                    attachments: vec![],
                     issue_key: issue(*i),
                     body: format!("{text} {}", tokens.join(" ")),
                 }

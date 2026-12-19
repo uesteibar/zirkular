@@ -23,8 +23,9 @@ use crate::events::{
     ProjectAgentAccess,
 };
 use crate::model::{
-    AgentAccess, Code, CodeKind, Command, Effect, Epic, Event, Issue, IssueLink, Kind, LaneEntry,
-    Member, MemberId, NewEvent, Project, ReleaseReason, Request, Status, SYSTEM_ACTOR,
+    AgentAccess, Attachment, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue,
+    IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, Project, ReleaseReason, Request,
+    Status, SYSTEM_ACTOR,
 };
 use crate::store::{Hidden, IssueFilter, Tx};
 
@@ -472,6 +473,24 @@ impl Tx for Masked<'_> {
     }
     fn issue(&mut self, key: &str) -> Result<Option<Issue>> {
         Ok(self.tx.issue(key)?.filter(|i| !self.hidden.issue(&i.key)))
+    }
+    fn comment(&mut self, id: &str) -> Result<Option<Comment>> {
+        Ok(self
+            .tx
+            .comment(id)?
+            .filter(|c| !self.hidden.issue(&c.issue_key)))
+    }
+    fn attachment(&mut self, id: &str) -> Result<Option<Attachment>> {
+        Ok(self
+            .tx
+            .attachment(id)?
+            .filter(|a| !self.hidden.issue(&a.issue_key)))
+    }
+    fn issue_attachments(&mut self, key: &str) -> Result<Vec<Attachment>> {
+        if self.hidden.issue(key) {
+            return Ok(vec![]);
+        }
+        self.tx.issue_attachments(key)
     }
     fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>> {
         if self.hidden.issue(key) {

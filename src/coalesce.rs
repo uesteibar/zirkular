@@ -310,6 +310,7 @@ mod tests {
                 &self.store,
                 by,
                 Command::CreateComment {
+                    attachments: vec![],
                     issue_key: self.key.clone(),
                     body: "hi".into(),
                 },

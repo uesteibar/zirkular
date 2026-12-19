@@ -205,6 +205,7 @@ pub fn snapshot_for(conn: &Connection, viewer: &str) -> Result<Snapshot> {
     snapshot.issues.retain(|i| !hidden.issue(&i.key));
     snapshot.comments.retain(|c| !hidden.issue(&c.issue_key));
     snapshot.requests.retain(|r| !hidden.issue(&r.issue_key));
+    snapshot.attachments.retain(|a| !hidden.issue(&a.issue_key));
     // Links stay inside one project, so one end says where both are. A mention
     // crosses projects: it is hidden when either end is.
     snapshot.links.retain(|l| !hidden.issue(&l.from));
@@ -374,6 +375,7 @@ mod tests {
         team.run(
             &team.agent(),
             Command::CreateComment {
+                attachments: vec![],
                 issue_key: team.issue.clone(),
                 body: "On it".into(),
             },

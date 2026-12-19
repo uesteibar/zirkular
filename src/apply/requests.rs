@@ -750,6 +750,7 @@ mod tests {
         team.run(
             &team.agent(),
             Command::CreateComment {
+                attachments: vec![],
                 issue_key: team.issue.clone(),
                 body: "still working".into(),
             },

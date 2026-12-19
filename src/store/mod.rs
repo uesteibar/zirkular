@@ -8,8 +8,8 @@ use crate::attachments::{Attachment, Files};
 use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
-    Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueLink, LaneEntry, Member, MemberId,
-    Mention, NewEvent, Project, ProjectId, Request, RequestState, Status,
+    Attachment, Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueLink, LaneEntry, Member,
+    MemberId, Mention, NewEvent, Project, ProjectId, Request, RequestState, Status,
 };
 
 pub use sqlite::SqliteStore;
@@ -35,6 +35,10 @@ pub trait Tx {
     fn issues_where(&mut self, filter: &IssueFilter) -> Result<Vec<Issue>>;
     /// The links an issue is in, either way round.
     fn issue_links(&mut self, key: &str) -> Result<Vec<IssueLink>>;
+    fn comment(&mut self, id: &str) -> Result<Option<Comment>>;
+    fn attachment(&mut self, id: &str) -> Result<Option<Attachment>>;
+    /// The files of an issue, in the order they were added.
+    fn issue_attachments(&mut self, key: &str) -> Result<Vec<Attachment>>;
     /// The issue and everything that hangs off it, as a delete takes it.
     fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>>;
     /// The epics of a project, oldest first.
@@ -100,6 +104,13 @@ pub trait Store: Send + Sync + 'static {
     fn codes(&self) -> Result<Vec<(String, Code)>>;
     /// Comments of an issue in the order they were written.
     fn comments(&self, issue_key: &str) -> Result<Vec<Comment>>;
+    /// One attachment's metadata, if it is on a live issue.
+    fn attachment(&self, id: &str) -> Result<Option<Attachment>>;
+    /// Attachments of an issue in the order they were added.
+    fn attachments(&self, issue_key: &str) -> Result<Vec<Attachment>>;
+    /// Content hashes that must stay on disk: those of live attachments and of
+    /// the ones a delete or a removal since `since` could still bring back.
+    fn kept_hashes(&self, since: i64) -> Result<std::collections::HashSet<String>>;
     /// What happened to an issue, oldest first. Reordering is left out.
     fn issue_history(&self, issue_key: &str) -> Result<Vec<Event>>;
 
@@ -211,6 +222,7 @@ pub struct Snapshot {
     pub requests: Vec<Request>,
     pub links: Vec<IssueLink>,
     pub mentions: Vec<Mention>,
+    pub attachments: Vec<Attachment>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

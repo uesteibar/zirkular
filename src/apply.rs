@@ -6,6 +6,7 @@
 //! `decide`.
 
 mod access;
+mod issue_files;
 mod claims;
 #[cfg(test)]
 pub(crate) mod fixtures;
@@ -260,9 +261,33 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             ttl_secs,
         } => claims::claim_issue(tx, who, now, key, session, label.as_deref(), *ttl_secs),
         Command::ReleaseIssue { key } => claims::release_issue(tx, who, now, key),
-        Command::CreateComment { issue_key, body } => {
-            tracker::create_comment(tx, who, now, issue_key, body)
-        }
+        Command::CreateComment {
+            issue_key,
+            body,
+            attachments,
+        } => tracker::create_comment(tx, who, now, issue_key, body, attachments),
+        Command::AddAttachment {
+            issue_key,
+            comment_id,
+            name,
+            size,
+            content_type,
+            sha256,
+        } => issue_files::add(
+            tx,
+            who,
+            now,
+            issue_files::NewAttachment {
+                issue_key,
+                comment_id: comment_id.as_deref(),
+                name,
+                size: *size,
+                content_type,
+                sha256,
+            },
+        ),
+        Command::RemoveAttachment { id } => issue_files::remove(tx, who, now, id),
+        Command::RestoreAttachment { id } => issue_files::restore(tx, who, now, id),
     }
 }
 

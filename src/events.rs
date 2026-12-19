@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AgentAccess, Comment, Epic, EpicId, Issue, IssueLink, Kind, LinkKind, MemberId, Mention,
-    Project, ProjectId, ReleaseReason, Request, Status,
+    AgentAccess, Attachment, Comment, Epic, EpicId, Issue, IssueLink, Kind, LinkKind, MemberId,
+    Mention, Project, ProjectId, ReleaseReason, Request, Status,
 };
 
 pub const MEMBER_JOINED: &str = "member.joined";
@@ -36,6 +36,9 @@ pub const ISSUE_LINKED: &str = "issue.linked";
 pub const ISSUE_UNLINKED: &str = "issue.unlinked";
 pub const ISSUE_TEXT_SETTLED: &str = "issue.text_settled";
 pub const COMMENT_CREATED: &str = "comment.created";
+pub const ATTACHMENT_ADDED: &str = "attachment.added";
+pub const ATTACHMENT_REMOVED: &str = "attachment.removed";
+pub const ATTACHMENT_RESTORED: &str = "attachment.restored";
 pub const REQUEST_CREATED: &str = "request.created";
 pub const REQUEST_ANSWERED: &str = "request.answered";
 pub const REQUEST_RESOLVED: &str = "request.resolved";
@@ -173,6 +176,9 @@ pub struct IssueSlice {
     pub links: Vec<Kept<IssueLink>>,
     #[serde(default)]
     pub mentions: Vec<Kept<Mention>>,
+    /// Absent in events written before attachments existed.
+    #[serde(default)]
+    pub attachments: Vec<Kept<Attachment>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +289,9 @@ pub struct CommentCreated {
     pub id: String,
     pub body: String,
     pub mentions: Vec<MemberId>,
+    /// Files of the issue that the comment takes in, by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
 }
 
 /// A person stopped editing a title or a description. It closes one run of

@@ -859,6 +859,7 @@ pub fn seed_demo(store: &SqliteStore, now: i64) -> Result<Seeded> {
                     by,
                     at,
                     Command::CreateComment {
+                        attachments: vec![],
                         issue_key: key.clone(),
                         body,
                     },

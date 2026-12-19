@@ -21,7 +21,7 @@ pub const RESTORE_WINDOW_MS: i64 = 10 * 60 * 1000;
 
 /// The delete a restore would undo: the last delete or restore (`kinds`) of
 /// the thing in the window, when it is a delete.
-fn undoable(
+pub(super) fn undoable(
     tx: &mut dyn Tx,
     now: i64,
     kinds: [&str; 2],
@@ -323,6 +323,7 @@ mod tests {
         )
         .unwrap();
         let comment = Command::CreateComment {
+            attachments: vec![],
             issue_key: key.clone(),
             body: "Looks right".into(),
         };

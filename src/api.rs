@@ -838,6 +838,7 @@ async fn create_comment(
         .apply(
             &me,
             Command::CreateComment {
+                attachments: vec![],
                 issue_key: key.clone(),
                 body,
             },

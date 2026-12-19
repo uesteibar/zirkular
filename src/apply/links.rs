@@ -685,6 +685,7 @@ mod tests {
         t.run(
             &t.human(),
             Command::CreateComment {
+                attachments: vec![],
                 issue_key: c.clone(),
                 body: format!("same as {} and {}", t.issue, b),
             },

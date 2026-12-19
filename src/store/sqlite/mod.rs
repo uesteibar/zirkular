@@ -16,8 +16,8 @@ use crate::attachments::{Attachment, Files};
 use crate::error::Result;
 use crate::events::{self, IssueSlice};
 use crate::model::{
-    Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueLink, Kind, LaneEntry, Member,
-    Mention, NewEvent, Project, Request, Status,
+    Attachment, Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueLink, Kind, LaneEntry,
+    Member, Mention, NewEvent, Project, Request, Status,
 };
 
 /// The migration after which every member has a personal project.
@@ -40,6 +40,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (13, include_str!("migrations/0013_agent_access.sql")),
     (14, include_str!("migrations/0014_epic_archived.sql")),
     (15, include_str!("migrations/0015_decisions.sql")),
+    (16, include_str!("migrations/0016_attachments.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -266,6 +267,18 @@ impl Tx for SqliteTx<'_> {
         links::links_of(&self.0, key)
     }
 
+    fn comment(&mut self, id: &str) -> Result<Option<Comment>> {
+        read::comment(&self.0, id)
+    }
+
+    fn attachment(&mut self, id: &str) -> Result<Option<Attachment>> {
+        read::attachment(&self.0, id)
+    }
+
+    fn issue_attachments(&mut self, key: &str) -> Result<Vec<Attachment>> {
+        read::attachments(&self.0, Some(key))
+    }
+
     fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>> {
         read::issue_slice(&self.0, key)
     }
@@ -478,6 +491,18 @@ impl Store for SqliteStore {
 
     fn comments(&self, issue_key: &str) -> Result<Vec<Comment>> {
         read::comments(&self.conn(), Some(issue_key))
+    }
+
+    fn attachment(&self, id: &str) -> Result<Option<Attachment>> {
+        read::attachment(&self.conn(), id)
+    }
+
+    fn attachments(&self, issue_key: &str) -> Result<Vec<Attachment>> {
+        read::attachments(&self.conn(), Some(issue_key))
+    }
+
+    fn kept_hashes(&self, since: i64) -> Result<std::collections::HashSet<String>> {
+        read::kept_hashes(&self.conn(), since)
     }
 
     fn issue_history(&self, issue_key: &str) -> Result<Vec<Event>> {

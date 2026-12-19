@@ -423,6 +423,7 @@ mod tests {
             team.refused(
                 &team.agent(),
                 Command::CreateComment {
+                    attachments: vec![],
                     issue_key: team.issue.clone(),
                     body: "hi".into()
                 },

@@ -8,10 +8,10 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use super::links;
 use crate::attachments::Attachment;
 use crate::error::Result;
-use crate::events::{IssueSlice, Kept};
+use crate::events::{self, IssueSlice, Kept};
 use crate::model::{
-    sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Epic, Issue, LaneEntry,
-    Project, Request, RequestState, Status,
+    sorted_labels, AgentAccess, Answer, Attachment, Claim, Code, CodeKind, Comment, Epic, Issue,
+    LaneEntry, Project, Request, RequestState, Status,
 };
 use crate::store::{AssigneeFilter, IssueFilter, RequestFilter};
 
@@ -272,6 +272,83 @@ pub fn comments(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<Commen
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+pub fn comment(conn: &Connection, id: &str) -> Result<Option<Comment>> {
+    Ok(conn
+        .query_row(
+            "SELECT id, issue_key, author_id, body, mentions, at FROM comments WHERE id = ?1",
+            [id],
+            comment_from_row,
+        )
+        .optional()?)
+}
+
+const ATTACHMENT_COLUMNS: &str = "id, issue_key, comment_id, name, size, type, sha256, by_id, at";
+
+fn attachment_from_row(r: &Row) -> rusqlite::Result<Attachment> {
+    Ok(Attachment {
+        id: r.get(0)?,
+        issue_key: r.get(1)?,
+        comment_id: r.get(2)?,
+        name: r.get(3)?,
+        size: r.get(4)?,
+        content_type: r.get(5)?,
+        sha256: r.get(6)?,
+        by: r.get(7)?,
+        at: r.get(8)?,
+    })
+}
+
+/// Attachments of one issue, or of all issues, in the order they were added.
+pub fn attachments(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<Attachment>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ATTACHMENT_COLUMNS} FROM issue_attachments
+         WHERE ?1 IS NULL OR issue_key = ?1 ORDER BY seq"
+    ))?;
+    let rows = stmt.query_map([issue_key], attachment_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn attachment(conn: &Connection, id: &str) -> Result<Option<Attachment>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {ATTACHMENT_COLUMNS} FROM issue_attachments WHERE id = ?1"),
+            [id],
+            attachment_from_row,
+        )
+        .optional()?)
+}
+
+/// Hashes of files that must stay: live attachments, and those in a removal or
+/// a delete at or after `since`, which an Undo could bring back.
+pub fn kept_hashes(conn: &Connection, since: i64) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT sha256 FROM issue_attachments
+         UNION SELECT json_extract(payload, '$.sha256') FROM events
+           WHERE kind = ?2 AND at >= ?1
+         UNION SELECT json_extract(a.value, '$.sha256')
+           FROM events e, json_each(e.payload, '$.slice.attachments') a
+           WHERE e.kind = ?3 AND e.at >= ?1
+         UNION SELECT json_extract(a.value, '$.sha256')
+           FROM events e, json_each(e.payload, '$.contents.issues') i,
+                json_each(i.value, '$.attachments') a
+           WHERE e.kind = ?4 AND e.at >= ?1",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            since,
+            events::ATTACHMENT_REMOVED,
+            events::ISSUE_DELETED,
+            events::PROJECT_DELETED
+        ],
+        |r| r.get::<_, Option<String>>(0),
+    )?;
+    let mut hashes = std::collections::HashSet::new();
+    for hash in rows {
+        hashes.extend(hash?);
+    }
+    Ok(hashes)
+}
+
 /// The issue and what hangs off it, each row with its `seq`.
 pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
     let Some(issue) = issue(conn, key)? else {
@@ -300,10 +377,22 @@ pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ATTACHMENT_COLUMNS}, seq FROM issue_attachments WHERE issue_key = ?1 ORDER BY seq"
+    ))?;
+    let attachments = stmt
+        .query_map([key], |r| {
+            Ok(Kept {
+                seq: r.get(9)?,
+                row: attachment_from_row(r)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(Some(IssueSlice {
         issue,
         comments,
         requests,
+        attachments,
         links: links::kept_links_of(conn, key)?,
         mentions: links::kept_mentions_of(conn, key)?,
     }))

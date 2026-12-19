@@ -142,6 +142,7 @@ pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
         requests: read::requests(conn, &RequestFilter::default())?,
         links: links::links(conn)?,
         mentions: links::mentions(conn)?,
+        attachments: read::attachments(conn, None)?,
     })
 }
 
@@ -236,6 +237,7 @@ mod tests {
                 &self.store,
                 by,
                 Command::CreateComment {
+                    attachments: vec![],
                     issue_key: key.into(),
                     body: body.into(),
                 },
@@ -561,6 +563,7 @@ mod tests {
             team.run(
                 &Actor::Member(by.into()),
                 Command::CreateComment {
+                    attachments: vec![],
                     issue_key: team.issue.clone(),
                     body: body.into(),
                 },

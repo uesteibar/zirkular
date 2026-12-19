@@ -250,6 +250,28 @@ pub struct Comment {
     pub at: i64,
 }
 
+/// A file attached to an issue, and maybe to one of its comments. The bytes
+/// live on disk under their `sha256` (see `attachments`); this is the metadata
+/// the log and the read model hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: String,
+    pub issue_key: IssueKey,
+    /// The comment it belongs to, if it is linked to one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_id: Option<String>,
+    /// The file name as it was uploaded, never used as a path.
+    pub name: String,
+    pub size: i64,
+    /// Decided by the server from the file's first bytes (`issue_files::detect_type`).
+    #[serde(rename = "type")]
+    pub content_type: String,
+    pub sha256: String,
+    /// Who attached it.
+    pub by: MemberId,
+    pub at: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RequestState {
@@ -767,6 +789,27 @@ pub enum Command {
     CreateComment {
         issue_key: IssueKey,
         body: String,
+        /// Ids of files already on the issue and not yet in a comment: they
+        /// belong to the new comment from its event on.
+        attachments: Vec<String>,
+    },
+    /// Attach a file whose bytes are already stored under `sha256`.
+    AddAttachment {
+        issue_key: IssueKey,
+        /// A comment of the same issue to link the file to.
+        comment_id: Option<String>,
+        name: String,
+        size: i64,
+        content_type: String,
+        sha256: String,
+    },
+    /// Detach a file. Its bytes stay until nothing can bring it back.
+    RemoveAttachment {
+        id: String,
+    },
+    /// Bring back an attachment removed in the last ten minutes.
+    RestoreAttachment {
+        id: String,
     },
     /// A session takes the issue, or renews its own claim.
     ClaimIssue {

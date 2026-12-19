@@ -618,9 +618,11 @@ pub(super) fn create_comment(
     now: i64,
     issue_key: &str,
     body: &str,
+    attachment_ids: &[String],
 ) -> Result<Decision> {
     let issue = find_issue(tx, issue_key)?;
     let body = text_field(&required(body, "body")?, "body")?;
+    let attachments = super::issue_files::for_comment(tx, &issue.key, attachment_ids)?;
     let mut mentions: Vec<MemberId> = vec![];
     for id in mentioned_ids(&body) {
         if !mentions.iter().any(|m| m == id) && tx.member(id)?.is_some() {
@@ -631,6 +633,7 @@ pub(super) fn create_comment(
         id: format!("c_{}", crate::auth::random_hex(6)),
         body,
         mentions,
+        attachments,
     };
     Ok(Decision {
         events: vec![who.event_on(now, events::COMMENT_CREATED, Some(&issue.key), &payload)?],
@@ -1946,6 +1949,7 @@ mod tests {
             .do_as(
                 &w.agent,
                 Command::CreateComment {
+                    attachments: vec![],
                     issue_key: key.clone(),
                     body: format!(" {body}\n"),
                 },
@@ -1971,11 +1975,13 @@ mod tests {
         let w = World::new();
         let key = w.create("T", Status::Todo);
         let blank = Command::CreateComment {
+            attachments: vec![],
             issue_key: key,
             body: "  ".into(),
         };
         assert_eq!(w.do_as(&w.agent, blank).unwrap_err(), "invalid");
         let orphan = Command::CreateComment {
+            attachments: vec![],
             issue_key: "ZIR-9".into(),
             body: "x".into(),
         };
@@ -1991,6 +1997,7 @@ mod tests {
         w.do_as(
             &w.agent,
             Command::CreateComment {
+                attachments: vec![],
                 issue_key: a.clone(),
                 body: "hi".into(),
             },

@@ -289,6 +289,7 @@ mod tests {
         t.run(
             &Actor::Member(t.scout.clone()),
             Command::CreateComment {
+                attachments: vec![],
                 issue_key: t.issue.clone(),
                 body: "later".into(),
             },
