@@ -840,7 +840,15 @@ mod waiting_migration_tests {
     type Row = Vec<rusqlite::types::Value>;
 
     fn issue_rows(conn: &Connection) -> Vec<Row> {
-        let mut stmt = conn.prepare("SELECT * FROM issues ORDER BY key").unwrap();
+        // The columns of the version that rebuilt the table: later migrations add more.
+        let mut stmt = conn
+            .prepare(
+                "SELECT key, project_id, number, epic_id, title, description, status, assignee_id,
+                   rank, creator_id, created_at, updated_at, paused_by, paused_at, claim_member,
+                   claim_session, claim_label, claim_expires_at, claim_at, due_date
+                 FROM issues ORDER BY key",
+            )
+            .unwrap();
         let width = stmt.column_count();
         stmt.query_map([], |r| (0..width).map(|i| r.get(i)).collect())
             .unwrap()
