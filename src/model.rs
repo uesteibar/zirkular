@@ -254,7 +254,7 @@ pub struct Comment {
 /// live on disk under their `sha256` (see `attachments`); this is the metadata
 /// the log and the read model hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attachment {
+pub struct IssueFile {
     pub id: String,
     pub issue_key: IssueKey,
     /// The comment it belongs to, if it is linked to one.

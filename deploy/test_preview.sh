@@ -154,7 +154,7 @@ INSERT INTO sessions (secret_hash, member_id, created_at, expires_at) VALUES ('p
 INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at) VALUES ('prod-code', 'connect', 'm_human', 1, 9999999999999);
 SQL
 # Attached files: bytes named by their hash, one stale temp file of an upload that never finished.
-prod_files="$HOME/.local/share/zirkular/attachments"
+prod_files="$HOME/.local/share/zirkular/issue-files"
 mkdir -p "$prod_files/ab"
 printf 'attached bytes' >"$prod_files/ab/abcdef"
 printf 'half an upload' >"$prod_files/.tmp-1234"
@@ -174,7 +174,7 @@ assert_eq "$(q "$(data pr-7)" "SELECT count(*) FROM members;")" 2 "members copie
 assert_eq "$(q "$(data pr-7)" "SELECT count(*) FROM sessions;")|$(q "$(data pr-7)" "SELECT count(*) FROM tokens;")|$(q "$(data pr-7)" "SELECT count(*) FROM codes;")" "0|0|0" "sessions, tokens, codes dropped"
 assert_eq "$(q "$(data pr-7)" "SELECT password_hash FROM credentials;")" prod-password-hash "humans keep their password"
 assert_eq "$(prod_sum)" "$prod_before" "prod database and files unchanged"
-pv_files="$HOME/.local/share/zirkular-previews/pr-7/home/attachments"
+pv_files="$HOME/.local/share/zirkular-previews/pr-7/home/issue-files"
 assert_eq "$(cat "$pv_files/ab/abcdef")" "attached bytes" "attached files copied from prod"
 assert_eq "$(stat -c %h "$pv_files/ab/abcdef")" 1 "the preview has its own copy, not a link to prod's file"
 [ ! -e "$pv_files/.tmp-1234" ] || fail "an unfinished upload was copied"

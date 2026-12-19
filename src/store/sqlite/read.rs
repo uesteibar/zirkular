@@ -10,7 +10,7 @@ use crate::attachments::Attachment;
 use crate::error::Result;
 use crate::events::{self, IssueSlice, Kept};
 use crate::model::{
-    sorted_labels, AgentAccess, Answer, Attachment, Claim, Code, CodeKind, Comment, Epic, Issue,
+    sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Epic, Issue, IssueFile,
     LaneEntry, Project, Request, RequestState, Status,
 };
 use crate::store::{AssigneeFilter, IssueFilter, RequestFilter};
@@ -284,8 +284,8 @@ pub fn comment(conn: &Connection, id: &str) -> Result<Option<Comment>> {
 
 const ATTACHMENT_COLUMNS: &str = "id, issue_key, comment_id, name, size, type, sha256, by_id, at";
 
-fn attachment_from_row(r: &Row) -> rusqlite::Result<Attachment> {
-    Ok(Attachment {
+fn issue_file_from_row(r: &Row) -> rusqlite::Result<IssueFile> {
+    Ok(IssueFile {
         id: r.get(0)?,
         issue_key: r.get(1)?,
         comment_id: r.get(2)?,
@@ -298,22 +298,22 @@ fn attachment_from_row(r: &Row) -> rusqlite::Result<Attachment> {
     })
 }
 
-/// Attachments of one issue, or of all issues, in the order they were added.
-pub fn attachments(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<Attachment>> {
+/// Files of one issue, or of all issues, in the order they were added.
+pub fn issue_files(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<IssueFile>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {ATTACHMENT_COLUMNS} FROM issue_attachments
          WHERE ?1 IS NULL OR issue_key = ?1 ORDER BY seq"
     ))?;
-    let rows = stmt.query_map([issue_key], attachment_from_row)?;
+    let rows = stmt.query_map([issue_key], issue_file_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn attachment(conn: &Connection, id: &str) -> Result<Option<Attachment>> {
+pub fn issue_file(conn: &Connection, id: &str) -> Result<Option<IssueFile>> {
     Ok(conn
         .query_row(
             &format!("SELECT {ATTACHMENT_COLUMNS} FROM issue_attachments WHERE id = ?1"),
             [id],
-            attachment_from_row,
+            issue_file_from_row,
         )
         .optional()?)
 }
@@ -384,7 +384,7 @@ pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
         .query_map([key], |r| {
             Ok(Kept {
                 seq: r.get(9)?,
-                row: attachment_from_row(r)?,
+                row: issue_file_from_row(r)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

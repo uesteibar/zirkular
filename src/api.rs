@@ -1,6 +1,7 @@
 //! The tracker's REST endpoints. Every write goes through `apply`.
 
 mod agents;
+mod attachments;
 mod issue_files;
 
 pub use agents::{invite_url, PUBLIC_URL_ENV};
@@ -14,9 +15,9 @@ use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
-use crate::issue_files::view as attachment_view;
 use crate::coalesce;
 use crate::error::{Error, Result};
+use crate::issue_files::view as attachment_view;
 use crate::model::{AgentAccess, Command, Event, IssueDraft, IssuePatch, LinkRef, Member, Status};
 use crate::relations;
 use crate::server::{blocking, json_body, AppState, Auth};
@@ -602,7 +603,7 @@ async fn issue(
         let requests = store.issue_requests(&key)?;
         let history = coalesce::history(&*store, &key)?;
         let relations = relations::view(&*store, &issue, &hidden)?;
-        let files = store.attachments(&key)?;
+        let files = store.issue_files(&key)?;
         Ok((issue, comments, requests, history, relations, files))
     })
     .await?;
@@ -706,7 +707,7 @@ async fn update_issue(
         let issue = store.issue(&key)?.ok_or_else(|| not_found("issue", &key))?;
         let hidden = store.hidden_from(&me.id)?;
         let relations = relations::view(&*store, &issue, &hidden)?;
-        let files = store.attachments(&key)?;
+        let files = store.issue_files(&key)?;
         Ok((issue, relations, files))
     })
     .await?;
@@ -866,7 +867,7 @@ async fn create_comment(
     let store = state.store.clone();
     let (comment, files) = blocking(move || {
         let comment = store.comments(&key)?.into_iter().find(|c| c.id == id);
-        let files = store.attachments(&key)?;
+        let files = store.issue_files(&key)?;
         Ok((comment, files))
     })
     .await?;

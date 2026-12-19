@@ -1,5 +1,5 @@
-//! The bytes of attachments (law 21). A file is stored once under the sha256 of
-//! its content, in `<home>/attachments/<first two hex digits>/<sha256>`. The
+//! The bytes of files on issues (law 21). A file is stored once under the sha256 of
+//! its content, in `<home>/issue-files/<first two hex digits>/<sha256>`. The
 //! database holds only metadata, and a row is written only after its bytes are
 //! in place, so a crash leaves at worst a file no row points to, which the sweep
 //! removes once nothing can bring it back.
@@ -17,11 +17,15 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use crate::error::{Error, Result};
 
 /// Where the files live inside the data directory.
-pub const DIR: &str = "attachments";
+pub const DIR: &str = "issue-files";
+/// Last segments the routes under `/api/attachments/{id}/` already use.
+const RESERVED_SEGMENTS: [&str; 2] = ["restore", "ticket"];
+/// What a file named like one of them gets after its name in a URL.
+const RESERVED_SUFFIX: &str = "-file";
 /// Environment variable that sets the largest file, in bytes.
 pub const MAX_BYTES_ENV: &str = "ZIRKULAR_MAX_ATTACHMENT_BYTES";
 pub const DEFAULT_MAX_BYTES: u64 = 50 * 1024 * 1024;
-/// What `attach_file` takes, as the file's own bytes before base64.
+/// What `upload_file` takes, as the file's own bytes before base64.
 pub const MCP_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// The type of everything that is not shown inline.
 pub const OCTET_STREAM: &str = "application/octet-stream";
@@ -139,6 +143,8 @@ pub fn url_name(name: &str) -> String {
         .collect();
     if slug.is_empty() {
         FALLBACK_NAME.to_string()
+    } else if RESERVED_SEGMENTS.contains(&slug.to_ascii_lowercase().as_str()) {
+        format!("{slug}{RESERVED_SUFFIX}")
     } else {
         slug
     }
@@ -213,7 +219,7 @@ pub fn markdown(id: &str, name: &str, content_type: &str) -> String {
 }
 
 /// What a client of the API sees of an attachment.
-pub fn view(a: &crate::model::Attachment) -> serde_json::Value {
+pub fn view(a: &crate::model::IssueFile) -> serde_json::Value {
     let mut value = serde_json::to_value(a).unwrap_or_default();
     if let Some(map) = value.as_object_mut() {
         map.insert("url".into(), url(&a.id, &a.name).into());
@@ -256,7 +262,7 @@ impl Drop for Staged {
     }
 }
 
-pub struct Files {
+pub struct IssueFiles {
     root: PathBuf,
     max_bytes: u64,
     /// Held while a file is put in place and its row is written, and while the
@@ -271,12 +277,12 @@ pub struct Opened {
     file: tokio::fs::File,
 }
 
-impl Files {
+impl IssueFiles {
     /// The files directory under a data directory.
-    pub fn open(home: &Path, max_bytes: u64) -> std::io::Result<Files> {
+    pub fn open(home: &Path, max_bytes: u64) -> std::io::Result<IssueFiles> {
         let root = home.join(DIR);
         std::fs::create_dir_all(&root)?;
-        Ok(Files {
+        Ok(IssueFiles {
             root,
             max_bytes,
             lock: tokio::sync::Mutex::new(()),
@@ -355,7 +361,7 @@ impl Files {
         Ok(())
     }
 
-    /// Stage a body that is already in memory (what `attach_file` sends).
+    /// Stage a body that is already in memory (what `upload_file` sends).
     pub async fn stage_bytes(&self, data: Bytes) -> Result<Staged> {
         self.stage(futures_util::stream::iter([Ok::<
             _,
@@ -557,6 +563,19 @@ mod tests {
         assert_eq!(url_name("my shot (1).png"), "my-shot-1-.png");
         assert_eq!(url_name("日本語.png"), "png");
         assert_eq!(url_name("///"), FALLBACK_NAME);
+    }
+
+    /// `/api/attachments/{id}/restore` and `/ticket` are routes of their own.
+    #[test]
+    fn a_file_is_never_served_under_the_name_of_a_sibling_route() {
+        for name in ["restore", "ticket", "Ticket"] {
+            let served = url_name(name);
+            assert!(
+                !RESERVED_SEGMENTS.contains(&served.to_ascii_lowercase().as_str()),
+                "{name} -> {served}"
+            );
+        }
+        assert_eq!(url_name("ticket.png"), "ticket.png");
         let header = content_disposition(false, "a \"b\"; c\r\nX: y/ñ.svg");
         assert!(header.starts_with("attachment; filename=\""));
         assert!(!header.contains('\r') && !header.contains('\n'));

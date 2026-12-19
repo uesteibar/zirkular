@@ -80,7 +80,7 @@ fn streamable_service(api: Router) -> StreamableHttpService<Zirkular, NeverSessi
         // Every request carries its own credentials, so no session is kept.
         .with_legacy_session_mode(false)
         .with_json_response(true)
-        // Room for the biggest `attach_file`: its bytes in base64, plus the envelope.
+        // Room for the biggest `upload_file`: its bytes in base64, plus the envelope.
         .with_max_request_body_bytes(MAX_REQUEST_BYTES)
         // The server sits behind a proxy under its own host name.
         .disable_allowed_hosts();
@@ -373,13 +373,13 @@ struct CommentArgs {
     key: String,
     /// Markdown. Mention a member with `@{member_id}`; the braces are part of it.
     body: String,
-    /// Ids of files already attached to this issue and not yet on a comment (from `attach_file`). They are linked to this comment.
+    /// Ids of files already attached to this issue and not yet on a comment (from `upload_file`). They are linked to this comment.
     attachments: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct AttachArgs {
+struct IssueFileArgs {
     /// The issue key, for example `ZIR-12`.
     key: String,
     /// The file's name, with its extension, like `result.png`.
@@ -804,16 +804,16 @@ impl Zirkular {
             open_world_hint = false
         )
     )]
-    async fn attach_file(
+    async fn upload_file(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<AttachArgs>,
+        Parameters(args): Parameters<IssueFileArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let key = segment(&args.key);
         let route = format!("/api/issues/{}/attachments", args.key.trim());
         let too_big = || {
             let message = format!(
-                "The file is over {} MB, too big for `attach_file`. Upload the raw bytes with POST {route}?name=<file name> instead (same credentials).",
+                "The file is over {} MB, too big for `upload_file`. Upload the raw bytes with POST {route}?name=<file name> instead (same credentials).",
                 issue_files::MCP_MAX_BYTES / (1024 * 1024)
             );
             CallToolResult::structured_error(

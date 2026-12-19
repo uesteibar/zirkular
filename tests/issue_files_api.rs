@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 use tower::ServiceExt;
 use zirkular::apply::apply;
-use zirkular::issue_files::Files;
 use zirkular::auth;
+use zirkular::issue_files::IssueFiles;
 use zirkular::model::{Actor, Command};
 use zirkular::server::{router_with, AppState, SESSION_COOKIE};
 use zirkular::store::SqliteStore;
@@ -65,9 +65,9 @@ impl Client {
     fn with_limit(limit: u64) -> Client {
         let home = Arc::new(tempfile::tempdir().unwrap());
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-        let files = Arc::new(Files::open(home.path(), limit).unwrap());
+        let files = Arc::new(IssueFiles::open(home.path(), limit).unwrap());
         Client {
-            state: AppState::with_files(store, files),
+            state: AppState::with_issue_files(store, files),
             home,
             credential: Credential::None,
         }
@@ -81,7 +81,7 @@ impl Client {
     }
 
     fn dir(&self) -> PathBuf {
-        self.home.path().join("attachments")
+        self.home.path().join(zirkular::issue_files::DIR)
     }
 
     async fn human(&self, name: &str, email: &str) -> Client {

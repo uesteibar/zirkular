@@ -8,8 +8,8 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use zirkular::apply::apply;
-use zirkular::issue_files::Files;
 use zirkular::auth;
+use zirkular::issue_files::IssueFiles;
 use zirkular::model::{Actor, Command};
 use zirkular::server::{router_with, AppState, SESSION_COOKIE};
 use zirkular::store::{SqliteStore, Store};
@@ -17,7 +17,7 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 19] = [
+const MEMBER_TOOLS: [(&str, &str); 20] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
@@ -31,7 +31,7 @@ const MEMBER_TOOLS: [(&str, &str); 19] = [
     ("delete_issue", "issues"),
     ("restore_issue", "issues"),
     ("add_comment", "issues"),
-    ("attach_file", "issues"),
+    ("upload_file", "issues"),
     ("get_feed", "feed"),
     ("claim_issue", "claims"),
     ("release_issue", "claims"),
@@ -79,9 +79,9 @@ impl Server {
     fn new() -> Server {
         let home = Arc::new(tempfile::tempdir().unwrap());
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-        let files = Arc::new(Files::open(home.path(), 1_000_000).unwrap());
+        let files = Arc::new(IssueFiles::open(home.path(), 1_000_000).unwrap());
         Server {
-            state: AppState::with_files(store.clone(), files),
+            state: AppState::with_issue_files(store.clone(), files),
             store,
             _home: home,
         }
@@ -681,7 +681,7 @@ async fn the_tour_calls_every_tool_the_server_lists() {
     let file = tour
         .ok(
             &forge,
-            "attach_file",
+            "upload_file",
             json!({"key": key, "name": "shot.png", "data": PNG_BASE64}),
         )
         .await;
@@ -2714,7 +2714,7 @@ async fn an_agent_attaches_a_file_and_a_comment_takes_it_in() {
     let file = server
         .ok(
             &forge,
-            "attach_file",
+            "upload_file",
             json!({"key": key, "name": "shot.png", "data": PNG_BASE64}),
         )
         .await;
@@ -2746,7 +2746,7 @@ async fn an_agent_attaches_a_file_and_a_comment_takes_it_in() {
     let linked = server
         .ok(
             &forge,
-            "attach_file",
+            "upload_file",
             json!({"key": key, "name": "again.png", "data": PNG_BASE64, "comment": after["comments"][0]["id"]}),
         )
         .await;
@@ -2761,7 +2761,7 @@ async fn an_agent_attaches_a_file_and_a_comment_takes_it_in() {
 }
 
 #[tokio::test]
-async fn attach_file_refuses_bad_base64_and_files_too_big_for_it_and_says_what_to_do() {
+async fn upload_file_refuses_bad_base64_and_files_too_big_for_it_and_says_what_to_do() {
     let server = Server::new();
     let ana = server.human("Ana", "ana@example.com").await;
     let (_, project) = server
@@ -2784,7 +2784,7 @@ async fn attach_file_refuses_bad_base64_and_files_too_big_for_it_and_says_what_t
     let bad = server
         .tool(
             &ana,
-            "attach_file",
+            "upload_file",
             json!({"key": key, "name": "a.png", "data": "not base64!!"}),
         )
         .await;
@@ -2795,7 +2795,7 @@ async fn attach_file_refuses_bad_base64_and_files_too_big_for_it_and_says_what_t
     let too_big = server
         .tool(
             &ana,
-            "attach_file",
+            "upload_file",
             json!({"key": key, "name": "big.bin", "data": big}),
         )
         .await;

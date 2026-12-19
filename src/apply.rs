@@ -6,10 +6,10 @@
 //! `decide`.
 
 mod access;
-mod issue_files;
 mod claims;
 #[cfg(test)]
 pub(crate) mod fixtures;
+mod issue_files;
 mod links;
 mod personal;
 mod requests;

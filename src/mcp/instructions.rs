@@ -25,7 +25,7 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (someone else holds the claim; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 22] = [
+const GUIDE: [Line; 24] = [
     line(
         &[],
         "How to work an issue (claim, report, ask a human, pause, hand back) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
@@ -85,8 +85,8 @@ An issue assigned to an agent changes status only by that agent; anyone else can
         "Report progress with `add_comment`, short and useful. Mention a member with `@{member_id}`; the braces are part of the syntax, and they see it in their feed.",
     ),
     line(
-        &["attach_file", "add_comment"],
-        "A screenshot, a result file or any evidence belongs in a comment, not in prose. Attach it with `attach_file` (`key`, `name`, `data` as base64, up to about 5 MB), which answers `id`, `name`, `size`, `type`, `url` and `markdown`. \
+        &["upload_file", "add_comment"],
+        "A screenshot, a result file or any evidence belongs in a comment, not in prose. Attach it with `upload_file` (`key`, `name`, `data` as base64, up to about 5 MB), which answers `id`, `name`, `size`, `type`, `url` and `markdown`. \
 Then call `add_comment` with `attachments: [id]` to put the file on that comment, and paste its `markdown` into the body to show it there. \
 A file over 5 MB cannot go through a tool call: send the raw bytes with `POST /api/issues/{key}/attachments?name=<file name>` and the same credentials (optional `comment=<comment id>`; the limit is 50 MB). \
 `get_issue` lists each comment's `attachments` and the issue's loose ones (metadata, never bytes); a file is read at its `url` with the same credentials.",

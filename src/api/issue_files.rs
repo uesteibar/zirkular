@@ -1,4 +1,4 @@
-//! Files on issues: upload, serve, remove and restore (law 21).
+//! IssueFiles on issues: upload, serve, remove and restore (law 21).
 
 use axum::body::Body as RawBody;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -15,9 +15,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{normalized_key, not_found, payload_id, query, written, Params};
-use crate::issue_files::{self, Range};
 use crate::error::{Error, Result};
-use crate::model::{Attachment, Command};
+use crate::issue_files::{self, Range};
+use crate::model::{Command, IssueFile};
 use crate::server::{blocking, AppState, Auth};
 
 const NOSNIFF: &str = "nosniff";
@@ -67,7 +67,7 @@ async fn upload(
     let name = name
         .filter(|n| !n.trim().is_empty())
         .ok_or_else(|| Error::Invalid("name is required: add ?name=<file name>".into()))?;
-    let files = state.files()?.clone();
+    let files = state.issue_files()?.clone();
     let declared = headers
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -113,12 +113,12 @@ async fn upload(
     ))
 }
 
-async fn read_attachment(state: &AppState, id: &str) -> Result<Attachment> {
+async fn read_attachment(state: &AppState, id: &str) -> Result<IssueFile> {
     let store = state.store.clone();
     let id = id.to_string();
     blocking(move || {
         store
-            .attachment(&id)?
+            .issue_file(&id)?
             .ok_or_else(|| not_found("attachment", &id))
     })
     .await
@@ -126,13 +126,13 @@ async fn read_attachment(state: &AppState, id: &str) -> Result<Attachment> {
 
 /// Who can read the issue can read its files; for anybody else the file is not
 /// there, like a project they cannot see.
-async fn readable(state: &AppState, viewer: &str, id: &str) -> Result<Attachment> {
+async fn readable(state: &AppState, viewer: &str, id: &str) -> Result<IssueFile> {
     let store = state.store.clone();
     let (viewer, id) = (viewer.to_string(), id.to_string());
     blocking(move || {
         let hidden = store.hidden_from(&viewer)?;
         store
-            .attachment(&id)?
+            .issue_file(&id)?
             .filter(|a| !hidden.issue(&a.issue_key))
             .ok_or_else(|| not_found("attachment", &id))
     })
@@ -147,7 +147,7 @@ async fn serve_file(
     headers: HeaderMap,
 ) -> Result<Response> {
     let attachment = readable(&state, &me.id, &id).await?;
-    let file = state.files()?.open_file(&attachment.sha256).await?;
+    let file = state.issue_files()?.open_file(&attachment.sha256).await?;
     let etag = format!("\"{}\"", attachment.sha256);
     let cache = format!("private, max-age={}, immutable", issue_files::CACHE_SECS);
     let validators = [(ETAG, etag.clone()), (CACHE_CONTROL, cache)];

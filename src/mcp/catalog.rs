@@ -62,7 +62,7 @@ const fn member(name: &'static str, toolset: Toolset) -> Spec {
     }
 }
 
-pub const SPECS: [Spec; 20] = [
+pub const SPECS: [Spec; 21] = [
     member("get_workspace", Toolset::Workspace),
     member("create_project", Toolset::Workspace),
     member("update_project", Toolset::Workspace),
@@ -76,7 +76,7 @@ pub const SPECS: [Spec; 20] = [
     member("delete_issue", Toolset::Issues),
     member("restore_issue", Toolset::Issues),
     member("add_comment", Toolset::Issues),
-    member("attach_file", Toolset::Issues),
+    member("upload_file", Toolset::Issues),
     member("get_feed", Toolset::Feed),
     member("claim_issue", Toolset::Claims),
     member("release_issue", Toolset::Claims),

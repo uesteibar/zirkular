@@ -12,7 +12,7 @@ use crate::events::{
     RequestResolved, ResolveOutcome, TextSettled,
 };
 use crate::model::{
-    AgentAccess, Answer, AnswerDraft, AnswerVia, Attachment, Epic, Event, RequestState, Withdrawal,
+    AgentAccess, Answer, AnswerDraft, AnswerVia, Epic, Event, IssueFile, RequestState, Withdrawal,
 };
 
 /// Projection tables, children before parents, so they can be cleared in order.
@@ -478,7 +478,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         // Adding and restoring are the same row. The row keeps the event's seq,
         // so a restored file sorts where it came back, not where it began.
         events::ATTACHMENT_ADDED | events::ATTACHMENT_RESTORED => {
-            let a: Attachment = serde_json::from_value(event.payload.clone())?;
+            let a: IssueFile = serde_json::from_value(event.payload.clone())?;
             insert_attachment(conn, event.seq, &a)?;
             conn.execute(
                 "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
@@ -487,7 +487,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             involve_permanently(conn, &a.issue_key, &event.actor, event.seq)?;
         }
         events::ATTACHMENT_REMOVED => {
-            let a: Attachment = serde_json::from_value(event.payload.clone())?;
+            let a: IssueFile = serde_json::from_value(event.payload.clone())?;
             conn.execute("DELETE FROM issue_attachments WHERE id = ?1", params![a.id])?;
             conn.execute(
                 "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
@@ -700,7 +700,7 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
     Ok(())
 }
 
-fn insert_attachment(conn: &Connection, seq: i64, a: &Attachment) -> Result<()> {
+fn insert_attachment(conn: &Connection, seq: i64, a: &IssueFile) -> Result<()> {
     conn.execute(
         "INSERT INTO issue_attachments
            (id, seq, issue_key, comment_id, name, size, type, sha256, by_id, at)

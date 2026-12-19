@@ -16,7 +16,7 @@ use crate::attachments::{Attachment, Files};
 use crate::error::Result;
 use crate::events::{self, IssueSlice};
 use crate::model::{
-    Attachment, Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueLink, Kind, LaneEntry,
+    Code, CodeKind, Comment, Effect, Epic, Event, Issue, IssueFile, IssueLink, Kind, LaneEntry,
     Member, Mention, NewEvent, Project, Request, Status,
 };
 
@@ -271,12 +271,12 @@ impl Tx for SqliteTx<'_> {
         read::comment(&self.0, id)
     }
 
-    fn attachment(&mut self, id: &str) -> Result<Option<Attachment>> {
-        read::attachment(&self.0, id)
+    fn issue_file(&mut self, id: &str) -> Result<Option<IssueFile>> {
+        read::issue_file(&self.0, id)
     }
 
-    fn issue_attachments(&mut self, key: &str) -> Result<Vec<Attachment>> {
-        read::attachments(&self.0, Some(key))
+    fn issue_attachments(&mut self, key: &str) -> Result<Vec<IssueFile>> {
+        read::issue_files(&self.0, Some(key))
     }
 
     fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>> {
@@ -493,12 +493,12 @@ impl Store for SqliteStore {
         read::comments(&self.conn(), Some(issue_key))
     }
 
-    fn attachment(&self, id: &str) -> Result<Option<Attachment>> {
-        read::attachment(&self.conn(), id)
+    fn issue_file(&self, id: &str) -> Result<Option<IssueFile>> {
+        read::issue_file(&self.conn(), id)
     }
 
-    fn attachments(&self, issue_key: &str) -> Result<Vec<Attachment>> {
-        read::attachments(&self.conn(), Some(issue_key))
+    fn issue_files(&self, issue_key: &str) -> Result<Vec<IssueFile>> {
+        read::issue_files(&self.conn(), Some(issue_key))
     }
 
     fn kept_hashes(&self, since: i64) -> Result<std::collections::HashSet<String>> {

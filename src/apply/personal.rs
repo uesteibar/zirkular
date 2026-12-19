@@ -23,7 +23,7 @@ use crate::events::{
     ProjectAgentAccess,
 };
 use crate::model::{
-    AgentAccess, Attachment, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue,
+    AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile,
     IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, Project, ReleaseReason, Request,
     Status, SYSTEM_ACTOR,
 };
@@ -480,13 +480,13 @@ impl Tx for Masked<'_> {
             .comment(id)?
             .filter(|c| !self.hidden.issue(&c.issue_key)))
     }
-    fn attachment(&mut self, id: &str) -> Result<Option<Attachment>> {
+    fn issue_file(&mut self, id: &str) -> Result<Option<IssueFile>> {
         Ok(self
             .tx
-            .attachment(id)?
+            .issue_file(id)?
             .filter(|a| !self.hidden.issue(&a.issue_key)))
     }
-    fn issue_attachments(&mut self, key: &str) -> Result<Vec<Attachment>> {
+    fn issue_attachments(&mut self, key: &str) -> Result<Vec<IssueFile>> {
         if self.hidden.issue(key) {
             return Ok(vec![]);
         }

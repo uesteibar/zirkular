@@ -1,4 +1,4 @@
-//! Files on issues (law 21). The bytes are stored before the command runs, under
+//! IssueFiles on issues (law 21). The bytes are stored before the command runs, under
 //! their sha256 (see `crate::issue_files`); the command only decides whether the
 //! file may join the issue and writes its metadata to the log.
 
@@ -6,13 +6,13 @@ use super::tracker::find_issue;
 use super::{Decision, Who};
 use crate::error::{Error, Result};
 use crate::events;
-use crate::model::{Attachment, Event};
+use crate::model::{Event, IssueFile};
 use crate::store::Tx;
 
 use super::restore::undoable;
 
 pub const MAX_NAME_CHARS: usize = 255;
-/// Files one comment can take in with it.
+/// IssueFiles one comment can take in with it.
 pub const MAX_PER_COMMENT: usize = 20;
 const SHA256_HEX_CHARS: usize = 64;
 
@@ -52,7 +52,7 @@ pub(super) fn add(tx: &mut dyn Tx, who: &Who, now: i64, file: NewAttachment) -> 
             }
         }
     }
-    let attachment = Attachment {
+    let attachment = IssueFile {
         id: format!("a_{}", crate::auth::random_hex(6)),
         issue_key: issue.key.clone(),
         comment_id: file.comment_id.map(str::to_string),
@@ -71,7 +71,7 @@ pub(super) fn add(tx: &mut dyn Tx, who: &Who, now: i64, file: NewAttachment) -> 
 
 pub(super) fn remove(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<Decision> {
     let attachment = tx
-        .attachment(id)?
+        .issue_file(id)?
         .ok_or_else(|| Error::NotFound(format!("attachment {id} not found")))?;
     Ok(Decision {
         events: vec![who.event_on(
@@ -88,7 +88,7 @@ pub(super) fn remove(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<D
 /// points at it works again.
 pub(super) fn restore(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<Decision> {
     let what = format!("attachment {id}");
-    if tx.attachment(id)?.is_some() {
+    if tx.issue_file(id)?.is_some() {
         return Err(Error::Conflict(format!("{what} is not removed")));
     }
     let about = |e: &Event| e.payload["id"].as_str() == Some(id);
@@ -104,7 +104,7 @@ pub(super) fn restore(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<
         .clone()
         .ok_or_else(|| Error::Internal("attachment event without an issue key".into()))?;
     let issue = find_issue(tx, &key)?;
-    let attachment: Attachment = serde_json::from_value(removed.payload)?;
+    let attachment: IssueFile = serde_json::from_value(removed.payload)?;
     Ok(Decision {
         events: vec![who.event_on(
             now,
@@ -130,7 +130,7 @@ pub(super) fn for_comment(tx: &mut dyn Tx, issue_key: &str, ids: &[String]) -> R
         )));
     }
     for id in &taken {
-        match tx.attachment(id)? {
+        match tx.issue_file(id)? {
             Some(a) if a.issue_key == issue_key && a.comment_id.is_none() => {}
             Some(a) if a.issue_key == issue_key => {
                 return Err(Error::Unprocessable(format!(
@@ -203,7 +203,7 @@ mod tests {
     fn a_file_joins_the_issue_and_a_comment_takes_it_in() {
         let team = Team::new();
         let id = attach(&team, &team.agent(), "shot.png", T0);
-        let before = team.store.attachments(&team.issue).unwrap();
+        let before = team.store.issue_files(&team.issue).unwrap();
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].by, team.bot);
         assert_eq!(before[0].comment_id, None);
@@ -212,7 +212,7 @@ mod tests {
             .run(&team.agent(), comment(&team.issue, &[&id, &id]), T0 + 1)
             .unwrap();
         let comment_id = payload_id(&events[0]);
-        let after = team.store.attachments(&team.issue).unwrap();
+        let after = team.store.issue_files(&team.issue).unwrap();
         assert_eq!(after[0].comment_id, Some(comment_id));
     }
 
@@ -239,7 +239,7 @@ mod tests {
         );
         assert_eq!(team.store.head_seq().unwrap(), head);
         assert_eq!(
-            team.store.attachments(&team.issue).unwrap()[1].comment_id,
+            team.store.issue_files(&team.issue).unwrap()[1].comment_id,
             None
         );
     }
@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(team.refused(&human, bad_hash, T0), "invalid");
         let orphan = add("TST-99", "a.png");
         assert_eq!(team.refused(&human, orphan, T0), "not_found");
-        assert!(team.store.attachments(&team.issue).unwrap().is_empty());
+        assert!(team.store.issue_files(&team.issue).unwrap().is_empty());
     }
 
     #[test]
@@ -299,17 +299,17 @@ mod tests {
         let team = Team::new();
         let human = team.human();
         let id = attach(&team, &human, "a.png", T0);
-        let original = team.store.attachment(&id).unwrap().unwrap();
+        let original = team.store.issue_file(&id).unwrap().unwrap();
         let remove = || Command::RemoveAttachment { id: id.clone() };
         let restore = || Command::RestoreAttachment { id: id.clone() };
 
         assert_eq!(team.refused(&human, restore(), T0 + 1), "conflict");
         team.run(&team.agent(), remove(), T0 + 2).unwrap();
-        assert_eq!(team.store.attachment(&id).unwrap(), None);
+        assert_eq!(team.store.issue_file(&id).unwrap(), None);
         assert_eq!(team.refused(&human, remove(), T0 + 3), "not_found");
 
         team.run(&human, restore(), T0 + 4).unwrap();
-        assert_eq!(team.store.attachment(&id).unwrap(), Some(original));
+        assert_eq!(team.store.issue_file(&id).unwrap(), Some(original));
 
         team.run(&human, remove(), T0 + 5).unwrap();
         let late = T0 + 5 + RESTORE_WINDOW_MS + 1;
@@ -323,13 +323,13 @@ mod tests {
         let key = team.issue.clone();
         let id = attach(&team, &human, "a.png", T0);
         team.run(&human, comment(&key, &[&id]), T0 + 1).unwrap();
-        let before = team.store.attachments(&key).unwrap();
+        let before = team.store.issue_files(&key).unwrap();
 
         team.run(&human, Command::DeleteIssue { key: key.clone() }, T0 + 2)
             .unwrap();
-        assert_eq!(team.store.attachment(&id).unwrap(), None);
+        assert_eq!(team.store.issue_file(&id).unwrap(), None);
         team.run(&human, Command::RestoreIssue { key: key.clone() }, T0 + 3)
             .unwrap();
-        assert_eq!(team.store.attachments(&key).unwrap(), before);
+        assert_eq!(team.store.issue_files(&key).unwrap(), before);
     }
 }

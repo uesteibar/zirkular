@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AgentAccess, Attachment, Comment, Epic, EpicId, Issue, IssueLink, Kind, LinkKind, MemberId,
+    AgentAccess, Comment, Epic, EpicId, Issue, IssueFile, IssueLink, Kind, LinkKind, MemberId,
     Mention, Project, ProjectId, ReleaseReason, Request, Status,
 };
 
@@ -178,7 +178,7 @@ pub struct IssueSlice {
     pub mentions: Vec<Kept<Mention>>,
     /// Absent in events written before attachments existed.
     #[serde(default)]
-    pub attachments: Vec<Kept<Attachment>>,
+    pub attachments: Vec<Kept<IssueFile>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

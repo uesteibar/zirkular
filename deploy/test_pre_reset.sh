@@ -72,8 +72,8 @@ VALUES ('pre-code', 'connect', 'm_test_human', 1, 9999999999999);
 SQL
 }
 
-prod_files="$HOME/.local/share/zirkular/attachments"
-pre_files="$HOME/.local/share/zirkular-pre/attachments"
+prod_files="$HOME/.local/share/zirkular/issue-files"
+pre_files="$HOME/.local/share/zirkular-pre/issue-files"
 mkdir -p "$prod_files/ab"
 printf 'attached bytes' >"$prod_files/ab/abcdef"
 printf 'half an upload' >"$prod_files/.tmp-1234"

@@ -13,10 +13,10 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::issue_files::{self, Files};
 use crate::auth;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
+use crate::issue_files::{self, IssueFiles};
 use crate::model::{Actor, Command, Event, Member};
 use crate::store::Store;
 
@@ -31,7 +31,7 @@ pub struct AppState {
     /// Where the bytes of the files attached to issues live. `None` for a store
     /// with no data directory (the in-memory ones of most tests): uploads then
     /// answer an error.
-    pub files: Option<Arc<Files>>,
+    pub issue_files: Option<Arc<IssueFiles>>,
 }
 
 impl AppState {
@@ -40,7 +40,7 @@ impl AppState {
             store,
             hub: Arc::new(Hub::default()),
             fetch: crate::fetch::Policy::default(),
-            files: None,
+            issue_files: None,
         }
     }
 
@@ -48,9 +48,9 @@ impl AppState {
         AppState { fetch, ..self }
     }
 
-    pub fn with_files(store: Arc<dyn Store>, files: Arc<Files>) -> AppState {
+    pub fn with_issue_files(store: Arc<dyn Store>, files: Arc<IssueFiles>) -> AppState {
         AppState {
-            files: Some(files),
+            issue_files: Some(files),
             ..AppState::new(store)
         }
     }
@@ -58,14 +58,14 @@ impl AppState {
     /// What the upload route accepts: the biggest file there can be.
     pub(crate) fn upload_limit(&self) -> usize {
         let max = self
-            .files
+            .issue_files
             .as_ref()
             .map_or(issue_files::DEFAULT_MAX_BYTES, |f| f.max_bytes());
         usize::try_from(max).unwrap_or(usize::MAX)
     }
 
-    pub(crate) fn files(&self) -> Result<&Arc<Files>> {
-        self.files
+    pub(crate) fn issue_files(&self) -> Result<&Arc<IssueFiles>> {
+        self.issue_files
             .as_ref()
             .ok_or_else(|| Error::Internal("attachments are not set up on this server".into()))
     }
@@ -73,7 +73,7 @@ impl AppState {
     /// Remove files that no live attachment and no delete or removal of the last
     /// ten minutes can bring back. Never runs beside an upload being placed.
     pub async fn sweep_attachments(&self) -> Result<usize> {
-        let Some(files) = self.files.clone() else {
+        let Some(files) = self.issue_files.clone() else {
             return Ok(0);
         };
         let _placing = files.lock.lock().await;
@@ -156,12 +156,12 @@ fn rest_router(state: AppState) -> Router {
 
 pub async fn serve(
     store: Arc<dyn Store>,
-    files: Arc<Files>,
+    files: Arc<IssueFiles>,
     listener: tokio::net::TcpListener,
 ) -> std::io::Result<()> {
-    let state = AppState::with_files(store, files);
+    let state = AppState::with_issue_files(store, files);
     let hub = state.hub.clone();
-    if let Some(files) = &state.files {
+    if let Some(files) = &state.issue_files {
         if let Err(e) = files.clear_temp() {
             tracing::warn!("clearing temp uploads failed: {e}");
         }

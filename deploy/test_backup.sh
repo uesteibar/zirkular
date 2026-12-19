@@ -14,16 +14,16 @@ assert_eq() { [ "$1" = "$2" ] || fail "$3: expected [$2], got [$1]"; }
 
 home="$tmp/data/zirkular"
 backups="$tmp/data/zirkular-backups"
-mkdir -p "$home/attachments/ab" "$backups"
-printf 'attached bytes' >"$home/attachments/ab/abcdef"
-printf 'half an upload' >"$home/attachments/.tmp-1234"
+mkdir -p "$home/issue-files/ab" "$backups"
+printf 'attached bytes' >"$home/issue-files/ab/abcdef"
+printf 'half an upload' >"$home/issue-files/.tmp-1234"
 
 # 1. The backup holds the files, not the unfinished uploads, and survives the original's removal.
 backup_attachments "$home" "$backups/20240101-000000.attachments"
 assert_eq "$(cat "$backups/20240101-000000.attachments/ab/abcdef")" "attached bytes" "backup has the file"
 [ ! -e "$backups/20240101-000000.attachments/.tmp-1234" ] || fail "an unfinished upload was backed up"
-[ -e "$home/attachments/.tmp-1234" ] || fail "the backup touched the live temp file"
-rm -rf "$home/attachments"
+[ -e "$home/issue-files/.tmp-1234" ] || fail "the backup touched the live temp file"
+rm -rf "$home/issue-files"
 assert_eq "$(cat "$backups/20240101-000000.attachments/ab/abcdef")" "attached bytes" "backup survives the sweep of the original"
 
 # 2. No files yet (nothing attached so far): nothing to back up, no error.

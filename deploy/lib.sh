@@ -86,9 +86,9 @@ swap_back() {
   wait_healthy "$running_sha"
 }
 
-# Attached files are bytes named by their hash, kept beside the database in <home>/attachments.
+# Attached files are bytes named by their hash, kept beside the database in <home>/issue-files.
 # Unfinished uploads (".tmp-*") are never worth copying.
-ATTACHMENTS_DIR=attachments
+ATTACHMENTS_DIR=issue-files
 
 # A private copy, never a link: the copy's own sweep must not be able to delete the source's files.
 # The old copy is replaced whole, so the new one holds exactly what the source holds.

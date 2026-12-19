@@ -179,7 +179,7 @@ fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
             .as_deref(),
     )?;
     let files = Arc::new(
-        crate::issue_files::Files::open(home, max_bytes)
+        crate::issue_files::IssueFiles::open(home, max_bytes)
             .map_err(|e| Error::Internal(format!("cannot open the attachments folder: {e}")))?,
     );
     tracing_subscriber::fmt()
