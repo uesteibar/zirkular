@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -63,6 +64,9 @@ class SessionRepository(
             _state.value = SessionState.SignedIn(updated)
         }
     }
+
+    /** Drops the reason the phone was signed out, once a new attempt to connect starts. */
+    fun clearSignOutReason() = _state.update { if (it is SessionState.SignedOut) SessionState.SignedOut() else it }
 
     suspend fun pair(server: String, code: String) = adopt(api.pair(server, code, deviceName()))
 

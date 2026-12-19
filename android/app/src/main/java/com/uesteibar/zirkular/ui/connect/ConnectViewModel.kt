@@ -55,6 +55,7 @@ class ConnectViewModel(private val sessions: SessionRepository) : ViewModel() {
     }
 
     fun openLink(text: String) {
+        sessions.clearSignOutReason()
         when (val parsed = PairLink.parse(text)) {
             is PairLink.Parsed.Ok -> connect(parsed.link.server) { sessions.pair(parsed.link.server, parsed.link.code) }
             is PairLink.Parsed.Invalid -> {
@@ -65,6 +66,7 @@ class ConnectViewModel(private val sessions: SessionRepository) : ViewModel() {
     }
 
     fun login(server: String, email: String, password: String) {
+        sessions.clearSignOutReason()
         val base = ServerUrl.parse(server, assumeHttp = true)
         if (base == null) {
             serverError = "Enter the address you open Zirkular at, like $EXAMPLE_SERVER."
