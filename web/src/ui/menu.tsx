@@ -21,6 +21,8 @@ export type MenuItem = {
   note?: string
   /** A thin line above the row, between two sets of actions. */
   divided?: boolean
+  /** Extra text the filter matches besides the label, like a project key. */
+  search?: string
 }
 
 export type MenuConfig = {
@@ -68,10 +70,15 @@ const MENTION_HOSTS = '.ed-desc, .ed-comment'
 export const MENU_OPEN_ATTR = 'data-menu-open'
 let opener: Element | null = null
 
+function isElement(el: Element | null): el is Element {
+  return typeof Element !== 'undefined' && el instanceof Element
+}
+
+/** Marks a real control as the menu's opener; a virtual anchor (a caret rect) marks nothing and clears the last one. */
 function markOpener(el: Element | null) {
-  opener?.removeAttribute(MENU_OPEN_ATTR)
-  el?.setAttribute(MENU_OPEN_ATTR, '')
-  opener = el
+  if (isElement(opener)) opener.removeAttribute(MENU_OPEN_ATTR)
+  opener = isElement(el) ? el : null
+  opener?.setAttribute(MENU_OPEN_ATTR, '')
 }
 
 /** Pressing the opener of a menu that just closed (the press that closed it) must not reopen it. */
@@ -107,7 +114,7 @@ export const menuIsOpen = (kind?: MenuConfig['kind']) => {
 export function filterItems(m: MenuConfig, text: string): MenuItem[] {
   const q = text.toLowerCase().trim()
   const base = m.itemsNow ? m.itemsNow() : m.items
-  const items = base.filter((x) => !q || x.label.toLowerCase().includes(q)).slice(0, m.maxItems)
+  const items = base.filter((x) => !q || x.label.toLowerCase().includes(q) || !!x.search?.toLowerCase().includes(q)).slice(0, m.maxItems)
   if (m.onCreate && q && !base.some((x) => x.label.toLowerCase() === q)) {
     items.push({ id: '__create', label: m.createLabel ? m.createLabel(text.trim()) : `Create label “${text.trim()}”`, lead: <Icon name="plus" size="sm" />, create: true })
   }
