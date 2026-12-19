@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { api } from '../api'
 import { useReplica } from '../replica/store'
 import { copyText } from '../ui/clipboard'
+import { useCountdown } from '../ui/countdown'
 import { connectPrompt } from './connectPrompt'
 import { Chevron, Icon } from '../ui/icons'
 import { Av } from '../ui/people'
@@ -10,21 +11,7 @@ import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { path } from './routes'
 
-const TICK_MS = 1000
-
 type Code = { code: string; expires_at: number }
-
-function useCountdown(until: number | null) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), TICK_MS)
-    return () => clearInterval(t)
-  }, [])
-  if (until === null) return null
-  const left = Math.max(0, until - now)
-  const ss = String(Math.floor(left / 1000) % 60).padStart(2, '0')
-  return { left, text: `${Math.floor(left / 60000)}:${ss}` }
-}
 
 function Copy({ text, disabled }: { text: string; disabled?: boolean }) {
   return (
@@ -82,7 +69,7 @@ export function ConnectSheet() {
   const joined = useNewAgent()
   const timer = useCountdown(code?.expires_at ?? null)
   const address = window.location.origin
-  const expired = !!timer && timer.left <= 0
+  const expired = !!timer?.expired
 
   const newCode = () => {
     setCode(null)

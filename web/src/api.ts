@@ -133,6 +133,19 @@ export type InviteInfo = {
   expires_at?: number
 }
 
+/** A phone a human signed in (`zkd_` token). `current` is true only for the device making the request, never for a browser. */
+export type Device = {
+  id: string
+  name: string
+  platform: string
+  created_at: number
+  last_used_at: number
+  current: boolean
+}
+
+/** A one-time code a phone redeems; `url` is what the QR carries. */
+export type PairingCode = { code: string; expires_at: number; url: string }
+
 export const api = {
   me: () => request<Member>('/api/me', { quiet401: true }),
   version: () => request<{ version: string; sha: string; built_at: string }>('/api/version', { quiet401: true }),
@@ -206,6 +219,9 @@ export const api = {
     request<Member>(`/api/invites/${encodeURIComponent(code)}/accept`, { method: 'POST', json: body, quiet401: true }),
   createConnectCode: () => post<{ code: string; expires_at: number }>('/api/connect-codes'),
   revokeMember: (id: string) => post<Written>(`/api/members/${encodeURIComponent(id)}/revoke`),
+  createPairingCode: () => post<PairingCode>('/api/devices/pairing-codes'),
+  devices: () => request<{ devices: Device[] }>('/api/devices').then((r) => r.devices),
+  revokeDevice: (id: string) => request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }
 
 /** An attachment's bytes: images go straight into an <img>. */

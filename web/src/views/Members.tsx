@@ -13,6 +13,7 @@ import { Av, AvById, useMember } from '../ui/people'
 import { useUi } from '../ui/state'
 import { rel, useNow } from '../ui/time'
 import { AvatarPicker } from './AvatarPicker'
+import { Devices } from './Devices'
 import { IssueRow } from './IssueRow'
 import { NotFound } from './NotFound'
 import { kindOf } from './decision/kind'
@@ -175,6 +176,7 @@ export function Member() {
             </div>
             {issues.length ? issues.map((i) => <IssueRow key={i.key} issue={i} />) : <div className="list-foot">No issues assigned.</div>}
           </div>
+          {p.id === me && <Devices />}
           {p.id === me && (
             <div className="danger-zone">
               <div>
