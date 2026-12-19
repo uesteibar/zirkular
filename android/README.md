@@ -85,6 +85,26 @@ The generated shapes keep the web's 1.75 stroke, but the phone draws line icons 
 does: a 2.4 stroke on the 24 box, so 2.0 dp in menu rows and 2.2 dp in the pill and search button.
 It is `LINE_STROKE` in `ui/icons/IconBuilder.kt`.
 
+## The replica
+
+`app/src/main/java/.../replica/` is the phone's copy of the server's data: the web's replica
+(`web/src/replica/`) in Kotlin. The web is the source of truth for what an event does; `Reducer.kt`
+follows `reducer.ts` case by case. Two things differ on purpose: the phone keeps each issue's comments
+(`Replica.comments`, to show an issue offline), and `issue.text_settled` is a kind it knows.
+
+`parity/` holds the proof that both reducers agree:
+
+- `seed.py record --bin target/debug/zirkular --out android/parity` starts a server with an empty home
+  in a temporary folder on a free port, plays a story with every event kind (invented people only),
+  and writes `recorded-log.json` and `recorded-snapshot.json`: what one member's phone gets from
+  `/api/sync?after=0` and `/api/snapshot`. It takes about 75 s: the server closes a run of text saves
+  after a minute. `seed.py serve --port <port> --events 2000` leaves such a server up, to try the app on.
+- `expected.json` is what the web's reducer makes of them: the state after the whole log, the state
+  loaded from the snapshot, and a digest of the state after each event. The web's
+  `src/replica/parity.test.ts` wrote it and is held to it; the phone's `ParityTest` compares its own
+  result to the same file. After a new recording, or a deliberate change to the web's reducer, write
+  it again: `cd web && ZK_PARITY_WRITE=1 npx vitest run src/replica/parity.test.ts`.
+
 ## Releases
 
 Pushing a tag `android-vX.Y.Z` makes the Android workflow build a signed release and attach it to a

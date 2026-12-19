@@ -143,11 +143,9 @@ data class LogEvent(
 ) {
     /** The payload as an object: empty when the event carries none. */
     val fields: JsonObject get() = payload as? JsonObject ?: NO_FIELDS
-
-    private companion object {
-        val NO_FIELDS = JsonObject(emptyMap())
-    }
 }
+
+private val NO_FIELDS = JsonObject(emptyMap())
 
 /** How two issues are linked: `from <kind> to`. */
 @Serializable
