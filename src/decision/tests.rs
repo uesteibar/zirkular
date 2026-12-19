@@ -402,7 +402,8 @@ fn a_text_and_choice_request_that_is_not_visual_gets_no_hint() {
 
 #[test]
 fn visual_words_match_whole_words_only() {
-    let blocks_json = json!([{"type": "text", "text": "Somewhere in the lookup table."}, plain_choice()]);
+    let blocks_json =
+        json!([{"type": "text", "text": "Somewhere in the lookup table."}, plain_choice()]);
     assert_eq!(hint_for("Redesigned? Showcase it", blocks_json), None);
 }
 

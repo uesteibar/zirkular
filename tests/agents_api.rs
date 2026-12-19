@@ -226,18 +226,28 @@ async fn a_words_only_question_about_a_design_is_answered_with_a_hint_and_stored
     let key = ana.issue().await;
     let to = ana.id().await;
     let path = format!("/api/issues/{key}/requests");
-    let choice = json!({"type": "choice", "options": [{"label": "One column"}, {"label": "Two columns"}]});
+    let choice =
+        json!({"type": "choice", "options": [{"label": "One column"}, {"label": "Two columns"}]});
 
     let (status, visual) = forge
-        .post(&path, json!({"to": to, "title": "Which layout?", "blocks": [choice]}))
+        .post(
+            &path,
+            json!({"to": to, "title": "Which layout?", "blocks": [choice]}),
+        )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{visual}");
-    assert!(visual["hint"].as_str().unwrap().contains("variants"), "{visual}");
+    assert!(
+        visual["hint"].as_str().unwrap().contains("variants"),
+        "{visual}"
+    );
     assert_eq!(visual["request"]["blocks"].as_array().unwrap().len(), 1);
     assert!(visual["request"].get("hint").is_none());
 
     let (_, plain) = forge
-        .post(&path, json!({"to": to, "title": "Merge now?", "blocks": [choice]}))
+        .post(
+            &path,
+            json!({"to": to, "title": "Merge now?", "blocks": [choice]}),
+        )
         .await;
     assert!(plain.get("hint").is_none(), "{plain}");
 }
