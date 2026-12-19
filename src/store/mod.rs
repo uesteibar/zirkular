@@ -53,6 +53,8 @@ pub trait Tx {
     /// The issues of one status of one project, in rank order.
     fn lane(&mut self, project_id: &str, status: Status) -> Result<Vec<LaneEntry>>;
     /// Events of these kinds with `at >= since`, oldest first.
+    /// The sequence number of the last event, 0 for an empty log.
+    fn head_seq(&mut self) -> Result<i64>;
     fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>>;
     /// The personal projects `viewer` may not see.
     fn hidden_from(&mut self, viewer: &str) -> Result<Hidden>;

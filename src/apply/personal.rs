@@ -545,6 +545,9 @@ impl Tx for Masked<'_> {
         }
         self.tx.issue_links(key)
     }
+    fn head_seq(&mut self) -> Result<i64> {
+        self.tx.head_seq()
+    }
     fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>> {
         self.tx.events_of_kinds_since(kinds, since)
     }

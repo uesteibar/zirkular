@@ -5,9 +5,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::links;
 use crate::error::{Error, Result};
 use crate::events::{
-    self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, ImageChange, IssueClaimed,
-    IssueCreated, IssueRanked, IssueSlice, IssueUpdated, LabelCreated, MemberJoined, MemberRevoked,
-    MemberUpdated, ProjectAgent, ProjectAgentAccess, ProjectCreated, ProjectDeleted,
+    self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, ImageChange, InboxMarked,
+    IssueClaimed, IssueCreated, IssueRanked, IssueSlice, IssueUpdated, LabelCreated, MemberJoined,
+    MemberRevoked, MemberUpdated, ProjectAgent, ProjectAgentAccess, ProjectCreated, ProjectDeleted,
     ProjectRestored, ProjectUpdated, RequestAnswered, RequestCreated, RequestReopened,
     RequestResolved, ResolveOutcome, TextSettled,
 };
@@ -18,6 +18,7 @@ use crate::model::{
 
 /// Projection tables, children before parents, so they can be cleared in order.
 pub const PROJECTION_TABLES: &[&str] = &[
+    "inbox_marks",
     "issue_links",
     "issue_mentions",
     "involvement",
@@ -506,6 +507,19 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
                 params![event.at, a.issue_key],
             )?;
+        }
+        events::INBOX_MARKED => {
+            let p: InboxMarked = serde_json::from_value(event.payload.clone())?;
+            for m in p.marks {
+                conn.execute(
+                    "INSERT INTO inbox_marks (member_id, issue_key, read_through, archived_through)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (member_id, issue_key) DO UPDATE
+                       SET read_through = excluded.read_through,
+                           archived_through = excluded.archived_through",
+                    params![event.actor, m.issue_key, m.read_through, m.archived_through],
+                )?;
+            }
         }
         other => {
             return Err(Error::Internal(format!(

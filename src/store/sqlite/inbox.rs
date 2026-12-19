@@ -1,6 +1,8 @@
 //! A member's Inbox: the issues where someone else mentioned them or answered
 //! them, read from the log, with the read and archive marks they set.
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
@@ -17,6 +19,7 @@ const DESCRIPTION: &str = "description";
 /// that `member` can see count.
 pub fn rows(conn: &Connection, member: &str) -> Result<Vec<InboxRow>> {
     let hidden = super::scope::hidden_from(conn, member)?;
+    let marks = marks(conn, member)?;
     let mut stmt = conn.prepare(
         "SELECT e.seq, e.at, e.actor, e.kind, e.issue_key, e.payload, i.description
          FROM events e JOIN issues i ON i.key = e.issue_key
@@ -51,7 +54,8 @@ pub fn rows(conn: &Connection, member: &str) -> Result<Vec<InboxRow>> {
     let mut rows: Vec<InboxRow> = vec![];
     for row in found {
         let (seq, at, actor, kind, issue_key, payload, description) = row?;
-        if hidden.issue(&issue_key) {
+        let (read_through, archived_through) = marks.get(&issue_key).copied().unwrap_or_default();
+        if hidden.issue(&issue_key) || seq <= archived_through {
             continue;
         }
         let payload: Value = serde_json::from_str(&payload)?;
@@ -86,8 +90,8 @@ pub fn rows(conn: &Connection, member: &str) -> Result<Vec<InboxRow>> {
                 text,
                 count: 0,
                 unread: false,
-                read_through: 0,
-                archived_through: 0,
+                read_through,
+                archived_through,
                 notifications: vec![notification],
             }),
         }
@@ -100,14 +104,28 @@ pub fn rows(conn: &Connection, member: &str) -> Result<Vec<InboxRow>> {
     Ok(rows)
 }
 
+/// `member`'s marks by issue: `(read_through, archived_through)`.
+fn marks(conn: &Connection, member: &str) -> Result<HashMap<String, (i64, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT issue_key, read_through, archived_through FROM inbox_marks WHERE member_id = ?1",
+    )?;
+    let rows = stmt.query_map([member], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::apply::fixtures::{payload_id, Team, T0};
-    use crate::model::{Actor, AgentAccess, Command, InboxRow, IssuePatch, NotificationKind};
+    use crate::apply::SETTLE_MS;
+    use crate::events;
+    use crate::model::{
+        Actor, AgentAccess, Command, Event, InboxMark, InboxRow, IssueDraft, IssuePatch,
+        NotificationKind,
+    };
     use crate::store::Store;
 
     /// Long enough after a save for its run to settle.
-    const QUIET: i64 = 2 * 60 * 1000;
+    const QUIET: i64 = SETTLE_MS + 1;
 
     fn mention(id: &str) -> String {
         format!("@{{{id}}}")
@@ -147,6 +165,36 @@ mod tests {
 
     fn inbox(team: &Team, member: &str) -> Vec<InboxRow> {
         team.store.inbox(member).unwrap()
+    }
+
+    fn marks(key: &str, read_through: i64, archived_through: i64) -> InboxMark {
+        InboxMark {
+            issue_key: key.into(),
+            read_through,
+            archived_through,
+        }
+    }
+
+    fn set(team: &Team, member: &str, marks: Vec<InboxMark>, now: i64) -> Vec<Event> {
+        team.run(
+            &Actor::Member(member.into()),
+            Command::MarkInbox { marks },
+            now,
+        )
+        .unwrap()
+    }
+
+    fn second_issue(team: &Team) -> String {
+        let project_id = team.store.project_by_key("TST").unwrap().unwrap().id;
+        let draft = IssueDraft {
+            project_id,
+            title: "Second".into(),
+            ..IssueDraft::default()
+        };
+        let events = team
+            .run(&team.human(), Command::CreateIssue(draft), T0)
+            .unwrap();
+        events[0].issue_key.clone().unwrap()
     }
 
     #[test]
@@ -254,5 +302,130 @@ mod tests {
         team.run(&team.human(), Command::RestoreIssue { key }, T0 + 3)
             .unwrap();
         assert_eq!(inbox(&team, &team.ana).len(), 1);
+    }
+
+    #[test]
+    fn reading_clears_unread_and_marking_unread_brings_it_back() {
+        let team = Team::new();
+        comment(&team, &team.bo, &mention(&team.ana), None, T0 + 1);
+        let newest = inbox(&team, &team.ana)[0].latest.seq;
+
+        set(
+            &team,
+            &team.ana,
+            vec![marks(&team.issue, newest, 0)],
+            T0 + 2,
+        );
+        let row = &inbox(&team, &team.ana)[0];
+        assert_eq!((row.unread, row.read_through), (false, newest));
+
+        set(
+            &team,
+            &team.ana,
+            vec![marks(&team.issue, newest - 1, 0)],
+            T0 + 3,
+        );
+        assert!(inbox(&team, &team.ana)[0].unread);
+    }
+
+    #[test]
+    fn archiving_hides_the_row_until_a_new_notification_brings_it_back_unread() {
+        let team = Team::new();
+        comment(&team, &team.bo, &mention(&team.ana), None, T0 + 1);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0 + 2);
+        let newest = inbox(&team, &team.ana)[0].latest.seq;
+        set(
+            &team,
+            &team.ana,
+            vec![marks(&team.issue, newest, newest)],
+            T0 + 3,
+        );
+        assert!(inbox(&team, &team.ana).is_empty());
+
+        let id = comment(&team, &team.bo, &mention(&team.ana), None, T0 + 4);
+
+        let rows = inbox(&team, &team.ana);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].unread, rows[0].count), (true, 1));
+        assert_eq!(rows[0].archived_through, newest);
+        assert_eq!(rows[0].latest.comment_id.as_deref(), Some(id.as_str()));
+    }
+
+    #[test]
+    fn a_bulk_mark_and_its_undo_are_one_event_each() {
+        let team = Team::new();
+        let other = second_issue(&team);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0 + 1);
+        team.run(
+            &Actor::Member(team.bo.clone()),
+            Command::CreateComment {
+                attachments: vec![],
+                reply_to: None,
+                issue_key: other.clone(),
+                body: mention(&team.ana),
+            },
+            T0 + 2,
+        )
+        .unwrap();
+        let before = inbox(&team, &team.ana);
+        let all_read: Vec<_> = before
+            .iter()
+            .map(|r| marks(&r.issue_key, r.latest.seq, r.archived_through))
+            .collect();
+
+        let done = set(&team, &team.ana, all_read, T0 + 3);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].kind, events::INBOX_MARKED);
+        assert!(inbox(&team, &team.ana).iter().all(|r| !r.unread));
+
+        let undo: Vec<_> = before
+            .iter()
+            .map(|r| marks(&r.issue_key, r.read_through, r.archived_through))
+            .collect();
+        assert_eq!(set(&team, &team.ana, undo, T0 + 4).len(), 1);
+        assert_eq!(inbox(&team, &team.ana), before);
+    }
+
+    #[test]
+    fn marks_are_per_member() {
+        let team = Team::new();
+        let both = format!("{} {}", mention(&team.ana), mention(&team.bo));
+        comment(&team, &team.scout, &both, None, T0 + 1);
+        let newest = inbox(&team, &team.ana)[0].latest.seq;
+
+        set(
+            &team,
+            &team.ana,
+            vec![marks(&team.issue, newest, newest)],
+            T0 + 2,
+        );
+
+        assert!(inbox(&team, &team.ana).is_empty());
+        assert!(inbox(&team, &team.bo)[0].unread);
+    }
+
+    #[test]
+    fn an_archived_issue_stays_archived_through_a_delete_and_restore() {
+        let team = Team::new();
+        comment(&team, &team.bo, &mention(&team.ana), None, T0 + 1);
+        let newest = inbox(&team, &team.ana)[0].latest.seq;
+        set(
+            &team,
+            &team.ana,
+            vec![marks(&team.issue, newest, newest)],
+            T0 + 2,
+        );
+        let key = team.issue.clone();
+
+        team.run(
+            &team.human(),
+            Command::DeleteIssue { key: key.clone() },
+            T0 + 3,
+        )
+        .unwrap();
+        team.run(&team.human(), Command::RestoreIssue { key }, T0 + 4)
+            .unwrap();
+
+        assert!(inbox(&team, &team.ana).is_empty());
     }
 }

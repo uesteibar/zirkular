@@ -666,7 +666,6 @@ pub struct Mention {
 /// a notification is newer than `archived_through`, and is unread while one is
 /// newer than `read_through`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct InboxMark {
     pub issue_key: IssueKey,
     pub read_through: i64,
@@ -972,6 +971,11 @@ pub enum Command {
     },
     ReleaseIssue {
         key: IssueKey,
+    },
+    /// Set the actor's read and archive marks on some issues of their Inbox,
+    /// in one event. Only a human has an Inbox.
+    MarkInbox {
+        marks: Vec<InboxMark>,
     },
 }
 

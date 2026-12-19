@@ -9,6 +9,7 @@ mod access;
 mod claims;
 #[cfg(test)]
 pub(crate) mod fixtures;
+mod inbox;
 mod issue_files;
 pub(crate) use issue_files::file_name;
 mod links;
@@ -310,6 +311,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
         ),
         Command::RemoveAttachment { id } => issue_files::remove(tx, who, now, id),
         Command::RestoreAttachment { id } => issue_files::restore(tx, who, now, id),
+        Command::MarkInbox { marks } => inbox::mark(tx, who, now, marks),
     }
 }
 

@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AgentAccess, Comment, Complexity, Epic, EpicId, Issue, IssueFile, IssueLink, Kind, LinkKind,
-    MemberId, Mention, Project, ProjectId, ReleaseReason, Request, Status,
+    AgentAccess, Comment, Complexity, Epic, EpicId, InboxMark, Issue, IssueFile, IssueLink, Kind,
+    LinkKind, MemberId, Mention, Project, ProjectId, ReleaseReason, Request, Status,
 };
 
 pub const MEMBER_JOINED: &str = "member.joined";
@@ -43,6 +43,7 @@ pub const REQUEST_CREATED: &str = "request.created";
 pub const REQUEST_ANSWERED: &str = "request.answered";
 pub const REQUEST_RESOLVED: &str = "request.resolved";
 pub const REQUEST_REOPENED: &str = "request.reopened";
+pub const INBOX_MARKED: &str = "inbox.marked";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberJoined {
@@ -419,4 +420,11 @@ pub struct IssueClaimed {
 pub struct IssueReleased {
     pub member: MemberId,
     pub reason: ReleaseReason,
+}
+
+/// A member set their read and archive marks on some issues of their Inbox.
+/// The event's actor is that member; only they ever see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxMarked {
+    pub marks: Vec<InboxMark>,
 }

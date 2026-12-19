@@ -450,6 +450,8 @@ mod tests {
                  DROP TABLE deleted_projects;
                  DROP TABLE issue_attachments;
                  DROP TABLE pending_files;
+                 DROP TABLE inbox_marks;
+                 DROP INDEX events_kind;
                  DELETE FROM schema_migrations WHERE version > 12;",
                 no_update = super::NO_UPDATE
             ))

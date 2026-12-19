@@ -47,6 +47,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (19, include_str!("migrations/0019_claim_url.sql")),
     (20, include_str!("migrations/0020_comment_reply.sql")),
     (21, include_str!("migrations/0021_pending_files.sql")),
+    (22, include_str!("migrations/0022_inbox.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -311,6 +312,10 @@ impl Tx for SqliteTx<'_> {
 
     fn lane(&mut self, project_id: &str, status: Status) -> Result<Vec<LaneEntry>> {
         read::lane(&self.0, project_id, status)
+    }
+
+    fn head_seq(&mut self) -> Result<i64> {
+        feed::head_seq(&self.0)
     }
 
     fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>> {
