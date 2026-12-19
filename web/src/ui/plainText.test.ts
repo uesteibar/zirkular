@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { plainText } from './plainText'
 
-const names: Record<string, string> = { m_1: 'Tenex' }
+const names: Record<string, string> = { m_1: 'Tenex', p_1: 'Zirkular' }
 
 describe('plainText', () => {
   it('reads a comment as one line: marks gone, a mention as @Name, an unknown one as its id', () => {
-    const body = '**Can** you check *this*?\n\n- `ZIR-4` and [the docs](https://example.test)\n\n@{m_1} and @{m_9}'
-    expect(plainText(body, (id) => names[id])).toBe('Can you check this? ZIR-4 and the docs @Tenex and @m_9')
+    const body = '**Can** you check *this*?\n\n- `ZIR-4` and [the docs](https://example.test)\n\n@{m_1} and @{m_9} in @{p_1}'
+    expect(plainText(body, (id) => names[id])).toBe('Can you check this? ZIR-4 and the docs @Tenex and @m_9 in @Zirkular')
   })
 })

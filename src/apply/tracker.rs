@@ -2439,7 +2439,7 @@ mod tests {
         let w = World::new();
         let key = w.create("T", Status::Todo);
         let human = w.human.id().to_string();
-        let body = format!("Hi @{{{human}}}, also @{{{human}}} and @{{nobody}} or @{{ and @{{}}");
+        let body = format!("Hi @{{{human}}}, also @{{{human}}} and @{{nobody}} or @{{ and @{{}} and @{{p_03aae0cdb0f4}}");
 
         let events = w
             .do_as(

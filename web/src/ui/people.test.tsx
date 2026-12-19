@@ -1,11 +1,16 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
-import type { Member } from '../replica/types'
+import type { Member, Project } from '../replica/types'
 
-vi.mock('../replica/store', () => ({ useReplica: () => undefined }))
+const members: Record<string, Member> = {}
+const projects: Record<string, Project> = {}
+vi.mock('../replica/store', () => ({
+  useReplica: (select: (s: { view: { members: Record<string, Member>; projects: Record<string, Project> } }) => unknown) =>
+    select({ view: { members, projects } }),
+}))
 
-const { Av, imageToShow } = await import('./people')
+const { Av, imageToShow, Mention } = await import('./people')
 
 const IMAGE = 'data:image/png;base64,iVBORw0KGgo='
 const agent = (extra: Partial<Member> = {}): Member => ({
@@ -83,5 +88,29 @@ describe('Av for a person', () => {
       expect(html).toContain('AN')
       expect(html).not.toContain('<img')
     }
+  })
+})
+
+describe('Mention', () => {
+  const renderMention = (id: string) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <Mention id={id} />
+      </MemoryRouter>,
+    )
+
+  it('renders a known project as a chip with its icon and name, linking to the project', () => {
+    projects.p_1 = { id: 'p_1', key: 'ZIR', name: 'Zirkular', next_number: 1, created_at: 1 }
+    const html = renderMention('p_1')
+    expect(html).toContain('class="mention"')
+    expect(html).toContain('href="/project/p_1"')
+    expect(html).toContain('Zirkular')
+    expect(html).toContain('<svg')
+    expect(html).not.toContain('@p_1')
+    delete projects.p_1
+  })
+
+  it('keeps an unknown project id as its plain fallback and never guesses a name', () => {
+    expect(renderMention('p_deleted')).toContain('@p_deleted')
   })
 })

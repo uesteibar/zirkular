@@ -299,6 +299,7 @@ function jumpToComment(id: string) {
 /** One line on a reply: who it answers and the start of that comment. A comment the replica lacks shows no link. */
 function ReplyQuote({ replyTo, author, original }: { replyTo: string; author: string; original: LogEvent | undefined }) {
   const members = useReplica((s) => s.view.members)
+  const projects = useReplica((s) => s.view.projects)
   const who = members[author]?.short ?? 'someone'
   if (!original) {
     return (
@@ -307,7 +308,7 @@ function ReplyQuote({ replyTo, author, original }: { replyTo: string; author: st
       </div>
     )
   }
-  const text = plainText(original.payload.body, (id) => members[id]?.short)
+  const text = plainText(original.payload.body, (id) => members[id]?.short ?? projects[id]?.name)
   return (
     <button type="button" className="quote" onClick={() => jumpToComment(replyTo)} title={`Go to ${who}'s comment`}>
       <span className="who">{who}</span>
@@ -319,6 +320,7 @@ function ReplyQuote({ replyTo, author, original }: { replyTo: string; author: st
 function CommentCard({ ev }: { ev: LogEvent }) {
   const p: CommentPayload & { local?: boolean } = ev.payload
   const members = useReplica((s) => s.view.members)
+  const projects = useReplica((s) => s.view.projects)
   const original = useReplica((s) =>
     p.reply_to ? s.view.history[ev.issue_key ?? '']?.find((e) => e.kind === KIND.commentCreated && e.payload.id === p.reply_to) : undefined,
   )
@@ -329,7 +331,7 @@ function CommentCard({ ev }: { ev: LogEvent }) {
       issueKey: ev.issue_key ?? '',
       id: p.id,
       author: ev.actor,
-      text: plainText(p.body, (id) => members[id]?.short),
+      text: plainText(p.body, (id) => members[id]?.short ?? projects[id]?.name),
     })
   return (
     <div className="block" id={COMMENT_ID_PREFIX + p.id}>

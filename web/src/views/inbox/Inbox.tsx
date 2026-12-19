@@ -269,10 +269,11 @@ function InboxPage({ selKey }: { selKey?: string }) {
 function Row({ r, on, onToggle, onArchive }: { r: InboxRow; on: boolean; onToggle: () => void; onArchive: () => void }) {
   const issue = useReplica((s) => s.view.issues[r.issue_key])
   const members = useReplica((s) => s.view.members)
+  const projects = useReplica((s) => s.view.projects)
   const now = useNow()
   const more = moreCount(r)
   const who = members[r.latest.actor]?.name ?? 'Someone'
-  const text = plainText(r.text, (id) => members[id]?.short)
+  const text = plainText(r.text, (id) => members[id]?.short ?? projects[id]?.name)
   // The hover buttons sit inside the link: they act and do not open the row.
   const press = (fn: () => void) => (e: React.MouseEvent) => {
     e.preventDefault()

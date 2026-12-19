@@ -1,11 +1,16 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useReplica } from '../replica/store'
-import type { Member } from '../replica/types'
+import type { Member, Project } from '../replica/types'
+import { path } from '../shell/routes'
+import { ProjectIcon } from './ProjectIcon'
 import { FALLBACK_GLYPH, GLYPHS } from './icons'
 
 export const useMember = (id: string | null | undefined): Member | undefined =>
   useReplica((s) => (id ? s.view.members[id] : undefined))
+
+export const useProject = (id: string | null | undefined): Project | undefined =>
+  useReplica((s) => (id ? s.view.projects[id] : undefined))
 
 export const memberPath = (id: string) => `/member/${id}`
 
@@ -80,18 +85,29 @@ export function AvLink({ id, size }: { id: string; size?: AvProps['size'] }) {
   )
 }
 
-/** An inline mention: avatar and name, linking to the profile. */
+/** An inline mention: a person's avatar and short name, or a project's icon and name, linking to it. */
 /** `tight` drops the right padding, for a mention that a `’s` follows. */
 export function Mention({ id, tight }: { id: string | null | undefined; tight?: boolean }) {
   const m = useMember(id)
+  const project = useProject(id)
   if (!id) return <span className="muted">nobody</span>
-  if (!m) return <>@{id}</>
-  return (
-    <Link className={tight ? 'mention tight' : 'mention'} to={memberPath(id)} title={describe(m)}>
-      <Av member={m} size="s16" />
-      <span>{m.short}</span>
-    </Link>
-  )
+  if (m) {
+    return (
+      <Link className={tight ? 'mention tight' : 'mention'} to={memberPath(id)} title={describe(m)}>
+        <Av member={m} size="s16" />
+        <span>{m.short}</span>
+      </Link>
+    )
+  }
+  if (project) {
+    return (
+      <Link className={tight ? 'mention tight' : 'mention'} to={path.project(project.id)} title={project.name}>
+        <ProjectIcon id={project.id} size="sm" />
+        <span>{project.name}</span>
+      </Link>
+    )
+  }
+  return <>@{id}</>
 }
 
 /** A subject's name next to a gutter avatar. */
