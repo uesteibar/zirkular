@@ -46,6 +46,7 @@ import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkChip
 import com.uesteibar.zirkular.ui.components.ZkChipLook
 import com.uesteibar.zirkular.ui.components.ZkChipTray
+import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkIconCluster
@@ -129,7 +130,7 @@ private fun Sections() {
     Section("Section header and rows") { Rows() }
     Section("Fields") { Fields() }
     Section("Bottom pill and search") { Pill() }
-    Section("Popover, picker and sheet") { Overlays() }
+    Section("Popover, picker, sheet and confirm") { Overlays() }
     Section("Empty and offline") { States() }
 }
 
@@ -382,6 +383,7 @@ private fun Overlays() {
     var popover by rememberSaveable { mutableStateOf(false) }
     var picker by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf(false) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf(IssueStatus.InProgress) }
     var title by rememberSaveable { mutableStateOf("") }
@@ -399,7 +401,17 @@ private fun Overlays() {
         }
         ZkButton("Picker", onClick = { picker = true }, kind = ZkButtonKind.Secondary)
         ZkButton("Sheet", onClick = { sheet = true }, kind = ZkButtonKind.Secondary)
+        ZkButton("Confirm", onClick = { confirm = true }, kind = ZkButtonKind.Secondary)
     }
+
+    ZkConfirmSheet(
+        visible = confirm,
+        title = "Connect to zirkular.example.com as a new device?",
+        message = "This signs this phone out of home.example.com.",
+        confirmLabel = "Connect",
+        onConfirm = { confirm = false },
+        onDismiss = { confirm = false },
+    )
 
     ZkPickerCard(
         visible = picker,

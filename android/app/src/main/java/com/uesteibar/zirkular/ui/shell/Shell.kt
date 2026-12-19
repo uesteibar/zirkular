@@ -19,6 +19,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.gallery.ComponentsGallery
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.components.ZkMenuDivider
@@ -29,7 +30,6 @@ import com.uesteibar.zirkular.ui.components.ZkPillTab
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
-import java.net.URI
 
 private val TABS = Place.tabs.map { ZkPillTab(it.route, it.label, it.icon) }
 
@@ -75,7 +75,7 @@ fun Shell(session: StoredSession, onSignOut: () -> Unit) {
             val member = session.member
             ZkMenuHeader(
                 title = member.name,
-                subtitle = serverName(session.server),
+                subtitle = ServerUrl.display(session.server),
                 leading = { ZkAvatar(member.avatar, member.isAgent, size = 32.dp, image = member.avatarImage) },
             )
             MenuRow(Place.Members, place, ::go)
@@ -107,5 +107,3 @@ private fun NavHostController.goTo(place: Place) = navigate(place.route) {
     launchSingleTop = true
     restoreState = true
 }
-
-private fun serverName(server: String): String = runCatching { URI(server).authority }.getOrNull() ?: server

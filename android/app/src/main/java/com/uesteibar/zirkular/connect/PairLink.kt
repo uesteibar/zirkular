@@ -62,4 +62,7 @@ object ServerUrl {
         if (uri.host.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null) return null
         return "$scheme://${uri.rawAuthority}${uri.rawPath.orEmpty().trimEnd('/')}"
     }
+
+    /** How the app names a server to people: its host and port. */
+    fun display(server: String): String = runCatching { URI(server).authority }.getOrNull() ?: server
 }

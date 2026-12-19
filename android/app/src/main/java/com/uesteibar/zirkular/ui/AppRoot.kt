@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uesteibar.zirkular.ZirkularApp
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.ui.connect.ConnectScreen
+import com.uesteibar.zirkular.ui.shell.PairLinkSheet
+import com.uesteibar.zirkular.ui.shell.PairLinkViewModel
 import com.uesteibar.zirkular.ui.shell.Shell
 import com.uesteibar.zirkular.ui.theme.Zk
 import kotlinx.coroutines.launch
@@ -30,9 +34,19 @@ fun AppRoot(app: ZirkularApp) {
                 onLinkTaken = { app.pendingLink.value = null },
             )
             is SessionState.SignedIn -> {
-                // A pairing link only connects a phone that is signed out; signed in, it is dropped.
-                LaunchedEffect(link) { if (link != null) app.pendingLink.value = null }
-                Shell(session = s.session, onSignOut = { app.scope.launch { app.sessions.signOut() } })
+                // Signed in, a pairing link asks before it replaces this phone's session.
+                val links = viewModel { PairLinkViewModel(app.sessions) }
+                LaunchedEffect(link) {
+                    link?.let {
+                        links.open(it)
+                        app.pendingLink.value = null
+                    }
+                }
+                // A new session starts the shell afresh: its pages belong to the old one.
+                key(s.session.token) {
+                    Shell(session = s.session, onSignOut = { app.scope.launch { app.sessions.signOut() } })
+                }
+                PairLinkSheet(links)
             }
         }
     }

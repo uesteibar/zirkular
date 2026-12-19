@@ -43,7 +43,9 @@ class SessionRepository(
     /** Serialises every change to the stored session, so a late 401 cannot undo a newer sign-in. */
     private val writes = Mutex()
 
-    fun credentials(): Credentials? = (state.value as? SessionState.SignedIn)?.session?.credentials
+    fun session(): StoredSession? = (state.value as? SessionState.SignedIn)?.session
+
+    fun credentials(): Credentials? = session()?.credentials
 
     /** Reads the stored session, then refreshes the member in the background. */
     suspend fun start() {
@@ -68,7 +70,25 @@ class SessionRepository(
     /** Drops the reason the phone was signed out, once a new attempt to connect starts. */
     fun clearSignOutReason() = _state.update { if (it is SessionState.SignedOut) SessionState.SignedOut() else it }
 
-    suspend fun pair(server: String, code: String) = adopt(api.pair(server, code, deviceName()))
+    suspend fun pair(server: String, code: String) = adopt(redeem(server, code))
+
+    /** Trades a pairing code for a device session without signing in with it. */
+    suspend fun redeem(server: String, code: String): DeviceSession = api.pair(server, code, deviceName())
+
+    /**
+     * Signs in as [device] in place of the current session, then revokes the old token in the
+     * background, so the phone is never left signed out while the old server answers.
+     */
+    suspend fun switchTo(device: DeviceSession) {
+        val old = credentials()
+        adopt(device)
+        if (old != null && old != device.credentials) revoke(old)
+    }
+
+    /** Revokes a token this phone will not use, if its server can be reached. */
+    fun revoke(credentials: Credentials) {
+        scope.launch { runCatching { api.signOut(credentials) } }
+    }
 
     suspend fun login(server: String, email: String, password: String) =
         adopt(api.login(server, email, password, deviceName()))
