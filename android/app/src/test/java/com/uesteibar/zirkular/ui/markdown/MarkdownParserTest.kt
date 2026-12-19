@@ -1,0 +1,220 @@
+package com.uesteibar.zirkular.ui.markdown
+
+import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+
+/** The web's markdown tests (web/src/ui/markdown.test.ts), in the same order. */
+class MarkdownParserTest {
+    private fun text(s: String) = Inline.Text(s)
+    private fun p(vararg c: Inline) = Block.Paragraph(c.toList())
+    private fun link(href: String) = Inline.Link(href, listOf(text(href)))
+
+    @Test
+    fun `splits paragraphs on blank lines and keeps single line breaks`() {
+        assertEquals(
+            listOf(p(text("one"), Inline.Br, text("two")), p(text("three"))),
+            parseMarkdown("one\ntwo\n\nthree"),
+        )
+    }
+
+    @Test
+    fun `reads bold, italic, code and safe links inline`() {
+        assertEquals(
+            listOf(
+                p(
+                    text("a "), Inline.Strong(listOf(text("b"))), text(" "), Inline.Em(listOf(text("c"))), text(" "),
+                    Inline.Code("d"), text(" "), Inline.Link("https://x.test", listOf(text("e"))),
+                ),
+            ),
+            parseMarkdown("a **b** *c* `d` [e](https://x.test)"),
+        )
+    }
+
+    @Test
+    fun `does not turn a script link into a link`() {
+        val blocks = parseMarkdown("[x](javascript:alert(1))")
+        assertFalse(flatten(blocks).any { it is Inline.Link })
+    }
+
+    @Test
+    fun `finds mentions by id`() {
+        assertEquals(
+            listOf(p(text("ping "), Inline.Mention("m_abc12"), text(" now"))),
+            parseMarkdown("ping @{m_abc12} now"),
+        )
+    }
+
+    @Test
+    fun `reads bullet and numbered lists`() {
+        assertEquals(listOf(Block.Bullets(listOf(listOf(text("a")), listOf(text("b"))))), parseMarkdown("- a\n- b"))
+        assertTrue(parseMarkdown("1. a\n2. b").first() is Block.Numbered)
+    }
+
+    @Test
+    fun `keeps a fenced block verbatim, with no inline parsing inside`() {
+        assertEquals(listOf(Block.Pre("**x** @{m_1}")), parseMarkdown("```\n**x** @{m_1}\n```"))
+    }
+
+    @Test
+    fun `reads headings and quotes`() {
+        assertEquals(2, (parseMarkdown("## Title").first() as Block.Heading).level)
+        assertTrue(parseMarkdown("> said").first() is Block.Quote)
+    }
+
+    @Test
+    fun `gives no blocks for empty text`() {
+        assertEquals(emptyList<Block>(), parseMarkdown("  \n "))
+    }
+
+    @Test
+    fun `reads a checklist with its checked state`() {
+        assertEquals(
+            listOf(Block.Tasks(listOf(Block.Task(false, listOf(text("one"))), Block.Task(true, listOf(text("two")))))),
+            parseMarkdown("- [ ] one\n- [x] two"),
+        )
+    }
+
+    @Test
+    fun `keeps the language of a fenced block`() {
+        assertEquals(listOf(Block.Pre("let a = 1", "ts")), parseMarkdown("```ts\nlet a = 1\n```"))
+    }
+
+    @Test
+    fun `reads a rule between blocks`() {
+        assertEquals(listOf(Block.Paragraph::class, Block.Rule::class, Block.Paragraph::class), parseMarkdown("a\n\n---\n\nb").map { it::class })
+    }
+
+    @Test
+    fun `finds an issue key as a mention of that issue`() {
+        assertEquals(
+            listOf(p(text("blocked by "), Inline.IssueRef("ZIR-12"), text(", not ("), Inline.IssueRef("ZIR-3"), text(")."))),
+            parseMarkdown("blocked by ZIR-12, not (ZIR-3)."),
+        )
+    }
+
+    @Test
+    fun `leaves a key inside a word, a code span or a link label alone`() {
+        val blocks = parseMarkdown("xZIR-12 and `ZIR-12` and [ZIR-12](https://x.test)")
+        assertFalse(flatten(blocks).any { it is Inline.IssueRef })
+    }
+
+    @Test
+    fun `turns an http or https address into a link with the full address as its text`() {
+        assertEquals(
+            listOf(p(text("see "), link("https://x.test/a?x=1"), text(" now"))),
+            parseMarkdown("see https://x.test/a?x=1 now"),
+        )
+        assertEquals(listOf(p(link("http://x.test"))), parseMarkdown("http://x.test"))
+    }
+
+    @Test
+    fun `leaves trailing punctuation outside the link`() {
+        for (mark in listOf(".", ",", ";", ":", "!", "?")) {
+            assertEquals(listOf(p(text("see "), link("https://x.test/a"), text(mark))), parseMarkdown("see https://x.test/a$mark"))
+        }
+    }
+
+    @Test
+    fun `leaves an unbalanced closing paren outside and keeps a balanced pair inside`() {
+        assertEquals(listOf(p(text("("), link("https://x.test/a"), text(")"))), parseMarkdown("(https://x.test/a)"))
+        assertEquals(listOf(p(link("https://x.test/a_(b)"))), parseMarkdown("https://x.test/a_(b)"))
+        assertEquals(listOf(p(link("https://x.test/a_(b)"), text(")."))), parseMarkdown("https://x.test/a_(b))."))
+    }
+
+    @Test
+    fun `reads two URLs on one line`() {
+        assertEquals(
+            listOf(p(text("a "), link("https://x.test/one"), text(" and "), link("http://y.test/two"), text("."))),
+            parseMarkdown("a https://x.test/one and http://y.test/two."),
+        )
+    }
+
+    @Test
+    fun `does not autolink inside a code span, a code block or a link`() {
+        assertEquals(listOf(p(Inline.Code("https://x.test/a"))), parseMarkdown("`https://x.test/a`"))
+        assertEquals(listOf(Block.Pre("https://x.test/a")), parseMarkdown("```\nhttps://x.test/a\n```"))
+        assertEquals(
+            listOf(p(Inline.Link("https://y.test", listOf(text("https://x.test/a"))))),
+            parseMarkdown("[https://x.test/a](https://y.test)"),
+        )
+    }
+
+    @Test
+    fun `keeps an issue key inside a URL as part of the link`() {
+        assertEquals(listOf(p(link("https://x.test/issue/ZIR-12"))), parseMarkdown("https://x.test/issue/ZIR-12"))
+    }
+
+    @Test
+    fun `does not autolink www addresses, bare emails or other schemes`() {
+        for (t in listOf("www.x.test", "me@x.test", "ftp://x.test/a", "mailto:me@x.test", "xhttps://x.test/a")) {
+            assertFalse(t, flatten(parseMarkdown(t)).any { it is Inline.Link })
+        }
+    }
+
+    private val url = "/api/files/a_ef1a8a4c6ae9/shot-one.png"
+
+    @Test
+    fun `turns an image of one of our files into a file, with its own alt text`() {
+        assertEquals(listOf(p(Inline.File("a_ef1a8a4c6ae9", "shot one"))), parseMarkdown("![shot one]($url)"))
+    }
+
+    @Test
+    fun `keeps the text around a file and the rest of the line`() {
+        val children = (parseMarkdown("before ![x]($url) **after**").single() as Block.Paragraph).children
+        assertEquals(listOf(text("before "), Inline.File("a_ef1a8a4c6ae9", "x"), text(" ")), children.take(3))
+        assertTrue(children[3] is Inline.Strong)
+    }
+
+    @Test
+    fun `an image from anywhere else is a plain link, so nothing is fetched on its own`() {
+        assertEquals(
+            listOf(p(Inline.Link("https://x.test/cat.png", listOf(text("cat"))))),
+            parseMarkdown("![cat](https://x.test/cat.png)"),
+        )
+        assertEquals(
+            listOf(p(Inline.Link("https://x.test/cat.png", listOf(text("https://x.test/cat.png"))))),
+            parseMarkdown("![](https://x.test/cat.png)"),
+        )
+    }
+
+    @Test
+    fun `an image that looks like ours on another host is a plain link too`() {
+        val children = (parseMarkdown("![x](https://evil.test/api/files/a_ef1a8a4c6ae9/x.png)").single() as Block.Paragraph).children
+        assertTrue(children.single() is Inline.Link)
+    }
+
+    @Test
+    fun `an image with an unsafe address stays text`() {
+        assertEquals(listOf(p(text("![x](javascript:alert(1))"))), parseMarkdown("![x](javascript:alert(1))"))
+    }
+
+    @Test
+    fun `a link to one of our files is still a link, not a picture`() {
+        val children = (parseMarkdown("[report](/api/files/a_ef1a8a4c6ae9/report.pdf)").single() as Block.Paragraph).children
+        assertEquals("/api/files/a_ef1a8a4c6ae9/report.pdf", (children.single() as Inline.Link).href)
+        assertTrue(children.none { it is Inline.File })
+    }
+
+    private fun flatten(blocks: List<Block>): List<Inline> = blocks.flatMap { b ->
+        when (b) {
+            is Block.Paragraph -> walk(b.children)
+            is Block.Heading -> walk(b.children)
+            is Block.Quote -> walk(b.children)
+            is Block.Bullets -> b.items.flatMap(::walk)
+            is Block.Numbered -> b.items.flatMap(::walk)
+            is Block.Tasks -> b.items.flatMap { walk(it.children) }
+            else -> emptyList()
+        }
+    }
+
+    private fun walk(inlines: List<Inline>): List<Inline> = inlines.flatMap {
+        when (it) {
+            is Inline.Strong -> listOf(it) + walk(it.children)
+            is Inline.Em -> listOf(it) + walk(it.children)
+            is Inline.Link -> listOf(it) + walk(it.children)
+            else -> listOf(it)
+        }
+    }
+}
