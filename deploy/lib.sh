@@ -92,6 +92,14 @@ swap_back() {
 # Unfinished uploads (".tmp-*") are never worth copying.
 FILE_DIRS=(issue-files attachments)
 
+# Signs every phone out of a copy of prod, so a prod device token never works on pre or a preview.
+# A prod that predates devices (migration 23) has no table yet; the copy then has none to empty.
+drop_devices() {
+  if [ "$(sqlite3 "$1" "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'devices';")" = 1 ]; then
+    sqlite3 "$1" "DELETE FROM devices;"
+  fi
+}
+
 # A private copy of every files folder, never a link: the copy's own sweep must not be able to
 # delete the source's files. Each old copy is replaced whole, so the new one holds exactly what the
 # source holds.

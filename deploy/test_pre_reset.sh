@@ -25,16 +25,19 @@ assert_eq() {
 }
 q() { sqlite3 "$1" "$2"; }
 
-make_db() {
-  local path=$1
+make_db() { # path [migration to stop before]
+  local path=$1 stop=${2:-}
   mkdir -p "$(dirname "$path")"
   rm -f "$path" "$path-wal" "$path-shm"
   local f
-  for f in "${migrations[@]}"; do sqlite3 "$path" <"$f"; done
+  for f in "${migrations[@]}"; do
+    [ "$(basename "$f")" = "$stop" ] && break
+    sqlite3 "$path" <"$f"
+  done
 }
 
-seed_prod() {
-  make_db "$prod"
+seed_prod() { # [migration to stop before]
+  make_db "$prod" "${1:-}"
   sqlite3 "$prod" <<'SQL'
 INSERT INTO events (at, actor, kind, payload) VALUES (1, 'system', 'member.joined', '{}');
 INSERT INTO members (id, kind, name, short, avatar, email, role, created_at)
@@ -47,7 +50,13 @@ VALUES ('prod-session', 'm_prod_human', 1, 9999999999999);
 INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at)
 VALUES ('prod-code', 'connect', 'm_prod_human', 1, 9999999999999);
 SQL
+  if has_devices "$prod"; then
+    sqlite3 "$prod" "INSERT INTO devices (id, member_id, name, platform, secret_hash, created_at, last_used_at)
+      VALUES ('d_prod', 'm_prod_human', 'Prod Phone', 'android', 'prod-device-token', 1, 1);"
+  fi
 }
+
+has_devices() { [ "$(q "$1" "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'devices';")" = 1 ]; }
 
 seed_old_pre() {
   make_db "$pre"
@@ -69,6 +78,8 @@ INSERT INTO sessions (secret_hash, member_id, created_at, expires_at)
 VALUES ('pre-session', 'm_test_human', 1, 9999999999999);
 INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at)
 VALUES ('pre-code', 'connect', 'm_test_human', 1, 9999999999999);
+INSERT INTO devices (id, member_id, name, platform, secret_hash, created_at, last_used_at)
+VALUES ('d_pre', 'm_test_human', 'Pre Phone', 'android', 'pre-device-token', 1, 1);
 SQL
 }
 
@@ -113,6 +124,7 @@ assert_eq "$(q "$pre" "SELECT group_concat(secret_hash || ':' || member_id, '|')
   "tokens after reset"
 assert_eq "$(q "$pre" "SELECT count(*) FROM sessions;")" "0" "sessions dropped"
 assert_eq "$(q "$pre" "SELECT count(*) FROM codes;")" "0" "codes dropped"
+assert_eq "$(q "$pre" "SELECT count(*) FROM devices;")" "0" "devices dropped, prod's and pre's alike"
 assert_eq "$(q "$pre" "SELECT count(*) FROM events;")" "1" "events come from prod"
 
 # 2. Missing old pre database: fall back to prod members only, with one-line warning.
@@ -124,6 +136,7 @@ assert_eq "$(q "$pre" "SELECT group_concat(id || ':' || name, '|') FROM (SELECT 
   "m_prod_agent:Prod Agent|m_prod_human:Prod Human" \
   "members after fallback (missing)"
 assert_eq "$(q "$pre" "SELECT count(*) FROM tokens;")" "0" "no tokens after fallback (missing)"
+assert_eq "$(q "$pre" "SELECT count(*) FROM devices;")" "0" "no devices after fallback (missing)"
 
 # 3. Unreadable old pre database: same fallback.
 mkdir -p "$(dirname "$pre")"
@@ -134,5 +147,15 @@ assert_eq "$(q "$pre" "SELECT group_concat(id || ':' || name, '|') FROM (SELECT 
   "m_prod_agent:Prod Agent|m_prod_human:Prod Human" \
   "members after fallback (unreadable)"
 assert_eq "$(q "$pre" "SELECT count(*) FROM tokens;")" "0" "no tokens after fallback (unreadable)"
+
+# 4. Prod not yet migrated to devices (ship resets pre before prod deploys): the reset still works.
+seed_prod 0023_devices.sql
+seed_old_pre
+out="$(deploy/pre-reset.sh 2>&1)" || fail "reset from a prod without devices failed: $out"
+has_devices "$pre" && fail "pre got a devices table prod does not have"
+assert_eq "$(q "$pre" "SELECT count(*) FROM sessions;")|$(q "$pre" "SELECT count(*) FROM codes;")" "0|0" \
+  "sessions and codes dropped (prod without devices)"
+rm -rf "$HOME/.local/share/zirkular-pre"
+out="$(deploy/pre-reset.sh 2>&1)" || fail "fallback reset from a prod without devices failed: $out"
 
 echo "pre-reset tests: ok"

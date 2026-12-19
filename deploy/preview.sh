@@ -41,7 +41,8 @@ default_build() {
 # The prod database, as lib.sh names it. Read only (its attached files are too: they are copied, never linked).
 prod_db() { ( load_env prod && printf '%s/zirkular.db' "$home" ); }
 
-# A consistent snapshot of prod, without the credentials that only work on prod's origin.
+# A consistent snapshot of prod, without the credentials that only work on prod's origin
+# (sessions, tokens, codes and devices).
 # Humans keep their password hash. Written beside the target and moved in when complete.
 copy_prod_data() {
   local src_db dest="$home/zirkular.db" tmp="$home/zirkular.db.new"
@@ -51,6 +52,7 @@ copy_prod_data() {
   rm -f "$tmp" "$tmp-wal" "$tmp-shm"
   sqlite3 "$src_db" ".backup '$tmp'"
   sqlite3 "$tmp" "DELETE FROM sessions; DELETE FROM tokens; DELETE FROM codes;"
+  drop_devices "$tmp"
   rm -f "$dest" "$dest-wal" "$dest-shm"
   mv "$tmp" "$dest"
   rm -f "$tmp-wal" "$tmp-shm"

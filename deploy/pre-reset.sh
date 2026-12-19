@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Replace the pre (dev) database and attached files with a copy of prod. Pre data is volatile.
 # Pre-only members and their password hashes survive, and agent tokens for every agent
-# in the new pre are carried over from the old pre. Sessions and connect codes are
-# dropped; a prod token never works on pre.
+# in the new pre are carried over from the old pre. Sessions, devices and codes are
+# dropped; a prod token, session or phone never works on pre.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 src="$HOME/.local/share/zirkular/zirkular.db"
@@ -61,5 +61,6 @@ SQL
 else
   sqlite3 "$old" "DELETE FROM sessions; DELETE FROM tokens; DELETE FROM codes;"
 fi
+drop_devices "$old"
 systemctl --user start zirkular-pre.service
 echo "pre reset from prod: $(sqlite3 "$old" 'select count(*) from events') events"

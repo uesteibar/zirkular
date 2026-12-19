@@ -154,6 +154,8 @@ INSERT INTO credentials (member_id, password_hash) VALUES ('m_human', 'prod-pass
 INSERT INTO tokens (secret_hash, member_id, created_at) VALUES ('prod-agent-token', 'm_agent', 1);
 INSERT INTO sessions (secret_hash, member_id, created_at, expires_at) VALUES ('prod-session', 'm_human', 1, 9999999999999);
 INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at) VALUES ('prod-code', 'connect', 'm_human', 1, 9999999999999);
+INSERT INTO devices (id, member_id, name, platform, secret_hash, created_at, last_used_at)
+VALUES ('d_prod', 'm_human', 'Prod Phone', 'android', 'prod-device-token', 1, 1);
 SQL
 # Attached files: bytes named by their hash, one stale temp file of an upload that never finished.
 prod_files="$HOME/.local/share/zirkular/issue-files"
@@ -178,7 +180,7 @@ assert_has "$out" "url:  https://zirkular-pr-7.example.com" "url printed"
 assert_has "$out" "sha:  $sha7" "sha printed"
 assert_has "$out" "port: 7800" "first port"
 assert_eq "$(q "$(data pr-7)" "SELECT count(*) FROM members;")" 2 "members copied from prod"
-assert_eq "$(q "$(data pr-7)" "SELECT count(*) FROM sessions;")|$(q "$(data pr-7)" "SELECT count(*) FROM tokens;")|$(q "$(data pr-7)" "SELECT count(*) FROM codes;")" "0|0|0" "sessions, tokens, codes dropped"
+assert_eq "$(q "$(data pr-7)" "SELECT count(*) FROM sessions;")|$(q "$(data pr-7)" "SELECT count(*) FROM tokens;")|$(q "$(data pr-7)" "SELECT count(*) FROM codes;")|$(q "$(data pr-7)" "SELECT count(*) FROM devices;")" "0|0|0|0" "sessions, tokens, codes, devices dropped"
 assert_eq "$(q "$(data pr-7)" "SELECT password_hash FROM credentials;")" prod-password-hash "humans keep their password"
 assert_eq "$(prod_sum)" "$prod_before" "prod database and files unchanged"
 pv_files="$HOME/.local/share/zirkular-previews/pr-7/home/issue-files"
