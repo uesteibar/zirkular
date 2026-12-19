@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { cancelUpload, cancelUploads, removeFileWithUndo, useUploads } from '../../replica/fileActions'
+import { cancelUpload, cancelUploads, removeFileWithUndo, useUploads, type Uploading } from '../../replica/fileActions'
 import { fileHref, formatSize, mediaKind, referencedFileIds, visibleFiles } from '../../replica/files'
 import { useReplica } from '../../replica/store'
 import type { IssueFile } from '../../replica/types'
@@ -11,7 +11,7 @@ import './attachments.css'
 const IN_A_COMMENT = 'In a comment'
 
 /** The progress of a file going up, as a thin bar along the bottom of its tile or row. */
-const Bar = ({ fraction }: { fraction: number }) => (
+export const Bar = ({ fraction }: { fraction: number }) => (
   <span className="att-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)}>
     <span style={{ width: `${fraction * 100}%` }} />
   </span>
@@ -62,7 +62,27 @@ export function FileRow({ file, onRemove, mark = true }: { file: IssueFile; onRe
   )
 }
 
-const imageItems = (pictures: IssueFile[]): Media[] => pictures.map((f) => ({ key: f.id, kind: 'image', label: f.name, attachment: f.id, src: fileHref(f) }))
+/** The tile of a picture or video still going up, with the way to cancel it. */
+export const GoingTile = ({ upload }: { upload: Uploading }) => (
+  <div className="att-tile going" title={upload.name}>
+    <Icon name={mediaKind(upload) === 'video' ? 'play' : 'image'} />
+    <Bar fraction={upload.fraction} />
+    <Remove label={`Cancel ${upload.name}`} onClick={() => cancelUpload(upload.id)} />
+  </div>
+)
+
+/** The row of a file still going up. */
+export const GoingRow = ({ upload }: { upload: Uploading }) => (
+  <li className="att-row going">
+    <Icon name="file-text" size="sm" />
+    <span className="att-name">{upload.name}</span>
+    <span className="att-size num">{formatSize(upload.size)}</span>
+    <Remove label={`Cancel ${upload.name}`} onClick={() => cancelUpload(upload.id)} />
+    <Bar fraction={upload.fraction} />
+  </li>
+)
+
+export const imageItems = (pictures: IssueFile[]): Media[] => pictures.map((f) => ({ key: f.id, kind: 'image', label: f.name, attachment: f.id, src: fileHref(f) }))
 
 /** The files a comment carries that its text does not already show, under the text. */
 export function CommentFiles({ comment, body }: { comment: string; body: string }) {
@@ -131,11 +151,7 @@ export function Attachments({ issueKey }: { issueKey: string }) {
             <FileTile key={f.id} file={f} onView={() => setViewing(pictures.indexOf(f))} onRemove={() => removeFileWithUndo(f.id)} />
           ))}
           {goingMedia.map((u) => (
-            <div className="att-tile going" key={u.id} title={u.name}>
-              <Icon name={mediaKind(u) === 'video' ? 'play' : 'image'} />
-              <Bar fraction={u.fraction} />
-              <Remove label={`Cancel ${u.name}`} onClick={() => cancelUpload(u.id)} />
-            </div>
+            <GoingTile key={u.id} upload={u} />
           ))}
         </div>
       )}
@@ -145,13 +161,7 @@ export function Attachments({ issueKey }: { issueKey: string }) {
             <FileRow key={f.id} file={f} onRemove={() => removeFileWithUndo(f.id)} />
           ))}
           {goingOthers.map((u) => (
-            <li className="att-row going" key={u.id}>
-              <Icon name="file-text" size="sm" />
-              <span className="att-name">{u.name}</span>
-              <span className="att-size num">{formatSize(u.size)}</span>
-              <Remove label={`Cancel ${u.name}`} onClick={() => cancelUpload(u.id)} />
-              <Bar fraction={u.fraction} />
-            </li>
+            <GoingRow key={u.id} upload={u} />
           ))}
         </ul>
       )}

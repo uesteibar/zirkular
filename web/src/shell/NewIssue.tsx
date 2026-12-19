@@ -1,25 +1,34 @@
+import { EditorContent } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
+import { markdownOf, useRichEditor } from '../editor/useRichEditor'
 import { assignablePeople } from '../replica/agentAccess'
 import { personalProject, projectsPersonalFirst } from '../replica/personal'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { createIssue } from '../replica/actions'
+import { discardPending, keepPending, pendingOf, uploadPending, useUploads } from '../replica/fileActions'
+import { sortPending } from '../replica/files'
 import { COMPLEXITY_LABEL, sortedProjects, STATUS_LABEL } from '../replica/select'
 import { useReplica } from '../replica/store'
 import { useSession } from '../session'
 import type { Complexity, Status } from '../replica/types'
 import { Chevron, Icon, StatusIcon } from '../ui/icons'
+import { pickFiles } from '../ui/pickFiles'
 import { openMenu, useMenu, type MenuConfig } from '../ui/menu'
 import { Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
 import { defaultAssignee } from './newIssue'
+import { NewIssueFiles } from './NewIssueFiles'
 import { path } from './routes'
 
 /** The dialog offers the open statuses; canceled is for existing issues. */
 const MODAL_STATUS_COUNT = 5
 const DEFAULT_STATUS: Status = 'todo'
+const WAITING_FOR_UPLOADS = 'Waiting for uploads to finish'
+
+let dialogs = 0
 
 type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; complexity: Complexity | null; labels: string[] }
 
@@ -56,31 +65,53 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
   const title = useRef<HTMLInputElement>(null)
-  const desc = useRef<HTMLTextAreaElement>(null)
+  // The files this dialog uploads wait for its issue under this name. Closing it, any way, deletes what was not taken.
+  const [scope] = useState(() => `new-issue-${++dialogs}`)
+  const uploading = useUploads((s) => s.items.some((u) => u.issue_key === scope))
+  const uploadingNow = useRef(uploading)
+  uploadingNow.current = uploading
+  const editor = useRichEditor({
+    content: '',
+    label: 'Description',
+    placeholder: 'Add a description',
+    uploader: (file, inline) => uploadPending(scope, file, inline),
+  })
+  const editorNow = useRef(editor)
+  editorNow.current = editor
   // Labels made in the dialog exist on the server only once the issue is created.
   const extraLabels = useRef<string[]>([])
   const now = useRef(draft)
   now.current = draft
 
   useEffect(() => title.current?.focus(), [])
+  useEffect(() => () => discardPending(scope), [scope])
 
   const close = () => useUi.getState().closeNewIssue()
+  const attach = async () => {
+    // A picture chosen with the button is attached like any file: only a paste or a drop puts it in the text.
+    await Promise.all((await pickFiles()).map((f) => uploadPending(scope, f, false)))
+  }
   const create = async () => {
     const typed = text.trim()
-    if (!typed || busy) return
+    if (!typed || busy || uploadingNow.current) return
     setBusy(true)
     const d = now.current
+    const description = editorNow.current ? markdownOf(editorNow.current) : ''
+    // The issue takes the pictures the text still shows and the files attached; the rest were taken back.
+    const { link } = sortPending(pendingOf(scope), description)
     const key = await createIssue({
       project_id: d.project,
       title: typed,
-      description: desc.current?.value.trim() ?? '',
+      description,
       status: d.status,
       assignee_id: d.assignee,
       epic_id: d.epic,
       ...(d.complexity ? { complexity: d.complexity } : {}),
       labels: d.labels,
+      ...(link.length ? { files: link } : {}),
     })
     if (!key) return setBusy(false)
+    keepPending(scope, link)
     close()
     useUi.getState().setFlash(key)
     if (!matchPath(`/project/${d.project}/*`, pathname) && !matchPath(path.all, pathname) && !matchPath(path.my, pathname)) void navigate(path.project(d.project))
@@ -205,7 +236,8 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
           placeholder="Issue title"
           autoComplete="off"
         />
-        <textarea id="ni-desc" ref={desc} placeholder="Add a description" rows={3} />
+        <EditorContent editor={editor} id="ni-desc" className="desc ed-desc" />
+        <NewIssueFiles scope={scope} />
         <div className="modal-chips">
           <button {...chip('status')}>
             <StatusIcon status={draft.status} />
@@ -235,14 +267,17 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
           </button>
         </div>
         <div className="modal-f">
-          <span className="hint" id="ni-hint">
-            {assignee?.kind === 'agent' ? `${assignee.short} sees it in its next feed read.` : ''}
+          <button type="button" className="attach" onClick={() => void attach()} aria-label="Attach file" data-tip="Attach file">
+            <Icon name="paperclip" />
+          </button>
+          <span className="hint" id="ni-hint" role="status">
+            {uploading ? WAITING_FOR_UPLOADS : assignee?.kind === 'agent' ? `${assignee.short} sees it in its next feed read.` : ''}
           </span>
           <button className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" onClick={() => void create()} disabled={busy || !text.trim()}>
-            Create issue <kbd className="key-hint">⌘↵</kbd>
+          <button className="btn primary" onClick={() => void create()} disabled={busy || uploading || !text.trim()} title={uploading ? WAITING_FOR_UPLOADS : undefined}>
+            {uploading ? 'Uploading…' : <>Create issue <kbd className="key-hint">⌘↵</kbd></>}
           </button>
         </div>
       </div>

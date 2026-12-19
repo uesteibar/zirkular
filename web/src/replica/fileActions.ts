@@ -89,7 +89,8 @@ export function uploadPending(scope: string, file: File, inline: boolean) {
   )
 }
 
-const pendingOf = (scope: string) => Object.values(useUploads.getState().pending).filter((f) => f.scope === scope)
+/** The files a dialog holds now. */
+export const pendingOf = (scope: string) => Object.values(useUploads.getState().pending).filter((f) => f.scope === scope)
 
 /** Delete files nobody wants. Silent, and a failure is fine: the server's sweep expires what is left. */
 function deletePending(ids: string[]) {

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { fileHref, mediaKind } from '../replica/files'
+import { useUploads } from '../replica/fileActions'
 import { useReplica } from '../replica/store'
 import { Viewer } from '../views/decision/media'
 import type { Media } from '../views/decision/kind'
@@ -9,11 +10,14 @@ const GONE = 'File removed'
 
 /**
  * A picture or video from one of the issue's files, on its own line at the width of the text.
- * What it is comes from the replica (the type the server decided), never from the text that names it.
+ * What it is comes from the replica, or from the upload that made it (the type the server decided), never from the text that names it.
  * A click on a picture opens the viewer used for requests; a video plays where it is.
  */
 export function FileMedia({ id, alt }: { id: string; alt: string }) {
-  const file = useReplica((s) => s.view.files[id])
+  // A file still waiting for its issue (the new-issue dialog) is not in the replica, and only its uploader can see it.
+  const known = useReplica((s) => s.view.files[id])
+  const waiting = useUploads((s) => s.pending[id])
+  const file = known ?? waiting
   const [open, setOpen] = useState(false)
   if (!file) return <span className="md-file gone">{alt ? `${alt} · ${GONE}` : GONE}</span>
   const href = fileHref(file)
