@@ -32,24 +32,56 @@ const QUOTE = /^>\s?(.*)$/
 
 // One alternative per inline form; the first that matches at the earliest position wins.
 const INLINE =
-  /@\{(\w+)\}|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])|!\[([^\]\n]*)\]\(([^)\s]+)\)/
+  /@\{(\w+)\}|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])|!\[([^\]\n]*)\]\(([^)\s]+)\)|(?<!\w)([hH][tT][tT][pP][sS]?:\/\/[^\s<>"'`]+)/
 
-export function parseInline(src: string): Inline[] {
+/** A bare URL leaves its sentence punctuation and any unmatched closing paren in the surrounding text. */
+function trimUrl(raw: string): string {
+  let url = raw
+  for (;;) {
+    const next = url.replace(/[.,;:!?]$/, '')
+    if (next !== url) {
+      url = next
+      continue
+    }
+    if (url.endsWith(')')) {
+      const open = url.split('(').length - 1
+      const close = url.split(')').length - 1
+      if (close > open) {
+        url = url.slice(0, -1)
+        continue
+      }
+    }
+    return url
+  }
+}
+
+export function parseInline(src: string, autolink = true): Inline[] {
   const out: Inline[] = []
   let rest = src
   while (rest) {
     const m = INLINE.exec(rest)
     if (!m) break
     if (m.index) out.push({ t: 'text', text: rest.slice(0, m.index) })
+    let consumed = m[0].length
     if (m[1] !== undefined) out.push({ t: 'mention', id: m[1] })
     else if (m[2] !== undefined) out.push({ t: 'code', text: m[2] })
-    else if (m[3] !== undefined) out.push({ t: 'strong', children: parseInline(m[3]) })
-    else if (m[4] !== undefined) out.push({ t: 'em', children: parseInline(m[4]) })
+    else if (m[3] !== undefined) out.push({ t: 'strong', children: parseInline(m[3], autolink) })
+    else if (m[4] !== undefined) out.push({ t: 'em', children: parseInline(m[4], autolink) })
     else if (m[7] !== undefined) out.push({ t: 'issue', key: m[7] })
     else if (m[9] !== undefined) out.push(image(m[0], m[8]!, m[9]))
-    else if (SAFE_HREF.test(m[6]!)) out.push({ t: 'link', href: m[6]!, children: unissue(parseInline(m[5]!)) })
-    else out.push({ t: 'text', text: m[0] })
-    rest = rest.slice(m.index + m[0].length)
+    else if (m[10] !== undefined) {
+      if (!autolink) out.push({ t: 'text', text: m[0] })
+      else {
+        const url = trimUrl(m[10])
+        consumed = url.length
+        if (SAFE_HREF.test(url)) out.push({ t: 'link', href: url, children: [{ t: 'text', text: url }] })
+        else out.push({ t: 'text', text: url })
+      }
+    } else if (m[6] !== undefined) {
+      if (SAFE_HREF.test(m[6])) out.push({ t: 'link', href: m[6], children: unissue(parseInline(m[5]!, false)) })
+      else out.push({ t: 'text', text: m[0] })
+    } else out.push({ t: 'text', text: m[0] })
+    rest = rest.slice(m.index + consumed)
   }
   if (rest) out.push({ t: 'text', text: rest })
   return merge(out)

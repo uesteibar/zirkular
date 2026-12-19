@@ -96,6 +96,68 @@ describe('parseMarkdown', () => {
   })
 })
 
+describe('bare URLs', () => {
+  const link = (href: string) => ({ t: 'link', href, children: [{ t: 'text', text: href }] })
+
+  it('turns an http or https address into a link with the full address as its text', () => {
+    expect(parseMarkdown('see https://x.test/a?x=1 now')).toEqual([
+      { t: 'p', children: [{ t: 'text', text: 'see ' }, link('https://x.test/a?x=1'), { t: 'text', text: ' now' }] },
+    ])
+    expect(parseMarkdown('http://x.test')).toEqual([{ t: 'p', children: [link('http://x.test')] }])
+  })
+
+  it('leaves trailing punctuation outside the link', () => {
+    for (const mark of ['.', ',', ';', ':', '!', '?']) {
+      expect(parseMarkdown(`see https://x.test/a${mark}`)).toEqual([
+        { t: 'p', children: [{ t: 'text', text: 'see ' }, link('https://x.test/a'), { t: 'text', text: mark }] },
+      ])
+    }
+  })
+
+  it('leaves an unbalanced closing paren outside and keeps a balanced pair inside', () => {
+    expect(parseMarkdown('(https://x.test/a)')).toEqual([
+      { t: 'p', children: [{ t: 'text', text: '(' }, link('https://x.test/a'), { t: 'text', text: ')' }] },
+    ])
+    expect(parseMarkdown('https://x.test/a_(b)')).toEqual([{ t: 'p', children: [link('https://x.test/a_(b)')] }])
+    expect(parseMarkdown('https://x.test/a_(b)).')).toEqual([
+      { t: 'p', children: [link('https://x.test/a_(b)'), { t: 'text', text: ').' }] },
+    ])
+  })
+
+  it('reads two URLs on one line', () => {
+    expect(parseMarkdown('a https://x.test/one and http://y.test/two.')).toEqual([
+      {
+        t: 'p',
+        children: [
+          { t: 'text', text: 'a ' },
+          link('https://x.test/one'),
+          { t: 'text', text: ' and ' },
+          link('http://y.test/two'),
+          { t: 'text', text: '.' },
+        ],
+      },
+    ])
+  })
+
+  it('does not autolink inside a code span, a code block or a link', () => {
+    expect(parseMarkdown('`https://x.test/a`')).toEqual([{ t: 'p', children: [{ t: 'code', text: 'https://x.test/a' }] }])
+    expect(parseMarkdown('```\nhttps://x.test/a\n```')).toEqual([{ t: 'pre', text: 'https://x.test/a' }])
+    expect(parseMarkdown('[https://x.test/a](https://y.test)')).toEqual([
+      { t: 'p', children: [{ t: 'link', href: 'https://y.test', children: [{ t: 'text', text: 'https://x.test/a' }] }] },
+    ])
+  })
+
+  it('keeps an issue key inside a URL as part of the link', () => {
+    expect(parseMarkdown('https://x.test/issue/ZIR-12')).toEqual([{ t: 'p', children: [link('https://x.test/issue/ZIR-12')] }])
+  })
+
+  it('does not autolink www addresses, bare emails or other schemes', () => {
+    for (const text of ['www.x.test', 'me@x.test', 'ftp://x.test/a', 'mailto:me@x.test', 'xhttps://x.test/a']) {
+      expect(JSON.stringify(parseMarkdown(text))).not.toContain('"link"')
+    }
+  })
+})
+
 describe('pictures and video from our own files', () => {
   const url = '/api/files/a_ef1a8a4c6ae9/shot-one.png'
 
