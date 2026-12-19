@@ -409,6 +409,14 @@ code{font:var(--fs-sm)/1 var(--mono);background:var(--hover);border-radius:4px;p
 .profile{display:flex;align-items:center;gap:18px;margin:6px 0 26px}
 .profile h1{font-size:24px;font-weight:600;letter-spacing:-.015em;margin:0 0 6px}
 .profile .meta{display:flex;gap:6px;align-items:center;color:var(--t3)}
+.avatar-pick{all:unset;display:block;border-radius:50%;cursor:pointer;flex:none}
+.avatar-pick:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
+.avatar-pick:disabled{opacity:.6;cursor:default}
+.pick-actions{display:flex;gap:2px;margin:4px 0 0 -10px;opacity:0;transition:opacity .12s}
+.pick-actions .btn{height:24px;font-size:var(--fs-sm);color:var(--t3)}
+.profile:hover .pick-actions,.profile:focus-within .pick-actions{opacity:1}
+@media (hover:none) and (pointer:coarse){.pick-actions{opacity:1}}
+.pick-error{margin:4px 0 0;font-size:var(--fs-sm);color:var(--t2)}
 .box{border:1px solid var(--line);border-radius:11px;overflow:hidden;margin-bottom:22px}
 .box .row:last-child{border-bottom:0}
 .box-h{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:500;background:var(--wash)}

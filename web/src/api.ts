@@ -156,6 +156,8 @@ export const api = {
     request<Written>(`/api/issues/${encodeURIComponent(key)}`, { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
   createIssue: (body: NewIssue) => post<Written & { issue: Issue }>('/api/issues', body),
   moveIssue: (key: string, body: MoveBody) => post<Written>(`/api/issues/${encodeURIComponent(key)}/move`, body),
+  /** Everyone edits only their own profile. `avatar_image`: a `data:` URI sets the picture, `null` removes it. */
+  updateMember: (id: string, body: { avatar_image: string | null }) => patch<Written>(`/api/members/${encodeURIComponent(id)}`, body),
   createLabel: (name: string) => post<Written>('/api/labels', { name }),
   /** `attachments`: ids of files already uploaded to this issue, which the comment takes. */
   comment: (key: string, body: string, attachments?: string[]) =>

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, type Member } from '../api'
+import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, pickAllowedAgent, renameEpic, renameProject, setDueDate, updateIssue } from './actions'
+import { removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, pickAllowedAgent, renameEpic, renameProject, setDueDate, updateIssue } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, settledRequest, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -355,5 +355,69 @@ describe('setDueDate', () => {
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
     expect(await setDueDate('ZIR-1', null)).toBe(true)
     expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('the picture of the signed-in person', () => {
+  const OLD = 'data:image/webp;base64,T0xE'
+  const NEW = 'data:image/webp;base64,TkVX'
+  const picture = () => useReplica.getState().view.members.u1?.avatar_image ?? null
+
+  beforeEach(() => {
+    const joined: LogEvent = {
+      seq: 1,
+      at: 1,
+      actor: 'u1',
+      kind: 'member.joined',
+      issue_key: null,
+      payload: { id: 'u1', kind: 'human', name: 'Ana Ruiz', short: 'Ana', avatar: 'AR', email: 'a@x.test', role: 'Admin' },
+    }
+    const base = applyEvents(EMPTY_REPLICA, [joined])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+    useToast.setState({ toast: null })
+  })
+
+  /** A server that answers with the event it wrote. */
+  let seq = 100
+  const serverWrites = () =>
+    vi.spyOn(api, 'updateMember').mockImplementation(async (_id, body) => ({
+      events: [{ seq: ++seq, at: seq, actor: 'u1', kind: 'member.updated', issue_key: null, payload: { id: 'u1', avatar_image: { to: body.avatar_image ?? '' } } }],
+    }))
+
+  it('shows the new picture at once and sends it', async () => {
+    const send = serverWrites()
+    expect(await setPicture(NEW)).toBeNull()
+    expect(picture()).toBe(NEW)
+    expect(send).toHaveBeenCalledWith('u1', { avatar_image: NEW })
+  })
+
+  it('does not write a picture that is already set', async () => {
+    const send = vi.spyOn(api, 'updateMember').mockResolvedValue({ events: [] })
+    useReplica.setState({ base: applyEvents(useReplica.getState().base, [{ seq: 2, at: 2, actor: 'u1', kind: 'member.updated', issue_key: null, payload: { id: 'u1', avatar_image: { to: OLD } } }]) })
+    useReplica.setState((s) => ({ view: s.base }))
+    expect(await setPicture(OLD)).toBeNull()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('gives back the server refusal and leaves the picture as it was', async () => {
+    vi.spyOn(api, 'updateMember').mockRejectedValue(new ApiError(422, 'unprocessable', 'avatar_image is too large'))
+    expect(await setPicture(NEW)).toBe('avatar_image is too large')
+    expect(picture()).toBeNull()
+    expect(useToast.getState().toast).toBeNull()
+  })
+
+  it('removes at once and Undo sends the previous picture again', async () => {
+    const send = serverWrites()
+    useReplica.setState({ base: applyEvents(useReplica.getState().base, [{ seq: 2, at: 2, actor: 'u1', kind: 'member.updated', issue_key: null, payload: { id: 'u1', avatar_image: { to: OLD } } }]) })
+    useReplica.setState((s) => ({ view: s.base }))
+    expect(await removePicture()).toBeNull()
+    expect(send).toHaveBeenLastCalledWith('u1', { avatar_image: null })
+    expect(picture()).toBeNull()
+    const toast = useToast.getState().toast!
+    expect(toast.undo).toBeTypeOf('function')
+    toast.undo!()
+    expect(picture()).toBe(OLD)
+    expect(send).toHaveBeenLastCalledWith('u1', { avatar_image: OLD })
   })
 })

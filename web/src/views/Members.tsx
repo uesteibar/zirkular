@@ -12,6 +12,7 @@ import { Icon } from '../ui/icons'
 import { Av, AvById, useMember } from '../ui/people'
 import { useUi } from '../ui/state'
 import { rel, useNow } from '../ui/time'
+import { AvatarPicker } from './AvatarPicker'
 import { IssueRow } from './IssueRow'
 import { NotFound } from './NotFound'
 import { kindOf } from './decision/kind'
@@ -104,6 +105,12 @@ export function Member() {
   const [confirming, setConfirming] = useState(false)
   if (!p) return <NotFound />
   const agent = p.kind === 'agent'
+  const chip = (
+    <span className="chip">
+      {agent ? <Icon name="sparkles" /> : <Icon name="user-round" />}
+      <span>{agent ? 'Agent' : p.role}</span>
+    </span>
+  )
   return (
     <>
       <Topbar
@@ -120,18 +127,20 @@ export function Member() {
       />
       <div className="content">
         <div className="page">
-          <div className="profile">
-            <Av member={p} size="s72" />
-            <div>
+          {p.id === me ? (
+            <AvatarPicker member={p}>
               <h1>{p.name}</h1>
-              <div className="meta">
-                <span className="chip">
-                  {agent ? <Icon name="sparkles" /> : <Icon name="user-round" />}
-                  <span>{agent ? 'Agent' : p.role}</span>
-                </span>
+              <div className="meta">{chip}</div>
+            </AvatarPicker>
+          ) : (
+            <div className="profile">
+              <Av member={p} size="s72" />
+              <div>
+                <h1>{p.name}</h1>
+                <div className="meta">{chip}</div>
               </div>
             </div>
-          </div>
+          )}
           {reqs.length > 0 && (
             <div className="box">
               <div className="box-h">

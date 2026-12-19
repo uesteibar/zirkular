@@ -222,6 +222,40 @@ export async function revokeMember(id: string) {
   if (ok) showToast(`${m.short} revoked`, 'x')
 }
 
+/** The text the person sees for a write the server refused, kept for the control that asked. */
+const reasonOf = (e: unknown) => (e instanceof Error ? e.message : 'Could not save the picture')
+
+/**
+ * Set the signed-in person's picture (`null` removes it): shown at once, sent at
+ * once. Answers `null`, or the reason it was refused, for the control to show.
+ */
+export async function setPicture(to: string | null): Promise<string | null> {
+  const id = me()
+  if ((view().members[id]?.avatar_image ?? null) === to) return null
+  let refusal: string | null = null
+  const ok = await commit(
+    [localEvent(id, KIND.memberUpdated, null, { id, avatar_image: { to: to ?? '' } })],
+    async () => {
+      try {
+        return await api.updateMember(id, { avatar_image: to })
+      } catch (e) {
+        refusal = reasonOf(e)
+        throw e
+      }
+    },
+    true,
+  )
+  return ok ? null : (refusal ?? 'Could not save the picture')
+}
+
+/** Remove the picture at once, and offer to put it back: the inverse is a real write that sends the old image again. */
+export async function removePicture(): Promise<string | null> {
+  const before = view().members[me()]?.avatar_image ?? null
+  const refusal = await setPicture(null)
+  if (!refusal && before) showToast('Picture removed', 'user-round', () => void setPicture(before))
+  return refusal
+}
+
 /**
  * A drop on the board or the list: one `move` call for status and place, and a
  * PATCH when the lane also changes the epic or the assignee. Shown at once.
