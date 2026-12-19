@@ -25,8 +25,7 @@ use crate::events::{
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile,
     IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, PendingFile, Project, ReleaseReason,
-    Request,
-    Status, SYSTEM_ACTOR,
+    Request, Status, SYSTEM_ACTOR,
 };
 use crate::store::{Hidden, IssueFilter, Tx};
 

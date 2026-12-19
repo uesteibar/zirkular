@@ -12,12 +12,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{normalized_key, not_found, payload_id, query, written, Params};
 use crate::error::{Error, Result};
 use crate::issue_files::{self, Range};
-use crate::model::{Command, IssueFile};
+use crate::model::{Command, IssueFile, PendingFile};
 use crate::server::{blocking, AppState, Auth};
 
 const NOSNIFF: &str = "nosniff";
@@ -26,6 +26,7 @@ const SANDBOX: &str = "sandbox";
 pub fn routes(upload_limit: usize) -> Router<AppState> {
     let upload = Router::new()
         .route("/api/issues/{key}/files", post(upload))
+        .route("/api/files", post(upload_pending))
         .layer(DefaultBodyLimit::max(upload_limit));
     let serve = Router::new()
         .route("/api/files/{id}/{name}", get(serve_file))
@@ -54,6 +55,65 @@ struct UploadQuery {
     comment: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingQuery {
+    name: Option<String>,
+}
+
+/// A file for an issue that does not exist yet (law 24). Only the uploader can
+/// read or delete it, until `POST /api/issues` with `files` links it.
+async fn upload_pending(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    params: Params<PendingQuery>,
+    headers: HeaderMap,
+    body: RawBody,
+) -> Result<(StatusCode, Json<Value>)> {
+    let name = query(params)?
+        .name
+        .filter(|n| !n.trim().is_empty())
+        .ok_or_else(|| Error::Invalid("name is required: add ?name=<file name>".into()))?;
+    let files = state.issue_files()?.clone();
+    check_declared_size(&files, &headers)?;
+    let name = crate::apply::file_name(&name)?;
+    let staged = files.stage(body.into_data_stream()).await?;
+    let pending = PendingFile {
+        id: format!("a_{}", crate::auth::random_hex(6)),
+        name,
+        size: i64::try_from(staged.size).unwrap_or(i64::MAX),
+        content_type: staged.content_type.to_string(),
+        sha256: staged.sha256.clone(),
+        by: me.id,
+        at: crate::now_ms(),
+    };
+    // The bytes are in place before the row exists, and the sweep waits.
+    let _placing = files.lock.lock().await;
+    let placing = files.clone();
+    let store = state.store.clone();
+    let row = pending.clone();
+    blocking(move || {
+        placing.place(staged)?;
+        store.add_pending_file(&row)
+    })
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "file": issue_files::pending_view(&pending), "events": [] })),
+    ))
+}
+
+fn check_declared_size(files: &issue_files::IssueFiles, headers: &HeaderMap) -> Result<()> {
+    let declared = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > files.max_bytes()) {
+        return Err(issue_files::too_large(files.max_bytes()));
+    }
+    Ok(())
+}
+
 /// The raw body is the file. It is streamed to disk and hashed, never held.
 async fn upload(
     Auth(me): Auth,
@@ -68,13 +128,7 @@ async fn upload(
         .filter(|n| !n.trim().is_empty())
         .ok_or_else(|| Error::Invalid("name is required: add ?name=<file name>".into()))?;
     let files = state.issue_files()?.clone();
-    let declared = headers
-        .get(CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|n| n > files.max_bytes()) {
-        return Err(issue_files::too_large(files.max_bytes()));
-    }
+    check_declared_size(&files, &headers)?;
     let key = normalized_key(&key);
     // Before any byte is written: somebody who cannot see the issue cannot
     // make the server store anything for it.
@@ -115,16 +169,36 @@ async fn read_file(state: &AppState, id: &str) -> Result<IssueFile> {
     blocking(move || store.issue_file(&id)?.ok_or_else(|| not_found("file", &id))).await
 }
 
-/// Who can read the issue can read its files; for anybody else the file is not
-/// there, like a project they cannot see.
-async fn readable(state: &AppState, viewer: &str, id: &str) -> Result<IssueFile> {
+/// What it takes to serve a file.
+struct Readable {
+    name: String,
+    sha256: String,
+}
+
+/// Who can read the issue can read its files; a file that waits for its issue
+/// is its uploader's alone. For anybody else the file is not there, like a
+/// project they cannot see.
+async fn readable(state: &AppState, viewer: &str, id: &str) -> Result<Readable> {
     let store = state.store.clone();
     let (viewer, id) = (viewer.to_string(), id.to_string());
     blocking(move || {
         let hidden = store.hidden_from(&viewer)?;
+        if let Some(file) = store.issue_file(&id)? {
+            return Some(file)
+                .filter(|a| !hidden.issue(&a.issue_key))
+                .map(|a| Readable {
+                    name: a.name,
+                    sha256: a.sha256,
+                })
+                .ok_or_else(|| not_found("file", &id));
+        }
         store
-            .issue_file(&id)?
-            .filter(|a| !hidden.issue(&a.issue_key))
+            .pending_file(&id)?
+            .filter(|p| p.by == viewer)
+            .map(|p| Readable {
+                name: p.name,
+                sha256: p.sha256,
+            })
             .ok_or_else(|| not_found("file", &id))
     })
     .await
@@ -204,6 +278,18 @@ async fn remove(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode> {
+    // A file that waits for its issue is deleted at once, by its uploader only.
+    let store = state.store.clone();
+    let (member, pending_id) = (me.id.clone(), id.clone());
+    let was_pending = blocking(move || match store.pending_file(&pending_id)? {
+        None => Ok(false),
+        Some(file) if file.by == member => store.delete_pending_file(&pending_id, &member),
+        Some(_) => Err(not_found("file", &pending_id)),
+    })
+    .await?;
+    if was_pending {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     state.apply(&me, Command::RemoveAttachment { id }).await?;
     Ok(StatusCode::NO_CONTENT)
 }

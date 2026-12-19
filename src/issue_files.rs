@@ -33,6 +33,8 @@ pub const OCTET_STREAM: &str = "application/octet-stream";
 pub const CACHE_SECS: u64 = 31_536_000;
 /// Slack on top of the restore window before an unreferenced file is swept.
 pub const SWEEP_MARGIN_MS: i64 = 60 * 1000;
+/// How long a file uploaded before its issue exists waits for it.
+pub const PENDING_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// How often the sweep runs while the server is up.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 /// A temp file older than this was left by a crash or a dropped connection.
@@ -241,13 +243,24 @@ pub fn markdown(id: &str, name: &str, content_type: &str) -> String {
 
 /// What a client of the API sees of an attachment.
 pub fn view(a: &crate::model::IssueFile) -> serde_json::Value {
-    let mut value = serde_json::to_value(a).unwrap_or_default();
+    with_links(serde_json::to_value(a), &a.id, &a.name, &a.content_type)
+}
+
+/// What a client sees of a file that waits for its issue: the same shape.
+pub fn pending_view(a: &crate::model::PendingFile) -> serde_json::Value {
+    with_links(serde_json::to_value(a), &a.id, &a.name, &a.content_type)
+}
+
+fn with_links(
+    value: serde_json::Result<serde_json::Value>,
+    id: &str,
+    name: &str,
+    content_type: &str,
+) -> serde_json::Value {
+    let mut value = value.unwrap_or_default();
     if let Some(map) = value.as_object_mut() {
-        map.insert("url".into(), url(&a.id, &a.name).into());
-        map.insert(
-            "markdown".into(),
-            markdown(&a.id, &a.name, &a.content_type).into(),
-        );
+        map.insert("url".into(), url(id, name).into());
+        map.insert("markdown".into(), markdown(id, name, content_type).into());
     }
     value
 }

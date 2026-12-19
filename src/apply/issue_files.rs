@@ -207,7 +207,7 @@ pub(super) fn link_pending(
     Ok((events, effects))
 }
 
-fn file_name(name: &str) -> Result<String> {
+pub(crate) fn file_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(Error::Invalid("name is required".into()));
@@ -414,20 +414,37 @@ mod tests {
     fn pending_files_join_the_new_issue_under_the_same_id_in_one_command() {
         let team = Team::new();
         let bot = team.agent();
-        let (a, b) = (pend(&team, &team.bot, "a.png"), pend(&team, &team.bot, "b.pdf"));
-        let events = team.run(&bot, create(&team, None, &[&a, &b]), T0 + 1).unwrap();
+        let (a, b) = (
+            pend(&team, &team.bot, "a.png"),
+            pend(&team, &team.bot, "b.pdf"),
+        );
+        let events = team
+            .run(&bot, create(&team, None, &[&a, &b]), T0 + 1)
+            .unwrap();
         assert_eq!(
             kinds(&events),
-            [events::ISSUE_CREATED, events::FILE_ADDED, events::FILE_ADDED]
+            [
+                events::ISSUE_CREATED,
+                events::FILE_ADDED,
+                events::FILE_ADDED
+            ]
         );
         let key = events[0].issue_key.clone().unwrap();
         assert!(events.iter().all(|e| e.issue_key.as_deref() == Some(&key)));
         let linked = team.store.issue_files(&key).unwrap();
         assert_eq!(
-            linked.iter().map(|f| (f.id.as_str(), f.name.as_str(), f.by.as_str())).collect::<Vec<_>>(),
-            [(a.as_str(), "a.png", team.bot.as_str()), (b.as_str(), "b.pdf", team.bot.as_str())]
+            linked
+                .iter()
+                .map(|f| (f.id.as_str(), f.name.as_str(), f.by.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (a.as_str(), "a.png", team.bot.as_str()),
+                (b.as_str(), "b.pdf", team.bot.as_str())
+            ]
         );
-        assert!(linked.iter().all(|f| f.comment_id.is_none() && f.sha256 == SHA));
+        assert!(linked
+            .iter()
+            .all(|f| f.comment_id.is_none() && f.sha256 == SHA));
         assert_eq!(team.store.pending_file(&a).unwrap(), None);
         assert_eq!(team.store.pending_file(&b).unwrap(), None);
 
@@ -449,7 +466,10 @@ mod tests {
             assert_eq!(refused.unwrap_err().code(), "unprocessable", "{bad}");
         }
         // Linking is not something an agent or another member can do for you.
-        assert_eq!(team.refused(&bo, create(&team, None, &[&mine]), T0 + 1), "unprocessable");
+        assert_eq!(
+            team.refused(&bo, create(&team, None, &[&mine]), T0 + 1),
+            "unprocessable"
+        );
         assert_eq!(team.store.head_seq().unwrap(), head);
         assert!(team.store.pending_file(&mine).unwrap().is_some());
         assert!(team.store.pending_file(&theirs).unwrap().is_some());
@@ -465,7 +485,10 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(message.contains(&theirs), "{message}");
-        assert!(message.contains("upload_file") && message.contains("files"), "{message}");
+        assert!(
+            message.contains("upload_file") && message.contains("files"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -485,11 +508,20 @@ mod tests {
             .run(&ana, create(&team, Some(&text), &[&listed]), T0 + 1)
             .unwrap();
         let key = events[0].issue_key.clone().unwrap();
-        let ids: Vec<String> = team.store.issue_files(&key).unwrap().into_iter().map(|f| f.id).collect();
+        let ids: Vec<String> = team
+            .store
+            .issue_files(&key)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
         assert_eq!(ids, [listed.clone(), mine]);
         // What was ignored stays as it was.
         assert!(team.store.pending_file(&theirs).unwrap().is_some());
-        assert_eq!(team.store.issue_file(&on_issue).unwrap().unwrap().issue_key, team.issue);
+        assert_eq!(
+            team.store.issue_file(&on_issue).unwrap().unwrap().issue_key,
+            team.issue
+        );
     }
 
     #[test]
@@ -497,7 +529,9 @@ mod tests {
         let team = Team::new();
         let ana = team.human();
         let id = pend(&team, &team.ana, "a.png");
-        let events = team.run(&ana, create(&team, None, &[&id, &id]), T0).unwrap();
+        let events = team
+            .run(&ana, create(&team, None, &[&id, &id]), T0)
+            .unwrap();
         assert_eq!(kinds(&events), [events::ISSUE_CREATED, events::FILE_ADDED]);
     }
 
@@ -505,12 +539,19 @@ mod tests {
     fn an_issue_takes_a_bounded_number_of_files() {
         let team = Team::new();
         let ana = team.human();
-        let ids: Vec<String> = (0..=MAX_ON_CREATE).map(|i| pend(&team, &team.ana, &format!("{i}.png"))).collect();
+        let ids: Vec<String> = (0..=MAX_ON_CREATE)
+            .map(|i| pend(&team, &team.ana, &format!("{i}.png")))
+            .collect();
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
         let head = team.store.head_seq().unwrap();
-        assert_eq!(team.refused(&ana, create(&team, None, &refs), T0), "invalid");
+        assert_eq!(
+            team.refused(&ana, create(&team, None, &refs), T0),
+            "invalid"
+        );
         assert_eq!(team.store.head_seq().unwrap(), head);
-        let events = team.run(&ana, create(&team, None, &refs[..MAX_ON_CREATE]), T0).unwrap();
+        let events = team
+            .run(&ana, create(&team, None, &refs[..MAX_ON_CREATE]), T0)
+            .unwrap();
         assert_eq!(events.len(), MAX_ON_CREATE + 1);
     }
 

@@ -750,3 +750,309 @@ async fn the_sweep_removes_only_files_nothing_can_bring_back() {
     assert!(!stray.exists());
     assert!(!temp.exists());
 }
+
+// ---- files uploaded before their issue exists (law 24) ----
+
+impl Client {
+    async fn upload_pending(&self, name: &str, bytes: &[u8]) -> Reply {
+        let path = format!("/api/files?name={}", urlencode(name));
+        self.raw("POST", &path, Body::from(bytes.to_vec()), &[], false)
+            .await
+    }
+
+    async fn pending(&self, name: &str, bytes: &[u8]) -> Value {
+        let reply = self.upload_pending(name, bytes).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.json());
+        reply.json()["file"].clone()
+    }
+
+    async fn project_id(&self) -> String {
+        let (_, project) = self
+            .call(
+                "POST",
+                "/api/projects",
+                Some(json!({"key": "ZIR", "name": "Z"})),
+            )
+            .await;
+        project["project"]["id"].as_str().unwrap().to_string()
+    }
+
+    fn pending_path(&self, file: &Value) -> PathBuf {
+        let sha = file["sha256"].as_str().unwrap();
+        self.dir().join(&sha[..2]).join(sha)
+    }
+}
+
+const PDF: &[u8] = b"%PDF-1.4 a report";
+
+#[tokio::test]
+async fn a_file_uploaded_before_its_issue_answers_the_file_shape_and_only_its_uploader_reads_it() {
+    let app = Client::new();
+    let ana = app.human("Ana", "ana@example.com").await;
+    let bo = app.human("Bo", "bo@example.com").await;
+
+    let reply = ana.upload_pending("my shot.png", PNG).await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    let body = reply.json();
+    assert_eq!(body["events"], json!([]));
+    let file = &body["file"];
+    let id = file["id"].as_str().unwrap();
+    assert!(id.starts_with("a_"));
+    assert_eq!(file["name"], "my shot.png");
+    assert_eq!(file["size"], PNG.len());
+    assert_eq!(file["type"], "image/png");
+    assert_eq!(file["url"], format!("/api/files/{id}/my-shot.png"));
+    assert_eq!(
+        file["markdown"],
+        format!("![my shot.png](/api/files/{id}/my-shot.png)")
+    );
+
+    let url = file["url"].as_str().unwrap();
+    let mine = ana.get(url).await;
+    assert_eq!((mine.status, mine.bytes.as_ref()), (StatusCode::OK, PNG));
+    assert_eq!(mine.header("content-type"), "image/png");
+    // Not forbidden: for anyone else the file is not there.
+    assert_eq!(bo.get(url).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get(url).await.status, StatusCode::UNAUTHORIZED);
+    let (status, _) = bo.call("DELETE", &format!("/api/files/{id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(ana.get(url).await.status, StatusCode::OK);
+
+    let (status, _) = ana.call("DELETE", &format!("/api/files/{id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(ana.get(url).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_pending_upload_has_the_limits_of_an_issue_upload() {
+    let app = Client::with_limit(40);
+    let ana = app.human("Ana", "ana@example.com").await;
+    let nameless = ana
+        .raw("POST", "/api/files", Body::from(PNG.to_vec()), &[], false)
+        .await;
+    assert_eq!(nameless.status, StatusCode::BAD_REQUEST);
+    assert!(nameless.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("?name="));
+    let anonymous = app.upload_pending("a.png", PNG).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let big = ana.upload_pending("big.bin", &[7u8; 100]).await;
+    assert_eq!(big.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(on_disk(&app.dir()).is_empty());
+    // A comment belongs to an issue, which a pending file does not have yet.
+    let with_comment = ana
+        .raw(
+            "POST",
+            "/api/files?name=a.png&comment=c_1",
+            Body::from(PNG.to_vec()),
+            &[],
+            false,
+        )
+        .await;
+    assert_eq!(with_comment.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn an_issue_takes_the_pending_files_it_is_created_with_and_keeps_their_urls() {
+    let app = Client::new();
+    let ana = app.human("Ana", "ana@example.com").await;
+    let bo = app.human("Bo", "bo@example.com").await;
+    let project = ana.project_id().await;
+    let shot = ana.pending("shot.png", PNG).await;
+    let report = ana.pending("report.pdf", PDF).await;
+    let description = format!("Looks wrong:\n\n{}", shot["markdown"].as_str().unwrap());
+
+    let (status, made) = ana
+        .call(
+            "POST",
+            "/api/issues",
+            Some(json!({
+                "project_id": project, "title": "Bad layout",
+                "description": description, "files": [report["id"]],
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let key = made["issue"]["key"].as_str().unwrap();
+    let kinds: Vec<&str> = made["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["issue.created", "file.added", "file.added"]);
+    // The answer confirms the write: the same list `get_issue` gives.
+    let attached = made["attachments"].as_array().unwrap();
+    assert_eq!(
+        attached.iter().map(|f| f["id"].clone()).collect::<Vec<_>>(),
+        [report["id"].clone(), shot["id"].clone()]
+    );
+    let (_, page) = bo.call("GET", &format!("/api/issues/{key}"), None).await;
+    assert_eq!(page["attachments"], made["attachments"]);
+    assert_eq!(page["issue"]["description"], description.as_str());
+
+    // The URL written before the issue existed now serves everybody who can see it.
+    for url in [
+        shot["url"].as_str().unwrap(),
+        report["url"].as_str().unwrap(),
+    ] {
+        assert_eq!(ana.get(url).await.status, StatusCode::OK);
+        assert_eq!(bo.get(url).await.status, StatusCode::OK);
+    }
+    assert_eq!(
+        bo.get(shot["url"].as_str().unwrap()).await.bytes.as_ref(),
+        PNG
+    );
+    assert_eq!(
+        bo.get(report["url"].as_str().unwrap()).await.bytes.as_ref(),
+        PDF
+    );
+    // It is an issue file now: the pending routes no longer know it.
+    assert!(app
+        .state
+        .store
+        .pending_file(shot["id"].as_str().unwrap())
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_create_with_a_file_that_is_not_yours_is_refused_with_nothing_written() {
+    let app = Client::new();
+    let ana = app.human("Ana", "ana@example.com").await;
+    let bo = app.human("Bo", "bo@example.com").await;
+    let project = ana.project_id().await;
+    let mine = ana.pending("mine.png", PNG).await;
+    let theirs = bo.pending("theirs.pdf", PDF).await;
+    let before = app.state.store.head_seq().unwrap();
+
+    for bad in [json!(theirs["id"]), json!("a_nope")] {
+        let (status, error) = ana
+            .call(
+                "POST",
+                "/api/issues",
+                Some(json!({"project_id": project, "title": "T", "files": [mine["id"], bad]})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("upload_file") && message.contains("files"),
+            "{message}"
+        );
+    }
+    assert_eq!(app.state.store.head_seq().unwrap(), before);
+    let (_, issues) = ana.call("GET", "/api/issues", None).await;
+    assert_eq!(issues.as_array().unwrap().len(), 0);
+    assert_eq!(
+        ana.get(mine["url"].as_str().unwrap()).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        bo.get(theirs["url"].as_str().unwrap()).await.status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn an_agent_uploads_and_creates_the_same_way() {
+    let app = Client::new();
+    let ana = app.human("Ana", "ana@example.com").await;
+    let bot = ana.agent("Forge").await;
+    let project = ana.project_id().await;
+    let shot = bot.pending("shot.png", PNG).await;
+
+    assert_eq!(
+        ana.get(shot["url"].as_str().unwrap()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let (status, made) = bot
+        .call(
+            "POST",
+            "/api/issues",
+            Some(json!({"project_id": project, "title": "From a bot", "files": [shot["id"]]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (_, me) = bot.call("GET", "/api/me", None).await;
+    assert_eq!(made["attachments"][0]["by"], me["id"]);
+    assert_eq!(
+        ana.get(shot["url"].as_str().unwrap()).await.bytes.as_ref(),
+        PNG
+    );
+}
+
+#[tokio::test]
+async fn the_sweep_drops_pending_files_after_a_day_and_keeps_bytes_another_file_keeps() {
+    let app = Client::new();
+    let ana = app.human("Ana", "ana@example.com").await;
+    let project = ana.project_id().await;
+    let young = ana.pending("young.png", PNG).await;
+    let old = ana.pending("old.pdf", PDF).await;
+    let shared = ana
+        .pending("shared.png", b"\x89PNG\r\n\x1a\nshared bytes")
+        .await;
+    let twin = ana
+        .pending("twin.png", b"\x89PNG\r\n\x1a\nshared bytes")
+        .await;
+    let (status, _) = ana
+        .call(
+            "POST",
+            "/api/issues",
+            Some(json!({"project_id": project, "title": "T", "files": [twin["id"]]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // The row of `old` and of `shared` were made 25 hours ago, `young` 23.
+    let hours = |h: i64| zirkular::now_ms() - h * 3_600_000;
+    for (file, age) in [(&young, 23), (&old, 25), (&shared, 25)] {
+        let store = &app.state.store;
+        let mut row = store
+            .pending_file(file["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        store.delete_pending_file(&row.id, &row.by).unwrap();
+        row.at = hours(age);
+        store.add_pending_file(&row).unwrap();
+    }
+    for file in [&young, &old, &shared] {
+        ago(&app.pending_path(file), 25 * 3600);
+    }
+
+    app.state.sweep_attachments().await.unwrap();
+    let store = &app.state.store;
+    assert!(store
+        .pending_file(young["id"].as_str().unwrap())
+        .unwrap()
+        .is_some());
+    assert!(store
+        .pending_file(old["id"].as_str().unwrap())
+        .unwrap()
+        .is_none());
+    assert!(store
+        .pending_file(shared["id"].as_str().unwrap())
+        .unwrap()
+        .is_none());
+    assert!(
+        app.pending_path(&young).exists(),
+        "a young pending file keeps its bytes"
+    );
+    assert!(
+        !app.pending_path(&old).exists(),
+        "an expired one loses them"
+    );
+    assert!(
+        app.pending_path(&shared).exists(),
+        "bytes a linked file also points to stay"
+    );
+    assert_eq!(
+        ana.get(twin["url"].as_str().unwrap()).await.bytes.as_ref(),
+        b"\x89PNG\r\n\x1a\nshared bytes"
+    );
+    assert_eq!(
+        ana.get(young["url"].as_str().unwrap()).await.bytes.as_ref(),
+        PNG
+    );
+}

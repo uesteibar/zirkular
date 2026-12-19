@@ -80,7 +80,13 @@ impl AppState {
         let keep_ms = crate::apply::restore::RESTORE_WINDOW_MS + issue_files::SWEEP_MARGIN_MS;
         let store = self.store.clone();
         let since = crate::now_ms() - keep_ms;
-        let kept = blocking(move || store.kept_hashes(since)).await?;
+        let expired = crate::now_ms() - issue_files::PENDING_TTL_MS;
+        // Rows first: a pending file nobody linked in a day stops keeping its bytes.
+        let kept = blocking(move || {
+            store.expire_pending_files(expired)?;
+            store.kept_hashes(since)
+        })
+        .await?;
         let unused_since =
             std::time::SystemTime::now() - std::time::Duration::from_millis(keep_ms.unsigned_abs());
         let sweeping = files.clone();

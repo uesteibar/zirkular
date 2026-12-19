@@ -1,8 +1,8 @@
 //! Commands for projects, epics, labels, issues and comments.
 
 use super::claims::release_on_close;
-use super::{issue_files, links};
 use super::{changed, required, Decision, Who};
+use super::{issue_files, links};
 use crate::error::{Error, Result};
 use crate::events::{
     self, CommentCreated, Delta, EpicCreated, EpicDeleted, EpicUpdated, IssueCreated, IssueDeleted,

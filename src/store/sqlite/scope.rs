@@ -449,6 +449,7 @@ mod tests {
                  ALTER TABLE comments DROP COLUMN reply_to_author;
                  DROP TABLE deleted_projects;
                  DROP TABLE issue_attachments;
+                 DROP TABLE pending_files;
                  DELETE FROM schema_migrations WHERE version > 12;",
                 no_update = super::NO_UPDATE
             ))

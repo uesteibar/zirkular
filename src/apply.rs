@@ -10,6 +10,7 @@ mod claims;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod issue_files;
+pub(crate) use issue_files::file_name;
 mod links;
 mod personal;
 mod requests;

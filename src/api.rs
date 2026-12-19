@@ -546,6 +546,9 @@ struct NewIssue {
     labels: Vec<String>,
     /// The key of the parent issue, in the same project.
     parent: Option<String>,
+    /// Ids of your files uploaded with `POST /api/files` (no issue yet): they join the new issue.
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 async fn create_issue(
@@ -569,12 +572,21 @@ async fn create_issue(
         complexity: b.complexity,
         labels: b.labels,
         parent: b.parent.as_deref().map(normalized_key),
-        files: vec![],
+        files: b.files,
     };
     let events = state.apply(&me, Command::CreateIssue(draft)).await?;
     let key = issue_key(&events)?;
-    let issue = read_issue(&state, &key).await?;
-    Ok(written("issue", issue, &events))
+    let store = state.store.clone();
+    let (issue, files) = blocking(move || {
+        let issue = store.issue(&key)?.ok_or_else(|| not_found("issue", &key))?;
+        Ok((issue, store.issue_files(&key)?))
+    })
+    .await?;
+    let (status, mut answer) = written("issue", issue, &events);
+    if let Some(fields) = answer.0.as_object_mut() {
+        fields.insert("attachments".into(), files.iter().map(file_view).collect());
+    }
+    Ok((status, answer))
 }
 
 fn issue_key(events: &[Event]) -> Result<String> {
