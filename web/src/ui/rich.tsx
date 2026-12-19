@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
+import { FileMedia } from './file-media'
 import { IssueRef } from './issue-ref'
 import { Mention } from './people'
 import { parseMarkdown, type Block, type Inline } from './markdown'
@@ -26,6 +27,8 @@ const inline = (nodes: Inline[]): ReactNode =>
         return <Mention key={k} id={n.id} />
       case 'issue':
         return <IssueRef key={k} issueKey={n.key} />
+      case 'file':
+        return <FileMedia key={k} id={n.id} alt={n.alt} />
     }
   })
 

@@ -8,6 +8,9 @@ const FILE_URL = /^\/api\/attachments\/(a_[0-9a-f]+)\/[^/?#\s]+$/
 
 export const fileUrl = (id: string) => `${FILE_ROUTE}/${encodeURIComponent(id)}/${LINK_NAME}`
 
+/** The address the server gives a file, ending in its own name so a saved copy keeps it. */
+export const fileHref = (file: Pick<IssueFile, 'id' | 'name'>) => `${FILE_ROUTE}/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name)}`
+
 /** The file a Markdown address names, only when it is the server's own relative address for one. */
 export function fileIdOfUrl(url: string): string | null {
   const m = FILE_URL.exec(url)
