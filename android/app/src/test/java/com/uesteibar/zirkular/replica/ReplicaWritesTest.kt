@@ -1,0 +1,290 @@
+package com.uesteibar.zirkular.replica
+
+import com.uesteibar.zirkular.api.ApiException
+import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.IssuePatch
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.api.ZirkularApi
+import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.session.StoredSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReplicaWritesTest {
+    private val server = MockWebServer()
+    private val ada = Member(id = "m_ada", kind = "human", name = "Ada", short = "ada", avatar = "AD")
+    private val bot = Member(id = "a_bot", kind = "agent", name = "Bot", short = "bot", avatar = "orbit")
+    private val project = Project(id = "p_1", key = "ZIR", name = "Zirkular", nextNumber = 2, createdAt = 100)
+    private val issue = Issue(
+        key = "ZIR-1",
+        projectId = "p_1",
+        number = 1,
+        title = "Original",
+        status = IssueStatus.Todo.wire,
+        rank = "a0",
+        creatorId = ada.id,
+        createdAt = 100,
+        updatedAt = 100,
+    )
+    private lateinit var baseUrl: String
+    private lateinit var session: StoredSession
+
+    @Before
+    fun start() {
+        server.start()
+        baseUrl = server.url("/").toString().trimEnd('/')
+        session = StoredSession(baseUrl, "zkd_tok", ada)
+    }
+
+    @After
+    fun stop() = server.close()
+
+    private class MemoryCache(var saved: Replica? = null) : ReplicaCache {
+        override suspend fun load(server: String, memberId: String): Replica? = saved
+        override suspend fun save(server: String, memberId: String, replica: Replica) {
+            saved = replica
+        }
+
+        override suspend fun clear() {
+            saved = null
+        }
+    }
+
+    private fun makeStore(
+        scope: kotlinx.coroutines.CoroutineScope,
+        initial: Replica,
+        eventsChannel: Channel<StreamItem>,
+    ): ReplicaStore {
+        val backend = object : ReplicaBackend {
+            override suspend fun snapshot(credentials: Credentials) = Snapshot(seq = initial.seq)
+            override suspend fun me(credentials: Credentials) = Unit
+            override suspend fun issueHistory(credentials: Credentials, key: String) = emptyList<LogEvent>()
+        }
+        val stream = object : SyncStream {
+            override fun follow(credentials: Credentials, after: Long): Flow<StreamItem> = flow {
+                emit(StreamItem.Opened)
+                for (item in eventsChannel) emit(item)
+            }
+        }
+        return ReplicaStore(backend, stream, MemoryCache(initial), scope)
+    }
+
+    private fun baseReplica() = Replica(
+        seq = 10,
+        members = mapOf(ada.id to ada, bot.id to bot),
+        projects = mapOf(project.id to project),
+        issues = mapOf(issue.key to issue),
+    )
+
+    @Test
+    fun optimisticOverlayShowsImmediatelyAndSettlesWhenLogPassesConfirmedSeq() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+
+        val inFlight = CompletableDeferred<WrittenOutcome<Unit>>()
+        val local = localEvent(
+            actor = ada.id,
+            kind = Kind.ISSUE_UPDATED,
+            issueKey = "ZIR-1",
+            payload = buildJsonObject {
+                put("title", buildJsonObject { put("from", "Original"); put("to", "Optimistic") })
+            },
+        )
+
+        val job = async { store.commit(listOf(local)) { inFlight.await() } }
+        runCurrent()
+
+        // While HTTP is still in flight, view already shows the optimistic title, base does not.
+        assertEquals("Optimistic", store.state.value.view.issues["ZIR-1"]?.title)
+        assertEquals("Original", store.state.value.base.issues["ZIR-1"]?.title)
+        assertEquals(1, store.state.value.overlays.size)
+
+        // Server confirms at seq 11. Overlay stays until stream delivers seq 11.
+        val confirmedEvent = local.copy(seq = 11)
+        inFlight.complete(WrittenOutcome(Unit, listOf(confirmedEvent)))
+        val result = job.await()
+        assertTrue(result is WriteResult.Ok)
+        assertEquals(1, store.state.value.overlays.size)
+        assertEquals(11L, store.state.value.overlays.single().confirmedSeq)
+
+        // Stream delivers seq 11 -> base catches up and overlay is dropped.
+        events.send(StreamItem.Events(listOf(confirmedEvent)))
+        runCurrent()
+        assertEquals("Optimistic", store.state.value.base.issues["ZIR-1"]?.title)
+        assertEquals("Optimistic", store.state.value.view.issues["ZIR-1"]?.title)
+        assertTrue(store.state.value.overlays.isEmpty())
+    }
+
+    @Test
+    fun confirmedOverlayDropsAfterConfirmTimeoutIfLogNeverReachesIt() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+
+        val local = localEvent(
+            actor = ada.id,
+            kind = Kind.ISSUE_UPDATED,
+            issueKey = "ZIR-1",
+            payload = buildJsonObject {
+                put("title", buildJsonObject { put("from", "Original"); put("to", "Temporary") })
+            },
+        )
+        store.commit(listOf(local)) { WrittenOutcome(Unit, listOf(local.copy(seq = 99))) }
+        assertEquals(1, store.state.value.overlays.size)
+
+        advanceTimeBy(ReplicaStore.CONFIRM_TIMEOUT_MS + 1)
+        runCurrent()
+        assertTrue(store.state.value.overlays.isEmpty())
+        assertEquals("Original", store.state.value.view.issues["ZIR-1"]?.title)
+    }
+
+    @Test
+    fun refusedWriteRollsBackOverlayAndSurfacesServerMessage() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+
+        val local = localEvent(
+            actor = ada.id,
+            kind = Kind.ISSUE_UPDATED,
+            issueKey = "ZIR-1",
+            payload = buildJsonObject {
+                put("status", buildJsonObject { put("from", "todo"); put("to", "done") })
+            },
+        )
+
+        val result = store.commit<Unit>(listOf(local)) {
+            throw ApiException(409, "owned", "Bot owns this issue. Reassign or unassign it first.")
+        }
+
+        assertTrue(result is WriteResult.Refused)
+        val refused = result as WriteResult.Refused
+        assertFalse(refused.offline)
+        assertEquals("owned", refused.code)
+        assertEquals("Bot owns this issue. Reassign or unassign it first.", refused.message)
+        assertTrue(store.state.value.overlays.isEmpty())
+        assertEquals("todo", store.state.value.view.issues["ZIR-1"]?.status)
+    }
+
+    @Test
+    fun offlineRefusesImmediatelyWithoutStagingOrCallingNetwork() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+        store.setSimulatedOffline(true)
+        runCurrent()
+
+        var networkCalled = false
+        val local = localEvent(
+            actor = ada.id,
+            kind = Kind.LABEL_CREATED,
+            payload = buildJsonObject { put("name", "nope") },
+        )
+
+        val result = store.commit(listOf(local)) {
+            networkCalled = true
+            WrittenOutcome(Unit, emptyList())
+        }
+
+        assertFalse(networkCalled)
+        assertTrue(result is WriteResult.Refused)
+        val refused = result as WriteResult.Refused
+        assertTrue(refused.offline)
+        assertEquals(OFFLINE_WRITE_REASON, refused.message)
+        assertTrue(store.state.value.overlays.isEmpty())
+        assertTrue(store.state.value.view.labels.isEmpty())
+    }
+
+    @Test
+    fun replicaWritesMoveAndCommentRoundTripAgainstMockServer() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+        val writes = ReplicaWrites(store, ZirkularApi(OkHttpClient()))
+
+        // Refused move on server rolls back cleanly with server message.
+        server.enqueue(
+            MockResponse.Builder()
+                .code(409)
+                .addHeader("Content-Type", "application/json")
+                .body("""{"error":{"code":"owned","message":"Only Bot can move this issue"}}""")
+                .build(),
+        )
+        val refused = writes.moveIssue("ZIR-1", Drop(status = IssueStatus.InProgress.wire))
+        assertTrue(refused is WriteResult.Refused)
+        assertEquals("Only Bot can move this issue", (refused as WriteResult.Refused).message)
+        assertEquals(IssueStatus.Todo.wire, store.state.value.view.issues["ZIR-1"]?.status)
+
+        // Successful comment stages local=true and settles on stream delivery.
+        val commentEventJson =
+            """{"seq":11,"at":2000,"actor":"m_ada","kind":"comment.created","issue_key":"ZIR-1","payload":{"id":"c_1","body":"Ship it","mentions":[]}}"""
+        server.enqueue(
+            MockResponse.Builder()
+                .code(201)
+                .addHeader("Content-Type", "application/json")
+                .body("""{"events":[$commentEventJson]}""")
+                .build(),
+        )
+        val commented = writes.addComment("ZIR-1", "Ship it")
+        assertTrue(commented is WriteResult.Ok)
+        val optimisticComments = store.state.value.view.comments["ZIR-1"].orEmpty()
+        assertEquals(1, optimisticComments.size)
+        assertEquals("Ship it", optimisticComments[0].body)
+        assertTrue(optimisticComments[0].local)
+
+        val confirmedEvent = (commented as WriteResult.Ok).events.single()
+        events.send(StreamItem.Events(listOf(confirmedEvent)))
+        runCurrent()
+        val confirmedComments = store.state.value.view.comments["ZIR-1"].orEmpty()
+        assertEquals(1, confirmedComments.size)
+        assertFalse(confirmedComments[0].local)
+        assertEquals("c_1", confirmedComments[0].id)
+    }
+
+    @Test
+    fun settledRequestReturnsNullWhileWriteIsInFlight() = runTest {
+        val req = AgentRequest(id = "r_1", issueKey = "ZIR-1", from = bot.id, to = ada.id, title = "Pick", state = AgentRequest.PENDING, createdAt = 100)
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica().copy(requests = mapOf(req.id to req)), events)
+        store.start(session)
+        runCurrent()
+
+        assertEquals(req, settledRequest(store.state.value, "r_1"))
+
+        val gate = CompletableDeferred<WrittenOutcome<Unit>>()
+        val local = localEvent(ada.id, Kind.REQUEST_ANSWERED, "ZIR-1", buildJsonObject { put("id", "r_1"); put("words", "ok") })
+        val job = async { store.commit(listOf(local)) { gate.await() } }
+        runCurrent()
+
+        assertNull(settledRequest(store.state.value, "r_1"))
+        gate.complete(WrittenOutcome(Unit, emptyList()))
+        job.await()
+        assertEquals(req, settledRequest(store.state.value, "r_1"))
+    }
+}

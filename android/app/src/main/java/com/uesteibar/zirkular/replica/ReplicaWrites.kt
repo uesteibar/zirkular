@@ -1,0 +1,469 @@
+package com.uesteibar.zirkular.replica
+
+import com.uesteibar.zirkular.api.AnswerDraft
+import com.uesteibar.zirkular.api.ApiException
+import com.uesteibar.zirkular.api.EpicPatch
+import com.uesteibar.zirkular.api.IssuePatch
+import com.uesteibar.zirkular.api.LinkArg
+import com.uesteibar.zirkular.api.LinkRelation
+import com.uesteibar.zirkular.api.NewIssue
+import com.uesteibar.zirkular.api.ProjectPatch
+import com.uesteibar.zirkular.api.ResolveOutcome
+import com.uesteibar.zirkular.api.ResolveRequestBody
+import com.uesteibar.zirkular.api.ZirkularApi
+import com.uesteibar.zirkular.api.toIssuePatch
+import com.uesteibar.zirkular.model.IssueStatus
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Optimistic write facade over [ReplicaStore] and [ZirkularApi].
+ * Every write refuses immediately when offline, stages local overlay events on [ReplicaStore.state]
+ * so the screen responds at once, sends the REST call, and rolls back with the server's message
+ * if the server rejects it.
+ */
+class ReplicaWrites(
+    private val store: ReplicaStore,
+    private val api: ZirkularApi,
+) {
+    private val localIds = AtomicLong(0)
+
+    private fun actorId(): String = store.activeSession()?.member?.id.orEmpty()
+    private fun view(): Replica = store.state.value.view
+
+    /** Creates an issue, staging a provisional local issue in [ReplicaState.view] until the log confirms it. */
+    suspend fun createIssue(input: NewIssue): WriteResult<Issue> {
+        val replica = view()
+        val project = replica.projects[input.projectId]
+        val status = input.status ?: IssueStatus.Todo.wire
+        val local = if (project != null) {
+            val number = project.nextNumber
+            val provisionalKey = "${project.key}-$number"
+            val column = replica.issues.values
+                .filter { it.projectId == project.id && it.status == status }
+                .sortedWith(byRank)
+            val rank = rankFor(column, Placement(), own = null) ?: "a0"
+            val payload = buildJsonObject {
+                put("project_id", project.id)
+                put("number", number)
+                input.epicId?.let { put("epic_id", it) }
+                put("title", input.title)
+                put("description", input.description.orEmpty())
+                put("status", status)
+                input.assigneeId?.let { put("assignee_id", it) }
+                input.complexity?.let { put("complexity", it) }
+                input.labels?.let { list -> put("labels", JsonArray(list.map(::JsonPrimitive))) }
+                put("rank", rank)
+            }
+            listOf(localEvent(actorId(), Kind.ISSUE_CREATED, provisionalKey, payload, store.now()))
+        } else {
+            emptyList()
+        }
+
+        return store.commit(local) { creds ->
+            val created = api.createIssue(creds, input)
+            WrittenOutcome(created.issue, created.events)
+        }
+    }
+
+    /** Patches an issue optimistically (`title`, `description`, `status`, `assignee`, `epic`, `due_date`, `complexity`, `labels`, `pull_requests`, links). */
+    suspend fun updateIssue(key: String, patch: IssuePatch): WriteResult<Unit> {
+        val issue = view().issues[key]
+        val local = mutableListOf<LogEvent>()
+        val actor = actorId()
+        val now = store.now()
+        if (issue != null) {
+            val delta = issueDelta(issue, patch)
+            if (delta.isNotEmpty()) {
+                local += localEvent(actor, Kind.ISSUE_UPDATED, key, delta, now)
+            }
+            patch.addLinks?.forEach { arg ->
+                local += linkEvent(actor, Kind.ISSUE_LINKED, toIssueLink(key, arg), now)
+            }
+            patch.removeLinks?.forEach { arg ->
+                local += linkEvent(actor, Kind.ISSUE_UNLINKED, toIssueLink(key, arg), now)
+            }
+        }
+        return store.commit(local) { creds ->
+            val written = api.updateIssue(creds, key, patch)
+            WrittenOutcome(Unit, written.events)
+        }
+    }
+
+    /**
+     * Moves an issue via [planMove] (`POST /api/issues/{key}/move` plus optional lane `PATCH`),
+     * staging both status/lane changes and the predicted fractional rank.
+     * Note: server ownership refusals (moving an issue assigned to an agent) roll back automatically
+     * and return [WriteResult.Refused] carrying the server's message.
+     */
+    suspend fun moveIssue(key: String, drop: Drop, note: String? = null): WriteResult<Unit> {
+        val replica = view()
+        val issue = replica.issues[key] ?: return WriteResult.Refused("Issue $key not found")
+        val plan = planMove(replica, key, drop) ?: return WriteResult.Ok(Unit, emptyList())
+
+        val actor = actorId()
+        val now = store.now()
+        val local = mutableListOf<LogEvent>()
+        val combinedPatch = IssuePatch(
+            status = plan.move?.status,
+            epicId = plan.patch?.epicId,
+            assigneeId = plan.patch?.assigneeId,
+        )
+        val delta = issueDelta(issue, combinedPatch)
+        if (delta.isNotEmpty()) {
+            local += localEvent(actor, Kind.ISSUE_UPDATED, key, delta, now)
+        }
+        if (plan.move != null && plan.rank != null) {
+            local += localEvent(actor, Kind.ISSUE_RANKED, key, buildJsonObject { put("rank", plan.rank) }, now)
+        }
+
+        return store.commit(local) { creds ->
+            val events = mutableListOf<LogEvent>()
+            plan.move?.let { move ->
+                val body = if (note == null) move else move.copy(note = note)
+                events += api.moveIssue(creds, key, body).events
+            }
+            plan.patch?.let { lane ->
+                events += api.updateIssue(creds, key, lane.toIssuePatch()).events
+            }
+            WrittenOutcome(Unit, events)
+        }
+    }
+
+    /** Adds a comment optimistically (`Comment.local == true` until confirmed by the stream). */
+    suspend fun addComment(
+        key: String,
+        body: String,
+        attachments: List<String> = emptyList(),
+        replyTo: String? = null,
+        replyToAuthor: String? = null,
+    ): WriteResult<Unit> {
+        val localId = "local-${localIds.incrementAndGet()}"
+        val payload = buildJsonObject {
+            put("id", localId)
+            put("body", body)
+            put("mentions", JsonArray(emptyList()))
+            if (attachments.isNotEmpty()) put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
+            replyTo?.let { put("reply_to", it) }
+            replyToAuthor?.let { put("reply_to_author", it) }
+        }
+        val local = listOf(localEvent(actorId(), Kind.COMMENT_CREATED, key, payload, store.now()))
+        return store.commit(local) { creds ->
+            val written = api.comment(creds, key, body, attachments, replyTo)
+            WrittenOutcome(Unit, written.events)
+        }
+    }
+
+    suspend fun addLink(issueKey: String, relation: String, targetKey: String): WriteResult<Unit> =
+        updateIssue(issueKey, IssuePatch(addLinks = listOf(LinkArg(relation, targetKey))))
+
+    suspend fun removeLink(issueKey: String, relation: String, targetKey: String): WriteResult<Unit> =
+        updateIssue(issueKey, IssuePatch(removeLinks = listOf(LinkArg(relation, targetKey))))
+
+    suspend fun releaseClaim(key: String): WriteResult<Unit> {
+        val local = listOf(
+            localEvent(actorId(), Kind.ISSUE_RELEASED, key, buildJsonObject { put("reason", "released") }, store.now()),
+        )
+        return store.commit(local) { creds ->
+            WrittenOutcome(Unit, api.releaseClaim(creds, key).events)
+        }
+    }
+
+    suspend fun pauseIssue(key: String): WriteResult<Unit> {
+        val local = listOf(localEvent(actorId(), Kind.ISSUE_PAUSED, key, JsonObject(emptyMap()), store.now()))
+        return store.commit(local) { creds ->
+            WrittenOutcome(Unit, api.pauseIssue(creds, key).events)
+        }
+    }
+
+    suspend fun resumeIssue(key: String): WriteResult<Unit> {
+        val local = listOf(localEvent(actorId(), Kind.ISSUE_RESUMED, key, JsonObject(emptyMap()), store.now()))
+        return store.commit(local) { creds ->
+            WrittenOutcome(Unit, api.resumeIssue(creds, key).events)
+        }
+    }
+
+    suspend fun deleteIssue(key: String): WriteResult<Unit> {
+        val issue = view().issues[key]
+        val local = if (issue != null) {
+            val payload = buildJsonObject {
+                put("key", key)
+                put("title", issue.title)
+                put("project_id", issue.projectId)
+            }
+            listOf(localEvent(actorId(), Kind.ISSUE_DELETED, key, payload, store.now()))
+        } else {
+            emptyList()
+        }
+        return store.commit(local) { creds ->
+            deleteOrGone { api.deleteIssue(creds, key) }
+            store.awaitBase { key !in it.issues }
+            WrittenOutcome(Unit, emptyList())
+        }
+    }
+
+    suspend fun restoreIssue(key: String): WriteResult<Issue> = store.commit(emptyList()) { creds ->
+        val restored = api.restoreIssue(creds, key)
+        WrittenOutcome(restored.issue, restored.events)
+    }
+
+    suspend fun answerRequest(id: String, draft: AnswerDraft): WriteResult<AgentRequest> {
+        val request = view().requests[id]
+        val local = if (request != null) {
+            val payload = buildJsonObject {
+                put("id", id)
+                if (draft.values.isNotEmpty()) put("values", draft.values)
+                draft.words?.let { put("words", it) }
+            }
+            listOf(localEvent(actorId(), Kind.REQUEST_ANSWERED, request.issueKey, payload, store.now()))
+        } else {
+            emptyList()
+        }
+        return store.commit(local) { creds ->
+            val changed = api.answerRequest(creds, id, draft)
+            WrittenOutcome(changed.request, changed.events)
+        }
+    }
+
+    suspend fun reopenRequest(id: String): WriteResult<AgentRequest> {
+        val request = view().requests[id]
+        val local = if (request != null) {
+            listOf(localEvent(actorId(), Kind.REQUEST_REOPENED, request.issueKey, buildJsonObject { put("id", id) }, store.now()))
+        } else {
+            emptyList()
+        }
+        return store.commit(local) { creds ->
+            val changed = api.reopenRequest(creds, id)
+            WrittenOutcome(changed.request, changed.events)
+        }
+    }
+
+    suspend fun resolveRequest(id: String, body: ResolveRequestBody): WriteResult<AgentRequest> {
+        val request = view().requests[id]
+        val local = if (request != null) {
+            val payload = buildJsonObject {
+                put("id", id)
+                put("outcome", body.outcome)
+                if (body.outcome == ResolveOutcome.WITHDRAWN) {
+                    body.note?.let { put("reason", it) }
+                } else {
+                    body.note?.let { put("where", it) }
+                    body.answer?.let { ans ->
+                        put("answer", buildJsonObject {
+                            if (ans.values.isNotEmpty()) put("values", ans.values)
+                            ans.words?.let { put("words", it) }
+                        })
+                    }
+                }
+            }
+            listOf(localEvent(actorId(), Kind.REQUEST_RESOLVED, request.issueKey, payload, store.now()))
+        } else {
+            emptyList()
+        }
+        return store.commit(local) { creds ->
+            val changed = api.resolveRequest(creds, id, body)
+            WrittenOutcome(changed.request, changed.events)
+        }
+    }
+
+    suspend fun uploadFile(key: String, name: String, contentType: String, bytes: ByteArray): WriteResult<IssueFile> =
+        store.commit(emptyList()) { creds ->
+            val uploaded = api.uploadFile(creds, key, name, contentType, bytes)
+            WrittenOutcome(uploaded.file, uploaded.events)
+        }
+
+    suspend fun uploadPendingFile(name: String, contentType: String, bytes: ByteArray): WriteResult<IssueFile> =
+        store.commit(emptyList()) { creds ->
+            val uploaded = api.uploadPendingFile(creds, name, contentType, bytes)
+            WrittenOutcome(uploaded.file, uploaded.events)
+        }
+
+    suspend fun removeFile(id: String): WriteResult<Unit> {
+        val file = view().files[id]
+        val local = if (file != null) {
+            val payload = buildJsonObject {
+                put("id", file.id)
+                put("issue_key", file.issueKey)
+                file.commentId?.let { put("comment_id", it) }
+                put("name", file.name)
+                put("size", file.size)
+                put("type", file.type)
+                put("sha256", file.sha256)
+                put("by", file.by)
+                put("at", file.at)
+            }
+            listOf(localEvent(actorId(), Kind.FILE_REMOVED, file.issueKey, payload, store.now()))
+        } else {
+            emptyList()
+        }
+        return store.commit(local) { creds ->
+            deleteOrGone { api.removeFile(creds, id) }
+            store.awaitBase { id !in it.files }
+            WrittenOutcome(Unit, emptyList())
+        }
+    }
+
+    suspend fun restoreFile(id: String): WriteResult<IssueFile> = store.commit(emptyList()) { creds ->
+        val restored = api.restoreFile(creds, id)
+        WrittenOutcome(restored.file, restored.events)
+    }
+
+    suspend fun createEpic(projectId: String, name: String, description: String? = null): WriteResult<Epic> =
+        store.commit(emptyList()) { creds ->
+            val created = api.createEpic(creds, projectId, name, description)
+            WrittenOutcome(created.epic, created.events)
+        }
+
+    suspend fun updateEpic(id: String, patch: EpicPatch): WriteResult<Unit> {
+        val epic = view().epics[id]
+        val local = if (epic != null) {
+            val payload = buildJsonObject {
+                put("id", id)
+                patch.name?.let { put("name", change(epic.name, it)) }
+                patch.description?.let { put("description", change(epic.description, it)) }
+                patch.archived?.let { put("archived", it) }
+            }
+            listOf(localEvent(actorId(), Kind.EPIC_UPDATED, null, payload, store.now()))
+        } else {
+            emptyList()
+        }
+        return store.commit(local) { creds ->
+            WrittenOutcome(Unit, api.updateEpic(creds, id, patch).events)
+        }
+    }
+
+    suspend fun deleteEpic(id: String): WriteResult<Unit> {
+        val local = listOf(localEvent(actorId(), Kind.EPIC_DELETED, null, buildJsonObject { put("id", id) }, store.now()))
+        return store.commit(local) { creds ->
+            deleteOrGone { api.deleteEpic(creds, id) }
+            store.awaitBase { id !in it.epics }
+            WrittenOutcome(Unit, emptyList())
+        }
+    }
+
+    suspend fun restoreEpic(id: String): WriteResult<Unit> = store.commit(emptyList()) { creds ->
+        WrittenOutcome(Unit, api.restoreEpic(creds, id).events)
+    }
+
+    suspend fun createLabel(name: String): WriteResult<Unit> {
+        val local = listOf(localEvent(actorId(), Kind.LABEL_CREATED, null, buildJsonObject { put("name", name) }, store.now()))
+        return store.commit(local) { creds ->
+            WrittenOutcome(Unit, api.createLabel(creds, name).events)
+        }
+    }
+
+    suspend fun createProject(name: String, key: String): WriteResult<Project> = store.commit(emptyList()) { creds ->
+        val created = api.createProject(creds, name, key)
+        WrittenOutcome(created.project, created.events)
+    }
+
+    suspend fun updateProject(id: String, patch: ProjectPatch): WriteResult<Unit> {
+        val project = view().projects[id]
+        val actor = actorId()
+        val now = store.now()
+        val local = mutableListOf<LogEvent>()
+        if (project != null) {
+            if (patch.name != null || patch.icon != null) {
+                val payload = buildJsonObject {
+                    put("id", id)
+                    patch.name?.let { put("name", change(project.name, it)) }
+                    patch.icon?.let { put("icon", change(project.icon.orEmpty(), it)) }
+                }
+                local += localEvent(actor, Kind.PROJECT_UPDATED, null, payload, now)
+            }
+            patch.agentAccess?.let { access ->
+                val payload = buildJsonObject {
+                    put("id", id)
+                    put("access", access)
+                    patch.agents?.let { list -> put("agents", JsonArray(list.map(::JsonPrimitive))) }
+                }
+                local += localEvent(actor, Kind.PROJECT_AGENT_ACCESS, null, payload, now)
+            }
+            patch.invite?.forEach { member ->
+                local += localEvent(actor, Kind.PROJECT_AGENT_INVITED, null, buildJsonObject { put("id", id); put("member", member) }, now)
+            }
+            patch.remove?.forEach { member ->
+                local += localEvent(actor, Kind.PROJECT_AGENT_REMOVED, null, buildJsonObject { put("id", id); put("member", member) }, now)
+            }
+        }
+        return store.commit(local) { creds ->
+            WrittenOutcome(Unit, api.updateProject(creds, id, patch).events)
+        }
+    }
+
+    suspend fun deleteProject(id: String): WriteResult<Unit> {
+        val local = listOf(localEvent(actorId(), Kind.PROJECT_DELETED, null, buildJsonObject { put("id", id) }, store.now()))
+        return store.commit(local) { creds ->
+            deleteOrGone { api.deleteProject(creds, id) }
+            store.awaitBase { id !in it.projects }
+            WrittenOutcome(Unit, emptyList())
+        }
+    }
+
+    suspend fun restoreProject(id: String): WriteResult<Unit> = store.commit(emptyList()) { creds ->
+        WrittenOutcome(Unit, api.restoreProject(creds, id).events)
+    }
+
+    private suspend fun deleteOrGone(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+        }
+    }
+
+    private fun issueDelta(issue: Issue, patch: IssuePatch): JsonObject = buildJsonObject {
+        patch.title?.takeIf { it != issue.title }?.let { put("title", change(issue.title, it)) }
+        patch.description?.takeIf { it != issue.description }?.let { put("description", change(issue.description, it)) }
+        patch.status?.takeIf { it != issue.status }?.let { put("status", change(issue.status, it)) }
+        patch.assigneeId?.takeIf { it.value != issue.assigneeId }?.let { put("assignee", change(issue.assigneeId, it.value)) }
+        patch.epicId?.takeIf { it.value != issue.epicId }?.let { put("epic", change(issue.epicId, it.value)) }
+        patch.dueDate?.takeIf { it.value != issue.dueDate }?.let { put("due_date", change(issue.dueDate, it.value)) }
+        patch.complexity?.takeIf { it.value != issue.complexity }?.let { put("complexity", change(issue.complexity, it.value)) }
+        patch.labels?.takeIf { it != issue.labels }?.let {
+            put("labels", changeList(issue.labels, it))
+        }
+        patch.pullRequests?.let { pr ->
+            val next = (issue.pullRequests.filterNot { it in pr.remove } + pr.add.filterNot { it in issue.pullRequests })
+            if (next != issue.pullRequests) put("pull_requests", changeList(issue.pullRequests, next))
+        }
+    }
+
+    private fun change(from: String?, to: String?): JsonObject = buildJsonObject {
+        put("from", from?.let(::JsonPrimitive) ?: JsonNull)
+        put("to", to?.let(::JsonPrimitive) ?: JsonNull)
+    }
+
+    private fun changeList(from: List<String>, to: List<String>): JsonObject = buildJsonObject {
+        put("from", JsonArray(from.map(::JsonPrimitive)))
+        put("to", JsonArray(to.map(::JsonPrimitive)))
+    }
+
+    private fun toIssueLink(issueKey: String, arg: LinkArg): IssueLink = when (arg.relation) {
+        LinkRelation.BLOCKED_BY -> IssueLink(LinkKind.BLOCKS, from = arg.key, to = issueKey)
+        LinkRelation.SUB_ISSUE -> IssueLink(LinkKind.PARENT, from = arg.key, to = issueKey)
+        LinkRelation.BLOCKS -> IssueLink(LinkKind.BLOCKS, from = issueKey, to = arg.key)
+        LinkRelation.DUPLICATE_OF -> IssueLink(LinkKind.DUPLICATE_OF, from = issueKey, to = arg.key)
+        LinkRelation.PARENT -> IssueLink(LinkKind.PARENT, from = issueKey, to = arg.key)
+        else -> IssueLink(LinkKind.RELATES, from = issueKey, to = arg.key)
+    }
+
+    private fun linkEvent(actor: String, kind: String, link: IssueLink, at: Long): LogEvent =
+        localEvent(
+            actor = actor,
+            kind = kind,
+            issueKey = link.from,
+            payload = buildJsonObject {
+                put("kind", link.kind)
+                put("from", link.from)
+                put("to", link.to)
+            },
+            at = at,
+        )
+}

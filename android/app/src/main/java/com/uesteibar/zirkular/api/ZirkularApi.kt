@@ -1,13 +1,16 @@
 package com.uesteibar.zirkular.api
 
 import com.uesteibar.zirkular.connect.PLATFORM
+import com.uesteibar.zirkular.replica.MoveBody
 import com.uesteibar.zirkular.replica.Snapshot
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -64,7 +67,211 @@ class ZirkularApi(
             signedIn(credentials, Request.Builder().url("${credentials.server}/api/issues/${pathPart(key)}").get()),
         )
 
+    // ---- Issues ----
+
+    suspend fun createIssue(credentials: Credentials, body: NewIssue): CreatedIssue =
+        postSignedIn(credentials, "/api/issues", body, NewIssue.serializer(), CreatedIssue.serializer())
+
+    suspend fun updateIssue(credentials: Credentials, key: String, patch: IssuePatch): Written =
+        patchJsonSignedIn(credentials, "/api/issues/${pathPart(key)}", patch.toJsonObject(), Written.serializer())
+
+    suspend fun moveIssue(credentials: Credentials, key: String, body: MoveBody): Written =
+        postSignedIn(credentials, "/api/issues/${pathPart(key)}/move", body, MoveBody.serializer(), Written.serializer())
+
+    suspend fun deleteIssue(credentials: Credentials, key: String) {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/issues/${pathPart(key)}").delete())
+    }
+
+    suspend fun restoreIssue(credentials: Credentials, key: String): CreatedIssue =
+        postEmptySignedIn(credentials, "/api/issues/${pathPart(key)}/restore", CreatedIssue.serializer())
+
+    suspend fun pauseIssue(credentials: Credentials, key: String): Written =
+        postEmptySignedIn(credentials, "/api/issues/${pathPart(key)}/pause", Written.serializer())
+
+    suspend fun resumeIssue(credentials: Credentials, key: String): Written =
+        postEmptySignedIn(credentials, "/api/issues/${pathPart(key)}/resume", Written.serializer())
+
+    suspend fun releaseClaim(credentials: Credentials, key: String): Written =
+        ZkJson.decodeFromString(
+            Written.serializer(),
+            signedIn(credentials, Request.Builder().url("${credentials.server}/api/issues/${pathPart(key)}/claim").delete()),
+        )
+
+    // ---- Comments ----
+
+    suspend fun comment(
+        credentials: Credentials,
+        key: String,
+        body: String,
+        attachments: List<String> = emptyList(),
+        replyTo: String? = null,
+    ): Written = postSignedIn(
+        credentials,
+        "/api/issues/${pathPart(key)}/comments",
+        CommentBody(
+            body = body,
+            attachments = attachments.takeIf { it.isNotEmpty() },
+            replyTo = replyTo,
+        ),
+        CommentBody.serializer(),
+        Written.serializer(),
+    )
+
+    // ---- Requests ----
+
+    suspend fun answerRequest(credentials: Credentials, id: String, body: AnswerDraft): ChangedRequest =
+        postSignedIn(credentials, "/api/requests/${pathPart(id)}/answer", body, AnswerDraft.serializer(), ChangedRequest.serializer())
+
+    suspend fun reopenRequest(credentials: Credentials, id: String): ChangedRequest =
+        postEmptySignedIn(credentials, "/api/requests/${pathPart(id)}/reopen", ChangedRequest.serializer())
+
+    suspend fun resolveRequest(credentials: Credentials, id: String, body: ResolveRequestBody): ChangedRequest =
+        postSignedIn(
+            credentials,
+            "/api/requests/${pathPart(id)}/resolve",
+            body,
+            ResolveRequestBody.serializer(),
+            ChangedRequest.serializer(),
+        )
+
+    // ---- Files ----
+
+    suspend fun uploadFile(
+        credentials: Credentials,
+        key: String,
+        name: String,
+        contentType: String,
+        bytes: ByteArray,
+    ): UploadedFile = uploadRaw(credentials, "/api/issues/${pathPart(key)}/files?name=${queryPart(name)}", contentType, bytes)
+
+    suspend fun uploadPendingFile(
+        credentials: Credentials,
+        name: String,
+        contentType: String,
+        bytes: ByteArray,
+    ): UploadedFile = uploadRaw(credentials, "/api/files?name=${queryPart(name)}", contentType, bytes)
+
+    suspend fun removeFile(credentials: Credentials, id: String) {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/files/${pathPart(id)}").delete())
+    }
+
+    suspend fun restoreFile(credentials: Credentials, id: String): UploadedFile =
+        postEmptySignedIn(credentials, "/api/files/${pathPart(id)}/restore", UploadedFile.serializer())
+
+    // ---- Epics ----
+
+    suspend fun createEpic(credentials: Credentials, projectId: String, name: String, description: String? = null): CreatedEpic =
+        postSignedIn(
+            credentials,
+            "/api/projects/${pathPart(projectId)}/epics",
+            CreateEpicBody(name, description),
+            CreateEpicBody.serializer(),
+            CreatedEpic.serializer(),
+        )
+
+    suspend fun updateEpic(credentials: Credentials, id: String, body: EpicPatch): Written =
+        patchSignedIn(credentials, "/api/epics/${pathPart(id)}", body, EpicPatch.serializer(), Written.serializer())
+
+    suspend fun deleteEpic(credentials: Credentials, id: String) {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/epics/${pathPart(id)}").delete())
+    }
+
+    suspend fun restoreEpic(credentials: Credentials, id: String): Written =
+        postEmptySignedIn(credentials, "/api/epics/${pathPart(id)}/restore", Written.serializer())
+
+    // ---- Labels ----
+
+    suspend fun createLabel(credentials: Credentials, name: String): Written =
+        postSignedIn(credentials, "/api/labels", CreateLabelBody(name), CreateLabelBody.serializer(), Written.serializer())
+
+    // ---- Projects ----
+
+    suspend fun createProject(credentials: Credentials, name: String, key: String): CreatedProject =
+        postSignedIn(
+            credentials,
+            "/api/projects",
+            CreateProjectBody(name, key),
+            CreateProjectBody.serializer(),
+            CreatedProject.serializer(),
+        )
+
+    suspend fun updateProject(credentials: Credentials, id: String, body: ProjectPatch): Written =
+        patchSignedIn(credentials, "/api/projects/${pathPart(id)}", body, ProjectPatch.serializer(), Written.serializer())
+
+    suspend fun deleteProject(credentials: Credentials, id: String) {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/projects/${pathPart(id)}").delete())
+    }
+
+    suspend fun restoreProject(credentials: Credentials, id: String): Written =
+        postEmptySignedIn(credentials, "/api/projects/${pathPart(id)}/restore", Written.serializer())
+
+    private suspend fun <Req, Res> postSignedIn(
+        credentials: Credentials,
+        path: String,
+        body: Req,
+        reqSerializer: KSerializer<Req>,
+        resSerializer: KSerializer<Res>,
+    ): Res {
+        val text = signedIn(
+            credentials,
+            Request.Builder().url("${credentials.server}$path").post(json(ZkJson.encodeToString(reqSerializer, body))),
+        )
+        return ZkJson.decodeFromString(resSerializer, text)
+    }
+
+    private suspend fun <Res> postEmptySignedIn(
+        credentials: Credentials,
+        path: String,
+        resSerializer: KSerializer<Res>,
+    ): Res {
+        val text = signedIn(credentials, Request.Builder().url("${credentials.server}$path").post(json("{}")))
+        return ZkJson.decodeFromString(resSerializer, text)
+    }
+
+    private suspend fun <Req, Res> patchSignedIn(
+        credentials: Credentials,
+        path: String,
+        body: Req,
+        reqSerializer: KSerializer<Req>,
+        resSerializer: KSerializer<Res>,
+    ): Res {
+        val text = signedIn(
+            credentials,
+            Request.Builder().url("${credentials.server}$path").patch(json(ZkJson.encodeToString(reqSerializer, body))),
+        )
+        return ZkJson.decodeFromString(resSerializer, text)
+    }
+
+    private suspend fun <Res> patchJsonSignedIn(
+        credentials: Credentials,
+        path: String,
+        body: JsonObject,
+        resSerializer: KSerializer<Res>,
+    ): Res {
+        val text = signedIn(
+            credentials,
+            Request.Builder().url("${credentials.server}$path").patch(json(ZkJson.encodeToString(JsonObject.serializer(), body))),
+        )
+        return ZkJson.decodeFromString(resSerializer, text)
+    }
+
+    private suspend fun uploadRaw(
+        credentials: Credentials,
+        path: String,
+        contentType: String,
+        bytes: ByteArray,
+    ): UploadedFile {
+        val mediaType = contentType.ifBlank { OCTET_STREAM }.toMediaTypeOrNull() ?: OCTET_STREAM.toMediaType()
+        val text = signedIn(
+            credentials,
+            Request.Builder().url("${credentials.server}$path").post(bytes.toRequestBody(mediaType)),
+        )
+        return ZkJson.decodeFromString(UploadedFile.serializer(), text)
+    }
+
     private fun pathPart(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private fun queryPart(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private suspend fun session(server: String, request: Request): DeviceSession {
         val body = ZkJson.decodeFromString(SessionBody.serializer(), call(request, signedIn = null))
@@ -93,6 +300,7 @@ class ZirkularApi(
 
     private companion object {
         val JSON = "application/json; charset=utf-8".toMediaType()
+        const val OCTET_STREAM = "application/octet-stream"
     }
 }
 

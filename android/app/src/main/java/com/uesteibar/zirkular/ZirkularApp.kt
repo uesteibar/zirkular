@@ -13,6 +13,7 @@ import com.uesteibar.zirkular.replica.ApiReplicaBackend
 import com.uesteibar.zirkular.replica.FileReplicaCache
 import com.uesteibar.zirkular.replica.OkHttpSyncStream
 import com.uesteibar.zirkular.replica.ReplicaStore
+import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
 import com.uesteibar.zirkular.session.SessionRepository
@@ -54,6 +55,8 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
             initialForeground = false,
         )
     }
+
+    val writes: ReplicaWrites by lazy { ReplicaWrites(replica, sessions.api) }
 
     /** The text of a `zirkular://pair` link that opened the app, until Connect takes it. */
     val pendingLink = MutableStateFlow<String?>(null)

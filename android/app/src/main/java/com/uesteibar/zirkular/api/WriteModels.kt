@@ -1,0 +1,190 @@
+package com.uesteibar.zirkular.api
+
+import com.uesteibar.zirkular.replica.AgentRequest
+import com.uesteibar.zirkular.replica.Epic
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.IssueFile
+import com.uesteibar.zirkular.replica.LanePatch
+import com.uesteibar.zirkular.replica.LogEvent
+import com.uesteibar.zirkular.replica.Project
+import com.uesteibar.zirkular.replica.SetTo
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/* Request and response types for the server's write routes (web/src/api.ts, src/api.rs). */
+
+/** Common write response carrying the log events the server appended. */
+@Serializable
+data class Written(val events: List<LogEvent> = emptyList())
+
+@Serializable
+data class CreatedIssue(val issue: Issue, val events: List<LogEvent> = emptyList())
+
+@Serializable
+data class CreatedProject(val project: Project, val events: List<LogEvent> = emptyList())
+
+@Serializable
+data class CreatedEpic(val epic: Epic, val events: List<LogEvent> = emptyList())
+
+@Serializable
+data class UploadedFile(val file: IssueFile, val events: List<LogEvent> = emptyList())
+
+@Serializable
+data class ChangedRequest(val request: AgentRequest, val events: List<LogEvent> = emptyList())
+
+/** Wire names of link relations accepted by `PATCH /api/issues/{key}` (`add_links` / `remove_links`). */
+object LinkRelation {
+    const val BLOCKS = "blocks"
+    const val BLOCKED_BY = "blocked_by"
+    const val RELATES = "relates"
+    const val DUPLICATE_OF = "duplicate_of"
+    const val PARENT = "parent"
+    const val SUB_ISSUE = "sub_issue"
+}
+
+@Serializable
+data class LinkArg(val relation: String, val key: String)
+
+data class PullRequestsPatch(
+    val add: List<String> = emptyList(),
+    val remove: List<String> = emptyList(),
+)
+
+/**
+ * Body of `PATCH /api/issues/{key}`.
+ * Clearable fields use [SetTo]: `null` omits the field from the JSON object, while `SetTo(null)`
+ * writes an explicit JSON `null` to clear the field on the server (working around `explicitNulls = false`).
+ */
+data class IssuePatch(
+    val title: String? = null,
+    val description: String? = null,
+    val status: String? = null,
+    val assigneeId: SetTo? = null,
+    val epicId: SetTo? = null,
+    val dueDate: SetTo? = null,
+    val complexity: SetTo? = null,
+    val labels: List<String>? = null,
+    val pullRequests: PullRequestsPatch? = null,
+    val addLinks: List<LinkArg>? = null,
+    val removeLinks: List<LinkArg>? = null,
+    val closeSubIssues: Boolean? = null,
+    val note: String? = null,
+) {
+    fun toJsonObject(): JsonObject = buildJsonObject {
+        title?.let { put("title", it) }
+        description?.let { put("description", it) }
+        status?.let { put("status", it) }
+        assigneeId?.let { put("assignee_id", it.value?.let(::JsonPrimitive) ?: JsonNull) }
+        epicId?.let { put("epic_id", it.value?.let(::JsonPrimitive) ?: JsonNull) }
+        dueDate?.let { put("due_date", it.value?.let(::JsonPrimitive) ?: JsonNull) }
+        complexity?.let { put("complexity", it.value?.let(::JsonPrimitive) ?: JsonNull) }
+        labels?.let { list -> put("labels", JsonArray(list.map(::JsonPrimitive))) }
+        pullRequests?.let { pr ->
+            put("pull_requests", buildJsonObject {
+                if (pr.add.isNotEmpty()) put("add", JsonArray(pr.add.map(::JsonPrimitive)))
+                if (pr.remove.isNotEmpty()) put("remove", JsonArray(pr.remove.map(::JsonPrimitive)))
+            })
+        }
+        addLinks?.let { links ->
+            put("add_links", buildJsonArray {
+                links.forEach { link ->
+                    add(buildJsonObject {
+                        put("relation", link.relation)
+                        put("key", link.key)
+                    })
+                }
+            })
+        }
+        removeLinks?.let { links ->
+            put("remove_links", buildJsonArray {
+                links.forEach { link ->
+                    add(buildJsonObject {
+                        put("relation", link.relation)
+                        put("key", link.key)
+                    })
+                }
+            })
+        }
+        closeSubIssues?.let { put("close_sub_issues", it) }
+        note?.let { put("note", it) }
+    }
+}
+
+fun LanePatch.toIssuePatch(): IssuePatch = IssuePatch(epicId = epicId, assigneeId = assigneeId)
+
+/** Body of `POST /api/issues`. */
+@Serializable
+data class NewIssue(
+    @SerialName("project_id") val projectId: String,
+    val title: String,
+    val description: String? = null,
+    val status: String? = null,
+    @SerialName("assignee_id") val assigneeId: String? = null,
+    @SerialName("epic_id") val epicId: String? = null,
+    val complexity: String? = null,
+    val labels: List<String>? = null,
+    val files: List<String>? = null,
+)
+
+/** Body of `POST /api/requests/{id}/answer`. */
+@Serializable
+data class AnswerDraft(
+    val values: JsonObject = JsonObject(emptyMap()),
+    val words: String? = null,
+)
+
+/** Wire outcomes for `POST /api/requests/{id}/resolve`. */
+object ResolveOutcome {
+    const val ANSWERED_ELSEWHERE = "answered_elsewhere"
+    const val WITHDRAWN = "withdrawn"
+}
+
+/** Body of `POST /api/requests/{id}/resolve`. */
+@Serializable
+data class ResolveRequestBody(
+    val outcome: String,
+    val answer: AnswerDraft? = null,
+    val note: String? = null,
+)
+
+/** Body of `PATCH /api/epics/{id}`. */
+@Serializable
+data class EpicPatch(
+    val name: String? = null,
+    val description: String? = null,
+    val archived: Boolean? = null,
+)
+
+/** Body of `PATCH /api/projects/{id}`. */
+@Serializable
+data class ProjectPatch(
+    val name: String? = null,
+    val icon: String? = null,
+    @SerialName("agent_access") val agentAccess: String? = null,
+    val agents: List<String>? = null,
+    val invite: List<String>? = null,
+    val remove: List<String>? = null,
+)
+
+@Serializable
+internal data class CommentBody(
+    val body: String,
+    val attachments: List<String>? = null,
+    @SerialName("reply_to") val replyTo: String? = null,
+)
+
+@Serializable
+internal data class CreateProjectBody(val name: String, val key: String)
+
+@Serializable
+internal data class CreateEpicBody(val name: String, val description: String? = null)
+
+@Serializable
+internal data class CreateLabelBody(val name: String)

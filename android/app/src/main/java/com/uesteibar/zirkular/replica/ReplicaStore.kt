@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.replica
 
 import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.UnreachableException
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.session.StoredSession
 import kotlinx.coroutines.CancellationException
@@ -24,6 +25,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 /** Connection state of the live sync stream. */
@@ -46,6 +52,49 @@ const val OFFLINE_WRITE_REASON = "You're offline. Reconnect to make changes."
 
 /** Shown when a write is attempted while still connecting. */
 const val CONNECTING_WRITE_REASON = "Connecting to server…"
+
+/** Outcome of an optimistic write: accepted by the server or refused (offline or server error). */
+sealed interface WriteResult<out T> {
+    data class Ok<T>(val value: T, val events: List<LogEvent>) : WriteResult<T>
+    data class Refused(val message: String, val offline: Boolean = false, val code: String = "") : WriteResult<Nothing>
+}
+
+/** Return value of a network write lambda passed into [ReplicaStore.commit]. */
+data class WrittenOutcome<T>(val value: T, val events: List<LogEvent> = emptyList())
+
+private val REQUEST_KINDS = setOf(
+    Kind.REQUEST_CREATED,
+    Kind.REQUEST_ANSWERED,
+    Kind.REQUEST_REOPENED,
+    Kind.REQUEST_RESOLVED,
+)
+
+/**
+ * A request as the confirmed log holds it, or null while an optimistic write on it is in flight
+ * (matching `web/src/replica/store.ts` `settledRequest`).
+ */
+fun settledRequest(state: ReplicaState, id: String): AgentRequest? {
+    val writing = state.overlays.any { overlay ->
+        overlay.events.any { e -> e.kind in REQUEST_KINDS && e.fields["id"]?.jsonPrimitive?.contentOrNull == id }
+    }
+    return if (writing) null else state.base.requests[id]
+}
+
+/** Builds a local (unconfirmed) [LogEvent] with [LOCAL_SEQ]. */
+fun localEvent(
+    actor: String,
+    kind: String,
+    issueKey: String? = null,
+    payload: JsonElement = JsonNull,
+    at: Long = System.currentTimeMillis(),
+): LogEvent = LogEvent(
+    seq = LOCAL_SEQ,
+    at = at,
+    actor = actor,
+    kind = kind,
+    issueKey = issueKey,
+    payload = payload,
+)
 
 /** One optimistic write staged on top of the confirmed log until the stream passes [confirmedSeq]. */
 data class Overlay(
@@ -128,6 +177,7 @@ class ReplicaStore(
     private val retryMaxMs: Long = DEFAULT_RETRY_MAX_MS,
     private val saveDebounceMs: Long = DEFAULT_SAVE_DEBOUNCE_MS,
     private val bgCatchUpIdleMs: Long = DEFAULT_BG_CATCHUP_IDLE_MS,
+    private val confirmTimeoutMs: Long = CONFIRM_TIMEOUT_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow(ReplicaState())
@@ -141,6 +191,7 @@ class ReplicaStore(
     private val control = MutableStateFlow(SyncControl(foreground = initialForeground))
     private val saveMutex = Mutex()
     private val bgCatchUpMutex = Mutex()
+    private val overlayIds = AtomicLong(0)
     private var saveJob: Job? = null
     private var dirtySave = false
 
@@ -305,6 +356,129 @@ class ReplicaStore(
             false
         }
     }
+
+    /**
+     * Optimistic write: refuses at once when offline, otherwise stages [local] on top of [ReplicaState.base],
+     * executes [send], and holds the overlay until the log reaches `confirmedSeq` (or [confirmTimeoutMs]).
+     * On any failure, drops the overlay (rollback) and returns the server's error message.
+     */
+    suspend fun <T> commit(
+        local: List<LogEvent>,
+        send: suspend (Credentials) -> WrittenOutcome<T>,
+    ): WriteResult<T> {
+        val refusal = _state.value.writeRefusedReason
+        if (refusal != null) return WriteResult.Refused(refusal, offline = true)
+        val creds = activeCredentials() ?: return WriteResult.Refused("Not signed in", offline = false)
+
+        val id = overlayIds.incrementAndGet()
+        val staged = Overlay(id, local.map { it.copy(seq = LOCAL_SEQ) }, confirmedSeq = null)
+        if (staged.events.isNotEmpty()) {
+            updateOverlays { it + staged }
+        }
+        fun dropOverlay() {
+            if (staged.events.isNotEmpty()) {
+                updateOverlays { list -> list.filterNot { it.id == id } }
+            }
+        }
+
+        return try {
+            val outcome = send(creds)
+            val confirmedSeq = outcome.events.maxOfOrNull { it.seq } ?: 0L
+            if (staged.events.isEmpty() || confirmedSeq == 0L || confirmedSeq <= _state.value.base.seq) {
+                dropOverlay()
+            } else {
+                updateOverlays { list ->
+                    list.map { if (it.id == id) it.copy(confirmedSeq = confirmedSeq) else it }
+                }
+                scope.launch {
+                    delay(confirmTimeoutMs)
+                    dropOverlay()
+                }
+            }
+            WriteResult.Ok(outcome.value, outcome.events)
+        } catch (e: CancellationException) {
+            dropOverlay()
+            throw e
+        } catch (e: ApiException) {
+            dropOverlay()
+            WriteResult.Refused(e.message ?: "Request failed", offline = false, code = e.code)
+        } catch (e: UnreachableException) {
+            dropOverlay()
+            WriteResult.Refused(e.message ?: OFFLINE_WRITE_REASON, offline = true)
+        } catch (e: Throwable) {
+            dropOverlay()
+            WriteResult.Refused(e.message ?: "Something went wrong", offline = false)
+        }
+    }
+
+    /**
+     * Stages [local] now and sends once [first] succeeds (e.g. an Undo right after a write).
+     * If [first] was refused, drops [local] without sending.
+     */
+    suspend fun <T> commitAfter(
+        first: suspend () -> WriteResult<*>,
+        local: List<LogEvent>,
+        send: suspend (Credentials) -> WrittenOutcome<T>,
+    ): WriteResult<T> {
+        val refusal = _state.value.writeRefusedReason
+        if (refusal != null) return WriteResult.Refused(refusal, offline = true)
+        val id = overlayIds.incrementAndGet()
+        val staged = Overlay(id, local.map { it.copy(seq = LOCAL_SEQ) }, confirmedSeq = null)
+        if (staged.events.isNotEmpty()) updateOverlays { it + staged }
+        fun dropStaged() {
+            if (staged.events.isNotEmpty()) updateOverlays { list -> list.filterNot { it.id == id } }
+        }
+
+        val prior = first()
+        if (prior is WriteResult.Refused) {
+            dropStaged()
+            return prior
+        }
+        val creds = activeCredentials()
+        if (creds == null) {
+            dropStaged()
+            return WriteResult.Refused("Not signed in", offline = false)
+        }
+        return try {
+            val outcome = send(creds)
+            val confirmedSeq = outcome.events.maxOfOrNull { it.seq } ?: 0L
+            if (staged.events.isEmpty() || confirmedSeq == 0L || confirmedSeq <= _state.value.base.seq) {
+                dropStaged()
+            } else {
+                updateOverlays { list ->
+                    list.map { if (it.id == id) it.copy(confirmedSeq = confirmedSeq) else it }
+                }
+                scope.launch {
+                    delay(confirmTimeoutMs)
+                    dropStaged()
+                }
+            }
+            WriteResult.Ok(outcome.value, outcome.events)
+        } catch (e: CancellationException) {
+            dropStaged()
+            throw e
+        } catch (e: ApiException) {
+            dropStaged()
+            WriteResult.Refused(e.message ?: "Request failed", offline = false, code = e.code)
+        } catch (e: UnreachableException) {
+            dropStaged()
+            WriteResult.Refused(e.message ?: OFFLINE_WRITE_REASON, offline = true)
+        } catch (e: Throwable) {
+            dropStaged()
+            WriteResult.Refused(e.message ?: "Something went wrong", offline = false)
+        }
+    }
+
+    /** Waits until [ReplicaState.base] satisfies [predicate] (used for 204 DELETE responses), bounded by [confirmTimeoutMs]. */
+    suspend fun awaitBase(predicate: (Replica) -> Boolean) {
+        if (predicate(_state.value.base)) return
+        withTimeoutOrNull(confirmTimeoutMs) {
+            state.first { predicate(it.base) }
+        }
+    }
+
+    /** Current time from this store's clock (used by optimistic event builders). */
+    fun now(): Long = clock()
 
     /** Internal state hook used by write overlays (Item 5) to update [overlays] and re-project [view]. */
     internal fun updateOverlays(transform: (List<Overlay>) -> List<Overlay>) {
