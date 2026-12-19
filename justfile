@@ -23,7 +23,7 @@ dev:
     cd web
     ZIRKULAR_API="http://127.0.0.1:$port" npm run dev
 
-# Everything CI checks.
+# Everything CI checks, except the Android app (android-build, android-test; they need the Android SDK).
 verify:
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
@@ -86,3 +86,27 @@ preview-rm +keys:
 [positional-arguments]
 previews-prune *args:
     deploy/preview.sh prune "$@"
+
+# Android debug APK. Needs JDK 21 and the Android SDK (ANDROID_HOME); not part of verify.
+android-build:
+    cd android && ./gradlew assembleDebug
+
+# Android unit tests and lint, as the Android workflow runs them.
+android-test:
+    cd android && ./gradlew testDebugUnitTest lintDebug
+
+# A headless emulator on port 5580, waited for until it has booted. Stop it with `adb -s emulator-5580 emu kill`.
+android-emulator avd="zk_pixel":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    log="${TMPDIR:-/tmp}/zirkular-emulator.log"
+    nohup emulator -avd "{{avd}}" -port 5580 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > "$log" 2>&1 &
+    adb -s emulator-5580 wait-for-device
+    until [ "$(adb -s emulator-5580 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 1; done
+    echo "emulator-5580 is up (log: $log)"
+
+# A screenshot of the emulator on port 5580 into android/captures/<name>.png (ignored by git).
+android-shot name:
+    mkdir -p android/captures
+    adb -s emulator-5580 exec-out screencap -p > "android/captures/{{name}}.png"
+    @echo "android/captures/{{name}}.png"
