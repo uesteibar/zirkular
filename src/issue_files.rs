@@ -198,9 +198,30 @@ pub fn content_disposition(inline: bool, name: &str) -> String {
     format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
+/// Where the files are served: `/api/files/<id>/<name>`.
+pub const ROUTE: &str = "/api/files/";
+
 /// The route that serves an attachment.
 pub fn url(id: &str, name: &str) -> String {
-    format!("/api/files/{id}/{}", url_name(name))
+    format!("{ROUTE}{id}/{}", url_name(name))
+}
+
+/// The ids of the files a Markdown text links to, in order of appearance, each
+/// once. Any id: whether it names a file is for the caller to find out.
+pub fn linked_ids(text: &str) -> Vec<String> {
+    let mut ids: Vec<String> = vec![];
+    for (at, _) in text.match_indices(ROUTE) {
+        let rest = &text[at + ROUTE.len()..];
+        let id: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        let closed = rest[id.len()..].starts_with('/');
+        if closed && !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
 }
 
 /// Markdown that shows the file: an image inline, anything else as a link.
@@ -548,6 +569,14 @@ mod tests {
             OCTET_STREAM
         );
         assert_eq!(detect_type(b""), OCTET_STREAM);
+    }
+
+    #[test]
+    fn the_files_a_text_links_to_are_listed_once_in_order() {
+        let text = "![a](/api/files/a_1/x.png) and [b](/api/files/a_2/b.pdf) again ![a](/api/files/a_1/x.png) \
+                    and /api/files/a_3 with no name, /api/files// and https://x.test/api/files/a_4/y.png";
+        assert_eq!(linked_ids(text), ["a_1", "a_2", "a_4"]);
+        assert!(linked_ids("no files here").is_empty());
     }
 
     #[test]

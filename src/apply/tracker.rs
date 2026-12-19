@@ -1,7 +1,7 @@
 //! Commands for projects, epics, labels, issues and comments.
 
 use super::claims::release_on_close;
-use super::links;
+use super::{issue_files, links};
 use super::{changed, required, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{
@@ -353,12 +353,12 @@ pub(super) fn create_issue(
         labels,
         rank,
     };
+    let (file_events, effects) =
+        issue_files::link_pending(tx, who, now, &key, &payload.description, &draft.files)?;
     let mut events = vec![who.event_on(now, events::ISSUE_CREATED, Some(&key), &payload)?];
+    events.extend(file_events);
     events.extend(parent_link);
-    Ok(Decision {
-        events,
-        ..Decision::default()
-    })
+    Ok(Decision { events, effects })
 }
 
 /// An issue assigned to an agent changes status only by that agent. Everyone
