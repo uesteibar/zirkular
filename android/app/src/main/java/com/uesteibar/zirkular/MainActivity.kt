@@ -1,21 +1,45 @@
 package com.uesteibar.zirkular
 
+import android.content.Intent
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.ui.Modifier
+import com.uesteibar.zirkular.session.SessionState
+import com.uesteibar.zirkular.ui.AppRoot
 import com.uesteibar.zirkular.ui.theme.ZkTheme
 
 class MainActivity : ComponentActivity() {
+    private val app get() = application as ZirkularApp
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent {
-            ZkTheme { Box(Modifier.fillMaxSize()) { BasicText("Zirkular") } }
-        }
+        enableEdgeToEdge()
+        keepSplashWhileLoading()
+        if (savedInstanceState == null) takeLink(intent)
+        setContent { ZkTheme { AppRoot(app) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeLink(intent)
+    }
+
+    private fun takeLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        intent.dataString?.let { app.pendingLink.value = it }
+    }
+
+    /** The system splash stays up until the stored session has been read, so Connect never flashes. */
+    private fun keepSplashWhileLoading() {
+        val content = findViewById<android.view.View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (app.sessions.state.value is SessionState.Loading) return false
+                content.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
     }
 }
