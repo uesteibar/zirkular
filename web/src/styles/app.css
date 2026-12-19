@@ -149,7 +149,7 @@ button.list-foot:focus-visible,button.k-foot:focus-visible{outline:2px solid #8e
 .group-btn b{color:var(--t1);font-weight:500}
 .group-btn .i{color:var(--t3)}
 .content.boardc{display:flex;flex-direction:column;overflow:hidden}
-.board{--colmin:240px;--colmax:360px;--donew:132px;--colgap:12px;--pad:18px;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative}
+.board{--colmin:200px;--colmax:360px;--donew:132px;--colgap:12px;--pad:18px;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative}
 .bgrid{display:grid;column-gap:var(--colgap);padding:0 var(--pad) var(--pad);align-content:start;min-height:100%;box-sizing:border-box}
 .bgrid.single{grid-template-rows:auto 1fr}
 .kh{position:sticky;top:0;z-index:3;background:#fff;display:flex;align-items:center;gap:8px;height:46px;margin-bottom:2px;padding:0 0 0 2px;font-weight:500;white-space:nowrap}

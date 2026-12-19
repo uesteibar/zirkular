@@ -18,8 +18,7 @@ import { ParentCrumb, RelationMarks, useHasMarks } from '../issue/RelationMarks'
 import { LaneHeader } from './LaneHeader'
 import { BOARD_COLUMNS, canceledKey, doneKey, laneDefs, laneKey, type Grouping, type Lane } from './lanes'
 
-/** Done sits narrow until opened; the gaps and the padding the grid adds are the prototype's. */
-const gridExtraPx = (columns: number) => (columns - 1) * 10 + 36
+/** Done sits narrow until opened. */
 const CANCELED: Status = 'canceled'
 
 /** Without a `projectId` the board shows every project the member sees. */
@@ -42,7 +41,7 @@ export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
   const columns = canceledOpen ? [...BOARD_COLUMNS, CANCELED] : BOARD_COLUMNS
   const template = columns.map((s) => (s === 'done' && !doneOpen ? 'var(--donew)' : 'minmax(var(--colmin), var(--colmax))')).join(' ')
   const open = columns.length - (doneOpen ? 0 : 1)
-  const minWidth = `calc(${open} * var(--colmin) + ${doneOpen ? 0 : 1} * var(--donew) + ${gridExtraPx(columns.length)}px)`
+  const minWidth = `calc(${open} * var(--colmin) + ${doneOpen ? 0 : 1} * var(--donew) + ${columns.length - 1} * var(--colgap) + 2 * var(--pad))`
   const canceled = issues.filter((i) => i.status === 'canceled').length
 
   return (
