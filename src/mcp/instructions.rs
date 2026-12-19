@@ -117,7 +117,7 @@ Release it when you hand the issue back (Done and Canceled release it for you)."
         &["ask_human"],
         "When you are blocked or need a decision, do not guess: `ask_human` sends a human one decision, then carry on with other work. \
 A request is `blocks`: context first (`text`, `image`, `compare`, `demo`), then up to 4 to answer (`choice`, `multi`, `number`, `range`, `variants`, `free_text`, or `approval` or `draft` alone). \
-Only humans can be asked, and the request shows in their inbox.",
+Only humans can be asked, and the request shows in their Decisions.",
     ),
     line(
         &["ask_human"],

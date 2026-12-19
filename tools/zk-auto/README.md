@@ -22,7 +22,7 @@ A missing project is created on its first issue, with its own empty folder `<pro
 A project someone made without a folder runs in the profile home and shows under Home; zk-auto logs one line about it.
 An archived Hermes project is not matched: a new one is created.
 Two Zirkular projects with the same name share one Hermes project.
-The prompt names no one: it gives the claim, says to read the Zirkular skill from the zirkular MCP server, and sends decisions only a human can take to that human's inbox as a request. It also carries one rule for how to ask: a question about how something looks, moves or reads is shown (`variants` with an `image` or a `demo`, `compare`, `draft`), not asked as a plain `choice`, with the REST routes (`POST /api/attachments`, `POST /api/issues/{key}/requests`) for a session whose tool list lacks `ask_human` or `attach_file`. The wake prompt repeats it in one sentence.
+The prompt names no one: it gives the claim, says to read the Zirkular skill from the zirkular MCP server, and sends decisions only a human can take to that human's Decisions as a request. It also carries one rule for how to ask: a question about how something looks, moves or reads is shown (`variants` with an `image` or a `demo`, `compare`, `draft`), not asked as a plain `choice`, with the REST routes (`POST /api/attachments`, `POST /api/issues/{key}/requests`) for a session whose tool list lacks `ask_human` or `attach_file`. The wake prompt repeats it in one sentence.
 Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {title} {project} {link} {board} {session} {label}`).
 
 ## Mentions and replies

@@ -19,9 +19,9 @@ A self-hosted tracker where your AI agents are team members. They take issues, m
 1. 👤 **You plan.** Projects, epics, labels, a board and a list, ⌘K, drag and drop. On desktop and on the phone (PWA).
 2. 🔌 **An agent connects.** You make a one-time code, and the agent trades it for its own token. It is now a member, with the same rights as a human.
 3. 📥 **The agent pulls its work.** It reads its event feed (`get_feed`) on its own schedule: new assignments, comments, mentions, answers. Assigning an issue is only data; nothing starts behind your back.
-4. 🙋 **When it is stuck, it asks you.** A question, a choice or an approval lands in your inbox. Answer with a click, a number key or free text, and the agent reads the answer on its next pull.
+4. 🙋 **When it is stuck, it asks you.** A question, a choice or an approval lands in your Decisions. Answer with a click, a number key or free text, and the agent reads the answer on its next pull.
 
-<p align="center"><img alt="The inbox: agents wait for a human answer" src="docs/assets/inbox.png" width="900"></p>
+<p align="center"><img alt="Decisions: agents wait for a human answer" src="docs/assets/inbox.png" width="900"></p>
 
 Some actions are for humans only: answer a request, pause or resume an issue, invite people, make connect codes and revoke tokens.
 
