@@ -259,6 +259,7 @@ button.chip:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
 .menu-search input::placeholder{color:var(--t4)}
 .menu-list{position:relative;max-height:300px;overflow:auto;padding:4px}
 .menu-g{font-size:var(--fs-xs);color:var(--t3);font-weight:500;padding:8px 8px 3px}
+.menu-sep{height:1px;background:var(--line);margin:4px 2px}
 .mi{display:flex;align-items:center;gap:9px;height:32px;padding:0 8px;border-radius:7px;cursor:pointer;color:var(--t1)}
 .mi.active{background:var(--hover)}
 .mi.dis{opacity:.45;cursor:not-allowed}

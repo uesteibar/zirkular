@@ -1,6 +1,7 @@
 /** Every path in the app, in one place. */
 export const path = {
-  inbox: (id?: string) => (id ? `/inbox/${id}` : '/inbox'),
+  decisions: (id?: string) => (id ? `/decisions/${id}` : '/decisions'),
+  inbox: (key?: string) => (key ? `/inbox/${key}` : '/inbox'),
   my: '/my',
   all: '/all',
   projects: '/projects',
@@ -11,3 +12,9 @@ export const path = {
   member: (id: string) => `/member/${id}`,
   invite: (code: string) => `/invite/${code}`,
 } as const
+
+/** An issue key as a link carries it: `ZIR-12`. Request ids (`r_…`) and group ids (`issue:…`) never match. */
+const ISSUE_KEY = /^[a-z][a-z0-9]*-\d+$/i
+
+/** Decisions lived at `/inbox/<request or group id>` before the Inbox held issues; such a link goes on to Decisions. */
+export const oldInboxRedirect = (id: string): string | null => (ISSUE_KEY.test(id) ? null : path.decisions(id))

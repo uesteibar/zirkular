@@ -19,6 +19,8 @@ export type MenuItem = {
   reason?: string
   /** A short gray line at the right of the row, where a touch screen has no tooltip to read. */
   note?: string
+  /** A thin line above the row, between two sets of actions. */
+  divided?: boolean
 }
 
 export type MenuConfig = {
@@ -276,6 +278,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
             lastGroup = x.group ?? lastGroup
             return (
               <div key={x.id}>
+                {x.divided && <div className="menu-sep" role="separator" />}
                 {head}
                 <MenuRow item={x} on={on} multi={!!menu.multi} active={k === active && !sheet} showHint={!menu.q} onPick={() => pick(menu, x)} />
               </div>
