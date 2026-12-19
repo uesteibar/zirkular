@@ -1,10 +1,11 @@
 import { createLabelAndAdd, setComplexity, toggleLabel, updateIssue } from '../replica/actions'
-import { activeMembers, COMPLEXITIES, COMPLEXITY_LABEL, COMPLEXITY_MEANING, projectEpics, STATUS_FLOW, STATUS_LABEL } from '../replica/select'
+import { activeMembers, COMPLEXITIES, COMPLEXITY_LABEL, COMPLEXITY_MEANING, projectEpics, sortedProjects, STATUS_FLOW, STATUS_LABEL } from '../replica/select'
 import { lockOwner, lockReason, mayMoveTo } from '../replica/ownership'
 import { useReplica } from '../replica/store'
 import { useSession } from '../session'
 import type { Complexity, Replica } from '../replica/types'
 import { Icon, StatusIcon } from '../ui/icons'
+import { ProjectIcon } from '../ui/ProjectIcon'
 import { Av } from '../ui/people'
 import { openMenu, type MenuConfig, type MenuItem } from '../ui/menu'
 import { assignablePeople } from '../replica/agentAccess'
@@ -43,12 +44,13 @@ export function peopleItems(r: Replica, projectId?: string): MenuItem[] {
 }
 
 const PEOPLE_GROUP = 'People'
+const PROJECTS_GROUP = 'Projects'
 const ISSUES_GROUP = 'Issues'
 export const ISSUE_ID_PREFIX = 'issue:'
-/** Issues in a mention menu: as many as fit without drowning the people. */
+/** Issues in a mention menu: as many as fit without drowning the people and projects. */
 export const MENTION_MAX_ITEMS = 12
 
-/** `@` lists people and agents, then issues, found by key or by title. */
+/** `@` lists people and agents, then projects (the ones this replica can see), then issues, found by key or by title. */
 export const mentionItems = (r: Replica): MenuItem[] => {
   const people = [...activeMembers(r, 'human'), ...activeMembers(r, 'agent')]
   return [
@@ -59,6 +61,14 @@ export const mentionItems = (r: Replica): MenuItem[] => {
       lead: <Av member={m} size="s16" />,
       hint: m.kind === 'agent' ? 'Agent' : '',
       group: PEOPLE_GROUP,
+    })),
+    ...sortedProjects(r).map((p) => ({
+      id: p.id,
+      label: p.name,
+      lead: <ProjectIcon id={p.id} size="sm" />,
+      hint: p.key,
+      search: p.key,
+      group: PROJECTS_GROUP,
     })),
     ...Object.values(r.issues)
       .sort((a, b) => b.updated_at - a.updated_at)

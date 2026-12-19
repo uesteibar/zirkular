@@ -33,6 +33,7 @@ function pickMention(editor: Editor, id: string) {
   const now = triggerBeforeCaret(editor)
   if (now?.kind !== 'mention') return
   const to = editor.state.selection.from
+  // People and projects share one mention node; the id prefix says which. Issues keep their own node and show the key.
   const node = id.startsWith(ISSUE_ID_PREFIX)
     ? { type: ISSUE_NODE, attrs: { key: id.slice(ISSUE_ID_PREFIX.length) } }
     : { type: MENTION_NODE, attrs: { id } }
