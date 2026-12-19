@@ -25,6 +25,31 @@ Two Zirkular projects with the same name share one Hermes project.
 The prompt names no one: it gives the claim, says to read the Zirkular skill from the zirkular MCP server, and sends decisions only a human can take to that human's inbox as a request.
 Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {title} {project} {link} {board} {session} {label}`).
 
+## Router: a model and effort per issue
+
+By default every new session uses `--model` or the profile's own model. `--router CMD` lets a command of yours choose, for each new session, from the issue itself, for example from its `complexity` (`trivial`, `mid`, `deep`, or none).
+zk-auto runs `CMD` once, when a session starts, and never when it wakes a session that already exists: a session keeps the model it started with. A reopened issue gets a new session and is routed again.
+`CMD` gets the issue as JSON on stdin: `key`, `title`, `description`, `project_key`, `project_name`, `labels`, `status`, `complexity` (`null` when unset).
+It prints a JSON object on stdout with any of `model`, `provider`, `reasoning` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), which become `hermes chat -m`, `--provider` and `--reasoning`. A key it leaves out falls back to `--model` or the profile's default.
+It has 10 seconds. If it times out, exits non-zero or prints something that is not that JSON, zk-auto logs why, starts the session with the defaults anyway, and the issue is not held back.
+Every start logs one line: `ZIR-3: complexity=deep → <model> <reasoning>`, or `→ profile default` (with the reason when the router failed). `zk-auto status` runs the router for every waiting issue and shows the same line, so the router must have no side effects. The start prompt does not mention the complexity.
+`zk-auto install --profile NAME --router PATH` writes it into the unit's `ExecStart` (the program as an absolute path). The unit is one template shared by every profile.
+
+A router is any executable. This one maps the three values to a model and effort; edit the names to what your harness offers, and leave `{}` where the profile's default is right:
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+ROUTES = {
+    "trivial": {"model": "SMALL-MODEL", "reasoning": "low"},
+    "mid": {"model": "MEDIUM-MODEL", "reasoning": "medium"},
+    "deep": {"model": "BEST-MODEL", "reasoning": "high"},
+}
+issue = json.load(sys.stdin)
+print(json.dumps(ROUTES.get(issue["complexity"], {})))  # unset complexity: the profile's default
+```
+
 While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn wait for it to end.
 `--max-running N` (default 2) counts sessions on a turn plus sessions with a live background process that will notify them.
 An issue in Done has its session archived once it is quiet.
@@ -32,6 +57,6 @@ If the harness exits non-zero, zk-auto releases the claim and comments on the is
 
 State is in `<profile home>/cache/zk-auto/`: `feed.cursor`, and for each issue `prompt.md`, `pending.json`, `zk-auto.log`, `hermes.log`.
 To try another board without touching the profile: `--url`, `--token-var NAME`, `--state-dir DIR`, `--title-prefix PREFIX`.
-Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--hermes`.
+Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--hermes`.
 Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error. The token is never printed or logged.
 Tests: `python3 tools/zk-auto/test_zk_auto.py` (a fake board, a fake `hermes`, a fake `systemctl`; no network).

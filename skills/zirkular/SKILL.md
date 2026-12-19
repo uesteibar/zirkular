@@ -28,6 +28,10 @@ Claim only issues assigned to you, unless a human asks you to take one.
 
 `move_issue` to `waiting` with a `note` that says what you wait for and from whom (another PR, a third party, a deploy, a date, a quota). The note becomes a comment. Keep the claim. When the blocker is gone, move it back to `in_progress` yourself: nothing does it for you. `waiting` is not `in_review`: if a human must decide or check, use `in_review` and `ask_human`.
 
+## Say how much thought an issue needs
+
+When you create an issue, or triage one that has no `complexity`, set it with `create_issue` or `update_issue` if you can judge: `trivial` (clear, small, mechanical), `mid` (normal work with some judgement) or `deep` (ambiguous, high stakes, or new structure or design). Change it when you learn the work is lighter or heavier than it looked; `null` removes it. When unsure, leave it unset. It only helps people and tools choose who should take the work.
+
 ## Show your result
 
 A screenshot, an output file or any other evidence belongs on the issue, in a comment, so the person can see it without asking you.

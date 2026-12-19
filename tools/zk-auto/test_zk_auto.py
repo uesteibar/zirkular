@@ -98,7 +98,8 @@ elif argv[:1] == ["chat"]:
     os.chdir(workdir)
     title = option("-c")
     record(kind="chat", resume=title is not None, title=title, workdir=workdir,
-           prompt=open(option("--query-file")).read(), model=option("-m"), source=option("--source"))
+           prompt=open(option("--query-file")).read(), model=option("-m"), provider=option("--provider"), reasoning=option("--reasoning"),
+           source=option("--source"))
     con = db()
     if title is None:
         sid = f"sess-{time.time_ns()}"
@@ -205,10 +206,10 @@ class FakeBoard:
         self.server.shutdown()
         self.server.server_close()
 
-    def add_issue(self, key, status="todo", claim=None, rank=None, title=None):
+    def add_issue(self, key, status="todo", claim=None, rank=None, title=None, **more):
         number = int(key.rsplit("-", 1)[1])
         self.issues[key] = {"key": key, "number": number, "title": title or f"Issue {key}", "status": status,
-                            "rank": rank or f"a{number:03}", "paused_at": None, "claim": claim}
+                            "rank": rank or f"a{number:03}", "paused_at": None, "claim": claim, **more}
 
     def add_event(self, key, kind, **payload):
         self.events.append({"seq": len(self.events) + 1, "issue_key": key, "kind": kind, "actor": HUMAN,
@@ -516,6 +517,128 @@ class StartTests(ZkAutoCase):
         self.assertFalse((self.home / "zk-projects").exists())
 
 
+class RouterTests(ZkAutoCase):
+    """`--router`: the model, provider and effort of a new session come from a command."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.stdin_file = self.root / "router-stdin.json"
+
+    def router(self, body, name="router"):
+        """An executable router: it saves its stdin, then runs ``body`` (Python)."""
+        path = self.root / name
+        path.write_text(f"#!{sys.executable}\nimport sys\n"
+                        f"data = sys.stdin.read()\nopen({str(self.stdin_file)!r}, 'w').write(data)\n{body}\n")
+        path.chmod(0o755)
+        return str(path)
+
+    MAP = ("import json\nissue = json.loads(data)\n"
+           "print(json.dumps({'deep': {'model': 'big', 'provider': 'acme', 'reasoning': 'high'},\n"
+           "                  'trivial': {'model': 'small', 'reasoning': 'low'}}.get(issue['complexity'], {})))")
+
+    def start(self, key="ZIR-1", **issue):
+        self.board.add_issue(key, **issue)
+        self.once("--router", self.router(self.MAP))
+        return self.wait_chats(1)[0]
+
+    def log_text(self, key="ZIR-1"):
+        return (self.state_dir / key / "zk-auto.log").read_text()
+
+    def test_a_mapped_route_becomes_model_provider_and_reasoning_flags(self):
+        chat = self.start(complexity="deep")
+        self.assertEqual((chat["model"], chat["provider"], chat["reasoning"]), ("big", "acme", "high"))
+        self.assertIn("ZIR-1: complexity=deep → big (provider acme) high", self.log_text())
+
+    def test_the_router_gets_the_issue_as_json(self):
+        self.start(title="Fix it", description="Typo", labels=["bug"], complexity="trivial")
+        self.assertEqual(json.loads(self.stdin_file.read_text()), {
+            "key": "ZIR-1", "title": "Fix it", "description": "Typo", "project_key": "ZIR",
+            "project_name": "Zirkular", "labels": ["bug"], "status": "todo", "complexity": "trivial"})
+
+    def test_an_unset_complexity_reaches_the_router_as_null_and_the_default_stays(self):
+        chat = self.start()
+        self.assertIsNone(json.loads(self.stdin_file.read_text())["complexity"])
+        self.assertEqual((chat["model"], chat["provider"], chat["reasoning"]), (None, None, None))
+        self.assertIn("ZIR-1: complexity=null → profile default", self.log_text())
+
+    def test_a_key_the_router_leaves_out_falls_back_to_model(self):
+        self.board.add_issue("ZIR-1", complexity="trivial")
+        self.once("--router", self.router(self.MAP), "--model", "house-model")
+        chat = self.wait_chats(1)[0]
+        self.assertEqual((chat["model"], chat["reasoning"]), ("small", "low"))
+        self.board.add_issue("ZIR-2")
+        self.once("--router", self.router(self.MAP), "--model", "house-model")
+        chat = self.wait_chats(2)[1]
+        self.assertEqual((chat["model"], chat["reasoning"]), ("house-model", None))
+
+    def assert_default_with_log(self, router, expect):
+        self.board.add_issue("ZIR-1", complexity="deep")
+        self.once("--router", router, "--model", "house-model")
+        chat = self.wait_chats(1)[0]
+        self.assertEqual((chat["model"], chat["provider"], chat["reasoning"]), ("house-model", None, None))
+        text = self.log_text()
+        self.assertIn("→ profile default", text)
+        self.assertIn(expect, text)
+        self.assertTrue(self.board.calls("POST", "/claim"))
+        self.assertEqual(self.board.calls("DELETE", "/claim"), [])
+
+    def test_a_router_that_exits_non_zero_is_logged_and_the_session_starts_with_the_defaults(self):
+        self.assert_default_with_log(self.router("sys.stderr.write('quota file missing\\n')\nsys.exit(3)"),
+                                     "router exited 3: quota file missing")
+
+    def test_a_router_that_prints_no_json_is_logged_and_the_session_starts_with_the_defaults(self):
+        self.assert_default_with_log(self.router("print('deep please')"), "router printed no JSON")
+
+    def test_a_router_that_gives_an_unknown_reasoning_is_logged_and_ignored(self):
+        self.assert_default_with_log(self.router("print('{\"model\": \"big\", \"reasoning\": \"turbo\"}')"),
+                                     "reasoning 'turbo'")
+
+    def test_a_router_that_is_not_there_is_logged_and_the_session_starts_with_the_defaults(self):
+        self.assert_default_with_log(str(self.root / "nowhere"), "router could not start")
+
+    def test_a_router_that_hangs_is_killed_at_the_timeout_and_the_defaults_stay(self):
+        zk = mod_for_unit_tests()
+        args = type("A", (), {"router": self.router("import time\ntime.sleep(60)")})()
+        saved, zk.ROUTER_TIMEOUT = zk.ROUTER_TIMEOUT, 0.5
+        try:
+            started = time.time()
+            route, why = zk.route_issue(args, {"key": "ZIR-1", "title": "T", "status": "todo"}, "Zirkular")
+        finally:
+            zk.ROUTER_TIMEOUT = saved
+        self.assertEqual(route, {})
+        self.assertIn("timed out", why)
+        self.assertLess(time.time() - started, 5)
+
+    def test_a_resume_never_runs_the_router_and_never_passes_the_flags(self):
+        self.seed_session("sess-1", "ZIR-1")
+        self.board.add_issue("ZIR-1", claim=self.claim("ZIR-1"), complexity="deep")
+        self.board.add_event("ZIR-1", "comment.created", body="hi")
+        self.once("--router", self.router(self.MAP), "--model", "house-model")  # first pass: records the feed end
+        self.board.add_event("ZIR-1", "comment.created", body="please continue")
+        self.once("--router", self.router(self.MAP), "--model", "house-model")
+        chat = self.wait_chats(1)[0]
+        self.assertTrue(chat["resume"])
+        self.assertEqual((chat["model"], chat["provider"], chat["reasoning"]), (None, None, None))
+        self.assertFalse(self.stdin_file.exists())
+        self.assertNotIn("complexity=", self.log_text())
+
+    def test_the_start_prompt_does_not_carry_the_complexity(self):
+        chat = self.start(complexity="deep")
+        self.assertNotIn("deep", chat["prompt"])
+        self.assertNotIn("complexity", chat["prompt"])
+
+    def test_status_shows_the_route_each_waiting_issue_would_get(self):
+        self.board.add_issue("ZIR-1", complexity="deep")
+        self.board.add_issue("ZIR-2")
+        run = self.zk("status", "--profile", PROFILE, "--router", self.router(self.MAP))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("ZIR-1: complexity=deep → big (provider acme) high", run.stdout)
+        self.assertIn("ZIR-2: complexity=null → profile default", run.stdout)
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        self.assertEqual(self.chats(), [])
+
+
 class WakeTests(ZkAutoCase):
     def setUp(self):
         super().setUp()
@@ -683,6 +806,21 @@ class InstallTests(ZkAutoCase):
         self.assertIn(["--user", "enable", "--now", f"zk-auto@{PROFILE}.service"], self.systemctl_calls())
         self.assertIn(f"journalctl --user -u zk-auto@{PROFILE}.service -f", run.stdout)
         self.assertNotIn(TOKEN, run.stdout + run.stderr)
+
+    def test_install_router_lands_in_the_units_exec_start_as_an_absolute_path(self):
+        router = self.root / "route.py"
+        router.write_text("#!/bin/sh\necho '{}'\n")
+        router.chmod(0o755)
+        run = self.zk("install", "--profile", PROFILE, "--router", f"{router} --map x")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        unit = (self.unit_dir() / "zk-auto@.service").read_text()
+        self.assertIn(f'watch --profile %i --router "{router} --map x"', unit)
+
+    def test_install_refuses_a_router_that_is_not_an_executable_file(self):
+        run = self.zk("install", "--profile", PROFILE, "--router", str(self.root / "nowhere"))
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("not an executable file", run.stderr)
+        self.assertFalse((self.unit_dir() / "zk-auto@.service").exists())
 
     def test_uninstall_disables_the_instance_and_removes_the_template_when_none_is_left(self):
         self.zk("install", "--profile", PROFILE)

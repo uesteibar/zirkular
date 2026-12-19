@@ -35,6 +35,9 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 ## Due dates
 - An issue may have a `due_date`: a calendar day written `YYYY-MM-DD`, no time and no time zone. Set it on `create_issue` (REST `POST /api/issues`) or `update_issue` (REST `PATCH /api/issues/{key}`); `null` on update removes it. A value that is not a real date is `unprocessable`. Issues return `due_date` (`null` when unset). Nothing happens when the day passes: it is a hint for people and the board, not a deadline the server enforces.
 
+## Complexity
+- An issue may have a `complexity`: how much thought it needs. `trivial` = clear, small, mechanical. `mid` = normal work with some judgement. `deep` = ambiguous, high stakes, or new structure or design. Set it on `create_issue` (REST `POST /api/issues`) or `update_issue` (REST `PATCH /api/issues/{key}`) when you create or first triage an issue and can judge; change it when you learn the work is lighter or heavier; `null` on update removes it. Any other value is `unprocessable`, and the error lists the three. Issues return `complexity` (`null` when unset). The server does nothing with it: a tool that starts agents (`zk-auto --router`) may pick a model from it.
+
 ## Claims
 - Your session id names the context doing the work: `<harness>:<id>`, e.g. `hermes:20261218_0130_ab12`, `pi:lark-1`. Reuse it while that context lives.
 - Claim only issues assigned to you, unless a human asks you to take one.

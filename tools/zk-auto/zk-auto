@@ -37,6 +37,13 @@ zk-auto turn, no notifying background process, no wake pending). Polled, because
 the feed leaves out this agent's own moves and the session usually moves its issue
 to Done itself.
 
+Router: `--router CMD` picks the model and effort of each NEW session. It is run once, when the
+session starts (never on a wake), with the issue as JSON on stdin (key, title, description,
+project_key, project_name, labels, status, complexity) and must print a JSON object on stdout with any
+of model, provider, reasoning. A missing key means the --model option or the profile's default. A slow
+(10 s), failing or unreadable router is logged and the session starts with the defaults. `status`
+runs it too, so it must have no side effects.
+
 Commands:
   zk-auto watch                  poll every --interval seconds (default 120)
   zk-auto once                   one pass, then exit
@@ -58,6 +65,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -77,6 +85,8 @@ CLAIM_TTL = 24 * 3600
 EXIT_LOCAL, EXIT_TOKEN, EXIT_API = 1, 3, 4
 SERVICE_TEMPLATE = "zk-auto@.service"
 SERVICE_CMD_TIMEOUT = 60
+ROUTER_TIMEOUT = 10
+ROUTER_REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project zk-auto creates
 
 DEFAULT_PROMPT = """\
@@ -446,17 +456,20 @@ class HermesHarness(Harness):
             return Path(project.folder)
         return self.home()
 
-    def command(self, title, resume, prompt_file, workdir, model):
+    def command(self, title, resume, prompt_file, workdir, model, provider=None, reasoning=None):
         """Resume the session titled ``title``, or start a new one, in ``workdir``.
 
         A new session must not use ``-c <title> --create-if-missing``: that path writes the row
         without a folder, and the desktop app then shows the session under no project. ``--in``
-        also scopes the ``-c`` lookup, so a resume must name the folder the session was started in."""
+        also scopes the ``-c`` lookup, so a resume must name the folder the session was started in.
+        The model, provider and reasoning effort are fixed when a session starts: a resume passes none."""
         cmd = [self.exe, "-p", self.profile, "chat", "--in", str(workdir)]
         cmd += ["-c", title] if resume else ["--source", "cli"]
         cmd += ["--format", "stream-json", "--query-file", str(prompt_file)]
-        if model and not resume:
-            cmd += ["-m", model]
+        if not resume:
+            for flag, value in (("-m", model), ("--provider", provider), ("--reasoning", reasoning)):
+                if value:
+                    cmd += [flag, value]
         return cmd
 
     def new_session_id(self, line):
@@ -632,6 +645,71 @@ def spawn(args, key, prompt):
     return child.pid
 
 
+def router_input(issue, project_name):
+    key = issue["key"]
+    return {"key": key, "title": issue.get("title") or "", "description": issue.get("description") or "",
+            "project_key": project_key(key), "project_name": project_name,
+            "labels": issue.get("labels") or [], "status": issue.get("status"),
+            "complexity": issue.get("complexity")}
+
+
+def route_issue(args, issue, project_name):
+    """Ask the router which model, provider and reasoning effort a new session for ``issue`` gets.
+
+    Returns ``(route, why)``: ``route`` holds the keys the router gave (possibly none), ``why`` says
+    what went wrong, or is None. Never raises: a router that fails leaves the defaults."""
+    if not args.router:
+        return {}, None
+    try:
+        argv = shlex.split(args.router)
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True)
+    except (OSError, ValueError) as e:
+        return {}, f"router could not start: {e}"
+    try:
+        out, err = proc.communicate(json.dumps(router_input(issue, project_name)), timeout=ROUTER_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        return {}, f"router timed out after {ROUTER_TIMEOUT} s"
+    except OSError as e:  # the router closed stdin without reading it
+        proc.kill()
+        proc.communicate()
+        return {}, f"router failed: {e}"
+    if proc.returncode != 0:
+        lines = err.strip().splitlines()
+        return {}, f"router exited {proc.returncode}" + (f": {lines[-1][:120]}" if lines else "")
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        return {}, "router printed no JSON"
+    if not isinstance(answer, dict):
+        return {}, "router did not print a JSON object"
+    route = {}
+    for name in ("model", "provider", "reasoning"):
+        value = answer.get(name)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            return {}, f"router gave a {name} that is not text"
+        if value.strip():
+            route[name] = value.strip()
+    if route.get("reasoning") and route["reasoning"] not in ROUTER_REASONING:
+        return {}, f"router gave reasoning {route['reasoning']!r}; use one of {', '.join(ROUTER_REASONING)}"
+    return route, None
+
+
+def route_text(issue, route, why):
+    """`ZIR-3: complexity=deep → model high`, or `→ profile default`, plus why the router failed."""
+    mid = [route["model"]] if route.get("model") else []
+    if route.get("provider"):
+        mid.append(f"(provider {route['provider']})")
+    if route.get("reasoning"):
+        mid.append(route["reasoning"])
+    text = f"{issue['key']}: complexity={issue.get('complexity') or 'null'} → {' '.join(mid) or 'profile default'}"
+    return f"{text} ({why})" if why else text
+
+
 def start(args, board, issue, names):
     """Claim ``issue``, then start its session through a detached ``_run``."""
     key = issue["key"]
@@ -694,7 +772,7 @@ def passthrough(args):
     out = ["--profile", args.profile, "--label", args.label, "--hermes", args.hermes,
            "--state-dir", str(args.state_dir), "--token-var", args.token_var]
     for flag, value in (("--url", args.url), ("--model", args.model), ("--project", args.project),
-                        ("--title-prefix", args.title_prefix)):
+                        ("--title-prefix", args.title_prefix), ("--router", args.router)):
         if value:
             out += [flag, value]
     return out
@@ -743,7 +821,17 @@ def run_one(args, board, harness):
         log(f"{key}: cannot prepare the session: {e}")
         release_failed_claim(args, board, key, f"cannot prepare it: {e}"[:200], run_dir / "zk-auto.log")
         return 1
-    cmd = harness.command(name, bool(resume), run_dir / "prompt.md", workdir, args.model)
+    route, route_note = {}, None
+    if not resume and args.router:
+        try:
+            issue = (board.call("GET", f"/api/issues/{key}") or {}).get("issue") or {"key": key}
+            project = board.project_names().get(project_key(key), project_key(key))
+            route, route_note = route_issue(args, issue, project)
+        except ApiError as e:
+            issue, route_note = {"key": key}, f"could not read the issue for the router: {e}"
+        log(route_text(issue, route, route_note))
+    cmd = harness.command(name, bool(resume), run_dir / "prompt.md", workdir,
+                          route.get("model") or args.model, route.get("provider"), route.get("reasoning"))
     log(f"{key}: {'resuming session ' + resume.id if resume else 'new session'}: {' '.join(cmd)}")
     with open(run_dir / "hermes.log", "ab") as out:
         out.write(f"\n=== {time.strftime('%F %T')} zk-auto start {key}\n".encode())
@@ -804,6 +892,8 @@ def one_pass(args, board, harness, dry=False):
             verdict = "would start" if n < free else "queued (limit)"
             print(f"  {verdict:<40} {i['key']}  {i['status']:<12} {i['title'][:60]}")
             print(f"  {'':<40} {describe_target(harness, names.get(project_key(i['key']), project_key(i['key'])))}")
+            if args.router:
+                print(f"  {'':<40} {route_text(i, *route_issue(args, i, names.get(project_key(i['key']), project_key(i['key']))))}")
         for key in to_wake:
             print(f"  {'would wake' if key in woken else 'queued wake'} {key}:")
             for line in pending[key]:
@@ -893,10 +983,11 @@ def _python_ok(path):
     return bool(m) and (int(m.group(1)), int(m.group(2))) >= (3, 9)
 
 
-def service_unit():
+def service_unit(router=None):
     script = os.path.abspath(__file__)
     python = unit_python()
     path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin").replace("%", "%%")
+    router_option = f" --router {unit_quote(router)}" if router else ""
     return f"""\
 [Unit]
 Description=zk-auto: start agent sessions for Zirkular issues (profile %i)
@@ -906,7 +997,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment="PATH={path}"
-ExecStart={unit_quote(python)} {unit_quote(script)} watch --profile %i
+ExecStart={unit_quote(python)} {unit_quote(script)} watch --profile %i{router_option}
 # Stopping the watcher must never kill the sessions it started.
 KillMode=process
 Restart=on-failure
@@ -920,7 +1011,22 @@ WantedBy=default.target
 
 
 def foreground_hint(args):
-    return f"{os.path.abspath(__file__)} watch --profile {args.profile}"
+    router = f" --router {shlex.quote(installed_router(args.router))}" if args.router else ""
+    return f"{os.path.abspath(__file__)} watch --profile {args.profile}{router}"
+
+
+def installed_router(router):
+    """The router command as the unit must carry it: the program by absolute path, and executable."""
+    if not router:
+        return None
+    try:
+        words = shlex.split(router)
+    except ValueError as e:
+        raise HarnessError(f"--router is not a command: {e}") from None
+    program = os.path.abspath(words[0]) if "/" in words[0] else shutil.which(words[0])
+    if not program or not os.path.isfile(program) or not os.access(program, os.X_OK):
+        raise HarnessError(f"--router: {words[0]} is not an executable file")
+    return shlex.join([program, *words[1:]])
 
 
 def install(args, harness):
@@ -930,6 +1036,7 @@ def install(args, harness):
         if value:
             raise HarnessError(f"install sets up the profile's own board and token; drop {flag}")
     harness.check()
+    router = installed_router(args.router)
     home = harness.home()
     url, token = read_setting(URL_VAR, home), read_setting(TOKEN_VAR, home)
     if not url:
@@ -950,7 +1057,7 @@ def install(args, harness):
         return 0
     unit_dir = systemd_unit_dir()
     unit_dir.mkdir(parents=True, exist_ok=True)
-    (unit_dir / SERVICE_TEMPLATE).write_text(service_unit())
+    (unit_dir / SERVICE_TEMPLATE).write_text(service_unit(router))
     print(f"wrote {unit_dir / SERVICE_TEMPLATE}")
     unit = f"zk-auto@{args.profile}.service"
     for step in (("daemon-reload",), ("enable", "--now", unit)):
@@ -1005,6 +1112,8 @@ def parse(argv):
         add("--interval", type=int, default=120, help="watch: seconds between passes (default 120)")
         add("--label", default="zk-auto", help="claim label that marks zk-auto sessions")
         add("--model", default=None, help="model for new sessions (default: the profile's)")
+        add("--router", default=None, help="command that picks the model and effort of a new session: the issue as "
+                                           "JSON on stdin, {model, provider, reasoning} on stdout")
         add("--prompt-file", default=None, help="prompt template with {key} {title} {project} {link} {board} "
                                                 "{session} {label}")
         add("--hermes", default=shutil.which("hermes") or "hermes", help="hermes executable")
