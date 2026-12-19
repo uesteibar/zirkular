@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
@@ -22,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 
 class SessionRepositoryTest {
@@ -134,6 +136,19 @@ class SessionRepositoryTest {
 
         assertEquals("That code was already used.", (error as ApiException).message)
         assertTrue(repo.state.value is SessionState.SignedOut)
+    }
+
+    @Test
+    fun `signing out returns to Connect at once while the server is still answering`() = runBlocking {
+        reply(201, session("zkd_a"))
+        val repo = repository()
+        repo.pair(base, code = "K7Q2-9XPM")
+        server.enqueue(MockResponse.Builder().code(204).headersDelay(3, TimeUnit.SECONDS).build())
+
+        scope.launch { repo.signOut() }
+
+        withTimeout(1_000) { repo.state.first { it is SessionState.SignedOut } }
+        assertNull(store.load())
     }
 
     @Test

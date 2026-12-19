@@ -69,10 +69,14 @@ class SessionRepository(
     suspend fun login(server: String, email: String, password: String) =
         adopt(api.login(server, email, password, deviceName()))
 
-    /** Revokes this device on the server when it can be reached, and always forgets it here. */
+    /**
+     * Forgets this device here at once, then revokes its token on the server if it can be
+     * reached: a slow or absent server never keeps the phone signed in.
+     */
     suspend fun signOut() {
-        credentials()?.let { runCatching { api.signOut(it) } }
+        val credentials = credentials()
         forget(reason = null, onlyIf = null)
+        credentials?.let { runCatching { api.signOut(it) } }
     }
 
     private suspend fun adopt(device: DeviceSession) = writes.withLock {
