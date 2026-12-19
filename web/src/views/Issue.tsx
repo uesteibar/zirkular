@@ -37,7 +37,7 @@ import { addRelation, RelationsRail } from './issue/RelationsRail'
 import { RelationsTop } from './issue/RelationsTop'
 import { SubIssues } from './issue/SubIssues'
 import { Attachments, CommentFiles } from './issue/Attachments'
-import { uploadFiles } from '../replica/fileActions'
+import { uploadFiles, useUploads } from '../replica/fileActions'
 import { pickFiles } from '../ui/pickFiles'
 
 const MORE_COPY_LINK = 'copy-link'
@@ -329,6 +329,7 @@ export function Issue() {
   const tlOrder = useUi((s) => s.tlOrder)
   const toggleOrder = useUi((s) => s.toggleTlOrder)
   useNow()
+  const heldFiles = useUploads((s) => s.held)
   useEffect(() => {
     void loadHistory(key)
     return stopEditing
@@ -337,7 +338,7 @@ export function Issue() {
 
   const newest = tlOrder === 'newest'
   const orderLabel = newest ? 'Newest first' : 'Oldest first'
-  const items = orderedActivity(activityItems(history ?? [], key), mentionsOf(replica, key), tlOrder)
+  const items = orderedActivity(activityItems(history ?? [], key, new Set(Object.keys(heldFiles))), mentionsOf(replica, key), tlOrder)
   const composer = <Composer issueKey={issue.key} />
   const back = epic ? path.project(project.id, epic.id) : path.project(project.id)
   const paused = !!issue.paused_by

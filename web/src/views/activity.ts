@@ -70,8 +70,11 @@ function claimChange(ev: LogEvent, previous: LogEvent | undefined): Change | nul
   return { t: 'claimed', session: p.session, label: p.label ?? null }
 }
 
+const NO_FILES: ReadonlySet<string> = new Set()
+
 /** One entry per thing that happened, oldest first. */
-export function activityItems(rawHistory: LogEvent[], viewed?: string): ActivityItem[] {
+/** `held` are files waiting for a comment that is not sent yet: the comment will tell about them. */
+export function activityItems(rawHistory: LogEvent[], viewed?: string, held: ReadonlySet<string> = NO_FILES): ActivityItem[] {
   const history = foldTextEdits(rawHistory)
   const claims = history.filter((e) => e.kind === KIND.issueClaimed || e.kind === KIND.issueReleased)
   // A comment shows the files it carries, so their arrival is not told twice.
@@ -83,7 +86,7 @@ export function activityItems(rawHistory: LogEvent[], viewed?: string): Activity
       case KIND.attachmentRemoved: {
         const { id, name } = ev.payload as { id: string; name: string }
         const how = ev.kind === KIND.attachmentRemoved ? 'removed' : ev.kind === KIND.attachmentRestored ? 'restored' : 'added'
-        if (how === 'added' && inComments.has(id)) return []
+        if (how === 'added' && (inComments.has(id) || held.has(id))) return []
         return [{ kind: 'line', ev, change: { t: 'file', id, name, how } }]
       }
       case KIND.issueClaimed:

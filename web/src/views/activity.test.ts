@@ -188,5 +188,13 @@ describe('files in the activity', () => {
     ])
     expect(lines(items)).toEqual(['comment', { t: 'file', name: 'shot.png', id: 'a_1', how: 'removed' }])
   })
-})
 
+  it('leaves out the attaching of a file held for a comment that is not sent yet', () => {
+    const items = activityItems(
+      [ev('attachment.added', file('a_1', 'shot.png')), ev('attachment.added', file('a_2', 'spec.pdf'))],
+      undefined,
+      new Set(['a_1']),
+    )
+    expect(lines(items)).toEqual([{ t: 'file', name: 'spec.pdf', id: 'a_2', how: 'added' }])
+  })
+})

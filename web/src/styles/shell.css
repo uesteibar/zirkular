@@ -27,3 +27,7 @@
 .md-file.gone,.md-file.uploading{color:var(--t3);font-size:var(--fs-sm)}
 .md-file-link{display:inline-flex;align-items:center;gap:6px;margin:2px 0;color:var(--t1)}
 .att-comment{margin:8px 0 0}
+/* In the editor a file stands on its own line, as it does when read: no empty line before or after it. */
+.ProseMirror .react-renderer.node-issueFile,.ProseMirror .react-renderer.node-issueFile > span{display:block}
+.ProseMirror .react-renderer.node-fileUpload{display:block}
+.ProseMirror img.ProseMirror-separator{display:none!important}

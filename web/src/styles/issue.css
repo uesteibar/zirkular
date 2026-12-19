@@ -47,7 +47,7 @@
 .attach:hover{background:var(--hover);color:var(--t1)}
 .attach:disabled{cursor:default;color:var(--t4);pointer-events:none}
 .attach:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
-.composer-files{list-style:none;margin:2px 0 4px;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.composer-files{list-style:none;margin:0;padding:8px 8px 4px 0;display:flex;flex-wrap:wrap;gap:6px}
 .composer-chip{position:relative;display:flex;align-items:center;gap:6px;max-width:100%;height:var(--h-chip);padding:0 4px 0 8px;border:1px solid var(--line2);border-radius:var(--h-chip);background:var(--wash);font-size:var(--fs-xs);color:var(--t2);overflow:hidden}
 .composer-chip .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .composer-chip .size{color:var(--t3)}
