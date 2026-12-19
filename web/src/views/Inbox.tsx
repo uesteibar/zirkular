@@ -12,10 +12,11 @@ import { isMobile, useUi } from '../ui/state'
 import { abs, rel, relLong, useNow } from '../ui/time'
 import { AgendaDetail } from './inboxGroup/Agenda'
 import { GroupRow } from './inboxGroup/shared'
-import { answeredCount, groupInbox, type InboxEntry } from './requestGroups'
+import { answeredCount, groupInbox, splitAnswered, type InboxEntry } from './requestGroups'
 import { AnswerControls, AnswerText, ASKS, TYPE_LABEL } from './requests'
 
 const LEAVE_MS = 240
+const PAGE_SIZE = 25
 
 const containing = (entries: InboxEntry[], id: string) =>
   entries.find((e) => e.id === id) ?? entries.find((e) => e.kind === 'group' && e.requests.some((r) => r.id === id))
@@ -117,8 +118,12 @@ export function Inbox() {
   const open = useUi((s) => s.answeredOpen)
   const toggleAnswered = useUi((s) => s.toggleAnswered)
   const [leaving, setLeaving] = useState<string | null>(null)
+  const [pages, setPages] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
-  useNow()
+  const now = useNow()
+  const { recent, older } = useMemo(() => splitAnswered(answered, now), [answered, now])
+  const visibleAnswered = useMemo(() => [...recent, ...older.slice(0, PAGE_SIZE * pages)], [recent, older, pages])
+  const moreAnswered = older.length > PAGE_SIZE * pages
 
   // An answer leaves the list with a short collapse; until then it stays where it was.
   const gone = leaving && !pending.some((e) => e.id === leaving) ? answered.find((e) => e.id === leaving) : undefined
@@ -161,7 +166,7 @@ export function Inbox() {
     collapse(groupId, () => {})
   }
 
-  const all = [...pending, ...(open ? answered : [])]
+  const all = [...pending, ...(open ? visibleAnswered : [])]
   const step = useCallback(
     (dir: 1 | -1) => {
       if (!all.length) return
@@ -170,7 +175,7 @@ export function Inbox() {
       if (next && next.id !== selId) void navigate(to(entryTarget(next)))
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pending, answered, open, selId, navigate],
+    [pending, visibleAnswered, open, selId, navigate],
   )
 
   useEffect(() => {
@@ -242,7 +247,12 @@ export function Inbox() {
                   <Chevron open={open} small />
                   Answered <span className="num" style={{ fontWeight: 400 }}>{answered.length}</span>
                 </button>
-                {open && answered.map((e) => row(e, true))}
+                {open && visibleAnswered.map((e) => row(e, true))}
+                {open && moreAnswered && (
+                  <button className="ib-more" onClick={() => setPages((p) => p + 1)}>
+                    Load more
+                  </button>
+                )}
               </>
             )}
           </div>
