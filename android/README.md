@@ -72,6 +72,10 @@ python3 tools/gen_icons.py
 
 Icons that only the phone needs go in `EXTRA` in the script.
 
+The generated shapes keep the web's 1.75 stroke, but the phone draws line icons heavier, as Linear
+does: a 2.4 stroke on the 24 box, so 2.0 dp in menu rows and 2.2 dp in the pill and search button.
+It is `LINE_STROKE` in `ui/icons/IconBuilder.kt`.
+
 ## Releases
 
 Pushing a tag `android-vX.Y.Z` makes the Android workflow build a signed release and attach it to a
