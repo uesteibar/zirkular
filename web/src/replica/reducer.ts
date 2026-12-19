@@ -54,6 +54,8 @@ export const KIND = {
   requestAnswered: 'request.answered',
   requestResolved: 'request.resolved',
   requestReopened: 'request.reopened',
+  /** A member's own Inbox marks: only their stream carries it, and the replica keeps nothing of it. */
+  inboxMarked: 'inbox.marked',
 } as const
 
 /** Events a local (not yet confirmed) change uses. They carry no seq of the log. */

@@ -70,10 +70,20 @@ function settle(base: Replica, overlays: Overlay[]) {
   return overlays.filter((o) => o.confirmedSeq === null || o.confirmedSeq > base.seq)
 }
 
+type LogFollower = (events: LogEvent[]) => void
+const followers = new Set<LogFollower>()
+
+/** Follow the log's events beside the replica, for what it does not hold (the Inbox's rows). */
+export function onLogEvents(follower: LogFollower): () => void {
+  followers.add(follower)
+  return () => void followers.delete(follower)
+}
+
 /** Events from the log: they move the confirmed state and settle the writes they cover. */
 export function receiveEvents(events: LogEvent[]) {
   if (events.some((e) => !isKnownKind(e.kind))) skippedEvent = true
   setBase(applyEvents(get().base, events))
+  for (const follow of followers) follow(events)
 }
 
 let owner = ''

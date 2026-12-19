@@ -1,3 +1,4 @@
+import type { InboxMark, InboxRow } from './views/inbox/rows'
 import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, LogEvent, Member, Project, Snapshot, Status } from './replica/types'
 
 export type { Member }
@@ -140,6 +141,10 @@ export const api = {
   logout: () => request<void>('/api/logout', { method: 'POST' }),
 
   snapshot: () => request<Snapshot>('/api/snapshot'),
+  /** My Inbox, newest first. Human-only: never in the snapshot, and no one else's stream carries my marks. */
+  inbox: () => request<{ rows: InboxRow[] }>('/api/me/inbox'),
+  /** Sets read and archive marks on several issues in one event; answers the whole Inbox after it. */
+  markInbox: (marks: InboxMark[]) => post<{ rows: InboxRow[] } & Written>('/api/me/inbox/marks', { marks }),
   issue: (key: string) =>
     request<{ requests: AgentRequest[]; history: LogEvent[] }>(`/api/issues/${encodeURIComponent(key)}`),
 
