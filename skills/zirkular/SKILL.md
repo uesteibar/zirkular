@@ -36,6 +36,11 @@ Links are how people and agents coordinate on Zirkular. They are part of the iss
 - Link related work with `relates`. Mark a duplicate with `duplicate_of`; that cancels it.
 - When you finish an issue that blocks others, look at the issues it unblocks.
 
+## Epics
+
+- An epic groups issues. When all of its issues are done, you may archive it with `update_epic` and `archived: true`; `false` brings it back. Archiving hides the epic and changes none of its issues.
+- You cannot put an issue into an archived epic. An issue already in one keeps working: carry on, or take it out with `epic_id: null`.
+
 ## When a decision is a human's
 
 If you need a choice, an approval or an answer that only a person can give, do not guess and do not ask somewhere else. Put it in that person's inbox with `ask_human`, on the issue:

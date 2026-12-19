@@ -314,6 +314,7 @@ struct NewEpic {
 struct EpicPatch {
     name: Option<String>,
     description: Option<String>,
+    archived: Option<bool>,
 }
 
 async fn create_epic(
@@ -345,7 +346,11 @@ async fn update_epic(
     Path(id): Path<String>,
     body: Body<EpicPatch>,
 ) -> Result<Json<Value>> {
-    let EpicPatch { name, description } = json_body(body)?;
+    let EpicPatch {
+        name,
+        description,
+        archived,
+    } = json_body(body)?;
     let events = state
         .apply(
             &me,
@@ -353,6 +358,7 @@ async fn update_epic(
                 id: id.clone(),
                 name,
                 description,
+                archived,
             },
         )
         .await?;

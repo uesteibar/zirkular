@@ -220,6 +220,7 @@ pub(super) fn update_epic(
     id: &str,
     name: Option<&str>,
     description: Option<&str>,
+    archived: Option<bool>,
 ) -> Result<Decision> {
     let epic = find_epic(tx, id)?;
     let name = match name {
@@ -230,13 +231,15 @@ pub(super) fn update_epic(
         Some(text) => changed(&epic.description, epic_description(text)?),
         None => None,
     };
-    if name.is_none() && description.is_none() {
+    let archived = archived.filter(|archived| *archived != epic.archived);
+    if name.is_none() && description.is_none() && archived.is_none() {
         return Ok(Decision::default());
     }
     let payload = EpicUpdated {
         id: epic.id,
         name,
         description,
+        archived,
     };
     Ok(Decision {
         events: vec![who.event(now, events::EPIC_UPDATED, &payload)?],
@@ -269,6 +272,7 @@ pub(super) fn delete_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
         name: epic.name,
         description: epic.description,
         created_at: epic.created_at,
+        archived: epic.archived,
         keys,
     };
     events.push(who.event(now, events::EPIC_DELETED, &payload)?);
@@ -394,6 +398,8 @@ pub(super) fn update_issue(
     }
     if let Some(epic) = &patch.epic_id {
         let epic = match epic {
+            // Staying in an epic that was archived since is not an assignment.
+            Some(id) if issue.epic_id.as_deref() == Some(id.as_str()) => Some(id.clone()),
             Some(id) => Some(resolve_epic(tx, id, &issue.project_id)?),
             None => None,
         };
@@ -690,6 +696,9 @@ fn resolve_assignee(tx: &mut dyn Tx, id: &str) -> Result<MemberId> {
 
 fn resolve_epic(tx: &mut dyn Tx, id: &str, project_id: &str) -> Result<EpicId> {
     match tx.epic(id)? {
+        Some(epic) if epic.project_id == project_id && epic.archived => Err(
+            Error::Unprocessable(format!("epic {id} is archived")),
+        ),
         Some(epic) if epic.project_id == project_id => Ok(epic.id),
         Some(_) => Err(Error::Unprocessable(format!(
             "epic {id} belongs to another project"
@@ -885,6 +894,7 @@ mod tests {
                 id: epic_id.clone(),
                 name: Some("Web".into()),
                 description: None,
+                archived: None,
             },
         )
         .unwrap();
@@ -901,6 +911,7 @@ mod tests {
                 id: "nope".into(),
                 name: Some("X".into()),
                 description: None,
+                archived: None,
             },
         ] {
             assert_eq!(run(&store, &actor, command).unwrap_err(), "not_found");
@@ -935,6 +946,7 @@ mod tests {
             id: id.clone(),
             name: None,
             description: Some(description.into()),
+            archived: None,
         };
         let edited = run(&store, &actor, update("Sign-in and settings")).unwrap();
         assert_eq!(edited[0].kind, EPIC_UPDATED);
@@ -1011,6 +1023,90 @@ mod tests {
         assert_eq!(w.store.issue(&outside).unwrap().unwrap().epic_id, None);
 
         assert_eq!(w.do_as(&w.human, delete).unwrap_err(), "not_found");
+    }
+
+    #[test]
+    fn an_archived_epic_keeps_its_issues_and_takes_no_new_ones() {
+        let w = World::new();
+        let epic = w
+            .do_as(
+                &w.human,
+                Command::CreateEpic {
+                    project_id: w.project_id.clone(),
+                    name: "Done".into(),
+                    description: None,
+                },
+            )
+            .unwrap()[0]
+            .payload["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let inside = w
+            .do_as(
+                &w.human,
+                Command::CreateIssue(IssueDraft {
+                    epic_id: Some(epic.clone()),
+                    ..w.draft("In")
+                }),
+            )
+            .unwrap()[0]
+            .issue_key
+            .clone()
+            .unwrap();
+        let outside = w.create("Out", Status::Backlog);
+        let archive = |archived| Command::UpdateEpic {
+            id: epic.clone(),
+            name: None,
+            description: None,
+            archived: Some(archived),
+        };
+        let patch_epic = |key: &str, epic_id: Option<&str>| Command::UpdateIssue {
+            key: key.into(),
+            patch: IssuePatch {
+                epic_id: Some(epic_id.map(str::to_string)),
+                ..IssuePatch::default()
+            },
+        };
+
+        // An agent may archive; one event, and the issue is not touched.
+        let events = w.do_as(&w.agent, archive(true)).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, EPIC_UPDATED);
+        assert_eq!(events[0].payload["archived"], true);
+        assert!(w.store.epic(&epic).unwrap().unwrap().archived);
+        assert_eq!(
+            w.store.issue(&inside).unwrap().unwrap().epic_id.as_deref(),
+            Some(epic.as_str())
+        );
+        // Archiving what is archived writes nothing.
+        assert!(w.do_as(&w.human, archive(true)).unwrap().is_empty());
+
+        // Nothing new goes in, on create or on update.
+        let create = Command::CreateIssue(IssueDraft {
+            epic_id: Some(epic.clone()),
+            ..w.draft("New")
+        });
+        assert_eq!(w.do_as(&w.human, create).unwrap_err(), "unprocessable");
+        let into = patch_epic(&outside, Some(&epic));
+        assert_eq!(w.do_as(&w.human, into).unwrap_err(), "unprocessable");
+        // The one inside keeps working, and can leave.
+        let same = Command::UpdateIssue {
+            key: inside.clone(),
+            patch: IssuePatch {
+                epic_id: Some(Some(epic.clone())),
+                title: Some("Renamed".into()),
+                ..IssuePatch::default()
+            },
+        };
+        w.do_as(&w.agent, same).unwrap();
+        w.do_as(&w.human, patch_epic(&inside, None)).unwrap();
+        assert_eq!(w.store.issue(&inside).unwrap().unwrap().epic_id, None);
+
+        // Unarchived, it takes issues again.
+        w.do_as(&w.agent, archive(false)).unwrap();
+        assert!(!w.store.epic(&epic).unwrap().unwrap().archived);
+        w.do_as(&w.human, patch_epic(&outside, Some(&epic))).unwrap();
     }
 
     #[test]

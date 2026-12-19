@@ -103,6 +103,10 @@ pub struct Epic {
     pub name: String,
     pub description: String,
     pub created_at: i64,
+    /// Hidden from every list and picker; its issues stay in it. Absent in
+    /// events written before epics could be archived.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -804,6 +808,7 @@ pub enum Command {
         id: EpicId,
         name: Option<String>,
         description: Option<String>,
+        archived: Option<bool>,
     },
     /// Remove an epic. Human-only. Its issues stay in the project, without an epic.
     DeleteEpic {

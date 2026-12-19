@@ -19,6 +19,9 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - Humans choose with `PATCH /api/projects/{id}`: `{"agent_access": "all"}`, `{"agent_access": "selected", "agents": ["<member id>"]}`, or `{"invite": [...], "remove": [...]}` (MCP: `update_project`). A personal project is chosen by its owner only; agents never choose. Only an agent that can use the project is assigned, asked or mentioned in it.
 - An agent taken out loses what it was assigned or claimed there, and its feed has `project.agent_removed` with the project `key`. One let in gets `project.agent_invited`.
 
+## Epics
+- `update_epic` (REST `PATCH /api/epics/{id}`) takes `archived: true` to archive an epic and `false` to bring it back; the answer and `list_epics` carry `archived`. Archiving hides the epic from people's lists and pickers and changes none of its issues. You cannot put an issue into an archived epic (`unprocessable`), but an issue already in it keeps working and can leave it with `epic_id: null`.
+
 ## Pull requests
 - Link the PR when you open one: MCP `update_issue` with `pull_requests: {"add": ["<url>"]}`; REST `PATCH /api/issues/{key}` with the same body (`remove` unlinks). Issues return `pull_requests`, a list of URLs. Nothing is fetched.
 

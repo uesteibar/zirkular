@@ -17,7 +17,7 @@ use crate::store::{AssigneeFilter, IssueFilter, RequestFilter};
 const PROJECT_COLUMNS: &str = "id, key, name, next_number, created_at, owner_id, agents_restricted,
     (SELECT json_group_array(member_id) FROM
        (SELECT member_id FROM project_agents a WHERE a.project_id = projects.id ORDER BY position))";
-const EPIC_COLUMNS: &str = "id, project_id, name, description, created_at";
+const EPIC_COLUMNS: &str = "id, project_id, name, description, created_at, archived";
 
 fn project_from_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -43,6 +43,7 @@ fn epic_from_row(r: &Row) -> rusqlite::Result<Epic> {
         name: r.get(2)?,
         description: r.get(3)?,
         created_at: r.get(4)?,
+        archived: r.get(5)?,
     })
 }
 

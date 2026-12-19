@@ -114,6 +114,7 @@ enum CommandSpec {
         epic: usize,
         name: Option<String>,
         description: Option<String>,
+        archived: Option<bool>,
     },
     DeleteEpic {
         epic: usize,
@@ -463,7 +464,9 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
         2 => (index(), title(), prop::option::of(text()))
             .prop_map(|(project, name, description)| CommandSpec::CreateEpic { project, name, description }),
         2 => (index(), prop::option::of(text()), prop::option::of(text()))
-            .prop_map(|(epic, name, description)| CommandSpec::UpdateEpic { epic, name, description }),
+            .prop_map(|(epic, name, description)| CommandSpec::UpdateEpic { epic, name, description, archived: None }),
+        4 => (index(), any::<bool>())
+            .prop_map(|(epic, archived)| CommandSpec::UpdateEpic { epic, name: None, description: None, archived: Some(archived) }),
         1 => index().prop_map(|epic| CommandSpec::DeleteEpic { epic }),
         3 => label_name().prop_map(|name| CommandSpec::CreateLabel { name }),
         14 => (
@@ -891,10 +894,12 @@ impl CommandSpec {
                 epic: e,
                 name,
                 description,
+                archived,
             } => Command::UpdateEpic {
                 id: epic(*e),
                 name: name.clone(),
                 description: description.clone(),
+                archived: *archived,
             },
             CommandSpec::DeleteEpic { epic: e } => Command::DeleteEpic { id: epic(*e) },
             CommandSpec::CreateLabel { name } => Command::CreateLabel { name: name.clone() },
@@ -2300,6 +2305,22 @@ proptest! {
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
     }
 
+    /// Law 19. Archiving an epic changes the epic only: its issues keep it and
+    /// get no events. An issue is put into an archived epic by nobody, though
+    /// the ones already in it stay, and leaving it is always allowed.
+    #[test]
+    fn law_19_archived_epics(steps in steps()) {
+        let mut failure: Option<String> = None;
+        run(&steps, |store, o| {
+            if failure.is_none() {
+                if let Err(why) = archive_violation(store, o) {
+                    failure = Some(format!("{why} after {:?}", o.step));
+                }
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
+    }
+
     /// Law 15. Personal projects: every member has one, nobody deletes it, and
     /// nothing in it reaches another human: not in the stream, the feed or the
     /// snapshot. No other human is ever assigned or asked in it. Which agents
@@ -2792,7 +2813,7 @@ fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
                 let about = |e: &Event| e.payload["id"].as_str() == Some(id);
                 let deleted = last([events::EPIC_DELETED, events::EPIC_RESTORED], &about)
                     .ok_or(format!("{id} restored without a delete to undo"))?;
-                for field in ["project_id", "name", "description", "created_at"] {
+                for field in ["project_id", "name", "description", "created_at", "archived"] {
                     if event.payload[field] != deleted.payload[field] {
                         return Err(format!("{id} came back with another {field}"));
                     }
@@ -2846,6 +2867,43 @@ fn human_only(command: &Command) -> bool {
             | Command::RestoreEpic { .. }
             | Command::ReopenRequest { .. }
     )
+}
+
+/// Law 19, for one step.
+fn archive_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
+    let before = &o.world_before;
+    let archived = |id: &str| before.epics.iter().any(|e| e.id == id && e.archived);
+    match &o.command {
+        Command::UpdateEpic { id, archived: Some(_), .. } if o.result.is_ok() => {
+            let world = store.snapshot().map_err(|e| e.to_string())?;
+            let epic_issues = |w: &Snapshot| -> Vec<(String, Option<String>)> {
+                w.issues.iter().map(|i| (i.key.clone(), i.epic_id.clone())).collect()
+            };
+            if epic_issues(&world) != epic_issues(before) {
+                return Err(format!("archiving {id} moved issues"));
+            }
+            if o.events().iter().any(|e| e.kind != events::EPIC_UPDATED) {
+                return Err(format!("archiving {id} wrote more than epic.updated"));
+            }
+        }
+        Command::CreateIssue(draft) => {
+            if let Some(epic) = draft.epic_id.as_deref().filter(|e| archived(e)) {
+                if o.result.is_ok() {
+                    return Err(format!("an issue was created in archived {epic}"));
+                }
+            }
+        }
+        Command::UpdateIssue { key, patch } => {
+            let current = issue(before, key).and_then(|i| i.epic_id.as_deref());
+            if let Some(Some(epic)) = patch.epic_id.as_ref().map(|e| e.as_deref()) {
+                if archived(epic) && current != Some(epic) && o.result.is_ok() {
+                    return Err(format!("{key} was put into archived {epic}"));
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// What a command did, without who did it or the ids it made up: the error

@@ -91,6 +91,13 @@ Rules that no change may break. Each law has a property test in
     not in the stream, the feed or the snapshot, deleted projects too. No
     active agent it is closed to is assigned, asked or holds a claim in it.
     Humans see every shared project whatever its agents.
+19. **Archived epics.** An epic can be archived and unarchived, by humans and
+    agents alike (law 7), by `epic.updated` with `archived`. It changes the
+    epic only: its issues keep it and get no events. Nobody puts an issue into
+    an archived epic, on create or on update (`unprocessable`); the issues
+    already in it keep working, including an update that names the same epic,
+    and leaving it is always allowed. An epic that is deleted and restored
+    (law 17), or whose project is, comes back as archived as it was.
 
 ## Reads that fold the log
 

@@ -192,6 +192,9 @@ pub struct EpicUpdated {
     pub name: Option<Change>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<Change>,
+    /// The new state, written only when it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
 }
 
 /// What was deleted, so the event reads without the epic, which is gone. Its
@@ -207,6 +210,8 @@ pub struct EpicDeleted {
     pub description: String,
     #[serde(default)]
     pub created_at: i64,
+    #[serde(default)]
+    pub archived: bool,
     /// The issues that left the epic.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,

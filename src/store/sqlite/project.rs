@@ -224,6 +224,12 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     params![to, p.id],
                 )?;
             }
+            if let Some(archived) = p.archived {
+                conn.execute(
+                    "UPDATE epics SET archived = ?1 WHERE id = ?2",
+                    params![archived, p.id],
+                )?;
+            }
         }
         // The epic's issues were taken out of it by their own `issue.updated`.
         events::EPIC_DELETED => {
@@ -560,14 +566,15 @@ fn set_agents(conn: &Connection, project_id: &str, agents: &[String]) -> Result<
 
 fn insert_epic(conn: &Connection, epic: &Epic) -> Result<()> {
     conn.execute(
-        "INSERT INTO epics (id, project_id, name, description, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO epics (id, project_id, name, description, created_at, archived)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             epic.id,
             epic.project_id,
             epic.name,
             epic.description,
-            epic.created_at
+            epic.created_at,
+            epic.archived
         ],
     )?;
     Ok(())

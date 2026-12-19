@@ -36,6 +36,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (11, include_str!("migrations/0011_avatar_image.sql")),
     (12, include_str!("migrations/0012_due_date.sql")),
     (13, include_str!("migrations/0013_agent_access.sql")),
+    (14, include_str!("migrations/0014_epic_archived.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,

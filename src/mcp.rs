@@ -192,6 +192,9 @@ struct UpdateEpicArgs {
     /// The new description; an empty string clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
+    /// `true` archives the epic (hidden from lists and pickers; its issues stay in it); `false` brings it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -538,7 +541,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Rename an epic or change its description (an empty string clears it). Send only what changes.",
+        description = "Rename an epic, change its description (an empty string clears it), or archive it with `archived: true` (`false` brings it back). An archived epic keeps its issues but is hidden, and no issue can be put into it. Send only what changes.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

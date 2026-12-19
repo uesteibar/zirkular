@@ -88,6 +88,7 @@ pub(super) fn restore_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Re
         name: deleted.name,
         description: deleted.description,
         created_at: deleted.created_at,
+        archived: deleted.archived,
     };
     let mut events = vec![who.event(now, events::EPIC_RESTORED, &epic)?];
     for key in &deleted.keys {
@@ -416,12 +417,22 @@ mod tests {
         .unwrap();
         let epic_of = || team.store.issue(&key).unwrap().unwrap().epic_id;
 
+        let archive = Command::UpdateEpic {
+            id: epic.clone(),
+            name: None,
+            description: None,
+            archived: Some(true),
+        };
+        team.run(&human, archive, T0).unwrap();
+        let archived = || team.store.epic(&epic).unwrap().unwrap().archived;
+
         team.run(&human, Command::DeleteEpic { id: epic.clone() }, T0 + 1)
             .unwrap();
         assert_eq!(epic_of(), None);
         team.run(&human, Command::RestoreEpic { id: epic.clone() }, T0 + 2)
             .unwrap();
         assert_eq!(epic_of(), Some(epic.clone()));
+        assert!(archived());
         assert_eq!(
             team.store.epic(&epic).unwrap().unwrap().description,
             "Ship it"
@@ -440,7 +451,8 @@ mod tests {
         };
         assert_eq!(team.refused(&team.agent(), restore(), T0 + 4), "human_only");
         team.run(&human, restore(), T0 + 4).unwrap();
-        assert_eq!(epic_of(), Some(epic));
+        assert_eq!(epic_of(), Some(epic.clone()));
+        assert!(archived());
         assert!(team.store.project_by_id(&project_id).unwrap().is_some());
     }
 }
