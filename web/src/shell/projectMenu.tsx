@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { isPersonal } from '../replica/personal'
 import { openPersonalMenu } from './personalProject'
+import { ARCHIVED_EPICS, archivedEpicsItem, openArchivedEpics } from './archivedEpicsItem'
 import { ALLOWED_AGENTS, choosesAgents, openAgentsMenu } from './allowedAgents'
 import { useSession } from '../session'
 import { Icon } from '../ui/icons'
@@ -28,6 +29,7 @@ export function openProjectMenu(id: string, anchor: Element) {
     items: [
       { id: RENAME, label: 'Rename', lead: <Icon name="pencil" size="sm" /> },
       ...(project && choosesAgents(project, useSession.getState().member) ? [{ id: AGENTS, label: ALLOWED_AGENTS, lead: <Icon name="plug" size="sm" /> }] : []),
+      ...archivedEpicsItem(id),
       {
         id: DELETE,
         label: 'Delete project…',
@@ -38,6 +40,7 @@ export function openProjectMenu(id: string, anchor: Element) {
     onPick: (item) => {
       const ui = useUi.getState()
       if (item === RENAME) ui.setRenaming(id)
+      else if (item === ARCHIVED_EPICS) openArchivedEpics(id)
       // The menu closes right after this runs, and would close the picker with it.
       else if (item === AGENTS) setTimeout(() => openAgentsMenu(id, anchor))
       else ui.setConfirmDelete(id)

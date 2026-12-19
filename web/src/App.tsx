@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { NavigatorBridge } from './shell/navigator'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { useSession } from './session'
 import { Invite } from './screens/Invite'
@@ -21,6 +22,7 @@ export function App() {
   if (status === 'loading') return null
   return (
     <BrowserRouter>
+      <NavigatorBridge />
       <Routes>
         <Route path="/invite/:code" element={<Invite />} />
         {status === 'signed-in' ? (
