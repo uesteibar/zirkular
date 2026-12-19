@@ -15,7 +15,7 @@ export const LIST_ORDER: Status[] = ['in_review', 'waiting', 'in_progress', 'tod
 /** The order the status menu offers. */
 export const COMPLEXITY_LABEL: Record<Complexity, string> = { trivial: 'Trivial', mid: 'Mid', deep: 'Deep' }
 
-/** What each value means, in words that do not assume code: the hint of the picker. */
+/** What each value means, in words that do not assume code: the note in the picker. */
 export const COMPLEXITY_MEANING: Record<Complexity, string> = {
   trivial: 'Clear and mechanical',
   mid: 'Needs some judgement',

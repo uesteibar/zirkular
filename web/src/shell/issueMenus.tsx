@@ -73,7 +73,7 @@ export const epicItems = (r: Replica, projectId: string): MenuItem[] => [
 
 export const complexityItems = (): MenuItem[] => [
   { id: NONE, label: 'No complexity', lead: <Icon name="x" size="sm" /> },
-  ...COMPLEXITIES.map((c) => ({ id: c, label: COMPLEXITY_LABEL[c], lead: <Icon name="gauge" size="sm" />, hint: COMPLEXITY_MEANING[c] })),
+  ...COMPLEXITIES.map((c) => ({ id: c, label: COMPLEXITY_LABEL[c], lead: <Icon name="gauge" size="sm" />, note: COMPLEXITY_MEANING[c] })),
 ]
 
 export const labelItems = (r: Replica): MenuItem[] => r.labels.map((l) => ({ id: l, label: l, lead: <span className="dot" /> }))
