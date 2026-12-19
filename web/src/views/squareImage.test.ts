@@ -22,7 +22,7 @@ describe('encodeUnderLimit', () => {
   it('lowers the WebP quality in steps until the picture fits', () => {
     const sizes = new Map<number, number>()
     const encode: Encoder = (type, quality) => {
-      sizes.set(quality, MAX_IMAGE_BYTES + 700 - Math.round(quality * 1000))
+      sizes.set(quality, MAX_IMAGE_BYTES - 700 + Math.round(quality * 1000))
       return uri(type, sizes.get(quality)!)
     }
     const out = encodeUnderLimit(encode, 128)!
