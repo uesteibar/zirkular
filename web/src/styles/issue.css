@@ -41,6 +41,19 @@
 .send:disabled{pointer-events:none}
 .composer-box{flex:1;min-width:0;display:flex;align-items:flex-end;gap:8px;min-height:40px;padding:4px 4px 4px 6px;border:1px solid var(--line2);border-radius:20px;background:#fff;transition:border-color .15s,box-shadow .15s}
 .composer-box:focus-within{border-color:#c9c9cf;box-shadow:0 0 0 3px #f1f1f3}
+.composer-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.composer-row{display:flex;align-items:flex-end;gap:8px}
+.attach{all:unset;box-sizing:border-box;flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:var(--t3);cursor:pointer;transition:background .15s,color .15s}
+.attach:hover{background:var(--hover);color:var(--t1)}
+.attach:disabled{cursor:default;color:var(--t4);pointer-events:none}
+.attach:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
+.composer-files{list-style:none;margin:2px 0 4px;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.composer-chip{position:relative;display:flex;align-items:center;gap:6px;max-width:100%;height:var(--h-chip);padding:0 4px 0 8px;border:1px solid var(--line2);border-radius:var(--h-chip);background:var(--wash);font-size:var(--fs-xs);color:var(--t2);overflow:hidden}
+.composer-chip .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-chip .size{color:var(--t3)}
+.composer-chip button{all:unset;box-sizing:border-box;flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;color:var(--t3);cursor:pointer}
+.composer-chip button:hover{background:var(--hover);color:var(--t1)}
+.composer-chip .att-bar{border-radius:0}
 .composer-text{flex:1;min-width:0;max-height:40vh;overflow:auto;padding:5px 0;font-size:var(--fs-lg);line-height:1.55;color:var(--t1)}
 .composer-text p{margin:0 0 6px}
 .composer-text p:last-child{margin:0}

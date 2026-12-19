@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseMarkdown } from '../ui/markdown'
-import { fileIdOfUrl, fileMarkdown, fileUrl, formatSize, mediaKind } from './files'
+import { fileIdOfUrl, fileMarkdown, fileUrl, formatSize, mediaKind, referencedFileIds } from './files'
 
 describe('fileIdOfUrl', () => {
   it('knows the URLs the server gives a file, whatever name they end in', () => {
@@ -69,5 +69,16 @@ describe('fileMarkdown', () => {
       const [p] = parseMarkdown(fileMarkdown(file(name, 'image/png')))
       expect(p).toMatchObject({ children: [{ t: 'file', id: 'a_0123456789ab' }] })
     }
+  })
+})
+
+describe('referencedFileIds', () => {
+  it('lists the files a text shows or links, once each, and nothing from other addresses', () => {
+    const text = [
+      '![a](/api/attachments/a_000000000001/a.png)',
+      'and [b](/api/attachments/a_000000000002/b.pdf) and again ![a](/api/attachments/a_000000000001/a.png)',
+      '![x](https://x.test/api/attachments/a_000000000003/x.png)',
+    ].join('\n')
+    expect([...referencedFileIds(text)].sort()).toEqual(['a_000000000001', 'a_000000000002'])
   })
 })

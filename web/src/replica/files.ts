@@ -67,3 +67,15 @@ export function visibleFiles(files: Record<string, IssueFile>, issueKey: string,
     .filter((f) => f.issue_key === issueKey && (f.comment_id || !held[f.id]))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 }
+
+const REFERENCE = /\]\((\/api\/attachments\/a_[0-9a-f]+\/[^/?#\s)]+)\)/g
+
+/** The files a text points at, as a picture or a link: what a comment already shows by itself. */
+export function referencedFileIds(text: string): Set<string> {
+  const ids = new Set<string>()
+  for (const m of text.matchAll(REFERENCE)) {
+    const id = fileIdOfUrl(m[1]!)
+    if (id) ids.add(id)
+  }
+  return ids
+}

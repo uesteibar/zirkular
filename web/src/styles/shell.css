@@ -17,3 +17,13 @@
 .md-quote{margin:0 0 10px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);color:var(--t3)}
 .md-pre{margin:0 0 10px;padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px;font:var(--fs-sm)/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
 .desc a,.card-b a,.req-body a,.ib-body a{color:var(--t1);text-decoration-color:#b4b4bb;text-underline-offset:2px}
+
+/* A picture or video of an issue's file, on its own line at the width of the text. */
+.md-file{display:block;max-width:100%;margin:8px 0}
+.md-file-btn{all:unset;box-sizing:border-box;display:block;max-width:100%;cursor:zoom-in;border-radius:10px}
+.md-file-btn:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
+.md-file-img,.md-file-video{display:block;max-width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}
+.md-file-video{background:#000}
+.md-file.gone,.md-file.uploading{color:var(--t3);font-size:var(--fs-sm)}
+.md-file-link{display:inline-flex;align-items:center;gap:6px;margin:2px 0;color:var(--t1)}
+.att-comment{margin:8px 0 0}

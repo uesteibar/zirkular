@@ -36,7 +36,7 @@ import { MentionLine } from './issue/MentionLine'
 import { addRelation, RelationsRail } from './issue/RelationsRail'
 import { RelationsTop } from './issue/RelationsTop'
 import { SubIssues } from './issue/SubIssues'
-import { Attachments } from './issue/Attachments'
+import { Attachments, CommentFiles } from './issue/Attachments'
 import { uploadFiles } from '../replica/fileActions'
 import { pickFiles } from '../ui/pickFiles'
 
@@ -262,6 +262,7 @@ function CommentCard({ ev }: { ev: LogEvent }) {
         </div>
         <div className="card-b">
           <Rich text={ev.payload.body} />
+          <CommentFiles comment={ev.payload.id} body={ev.payload.body} />
         </div>
       </div>
     </div>
