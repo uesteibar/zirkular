@@ -45,6 +45,7 @@ const MORE_LINK_PR = 'link-pr'
 const MORE_DELETE = 'delete'
 /** Keeps a banner's time on the line of the word before it, so it never starts a line alone. */
 const NBSP = '\u00a0'
+const FILE_VERB = { added: 'attached', removed: 'removed', restored: 'restored' } as const
 
 const Time = ({ at }: { at: number }) => <span className="t" data-tip={abs(at)}>· {rel(at)}</span>
 
@@ -202,6 +203,13 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       break
     case 'restored':
       body = <>{who} restored the issue after deleting it</>
+      break
+    case 'file':
+      body = (
+        <>
+          {who} {FILE_VERB[change.how]} <span className="ev-was">{change.name}</span>
+        </>
+      )
       break
     case 'reopened':
       body = (

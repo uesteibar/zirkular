@@ -38,6 +38,8 @@ function changeText(c: Change): string {
       return 'restored it'
     case 'reopened':
       return 'took back an answer'
+    case 'file':
+      return `${c.how === 'added' ? 'attached' : c.how} ${c.name}`
   }
 }
 

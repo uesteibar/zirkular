@@ -153,3 +153,40 @@ describe('link lines', () => {
     ])
   })
 })
+
+describe('files in the activity', () => {
+  const file = (id: string, name: string) => ({ id, name, issue_key: 'ZIR-1', size: 1, type: 'application/pdf', sha256: 'x', by: 'u1', at: 1 })
+  const lines = (items: ActivityItem[]) => items.map((i) => (i.kind === 'line' ? i.change : i.kind))
+
+  it('says who attached, removed and restored a file, by its name', () => {
+    const items = activityItems([
+      ev('attachment.added', file('a_1', 'spec.pdf')),
+      ev('attachment.removed', file('a_1', 'spec.pdf')),
+      ev('attachment.restored', file('a_1', 'spec.pdf')),
+    ])
+    expect(lines(items)).toEqual([
+      { t: 'file', name: 'spec.pdf', id: 'a_1', how: 'added' },
+      { t: 'file', name: 'spec.pdf', id: 'a_1', how: 'removed' },
+      { t: 'file', name: 'spec.pdf', id: 'a_1', how: 'restored' },
+    ])
+  })
+
+  it('leaves out the attaching of a file that a comment carries: the comment shows it', () => {
+    const items = activityItems([
+      ev('attachment.added', file('a_1', 'shot.png')),
+      ev('attachment.added', file('a_2', 'spec.pdf')),
+      ev('comment.created', { id: 'c_1', body: 'see', attachments: ['a_1'] }),
+    ])
+    expect(lines(items)).toEqual([{ t: 'file', name: 'spec.pdf', id: 'a_2', how: 'added' }, 'comment'])
+  })
+
+  it('still tells that a file of a comment was removed', () => {
+    const items = activityItems([
+      ev('attachment.added', file('a_1', 'shot.png')),
+      ev('comment.created', { id: 'c_1', body: 'see', attachments: ['a_1'] }),
+      ev('attachment.removed', file('a_1', 'shot.png')),
+    ])
+    expect(lines(items)).toEqual(['comment', { t: 'file', name: 'shot.png', id: 'a_1', how: 'removed' }])
+  })
+})
+

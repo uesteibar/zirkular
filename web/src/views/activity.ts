@@ -20,6 +20,7 @@ export type Change =
   | { t: 'released' }
   | { t: 'restored' }
   | { t: 'reopened'; requestId: string }
+  | { t: 'file'; id: string; name: string; how: 'added' | 'removed' | 'restored' }
 
 export type ActivityItem =
   | { kind: 'line'; ev: LogEvent; change: Change }
@@ -73,8 +74,18 @@ function claimChange(ev: LogEvent, previous: LogEvent | undefined): Change | nul
 export function activityItems(rawHistory: LogEvent[], viewed?: string): ActivityItem[] {
   const history = foldTextEdits(rawHistory)
   const claims = history.filter((e) => e.kind === KIND.issueClaimed || e.kind === KIND.issueReleased)
+  // A comment shows the files it carries, so their arrival is not told twice.
+  const inComments = new Set(history.flatMap((e) => (e.kind === KIND.commentCreated && Array.isArray(e.payload.attachments) ? (e.payload.attachments as string[]) : [])))
   return history.flatMap((ev): ActivityItem[] => {
     switch (ev.kind) {
+      case KIND.attachmentAdded:
+      case KIND.attachmentRestored:
+      case KIND.attachmentRemoved: {
+        const { id, name } = ev.payload as { id: string; name: string }
+        const how = ev.kind === KIND.attachmentRemoved ? 'removed' : ev.kind === KIND.attachmentRestored ? 'restored' : 'added'
+        if (how === 'added' && inComments.has(id)) return []
+        return [{ kind: 'line', ev, change: { t: 'file', id, name, how } }]
+      }
       case KIND.issueClaimed:
       case KIND.issueReleased: {
         const change = claimChange(ev, claims[claims.indexOf(ev) - 1])
