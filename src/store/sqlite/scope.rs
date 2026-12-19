@@ -443,6 +443,7 @@ mod tests {
                  ALTER TABLE projects DROP COLUMN agents_restricted;
                  ALTER TABLE epics DROP COLUMN archived;
                  DROP TABLE deleted_projects;
+                 DROP TABLE issue_attachments;
                  DELETE FROM schema_migrations WHERE version > 12;",
                 no_update = super::NO_UPDATE
             ))
