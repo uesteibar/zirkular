@@ -134,6 +134,29 @@ class ZirkularApi(
             ChangedRequest.serializer(),
         )
 
+    /** Short-lived ticket URL for a sandboxed HTML demo (`POST /api/attachments/{id}/ticket`). */
+    suspend fun demoTicket(credentials: Credentials, attachmentId: String): DemoTicket =
+        postEmptySignedIn(credentials, "/api/attachments/${pathPart(attachmentId)}/ticket", DemoTicket.serializer())
+
+    // ---- Mentions inbox ----
+
+    /** Mentions and replies addressed to the signed-in human (`GET /api/me/inbox`). */
+    suspend fun inbox(credentials: Credentials): List<InboxRow> =
+        ZkJson.decodeFromString(
+            InboxRowsBody.serializer(),
+            signedIn(credentials, Request.Builder().url("${credentials.server}/api/me/inbox").get()),
+        ).rows
+
+    /** Sets read and archive marks on one or more issues (`POST /api/me/inbox/marks`). */
+    suspend fun markInbox(credentials: Credentials, marks: List<InboxMark>): MarkedInbox =
+        postSignedIn(
+            credentials,
+            "/api/me/inbox/marks",
+            MarkInboxBody(marks),
+            MarkInboxBody.serializer(),
+            MarkedInbox.serializer(),
+        )
+
     // ---- Files ----
 
     suspend fun uploadFile(

@@ -64,6 +64,53 @@ data class ChangedRequest(val request: AgentRequest, val events: List<LogEvent> 
 @Serializable
 data class ChangedMember(val member: Member, val events: List<LogEvent> = emptyList())
 
+/** Short-lived URL for one sandboxed HTML demo (`POST /api/attachments/{id}/ticket`). */
+@Serializable
+data class DemoTicket(
+    val url: String,
+    @SerialName("expires_at") val expiresAt: Long,
+)
+
+/** One event that reached a member's Inbox: a comment mention/reply or a description mention. */
+@Serializable
+data class InboxNotice(
+    val seq: Long,
+    val at: Long,
+    val actor: String,
+    val kind: String,
+    @SerialName("comment_id") val commentId: String? = null,
+)
+
+/** One issue in a member's Mentions inbox (`GET /api/me/inbox`). */
+@Serializable
+data class InboxRow(
+    @SerialName("issue_key") val issueKey: String,
+    val latest: InboxNotice,
+    val text: String = "",
+    val count: Int = 1,
+    val unread: Boolean = false,
+    @SerialName("read_through") val readThrough: Long = 0,
+    @SerialName("archived_through") val archivedThrough: Long = 0,
+    val notifications: List<InboxNotice> = emptyList(),
+)
+
+/** Marks written on one issue in `POST /api/me/inbox/marks`. */
+@Serializable
+data class InboxMark(
+    @SerialName("issue_key") val issueKey: String,
+    @SerialName("read_through") val readThrough: Long,
+    @SerialName("archived_through") val archivedThrough: Long,
+)
+
+@Serializable
+data class InboxRowsBody(val rows: List<InboxRow> = emptyList())
+
+@Serializable
+data class MarkedInbox(val rows: List<InboxRow> = emptyList(), val events: List<LogEvent> = emptyList())
+
+@Serializable
+internal data class MarkInboxBody(val marks: List<InboxMark>)
+
 /** One-time code for an agent (`POST /api/connect-codes`). */
 @Serializable
 data class ConnectCode(
