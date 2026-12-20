@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,19 +38,28 @@ import com.uesteibar.zirkular.replica.issuesOf
 import com.uesteibar.zirkular.replica.projectEpics
 import com.uesteibar.zirkular.replica.projectIssues
 import com.uesteibar.zirkular.ui.components.ZkAction
+import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
+import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
 import com.uesteibar.zirkular.ui.components.ZkReplicaOfflineState
 import com.uesteibar.zirkular.ui.components.ZkSegmentedTabs
 import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.projects.EpicPageBanner
+import com.uesteibar.zirkular.ui.projects.ProjectActions
+import com.uesteibar.zirkular.ui.projects.ProjectManagementOverlays
+import com.uesteibar.zirkular.ui.projects.ProjectPageMenu
+import com.uesteibar.zirkular.ui.projects.rememberProjectManagementState
 import com.uesteibar.zirkular.ui.shell.PillClearance
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -75,13 +85,24 @@ fun ProjectScreen(
     onSelectEpic: (String?) -> Unit,
     onToast: (String, ImageVector?) -> Unit,
     onNewIssue: () -> Unit = {},
+    toastState: ZkToastState? = null,
+    writeScope: CoroutineScope? = null,
+    onOpenProjectAgents: (String) -> Unit = {},
+    onOpenArchivedEpics: (String) -> Unit = {},
+    onProjectDeleted: () -> Unit = onBack,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val nowMs = rememberNowMs()
+    val effectiveWriteScope = writeScope ?: scope
+    val projectActions = remember(writes, toastState, effectiveWriteScope) {
+        toastState?.let { ProjectActions(writes, it, effectiveWriteScope) }
+    }
+    val mgmt = rememberProjectManagementState()
 
     var displayOpen by rememberSaveable { mutableStateOf(false) }
     var filterOpen by rememberSaveable { mutableStateOf(false) }
+    var moreMenuOpen by rememberSaveable { mutableStateOf(false) }
 
     fun showToast(text: String, icon: ImageVector? = null) {
         onToast(text, icon)
@@ -134,13 +155,17 @@ fun ProjectScreen(
                 } else {
                     ZkAction(ZkIcons.List, "List view") { uiState.selectLayout(ProjectLayout.List) }
                 }
+                val topActions = buildList {
+                    add(ZkAction(ZkIcons.SquarePen, "New issue", onNewIssue))
+                    add(layoutAction)
+                    add(ZkAction(ZkIcons.SlidersHorizontal, "Display") { displayOpen = true })
+                    if (!onAll && project != null && projectActions != null) {
+                        add(ZkAction(ZkIcons.Ellipsis, if (onEpic) "Epic menu" else "Project menu") { moreMenuOpen = true })
+                    }
+                }
                 ZkTopBar(
                     onBack = onBack,
-                    actions = listOf(
-                        ZkAction(ZkIcons.SquarePen, "New issue", onNewIssue),
-                        layoutAction,
-                        ZkAction(ZkIcons.SlidersHorizontal, "Display") { displayOpen = true },
-                    ),
+                    actions = topActions,
                 )
                 Box(Modifier.align(Alignment.BottomEnd)) {
                     DisplayPopoverMenu(
@@ -156,6 +181,22 @@ fun ProjectScreen(
                         canceledOpen = canceledOpen,
                         onToggleCanceled = { uiState.toggleCanceled(viewScope) },
                     )
+                    if (!onAll && project != null && projectActions != null) {
+                        ProjectPageMenu(
+                            expanded = moreMenuOpen,
+                            onDismiss = { moreMenuOpen = false },
+                            replica = view,
+                            project = project,
+                            epic = epic,
+                            me = view.members[memberId],
+                            writeRefusedReason = state.writeRefusedReason,
+                            mgmt = mgmt,
+                            actions = projectActions,
+                            onOpenProjectAgents = onOpenProjectAgents,
+                            onOpenArchivedEpics = onOpenArchivedEpics,
+                            onLeaveEpic = { onSelectEpic(null) },
+                        )
+                    }
                 }
             }
 
@@ -196,6 +237,15 @@ fun ProjectScreen(
                         onBackToProject = { onSelectEpic(null) },
                     )
 
+                    if (epic != null && projectActions != null) {
+                        EpicPageBanner(
+                            epic = epic,
+                            writeRefusedReason = state.writeRefusedReason,
+                            onUnarchive = { projectActions.toggleEpicArchived(epic) },
+                            onEditDescription = { mgmt.describingEpicId = epic.id },
+                        )
+                    }
+
                     // Segmented tabs (All issues + epics) with Linear's integrated Filter button
                     Row(
                         Modifier
@@ -215,6 +265,18 @@ fun ProjectScreen(
                             trailingLabel = "Filter",
                             onTrailing = { filterOpen = true },
                         )
+                        if (!onAll && project != null && projectActions != null) {
+                            Spacer(Modifier.width(6.dp))
+                            ZkIconButton(
+                                icon = ZkIcons.Plus,
+                                contentDescription = "New epic",
+                                onClick = { mgmt.creatingEpicProjectId = project.id },
+                                look = ZkButtonLook.Plain,
+                                size = 32.dp,
+                                iconSize = 16.dp,
+                                enabled = state.writeRefusedReason == null,
+                            )
+                        }
                     }
 
                     // Active removable filter chips
@@ -341,6 +403,18 @@ fun ProjectScreen(
             onToggle = { kind, value -> uiState.toggleFilter(filterScope, kind, value) },
             onDismiss = { filterOpen = false },
         )
+
+        if (projectActions != null) {
+            ProjectManagementOverlays(
+                state = mgmt,
+                replica = view,
+                writeRefusedReason = state.writeRefusedReason,
+                actions = projectActions,
+                onProjectDeleted = { onProjectDeleted() },
+                onEpicCreated = { created -> onSelectEpic(created.id) },
+                onEpicDeleted = { if (onEpic) onSelectEpic(null) },
+            )
+        }
     }
 }
 

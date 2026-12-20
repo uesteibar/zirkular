@@ -27,10 +27,9 @@ enum class Place(
 ) {
     Inbox("inbox", "Inbox", ZkIcons.Inbox, Slot.Tab, Slices.INBOX, "Updates on the issues you follow, read and unread, with archive and Undo."),
     MyIssues("my", "My issues", ZkIcons.UserRound, Slot.Tab, null, "The issues assigned to you, grouped by status."),
-    Projects("projects", "Projects", ZkIcons.Box, Slot.Tab, Slices.PROJECTS, "Every project with its epics and issues."),
-    Search("search", "Search", ZkIcons.Search, Slot.Search, Slices.LISTS, "Find issues by title, key or text, and jump to projects and people."),
+    Projects("projects", "Projects", ZkIcons.Box, Slot.Tab, null, "Every project with its epics and issues."),
+    Search("search", "Search", ZkIcons.Search, Slot.Search, null, "Find issues by title, key or text, and jump to projects and people."),
     Members("members", "Members", ZkIcons.Users, Slot.Menu, null, "The humans and agents in this workspace."),
-    ArchivedEpics("archived-epics", "Archived epics", ZkIcons.Archive, Slot.Menu, Slices.PROJECTS, "Epics that were archived, by project, ready to restore."),
     ConnectAgent("connect-agent", "Connect an agent", ZkIcons.Plug, Slot.Menu, null, "A one-time code an agent trades for its token."),
     InviteHuman("invite", "Invite a human", ZkIcons.Plus, Slot.Menu, null, "An invite link for a new human member."),
     Profile("profile", "Profile", ZkIcons.UserRound, Slot.Menu, null, "Your name, picture and devices."),

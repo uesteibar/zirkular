@@ -55,6 +55,7 @@ import com.uesteibar.zirkular.ui.components.rememberZkToastState
 import com.uesteibar.zirkular.ui.pickers.asToaster
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.lists.ALL_SCOPE
 import com.uesteibar.zirkular.ui.lists.ListsUiState
 import com.uesteibar.zirkular.ui.lists.MyIssuesScreen
 import com.uesteibar.zirkular.ui.newissue.NewIssueOrigin
@@ -65,6 +66,11 @@ import com.uesteibar.zirkular.ui.members.InviteHumanSheet
 import com.uesteibar.zirkular.ui.members.MemberScreen
 import com.uesteibar.zirkular.ui.members.MembersScreen
 import com.uesteibar.zirkular.ui.members.ProjectAgentsRoute
+import com.uesteibar.zirkular.ui.projects.ArchivedEpicsScreen
+import com.uesteibar.zirkular.ui.projects.ProjectsScreen
+import com.uesteibar.zirkular.ui.search.RecentItemsStore
+import com.uesteibar.zirkular.ui.search.SearchContext
+import com.uesteibar.zirkular.ui.search.SearchScreen
 import com.uesteibar.zirkular.ui.issue.issueRoute
 import com.uesteibar.zirkular.ui.issue.ISSUE_ROUTE_PATTERN
 import com.uesteibar.zirkular.ui.issue.IssueNavTargets
@@ -99,6 +105,7 @@ fun Shell(
         else -> Place.start
     }
     val onIssue = route == ISSUE_ROUTE_PATTERN
+    val onSearch = route == Place.Search.route
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var connectAgentOpen by rememberSaveable { mutableStateOf(false) }
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
@@ -106,8 +113,31 @@ fun Shell(
     var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
     val toastState = rememberZkToastState()
     val listsUi = remember { ListsUiState() }
+    val recentItems = remember { RecentItemsStore() }
+    var searchContext by remember { mutableStateOf(SearchContext()) }
     val replicaState by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    LaunchedEffect(entry) {
+        when (route) {
+            ISSUE_ROUTE_PATTERN -> {
+                val key = entry?.arguments?.getString("key").orEmpty()
+                recentItems.recordIssue(key)
+                searchContext = SearchContext(openIssueKey = key)
+            }
+            "project/{id}", "project/{id}/epic/{epicId}" -> {
+                val pid = entry?.arguments?.getString("id").orEmpty()
+                recentItems.recordProject(pid)
+                searchContext = SearchContext(projectId = pid.takeIf { it != ALL_SCOPE })
+            }
+            "member/{id}" -> {
+                val mid = entry?.arguments?.getString("id").orEmpty()
+                recentItems.recordMember(mid)
+                searchContext = SearchContext()
+            }
+            Place.Search.route -> Unit
+            else -> searchContext = SearchContext()
+        }
+    }
     fun showToast(message: String, onUndo: (() -> Unit)? = null) {
         if (onUndo != null) toastState.showUndo(message, onUndo) else toastState.show(message)
     }
@@ -116,6 +146,7 @@ fun Shell(
         when (to) {
             Place.ConnectAgent -> connectAgentOpen = true
             Place.InviteHuman -> inviteHumanOpen = true
+            Place.Search -> nav.navigate(Place.Search.route) { launchSingleTop = true }
             else -> nav.goTo(to)
         }
     }
@@ -183,7 +214,41 @@ fun Shell(
                                     onOpenProject = { id -> nav.navigate("project/$id") },
                                     onNewIssue = { newIssue = NewIssueOrigin(onMyIssues = true) },
                                 )
-                                Place.Search -> SearchPage()
+                                Place.Projects -> ProjectsScreen(
+                                    meId = session.member.id,
+                                    replica = replica,
+                                    writes = writes,
+                                    toastState = toastState,
+                                    writeScope = scope,
+                                    onOpenAllProjects = { nav.navigate("project/$ALL_SCOPE") },
+                                    onOpenProject = { id -> nav.navigate("project/$id") },
+                                    onOpenEpic = { pid, eid -> nav.navigate("project/$pid/epic/$eid") },
+                                    onOpenProjectAgents = { id -> nav.navigate("project/$id/agents") },
+                                    onOpenArchivedEpics = { id -> nav.navigate("project/$id/archived") },
+                                )
+                                Place.Search -> SearchScreen(
+                                    meId = session.member.id,
+                                    replica = replica,
+                                    writes = writes,
+                                    toastState = toastState,
+                                    writeScope = scope,
+                                    recentStore = recentItems,
+                                    context = searchContext,
+                                    onClose = { nav.popBackStack() },
+                                    onGoInbox = { nav.goTo(Place.Inbox) },
+                                    onGoMyIssues = { nav.goTo(Place.MyIssues) },
+                                    onGoProjects = { nav.goTo(Place.Projects) },
+                                    onGoMembers = { nav.goTo(Place.Members) },
+                                    onOpenIssue = { key -> nav.navigate("issue/$key") },
+                                    onOpenProject = { id -> nav.navigate("project/$id") },
+                                    onOpenEpic = { pid, eid -> nav.navigate("project/$pid/epic/$eid") },
+                                    onOpenMember = { id -> nav.navigate("member/$id") },
+                                    onConnectAgent = { connectAgentOpen = true },
+                                    onIssueDeleted = {
+                                        nav.popBackStack()
+                                        nav.popBackStack()
+                                    },
+                                )
                                 Place.Members -> MembersScreen(
                                     meId = session.member.id,
                                     replica = replica,
@@ -278,6 +343,15 @@ fun Shell(
                             },
                             onToast = { message, icon -> toastState.show(message, icon = icon) },
                             onNewIssue = { newIssue = NewIssueOrigin(project = id) },
+                            toastState = toastState,
+                            writeScope = scope,
+                            onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
+                            onOpenArchivedEpics = { pid -> nav.navigate("project/$pid/archived") },
+                            onProjectDeleted = {
+                                if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
+                                    nav.goTo(Place.Projects)
+                                }
+                            },
                         )
                     }
                     composable(
@@ -312,6 +386,35 @@ fun Shell(
                             },
                             onToast = { message, icon -> toastState.show(message, icon = icon) },
                             onNewIssue = { newIssue = NewIssueOrigin(project = id, epic = epicId) },
+                            toastState = toastState,
+                            writeScope = scope,
+                            onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
+                            onOpenArchivedEpics = { pid -> nav.navigate("project/$pid/archived") },
+                            onProjectDeleted = {
+                                if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
+                                    nav.goTo(Place.Projects)
+                                }
+                            },
+                        )
+                    }
+                    composable(
+                        route = "project/{id}/archived",
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val id = backStackEntry.arguments?.getString("id").orEmpty()
+                        ArchivedEpicsScreen(
+                            projectId = id,
+                            replica = replica,
+                            writes = writes,
+                            toastState = toastState,
+                            writeScope = scope,
+                            onBack = { nav.popBackStack() },
+                            onOpenEpic = { pid, eid -> nav.navigate("project/$pid/epic/$eid") },
+                            onOpenProject = { pid ->
+                                if (!nav.popBackStack("project/$pid", inclusive = false)) {
+                                    nav.navigate("project/$pid") { launchSingleTop = true }
+                                }
+                            },
                         )
                     }
                     composable(
@@ -347,9 +450,9 @@ fun Shell(
         ZkToastHost(
             toastState,
             Modifier.align(Alignment.BottomCenter).imePadding(),
-            bottomPadding = if (onIssue) ISSUE_TOAST_CLEARANCE else ZkDimens.pill + ZkDimens.pillLift + 16.dp,
+            bottomPadding = if (onIssue || onSearch) ISSUE_TOAST_CLEARANCE else ZkDimens.pill + ZkDimens.pillLift + 16.dp,
         )
-        if (!onIssue) ZkNavBar(
+        if (!onIssue && !onSearch) ZkNavBar(
             tabs = TABS,
             selectedKey = place.route.takeIf { place.slot == Place.Slot.Tab },
             onSelect = { tab -> Place.of(tab.key)?.let(::go) },
@@ -366,7 +469,6 @@ fun Shell(
                 leading = { ZkAvatar(member.avatar, member.isAgent, size = 32.dp, image = member.avatarImage) },
             )
             MenuRow(Place.Members, place, ::go)
-            MenuRow(Place.ArchivedEpics, place, ::go)
             MenuRow(Place.ConnectAgent, place, ::go)
             MenuRow(Place.InviteHuman, place, ::go)
             MenuRow(Place.Profile, place, ::go)
