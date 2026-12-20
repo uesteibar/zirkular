@@ -109,15 +109,14 @@ private fun QuietLine(
 ) {
     val c = Zk.colors
     Row(
-        modifier.fillMaxWidth().padding(start = ZkDimens.page, end = 8.dp).heightIn(min = 44.dp),
+        modifier.fillMaxWidth().padding(start = ZkDimens.page, end = 8.dp, top = 8.dp).heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ZkText(text, Modifier.weight(1f, fill = false), style = Zk.type.secondary, color = if (muted) c.t4 else c.t2, maxLines = 3)
+        ZkText(text, Modifier.weight(1f), style = Zk.type.secondary, color = if (muted) c.t4 else c.t2, maxLines = 3)
         if (tag != null) {
             Spacer(Modifier.width(8.dp))
             ZkText(tag, style = Zk.type.caption, color = c.t3)
         }
-        Spacer(Modifier.weight(1f))
         actions.forEach { (label, onClick) ->
             Box(
                 Modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
