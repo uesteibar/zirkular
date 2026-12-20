@@ -3,8 +3,10 @@ package com.uesteibar.zirkular.ui.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkSearchField
@@ -61,9 +64,33 @@ fun SearchPage() {
     }
 }
 
-/** Room under a page for the floating pill and the navigation bar. */
+/**
+ * Bottom padding that clears the floating bottom pill plus the system navigation/gesture bar,
+ * so the last item of any scrolling list or board column scrolls completely above the pill.
+ * Shared across ZIR-84/85/87/89.
+ */
+@Composable
+fun pillBottomPadding(extra: Dp = 0.dp): Dp =
+    ZkDimens.pillClearance + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + extra
+
+/** Convenience [PaddingValues] with [pillBottomPadding] at the bottom for scrolling containers. */
+@Composable
+fun pillContentPadding(
+    top: Dp = 0.dp,
+    horizontal: Dp = 0.dp,
+    extraBottom: Dp = 0.dp,
+): PaddingValues = PaddingValues(
+    start = horizontal,
+    top = top,
+    end = horizontal,
+    bottom = pillBottomPadding(extraBottom),
+)
+
+/** Room under a non-scrolling page for the floating pill and the navigation bar. */
 @Composable
 fun PillClearance() {
-    Spacer(Modifier.height(ZkDimens.pillClearance))
-    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+    Column {
+        Spacer(Modifier.height(ZkDimens.pillClearance))
+        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+    }
 }

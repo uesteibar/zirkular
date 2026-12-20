@@ -3,7 +3,6 @@ package com.uesteibar.zirkular.ui.lists
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,7 +37,7 @@ import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
-import com.uesteibar.zirkular.ui.shell.PillClearance
+import com.uesteibar.zirkular.ui.shell.pillContentPadding
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 
@@ -193,7 +192,7 @@ fun GroupedIssueList(
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp),
+        contentPadding = pillContentPadding(top = 4.dp),
     ) {
         items(
             items = items,
@@ -250,9 +249,6 @@ fun GroupedIssueList(
                     }
                 }
             }
-        }
-        item(key = "pill-clearance", contentType = "clearance") {
-            PillClearance()
         }
     }
 }
