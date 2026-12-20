@@ -53,6 +53,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
@@ -269,7 +271,8 @@ private fun ViewerRoundButton(
             .clip(CircleShape)
             .background(VIEWER_BTN)
             .border(1.dp, VIEWER_BTN_BORDER, CircleShape)
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         ZkIcon(icon, tint = VIEWER_FG, size = 20.dp)

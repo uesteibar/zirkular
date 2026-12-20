@@ -672,7 +672,8 @@ private fun NumberControl(
                         .clip(CircleShape)
                         .clickable(enabled = enabled && value > block.min, role = Role.Button, onClickLabel = "Less") {
                             setClamped(value - step)
-                        },
+                        }
+                        .semantics { contentDescription = "Less" },
                     contentAlignment = Alignment.Center,
                 ) {
                     ZkIcon(ZkIcons.Minus, tint = if (enabled && value > block.min) c.t1 else c.t4, size = 18.dp)
@@ -710,7 +711,8 @@ private fun NumberControl(
                         .clip(CircleShape)
                         .clickable(enabled = enabled && value < block.max, role = Role.Button, onClickLabel = "More") {
                             setClamped(value + step)
-                        },
+                        }
+                        .semantics { contentDescription = "More" },
                     contentAlignment = Alignment.Center,
                 ) {
                     ZkIcon(ZkIcons.Plus, tint = if (enabled && value < block.max) c.t1 else c.t4, size = 18.dp)
