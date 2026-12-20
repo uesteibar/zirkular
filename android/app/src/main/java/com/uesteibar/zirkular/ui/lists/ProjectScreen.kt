@@ -49,6 +49,7 @@ import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.projects.EpicPageBanner
@@ -90,6 +91,8 @@ fun ProjectScreen(
     onOpenProjectAgents: (String) -> Unit = {},
     onOpenArchivedEpics: (String) -> Unit = {},
     onProjectDeleted: () -> Unit = onBack,
+    highlightedIssueKey: String? = null,
+    onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -355,6 +358,8 @@ fun ProjectScreen(
                                 onRefused = { message, locked ->
                                     showToast(message, if (locked) ZkIcons.Lock else ZkIcons.WifiOff)
                                 },
+                                highlightedIssueKey = highlightedIssueKey,
+                                onIssueLongPress = onIssueLongPress,
                             )
                         } else {
                             val listLanes = remember(view, projectId, onAll, issues, activeGrouping, memberId, canceledOpen) {
@@ -386,6 +391,8 @@ fun ProjectScreen(
                                 grouping = activeGrouping,
                                 isLaneClosed = { laneId -> uiState.isLaneClosed(viewScope, activeGrouping, laneId) },
                                 onToggleLane = { laneId -> uiState.toggleLane(viewScope, activeGrouping, laneId) },
+                                highlightedIssueKey = highlightedIssueKey,
+                                onIssueLongPress = onIssueLongPress,
                             )
                         }
                     }

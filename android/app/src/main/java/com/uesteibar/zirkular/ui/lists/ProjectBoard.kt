@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +66,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -87,6 +87,8 @@ import com.uesteibar.zirkular.replica.planMove
 import com.uesteibar.zirkular.replica.staysInProject
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
+import com.uesteibar.zirkular.ui.ctxmenu.awaitIssueLongPress
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -158,6 +160,7 @@ class BoardDragState {
     var boardCoordinates: LayoutCoordinates? = null
     val cardRefs = HashMap<String, CardRef>()
     val cellRefs = HashMap<CellKey, CellRef>()
+    var armedKey by mutableStateOf<String?>(null)
     var active by mutableStateOf<ActiveDrag?>(null)
 
     fun boardRectInRoot(): Rect =
@@ -287,6 +290,8 @@ fun ProjectBoard(
     onDrop: (issueKey: String, drop: Drop, collapsedDone: Boolean) -> Unit,
     onRefused: (message: String, locked: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    highlightedIssueKey: String? = null,
+    onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
 ) {
     val c = Zk.colors
     val density = LocalDensity.current
@@ -329,6 +334,7 @@ fun ProjectBoard(
     val latestWriteRefused by rememberUpdatedState(writeRefusedReason)
     val latestOnDrop by rememberUpdatedState(onDrop)
     val latestOnRefused by rememberUpdatedState(onRefused)
+    val latestOnIssueLongPress by rememberUpdatedState(onIssueLongPress)
 
     // Smooth edge auto-scroll horizontally while dragging near left/right edges.
     val isDragging = dragState.active != null
@@ -364,49 +370,83 @@ fun ProjectBoard(
             .pointerInput(me) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                    val coords = dragState.boardCoordinates ?: return@awaitEachGesture
+                    val longPress = awaitIssueLongPress(down) ?: return@awaitEachGesture
+                    val coords = dragState.boardCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
                     val rootPos = coords.localToRoot(longPress.position)
                     val hit = dragState.cardAt(rootPos) ?: return@awaitEachGesture
 
-                    val offlineMsg = latestWriteRefused
-                    if (offlineMsg != null) {
-                        longPress.consume()
-                        latestOnRefused(offlineMsg, false)
-                        return@awaitEachGesture
+                    // Haptic tick at the long-press threshold: moving past slop starts the drag,
+                    // releasing without moving opens the context menu.
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    dragState.armedKey = hit.issue.key
+
+                    val slop = viewConfiguration.touchSlop
+                    var dragStarted = false
+                    var offlineDragRefused = false
+                    var committed = false
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+                            change.consume()
+
+                            if (!change.pressed) {
+                                committed = true
+                                break
+                            }
+
+                            if (offlineDragRefused) continue
+
+                            if (!dragStarted) {
+                                val moved = (change.position - longPress.position).getDistance()
+                                if (moved > slop) {
+                                    dragState.armedKey = null
+                                    val offlineMsg = latestWriteRefused
+                                    if (offlineMsg != null) {
+                                        offlineDragRefused = true
+                                        latestOnRefused(offlineMsg, false)
+                                        continue
+                                    }
+                                    dragStarted = true
+                                    val nextCoords = dragState.boardCoordinates?.takeIf { it.isAttached } ?: continue
+                                    val nextRoot = nextCoords.localToRoot(change.position)
+                                    val owner = lockOwner(latestView, hit.issue, me)
+                                    dragState.active = ActiveDrag(
+                                        issue = hit.issue,
+                                        originLaneId = hit.laneId,
+                                        originStatus = hit.status,
+                                        cardSize = IntSize(hit.rectInRoot.width.roundToInt(), hit.rectInRoot.height.roundToInt()),
+                                        grabOffset = rootPos - hit.rectInRoot.topLeft,
+                                        pointerRoot = nextRoot,
+                                        isLocked = owner != null,
+                                        ownerName = owner?.name,
+                                    )
+                                    dragState.updateHover(nextRoot, latestView, me, latestCellIssues)
+                                }
+                            } else {
+                                val nextCoords = dragState.boardCoordinates?.takeIf { it.isAttached } ?: continue
+                                val nextRoot = nextCoords.localToRoot(change.position)
+                                dragState.updateHover(nextRoot, latestView, me, latestCellIssues)
+                            }
+                        }
+                    } finally {
+                        dragState.armedKey = null
+                        if (!committed) dragState.active = null
                     }
 
-                    longPress.consume()
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-
-                    val owner = lockOwner(latestView, hit.issue, me)
-                    dragState.active = ActiveDrag(
-                        issue = hit.issue,
-                        originLaneId = hit.laneId,
-                        originStatus = hit.status,
-                        cardSize = IntSize(hit.rectInRoot.width.roundToInt(), hit.rectInRoot.height.roundToInt()),
-                        grabOffset = rootPos - hit.rectInRoot.topLeft,
-                        pointerRoot = rootPos,
-                        isLocked = owner != null,
-                        ownerName = owner?.name,
-                    )
-                    dragState.updateHover(rootPos, latestView, me, latestCellIssues)
-
-                    var committed = false
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                            ?: event.changes.firstOrNull()
-                            ?: break
-                        if (!change.pressed) {
-                            change.consume()
-                            committed = true
-                            break
+                    if (!dragStarted) {
+                        if (committed && !offlineDragRefused) {
+                            val liveRect = dragState.cardRefs[hit.issue.key]
+                                ?.coords
+                                ?.takeIf { it.isAttached }
+                                ?.boundsInRoot()
+                                ?: hit.rectInRoot
+                            latestOnIssueLongPress?.invoke(CtxMenuAnchor(hit.issue.key, liveRect, rootPos))
                         }
-                        change.consume()
-                        val nextCoords = dragState.boardCoordinates
-                        val nextRoot = nextCoords?.localToRoot(change.position) ?: continue
-                        dragState.updateHover(nextRoot, latestView, me, latestCellIssues)
+                        return@awaitEachGesture
                     }
 
                     val finished = dragState.active
@@ -497,6 +537,8 @@ fun ProjectBoard(
                             today = today,
                             bottomPadding = colBottomPad,
                             dragState = dragState,
+                            highlightedIssueKey = highlightedIssueKey,
+                            onIssueLongPress = onIssueLongPress,
                             onToggleDone = onToggleDone,
                             onOpenIssue = onOpenIssue,
                             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -583,6 +625,8 @@ fun ProjectBoard(
                                             nowMs = nowMs,
                                             today = today,
                                             dragState = dragState,
+                                            highlightedIssueKey = highlightedIssueKey,
+                                            onIssueLongPress = onIssueLongPress,
                                             onToggleDone = onToggleDone,
                                             onOpenIssue = onOpenIssue,
                                             modifier = Modifier.width(colWidth),
@@ -739,6 +783,8 @@ private fun UngroupedColumn(
     today: LocalDate,
     bottomPadding: Dp,
     dragState: BoardDragState,
+    highlightedIssueKey: String?,
+    onIssueLongPress: ((CtxMenuAnchor) -> Unit)?,
     onToggleDone: () -> Unit,
     onOpenIssue: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -823,6 +869,9 @@ private fun UngroupedColumn(
                             nowMs = nowMs,
                             today = today,
                             dragState = dragState,
+                            highlighted = dragState.armedKey == item.key || highlightedIssueKey == item.key,
+                            armed = dragState.armedKey == item.key,
+                            onLongPress = onIssueLongPress,
                             onClick = { onOpenIssue(item.key) },
                         )
                     }
@@ -841,6 +890,9 @@ private fun UngroupedColumn(
                     nowMs = nowMs,
                     today = today,
                     dragState = dragState,
+                    highlighted = dragState.armedKey == item.key || highlightedIssueKey == item.key,
+                    armed = dragState.armedKey == item.key,
+                    onLongPress = onIssueLongPress,
                     onClick = { onOpenIssue(item.key) },
                 )
             }
@@ -866,6 +918,8 @@ private fun LaneCell(
     nowMs: Long,
     today: LocalDate,
     dragState: BoardDragState,
+    highlightedIssueKey: String?,
+    onIssueLongPress: ((CtxMenuAnchor) -> Unit)?,
     onToggleDone: () -> Unit,
     onOpenIssue: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -929,6 +983,9 @@ private fun LaneCell(
                     nowMs = nowMs,
                     today = today,
                     dragState = dragState,
+                    highlighted = dragState.armedKey == item.key || highlightedIssueKey == item.key,
+                    armed = dragState.armedKey == item.key,
+                    onLongPress = onIssueLongPress,
                     onClick = { onOpenIssue(item.key) },
                 )
                 nonDraggedIdx++
@@ -1011,10 +1068,28 @@ private fun TrackedBoardCard(
     nowMs: Long,
     today: LocalDate,
     dragState: BoardDragState,
+    highlighted: Boolean,
+    armed: Boolean,
+    onLongPress: ((CtxMenuAnchor) -> Unit)?,
     onClick: () -> Unit,
 ) {
     DisposableEffect(issue.key) {
         onDispose { dragState.cardRefs.remove(issue.key) }
+    }
+    val semanticsMod = if (onLongPress != null) {
+        Modifier.semantics {
+            onLongClick(label = "Issue actions") {
+                val rect = dragState.cardRefs[issue.key]
+                    ?.coords
+                    ?.takeIf { it.isAttached }
+                    ?.boundsInRoot()
+                    ?: return@onLongClick false
+                onLongPress(CtxMenuAnchor(issue.key, rect, rect.center))
+                true
+            }
+        }
+    } else {
+        Modifier
     }
     BoardCard(
         issue = issue,
@@ -1027,7 +1102,9 @@ private fun TrackedBoardCard(
         lifted = false,
         showLock = false,
         onClick = onClick,
-        modifier = Modifier.onPlaced { coords ->
+        highlighted = highlighted,
+        armed = armed,
+        modifier = semanticsMod.onPlaced { coords ->
             dragState.cardRefs[issue.key] = CardRef(
                 issue = issue,
                 laneId = laneId,
@@ -1058,6 +1135,8 @@ fun BoardCard(
     showLock: Boolean,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    armed: Boolean = false,
 ) {
     val c = Zk.colors
     val shape = CARD_SHAPE
@@ -1075,22 +1154,38 @@ fun BoardCard(
     val hasMeta = isPaused || waiting != null || epic != null || !issue.dueDate.isNullOrEmpty() ||
         issue.labels.isNotEmpty() || subProgress != null || isBlocked || prCount > 0
 
+    val borderColor = when {
+        highlighted -> c.t3
+        c.isDark -> c.edge
+        else -> c.line2
+    }
+    val borderWidth = if (highlighted) 1.5.dp else 1.dp
     val surfaceMod = if (lifted) {
         Modifier
             .zkFloating(shape, lift = ZkLift.Card, color = c.surface)
             .then(if (!c.isDark) Modifier.border(1.dp, c.line, shape) else Modifier)
     } else {
         Modifier
+            .then(
+                if (armed) {
+                    Modifier.graphicsLayer {
+                        scaleX = 1.015f
+                        scaleY = 1.015f
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .shadow(
-                elevation = if (c.isDark) 0.dp else 2.dp,
+                elevation = if (c.isDark) 0.dp else if (highlighted) 4.dp else 2.dp,
                 shape = shape,
                 clip = false,
                 ambientColor = c.shadow,
                 spotColor = c.shadow,
             )
             .clip(shape)
-            .background(c.surface)
-            .border(1.dp, if (c.isDark) c.edge else c.line2, shape)
+            .background(if (highlighted) c.hover else c.surface)
+            .border(borderWidth, borderColor, shape)
     }
 
     Column(

@@ -33,6 +33,7 @@ import com.uesteibar.zirkular.replica.doneRecent
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -175,6 +176,8 @@ fun GroupedIssueList(
     isLaneClosed: (String) -> Boolean = { false },
     onToggleLane: (String) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
+    highlightedIssueKey: String? = null,
+    onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
 ) {
     val marks = remember(view, me) { IssueMarksIndex.build(view, me) }
     val items = remember(issues, doneOpen, canceledOpen, nowMs, lanes, grouping, isLaneClosed) {
@@ -231,6 +234,8 @@ fun GroupedIssueList(
                         nowMs = nowMs,
                         showProjectIcon = showProjectIcon,
                         onClick = { onOpenIssue(entry.issue.key) },
+                        highlighted = entry.issue.key == highlightedIssueKey,
+                        onLongPress = onIssueLongPress,
                     )
                 }
                 is GroupedListItem.ShowCanceledFooter -> {

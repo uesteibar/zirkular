@@ -27,6 +27,7 @@ import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
 import com.uesteibar.zirkular.ui.components.ZkReplicaOfflineState
 import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkTopBar
+import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.shell.PillClearance
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -44,6 +45,8 @@ fun MyIssuesScreen(
     onOpenIssue: (String) -> Unit,
     onOpenProject: (String) -> Unit,
     onNewIssue: () -> Unit = {},
+    highlightedIssueKey: String? = null,
+    onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -149,6 +152,8 @@ fun MyIssuesScreen(
                         onToggleCanceled = { uiState.toggleCanceled(MY_SCOPE) },
                         onOpenIssue = onOpenIssue,
                         showProjectIcon = true,
+                        highlightedIssueKey = highlightedIssueKey,
+                        onIssueLongPress = onIssueLongPress,
                     )
                 }
             }
