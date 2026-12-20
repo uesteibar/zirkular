@@ -324,19 +324,6 @@ fun Shell(
                         )
                     }
                     composable(
-                        route = "issue/{key}",
-                        arguments = listOf(navArgument("key") { type = NavType.StringType }),
-                    ) { backStackEntry ->
-                        val key = backStackEntry.arguments?.getString("key").orEmpty()
-                        Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
-                            ZkTopBar(onBack = { nav.popBackStack() })
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                ZkEmptyState(ZkIcons.CircleDot, "Issue $key comes in ZIR-85")
-                            }
-                            PillClearance()
-                        }
-                    }
-                    composable(
                         route = "request/{id}",
                         arguments = listOf(navArgument("id") { type = NavType.StringType }),
                     ) {
