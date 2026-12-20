@@ -14,13 +14,20 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
@@ -43,13 +50,35 @@ import java.time.LocalDate
 
 private const val MAX_LABELS_SHOWN = 2
 
-/** The key over the title, as in Linear: grey, then big and bold. */
+/** The key over the title, as in Linear: grey, then big and bold. With an editor the title is edited in place. */
 @Composable
-fun IssueTitle(issue: Issue, modifier: Modifier = Modifier) {
+fun IssueTitle(
+    issue: Issue,
+    editor: TitleEditor? = null,
+    onNext: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     Column(modifier.fillMaxWidth().padding(horizontal = ZkDimens.page).padding(top = 4.dp, bottom = 12.dp)) {
         ZkText(issue.key, style = Zk.type.heading.copy(fontWeight = FontWeight.Normal), color = Zk.colors.t3)
         Spacer(Modifier.padding(top = 2.dp))
-        ZkText(issue.title, style = Zk.type.title, maxLines = 6)
+        if (editor == null) {
+            ZkText(issue.title, style = Zk.type.title, maxLines = 6)
+        } else {
+            val c = Zk.colors
+            BasicTextField(
+                value = editor.text,
+                onValueChange = editor::type,
+                modifier = Modifier.fillMaxWidth().onFocusChanged { editor.focusChanged(it.isFocused) },
+                textStyle = Zk.type.title.copy(color = c.t1),
+                cursorBrush = SolidColor(c.t1),
+                singleLine = false,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next,
+                ),
+                keyboardActions = KeyboardActions(onNext = { onNext() }),
+            )
+        }
     }
 }
 

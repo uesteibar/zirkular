@@ -146,6 +146,7 @@ fun IssueScreen(
     val ctx = IssueContext(key, r, me, now, session?.credentials, state.writeRefusedReason, issueNav, held)
     val issue = r.issues[key]
     val descriptionEditor = rememberDescriptionEditor(key, issue?.description, actions, writeScope)
+    val titleEditor = rememberTitleEditor(key, issue?.title, actions, writeScope)
     val commentEditor = remember(key) { EditorState("", scope) }
 
     var open by remember(key) { mutableStateOf<Property?>(null) }
@@ -186,7 +187,7 @@ fun IssueScreen(
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var wasImeVisible by remember(key) { mutableStateOf(false) }
     LaunchedEffect(imeVisible) {
-        if (wasImeVisible && !imeVisible && open == null && (descriptionEditor.isFocused || commentEditor.isFocused)) {
+        if (wasImeVisible && !imeVisible && open == null && (descriptionEditor.isFocused || titleEditor.isFocused || commentEditor.isFocused)) {
             focusManager.clearFocus()
         }
         wasImeVisible = imeVisible
@@ -290,6 +291,7 @@ fun IssueScreen(
                     null -> null
                 }
                 val resolvedFocus = resolveIssueFocus(
+                    titleFocused = titleEditor.isFocused,
                     descriptionFocused = descriptionEditor.isFocused,
                     commentFocused = commentEditor.isFocused,
                     inlineEntryFocused = addingSub || linking,
@@ -309,7 +311,11 @@ fun IssueScreen(
                             .verticalScroll(scroll)
                             .clickable(remember { MutableInteractionSource() }, null) { focusManager.clearFocus() },
                     ) {
-                        IssueTitle(issue)
+                        IssueTitle(
+                            issue,
+                            editor = titleEditor.takeIf { ctx.canWrite },
+                            onNext = { descriptionEditor.focusEnd() },
+                        )
                         PropertyPanel(issue, ctx, actions, onOpen = ::openPicker)
                         WaitingBanner(issue, ctx)
                         ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))

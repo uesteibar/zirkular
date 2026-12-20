@@ -23,6 +23,15 @@ class BottomOwnerTest {
     }
 
     @Test
+    fun titleFocusedResolvesToTitleOwnership() {
+        val resolved = resolveIssueFocus(titleFocused = true)
+        assertEquals(IssueFocus.Title, resolved)
+        val owner = bottomOwnerFor(resolved)
+        assertFalse(owner.showCommentBar)
+        assertNull(owner.formattingOwner)
+    }
+
+    @Test
     fun inlineEntryFocusedHidesCommentBar() {
         val owner = bottomOwnerFor(IssueFocus.InlineEntry)
         assertFalse(owner.showCommentBar)
