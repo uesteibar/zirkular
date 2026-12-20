@@ -1,6 +1,9 @@
 package com.uesteibar.zirkular.ui.issue
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +44,7 @@ private const val PASTE_MIN_CHARS = 2
  * with a problem line to show under the field, or null when it went in; then the row clears for the next one when
  * [keepOpen] is set and closes otherwise. An empty Done, the close button and Back close it.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EntryRow(
     placeholder: String,
@@ -67,7 +71,10 @@ fun EntryRow(
         }
     }
 
-    Column(modifier.fillMaxWidth().padding(start = ZkDimens.page, end = 4.dp)) {
+    val visible = remember { BringIntoViewRequester() }
+    LaunchedEffect(problem) { if (problem != null) visible.bringIntoView() }
+
+    Column(modifier.fillMaxWidth().bringIntoViewRequester(visible).padding(start = ZkDimens.page, end = 4.dp)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = ZkDimens.row),
             verticalAlignment = Alignment.CenterVertically,
