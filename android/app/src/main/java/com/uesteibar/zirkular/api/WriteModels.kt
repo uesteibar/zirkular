@@ -39,6 +39,47 @@ data class UploadedFile(val file: IssueFile, val events: List<LogEvent> = emptyL
 @Serializable
 data class ChangedRequest(val request: AgentRequest, val events: List<LogEvent> = emptyList())
 
+@Serializable
+data class ChangedMember(val member: Member, val events: List<LogEvent> = emptyList())
+
+/** One-time code for an agent (`POST /api/connect-codes`). */
+@Serializable
+data class ConnectCode(
+    val code: String,
+    @SerialName("expires_at") val expiresAt: Long,
+)
+
+/** One-time human invite (`POST /api/invites`). */
+@Serializable
+data class CreatedInvite(
+    val url: String,
+    val code: String,
+    @SerialName("expires_at") val expiresAt: Long,
+)
+
+/** One-time pairing code for another phone (`POST /api/devices/pairing-codes`). */
+@Serializable
+data class PairingCode(
+    val code: String,
+    @SerialName("expires_at") val expiresAt: Long,
+    val url: String,
+)
+
+@Serializable
+internal data class DevicesBody(val devices: List<Device> = emptyList())
+
+/**
+ * Body of `PATCH /api/members/{id}`.
+ * `avatarImage = SetTo(null)` writes an explicit JSON `null` to clear the picture.
+ */
+data class MemberPatch(
+    val avatarImage: SetTo? = null,
+) {
+    fun toJsonObject(): JsonObject = buildJsonObject {
+        avatarImage?.let { put("avatar_image", it.value?.let(::JsonPrimitive) ?: JsonNull) }
+    }
+}
+
 /** Wire names of link relations accepted by `PATCH /api/issues/{key}` (`add_links` / `remove_links`). */
 object LinkRelation {
     const val BLOCKS = "blocks"

@@ -205,6 +205,33 @@ class ZirkularApi(
     suspend fun restoreProject(credentials: Credentials, id: String): Written =
         postEmptySignedIn(credentials, "/api/projects/${pathPart(id)}/restore", Written.serializer())
 
+    // ---- Members, devices, connect & invite ----
+
+    suspend fun updateMember(credentials: Credentials, id: String, patch: MemberPatch): ChangedMember =
+        patchJsonSignedIn(credentials, "/api/members/${pathPart(id)}", patch.toJsonObject(), ChangedMember.serializer())
+
+    suspend fun revokeMember(credentials: Credentials, id: String): ChangedMember =
+        postEmptySignedIn(credentials, "/api/members/${pathPart(id)}/revoke", ChangedMember.serializer())
+
+    suspend fun devices(credentials: Credentials): List<Device> =
+        ZkJson.decodeFromString(
+            DevicesBody.serializer(),
+            signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices").get()),
+        ).devices
+
+    suspend fun revokeDevice(credentials: Credentials, id: String) {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices/${pathPart(id)}").delete())
+    }
+
+    suspend fun createPairingCode(credentials: Credentials): PairingCode =
+        postEmptySignedIn(credentials, "/api/devices/pairing-codes", PairingCode.serializer())
+
+    suspend fun createConnectCode(credentials: Credentials): ConnectCode =
+        postEmptySignedIn(credentials, "/api/connect-codes", ConnectCode.serializer())
+
+    suspend fun createInvite(credentials: Credentials): CreatedInvite =
+        postEmptySignedIn(credentials, "/api/invites", CreatedInvite.serializer())
+
     private suspend fun <Req, Res> postSignedIn(
         credentials: Credentials,
         path: String,

@@ -6,6 +6,8 @@ import com.uesteibar.zirkular.api.EpicPatch
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.api.LinkArg
 import com.uesteibar.zirkular.api.LinkRelation
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.api.MemberPatch
 import com.uesteibar.zirkular.api.NewIssue
 import com.uesteibar.zirkular.api.ProjectPatch
 import com.uesteibar.zirkular.api.ResolveOutcome
@@ -13,6 +15,9 @@ import com.uesteibar.zirkular.api.ResolveRequestBody
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.api.toIssuePatch
 import com.uesteibar.zirkular.model.IssueStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -410,6 +415,110 @@ class ReplicaWrites(
         WrittenOutcome(Unit, api.restoreProject(creds, id).events)
     }
 
+    /**
+     * Sets or clears the signed-in member's picture (`null` removes it): shown at once, sent at once.
+     */
+    suspend fun setMemberAvatar(memberId: String, dataUri: String?): WriteResult<Member> {
+        val current = view().members[memberId]?.avatarImage
+        if (current == dataUri) {
+            val member = view().members[memberId]
+            if (member != null) return WriteResult.Ok(member, emptyList())
+        }
+        val payload = buildJsonObject {
+            put("id", memberId)
+            put("avatar_image", buildJsonObject { put("to", dataUri.orEmpty()) })
+        }
+        val local = listOf(localEvent(actorId(), Kind.MEMBER_UPDATED, null, payload, store.now()))
+        return store.commit(local) { creds ->
+            val changed = api.updateMember(creds, memberId, MemberPatch(avatarImage = SetTo(dataUri)))
+            WrittenOutcome(changed.member, changed.events)
+        }
+    }
+
+    /** Revokes an agent's token optimistically (`POST /api/members/{id}/revoke`). */
+    suspend fun revokeMember(memberId: String): WriteResult<Member> {
+        val local = listOf(
+            localEvent(actorId(), Kind.MEMBER_REVOKED, null, buildJsonObject { put("id", memberId) }, store.now()),
+        )
+        return store.commit(local) { creds ->
+            val changed = api.revokeMember(creds, memberId)
+            WrittenOutcome(changed.member, changed.events)
+        }
+    }
+
+    /**
+     * One pick in the Allowed agents picker goes out at once, with a toast message and an Undo
+     * handle that sends the inverse write right after the first settles.
+     */
+    fun pickAllowedAgent(scope: CoroutineScope, projectId: String, pick: String): UndoableWrite<Unit>? {
+        val r = view()
+        val project = r.projects[projectId] ?: return null
+        val plan = planAgentPick(r, project, pick)
+        val actor = actorId()
+        val now = store.now()
+
+        fun accessEvent(access: String, agents: List<String>) = localEvent(
+            actor = actor,
+            kind = Kind.PROJECT_AGENT_ACCESS,
+            issueKey = null,
+            payload = buildJsonObject {
+                put("id", projectId)
+                put("key", project.key)
+                put("access", access)
+                put("agents", JsonArray(agents.map(::JsonPrimitive)))
+            },
+            at = now,
+        )
+
+        val lostEvents = plan.lost.flatMap { agent ->
+            val work = lostWork(r, projectId, agent.id)
+            val unassigned = work.unassigned.map { key ->
+                localEvent(
+                    actor = actor,
+                    kind = Kind.ISSUE_UPDATED,
+                    issueKey = key,
+                    payload = buildJsonObject { put("assignee", change(agent.id, null)) },
+                    at = now,
+                )
+            }
+            val released = (work.unassigned + work.released)
+                .filter { key -> r.issues[key]?.claim?.member == agent.id }
+                .map { key ->
+                    localEvent(
+                        actor = actor,
+                        kind = Kind.ISSUE_RELEASED,
+                        issueKey = key,
+                        payload = buildJsonObject {
+                            put("member", agent.id)
+                            put("reason", "released")
+                        },
+                        at = now,
+                    )
+                }
+            unassigned + released
+        }
+
+        val sent = scope.async {
+            store.commit(listOf(accessEvent(plan.access, plan.agents)) + lostEvents) { creds ->
+                WrittenOutcome(Unit, api.updateProject(creds, projectId, plan.body).events)
+            }
+        }
+        val before = accessEvent(agentAccess(project), project.agents.orEmpty())
+        val message = agentPickMessage(r, project, plan)
+        return UndoableWrite(
+            message = message,
+            sent = sent,
+            onUndo = { prior ->
+                store.commitAfter(
+                    first = { prior.await() },
+                    local = listOf(before),
+                ) { creds ->
+                    WrittenOutcome(Unit, api.updateProject(creds, projectId, plan.undo).events)
+                }
+            },
+        )
+    }
+
     private suspend fun deleteOrGone(block: suspend () -> Unit) {
         try {
             block()
@@ -466,4 +575,14 @@ class ReplicaWrites(
             },
             at = at,
         )
+}
+
+/** A write already in flight, paired with its toast message and a real inverse Undo write. */
+class UndoableWrite<T>(
+    val message: String,
+    private val sent: Deferred<WriteResult<T>>,
+    private val onUndo: suspend (Deferred<WriteResult<T>>) -> WriteResult<Unit>,
+) {
+    suspend fun await(): WriteResult<T> = sent.await()
+    suspend fun undo(): WriteResult<Unit> = onUndo(sent)
 }
