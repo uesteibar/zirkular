@@ -356,7 +356,6 @@ fun ProjectBoard(
         if (canceledOpen) BOARD_COLUMNS + IssueStatus.Canceled.wire else BOARD_COLUMNS
     }
     val withProject = projectId == null && by != Grouping.Project
-    val canceledCount = remember(issues) { issues.count { it.status == IssueStatus.Canceled.wire } }
 
     // Remembered column per project while the app runs.
     val startColIndex = remember(scope, columns) {
@@ -675,8 +674,7 @@ fun ProjectBoard(
                             }
                         },
                 ) {
-                    val showCanceledChip = canceledCount > 0 && !canceledOpen
-                    val colBottomPad = pillBottomPadding(if (showCanceledChip) 44.dp else 12.dp)
+                    val colBottomPad = pillBottomPadding(12.dp)
                     val defaultLane = lanes.firstOrNull() ?: Lane(id = ALL_LANE, label = "", match = { true })
 
                     LazyRow(
@@ -751,21 +749,6 @@ fun ProjectBoard(
                                     )
                                 }
                             }
-                        }
-                    }
-
-                    // Quiet "Show N canceled" chip above the bottom pill when Canceled is hidden.
-                    if (showCanceledChip) {
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = BOARD_PAD, bottom = pillBottomPadding())
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(c.wash)
-                                .clickable(role = Role.Button, onClick = onToggleCanceled)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            ZkText("Show $canceledCount canceled", style = Zk.type.caption, color = c.t3)
                         }
                     }
 
