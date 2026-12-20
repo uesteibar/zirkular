@@ -29,7 +29,7 @@ sealed interface Block {
     data object Rule : Block
 }
 
-private val SAFE_HREF = Regex("^(https?://|mailto:|/)", RegexOption.IGNORE_CASE)
+internal val SAFE_HREF = Regex("^(https?://|mailto:|/)", RegexOption.IGNORE_CASE)
 private const val FENCE = "```"
 private val BULLET = Regex("""^\s*[-*]\s+(.*)$""")
 private val NUMBERED = Regex("""^\s*\d+[.)]\s+(.*)$""")
@@ -39,7 +39,7 @@ private val HEADING = Regex("""^(#{1,4})\s+(.*)$""")
 private val QUOTE = Regex("""^>\s?(.*)$""")
 
 // One alternative per inline form; the first that matches at the earliest position wins.
-private val INLINE = Regex(
+internal val INLINE = Regex(
     """@\{(\w+)\}|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|\[([^\]\n]+)\]\(([^)\s]+)\)|""" +
         """(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])|!\[([^\]\n]*)\]\(([^)\s]+)\)|(?<!\w)([hH][tT][tT][pP][sS]?://[^\s<>"'`]+)""",
 )
@@ -47,7 +47,7 @@ private val INLINE = Regex(
 private val URL_PUNCTUATION = Regex("""[.,;:!?]$""")
 
 /** A bare URL leaves its sentence punctuation and any unmatched closing paren in the surrounding text. */
-private fun trimUrl(raw: String): String {
+internal fun trimUrl(raw: String): String {
     var url = raw
     while (true) {
         val next = url.replace(URL_PUNCTUATION, "")
