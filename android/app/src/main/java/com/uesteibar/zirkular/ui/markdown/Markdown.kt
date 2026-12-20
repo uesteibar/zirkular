@@ -109,7 +109,7 @@ private fun BlockView(block: Block, style: TextStyle, r: Replica, creds: Credent
 }
 
 @Composable
-private fun Checkbox(checked: Boolean) {
+internal fun Checkbox(checked: Boolean) {
     val c = Zk.colors
     Box(
         Modifier
