@@ -1,7 +1,11 @@
 package com.uesteibar.zirkular.ui.issue
 
 import com.uesteibar.zirkular.api.IssuePatch
+import com.uesteibar.zirkular.api.NewIssue
 import com.uesteibar.zirkular.api.PullRequestsPatch
+import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.LinkKind
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.pickers.Toaster
@@ -70,6 +74,26 @@ class IssueActions(
             toasts.show("Unlinked ${describePullRequest(url).label} from $key") {
                 send({ writes.updateIssue(key, IssuePatch(pullRequests = PullRequestsPatch(add = listOf(url)))) })
             }
+        }
+    }
+
+    /** Links [url], already in the canonical spelling; the page checks the paste before it gets here. */
+    fun linkPullRequest(key: String, url: String) {
+        send({ writes.updateIssue(key, IssuePatch(pullRequests = PullRequestsPatch(add = listOf(url)))) })
+    }
+
+    /** Creates a sub-issue in the parent's project and epic, then links it; [onDone] runs either way so its pending row goes. */
+    fun addSubIssue(parent: Issue, title: String, onDone: () -> Unit) {
+        scope.launch {
+            val made = writes.createIssue(NewIssue(projectId = parent.projectId, title = title, epicId = parent.epicId, status = IssueStatus.Todo.wire))
+            when (made) {
+                is WriteResult.Refused -> toasts.show(made.message)
+                is WriteResult.Ok -> when (val linked = writes.addLink(made.value.key, LinkKind.PARENT, parent.key)) {
+                    is WriteResult.Refused -> toasts.show(linked.message)
+                    is WriteResult.Ok -> Unit
+                }
+            }
+            onDone()
         }
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import com.uesteibar.zirkular.model.IssueStatus
@@ -24,6 +25,9 @@ import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.MediaKind
 import com.uesteibar.zirkular.replica.formatSize
+import com.uesteibar.zirkular.replica.normalizePullRequest
+import com.uesteibar.zirkular.replica.parentOf
+import com.uesteibar.zirkular.replica.pullRequestProblem
 import com.uesteibar.zirkular.replica.mediaKind
 import com.uesteibar.zirkular.replica.progress
 import com.uesteibar.zirkular.replica.referencedFileIds
@@ -45,6 +49,10 @@ import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 
 private const val ADD_DESCRIPTION = "Add description…"
+private const val ADD_SUB_ISSUES = "Add sub-issues"
+private const val ADD_SUB_ISSUE_PLACEHOLDER = "Sub-issue title"
+const val LINK_A_PULL_REQUEST = "Link a pull request"
+private const val LINK_PLACEHOLDER = "Paste a pull request link"
 
 private fun statusOf(wire: String) = IssueStatus.entries.firstOrNull { it.wire == wire } ?: IssueStatus.Backlog
 
@@ -89,14 +97,34 @@ private fun IssueLine(key: String, ctx: IssueContext, modifier: Modifier = Modif
     }
 }
 
-/** Sub-issues, with how many are finished. */
+/** Sub-issues, with how many are finished, and "Add sub-issues". A sub-issue has none: one level only. */
 @Composable
-fun SubIssues(issue: Issue, ctx: IssueContext) {
+fun SubIssues(issue: Issue, ctx: IssueContext, adding: Boolean, pending: List<String>, onAddingChange: (Boolean) -> Unit, onAdd: (String) -> Unit) {
+    if (parentOf(ctx.r, issue.key) != null) return
     val subs = subIssues(ctx.r, issue.key).filter { it in ctx.r.issues }
-    if (subs.isEmpty()) return
-    val p = progress(ctx.r, issue.key)
-    ZkSectionHeader("Sub-issues", count = p?.let { null }, trailing = p?.let { { ZkText("${it.done}/${it.total}", Modifier.padding(end = 12.dp), style = Zk.type.secondary, color = Zk.colors.t3) } })
-    subs.forEach { IssueLine(it, ctx) }
+    if (subs.isNotEmpty() || pending.isNotEmpty()) {
+        val p = progress(ctx.r, issue.key)
+        ZkSectionHeader("Sub-issues", count = p?.let { null }, trailing = p?.let { { ZkText("${it.done}/${it.total}", Modifier.padding(end = 12.dp), style = Zk.type.secondary, color = Zk.colors.t3) } })
+        subs.forEach { IssueLine(it, ctx) }
+        pending.forEach { title ->
+            Row(Modifier.fillMaxWidth().heightIn(min = ZkDimens.row).padding(horizontal = ZkDimens.page), verticalAlignment = Alignment.CenterVertically) {
+                ZkText(title, color = Zk.colors.t4, maxLines = 1)
+            }
+        }
+    }
+    if (!ctx.canWrite) return
+    if (adding) {
+        EntryRow(ADD_SUB_ISSUE_PLACEHOLDER, onSubmit = { onAdd(it); null }, onClose = { onAddingChange(false) }, keepOpen = true)
+    } else {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = ZkDimens.row).clickable(role = Role.Button) { onAddingChange(true) }.padding(horizontal = ZkDimens.page),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ZkIcon(ZkIcons.Plus, tint = Zk.colors.t3)
+            ZkText(ADD_SUB_ISSUES, color = Zk.colors.t3)
+        }
+    }
 }
 
 /** Blocks, blocked by, related and duplicates: each group under its own small header. */
@@ -146,11 +174,41 @@ fun Attachments(issue: Issue, ctx: IssueContext, onDownload: (IssueFile) -> Unit
     }
 }
 
-/** Linked pull requests, each opening in the browser, with a way to unlink. */
+/**
+ * Linked pull requests, each opening in the browser, with a way to unlink and a "+" to link another. With none linked
+ * the section is one quiet "Link a pull request" row that opens the paste row.
+ */
 @Composable
-fun PullRequests(issue: Issue, ctx: IssueContext, onUnlink: (String) -> Unit) {
-    if (issue.pullRequests.isEmpty()) return
-    ZkSectionHeader("Pull requests", count = issue.pullRequests.size)
+fun PullRequests(
+    issue: Issue,
+    ctx: IssueContext,
+    linking: Boolean,
+    onLinkingChange: (Boolean) -> Unit,
+    onLink: (String) -> Unit,
+    onUnlink: (String) -> Unit,
+) {
+    if (issue.pullRequests.isEmpty() && !linking) {
+        if (ctx.canWrite) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = ZkDimens.row).clickable(role = Role.Button) { onLinkingChange(true) }.padding(horizontal = ZkDimens.page),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ZkIcon(ZkIcons.Link, tint = Zk.colors.t3)
+                ZkText(LINK_A_PULL_REQUEST, color = Zk.colors.t3)
+            }
+        }
+        return
+    }
+    ZkSectionHeader(
+        "Pull requests",
+        count = issue.pullRequests.size.takeIf { it > 0 },
+        trailing = if (issue.pullRequests.isNotEmpty() && !linking && ctx.canWrite) {
+            { ZkIconButton(ZkIcons.Plus, LINK_A_PULL_REQUEST, { onLinkingChange(true) }, look = ZkButtonLook.Plain, size = 44.dp, iconSize = 18.dp) }
+        } else {
+            null
+        },
+    )
     issue.pullRequests.forEach { url ->
         val pr = describePullRequest(url)
         Row(
@@ -162,5 +220,14 @@ fun PullRequests(issue: Issue, ctx: IssueContext, onUnlink: (String) -> Unit) {
             ZkText(pr.label, Modifier.weight(1f))
             ZkIconButton(ZkIcons.X, "Unlink ${pr.label}", { onUnlink(url) }, look = ZkButtonLook.Plain, size = 44.dp, iconSize = 18.dp, enabled = ctx.canWrite)
         }
+    }
+    if (linking && ctx.canWrite) {
+        EntryRow(
+            LINK_PLACEHOLDER,
+            onSubmit = { raw -> pullRequestProblem(issue.pullRequests, raw) ?: run { onLink(normalizePullRequest(raw)!!); null } },
+            onClose = { onLinkingChange(false) },
+            pasteSubmits = { normalizePullRequest(it) != null },
+            keyboardType = KeyboardType.Uri,
+        )
     }
 }

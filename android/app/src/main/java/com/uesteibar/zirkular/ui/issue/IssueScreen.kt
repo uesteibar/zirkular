@@ -109,6 +109,9 @@ fun IssueScreen(
 
     var open by remember(key) { mutableStateOf<Property?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var addingSub by remember(key) { mutableStateOf(false) }
+    var pendingSubs by remember(key) { mutableStateOf(emptyList<String>()) }
+    var linking by remember(key) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var draft by remember(key) { mutableStateOf("") }
@@ -190,10 +193,13 @@ fun IssueScreen(
                     ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
                     Spacer(Modifier.height(8.dp))
                     DescriptionSection(issue, ctx, onSave = { actions.saveDescription(key, it) })
-                    SubIssues(issue, ctx)
+                    SubIssues(issue, ctx, addingSub, pendingSubs, { addingSub = it }, { title ->
+                        pendingSubs = pendingSubs + title
+                        actions.addSubIssue(issue, title) { pendingSubs = pendingSubs - title }
+                    })
                     Relations(issue, ctx)
                     Attachments(issue, ctx, onDownload = ::download, onRemove = { actions.removeFile(it.id, it.name) })
-                    PullRequests(issue, ctx, onUnlink = { actions.unlinkPullRequest(key, it) })
+                    PullRequests(issue, ctx, linking, { linking = it }, onLink = { actions.linkPullRequest(key, it) }, onUnlink = { actions.unlinkPullRequest(key, it) })
                     ActivityView(timeline, ctx, onReply = { c ->
                         reply = ReplyTarget(c.id, c.authorId, ctx.name(c.authorId))
                         focus.requestFocus()
