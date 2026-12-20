@@ -28,7 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,7 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -87,7 +90,8 @@ import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
-import com.uesteibar.zirkular.ui.shell.PillClearance
+import com.uesteibar.zirkular.ui.shell.pillBottomPadding
+import com.uesteibar.zirkular.ui.shell.pillContentPadding
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkLift
 import com.uesteibar.zirkular.ui.theme.zkFloating
@@ -100,18 +104,34 @@ private val DONE_COLLAPSED_WIDTH = 140.dp
 private val COL_GAP = 12.dp
 private val BOARD_PAD = 16.dp
 private val CARD_RADIUS = 12.dp
+private val CARD_SHAPE = RoundedCornerShape(CARD_RADIUS)
+private val META_PILL_SHAPE = RoundedCornerShape(8.dp)
 private val EDGE_SCROLL_ZONE = 56.dp
 
 data class CellKey(val laneId: String, val status: String)
 
-data class CardBounds(
+data class CardRef(
+    val issue: Issue,
+    val laneId: String,
+    val status: String,
+    val coords: LayoutCoordinates,
+)
+
+data class CardHit(
     val issue: Issue,
     val laneId: String,
     val status: String,
     val rectInRoot: Rect,
 )
 
-data class CellTarget(
+data class CellRef(
+    val lane: Lane,
+    val status: String,
+    val collapsed: Boolean,
+    val coords: LayoutCoordinates,
+)
+
+data class CellHit(
     val lane: Lane,
     val status: String,
     val rectInRoot: Rect,
@@ -136,13 +156,29 @@ data class ActiveDrag(
 @Stable
 class BoardDragState {
     var boardCoordinates: LayoutCoordinates? = null
-    var boardRectInRoot: Rect = Rect.Zero
-    val cardRects = HashMap<String, CardBounds>()
-    val cellTargets = HashMap<CellKey, CellTarget>()
+    val cardRefs = HashMap<String, CardRef>()
+    val cellRefs = HashMap<CellKey, CellRef>()
     var active by mutableStateOf<ActiveDrag?>(null)
 
-    fun cardAt(rootPos: Offset): CardBounds? =
-        cardRects.values.firstOrNull { it.rectInRoot.contains(rootPos) }
+    fun boardRectInRoot(): Rect =
+        boardCoordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero
+
+    fun cardAt(rootPos: Offset): CardHit? {
+        for (ref in cardRefs.values) {
+            if (!ref.coords.isAttached) continue
+            val rect = ref.coords.boundsInRoot()
+            if (rect.contains(rootPos)) {
+                return CardHit(ref.issue, ref.laneId, ref.status, rect)
+            }
+        }
+        return null
+    }
+
+    fun cellHit(key: CellKey): CellHit? {
+        val ref = cellRefs[key] ?: return null
+        if (!ref.coords.isAttached) return null
+        return CellHit(ref.lane, ref.status, ref.coords.boundsInRoot(), ref.collapsed)
+    }
 
     fun updateHover(
         pointerRoot: Offset,
@@ -187,26 +223,35 @@ class BoardDragState {
         )
     }
 
-    private fun findCellAt(rootPos: Offset): Pair<CellKey, CellTarget>? {
-        // Exact hit first.
-        cellTargets.entries.firstOrNull { it.value.rectInRoot.contains(rootPos) }?.let {
-            return it.key to it.value
+    private fun findCellAt(rootPos: Offset): Pair<CellKey, CellHit>? {
+        var firstLaneId: String? = null
+        var singleLane = true
+        var horizontalFallback: Pair<CellKey, CellHit>? = null
+        for ((key, ref) in cellRefs) {
+            if (!ref.coords.isAttached) continue
+            if (firstLaneId == null) {
+                firstLaneId = ref.lane.id
+            } else if (firstLaneId != ref.lane.id) {
+                singleLane = false
+            }
+            val rect = ref.coords.boundsInRoot()
+            if (rect.contains(rootPos)) {
+                return key to CellHit(ref.lane, ref.status, rect, ref.collapsed)
+            }
+            if (horizontalFallback == null && rootPos.x >= rect.left && rootPos.x <= rect.right) {
+                horizontalFallback = key to CellHit(ref.lane, ref.status, rect, ref.collapsed)
+            }
         }
-        // Fallback: match horizontal column if there is only one lane (ungrouped board).
-        val singleLane = cellTargets.values.map { it.lane.id }.distinct().size == 1
-        if (singleLane) {
-            cellTargets.entries.firstOrNull { (_, t) ->
-                rootPos.x >= t.rectInRoot.left && rootPos.x <= t.rectInRoot.right
-            }?.let { return it.key to it.value }
-        }
-        return null
+        return if (singleLane) horizontalFallback else null
     }
 
     private fun computeInsertIndex(siblings: List<Issue>, pointerY: Float): Int {
         if (siblings.isEmpty()) return 0
         var lastVisibleIndex = -1
         for (i in siblings.indices) {
-            val rect = cardRects[siblings[i].key]?.rectInRoot ?: continue
+            val ref = cardRefs[siblings[i].key] ?: continue
+            if (!ref.coords.isAttached) continue
+            val rect = ref.coords.boundsInRoot()
             lastVisibleIndex = i
             if (pointerY < rect.center.y) return i
         }
@@ -246,6 +291,7 @@ fun ProjectBoard(
     val c = Zk.colors
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val rowState = rememberLazyListState()
     val hScroll = rememberScrollState()
     val dragState = remember { BoardDragState() }
     val today = remember(nowMs) { LocalDate.now() }
@@ -286,14 +332,14 @@ fun ProjectBoard(
 
     // Smooth edge auto-scroll horizontally while dragging near left/right edges.
     val isDragging = dragState.active != null
-    LaunchedEffect(isDragging) {
+    LaunchedEffect(isDragging, by) {
         if (!isDragging) return@LaunchedEffect
         val edgePx = with(density) { EDGE_SCROLL_ZONE.toPx() }
         val maxSpeedPx = with(density) { 10.dp.toPx() }
         while (true) {
             withFrameNanos { }
             val cur = dragState.active ?: break
-            val rect = dragState.boardRectInRoot
+            val rect = dragState.boardRectInRoot()
             if (rect.width <= 0f) continue
             val dx = when {
                 cur.pointerRoot.x < rect.left + edgePx -> -maxSpeedPx
@@ -301,7 +347,7 @@ fun ProjectBoard(
                 else -> 0f
             }
             if (dx != 0f) {
-                val consumed = hScroll.scrollBy(dx)
+                val consumed = if (by == Grouping.None) rowState.scrollBy(dx) else hScroll.scrollBy(dx)
                 if (consumed != 0f) {
                     dragState.updateHover(cur.pointerRoot, latestView, me, latestCellIssues)
                 }
@@ -314,7 +360,6 @@ fun ProjectBoard(
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 dragState.boardCoordinates = coords
-                dragState.boardRectInRoot = coords.boundsInRoot()
             }
             .pointerInput(me) {
                 awaitEachGesture {
@@ -369,7 +414,7 @@ fun ProjectBoard(
                     if (!committed || finished == null) return@awaitEachGesture
 
                     val hoveredKey = finished.hoveredCell ?: return@awaitEachGesture
-                    val targetCell = dragState.cellTargets[hoveredKey] ?: return@awaitEachGesture
+                    val targetCell = dragState.cellHit(hoveredKey) ?: return@awaitEachGesture
 
                     // Ownership / lane refusal check.
                     if (finished.refusalHint != null) {
@@ -411,45 +456,34 @@ fun ProjectBoard(
         val totalColumnsWidth = columns.fold(BOARD_PAD * 2) { acc, status -> acc + widthFor(status) } +
             COL_GAP * (columns.size - 1).coerceAtLeast(0)
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .horizontalScroll(hScroll),
-        ) {
-            // Sticky column header row
-            Row(
-                Modifier
-                    .width(totalColumnsWidth)
-                    .padding(horizontal = BOARD_PAD, vertical = 4.dp),
+        if (by == Grouping.None) {
+            val lane = lanes.firstOrNull() ?: Lane(id = ALL_LANE, label = "", match = { true })
+            val showCanceledChip = canceledCount > 0 && !canceledOpen
+            val colBottomPad = pillBottomPadding(if (showCanceledChip) 44.dp else 12.dp)
+            LazyRow(
+                state = rowState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = BOARD_PAD),
                 horizontalArrangement = Arrangement.spacedBy(COL_GAP),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                columns.forEach { status ->
-                    BoardColumnHeader(
-                        status = status,
-                        count = countsByStatus[status] ?: 0,
-                        doneOpen = doneOpen,
-                        onToggleDone = onToggleDone,
-                        onToggleCanceled = onToggleCanceled,
-                        modifier = Modifier.width(widthFor(status)),
-                    )
-                }
-            }
-
-            if (by == Grouping.None) {
-                val lane = lanes.firstOrNull() ?: Lane(id = ALL_LANE, label = "", match = { true })
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .width(totalColumnsWidth)
-                        .padding(horizontal = BOARD_PAD),
-                    horizontalArrangement = Arrangement.spacedBy(COL_GAP),
-                ) {
-                    columns.forEach { status ->
-                        val colWidth = widthFor(status)
-                        val key = CellKey(lane.id, status)
-                        val colIssues = cellIssues[key] ?: emptyList()
-                        val isCollapsedDone = status == IssueStatus.Done.wire && !doneOpen
+                items(
+                    items = columns,
+                    key = { it },
+                    contentType = { "column" },
+                ) { status ->
+                    val colWidth = widthFor(status)
+                    val key = CellKey(lane.id, status)
+                    val colIssues = cellIssues[key] ?: emptyList()
+                    val isCollapsedDone = status == IssueStatus.Done.wire && !doneOpen
+                    Column(Modifier.width(colWidth).fillMaxHeight()) {
+                        BoardColumnHeader(
+                            status = status,
+                            count = countsByStatus[status] ?: 0,
+                            doneOpen = doneOpen,
+                            onToggleDone = onToggleDone,
+                            onToggleCanceled = onToggleCanceled,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        )
                         UngroupedColumn(
                             lane = lane,
                             status = status,
@@ -461,19 +495,45 @@ fun ProjectBoard(
                             withProject = withProject,
                             nowMs = nowMs,
                             today = today,
+                            bottomPadding = colBottomPad,
                             dragState = dragState,
                             onToggleDone = onToggleDone,
                             onOpenIssue = onOpenIssue,
-                            modifier = Modifier.width(colWidth).fillMaxHeight(),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
                         )
                     }
                 }
-            } else {
+            }
+        } else {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .horizontalScroll(hScroll),
+            ) {
+                // Sticky column header row
+                Row(
+                    Modifier
+                        .width(totalColumnsWidth)
+                        .padding(horizontal = BOARD_PAD, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(COL_GAP),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    columns.forEach { status ->
+                        BoardColumnHeader(
+                            status = status,
+                            count = countsByStatus[status] ?: 0,
+                            doneOpen = doneOpen,
+                            onToggleDone = onToggleDone,
+                            onToggleCanceled = onToggleCanceled,
+                            modifier = Modifier.width(widthFor(status)),
+                        )
+                    }
+                }
                 LazyColumn(
                     Modifier
                         .weight(1f)
                         .width(totalColumnsWidth),
-                    contentPadding = PaddingValues(bottom = 12.dp),
+                    contentPadding = pillContentPadding(extraBottom = 12.dp),
                 ) {
                     lanes.forEach { lane ->
                         val laneCount = columns.sumOf { (cellIssues[CellKey(lane.id, it)] ?: emptyList()).size }
@@ -545,19 +605,16 @@ fun ProjectBoard(
                             }
                         }
                     }
-                    item(key = "board-clearance", contentType = "clearance") {
-                        PillClearance()
-                    }
                 }
             }
         }
 
-        // For ungrouped board, show the quiet "Show N canceled" chip above the bottom pill if needed.
+        // For ungrouped board, show the quiet "Show N canceled" chip cleanly above the bottom pill.
         if (by == Grouping.None && canceledCount > 0 && !canceledOpen) {
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = BOARD_PAD, bottom = 104.dp)
+                    .padding(start = BOARD_PAD, bottom = pillBottomPadding())
                     .clip(RoundedCornerShape(12.dp))
                     .background(c.wash)
                     .clickable(role = Role.Button, onClick = onToggleCanceled)
@@ -570,7 +627,7 @@ fun ProjectBoard(
         // Floating drag ghost overlay
         val activeDrag = dragState.active
         if (activeDrag != null) {
-            val boardOrigin = dragState.boardRectInRoot.topLeft
+            val boardOrigin = dragState.boardRectInRoot().topLeft
             val localTopLeft = activeDrag.pointerRoot - activeDrag.grabOffset - boardOrigin
             val widthDp = with(density) { activeDrag.cardSize.width.toDp() }
             Column(
@@ -680,6 +737,7 @@ private fun UngroupedColumn(
     withProject: Boolean,
     nowMs: Long,
     today: LocalDate,
+    bottomPadding: Dp,
     dragState: BoardDragState,
     onToggleDone: () -> Unit,
     onOpenIssue: (String) -> Unit,
@@ -687,7 +745,7 @@ private fun UngroupedColumn(
 ) {
     val cellKey = CellKey(lane.id, status)
     DisposableEffect(cellKey) {
-        onDispose { dragState.cellTargets.remove(cellKey) }
+        onDispose { dragState.cellRefs.remove(cellKey) }
     }
 
     val active = dragState.active
@@ -699,12 +757,12 @@ private fun UngroupedColumn(
     val containerMod = modifier
         .clip(RoundedCornerShape(14.dp))
         .background(cellBg)
-        .onGloballyPositioned { coords ->
-            dragState.cellTargets[cellKey] = CellTarget(
+        .onPlaced { coords ->
+            dragState.cellRefs[cellKey] = CellRef(
                 lane = lane,
                 status = status,
-                rectInRoot = coords.boundsInRoot(),
                 collapsed = collapsedDone,
+                coords = coords,
             )
         }
 
@@ -728,7 +786,7 @@ private fun UngroupedColumn(
 
     LazyColumn(
         modifier = containerMod,
-        contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp, start = 4.dp, end = 4.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding, start = 4.dp, end = 4.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (showGapIndex == 0 && nonDraggedKeys.isEmpty()) {
@@ -747,36 +805,50 @@ private fun UngroupedColumn(
             } else {
                 -1
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (showGapIndex >= 0 && nonDraggedPos == showGapIndex) {
+            val showGapAbove = showGapIndex >= 0 && nonDraggedPos == showGapIndex
+            if (showGapAbove) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     DropIndicatorLine()
+                    if (isSource) {
+                        DraggedPlaceholder(height = with(LocalDensity.current) { active.cardSize.height.toDp() })
+                    } else {
+                        TrackedBoardCard(
+                            issue = item,
+                            laneId = lane.id,
+                            status = status,
+                            view = view,
+                            marks = marks,
+                            hideEpic = hideEpic,
+                            withProject = withProject,
+                            nowMs = nowMs,
+                            today = today,
+                            dragState = dragState,
+                            onClick = { onOpenIssue(item.key) },
+                        )
+                    }
                 }
-                if (isSource) {
-                    DraggedPlaceholder(height = with(LocalDensity.current) { active.cardSize.height.toDp() })
-                } else {
-                    TrackedBoardCard(
-                        issue = item,
-                        laneId = lane.id,
-                        status = status,
-                        view = view,
-                        marks = marks,
-                        hideEpic = hideEpic,
-                        withProject = withProject,
-                        nowMs = nowMs,
-                        today = today,
-                        dragState = dragState,
-                        onClick = { onOpenIssue(item.key) },
-                    )
-                }
+            } else if (isSource) {
+                DraggedPlaceholder(height = with(LocalDensity.current) { active.cardSize.height.toDp() })
+            } else {
+                TrackedBoardCard(
+                    issue = item,
+                    laneId = lane.id,
+                    status = status,
+                    view = view,
+                    marks = marks,
+                    hideEpic = hideEpic,
+                    withProject = withProject,
+                    nowMs = nowMs,
+                    today = today,
+                    dragState = dragState,
+                    onClick = { onOpenIssue(item.key) },
+                )
             }
         }
         if (showGapIndex == nonDraggedKeys.size && nonDraggedKeys.isNotEmpty()) {
             item(key = "gap-end:$status", contentType = "gap") {
                 DropIndicatorLine()
             }
-        }
-        item(key = "col-clearance:$status", contentType = "clearance") {
-            PillClearance()
         }
     }
 }
@@ -800,7 +872,7 @@ private fun LaneCell(
 ) {
     val cellKey = CellKey(lane.id, status)
     DisposableEffect(cellKey) {
-        onDispose { dragState.cellTargets.remove(cellKey) }
+        onDispose { dragState.cellRefs.remove(cellKey) }
     }
 
     val active = dragState.active
@@ -813,12 +885,12 @@ private fun LaneCell(
         .heightIn(min = 64.dp)
         .clip(RoundedCornerShape(14.dp))
         .background(cellBg)
-        .onGloballyPositioned { coords ->
-            dragState.cellTargets[cellKey] = CellTarget(
+        .onPlaced { coords ->
+            dragState.cellRefs[cellKey] = CellRef(
                 lane = lane,
                 status = status,
-                rectInRoot = coords.boundsInRoot(),
                 collapsed = collapsedDone,
+                coords = coords,
             )
         }
         .padding(4.dp)
@@ -942,7 +1014,7 @@ private fun TrackedBoardCard(
     onClick: () -> Unit,
 ) {
     DisposableEffect(issue.key) {
-        onDispose { dragState.cardRects.remove(issue.key) }
+        onDispose { dragState.cardRefs.remove(issue.key) }
     }
     BoardCard(
         issue = issue,
@@ -955,14 +1027,12 @@ private fun TrackedBoardCard(
         lifted = false,
         showLock = false,
         onClick = onClick,
-        modifier = Modifier.onGloballyPositioned { coords ->
-            val pos = coords.positionInRoot()
-            val sz = coords.size
-            dragState.cardRects[issue.key] = CardBounds(
+        modifier = Modifier.onPlaced { coords ->
+            dragState.cardRefs[issue.key] = CardRef(
                 issue = issue,
                 laneId = laneId,
                 status = status,
-                rectInRoot = Rect(pos.x, pos.y, pos.x + sz.width, pos.y + sz.height),
+                coords = coords,
             )
         },
     )
@@ -990,7 +1060,7 @@ fun BoardCard(
     modifier: Modifier = Modifier,
 ) {
     val c = Zk.colors
-    val shape = RoundedCornerShape(CARD_RADIUS)
+    val shape = CARD_SHAPE
     val status = issueStatusOf(issue.status)
     val assignee = issue.assigneeId?.let { view.members[it] }
     val hasActiveClaim = activeClaim(issue, nowMs) != null
@@ -1139,7 +1209,7 @@ private fun CardMetaPill(
     contentDescription: String? = null,
 ) {
     val c = Zk.colors
-    val shape = RoundedCornerShape(8.dp)
+    val shape = META_PILL_SHAPE
     val fg = when {
         strong -> c.t1
         muted -> c.t4
@@ -1168,7 +1238,7 @@ private fun CardMetaPill(
 @Composable
 private fun CardLabelPill(label: String) {
     val c = Zk.colors
-    val shape = RoundedCornerShape(8.dp)
+    val shape = META_PILL_SHAPE
     Row(
         Modifier
             .clip(shape)
