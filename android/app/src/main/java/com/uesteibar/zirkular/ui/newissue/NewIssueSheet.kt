@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -57,15 +58,21 @@ import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.RichEditor
+import com.uesteibar.zirkular.ui.editor.SavedCaret
 import com.uesteibar.zirkular.ui.editor.upload
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
+import com.uesteibar.zirkular.ui.pickers.PickerFocusState
+import com.uesteibar.zirkular.ui.pickers.onFocusSettled
+import com.uesteibar.zirkular.ui.pickers.onPickerClosed
+import com.uesteibar.zirkular.ui.pickers.onPickerOpened
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.model.IssueStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -78,7 +85,13 @@ private const val PICTURE_TYPES = "image/*"
 private const val TITLE_PLACEHOLDER = "Issue title"
 private const val DESCRIPTION_PLACEHOLDER = "Description…"
 private const val WAITING_FOR_UPLOADS = "Waiting for uploads to finish"
+private const val FOCUS_HOLD_FALLBACK_MS = 200L
 private val NO_LINKS = MarkdownLinks({}, {}, {}, {}, {})
+
+private sealed interface NewIssueFocus {
+    data object Title : NewIssueFocus
+    data class Description(val caret: SavedCaret) : NewIssueFocus
+}
 
 /**
  * Linear's new-issue sheet: a title, the description in the block editor, the property chips and the
@@ -109,6 +122,8 @@ fun NewIssueSheet(
     val pending = remember(form) { mutableStateListOf<PendingFile>() }
     val extraLabels = remember(form) { mutableStateListOf<String>() }
     var open by remember { mutableStateOf<DraftProperty?>(null) }
+    var titleFocused by remember(form) { mutableStateOf(false) }
+    var pickerFocus by remember(form) { mutableStateOf(PickerFocusState<NewIssueFocus>()) }
     var busy by remember(form) { mutableStateOf(false) }
     var error by remember(form) { mutableStateOf<String?>(null) }
     val closed = remember(form) { booleanArrayOf(false) }
@@ -116,11 +131,35 @@ fun NewIssueSheet(
     val context = LocalContext.current
     val titleFocus = remember { FocusRequester() }
 
+    fun currentFocus(): NewIssueFocus? = when {
+        titleFocused -> NewIssueFocus.Title
+        else -> editor.captureCaret()?.let { NewIssueFocus.Description(it) }
+    }
+    fun openPicker(property: DraftProperty) {
+        pickerFocus = onPickerOpened(pickerFocus, currentFocus(), property.hasSearchField)
+        open = property
+    }
+    fun closePicker() {
+        open = null
+        val result = onPickerClosed(pickerFocus, currentFocus())
+        pickerFocus = result.state
+        when (val target = result.restore) {
+            NewIssueFocus.Title -> try {
+                titleFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Title field not attached.
+            }
+            is NewIssueFocus.Description -> editor.restoreCaret(target.caret)
+            null -> Unit
+        }
+    }
+
     // Whatever the issue did not take is deleted, however the sheet closes.
     fun release() {
         if (closed[0]) return
         closed[0] = true
         open = null
+        pickerFocus = PickerFocusState()
         if (!created[0]) pending.toList().forEach { writeScope.launch { writes.removeFile(it.id) } }
     }
     fun dismiss() {
@@ -128,7 +167,13 @@ fun NewIssueSheet(
         onDismiss()
     }
     DisposableEffect(form) { onDispose(::release) }
-    LaunchedEffect(form) { runCatching { titleFocus.requestFocus() } }
+    LaunchedEffect(open, titleFocused, editor.isFocused) {
+        pickerFocus = onFocusSettled(pickerFocus, pickerOpen = open != null, hasLiveFocus = titleFocused || editor.isFocused)
+        if (open == null && pickerFocus.held != null) {
+            delay(FOCUS_HOLD_FALLBACK_MS)
+            pickerFocus = pickerFocus.copy(held = null)
+        }
+    }
 
     fun pictureInto(uri: Uri) {
         editor.upload(
@@ -175,7 +220,7 @@ fun NewIssueSheet(
                 onClose = ::dismiss,
                 center = {
                     ZkChip(
-                        onClick = { open = DraftProperty.Project },
+                        onClick = { openPicker(DraftProperty.Project) },
                         label = r.projects[draft.project]?.name.orEmpty(),
                         leading = { ZkProjectIcon(r.projects[draft.project]) },
                         trailingIcon = ZkIcons.ChevronDown,
@@ -193,10 +238,11 @@ fun NewIssueSheet(
                     ZkText(WAITING_FOR_UPLOADS, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3)
                 }
                 if (editor.trigger == null) {
-                    ChipTray(draft, r, extraLabels.toList()) { open = it }
+                    ChipTray(draft, r, extraLabels.toList(), ::openPicker)
                     Spacer(Modifier.height(8.dp))
                 }
-                EditorBar(editor, r, onPicture = { picker.launch(PICTURE_TYPES) })
+                val showEditorBar = editor.isFocused || pickerFocus.held is NewIssueFocus.Description
+                EditorBar(editor, r, onPicture = { picker.launch(PICTURE_TYPES) }, visible = showEditorBar)
             }
         },
     ) {
@@ -208,7 +254,14 @@ fun NewIssueSheet(
                 .clickable(remember { MutableInteractionSource() }, null, onClick = editor::focusEnd)
                 .padding(horizontal = ZkDimens.page),
         ) {
-            TitleField(title, { title = it }, titleFocus, onNext = editor::focusEnd)
+            LaunchedEffect(form) {
+                try {
+                    titleFocus.requestFocus()
+                } catch (_: IllegalStateException) {
+                    // Title field not attached.
+                }
+            }
+            TitleField(title, { title = it }, titleFocus, onFocusChanged = { titleFocused = it }, onNext = editor::focusEnd)
             Spacer(Modifier.height(8.dp))
             RichEditor(editor, r, credentials, NO_LINKS, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = ::pictureInto)
             Spacer(Modifier.height(24.dp))
@@ -225,17 +278,23 @@ fun NewIssueSheet(
             extraLabels.add(name)
             draft = draft.withLabelToggled(name)
         },
-        onDismiss = { open = null },
+        onDismiss = ::closePicker,
     )
 }
 
 @Composable
-private fun TitleField(value: String, onChange: (String) -> Unit, focus: FocusRequester, onNext: () -> Unit) {
+private fun TitleField(
+    value: String,
+    onChange: (String) -> Unit,
+    focus: FocusRequester,
+    onFocusChanged: (Boolean) -> Unit,
+    onNext: () -> Unit,
+) {
     val c = Zk.colors
     BasicTextField(
         value = value,
         onValueChange = { onChange(it.replace("\n", " ")) },
-        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { onFocusChanged(it.isFocused) },
         textStyle = Zk.type.title.copy(color = c.t1),
         cursorBrush = SolidColor(c.t1),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),

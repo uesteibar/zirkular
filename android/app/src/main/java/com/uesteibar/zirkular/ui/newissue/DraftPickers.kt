@@ -33,7 +33,12 @@ import com.uesteibar.zirkular.ui.pickers.newLabelName
 import com.uesteibar.zirkular.ui.theme.Zk
 
 /** The chips of the new-issue sheet that open a picker card. */
-enum class DraftProperty { Project, Status, Assignee, Epic, Complexity, Labels }
+enum class DraftProperty {
+    Project, Status, Assignee, Epic, Complexity, Labels;
+
+    /** Whether this picker shows a search field (pickers without one must never take focus). */
+    val hasSearchField: Boolean get() = this != Complexity
+}
 
 private const val HUMAN = "human"
 
@@ -142,12 +147,10 @@ private fun EpicCard(visible: Boolean, draft: NewIssueDraft, r: Replica, pick: (
 
 @Composable
 private fun ComplexityCard(visible: Boolean, draft: NewIssueDraft, pick: (String?) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
-    val shown = COMPLEXITIES.filter { matches(COMPLEXITY_LABEL.getValue(it), query) }
-    ZkPickerCard(visible, "Complexity", onDismiss, query, { query = it }, searchPlaceholder = "Complexity…", autoFocus = false) {
+    ZkPickerCard(visible, "Complexity", onDismiss, query = "", onQueryChange = {}, autoFocus = false, searchable = false) {
         item("none") { ZkPickerRow("No complexity", { pick(null); onDismiss() }, selected = draft.complexity == null, icon = ZkIcons.Gauge) }
-        items(shown.size, key = { shown[it] }) { i ->
-            val value = shown[i]
+        items(COMPLEXITIES.size, key = { COMPLEXITIES[it] }) { i ->
+            val value = COMPLEXITIES[i]
             ZkPickerRow(COMPLEXITY_LABEL.getValue(value), { pick(value); onDismiss() }, selected = draft.complexity == value, icon = ZkIcons.Gauge)
         }
     }

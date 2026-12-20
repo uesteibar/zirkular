@@ -59,7 +59,12 @@ import com.uesteibar.zirkular.ui.theme.ZkDimens
 import java.time.LocalDate
 
 /** The properties of an issue that have a picker. */
-enum class Property { Status, Assignee, Epic, Labels, Due, Complexity, Parent }
+enum class Property {
+    Status, Assignee, Epic, Labels, Due, Complexity, Parent;
+
+    /** Whether this picker shows a search field (pickers without one must never take focus). */
+    val hasSearchField: Boolean get() = this != Complexity
+}
 
 private const val NOTE_LIMIT = 500
 private const val PARENT_ROWS_MAX = 60
@@ -398,13 +403,11 @@ private fun DayCell(day: String, selected: Boolean, today: Boolean, onClick: () 
 
 @Composable
 private fun ComplexityPicker(visible: Boolean, issue: Issue, refused: String?, pick: (String?) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
-    ZkPickerCard(visible, "Complexity", onDismiss, query, { query = it }, searchPlaceholder = "Set complexity…", autoFocus = false) {
+    ZkPickerCard(visible, "Complexity", onDismiss, query = "", onQueryChange = {}, autoFocus = false, searchable = false) {
         pickerNotes(refused)
         item("none") { ZkPickerRow("No complexity", { pick(null); onDismiss() }, selected = issue.complexity.isNullOrEmpty(), icon = ZkIcons.Gauge) }
-        val shown = COMPLEXITIES.filter { query.isBlank() || COMPLEXITY_LABEL.getValue(it).contains(query.trim(), ignoreCase = true) }
-        items(shown.size, key = { shown[it] }) { i ->
-            val value = shown[i]
+        items(COMPLEXITIES.size, key = { COMPLEXITIES[it] }) { i ->
+            val value = COMPLEXITIES[i]
             NotedPickerRow(COMPLEXITY_LABEL.getValue(value), COMPLEXITY_MEANING.getValue(value), issue.complexity == value) { pick(value); onDismiss() }
         }
     }
