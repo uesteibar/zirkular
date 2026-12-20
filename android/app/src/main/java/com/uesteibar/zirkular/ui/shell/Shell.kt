@@ -244,6 +244,12 @@ fun Shell(
                                     onOpenEpic = { pid, eid -> nav.popBackStack(); nav.navigate("project/$pid/epic/$eid") },
                                     onOpenMember = { id -> nav.popBackStack(); nav.navigate("member/$id") },
                                     onConnectAgent = { connectAgentOpen = true },
+                                    onCreateIssue = {
+                                        val project = searchContext.projectId
+                                            ?: searchContext.openIssueKey?.let { replicaState.view.issues[it]?.projectId }
+                                        nav.popBackStack()
+                                        newIssue = NewIssueOrigin(project = project)
+                                    },
                                     onIssueDeleted = {
                                         nav.popBackStack()
                                         nav.popBackStack()

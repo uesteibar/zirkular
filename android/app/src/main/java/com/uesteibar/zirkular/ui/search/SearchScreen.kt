@@ -111,7 +111,7 @@ fun SearchScreen(
     onOpenEpic: (projectId: String, epicId: String) -> Unit,
     onOpenMember: (String) -> Unit,
     onConnectAgent: () -> Unit,
-    onCreateIssue: (() -> Unit)? = null,
+    onCreateIssue: () -> Unit,
     onIssueDeleted: () -> Unit = {},
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
@@ -123,7 +123,6 @@ fun SearchScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var newProjectOpen by rememberSaveable { mutableStateOf(false) }
     var newEpicProjectId by rememberSaveable { mutableStateOf<String?>(null) }
-    var createIssuePlaceholderOpen by rememberSaveable { mutableStateOf(false) }
     var editingTitleKey by rememberSaveable { mutableStateOf<String?>(null) }
     var addingSubIssueKey by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmingDeleteKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -140,14 +139,6 @@ fun SearchScreen(
     val effectiveProjectId = context.projectId?.takeIf { it in view.projects }
         ?: context.openIssueKey?.let { view.issues[it]?.projectId }?.takeIf { it in view.projects }
 
-    fun triggerCreateIssue() {
-        if (onCreateIssue != null) {
-            onCreateIssue()
-        } else {
-            createIssuePlaceholderOpen = true
-        }
-    }
-
     fun runCommand(cmd: SearchCommand) {
         if (cmd.requiresWrite && !canWrite) return
         when (cmd.id) {
@@ -155,7 +146,7 @@ fun SearchScreen(
             SearchCommandId.GoMyIssues -> onGoMyIssues()
             SearchCommandId.GoProjects -> onGoProjects()
             SearchCommandId.GoMembers -> onGoMembers()
-            SearchCommandId.CreateIssue -> triggerCreateIssue()
+            SearchCommandId.CreateIssue -> onCreateIssue()
             SearchCommandId.CreateProject -> newProjectOpen = true
             SearchCommandId.CreateEpic -> effectiveProjectId?.let { newEpicProjectId = it }
             SearchCommandId.ConnectAgent -> {
@@ -173,7 +164,7 @@ fun SearchScreen(
             ZkTopBar(
                 title = "Search",
                 actions = listOf(
-                    ZkAction(ZkIcons.SquarePen, "Create issue", onClick = ::triggerCreateIssue),
+                    ZkAction(ZkIcons.SquarePen, "Create issue", onClick = onCreateIssue),
                 ),
             )
 
@@ -337,14 +328,6 @@ fun SearchScreen(
                 )
             },
             onDismiss = { confirmingDeleteKey = null },
-        )
-
-        ZkConfirmSheet(
-            visible = createIssuePlaceholderOpen,
-            title = "Create issue",
-            message = "The new-issue sheet comes in ZIR-86.",
-            dismissLabel = "OK",
-            onDismiss = { createIssuePlaceholderOpen = false },
         )
     }
 }
