@@ -25,7 +25,6 @@ import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.MediaKind
 import com.uesteibar.zirkular.replica.formatSize
 import com.uesteibar.zirkular.replica.mediaKind
-import com.uesteibar.zirkular.replica.mentionsOf
 import com.uesteibar.zirkular.replica.progress
 import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.replica.relationsOf
@@ -116,15 +115,6 @@ fun Relations(issue: Issue, ctx: IssueContext) {
         ZkSectionHeader(title)
         shown.forEach { IssueLine(it, ctx) }
     }
-}
-
-/** The issues that name this one in their text. */
-@Composable
-fun MentionedIn(issue: Issue, ctx: IssueContext) {
-    val from = mentionsOf(ctx.r, issue.key).map { it.from }.distinct()
-    if (from.isEmpty()) return
-    ZkSectionHeader("Mentioned in")
-    from.forEach { IssueLine(it, ctx) }
 }
 
 /** The issue's own files, apart from those its description already shows. */
