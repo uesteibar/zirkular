@@ -1,0 +1,801 @@
+package com.uesteibar.zirkular.ui.inbox
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.InboxMark
+import com.uesteibar.zirkular.api.InboxRow
+import com.uesteibar.zirkular.replica.ConnectionState
+import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.replica.ReplicaStore
+import com.uesteibar.zirkular.ui.components.ZkAction
+import com.uesteibar.zirkular.ui.components.ZkDivider
+import com.uesteibar.zirkular.ui.components.ZkEmptyState
+import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
+import com.uesteibar.zirkular.ui.components.ZkPopoverItem
+import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
+import com.uesteibar.zirkular.ui.components.ZkReplicaOfflineState
+import com.uesteibar.zirkular.ui.components.ZkSectionHeader
+import com.uesteibar.zirkular.ui.components.ZkSegmentedTabs
+import com.uesteibar.zirkular.ui.components.ZkSpinner
+import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.ZkTopBar
+import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.icons.ZkAvatar
+import com.uesteibar.zirkular.ui.icons.ZkIcon
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.shell.PillClearance
+import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val CLOCK_TICK_MS = 30_000L
+private const val ANSWERED_PAGE_SIZE = 25
+
+/**
+ * The Inbox tab (`Place.Inbox`):
+ * - Segmented tabs **Decisions | Mentions**, Decisions first, each with its count.
+ * - Decisions: requests addressed to me grouped by issue (`groupInbox`), oldest first, unread dots,
+ *   answered folding into an Answered section.
+ * - Mentions: `GET /api/me/inbox`, Today / Earlier, newest first, unread dots, open issue at comment,
+ *   archive and mark unread with Undo, bulk actions in `⋯`.
+ */
+@Composable
+fun InboxScreen(
+    meId: String,
+    replica: ReplicaStore,
+    mentionsStore: MentionsStore,
+    uiState: InboxUiState,
+    writeScope: CoroutineScope,
+    onOpenRequest: (String) -> Unit,
+    onOpenMention: (InboxRow) -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val c = Zk.colors
+    val replicaState by replica.state.collectAsStateWithLifecycle()
+    val mentionsState by mentionsStore.state.collectAsStateWithLifecycle()
+    val r = replicaState.view
+    val creds = replica.activeCredentials()
+    val canWrite = replicaState.writeRefusedReason == null
+
+    val now by produceState(replica.now()) {
+        while (true) {
+            delay(CLOCK_TICK_MS)
+            value = replica.now()
+        }
+    }
+
+    val grouped = remember(r.requests, meId) { groupInbox(r.requests.values.toList(), meId) }
+    val splitAns = remember(grouped.answered, now) { splitAnswered(grouped.answered, now) }
+    val visibleAnswered = remember(splitAns, uiState.answeredPages) {
+        splitAns.recent + splitAns.older.take(ANSWERED_PAGE_SIZE * uiState.answeredPages)
+    }
+    val hasMoreAnswered = splitAns.older.size > ANSWERED_PAGE_SIZE * uiState.answeredPages
+
+    val mentionRows = mentionsState.rows
+    val mentionSections = remember(mentionRows, now) { splitMentionsByAge(mentionRows, now) }
+
+    val decCount = grouped.pending.size
+    val menCount = mentionsState.unreadCount
+    val tabs = listOf(
+        if (decCount > 0) "Decisions  $decCount" else "Decisions",
+        if (menCount > 0) "Mentions  $menCount" else "Mentions",
+    )
+
+    var menuOpen by remember { mutableStateOf(false) }
+
+    fun applyMentionMarks(
+        title: String,
+        subtitle: String?,
+        changed: List<InboxRow>,
+        marks: List<InboxMark>,
+    ) {
+        if (!canWrite || marks.isEmpty()) return
+        val had = mentionRows
+        writeScope.launch {
+            when (val res = mentionsStore.mark(marks)) {
+                MarkOutcome.Ok -> {
+                    uiState.showReceipt(
+                        title = title,
+                        subtitle = subtitle,
+                        onUndo = {
+                            writeScope.launch {
+                                val undoRes = mentionsStore.mark(changed.map(::previousMark), had = had)
+                                if (undoRes is MarkOutcome.Failed) onToast(undoRes.message)
+                            }
+                        },
+                    )
+                }
+                is MarkOutcome.Failed -> onToast(res.message)
+            }
+        }
+    }
+
+    fun runBulk(action: BulkAction) {
+        menuOpen = false
+        val targets = bulkTargets(mentionRows, action)
+        if (targets.isEmpty()) return
+        val n = targets.size
+        when (action) {
+            BulkAction.ReadAll -> applyMentionMarks(
+                title = "Marked $n as read",
+                subtitle = null,
+                changed = targets,
+                marks = targets.map(::readMark),
+            )
+            BulkAction.ArchiveRead -> applyMentionMarks(
+                title = "Archived $n read",
+                subtitle = null,
+                changed = targets,
+                marks = targets.map(::archiveMark),
+            )
+            BulkAction.ArchiveAll -> applyMentionMarks(
+                title = "Archived $n",
+                subtitle = null,
+                changed = targets,
+                marks = targets.map(::archiveMark),
+            )
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(c.bg)) {
+        Column(Modifier.fillMaxSize()) {
+            // Top bar with anchored ⋯ menu
+            Box(Modifier.fillMaxWidth()) {
+                ZkTopBar(
+                    title = "Inbox",
+                    actions = listOf(ZkAction(ZkIcons.Ellipsis, "Inbox actions") { menuOpen = true }),
+                )
+                Box(Modifier.align(Alignment.BottomEnd).padding(end = ZkDimens.page)) {
+                    ZkPopoverMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
+                        if (uiState.segment == InboxSegment.Decisions) {
+                            ZkPopoverItem(
+                                label = if (uiState.answeredOpen) "Hide answered" else "Show answered",
+                                icon = ZkIcons.CheckCheck,
+                                onClick = {
+                                    menuOpen = false
+                                    uiState.answeredOpen = !uiState.answeredOpen
+                                },
+                            )
+                        } else {
+                            val hasUnread = bulkTargets(mentionRows, BulkAction.ReadAll).isNotEmpty()
+                            val hasRead = bulkTargets(mentionRows, BulkAction.ArchiveRead).isNotEmpty()
+                            val hasAny = mentionRows.isNotEmpty()
+                            InboxPopoverAction(
+                                label = "Mark all as read",
+                                icon = ZkIcons.CheckCheck,
+                                enabled = canWrite && hasUnread,
+                                onClick = { runBulk(BulkAction.ReadAll) },
+                            )
+                            ZkPopoverDivider()
+                            InboxPopoverAction(
+                                label = "Archive all read",
+                                icon = ZkIcons.Archive,
+                                enabled = canWrite && hasRead,
+                                onClick = { runBulk(BulkAction.ArchiveRead) },
+                            )
+                            InboxPopoverAction(
+                                label = "Archive all",
+                                icon = ZkIcons.Archive,
+                                enabled = canWrite && hasAny,
+                                onClick = { runBulk(BulkAction.ArchiveAll) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Segmented tabs: Decisions | Mentions
+            ZkSegmentedTabs(
+                tabs = tabs,
+                selected = if (uiState.segment == InboxSegment.Decisions) 0 else 1,
+                onSelect = { idx ->
+                    uiState.segment = if (idx == 0) InboxSegment.Decisions else InboxSegment.Mentions
+                },
+                modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp),
+            )
+
+            ZkWriteDisabledNote(
+                replicaState.writeRefusedReason,
+                Modifier.padding(horizontal = ZkDimens.page, vertical = 4.dp),
+            )
+
+            when {
+                !replicaState.ready && replicaState.connection == ConnectionState.Offline -> {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        ZkReplicaOfflineState(state = replicaState, onRetry = { writeScope.launch { replica.catchUp() } })
+                    }
+                }
+                !replicaState.ready -> {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        ZkSpinner()
+                    }
+                }
+                uiState.segment == InboxSegment.Decisions -> {
+                    DecisionsList(
+                        pending = grouped.pending,
+                        answeredTotal = grouped.answered.size,
+                        answeredOpen = uiState.answeredOpen,
+                        visibleAnswered = visibleAnswered,
+                        hasMoreAnswered = hasMoreAnswered,
+                        seenRequestIds = uiState.seenRequestIds,
+                        replica = r,
+                        credentials = creds,
+                        now = now,
+                        onToggleAnswered = { uiState.answeredOpen = !uiState.answeredOpen },
+                        onLoadMoreAnswered = { uiState.answeredPages++ },
+                        onOpenEntry = { entry ->
+                            when (entry) {
+                                is InboxEntry.One -> uiState.markSeen(entry.request.id)
+                                is InboxEntry.Group -> uiState.markSeen(entry.requests.map { it.id })
+                            }
+                            onOpenRequest(entry.id)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                else -> {
+                    MentionsList(
+                        loaded = mentionsState.loaded,
+                        sections = mentionSections,
+                        replica = r,
+                        now = now,
+                        canWrite = canWrite,
+                        onOpen = { row ->
+                            if (row.unread && canWrite) {
+                                writeScope.launch { mentionsStore.mark(listOf(readMark(row))) }
+                            }
+                            onOpenMention(row)
+                        },
+                        onToggleRead = { row ->
+                            val mark = if (row.unread) readMark(row) else unreadMark(row)
+                            applyMentionMarks(
+                                title = if (row.unread) "Marked as read" else "Marked as unread",
+                                subtitle = null,
+                                changed = listOf(row),
+                                marks = listOf(mark),
+                            )
+                        },
+                        onArchive = { row ->
+                            val title = r.issues[row.issueKey]?.title
+                            applyMentionMarks(
+                                title = "Archived",
+                                subtitle = if (title != null) "${row.issueKey} $title" else row.issueKey,
+                                changed = listOf(row),
+                                marks = listOf(archiveMark(row)),
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Receipt host sits right above the floating bottom pill
+        InboxReceiptHost(
+            receipt = uiState.receipt,
+            onDismiss = { uiState.dismissReceipt(it) },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+}
+
+@Composable
+private fun InboxPopoverAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(Modifier.alpha(if (enabled) 1f else 0.4f)) {
+        ZkPopoverItem(
+            label = label,
+            icon = icon,
+            onClick = { if (enabled) onClick() },
+        )
+    }
+}
+
+@Composable
+private fun DecisionsList(
+    pending: List<InboxEntry>,
+    answeredTotal: Int,
+    answeredOpen: Boolean,
+    visibleAnswered: List<InboxEntry>,
+    hasMoreAnswered: Boolean,
+    seenRequestIds: Set<String>,
+    replica: Replica,
+    credentials: Credentials?,
+    now: Long,
+    onToggleAnswered: () -> Unit,
+    onLoadMoreAnswered: () -> Unit,
+    onOpenEntry: (InboxEntry) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Zk.colors
+    val chevronAngle by animateFloatAsState(if (answeredOpen) 90f else 0f, label = "ansChev")
+
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 16.dp),
+    ) {
+        if (pending.isNotEmpty()) {
+            item(key = "header-pending") {
+                ZkSectionHeader("Needs you", count = pending.size)
+            }
+            items(pending, key = { "p:${it.id}" }) { entry ->
+                DecisionEntryRow(
+                    entry = entry,
+                    done = false,
+                    unread = entryUnread(entry, seenRequestIds),
+                    replica = replica,
+                    credentials = credentials,
+                    now = now,
+                    onClick = { onOpenEntry(entry) },
+                )
+            }
+        } else {
+            item(key = "empty-decisions") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 52.dp), contentAlignment = Alignment.Center) {
+                    ZkEmptyState(
+                        icon = ZkIcons.Inbox,
+                        title = "Nothing needs you",
+                        message = "Agent requests land here.",
+                    )
+                }
+            }
+        }
+
+        if (answeredTotal > 0) {
+            item(key = "divider-answered") {
+                ZkDivider(Modifier.padding(top = 10.dp))
+            }
+            item(key = "header-answered") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clickable(role = Role.Button, onClick = onToggleAnswered)
+                        .padding(horizontal = ZkDimens.page, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ZkIcon(ZkIcons.ChevronRight, Modifier.rotate(chevronAngle), tint = c.t4, size = 16.dp)
+                    ZkText("Answered", style = Zk.type.secondary.copy(fontWeight = FontWeight.Medium), color = c.t4)
+                    ZkText("$answeredTotal", style = Zk.type.secondary, color = c.t4)
+                }
+            }
+            if (answeredOpen) {
+                items(visibleAnswered, key = { "a:${it.id}" }) { entry ->
+                    DecisionEntryRow(
+                        entry = entry,
+                        done = true,
+                        unread = false,
+                        replica = replica,
+                        credentials = credentials,
+                        now = now,
+                        onClick = { onOpenEntry(entry) },
+                    )
+                }
+                if (hasMoreAnswered) {
+                    item(key = "load-more") {
+                        Box(
+                            Modifier
+                                .padding(horizontal = ZkDimens.page, vertical = 8.dp)
+                                .clickable(role = Role.Button, onClick = onLoadMoreAnswered)
+                                .padding(vertical = 6.dp),
+                        ) {
+                            ZkText("Load more", style = Zk.type.secondary.copy(fontWeight = FontWeight.Medium), color = c.t3)
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "pill-clearance") { PillClearance() }
+    }
+}
+
+@Composable
+private fun DecisionEntryRow(
+    entry: InboxEntry,
+    done: Boolean,
+    unread: Boolean,
+    replica: Replica,
+    credentials: Credentials?,
+    now: Long,
+    onClick: () -> Unit,
+) {
+    val c = Zk.colors
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+    ) {
+        if (unread && !done) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 12.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(c.ink),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = if (unread && !done) 12.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            when (entry) {
+                is InboxEntry.One -> {
+                    val req = entry.request
+                    val asker = replica.members[req.from]
+                    val issue = replica.issues[req.issueKey]
+                    val kind = remember(req.blocks) { kindOf(req) }
+                    val app = remember(req.app) { req.parsedApp() }
+                    val ans = req.answer
+
+                    if (asker != null) {
+                        ZkAvatar(asker.avatar, asker.isAgent, size = 32.dp, image = asker.avatarImage)
+                    } else {
+                        ZkAvatar("?", isAgent = true, size = 32.dp)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        // Line 1: asker · optional app · kind · time
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ZkText(
+                                asker?.short ?: "Agent",
+                                style = Zk.type.secondary.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (unread && !done) c.t1 else c.t2,
+                            )
+                            if (app != null) {
+                                ZkText("·", style = Zk.type.secondary, color = c.t4)
+                                AppBadge(app, credentials, showName = true, iconSize = 15.dp)
+                            }
+                            ZkText("·", style = Zk.type.secondary, color = c.t4)
+                            Row(
+                                Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                ZkIcon(kind.icon, tint = c.t3, size = 14.dp)
+                                ZkText(kind.label, style = Zk.type.secondary, color = c.t3)
+                            }
+                            ZkText(relTime(ans?.at ?: req.createdAt, now), style = Zk.type.caption, color = c.t4)
+                        }
+
+                        // Line 2: title
+                        ZkText(
+                            req.title,
+                            style = Zk.type.body.copy(
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = when {
+                                    done -> FontWeight.Medium
+                                    unread -> FontWeight.SemiBold
+                                    else -> FontWeight.Medium
+                                },
+                            ),
+                            color = when {
+                                done -> c.t3
+                                unread -> c.t1
+                                else -> c.t2
+                            },
+                            maxLines = 2,
+                        )
+
+                        // Line 3: answer summary OR issue key + title
+                        if (ans != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                ZkIcon(ZkIcons.Check, tint = c.t1, size = 14.dp)
+                                ZkText(answerSummary(req), style = Zk.type.secondary, color = c.t2)
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ZkText(req.issueKey, style = Zk.type.mono.copy(fontSize = 12.sp), color = c.t4)
+                                if (issue != null) {
+                                    ZkText(issue.title, style = Zk.type.secondary, color = c.t3)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is InboxEntry.Group -> {
+                    val rs = entry.requests
+                    val fromIds = remember(rs) { askers(rs) }
+                    val firstAsker = fromIds.firstOrNull()?.let { replica.members[it] }
+                    val names = remember(fromIds, replica.members) {
+                        askerNames(fromIds) { id -> replica.members[id]?.short ?: "Agent" }
+                    }
+                    val issue = replica.issues[entry.issueKey]
+                    val open = remember(rs) { openOf(rs) }
+                    val newest = remember(rs, done) {
+                        rs.maxOfOrNull { if (done) (it.answer?.at ?: it.createdAt) else it.createdAt } ?: 0L
+                    }
+
+                    if (firstAsker != null) {
+                        ZkAvatar(firstAsker.avatar, firstAsker.isAgent, size = 32.dp, image = firstAsker.avatarImage)
+                    } else {
+                        ZkAvatar("?", isAgent = true, size = 32.dp)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ZkText(
+                                names,
+                                style = Zk.type.secondary.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (unread && !done) c.t1 else c.t2,
+                            )
+                            ZkText("·", style = Zk.type.secondary, color = c.t4)
+                            ZkText(
+                                plural(rs.size, "request"),
+                                Modifier.weight(1f),
+                                style = Zk.type.secondary,
+                                color = c.t3,
+                            )
+                            ZkText(relTime(newest, now), style = Zk.type.caption, color = c.t4)
+                        }
+
+                        ZkText(
+                            issue?.title ?: entry.issueKey,
+                            style = Zk.type.body.copy(
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = if (unread && !done) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = when {
+                                done -> c.t3
+                                unread -> c.t1
+                                else -> c.t2
+                            },
+                            maxLines = 2,
+                        )
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Pips(rs)
+                            ZkText(openLabel(rs), style = Zk.type.secondary, color = c.t3)
+                            ZkText(entry.issueKey, style = Zk.type.mono.copy(fontSize = 12.sp), color = c.t4)
+                            open.firstOrNull()?.let { firstOpen ->
+                                ZkText("· ${firstOpen.title}", Modifier.weight(1f), style = Zk.type.secondary, color = c.t3)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MentionsList(
+    loaded: Boolean,
+    sections: MentionSections,
+    replica: Replica,
+    now: Long,
+    canWrite: Boolean,
+    onOpen: (InboxRow) -> Unit,
+    onToggleRead: (InboxRow) -> Unit,
+    onArchive: (InboxRow) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!loaded && sections.today.isEmpty() && sections.earlier.isEmpty()) {
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            ZkSpinner()
+        }
+        return
+    }
+
+    if (sections.today.isEmpty() && sections.earlier.isEmpty()) {
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            ZkEmptyState(
+                icon = ZkIcons.Inbox,
+                title = "You’re all caught up",
+                message = "Mentions and replies to you land here.",
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 16.dp),
+    ) {
+        if (sections.today.isNotEmpty()) {
+            item(key = "header-today") { ZkSectionHeader("Today") }
+            items(sections.today, key = { "m:${it.issueKey}" }) { row ->
+                MentionRow(
+                    row = row,
+                    replica = replica,
+                    now = now,
+                    canWrite = canWrite,
+                    onClick = { onOpen(row) },
+                    onToggleRead = { onToggleRead(row) },
+                    onArchive = { onArchive(row) },
+                )
+            }
+        }
+        if (sections.earlier.isNotEmpty()) {
+            item(key = "header-earlier") { ZkSectionHeader("Earlier") }
+            items(sections.earlier, key = { "m:${it.issueKey}" }) { row ->
+                MentionRow(
+                    row = row,
+                    replica = replica,
+                    now = now,
+                    canWrite = canWrite,
+                    onClick = { onOpen(row) },
+                    onToggleRead = { onToggleRead(row) },
+                    onArchive = { onArchive(row) },
+                )
+            }
+        }
+        item(key = "pill-clearance") { PillClearance() }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MentionRow(
+    row: InboxRow,
+    replica: Replica,
+    now: Long,
+    canWrite: Boolean,
+    onClick: () -> Unit,
+    onToggleRead: () -> Unit,
+    onArchive: () -> Unit,
+) {
+    val c = Zk.colors
+    val actor = replica.members[row.latest.actor]
+    val issue = replica.issues[row.issueKey]
+    val more = moreCount(row)
+    val preview = remember(row.text, replica.members, replica.projects) { mentionPlainText(row.text, replica) }
+    var rowMenuOpen by remember { mutableStateOf(false) }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = { if (canWrite) rowMenuOpen = true },
+            )
+            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+    ) {
+        if (row.unread) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 12.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(c.ink),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = if (row.unread) 12.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (actor != null) {
+                ZkAvatar(actor.avatar, actor.isAgent, size = 32.dp, image = actor.avatarImage)
+            } else {
+                ZkAvatar("?", isAgent = false, size = 32.dp)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ZkText(
+                        actor?.short ?: "Someone",
+                        style = Zk.type.secondary.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (row.unread) c.t1 else c.t2,
+                    )
+                    ZkText(
+                        whatHappened(row.latest.kind),
+                        Modifier.weight(1f, fill = false),
+                        style = Zk.type.secondary,
+                        color = c.t3,
+                    )
+                    if (more > 0) {
+                        ZkText("+$more", style = Zk.type.caption.copy(fontWeight = FontWeight.Medium), color = c.t4)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    ZkText(relTime(row.latest.at, now), style = Zk.type.caption, color = c.t4)
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ZkText(row.issueKey, style = Zk.type.mono.copy(fontSize = 12.sp), color = c.t4)
+                    ZkText(
+                        issue?.title.orEmpty(),
+                        Modifier.weight(1f),
+                        style = Zk.type.body.copy(
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = if (row.unread) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (row.unread) c.t1 else c.t2,
+                    )
+                }
+
+                if (preview.isNotEmpty()) {
+                    ZkText(preview, style = Zk.type.secondary, color = c.t3, maxLines = 2)
+                }
+            }
+        }
+
+        Box(Modifier.align(Alignment.TopEnd)) {
+            ZkPopoverMenu(expanded = rowMenuOpen, onDismiss = { rowMenuOpen = false }) {
+                ZkPopoverItem(
+                    label = if (row.unread) "Mark as read" else "Mark as unread",
+                    icon = if (row.unread) ZkIcons.CheckCheck else ZkIcons.CircleUnread,
+                    onClick = {
+                        rowMenuOpen = false
+                        onToggleRead()
+                    },
+                )
+                ZkPopoverItem(
+                    label = "Archive",
+                    icon = ZkIcons.Archive,
+                    onClick = {
+                        rowMenuOpen = false
+                        onArchive()
+                    },
+                )
+            }
+        }
+    }
+}
