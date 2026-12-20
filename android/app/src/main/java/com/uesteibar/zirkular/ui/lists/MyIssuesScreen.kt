@@ -21,6 +21,7 @@ import com.uesteibar.zirkular.replica.issuesOf
 import com.uesteibar.zirkular.replica.projectsPersonalFirst
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
+import com.uesteibar.zirkular.ui.components.ZkLargeTitleScaffold
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
@@ -30,6 +31,7 @@ import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.shell.PillClearance
+import com.uesteibar.zirkular.ui.shell.pillContentPadding
 import com.uesteibar.zirkular.ui.theme.Zk
 import kotlinx.coroutines.launch
 
@@ -64,50 +66,86 @@ fun MyIssuesScreen(
     val doneOpen = uiState.isDoneOpen(MY_SCOPE)
     val canceledOpen = uiState.isCanceledOpen(MY_SCOPE)
 
-    Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
-        Box(Modifier.fillMaxWidth()) {
-            ZkTopBar(
-                title = "My issues",
-                actions = listOf(
-                    ZkAction(ZkIcons.SquarePen, "New issue", onNewIssue),
-                    ZkAction(ZkIcons.Ellipsis, "More") { menuOpen = true },
-                ),
-            )
-            Box(Modifier.align(Alignment.BottomEnd)) {
-                ZkPopoverMenu(expanded = menuOpen, onDismiss = { menuOpen = false }, alignEnd = true) {
-                    PopoverSectionLabel("Display")
-                    PopoverCheckItem(
-                        label = "Show done issues",
-                        icon = null,
-                        checked = doneOpen,
-                        onClick = { uiState.toggleDone(MY_SCOPE) },
+    val topActions = listOf(
+        ZkAction(ZkIcons.SquarePen, "New issue", onNewIssue),
+        ZkAction(ZkIcons.Ellipsis, "More") { menuOpen = true },
+    )
+    val menuOverlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
+        Box(Modifier.align(Alignment.BottomEnd)) {
+            ZkPopoverMenu(expanded = menuOpen, onDismiss = { menuOpen = false }, alignEnd = true) {
+                PopoverSectionLabel("Display")
+                PopoverCheckItem(
+                    label = "Show done issues",
+                    icon = null,
+                    checked = doneOpen,
+                    onClick = { uiState.toggleDone(MY_SCOPE) },
+                )
+                PopoverCheckItem(
+                    label = "Show canceled issues",
+                    icon = null,
+                    checked = canceledOpen,
+                    onClick = { uiState.toggleCanceled(MY_SCOPE) },
+                )
+                if (projects.isNotEmpty()) {
+                    ZkPopoverDivider()
+                    PopoverSectionLabel("Projects")
+                    ZkPopoverItem(
+                        label = "All projects",
+                        icon = ZkIcons.Kanban,
+                        onClick = {
+                            menuOpen = false
+                            onOpenProject(ALL_SCOPE)
+                        },
                     )
-                    PopoverCheckItem(
-                        label = "Show canceled issues",
-                        icon = null,
-                        checked = canceledOpen,
-                        onClick = { uiState.toggleCanceled(MY_SCOPE) },
-                    )
-                    if (projects.isNotEmpty()) {
-                        ZkPopoverDivider()
-                        PopoverSectionLabel("Projects")
-                        ZkPopoverItem(
-                            label = "All projects",
-                            icon = ZkIcons.Kanban,
-                            onClick = {
-                                menuOpen = false
-                                onOpenProject(ALL_SCOPE)
-                            },
-                        )
-                        projects.forEach { project ->
-                            PopoverProjectItem(project = project) {
-                                menuOpen = false
-                                onOpenProject(project.id)
-                            }
+                    projects.forEach { project ->
+                        PopoverProjectItem(project = project) {
+                            menuOpen = false
+                            onOpenProject(project.id)
                         }
                     }
                 }
             }
+        }
+    }
+
+    val ready = state.ready || (state.connection != ConnectionState.Connecting && state.connection != ConnectionState.Offline)
+    if (ready && myIssues.isNotEmpty()) {
+        val marks = remember(view, memberId) { IssueMarksIndex.build(view, memberId) }
+        val items = remember(myIssues, doneOpen, canceledOpen, nowMs) {
+            buildGroupedListItems(
+                issues = myIssues,
+                doneOpen = doneOpen,
+                canceledOpen = canceledOpen,
+                nowMs = nowMs,
+            )
+        }
+        ZkLargeTitleScaffold(
+            title = "My issues",
+            actions = topActions,
+            topBarOverlay = menuOverlay,
+            contentPadding = pillContentPadding(),
+        ) {
+            groupedIssueListItems(
+                items = items,
+                view = view,
+                marks = marks,
+                nowMs = nowMs,
+                showProjectIcon = true,
+                onToggleDone = { uiState.toggleDone(MY_SCOPE) },
+                onToggleCanceled = { uiState.toggleCanceled(MY_SCOPE) },
+                onToggleLane = {},
+                onOpenIssue = onOpenIssue,
+                highlightedIssueKey = highlightedIssueKey,
+                onIssueLongPress = onIssueLongPress,
+            )
+        }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
+        Box(Modifier.fillMaxWidth()) {
+            ZkTopBar(title = "My issues", actions = topActions)
+            menuOverlay()
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -128,7 +166,7 @@ fun MyIssuesScreen(
                         PillClearance()
                     }
                 }
-                myIssues.isEmpty() -> {
+                else -> {
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             ZkEmptyState(
@@ -139,22 +177,6 @@ fun MyIssuesScreen(
                         }
                         PillClearance()
                     }
-                }
-                else -> {
-                    GroupedIssueList(
-                        issues = myIssues,
-                        view = view,
-                        me = memberId,
-                        nowMs = nowMs,
-                        doneOpen = doneOpen,
-                        canceledOpen = canceledOpen,
-                        onToggleDone = { uiState.toggleDone(MY_SCOPE) },
-                        onToggleCanceled = { uiState.toggleCanceled(MY_SCOPE) },
-                        onOpenIssue = onOpenIssue,
-                        showProjectIcon = true,
-                        highlightedIssueKey = highlightedIssueKey,
-                        onIssueLongPress = onIssueLongPress,
-                    )
                 }
             }
         }

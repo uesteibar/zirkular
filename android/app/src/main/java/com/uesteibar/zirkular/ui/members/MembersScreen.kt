@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,6 +26,7 @@ import com.uesteibar.zirkular.replica.activeMembers
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
+import com.uesteibar.zirkular.ui.components.ZkLargeTitleScaffold
 import com.uesteibar.zirkular.ui.components.ZkReplicaOfflineState
 import com.uesteibar.zirkular.ui.components.ZkRow
 import com.uesteibar.zirkular.ui.components.ZkSectionHeader
@@ -55,14 +55,70 @@ fun MembersScreen(
     val scope = rememberCoroutineScope()
     val now = rememberClockMillis(60_000L)
 
+    val topActions = listOf(
+        ZkAction(MemberIcons.UserRoundPlus, "Invite a human", onInviteHuman),
+        ZkAction(ZkIcons.Plug, "Connect an agent", onConnectAgent),
+    )
+
+    if (state.ready) {
+        val view = state.view
+        val humans = activeMembers(view, "human")
+        val agents = activeMembers(view, Member.KIND_AGENT)
+        if (humans.isNotEmpty() || agents.isNotEmpty()) {
+            ZkLargeTitleScaffold(
+                title = "Members",
+                actions = topActions,
+                contentPadding = PaddingValues(bottom = 12.dp),
+            ) {
+                item(key = "sec-humans") {
+                    ZkSectionHeader(title = "Humans", count = humans.size)
+                }
+                items(humans, key = { it.id }) { member ->
+                    MemberListRow(
+                        replica = view,
+                        member = member,
+                        meId = meId,
+                        now = now,
+                        onClick = { onOpenMember(member.id) },
+                    )
+                }
+                item(key = "div-agents") {
+                    Spacer(Modifier.height(8.dp))
+                    ZkDivider()
+                }
+                item(key = "sec-agents") {
+                    ZkSectionHeader(title = "Agents", count = agents.size)
+                }
+                if (agents.isEmpty()) {
+                    item(key = "empty-agents") {
+                        ZkText(
+                            text = "No agents connected yet.",
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                            style = Zk.type.secondary,
+                            color = Zk.colors.t3,
+                        )
+                    }
+                } else {
+                    items(agents, key = { it.id }) { member ->
+                        MemberListRow(
+                            replica = view,
+                            member = member,
+                            meId = meId,
+                            now = now,
+                            onClick = { onOpenMember(member.id) },
+                        )
+                    }
+                }
+                item(key = "clearance") {
+                    PillClearance()
+                }
+            }
+            return
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
-        ZkTopBar(
-            title = "Members",
-            actions = listOf(
-                ZkAction(MemberIcons.UserRoundPlus, "Invite a human", onInviteHuman),
-                ZkAction(ZkIcons.Plug, "Connect an agent", onConnectAgent),
-            ),
-        )
+        ZkTopBar(title = "Members", actions = topActions)
 
         when {
             !state.ready && state.connection == ConnectionState.Offline -> {
@@ -76,61 +132,8 @@ fun MembersScreen(
                 }
             }
             else -> {
-                val view = state.view
-                val humans = activeMembers(view, "human")
-                val agents = activeMembers(view, Member.KIND_AGENT)
-                if (humans.isEmpty() && agents.isEmpty()) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        ZkEmptyState(ZkIcons.Users, "No members yet")
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = 12.dp),
-                    ) {
-                        item(key = "sec-humans") {
-                            ZkSectionHeader(title = "Humans", count = humans.size)
-                        }
-                        items(humans, key = { it.id }) { member ->
-                            MemberListRow(
-                                replica = view,
-                                member = member,
-                                meId = meId,
-                                now = now,
-                                onClick = { onOpenMember(member.id) },
-                            )
-                        }
-                        item(key = "div-agents") {
-                            Spacer(Modifier.height(8.dp))
-                            ZkDivider()
-                        }
-                        item(key = "sec-agents") {
-                            ZkSectionHeader(title = "Agents", count = agents.size)
-                        }
-                        if (agents.isEmpty()) {
-                            item(key = "empty-agents") {
-                                ZkText(
-                                    text = "No agents connected yet.",
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                                    style = Zk.type.secondary,
-                                    color = Zk.colors.t3,
-                                )
-                            }
-                        } else {
-                            items(agents, key = { it.id }) { member ->
-                                MemberListRow(
-                                    replica = view,
-                                    member = member,
-                                    meId = meId,
-                                    now = now,
-                                    onClick = { onOpenMember(member.id) },
-                                )
-                            }
-                        }
-                        item(key = "clearance") {
-                            PillClearance()
-                        }
-                    }
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ZkEmptyState(ZkIcons.Users, "No members yet")
                 }
             }
         }

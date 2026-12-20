@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +48,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
+import com.uesteibar.zirkular.ui.components.ZkLargeTitleScaffold
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
@@ -175,14 +178,16 @@ fun InboxScreen(
         }
     }
 
+    val decisionsListState = rememberLazyListState()
+    val mentionsListState = rememberLazyListState()
+    val activeListState = if (uiState.segment == InboxSegment.Decisions) decisionsListState else mentionsListState
+    val answeredChevronAngle by animateFloatAsState(if (uiState.answeredOpen) 90f else 0f, label = "ansChev")
+
     Box(Modifier.fillMaxSize().background(c.bg)) {
-        Column(Modifier.fillMaxSize()) {
-            // Top bar with anchored ⋯ menu
-            Box(Modifier.fillMaxWidth()) {
-                ZkTopBar(
-                    title = "Inbox",
-                    actions = listOf(ZkAction(ZkIcons.Ellipsis, "Inbox actions") { menuOpen = true }),
-                )
+        ZkLargeTitleScaffold(
+            title = "Inbox",
+            actions = listOf(ZkAction(ZkIcons.Ellipsis, "Inbox actions") { menuOpen = true }),
+            topBarOverlay = {
                 Box(Modifier.align(Alignment.BottomEnd).padding(end = ZkDimens.page)) {
                     ZkPopoverMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
                         if (uiState.segment == InboxSegment.Decisions) {
@@ -220,39 +225,47 @@ fun InboxScreen(
                         }
                     }
                 }
-            }
-
-            // Segmented tabs: Decisions | Mentions
-            ZkSegmentedTabs(
-                tabs = tabs,
-                selected = if (uiState.segment == InboxSegment.Decisions) 0 else 1,
-                onSelect = { idx ->
-                    uiState.segment = if (idx == 0) InboxSegment.Decisions else InboxSegment.Mentions
-                },
-                modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp),
-            )
-
-            ZkWriteDisabledNote(
-                replicaState.writeRefusedReason,
-                Modifier.padding(horizontal = ZkDimens.page, vertical = 4.dp),
-            )
-
+            },
+            pinnedControls = {
+                Column(Modifier.fillMaxWidth()) {
+                    ZkSegmentedTabs(
+                        tabs = tabs,
+                        selected = if (uiState.segment == InboxSegment.Decisions) 0 else 1,
+                        onSelect = { idx ->
+                            uiState.segment = if (idx == 0) InboxSegment.Decisions else InboxSegment.Mentions
+                        },
+                        modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp),
+                    )
+                    ZkWriteDisabledNote(
+                        replicaState.writeRefusedReason,
+                        Modifier.padding(horizontal = ZkDimens.page, vertical = 4.dp),
+                    )
+                }
+            },
+            listState = activeListState,
+            contentPadding = PaddingValues(bottom = 16.dp),
+        ) {
             when {
                 !replicaState.ready && replicaState.connection == ConnectionState.Offline -> {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        ZkReplicaOfflineState(state = replicaState, onRetry = { writeScope.launch { replica.catchUp() } })
+                    item(key = "inbox-offline") {
+                        Box(Modifier.fillParentMaxHeight(0.7f).fillMaxWidth()) {
+                            ZkReplicaOfflineState(state = replicaState, onRetry = { writeScope.launch { replica.catchUp() } })
+                        }
                     }
                 }
                 !replicaState.ready -> {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        ZkSpinner()
+                    item(key = "inbox-loading") {
+                        Box(Modifier.fillParentMaxHeight(0.7f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            ZkSpinner()
+                        }
                     }
                 }
                 uiState.segment == InboxSegment.Decisions -> {
-                    DecisionsList(
+                    decisionsListItems(
                         pending = grouped.pending,
                         answeredTotal = grouped.answered.size,
                         answeredOpen = uiState.answeredOpen,
+                        answeredChevronAngle = answeredChevronAngle,
                         visibleAnswered = visibleAnswered,
                         hasMoreAnswered = hasMoreAnswered,
                         seenRequestIds = uiState.seenRequestIds,
@@ -268,11 +281,10 @@ fun InboxScreen(
                             }
                             onOpenRequest(entry.id)
                         },
-                        modifier = Modifier.weight(1f),
                     )
                 }
                 else -> {
-                    MentionsList(
+                    mentionsListItems(
                         loaded = mentionsState.loaded,
                         sections = mentionSections,
                         replica = r,
@@ -302,7 +314,6 @@ fun InboxScreen(
                                 marks = listOf(archiveMark(row)),
                             )
                         },
-                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -333,11 +344,11 @@ private fun InboxPopoverAction(
     }
 }
 
-@Composable
-private fun DecisionsList(
+private fun LazyListScope.decisionsListItems(
     pending: List<InboxEntry>,
     answeredTotal: Int,
     answeredOpen: Boolean,
+    answeredChevronAngle: Float,
     visibleAnswered: List<InboxEntry>,
     hasMoreAnswered: Boolean,
     seenRequestIds: Set<String>,
@@ -347,90 +358,82 @@ private fun DecisionsList(
     onToggleAnswered: () -> Unit,
     onLoadMoreAnswered: () -> Unit,
     onOpenEntry: (InboxEntry) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val c = Zk.colors
-    val chevronAngle by animateFloatAsState(if (answeredOpen) 90f else 0f, label = "ansChev")
-
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = 16.dp),
-    ) {
-        if (pending.isNotEmpty()) {
-            item(key = "header-pending") {
-                ZkSectionHeader("Needs you", count = pending.size)
+    if (pending.isNotEmpty()) {
+        item(key = "header-pending") {
+            ZkSectionHeader("Needs you", count = pending.size)
+        }
+        items(pending, key = { "p:${it.id}" }) { entry ->
+            DecisionEntryRow(
+                entry = entry,
+                done = false,
+                unread = entryUnread(entry, seenRequestIds),
+                replica = replica,
+                credentials = credentials,
+                now = now,
+                onClick = { onOpenEntry(entry) },
+            )
+        }
+    } else {
+        item(key = "empty-decisions") {
+            Box(Modifier.fillMaxWidth().padding(vertical = 52.dp), contentAlignment = Alignment.Center) {
+                ZkEmptyState(
+                    icon = ZkIcons.Inbox,
+                    title = "Nothing needs you",
+                    message = "Agent requests land here.",
+                )
             }
-            items(pending, key = { "p:${it.id}" }) { entry ->
+        }
+    }
+
+    if (answeredTotal > 0) {
+        item(key = "divider-answered") {
+            ZkDivider(Modifier.padding(top = 10.dp))
+        }
+        item(key = "header-answered") {
+            val c = Zk.colors
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clickable(role = Role.Button, onClick = onToggleAnswered)
+                    .padding(horizontal = ZkDimens.page, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ZkIcon(ZkIcons.ChevronRight, Modifier.rotate(answeredChevronAngle), tint = c.t4, size = 16.dp)
+                ZkText("Answered", style = Zk.type.secondary.copy(fontWeight = FontWeight.Medium), color = c.t4)
+                ZkText("$answeredTotal", style = Zk.type.secondary, color = c.t4)
+            }
+        }
+        if (answeredOpen) {
+            items(visibleAnswered, key = { "a:${it.id}" }) { entry ->
                 DecisionEntryRow(
                     entry = entry,
-                    done = false,
-                    unread = entryUnread(entry, seenRequestIds),
+                    done = true,
+                    unread = false,
                     replica = replica,
                     credentials = credentials,
                     now = now,
                     onClick = { onOpenEntry(entry) },
                 )
             }
-        } else {
-            item(key = "empty-decisions") {
-                Box(Modifier.fillMaxWidth().padding(vertical = 52.dp), contentAlignment = Alignment.Center) {
-                    ZkEmptyState(
-                        icon = ZkIcons.Inbox,
-                        title = "Nothing needs you",
-                        message = "Agent requests land here.",
-                    )
-                }
-            }
-        }
-
-        if (answeredTotal > 0) {
-            item(key = "divider-answered") {
-                ZkDivider(Modifier.padding(top = 10.dp))
-            }
-            item(key = "header-answered") {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .clickable(role = Role.Button, onClick = onToggleAnswered)
-                        .padding(horizontal = ZkDimens.page, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ZkIcon(ZkIcons.ChevronRight, Modifier.rotate(chevronAngle), tint = c.t4, size = 16.dp)
-                    ZkText("Answered", style = Zk.type.secondary.copy(fontWeight = FontWeight.Medium), color = c.t4)
-                    ZkText("$answeredTotal", style = Zk.type.secondary, color = c.t4)
-                }
-            }
-            if (answeredOpen) {
-                items(visibleAnswered, key = { "a:${it.id}" }) { entry ->
-                    DecisionEntryRow(
-                        entry = entry,
-                        done = true,
-                        unread = false,
-                        replica = replica,
-                        credentials = credentials,
-                        now = now,
-                        onClick = { onOpenEntry(entry) },
-                    )
-                }
-                if (hasMoreAnswered) {
-                    item(key = "load-more") {
-                        Box(
-                            Modifier
-                                .padding(horizontal = ZkDimens.page, vertical = 8.dp)
-                                .clickable(role = Role.Button, onClick = onLoadMoreAnswered)
-                                .padding(vertical = 6.dp),
-                        ) {
-                            ZkText("Load more", style = Zk.type.secondary.copy(fontWeight = FontWeight.Medium), color = c.t3)
-                        }
+            if (hasMoreAnswered) {
+                item(key = "load-more") {
+                    Box(
+                        Modifier
+                            .padding(horizontal = ZkDimens.page, vertical = 8.dp)
+                            .clickable(role = Role.Button, onClick = onLoadMoreAnswered)
+                            .padding(vertical = 6.dp),
+                    ) {
+                        ZkText("Load more", style = Zk.type.secondary.copy(fontWeight = FontWeight.Medium), color = Zk.colors.t3)
                     }
                 }
             }
         }
-
-        item(key = "pill-clearance") { PillClearance() }
     }
+
+    item(key = "pill-clearance") { PillClearance() }
 }
 
 @Composable
@@ -618,8 +621,7 @@ private fun DecisionEntryRow(
     }
 }
 
-@Composable
-private fun MentionsList(
+private fun LazyListScope.mentionsListItems(
     loaded: Boolean,
     sections: MentionSections,
     replica: Replica,
@@ -628,60 +630,58 @@ private fun MentionsList(
     onOpen: (InboxRow) -> Unit,
     onToggleRead: (InboxRow) -> Unit,
     onArchive: (InboxRow) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     if (!loaded && sections.today.isEmpty() && sections.earlier.isEmpty()) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            ZkSpinner()
+        item(key = "mentions-loading") {
+            Box(Modifier.fillParentMaxHeight(0.7f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                ZkSpinner()
+            }
         }
         return
     }
 
     if (sections.today.isEmpty() && sections.earlier.isEmpty()) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            ZkEmptyState(
-                icon = ZkIcons.Inbox,
-                title = "You’re all caught up",
-                message = "Mentions and replies to you land here.",
-            )
+        item(key = "mentions-empty") {
+            Box(Modifier.fillParentMaxHeight(0.7f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                ZkEmptyState(
+                    icon = ZkIcons.Inbox,
+                    title = "You’re all caught up",
+                    message = "Mentions and replies to you land here.",
+                )
+            }
         }
         return
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = 16.dp),
-    ) {
-        if (sections.today.isNotEmpty()) {
-            item(key = "header-today") { ZkSectionHeader("Today") }
-            items(sections.today, key = { "m:${it.issueKey}" }) { row ->
-                MentionRow(
-                    row = row,
-                    replica = replica,
-                    now = now,
-                    canWrite = canWrite,
-                    onClick = { onOpen(row) },
-                    onToggleRead = { onToggleRead(row) },
-                    onArchive = { onArchive(row) },
-                )
-            }
+    if (sections.today.isNotEmpty()) {
+        item(key = "header-today") { ZkSectionHeader("Today") }
+        items(sections.today, key = { "m:${it.issueKey}" }) { row ->
+            MentionRow(
+                row = row,
+                replica = replica,
+                now = now,
+                canWrite = canWrite,
+                onClick = { onOpen(row) },
+                onToggleRead = { onToggleRead(row) },
+                onArchive = { onArchive(row) },
+            )
         }
-        if (sections.earlier.isNotEmpty()) {
-            item(key = "header-earlier") { ZkSectionHeader("Earlier") }
-            items(sections.earlier, key = { "m:${it.issueKey}" }) { row ->
-                MentionRow(
-                    row = row,
-                    replica = replica,
-                    now = now,
-                    canWrite = canWrite,
-                    onClick = { onOpen(row) },
-                    onToggleRead = { onToggleRead(row) },
-                    onArchive = { onArchive(row) },
-                )
-            }
-        }
-        item(key = "pill-clearance") { PillClearance() }
     }
+    if (sections.earlier.isNotEmpty()) {
+        item(key = "header-earlier") { ZkSectionHeader("Earlier") }
+        items(sections.earlier, key = { "m:${it.issueKey}" }) { row ->
+            MentionRow(
+                row = row,
+                replica = replica,
+                now = now,
+                canWrite = canWrite,
+                onClick = { onOpen(row) },
+                onToggleRead = { onToggleRead(row) },
+                onArchive = { onArchive(row) },
+            )
+        }
+    }
+    item(key = "pill-clearance") { PillClearance() }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

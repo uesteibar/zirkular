@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -197,61 +198,94 @@ fun GroupedIssueList(
         modifier = modifier.fillMaxSize(),
         contentPadding = pillContentPadding(top = 4.dp),
     ) {
-        items(
+        groupedIssueListItems(
             items = items,
-            key = { it.itemKey },
-            contentType = { it::class },
-        ) { entry ->
-            when (entry) {
-                is GroupedListItem.GroupDivider -> {
-                    ZkDivider(Modifier.padding(top = 8.dp))
-                }
-                is GroupedListItem.LaneHeader -> {
-                    ListLaneHeader(
-                        lane = entry.lane,
-                        grouping = entry.grouping,
-                        view = view,
-                        count = entry.count,
-                        closed = entry.closed,
-                        onToggle = { onToggleLane(entry.lane.id) },
+            view = view,
+            marks = marks,
+            nowMs = nowMs,
+            showProjectIcon = showProjectIcon,
+            onToggleDone = onToggleDone,
+            onToggleCanceled = onToggleCanceled,
+            onToggleLane = onToggleLane,
+            onOpenIssue = onOpenIssue,
+            highlightedIssueKey = highlightedIssueKey,
+            onIssueLongPress = onIssueLongPress,
+        )
+    }
+}
+
+/**
+ * Emits flat virtualized grouped-issue items directly into a parent [LazyColumn] (such as
+ * [com.uesteibar.zirkular.ui.components.ZkLargeTitleScaffold]) so the page header, pinned
+ * controls, group headers, and issue rows share one continuous scroll surface.
+ */
+fun LazyListScope.groupedIssueListItems(
+    items: List<GroupedListItem>,
+    view: Replica,
+    marks: IssueMarksIndex,
+    nowMs: Long,
+    showProjectIcon: Boolean,
+    onToggleDone: () -> Unit,
+    onToggleCanceled: () -> Unit,
+    onToggleLane: (String) -> Unit,
+    onOpenIssue: (String) -> Unit,
+    highlightedIssueKey: String? = null,
+    onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
+) {
+    items(
+        items = items,
+        key = { it.itemKey },
+        contentType = { it::class },
+    ) { entry ->
+        when (entry) {
+            is GroupedListItem.GroupDivider -> {
+                ZkDivider(Modifier.padding(top = 8.dp))
+            }
+            is GroupedListItem.LaneHeader -> {
+                ListLaneHeader(
+                    lane = entry.lane,
+                    grouping = entry.grouping,
+                    view = view,
+                    count = entry.count,
+                    closed = entry.closed,
+                    onToggle = { onToggleLane(entry.lane.id) },
+                )
+            }
+            is GroupedListItem.StatusHeader -> {
+                StatusGroupHeader(
+                    status = entry.status,
+                    count = entry.count,
+                    collapsible = entry.collapsible,
+                    open = entry.open,
+                    recentDoneCount = entry.recentDoneCount,
+                    onToggle = if (entry.status == IssueStatus.Done.wire) onToggleDone else onToggleCanceled,
+                )
+            }
+            is GroupedListItem.IssueRow -> {
+                IssueRowItem(
+                    issue = entry.issue,
+                    view = view,
+                    marks = marks,
+                    nowMs = nowMs,
+                    showProjectIcon = showProjectIcon,
+                    onClick = { onOpenIssue(entry.issue.key) },
+                    highlighted = entry.issue.key == highlightedIssueKey,
+                    onLongPress = onIssueLongPress,
+                )
+            }
+            is GroupedListItem.ShowCanceledFooter -> {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button, onClick = onToggleCanceled)
+                        .padding(horizontal = ZkDimens.page, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ZkText(
+                        text = "Show ${entry.count} canceled",
+                        style = Zk.type.secondary,
+                        color = Zk.colors.t3,
                     )
-                }
-                is GroupedListItem.StatusHeader -> {
-                    StatusGroupHeader(
-                        status = entry.status,
-                        count = entry.count,
-                        collapsible = entry.collapsible,
-                        open = entry.open,
-                        recentDoneCount = entry.recentDoneCount,
-                        onToggle = if (entry.status == IssueStatus.Done.wire) onToggleDone else onToggleCanceled,
-                    )
-                }
-                is GroupedListItem.IssueRow -> {
-                    IssueRowItem(
-                        issue = entry.issue,
-                        view = view,
-                        marks = marks,
-                        nowMs = nowMs,
-                        showProjectIcon = showProjectIcon,
-                        onClick = { onOpenIssue(entry.issue.key) },
-                        highlighted = entry.issue.key == highlightedIssueKey,
-                        onLongPress = onIssueLongPress,
-                    )
-                }
-                is GroupedListItem.ShowCanceledFooter -> {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button, onClick = onToggleCanceled)
-                            .padding(horizontal = ZkDimens.page, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ZkText(
-                            text = "Show ${entry.count} canceled",
-                            style = Zk.type.secondary,
-                            color = Zk.colors.t3,
-                        )
-                    }
                 }
             }
         }

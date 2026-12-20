@@ -38,7 +38,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -230,7 +230,7 @@ fun IssueRowItem(
     val parentTitle = marks.parentTitleByChild[issue.key]
     val project = if (showProjectIcon) view.projects[issue.projectId] else null
 
-    var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val coordHolder = remember { RowCoordHolder() }
     val latestKey by rememberUpdatedState(issue.key)
     val latestOnLongPress by rememberUpdatedState(onLongPress)
 
@@ -238,7 +238,7 @@ fun IssueRowItem(
         Modifier
             .semantics {
                 onLongClick(label = "Issue actions") {
-                    val coords = rowCoords?.takeIf { it.isAttached } ?: return@onLongClick false
+                    val coords = coordHolder.coords?.takeIf { it.isAttached } ?: return@onLongClick false
                     val rect = coords.boundsInRoot()
                     latestOnLongPress?.invoke(CtxMenuAnchor(latestKey, rect, rect.center))
                     true
@@ -248,7 +248,7 @@ fun IssueRowItem(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val longPress = awaitIssueLongPress(down) ?: return@awaitEachGesture
-                    val coords = rowCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val coords = coordHolder.coords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     latestOnLongPress?.invoke(
                         CtxMenuAnchor(
@@ -274,7 +274,7 @@ fun IssueRowItem(
         modifier
             .fillMaxWidth()
             .heightIn(min = ZkDimens.row)
-            .onGloballyPositioned { rowCoords = it }
+            .onPlaced { coordHolder.coords = it }
             .then(if (highlighted) Modifier.background(c.sel) else Modifier)
             .then(longPressMod)
             .clickable(role = Role.Button, onClick = onClick)
@@ -332,3 +332,5 @@ fun IssueRowItem(
         }
     }
 }
+
+private class RowCoordHolder(var coords: LayoutCoordinates? = null)
