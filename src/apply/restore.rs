@@ -294,6 +294,7 @@ mod tests {
                         id: String::new(),
                         label: None,
                         placeholder: None,
+                        optional: false,
                     }],
                 },
                 T0,

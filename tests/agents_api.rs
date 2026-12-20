@@ -858,6 +858,45 @@ async fn an_answer_is_typed_per_block_and_a_wrong_one_says_what_fits() {
 }
 
 #[tokio::test]
+async fn an_optional_free_text_can_be_left_out_of_an_answer() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let key = ana.issue().await;
+    let (status, made) = forge
+        .post(
+            &format!("/api/issues/{key}/requests"),
+            json!({
+                "to": ana.id().await,
+                "title": "Merge now?",
+                "blocks": [
+                    {"type": "choice", "id": "pick", "options": [
+                        {"label": "Merge now", "recommended": true}, {"label": "Wait"}]},
+                    {"type": "free_text", "id": "note", "label": "Anything else you see (optional)", "optional": true}
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["request"]["blocks"][1]["optional"], true);
+    let id = made["request"]["id"].as_str().unwrap();
+    let (status, answered) = ana
+        .post(
+            &format!("/api/requests/{id}/answer"),
+            json!({"values": {"pick": {"type": "choice", "option": "1"}}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answered}");
+    let expected = json!({"pick": {"type": "choice", "option": "1", "label": "Merge now"}});
+    assert_eq!(answered["request"]["answer"]["values"], expected);
+    assert!(answered["request"]["answer"]["values"]
+        .get("note")
+        .is_none());
+    let (_, detail) = ana.get(&format!("/api/issues/{key}")).await;
+    assert_eq!(detail["requests"][0]["answer"]["values"], expected);
+}
+
+#[tokio::test]
 async fn the_asker_closes_a_request_over_rest_and_nobody_else_can() {
     let app = Client::new();
     let ana = app.human("Ana Ruiz", "ana@example.com").await;

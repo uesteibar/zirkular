@@ -91,6 +91,8 @@ struct AnswerSpec {
     fits: bool,
     /// Answer in own words instead of the controls.
     words: bool,
+    /// Leave out an optional free_text when the rest fits.
+    omit_optional: bool,
     pick: usize,
     approved: bool,
     text: Option<String>,
@@ -435,19 +437,23 @@ fn answer_spec() -> impl Strategy<Value = AnswerSpec> {
     (
         prop_oneof![4 => Just(true), 1 => Just(false)],
         prop_oneof![3 => Just(false), 1 => Just(true)],
+        any::<bool>(),
         0..4usize,
         any::<bool>(),
         prop::option::of(text()),
         prop::option::of(text()),
     )
-        .prop_map(|(fits, words, pick, approved, text, note)| AnswerSpec {
-            fits,
-            words,
-            pick,
-            approved,
-            text,
-            note,
-        })
+        .prop_map(
+            |(fits, words, omit_optional, pick, approved, text, note)| AnswerSpec {
+                fits,
+                words,
+                omit_optional,
+                pick,
+                approved,
+                text,
+                note,
+            },
+        )
 }
 
 fn email() -> impl Strategy<Value = String> {
@@ -1461,11 +1467,17 @@ fn request_blocks(
         Shape::Several => blocks.extend([
             json!({"type": "choice", "options": options}),
             json!({"type": "range", "id": "band", "min": 1, "max": 5}),
-            json!({"type": "free_text", "id": "why"}),
+            json!({"type": "free_text", "id": "why", "optional": true}),
         ]),
         Shape::Broken => blocks.push(json!({"type": "range", "min": 5, "max": 1})),
     }
     serde_json::from_value(Value::Array(blocks)).unwrap()
+}
+
+/// Whether `b` is a free_text left optional, read from its wire shape.
+fn is_optional_free_text(b: &Block) -> bool {
+    matches!(b, Block::FreeText { .. })
+        && serde_json::to_value(b).is_ok_and(|v| v["optional"] == true)
 }
 
 /// A value that fits the block, as far as the spec lets it.
@@ -1524,7 +1536,12 @@ fn answer_draft(world: &Snapshot, r: usize, answer: &AnswerSpec) -> AnswerDraft 
             values: asked
                 .blocks
                 .iter()
-                .filter_map(|b| Some((b.answer_id()?.to_string(), fitting_value(b, answer)?)))
+                .filter_map(|b| {
+                    if answer.omit_optional && is_optional_free_text(b) {
+                        return None;
+                    }
+                    Some((b.answer_id()?.to_string(), fitting_value(b, answer)?))
+                })
                 .collect(),
             words: None,
         },
@@ -1554,11 +1571,18 @@ fn fits(asked: &Request, answer: &Value) -> bool {
             !words.trim().is_empty() && !answering.iter().any(|b| b.is_approval())
         }
         (Some(values), None) => {
-            values.len() == answering.len()
+            let known = |key: &String| {
+                answering
+                    .iter()
+                    .any(|b| b.answer_id() == Some(key.as_str()))
+            };
+            values.keys().all(known)
                 && answering.iter().all(|b| {
-                    values
-                        .get(b.answer_id().unwrap())
-                        .is_some_and(|v| value_fits(b, v))
+                    let id = b.answer_id().unwrap();
+                    match values.get(id) {
+                        Some(v) => value_fits(b, v),
+                        None => is_optional_free_text(b),
+                    }
                 })
         }
         _ => false,
@@ -2414,12 +2438,14 @@ proptest! {
         }
     }
 
-    /// Law 20. Decisions: every answer is typed per answer block, or is the
-    /// human's own words; the log, the read model and the feed carry the same
-    /// answer. Every pending request takes the human's own words: as the answer,
-    /// or on an approval as the note of an approve or a reject, never alone.
-    /// A request shows only what its asker uploaded, and an upload is visible
-    /// to its uploader and to whoever can see an issue whose request shows it.
+    /// Law 20. Decisions: every answer is typed per required answer block (a
+    /// `free_text` with `optional: true` may be left out), or is the human's own
+    /// words; a request needs at least one required answer block; the log, the
+    /// read model and the feed carry the same answer. Every pending request
+    /// takes the human's own words: as the answer, or on an approval as the note
+    /// of an approve or a reject, never alone. A request shows only what its
+    /// asker uploaded, and an upload is visible to its uploader and to whoever
+    /// can see an issue whose request shows it.
     #[test]
     fn law_20_decisions(steps in steps()) {
         let store = run(&steps, |_, _| {});

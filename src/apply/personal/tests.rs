@@ -392,6 +392,7 @@ fn a_request_goes_only_to_a_human_who_can_see_the_issue() {
             id: String::new(),
             label: None,
             placeholder: None,
+            optional: false,
         }],
     };
     assert_eq!(

@@ -901,6 +901,57 @@ async fn an_agent_connects_works_an_issue_asks_and_reads_the_answer() {
 }
 
 #[tokio::test]
+async fn an_optional_free_text_can_be_left_out_of_an_answer() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+    let created = server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": project, "title": "Ship"}),
+        )
+        .await;
+    let key = created["issue"]["key"].as_str().unwrap().to_string();
+    let ana_id = my_id(&server, &ana).await;
+    let asked = server
+        .ok(
+            &forge,
+            "ask_human",
+            json!({
+                "key": key,
+                "to": ana_id,
+                "title": "Merge now?",
+                "blocks": [
+                    {"type": "choice", "id": "pick", "options": [
+                        {"label": "Merge now", "recommended": true}, {"label": "Wait"}]},
+                    {"type": "free_text", "id": "note", "label": "Anything else you see (optional)", "optional": true}
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(asked["request"]["blocks"][1]["optional"], true);
+    let id = asked["request"]["id"].as_str().unwrap();
+    let (status, answered) = server
+        .rest(
+            &ana,
+            "POST",
+            &format!("/api/requests/{id}/answer"),
+            Some(json!({"values": {"pick": {"type": "choice", "option": "1"}}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answered}");
+    let expected = json!({"pick": {"type": "choice", "option": "1", "label": "Merge now"}});
+    assert_eq!(answered["request"]["answer"]["values"], expected);
+    assert!(answered["request"]["answer"]["values"]
+        .get("note")
+        .is_none());
+    let issue = server.ok(&forge, "get_issue", json!({"key": key})).await;
+    assert_eq!(issue["requests"][0]["answer"]["values"], expected);
+}
+
+#[tokio::test]
 async fn a_signed_in_human_can_use_the_tools_with_the_session_cookie() {
     let server = Server::new();
     let ana = server.human("Ana", "ana@example.test").await;
@@ -2293,6 +2344,20 @@ async fn the_descriptions_say_what_an_agent_must_check_before_acting() {
             "approval",
             "draft"
         ]
+    );
+    let free_text = blocks["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["properties"]["type"]["const"] == "free_text")
+        .unwrap();
+    let optional = &free_text["properties"]["optional"];
+    assert_eq!(optional["type"], "boolean", "{optional}");
+    assert!(
+        optional["description"]
+            .as_str()
+            .is_some_and(|d| !d.trim().is_empty()),
+        "{optional}"
     );
 }
 

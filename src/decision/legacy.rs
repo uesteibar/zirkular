@@ -59,6 +59,7 @@ pub fn blocks(kind: &str, body: &str, options: &[Value]) -> Vec<Block> {
             id: FREE_TEXT.into(),
             label: None,
             placeholder: None,
+            optional: false,
         },
     });
     out

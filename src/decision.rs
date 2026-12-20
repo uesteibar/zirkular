@@ -141,6 +141,9 @@ pub enum Block {
         label: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placeholder: Option<String>,
+        /// The human may leave it empty: it then has no value in the answer. Say "(optional)" in the label so they know.
+        #[serde(default, skip_serializing_if = "is_false")]
+        optional: bool,
     },
     /// Approve or reject, with an optional note. The only answer block of its request.
     Approval {
@@ -734,10 +737,12 @@ fn checked_block(i: usize, block: Block) -> Result<Block> {
             id,
             label,
             placeholder,
+            optional,
         } => Block::FreeText {
             id: id_field(&id, fallback, at)?,
             label: short(&label, "label", MAX_LABEL_CHARS, at)?,
             placeholder: short(&placeholder, "placeholder", MAX_LABEL_CHARS, at)?,
+            optional,
         },
         Block::Approval { id, label } => Block::Approval {
             id: id_field(&id, fallback, at)?,
@@ -804,6 +809,14 @@ pub fn checked_blocks(blocks: Vec<Block>) -> Result<Vec<Block>> {
     if answers.is_empty() {
         return Err(invalid(
             "a request needs a block to answer: choice, multi, number, range, variants, free_text, approval or draft".into(),
+        ));
+    }
+    if answers
+        .iter()
+        .all(|b| matches!(b, Block::FreeText { optional: true, .. }))
+    {
+        return Err(invalid(
+            "a request needs at least one block to answer that is required; an optional free_text alone leaves nothing to answer".into(),
         ));
     }
     if answers.len() > MAX_ANSWER_BLOCKS {
@@ -1075,8 +1088,9 @@ fn fitted_value(id: &str, block: &Block, value: &BlockValue) -> Result<BlockValu
 }
 
 /// The answer as recorded, or why it does not fit the blocks: a value of the
-/// right type for every block to answer, or own words instead. An approval or
-/// a draft takes own words only as the note of its value.
+/// right type for every required block to answer (an optional `free_text` may
+/// be absent or blank and then has no value), or own words instead. An approval
+/// or a draft takes own words only as the note of its value.
 pub fn fitted_answer(blocks: &[Block], answer: &AnswerDraft) -> Result<AnswerDraft> {
     let words = answer
         .words
@@ -1112,12 +1126,21 @@ pub fn fitted_answer(blocks: &[Block], answer: &AnswerDraft) -> Result<AnswerDra
             }
             let mut values = BTreeMap::new();
             for (id, block) in by_id {
-                let value = answer.values.get(id).ok_or_else(|| {
-                    invalid(format!(
+                let optional = matches!(block, Block::FreeText { optional: true, .. });
+                let Some(value) = answer.values.get(id) else {
+                    if optional {
+                        continue;
+                    }
+                    return Err(invalid(format!(
                         "values.{id} is missing: every block to answer needs a value ({} {id:?})",
                         block.type_name()
-                    ))
-                })?;
+                    )));
+                };
+                if optional
+                    && matches!(value, BlockValue::FreeText { text } if text.trim().is_empty())
+                {
+                    continue;
+                }
                 values.insert(id.to_string(), fitted_value(id, block, value)?);
             }
             Ok(AnswerDraft {

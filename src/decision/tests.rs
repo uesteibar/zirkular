@@ -259,6 +259,125 @@ fn answers_must_sit_inside_their_blocks() {
 }
 
 #[test]
+fn a_free_text_may_be_marked_optional_and_old_blocks_stay_required() {
+    let optional = checked(json!([
+        {"type": "choice", "options": [{"label": "A"}, {"label": "B"}]},
+        {"type": "free_text", "id": "note", "label": "Anything else (optional)", "optional": true}
+    ]))
+    .unwrap();
+    assert!(matches!(&optional[1], Block::FreeText { .. }));
+    assert_eq!(
+        serde_json::to_value(&optional[1]).unwrap()["optional"],
+        true
+    );
+
+    let plain = blocks(json!([{"type": "free_text"}]));
+    assert!(matches!(&plain[0], Block::FreeText { .. }));
+    assert!(serde_json::to_value(&plain[0])
+        .unwrap()
+        .get("optional")
+        .is_none());
+}
+
+#[test]
+fn a_request_needs_at_least_one_required_answer_block() {
+    assert_eq!(
+        refusal(json!([{"type": "free_text", "id": "why", "optional": true}])),
+        "a request needs at least one block to answer that is required; an optional free_text alone leaves nothing to answer"
+    );
+    assert_eq!(
+        refusal(json!([
+            {"type": "free_text", "id": "why", "optional": true},
+            {"type": "free_text", "id": "when", "optional": true}
+        ])),
+        "a request needs at least one block to answer that is required; an optional free_text alone leaves nothing to answer"
+    );
+    assert!(checked(json!([
+        {"type": "choice", "options": [{"label": "A"}, {"label": "B"}]},
+        {"type": "free_text", "id": "note", "optional": true}
+    ]))
+    .is_ok());
+}
+
+fn optional_with_choice() -> Value {
+    json!([
+        {"type": "choice", "id": "pick", "options": [{"label": "A"}, {"label": "B"}]},
+        {"type": "free_text", "id": "note", "optional": true}
+    ])
+}
+
+#[test]
+fn an_optional_free_text_may_be_missing_blank_or_written() {
+    let blocks_json = optional_with_choice();
+    let pick = json!({"type": "choice", "option": "1"});
+    let missing = fit(blocks_json.clone(), json!({"values": {"pick": pick}})).unwrap();
+    assert_eq!(
+        serde_json::to_value(&missing).unwrap(),
+        json!({"values": {"pick": {"type": "choice", "option": "1", "label": "A"}}})
+    );
+
+    let blank = fit(
+        blocks_json.clone(),
+        json!({"values": {
+            "pick": pick,
+            "note": {"type": "free_text", "text": "  \n\t "}
+        }}),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&blank).unwrap(),
+        json!({"values": {"pick": {"type": "choice", "option": "1", "label": "A"}}})
+    );
+
+    let wrong = fit_refusal(
+        blocks_json.clone(),
+        json!({"values": {
+            "pick": pick,
+            "note": {"type": "choice", "option": "1"}
+        }}),
+    );
+    assert!(
+        wrong.contains("values.note is a free_text block"),
+        "{wrong}"
+    );
+
+    let written = fit(
+        blocks_json,
+        json!({"values": {
+            "pick": pick,
+            "note": {"type": "free_text", "text": "  slow down  "}
+        }}),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&written).unwrap(),
+        json!({"values": {
+            "pick": {"type": "choice", "option": "1", "label": "A"},
+            "note": {"type": "free_text", "text": "slow down"}
+        }})
+    );
+}
+
+#[test]
+fn a_required_free_text_is_still_refused_when_missing_or_blank() {
+    let blocks_json = json!([
+        {"type": "choice", "id": "pick", "options": [{"label": "A"}, {"label": "B"}]},
+        {"type": "free_text", "id": "why"}
+    ]);
+    let pick = json!({"type": "choice", "option": "1"});
+    let missing = fit_refusal(blocks_json.clone(), json!({"values": {"pick": pick}}));
+    assert!(missing.contains("values.why is missing"), "{missing}");
+    let blank = fit_refusal(
+        blocks_json,
+        json!({"values": {
+            "pick": pick,
+            "why": {"type": "free_text", "text": "   "}
+        }}),
+    );
+    assert!(blank.contains("values.why: text is required"), "{blank}");
+}
+
+#[test]
 fn own_words_answer_any_request_but_an_approval() {
     assert_eq!(
         fit(choice(), json!({"words": "  neither, ask Ana  "})).unwrap(),
