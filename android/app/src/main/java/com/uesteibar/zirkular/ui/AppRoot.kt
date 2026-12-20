@@ -48,6 +48,8 @@ fun AppRoot(app: ZirkularApp) {
                         session = s.session,
                         replica = app.replica,
                         writes = app.writes,
+                        api = app.sessions.api,
+                        onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
                         onSignOut = { app.scope.launch { app.sessions.signOut() } },
                     )
                 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,15 +17,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.debug.SyncDebugScreen
 import com.uesteibar.zirkular.gallery.ComponentsGallery
@@ -32,13 +37,23 @@ import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.StoredSession
+import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
+import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
 import com.uesteibar.zirkular.ui.components.ZkNavBar
 import com.uesteibar.zirkular.ui.components.ZkOfflineBanner
 import com.uesteibar.zirkular.ui.components.ZkPillTab
+import com.uesteibar.zirkular.ui.components.ZkToastHost
+import com.uesteibar.zirkular.ui.components.ZkTopBar
+import com.uesteibar.zirkular.ui.components.rememberZkToastState
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.members.ConnectAgentSheet
+import com.uesteibar.zirkular.ui.members.InviteHumanSheet
+import com.uesteibar.zirkular.ui.members.MemberScreen
+import com.uesteibar.zirkular.ui.members.MembersScreen
+import com.uesteibar.zirkular.ui.members.ProjectAgentsRoute
 import com.uesteibar.zirkular.ui.theme.Zk
 import kotlinx.coroutines.launch
 
@@ -50,17 +65,35 @@ fun Shell(
     session: StoredSession,
     replica: ReplicaStore,
     writes: ReplicaWrites,
+    api: ZirkularApi,
+    onRefreshSession: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
-    val place = Place.of(entry?.destination?.route) ?: Place.start
+    val route = entry?.destination?.route
+    val place = Place.of(route) ?: when {
+        route?.startsWith("member/") == true -> Place.Members
+        route?.startsWith("project/") == true -> Place.Projects
+        else -> Place.start
+    }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var connectAgentOpen by rememberSaveable { mutableStateOf(false) }
+    var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
+    var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
+    val toastState = rememberZkToastState()
     val replicaState by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    fun showToast(message: String, onUndo: (() -> Unit)? = null) {
+        if (onUndo != null) toastState.showUndo(message, onUndo) else toastState.show(message)
+    }
     fun go(to: Place) {
         menuOpen = false
-        nav.goTo(to)
+        when (to) {
+            Place.ConnectAgent -> connectAgentOpen = true
+            Place.InviteHuman -> inviteHumanOpen = true
+            else -> nav.goTo(to)
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
@@ -90,15 +123,125 @@ fun Shell(
                         composable(p.route) {
                             when (p) {
                                 Place.Search -> SearchPage()
+                                Place.Members -> MembersScreen(
+                                    meId = session.member.id,
+                                    replica = replica,
+                                    onOpenMember = { id -> nav.navigate("member/$id") },
+                                    onInviteHuman = { inviteHumanOpen = true },
+                                    onConnectAgent = { connectAgentOpen = true },
+                                )
+                                Place.Profile -> MemberScreen(
+                                    memberId = session.member.id,
+                                    meId = session.member.id,
+                                    pushed = false,
+                                    credentials = session.credentials,
+                                    replica = replica,
+                                    writes = writes,
+                                    api = api,
+                                    onBack = { nav.popBackStack() },
+                                    onOpenIssue = { key -> nav.navigate("issue/$key") },
+                                    onOpenRequest = { id -> nav.navigate("request/$id") },
+                                    onRevoked = {},
+                                    onProfileUpdated = onRefreshSession,
+                                    onSignOut = onSignOut,
+                                    onToast = ::showToast,
+                                )
+                                Place.ConnectAgent -> ConnectAgentSheet(
+                                    visible = true,
+                                    credentials = session.credentials,
+                                    replica = replica,
+                                    api = api,
+                                    onOpenMember = { id -> nav.navigate("member/$id") },
+                                    onToast = { showToast(it) },
+                                    onDismiss = { nav.popBackStack() },
+                                )
+                                Place.InviteHuman -> InviteHumanSheet(
+                                    visible = true,
+                                    credentials = session.credentials,
+                                    api = api,
+                                    writeRefusedReason = replicaState.writeRefusedReason,
+                                    onToast = { showToast(it) },
+                                    onDismiss = { nav.popBackStack() },
+                                )
                                 Place.Components -> ComponentsGallery()
-                                Place.SyncDebugPage -> SyncDebugScreen(replica, writes)
+                                Place.SyncDebugPage -> SyncDebugScreen(
+                                    replica = replica,
+                                    writes = writes,
+                                    onOpenRoute = { target -> nav.navigate(target) },
+                                )
                                 else -> PlaceholderPage(p)
                             }
+                        }
+                    }
+                    composable(
+                        route = "member/{id}",
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val id = backStackEntry.arguments?.getString("id").orEmpty()
+                        MemberScreen(
+                            memberId = id,
+                            meId = session.member.id,
+                            pushed = true,
+                            credentials = session.credentials,
+                            replica = replica,
+                            writes = writes,
+                            api = api,
+                            onBack = { nav.popBackStack() },
+                            onOpenIssue = { key -> nav.navigate("issue/$key") },
+                            onOpenRequest = { reqId -> nav.navigate("request/$reqId") },
+                            onRevoked = { m ->
+                                nav.popBackStack()
+                                showToast("${m.short} is signed out")
+                            },
+                            onProfileUpdated = onRefreshSession,
+                            onSignOut = onSignOut,
+                            onToast = ::showToast,
+                        )
+                    }
+                    composable(
+                        route = "project/{id}/agents",
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val id = backStackEntry.arguments?.getString("id").orEmpty()
+                        ProjectAgentsRoute(
+                            projectId = id,
+                            meId = session.member.id,
+                            replica = replica,
+                            writes = writes,
+                            toastState = toastState,
+                            onDismiss = { nav.popBackStack() },
+                            writeScope = scope,
+                        )
+                    }
+                    composable(
+                        route = "issue/{key}",
+                        arguments = listOf(navArgument("key") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val key = backStackEntry.arguments?.getString("key").orEmpty()
+                        Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
+                            ZkTopBar(onBack = { nav.popBackStack() })
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                ZkEmptyState(ZkIcons.CircleDot, "Issue $key comes in ZIR-85")
+                            }
+                            PillClearance()
+                        }
+                    }
+                    composable(
+                        route = "request/{id}",
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                    ) {
+                        Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
+                            ZkTopBar(onBack = { nav.popBackStack() })
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                ZkEmptyState(ZkIcons.Inbox, "Request comes in ZIR-87")
+                            }
+                            PillClearance()
                         }
                     }
                 }
             }
         }
+        ZkToastHost(toastState, Modifier.align(Alignment.BottomCenter))
         ZkNavBar(
             tabs = TABS,
             selectedKey = place.route.takeIf { place.slot == Place.Slot.Tab },
@@ -109,7 +252,7 @@ fun Shell(
             searchSelected = place == Place.Search,
             menuIcon = place.icon.takeIf { place.slot == Place.Slot.Menu },
         ) {
-            val member = session.member
+            val member = replicaState.view.members[session.member.id] ?: session.member
             ZkMenuHeader(
                 title = member.name,
                 subtitle = ServerUrl.display(session.server),
@@ -122,7 +265,7 @@ fun Shell(
             MenuRow(Place.Profile, place, ::go)
             ZkMenuRow(ZkIcons.LogOut, "Sign out", onClick = {
                 menuOpen = false
-                onSignOut()
+                signOutConfirmOpen = true
             })
             if (Place.Components.available) {
                 MenuRow(Place.Components, place, ::go)
@@ -131,6 +274,34 @@ fun Shell(
                 MenuRow(Place.SyncDebugPage, place, ::go)
             }
         }
+        ConnectAgentSheet(
+            visible = connectAgentOpen,
+            credentials = session.credentials,
+            replica = replica,
+            api = api,
+            onOpenMember = { id -> nav.navigate("member/$id") },
+            onToast = { showToast(it) },
+            onDismiss = { connectAgentOpen = false },
+        )
+        InviteHumanSheet(
+            visible = inviteHumanOpen,
+            credentials = session.credentials,
+            api = api,
+            writeRefusedReason = replicaState.writeRefusedReason,
+            onToast = { showToast(it) },
+            onDismiss = { inviteHumanOpen = false },
+        )
+        ZkConfirmSheet(
+            visible = signOutConfirmOpen,
+            title = "Sign out?",
+            message = "This phone forgets its token. To sign in again, scan a pairing code from Zirkular on the web.",
+            confirmLabel = "Sign out",
+            onConfirm = {
+                signOutConfirmOpen = false
+                onSignOut()
+            },
+            onDismiss = { signOutConfirmOpen = false },
+        )
     }
 }
 

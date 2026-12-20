@@ -58,6 +58,7 @@ object SyncDebug {
 fun SyncDebugScreen(
     replica: ReplicaStore,
     writes: ReplicaWrites,
+    onOpenRoute: (String) -> Unit = {},
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -168,6 +169,22 @@ fun SyncDebugScreen(
                         style = Zk.type.mono,
                         color = Zk.colors.t2,
                         maxLines = 16,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            SectionHeading("Project agent access (ZIR-88)")
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                state.view.projects.values.sortedBy { it.createdAt }.forEach { project ->
+                    ZkButton(
+                        label = "${project.key} agents",
+                        onClick = { onOpenRoute("project/${project.id}/agents") },
+                        kind = ZkButtonKind.Secondary,
                     )
                 }
             }

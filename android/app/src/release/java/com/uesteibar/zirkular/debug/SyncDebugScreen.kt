@@ -13,4 +13,5 @@ object SyncDebug {
 fun SyncDebugScreen(
     replica: ReplicaStore,
     writes: ReplicaWrites,
+    onOpenRoute: (String) -> Unit = {},
 ) = Unit
