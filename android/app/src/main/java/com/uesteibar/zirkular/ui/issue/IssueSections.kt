@@ -1,0 +1,176 @@
+package com.uesteibar.zirkular.ui.issue
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.IssueFile
+import com.uesteibar.zirkular.replica.MediaKind
+import com.uesteibar.zirkular.replica.formatSize
+import com.uesteibar.zirkular.replica.mediaKind
+import com.uesteibar.zirkular.replica.mentionsOf
+import com.uesteibar.zirkular.replica.progress
+import com.uesteibar.zirkular.replica.referencedFileIds
+import com.uesteibar.zirkular.replica.relationsOf
+import com.uesteibar.zirkular.replica.subIssues
+import com.uesteibar.zirkular.replica.visibleFiles
+import com.uesteibar.zirkular.ui.components.ZkButton
+import com.uesteibar.zirkular.ui.components.ZkButtonKind
+import com.uesteibar.zirkular.ui.components.ZkIconButton
+import com.uesteibar.zirkular.ui.components.ZkButtonLook
+import com.uesteibar.zirkular.ui.components.ZkSectionHeader
+import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.files.FileMedia
+import com.uesteibar.zirkular.ui.icons.StatusGlyph
+import com.uesteibar.zirkular.ui.icons.ZkIcon
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.markdown.Markdown
+import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
+
+private const val ADD_DESCRIPTION = "Add description…"
+
+private fun statusOf(wire: String) = IssueStatus.entries.firstOrNull { it.wire == wire } ?: IssueStatus.Backlog
+
+/** The description, read as Markdown. A tap turns it into a plain text editor that saves on Save. */
+@Composable
+fun DescriptionSection(issue: Issue, ctx: IssueContext, onSave: (String) -> Unit, modifier: Modifier = Modifier) {
+    var editing by remember(issue.key) { mutableStateOf(false) }
+    var draft by remember(issue.key) { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    if (editing) {
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        Column(modifier.fillMaxWidth().padding(horizontal = ZkDimens.page), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlainTextArea(draft, { draft = it }, ADD_DESCRIPTION, Modifier.fillMaxWidth(), minLines = 4, focusRequester = focus)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                ZkButton("Cancel", { editing = false }, kind = ZkButtonKind.Text)
+                ZkButton("Save", { onSave(draft.trim()); editing = false }, enabled = ctx.canWrite && draft.trim() != issue.description.trim())
+            }
+        }
+        return
+    }
+    val open = { if (ctx.canWrite) { draft = issue.description; editing = true } }
+    Box(modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = ctx.canWrite, role = Role.Button, onClick = { open() }).padding(horizontal = ZkDimens.page, vertical = 4.dp)) {
+        if (issue.description.isBlank()) {
+            ZkText(ADD_DESCRIPTION, color = Zk.colors.t4)
+        } else {
+            Markdown(issue.description, ctx.r, ctx.credentials, ctx.nav.links)
+        }
+    }
+}
+
+@Composable
+private fun IssueLine(key: String, ctx: IssueContext, modifier: Modifier = Modifier) {
+    val issue = ctx.r.issues[key]
+    Row(
+        modifier.fillMaxWidth().heightIn(min = ZkDimens.row).clickable(role = Role.Button) { ctx.nav.issue(key) }.padding(horizontal = ZkDimens.page, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (issue != null) StatusGlyph(statusOf(issue.status), size = 18.dp)
+        ZkText(issue?.title ?: key, Modifier.weight(1f))
+        ZkText(key, style = Zk.type.secondary, color = Zk.colors.t4)
+    }
+}
+
+/** Sub-issues, with how many are finished. */
+@Composable
+fun SubIssues(issue: Issue, ctx: IssueContext) {
+    val subs = subIssues(ctx.r, issue.key).filter { it in ctx.r.issues }
+    if (subs.isEmpty()) return
+    val p = progress(ctx.r, issue.key)
+    ZkSectionHeader("Sub-issues", count = p?.let { null }, trailing = p?.let { { ZkText("${it.done}/${it.total}", Modifier.padding(end = 12.dp), style = Zk.type.secondary, color = Zk.colors.t3) } })
+    subs.forEach { IssueLine(it, ctx) }
+}
+
+/** Blocks, blocked by, related and duplicates: each group under its own small header. */
+@Composable
+fun Relations(issue: Issue, ctx: IssueContext) {
+    val rel = relationsOf(ctx.r, issue.key)
+    listOf(
+        "Blocked by" to rel.blockedBy,
+        "Blocks" to rel.blocks,
+        "Related" to rel.related,
+        "Duplicate of" to rel.duplicateOf,
+        "Duplicated by" to rel.duplicatedBy,
+    ).forEach { (title, keys) ->
+        val shown = keys.filter { it in ctx.r.issues }
+        if (shown.isEmpty()) return@forEach
+        ZkSectionHeader(title)
+        shown.forEach { IssueLine(it, ctx) }
+    }
+}
+
+/** The issues that name this one in their text. */
+@Composable
+fun MentionedIn(issue: Issue, ctx: IssueContext) {
+    val from = mentionsOf(ctx.r, issue.key).map { it.from }.distinct()
+    if (from.isEmpty()) return
+    ZkSectionHeader("Mentioned in")
+    from.forEach { IssueLine(it, ctx) }
+}
+
+/** The issue's own files, apart from those its description already shows. */
+@Composable
+fun Attachments(issue: Issue, ctx: IssueContext, onDownload: (IssueFile) -> Unit, onRemove: (IssueFile) -> Unit) {
+    val inText = referencedFileIds(issue.description)
+    val files = visibleFiles(ctx.r.files, issue.key, emptySet()).filter { it.commentId == null && it.id !in inText }
+    if (files.isEmpty()) return
+    ZkSectionHeader("Files", count = files.size)
+    files.forEach { file ->
+        if (mediaKind(file) != null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = ZkDimens.page, vertical = 6.dp)) {
+                FileMedia(file, file.name, ctx.credentials, ctx.nav.picture)
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = ZkDimens.row).clickable(role = Role.Button) { onDownload(file) }.padding(start = ZkDimens.page, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ZkIcon(ZkIcons.FileText, tint = Zk.colors.t2)
+                Column(Modifier.weight(1f)) {
+                    ZkText(file.name)
+                    ZkText(formatSize(file.size), style = Zk.type.secondary, color = Zk.colors.t3)
+                }
+                ZkIconButton(ZkIcons.X, "Remove ${file.name}", { onRemove(file) }, look = ZkButtonLook.Plain, size = 44.dp, iconSize = 18.dp, enabled = ctx.canWrite)
+            }
+        }
+    }
+}
+
+/** Linked pull requests, each opening in the browser, with a way to unlink. */
+@Composable
+fun PullRequests(issue: Issue, ctx: IssueContext, onUnlink: (String) -> Unit) {
+    if (issue.pullRequests.isEmpty()) return
+    ZkSectionHeader("Pull requests", count = issue.pullRequests.size)
+    issue.pullRequests.forEach { url ->
+        val pr = describePullRequest(url)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = ZkDimens.row).clickable(role = Role.Button) { ctx.nav.url(url) }.padding(start = ZkDimens.page, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ZkIcon(ZkIcons.Link, tint = Zk.colors.t2)
+            ZkText(pr.label, Modifier.weight(1f))
+            ZkIconButton(ZkIcons.X, "Unlink ${pr.label}", { onUnlink(url) }, look = ZkButtonLook.Plain, size = 44.dp, iconSize = 18.dp, enabled = ctx.canWrite)
+        }
+    }
+}
