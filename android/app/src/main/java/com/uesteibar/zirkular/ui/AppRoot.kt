@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 fun AppRoot(app: ZirkularApp) {
     val state by app.sessions.state.collectAsStateWithLifecycle()
     val link by app.pendingLink.collectAsStateWithLifecycle()
+    val issueLink by app.pendingIssue.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
         when (val s = state) {
             SessionState.Loading -> Unit
@@ -51,6 +52,8 @@ fun AppRoot(app: ZirkularApp) {
                         api = app.sessions.api,
                         onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
                         onSignOut = { app.scope.launch { app.sessions.signOut() } },
+                        openIssue = issueLink,
+                        onIssueOpened = { app.pendingIssue.value = null },
                     )
                 }
                 PairLinkSheet(links)

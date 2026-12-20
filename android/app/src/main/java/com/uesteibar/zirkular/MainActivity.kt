@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.ui.AppRoot
+import com.uesteibar.zirkular.ui.issue.ISSUE_LINK_HOST
 import com.uesteibar.zirkular.ui.theme.ZkTheme
 
 class MainActivity : ComponentActivity() {
@@ -28,7 +29,12 @@ class MainActivity : ComponentActivity() {
 
     private fun takeLink(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
-        intent.dataString?.let { app.pendingLink.value = it }
+        val uri = intent.data ?: return
+        if (uri.host == ISSUE_LINK_HOST) {
+            uri.lastPathSegment?.let { app.pendingIssue.value = it }
+        } else {
+            intent.dataString?.let { app.pendingLink.value = it }
+        }
     }
 
     /** The system splash stays up until the stored session has been read, so Connect never flashes. */

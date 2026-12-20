@@ -62,6 +62,9 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     /** The text of a `zirkular://pair` link that opened the app, until Connect takes it. */
     val pendingLink = MutableStateFlow<String?>(null)
 
+    /** The key of an issue a `zirkular://issue/KEY` link asks for, until the shell opens it. */
+    val pendingIssue = MutableStateFlow<String?>(null)
+
     override fun onCreate() {
         super.onCreate()
         registerForegroundObserver()

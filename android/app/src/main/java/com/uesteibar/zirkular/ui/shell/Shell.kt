@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -58,8 +62,15 @@ import com.uesteibar.zirkular.ui.members.InviteHumanSheet
 import com.uesteibar.zirkular.ui.members.MemberScreen
 import com.uesteibar.zirkular.ui.members.MembersScreen
 import com.uesteibar.zirkular.ui.members.ProjectAgentsRoute
+import com.uesteibar.zirkular.ui.issue.issueRoute
+import com.uesteibar.zirkular.ui.issue.ISSUE_ROUTE_PATTERN
+import com.uesteibar.zirkular.ui.issue.IssueNavTargets
+import com.uesteibar.zirkular.ui.issue.IssueScreen
 import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlinx.coroutines.launch
+
+private val ISSUE_TOAST_CLEARANCE = 84.dp
 
 private val TABS = Place.tabs.map { ZkPillTab(it.route, it.label, it.icon) }
 
@@ -72,8 +83,11 @@ fun Shell(
     api: ZirkularApi,
     onRefreshSession: () -> Unit,
     onSignOut: () -> Unit,
+    openIssue: String? = null,
+    onIssueOpened: () -> Unit = {},
 ) {
     val nav = rememberNavController()
+    val uri = LocalUriHandler.current
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val place = Place.of(route) ?: when {
@@ -81,6 +95,7 @@ fun Shell(
         route?.startsWith("project/") == true -> Place.Projects
         else -> Place.start
     }
+    val onIssue = route == ISSUE_ROUTE_PATTERN
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var connectAgentOpen by rememberSaveable { mutableStateOf(false) }
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
@@ -98,6 +113,17 @@ fun Shell(
             Place.ConnectAgent -> connectAgentOpen = true
             Place.InviteHuman -> inviteHumanOpen = true
             else -> nav.goTo(to)
+        }
+    }
+
+    // A route another slice has not built yet is not in the graph: say so instead of crashing.
+    fun open(route: String) {
+        runCatching { nav.navigate(route) }.onFailure { toastState.show("That page is not ready yet") }
+    }
+    LaunchedEffect(openIssue) {
+        if (openIssue != null) {
+            open(issueRoute(openIssue))
+            onIssueOpened()
         }
     }
 
@@ -124,6 +150,23 @@ fun Shell(
                     enterTransition = { fadeIn(tween(160)) },
                     exitTransition = { fadeOut(tween(120)) },
                 ) {
+                    composable(ISSUE_ROUTE_PATTERN) { back ->
+                        val key = back.arguments?.getString("key").orEmpty()
+                        IssueScreen(
+                            key = key,
+                            replica = replica,
+                            writes = writes,
+                            toasts = toastState.asToaster(),
+                            nav = IssueNavTargets(
+                                member = { open("member/$it") },
+                                project = { open("project/$it") },
+                                issue = { open(issueRoute(it)) },
+                                request = { open("request/$it") },
+                                url = { runCatching { uri.openUri(it) } },
+                            ),
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
                     Place.entries.filter { it.available }.forEach { p ->
                         composable(p.route) {
                             when (p) {
@@ -306,8 +349,12 @@ fun Shell(
                 }
             }
         }
-        ZkToastHost(toastState, Modifier.align(Alignment.BottomCenter))
-        ZkNavBar(
+        ZkToastHost(
+            toastState,
+            Modifier.align(Alignment.BottomCenter).imePadding(),
+            bottomPadding = if (onIssue) ISSUE_TOAST_CLEARANCE else ZkDimens.pill + ZkDimens.pillLift + 16.dp,
+        )
+        if (!onIssue) ZkNavBar(
             tabs = TABS,
             selectedKey = place.route.takeIf { place.slot == Place.Slot.Tab },
             onSelect = { tab -> Place.of(tab.key)?.let(::go) },
