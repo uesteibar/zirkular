@@ -476,7 +476,7 @@ private fun DecisionEntryRow(
                     val ans = req.answer
 
                     if (asker != null) {
-                        ZkAvatar(asker.avatar, asker.isAgent, size = 32.dp, image = asker.avatarImage)
+                        ZkAvatar(asker, size = 32.dp)
                     } else {
                         ZkAvatar("?", isAgent = true, size = 32.dp)
                     }
@@ -559,7 +559,7 @@ private fun DecisionEntryRow(
                     }
 
                     if (firstAsker != null) {
-                        ZkAvatar(firstAsker.avatar, firstAsker.isAgent, size = 32.dp, image = firstAsker.avatarImage)
+                        ZkAvatar(firstAsker, size = 32.dp)
                     } else {
                         ZkAvatar("?", isAgent = true, size = 32.dp)
                     }
@@ -729,7 +729,7 @@ private fun MentionRow(
             verticalAlignment = Alignment.Top,
         ) {
             if (actor != null) {
-                ZkAvatar(actor.avatar, actor.isAgent, size = 32.dp, image = actor.avatarImage)
+                ZkAvatar(actor, size = 32.dp)
             } else {
                 ZkAvatar("?", isAgent = false, size = 32.dp)
             }

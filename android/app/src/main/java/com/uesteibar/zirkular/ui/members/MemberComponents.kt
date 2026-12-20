@@ -3,8 +3,6 @@ package com.uesteibar.zirkular.ui.members
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -19,9 +17,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -62,27 +58,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkOverlay
 import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkText
-import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -142,52 +132,6 @@ internal object MemberIcons {
         }
         return builder.build()
     }
-}
-
-/**
- * Member avatar that delegates to shared [ZkAvatar] and also renders custom `avatarImage` pictures
- * on agent rounded-square tiles (matching `web/src/ui/people.tsx` and the approved ZIR-88 demo).
- */
-@Composable
-internal fun MemberAvatar(
-    member: Member,
-    size: Dp = 34.dp,
-    modifier: Modifier = Modifier,
-) {
-    if (member.isAgent && !member.avatarImage.isNullOrBlank()) {
-        val bitmap = remember(member.avatarImage) { decodeAgentImage(member.avatarImage) }
-        if (bitmap != null) {
-            val c = Zk.colors
-            val shape = RoundedCornerShape(size * 0.28f)
-            Box(
-                modifier
-                    .size(size)
-                    .clip(shape)
-                    .background(c.surface)
-                    .border(1.dp, c.line, shape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
-            return
-        }
-    }
-    ZkAvatar(
-        avatar = member.avatar,
-        isAgent = member.isAgent,
-        modifier = modifier,
-        size = size,
-        image = member.avatarImage,
-    )
-}
-
-private fun decodeAgentImage(uri: String): ImageBitmap? {
-    val comma = uri.indexOf(',')
-    if (!uri.startsWith("data:") || comma < 0 || !uri.substring(0, comma).endsWith(";base64")) return null
-    return runCatching {
-        val bytes = Base64.decode(uri.substring(comma + 1), Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-    }.getOrNull()
 }
 
 /**

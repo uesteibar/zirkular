@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.api.ConnectCode
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.ZirkularApi
+import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.ui.components.ZkButton
 import com.uesteibar.zirkular.ui.components.ZkButtonKind
@@ -145,7 +146,7 @@ fun ConnectAgentSheet(
                     Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    MemberAvatar(joined, size = 76.dp)
+                    ZkAvatar(joined, size = 76.dp)
                     Spacer(Modifier.height(14.dp))
                     ZkText("${joined.name} is connected", style = Zk.type.headline, align = TextAlign.Center, maxLines = 2)
                     Spacer(Modifier.height(6.dp))

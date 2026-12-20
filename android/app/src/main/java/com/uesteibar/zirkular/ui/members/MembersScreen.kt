@@ -33,6 +33,7 @@ import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkTopBar
+import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.shell.PillClearance
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -154,7 +155,7 @@ private fun MemberListRow(
         subtitle = memberRowSubtitle(replica, member, meId, now),
         leading = {
             Box(Modifier.padding(end = 12.dp)) {
-                MemberAvatar(member, size = 34.dp)
+                ZkAvatar(member, size = 34.dp)
             }
         },
         trailing = if (waiting > 0) {

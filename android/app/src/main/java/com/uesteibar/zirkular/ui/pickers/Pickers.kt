@@ -267,7 +267,7 @@ private fun LazyListScope.memberGroup(title: String, members: List<Member>, issu
             m.name,
             onClick = { pick(m.id); onDismiss() },
             selected = issue.assigneeId == m.id,
-            leading = { ZkAvatar(m.avatar, m.isAgent, size = 22.dp, image = m.avatarImage) },
+            leading = { ZkAvatar(m, size = 22.dp) },
         )
     }
 }

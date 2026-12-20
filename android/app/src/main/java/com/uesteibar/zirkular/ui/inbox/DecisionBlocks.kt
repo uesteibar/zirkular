@@ -1603,7 +1603,7 @@ fun AnsweredRequestView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (by != null) ZkAvatar(by.avatar, by.isAgent, size = 20.dp, image = by.avatarImage)
+            if (by != null) ZkAvatar(by, size = 20.dp)
             val whoText = when {
                 answer.via == Answer.VIA_ELSEWHERE -> {
                     val where = answer.where?.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
@@ -1736,7 +1736,7 @@ fun AnsweredRequestView(
         ) {
             ZkText("In ${request.issueKey}’s activity", style = Zk.type.caption, color = c.t4)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                if (by != null) ZkAvatar(by.avatar, by.isAgent, size = 20.dp, image = by.avatarImage)
+                if (by != null) ZkAvatar(by, size = 20.dp)
                 val summary = summarize(request, answer).take(90)
                 ZkText(
                     "${by?.short ?: "You"} answered ${from?.short ?: "the agent"}: ${request.title} → $summary",

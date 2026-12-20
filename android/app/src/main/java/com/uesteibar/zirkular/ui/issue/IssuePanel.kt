@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +73,7 @@ fun PropertyPanel(issue: Issue, ctx: IssueContext, actions: IssueActions, onOpen
                 label = assignee?.short ?: "Assignee",
                 placeholder = assignee == null,
                 icon = if (assignee == null) ZkIcons.UserRound else null,
-                leading = assignee?.let { { ZkAvatar(it.avatar, it.isAgent, size = 18.dp, image = it.avatarImage) } },
+                leading = assignee?.let { { ZkAvatar(it, size = 18.dp) } },
             )
             ZkChip({ onOpen(Property.Epic) }, label = epic?.name ?: "Epic", placeholder = epic == null, icon = ZkIcons.Layers)
             ZkChip({ onOpen(Property.Labels) }, label = labelsText(issue.labels), placeholder = issue.labels.isEmpty(), icon = ZkIcons.Tag)
@@ -140,8 +141,9 @@ private fun ClaimRows(issue: Issue, ctx: IssueContext, actions: IssueActions) {
     val canAct = ctx.iAmHuman && ctx.canWrite
     if (claim != null) {
         val stale = isStale(claim, ctx.now)
+        val holder = ctx.r.members[claim.member]
         val label = listOfNotNull(
-            "Handled by ${ctx.r.members[claim.member]?.short ?: "someone"}",
+            "Handled by ${holder?.short ?: "someone"}",
             claim.label?.takeIf { it.isNotEmpty() },
         ).joinToString(" · ")
         PanelLine(
@@ -149,6 +151,15 @@ private fun ClaimRows(issue: Issue, ctx: IssueContext, actions: IssueActions) {
             fixed = "renewed ${relLong(claim.renewedAt, ctx.now)}",
             muted = stale,
             tag = if (stale) "Stale" else null,
+            leading = holder?.let { m ->
+                {
+                    ZkAvatar(
+                        m,
+                        modifier = if (stale) Modifier.alpha(0.55f) else Modifier,
+                        size = 16.dp,
+                    )
+                }
+            },
             action = if (canAct) "Release" to { actions.release(issue.key) } else null,
         )
     }
@@ -168,12 +179,17 @@ private fun PanelLine(
     fixed: String?,
     muted: Boolean = false,
     tag: String? = null,
+    leading: (@Composable () -> Unit)? = null,
     action: Pair<String, () -> Unit>? = null,
 ) {
     val c = Zk.colors
     val color = if (muted) c.t4 else c.t2
     Row(Modifier.fillMaxWidth().padding(start = 8.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(6.dp))
+            }
             ZkText(label, Modifier.weight(1f, fill = false), style = Zk.type.secondary, color = color, maxLines = 1)
             if (fixed != null) ZkText(" · $fixed", style = Zk.type.secondary, color = color, maxLines = 1)
             if (tag != null) {

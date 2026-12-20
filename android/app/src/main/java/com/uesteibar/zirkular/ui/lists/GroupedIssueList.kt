@@ -365,7 +365,7 @@ fun LaneLeadIcon(lane: Lane, grouping: Grouping, view: Replica) {
         Grouping.Assignee -> {
             val member = lane.assigneeId?.let { view.members[it] }
             if (member != null) {
-                ZkAvatar(member.avatar, member.isAgent, size = 18.dp, image = member.avatarImage)
+                ZkAvatar(member, size = 18.dp)
             } else {
                 Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                     IssueAvatarWithClaim(member = null, hasActiveClaim = false, cutoutColor = c.bg, size = 18.dp)

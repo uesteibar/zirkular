@@ -433,7 +433,7 @@ private fun SearchIssueRow(issue: Issue, replica: Replica, onClick: () -> Unit) 
         subtitle = subtitle,
         leading = { StatusGlyph(wireStatus(issue.status), size = 18.dp) },
         trailing = assignee?.let { m ->
-            { ZkAvatar(m.avatar, m.isAgent, size = 22.dp, image = m.avatarImage) }
+            { ZkAvatar(m, size = 22.dp) }
         },
         onClick = onClick,
     )
@@ -454,7 +454,7 @@ private fun SearchProjectRow(project: Project, onClick: () -> Unit) {
 private fun SearchMemberRow(member: Member, onClick: () -> Unit) {
     ZkRow(
         title = member.name,
-        leading = { ZkAvatar(member.avatar, member.isAgent, size = 24.dp, image = member.avatarImage) },
+        leading = { ZkAvatar(member, size = 24.dp) },
         trailing = {
             ZkText(
                 text = if (member.isAgent) "Agent" else member.role.orEmpty(),

@@ -193,7 +193,7 @@ private fun CommentView(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (author != null) ZkAvatar(author.avatar, author.isAgent, size = 24.dp, image = author.avatarImage)
+                if (author != null) ZkAvatar(author, size = 24.dp)
                 ZkText(author?.short ?: "someone", style = Zk.type.bodyStrong)
                 ZkText(rel(comment.at, ctx.now), style = Zk.type.secondary, color = c.t4)
                 if (forYou) {

@@ -97,7 +97,7 @@ fun IssueAvatarWithClaim(
         contentAlignment = Alignment.Center,
     ) {
         if (member != null) {
-            ZkAvatar(member.avatar, member.isAgent, size = size, image = member.avatarImage)
+            ZkAvatar(member, size = size)
         } else {
             val ringColor = c.t4.copy(alpha = 0.7f)
             Canvas(Modifier.size(size)) {

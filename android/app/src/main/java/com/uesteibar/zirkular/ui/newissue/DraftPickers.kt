@@ -125,7 +125,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.group(
             m.name,
             { pick(m.id); onDismiss() },
             selected = draft.assignee == m.id,
-            leading = { ZkAvatar(m.avatar, m.isAgent, size = 22.dp, image = m.avatarImage) },
+            leading = { ZkAvatar(m, size = 22.dp) },
         )
     }
 }

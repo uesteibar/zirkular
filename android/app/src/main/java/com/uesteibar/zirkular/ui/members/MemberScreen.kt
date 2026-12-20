@@ -71,6 +71,7 @@ import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
+import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.shell.PillClearance
@@ -567,7 +568,7 @@ private fun MemberHero(
                     .semantics { contentDescription = "Change picture" },
             ) {
                 Box(Modifier.alpha(if (avatarBusy) 0.45f else 1f)) {
-                    MemberAvatar(member, size = 76.dp)
+                    ZkAvatar(member, size = 76.dp)
                 }
                 Box(
                     Modifier
@@ -580,7 +581,7 @@ private fun MemberHero(
                 }
             }
         } else {
-            MemberAvatar(member, size = 76.dp)
+            ZkAvatar(member, size = 76.dp)
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {

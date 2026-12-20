@@ -617,7 +617,7 @@ fun Shell(
             ZkMenuHeader(
                 title = member.name,
                 subtitle = ServerUrl.display(session.server),
-                leading = { ZkAvatar(member.avatar, member.isAgent, size = 32.dp, image = member.avatarImage) },
+                leading = { ZkAvatar(member, size = 32.dp) },
             )
             MenuRow(Place.Members, place, ::go)
             MenuRow(Place.ConnectAgent, place, ::go)

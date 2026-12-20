@@ -107,7 +107,7 @@ fun FilterPickerOverlay(
                     selected = id in selected.assignee,
                     leading = {
                         if (member != null) {
-                            ZkAvatar(member.avatar, member.isAgent, size = 18.dp, image = member.avatarImage)
+                            ZkAvatar(member, size = 18.dp)
                         } else {
                             IssueAvatarWithClaim(member = null, hasActiveClaim = false, cutoutColor = Zk.colors.sheet, size = 18.dp)
                         }

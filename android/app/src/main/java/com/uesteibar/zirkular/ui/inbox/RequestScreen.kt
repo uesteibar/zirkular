@@ -329,7 +329,7 @@ private fun SingleRequestPage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (asker != null) {
-                        ZkAvatar(asker.avatar, asker.isAgent, size = 20.dp, image = asker.avatarImage)
+                        ZkAvatar(asker, size = 20.dp)
                     }
                     val verb = if (request.state == AgentRequest.PENDING) "asks" else "asked"
                     ZkText(
@@ -666,7 +666,7 @@ private fun BundleRequestPage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (firstAsker != null) {
-                    ZkAvatar(firstAsker.avatar, firstAsker.isAgent, size = 20.dp, image = firstAsker.avatarImage)
+                    ZkAvatar(firstAsker, size = 20.dp)
                 }
                 val verb = if (fromIds.size > 1) "have" else "has"
                 ZkText(

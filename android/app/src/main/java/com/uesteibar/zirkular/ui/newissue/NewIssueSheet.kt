@@ -323,7 +323,7 @@ private fun ChipTray(draft: NewIssueDraft, r: com.uesteibar.zirkular.replica.Rep
             { open(DraftProperty.Assignee) },
             label = assignee?.short ?: "Assignee",
             icon = ZkIcons.UserRound.takeIf { assignee == null },
-            leading = assignee?.let { { ZkAvatar(it.avatar, it.isAgent, size = 16.dp, image = it.avatarImage) } },
+            leading = assignee?.let { { ZkAvatar(it, size = 16.dp) } },
             placeholder = assignee == null,
         )
         ZkChip({ open(DraftProperty.Epic) }, label = epic?.name ?: "Epic", icon = ZkIcons.Layers, placeholder = epic == null)

@@ -34,6 +34,7 @@ import androidx.core.content.ContextCompat
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -120,7 +121,7 @@ internal fun AvatarSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.alpha(if (busy || encoding) 0.45f else 1f)) {
-                MemberAvatar(member, size = 76.dp)
+                ZkAvatar(member, size = 76.dp)
             }
             Spacer(Modifier.height(10.dp))
             ZkText(

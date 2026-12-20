@@ -53,6 +53,7 @@ import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkSearchField
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkToastHost
+import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -218,7 +219,7 @@ fun ProjectAgentsPicker(
                             items(agents, key = { it.id }) { agent ->
                                 ZkPickerRow(
                                     label = agent.name,
-                                    leading = { MemberAvatar(agent, size = 22.dp) },
+                                    leading = { ZkAvatar(agent, size = 22.dp) },
                                     selected = agent.id in selected,
                                     modifier = Modifier.alpha(if (interactive) 1f else 0.5f),
                                     onClick = { onPick(agent.id) },

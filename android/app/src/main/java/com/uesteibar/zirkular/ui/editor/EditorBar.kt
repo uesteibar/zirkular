@@ -124,7 +124,7 @@ private fun MentionRow(item: MentionItem, replica: Replica, onClick: () -> Unit)
     ) {
         val member = item.member
         when {
-            member != null -> ZkAvatar(member.avatar, member.isAgent, size = 24.dp, image = member.avatarImage)
+            member != null -> ZkAvatar(member, size = 24.dp)
             item.group == MentionGroup.Projects -> ZkProjectIcon(replica.projects[item.projectId], size = 20.dp)
         }
         ZkText(item.label, Modifier.weight(1f), maxLines = 1)

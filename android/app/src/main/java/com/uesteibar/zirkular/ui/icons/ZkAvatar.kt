@@ -1,10 +1,12 @@
 package com.uesteibar.zirkular.ui.icons
 
 import android.graphics.BitmapFactory
-import android.util.Base64
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,40 +23,110 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.ui.theme.Zk
+import java.util.Base64
+
+private const val AVATAR_CACHE_ENTRIES = 64
+private val decodedAvatarCache = LruCache<String, ImageBitmap>(AVATAR_CACHE_ENTRIES)
 
 /**
- * A member's avatar, as on the web (web/src/ui/people.tsx): a human is a grey circle with
- * initials (or their picture), an agent an ink tile with its glyph.
+ * A member's avatar, as on the web (`web/src/ui/people.tsx`): a human is a circle with their
+ * custom picture or initials; an agent is a rounded-square tile with its custom picture or glyph.
+ */
+@Composable
+fun ZkAvatar(
+    member: Member,
+    modifier: Modifier = Modifier,
+    size: Dp = 28.dp,
+) {
+    ZkAvatar(
+        avatar = member.avatar,
+        isAgent = member.isAgent,
+        modifier = modifier,
+        size = size,
+        image = member.avatarImage,
+    )
+}
+
+/**
+ * Raw-fields overload for placeholders (e.g. an unknown actor) and the debug component gallery.
+ * Prefer [ZkAvatar(Member, ...)] everywhere a [Member] is available.
  *
  * @param avatar initials for a human, a glyph name for an agent (the member's `avatar` field).
  * @param image the member's `avatar_image`, a `data:` URI, or null.
  */
 @Composable
-fun ZkAvatar(avatar: String, isAgent: Boolean, modifier: Modifier = Modifier, size: Dp = 28.dp, image: String? = null) {
+fun ZkAvatar(
+    avatar: String,
+    isAgent: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = 28.dp,
+    image: String? = null,
+) {
     val c = Zk.colors
+    val shape = if (isAgent) RoundedCornerShape(size * 0.28f) else CircleShape
+    val bitmap = remember(image) { image?.takeIf { it.isNotBlank() }?.let(::decodeAvatarBitmap) }
+    if (bitmap != null) {
+        Box(
+            modifier
+                .size(size)
+                .clip(shape)
+                .background(c.surface)
+                .border(1.dp, c.line, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+        return
+    }
     if (isAgent) {
-        Box(modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(c.ink), contentAlignment = Alignment.Center) {
+        Box(modifier.size(size).clip(shape).background(c.ink), contentAlignment = Alignment.Center) {
             ZkIcon(ZkGlyphs.named(avatar), tint = c.onInk, size = size * 0.66f)
         }
         return
     }
-    val bitmap = remember(image) { image?.let(::decodeDataUri) }
-    Box(modifier.size(size).clip(CircleShape).background(c.avatar), contentAlignment = Alignment.Center) {
-        if (bitmap != null) {
-            Image(bitmap, null, Modifier.size(size), contentScale = ContentScale.Crop)
-        } else {
-            val fontSize = with(LocalDensity.current) { (size * 0.38f).toSp() }
-            BasicText(avatar.take(2), style = Zk.type.label.copy(color = c.t2, fontSize = fontSize, lineHeight = fontSize, fontWeight = FontWeight.SemiBold))
-        }
+    Box(modifier.size(size).clip(shape).background(c.avatar), contentAlignment = Alignment.Center) {
+        val fontSize = with(LocalDensity.current) { (size * 0.38f).toSp() }
+        BasicText(
+            avatar.take(2),
+            style = Zk.type.label.copy(
+                color = c.t2,
+                fontSize = fontSize,
+                lineHeight = fontSize,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        )
     }
 }
 
-private fun decodeDataUri(uri: String): ImageBitmap? {
+/** What [ZkAvatar] renders for a given member and whether its picture decoded cleanly. */
+internal enum class AvatarFallback { Picture, AgentGlyph, HumanInitials }
+
+internal fun resolveAvatarMode(isAgent: Boolean, hasDecodedPicture: Boolean): AvatarFallback = when {
+    hasDecodedPicture -> AvatarFallback.Picture
+    isAgent -> AvatarFallback.AgentGlyph
+    else -> AvatarFallback.HumanInitials
+}
+
+internal fun decodeBase64DataUri(uri: String): ByteArray? {
     val comma = uri.indexOf(',')
     if (!uri.startsWith("data:") || comma < 0 || !uri.substring(0, comma).endsWith(";base64")) return null
-    return runCatching {
-        val bytes = Base64.decode(uri.substring(comma + 1), Base64.DEFAULT)
+    val payload = uri.substring(comma + 1)
+    if (payload.isBlank()) return null
+    return runCatching { Base64.getMimeDecoder().decode(payload) }.getOrNull()?.takeIf { it.isNotEmpty() }
+}
+
+private fun decodeAvatarBitmap(uri: String): ImageBitmap? {
+    synchronized(decodedAvatarCache) {
+        decodedAvatarCache.get(uri)?.let { return it }
+    }
+    val bytes = decodeBase64DataUri(uri) ?: return null
+    val bitmap = runCatching {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-    }.getOrNull()
+    }.getOrNull() ?: return null
+    synchronized(decodedAvatarCache) {
+        decodedAvatarCache.put(uri, bitmap)
+    }
+    return bitmap
 }
