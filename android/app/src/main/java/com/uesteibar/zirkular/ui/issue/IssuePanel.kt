@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -68,7 +69,17 @@ fun IssueTitle(
             BasicTextField(
                 value = editor.text,
                 onValueChange = editor::type,
-                modifier = Modifier.fillMaxWidth().onFocusChanged { editor.focusChanged(it.isFocused) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { editor.focusChanged(it.isFocused) }
+                    .onPreviewKeyEvent { event ->
+                        val native = event.nativeKeyEvent
+                        if (native.keyCode != android.view.KeyEvent.KEYCODE_ENTER && native.keyCode != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                            return@onPreviewKeyEvent false
+                        }
+                        if (native.action == android.view.KeyEvent.ACTION_DOWN && native.repeatCount == 0) onNext()
+                        true
+                    },
                 textStyle = Zk.type.title.copy(color = c.t1),
                 cursorBrush = SolidColor(c.t1),
                 singleLine = false,
