@@ -1,7 +1,6 @@
 package com.uesteibar.zirkular.ui.files
 
 import android.net.Uri
-import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +23,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import com.uesteibar.zirkular.ui.icons.ZkIcon
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,20 +122,34 @@ private fun InlineVideo(file: IssueFile, credentials: Credentials?, modifier: Mo
     if (credentials == null) return
     val href = absolute(credentials, fileHref(file))
     val headers = remember(credentials) { authHeaders(credentials) }
-    AndroidView(
-        factory = { context ->
-            VideoView(context).apply {
-                val controller = MediaController(context)
-                controller.setAnchorView(this)
-                setMediaController(controller)
-                setVideoURI(Uri.parse(href), headers)
-                // Show the first frame as the poster, then wait for the person.
-                setOnPreparedListener { it.setVolume(1f, 1f); seekTo(1) }
+    var view by remember { mutableStateOf<VideoView?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    Box(
+        modifier.fillMaxWidth().aspectRatio(VIDEO_RATIO).clip(RoundedCornerShape(14.dp)).background(Color.Black)
+            .semantics { contentDescription = file.name }
+            .clickable {
+                view?.let { v -> if (v.isPlaying) { v.pause(); playing = false } else { v.start(); playing = true } }
+            },
+        Alignment.Center,
+    ) {
+        AndroidView(
+            factory = { context ->
+                VideoView(context).apply {
+                    setVideoURI(Uri.parse(href), headers)
+                    // Show the first frame as the poster, then wait for the person.
+                    setOnPreparedListener { it.setVolume(1f, 1f); seekTo(1) }
+                    setOnCompletionListener { playing = false }
+                    view = this
+                }
+            },
+            modifier = Modifier.matchParentSize(),
+        )
+        if (!playing) {
+            Box(Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), Alignment.Center) {
+                ZkIcon(ZkIcons.Play, tint = Color.White, size = 24.dp)
             }
-        },
-        modifier = modifier.fillMaxWidth().aspectRatio(VIDEO_RATIO).clip(RoundedCornerShape(14.dp)).background(Color.Black)
-            .semantics { contentDescription = file.name },
-    )
+        }
+    }
 }
 
 /** A full-screen picture with pinch zoom, drag and double-tap. */

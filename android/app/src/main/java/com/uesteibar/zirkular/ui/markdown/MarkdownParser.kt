@@ -33,15 +33,15 @@ private val SAFE_HREF = Regex("^(https?://|mailto:|/)", RegexOption.IGNORE_CASE)
 private const val FENCE = "```"
 private val BULLET = Regex("""^\s*[-*]\s+(.*)$""")
 private val NUMBERED = Regex("""^\s*\d+[.)]\s+(.*)$""")
-private val TASK = Regex("""^\s*[-*]\s+\[([ xX])]\s+(.*)$""")
+private val TASK = Regex("""^\s*[-*]\s+\[([ xX])\]\s+(.*)$""")
 private val RULE = Regex("""^\s*([-*_])(\s*\1){2,}\s*$""")
 private val HEADING = Regex("""^(#{1,4})\s+(.*)$""")
 private val QUOTE = Regex("""^>\s?(.*)$""")
 
 // One alternative per inline form; the first that matches at the earliest position wins.
 private val INLINE = Regex(
-    """@\{(\w+)}|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|\[([^\]\n]+)]\(([^)\s]+)\)|""" +
-        """(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])|!\[([^\]\n]*)]\(([^)\s]+)\)|(?<!\w)([hH][tT][tT][pP][sS]?://[^\s<>"'`]+)""",
+    """@\{(\w+)\}|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|\[([^\]\n]+)\]\(([^)\s]+)\)|""" +
+        """(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])|!\[([^\]\n]*)\]\(([^)\s]+)\)|(?<!\w)([hH][tT][tT][pP][sS]?://[^\s<>"'`]+)""",
 )
 
 private val URL_PUNCTUATION = Regex("""[.,;:!?]$""")

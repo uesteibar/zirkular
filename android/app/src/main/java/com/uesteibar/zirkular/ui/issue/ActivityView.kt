@@ -43,8 +43,11 @@ import java.time.LocalDate
 private const val NOTHING_BEFORE = "Nothing before"
 private const val REPLY_EXCERPT = 90
 
-private fun excerpt(text: String): String {
-    val flat = text.replace(Regex("\\s+"), " ").trim()
+private val MENTION_TOKEN = Regex("@\\{(\\w+)\\}")
+
+private fun excerpt(text: String, name: (String) -> String): String {
+    val named = MENTION_TOKEN.replace(text) { "@" + name(it.groupValues[1]) }
+    val flat = named.replace(Regex("\\s+"), " ").trim()
     return if (flat.length > REPLY_EXCERPT) flat.take(REPLY_EXCERPT).trimEnd() + "…" else flat
 }
 
@@ -155,7 +158,7 @@ private fun CommentView(comment: Comment, ctx: IssueContext, onReply: (Comment) 
                 Box(Modifier.width(2.dp).heightIn(min = 18.dp).background(c.line2))
                 Column(Modifier.weight(1f)) {
                     ZkText(ctx.name(comment.replyToAuthor ?: quoted?.authorId), style = Zk.type.secondary, color = c.t3)
-                    quoted?.let { ZkText(excerpt(it.body), style = Zk.type.secondary, color = c.t3, maxLines = 2) }
+                    quoted?.let { ZkText(excerpt(it.body, ctx::name), style = Zk.type.secondary, color = c.t3, maxLines = 2) }
                 }
             }
         }
