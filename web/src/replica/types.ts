@@ -113,7 +113,7 @@ export type AnswerBlock =
   | { type: 'number'; id: string; label?: string; unit?: string; min: number; max: number; step?: number; suggested?: number }
   | { type: 'range'; id: string; label?: string; unit?: string; min: number; max: number; step?: number; suggested?: [number, number] }
   | { type: 'variants'; id: string; label?: string; options: VariantOption[] }
-  | { type: 'free_text'; id: string; label?: string; placeholder?: string }
+  | { type: 'free_text'; id: string; label?: string; placeholder?: string; optional?: boolean }
   | { type: 'approval'; id: string; label?: string }
   | { type: 'draft'; id: string; label?: string; text: string; format?: 'markdown' | 'email' | 'plain'; meta?: { label: string; value: string }[] }
 

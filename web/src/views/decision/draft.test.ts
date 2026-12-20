@@ -29,6 +29,11 @@ const pick = ask([
   { type: 'free_text', id: 'why' },
 ])
 
+const optionalPick = ask([
+  { type: 'choice', id: 'db', options: [{ id: '1', label: 'Postgres' }, { id: '2', label: 'SQLite', recommended: true }] },
+  { type: 'free_text', id: 'note', label: 'Anything else you see (optional)', optional: true },
+])
+
 const set = (d: Draft, id: string, v: Draft['values'][string]): Draft => ({ ...d, values: { ...d.values, [id]: v } })
 
 describe('initialDraft', () => {
@@ -64,6 +69,19 @@ describe('blockers', () => {
   it('has nothing to block once the human writes their own answer', () => {
     expect(blockers(ttl, { ...initialDraft(ttl), words: 'Use 10 minutes everywhere' })).toEqual([])
   })
+
+  it('never blocks on an optional free text, blank or absent', () => {
+    const unpicked = initialDraft(optionalPick)
+    expect(blockers(optionalPick, unpicked)).toEqual(['db'])
+    const picked = set(unpicked, 'db', { type: 'choice', option: '2' })
+    expect(blockers(optionalPick, picked)).toEqual([])
+    expect(blockers(optionalPick, set(picked, 'note', { type: 'free_text', text: '   ' }))).toEqual([])
+  })
+
+  it('still blocks on a required free text once the choice is picked', () => {
+    const picked = set(initialDraft(pick), 'db', { type: 'choice', option: '1' })
+    expect(blockers(pick, set(picked, 'why', { type: 'free_text', text: '  ' }))).toEqual(['why'])
+  })
 })
 
 describe('payloadOf', () => {
@@ -79,6 +97,16 @@ describe('payloadOf', () => {
     })
     const m = set(initialDraft(ttl), 'where', { type: 'multi', options: ['ap', 'eu'] })
     expect(payloadOf(ttl, m).values!.where).toEqual({ type: 'multi', options: ['eu', 'ap'], labels: ['EU', 'Asia'] })
+  })
+
+  it('omits a blank optional free text and includes a written one trimmed', () => {
+    const picked = set(initialDraft(optionalPick), 'db', { type: 'choice', option: '2' })
+    const onlyPick = { values: { db: { type: 'choice', option: '2', label: 'SQLite' } } }
+    expect(payloadOf(optionalPick, picked)).toEqual(onlyPick)
+    expect(payloadOf(optionalPick, set(picked, 'note', { type: 'free_text', text: '  \n\t ' }))).toEqual(onlyPick)
+    expect(payloadOf(optionalPick, set(picked, 'note', { type: 'free_text', text: ' Fewer moving parts ' }))).toEqual({
+      values: { db: { type: 'choice', option: '2', label: 'SQLite' }, note: { type: 'free_text', text: 'Fewer moving parts' } },
+    })
   })
 
   it('marks an edited draft as changed, and keeps the full text', () => {
@@ -120,6 +148,13 @@ describe('summarize', () => {
 
   it('reads own words as they were written', () => {
     expect(summarize(pick, { words: 'Neither, use DuckDB' })).toBe('Neither, use DuckDB')
+  })
+
+  it('reads only what was answered, leaving out a blank optional free text', () => {
+    const picked = set(initialDraft(optionalPick), 'db', { type: 'choice', option: '2' })
+    expect(summarize(optionalPick, payloadOf(optionalPick, picked))).toBe('SQLite')
+    const written = set(picked, 'note', { type: 'free_text', text: ' Fewer moving parts ' })
+    expect(summarize(optionalPick, payloadOf(optionalPick, written))).toBe('SQLite · Fewer moving parts')
   })
 })
 

@@ -52,7 +52,7 @@ export function blockers(r: AgentRequest, d: Draft): string[] {
         case 'multi':
           return (v?.type === 'multi' ? v.options.length : 0) < (b.min ?? 1)
         case 'free_text':
-          return !(v?.type === 'free_text' && v.text.trim())
+          return !b.optional && !(v?.type === 'free_text' && v.text.trim())
         case 'choice':
         case 'variants':
         case 'number':
@@ -105,7 +105,9 @@ export function payloadOf(r: AgentRequest, d: Draft, approved?: boolean): Answer
   const values: Record<string, BlockValue> = {}
   for (const b of answerBlocks(r)) {
     const v = d.values[b.id]
-    if (v) values[b.id] = fitted(b, v)
+    if (!v) continue
+    if (b.type === 'free_text' && b.optional && v.type === 'free_text' && !v.text.trim()) continue
+    values[b.id] = fitted(b, v)
   }
   return { values }
 }
