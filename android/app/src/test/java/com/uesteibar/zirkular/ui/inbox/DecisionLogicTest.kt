@@ -91,19 +91,31 @@ class DecisionLogicTest {
         assertFalse(liveSummary(req, d0).ready)
         assertEquals("Pick at least 1", liveSummary(req, d0).text)
 
-        val d1 = d0.copy(
+        val dMultiOnly = d0.copy(
             values = d0.values + mapOf(
+                "rpm" to BlockValue.Number(130.0),
+                "exempt" to BlockValue.Multi(listOf("h", "w")),
+            ),
+        )
+        assertEquals(listOf("copy"), blockers(req, dMultiOnly))
+        assertEquals(LiveSummary("Write your answer", ready = false), liveSummary(req, dMultiOnly))
+
+        val d1 = dMultiOnly.copy(
+            values = dMultiOnly.values + mapOf(
                 "exempt" to BlockValue.Multi(listOf("w", "h")),
                 "copy" to BlockValue.FreeText("  Slow down  "),
             ),
         )
         assertTrue(blockers(req, d1).isEmpty())
-        assertTrue(liveSummary(req, d1).ready)
+        assertEquals(
+            LiveSummary("130 req/min · 5 s–15 s · Health, Webhooks · Slow down", ready = true),
+            liveSummary(req, d1),
+        )
 
         val apiDraft = toApiAnswerDraft(req, d1)
         assertNull(apiDraft.words)
-        // Number serialized as integer 120, not 120.0
-        assertEquals("120", apiDraft.values["rpm"]!!.jsonObject["value"]!!.jsonPrimitive.content)
+        // Number serialized as integer 130, not 130.0
+        assertEquals("130", apiDraft.values["rpm"]!!.jsonObject["value"]!!.jsonPrimitive.content)
         // Multi preserves option order as listed in block ("h", "w")
         val exemptOpts = apiDraft.values["exempt"]!!.jsonObject["options"]!!.jsonArray.map { it.jsonPrimitive.content }
         assertEquals(listOf("h", "w"), exemptOpts)
