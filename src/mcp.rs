@@ -467,6 +467,7 @@ struct AskArgs {
     /// `[{"type":"text","text":"Two layouts."},{"type":"variants","options":[{"label":"Dense","image":"att_1","recommended":true},{"label":"Airy","demo":"att_2"}]}]`,
     /// `[{"type":"draft","label":"Publish","text":"v2.3 adds…"}]`,
     /// `[{"type":"number","unit":"s","min":5,"max":60,"suggested":30}]`.
+    /// A `free_text` may carry `"optional": true`: the human can leave it empty and it gets no value; say "(optional)" in its label.
     // Checked by the REST endpoint, so both teach the same way.
     #[schemars(with = "Vec<Block>")]
     blocks: Vec<Value>,

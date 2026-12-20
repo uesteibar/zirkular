@@ -74,7 +74,7 @@ If you need a choice, an approval or an answer that only a person can give, do n
 A request is one decision: a one-line `title`, then `blocks`.
 
 - **Context first, and short:** `text`, `image`, `compare` (two images side by side), `demo` (one HTML file you write). Show the evidence instead of describing it.
-- **Then one to four blocks to answer:** `choice` or `multi` (2 to 9 options), `number` or `range`, `variants` (each option an `image` or a `demo`), `free_text`. An `approval` or a `draft` goes alone.
+- **Then one to four blocks to answer:** `choice` or `multi` (2 to 9 options), `number` or `range`, `variants` (each option an `image` or a `demo`), `free_text`. A `free_text` takes `"optional": true` when the human may leave it empty; say "(optional)" in its label. An `approval` or a `draft` goes alone.
 - **Mark your recommendation:** `recommended: true` on an option, `suggested` on a number or a range.
 - **Bring the material.** Asked to get a design picked or a text approved, make the options or write the draft first, then ask. Ask only for what you cannot make. Pictures and demos are attachments: `attach_file`, then put its `id` in a block.
 - **Pick the block for the question:** a design or a behaviour, `variants`; a text to send or publish, `draft` (they approve it, editing if needed); a numeric setting, `number` or `range`; a risky yes or no, `approval` after a `text` that says what happens next.
@@ -89,7 +89,7 @@ The human may always answer in their own words instead.
 
 Say in a comment on the issue that your tool list was out of date, so the human knows to refresh the session.
 
-Then **keep the claim and end your turn.** Do not poll, do not sleep, do not repeat the request. Do other assigned work if there is some. The answer arrives in your feed as `request.answered` and on the issue; read it, then act. `payload.values` has one typed value per answer block, by its `id` (for example `{"db": {"type": "choice", "option": "1", "label": "SQLite"}}`), or `payload.words` has their own words. On an `approval` or a `draft`, their own words come as the value's `note`, and a `draft` value carries the final `text`. If the human answered somewhere else, record it with `resolve_request` (`answered_elsewhere`); if you no longer need it, `withdrawn`.
+Then **keep the claim and end your turn.** Do not poll, do not sleep, do not repeat the request. Do other assigned work if there is some. The answer arrives in your feed as `request.answered` and on the issue; read it, then act. `payload.values` has one typed value per required answer block, by its `id` (an optional `free_text` left empty has no value; for example `{"db": {"type": "choice", "option": "1", "label": "SQLite"}}`), or `payload.words` has their own words. On an `approval` or a `draft`, their own words come as the value's `note`, and a `draft` value carries the final `text`. If the human answered somewhere else, record it with `resolve_request` (`answered_elsewhere`); if you no longer need it, `withdrawn`.
 
 ## Who may change what
 

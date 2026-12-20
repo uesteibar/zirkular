@@ -29,10 +29,11 @@ Rules that no change may break. Each law has a property test in
     only when the human who answered it takes the answer back
     (`request.reopened`, within the restore window of law 17); only its asker
     hears of that. The
-    human it is addressed to answers it; the answer fits the request: a value
-    for every answer block, typed like the block and inside its bounds (one of
-    its options, a number on its step between min and max, an edited draft),
-    or the human's own words instead. Its asker (and nobody else) may
+    human it is addressed to answers it; a request needs at least one required
+    answer block; the answer fits the request: a value for every required answer
+    block (a `free_text` with `optional: true` may be left out), typed like the
+    block and inside its bounds (one of its options, a number on its step between
+    min and max, an edited draft), or the human's own words instead. Its asker (and nobody else) may
     instead record an answer given elsewhere (`request.resolved`, same fit, plus a
     non-empty `where`) or withdraw it. Only humans hear of that, no agent.
 11. **Keys.** Issue keys in a project are unique and never reused, also after
@@ -103,7 +104,7 @@ Rules that no change may break. Each law has a property test in
     and leaving it is always allowed. An epic that is deleted and restored
     (law 17), or whose project is, comes back as archived as it was.
 20. **Decisions.** Every request is one decision: blocks to read, then one to
-    four blocks to answer, an approval or a draft alone. Own words are always
+    four blocks to answer (at least one of them required), an approval or a draft alone. Own words are always
     accepted instead of the controls; on an approval or a draft they travel
     as the note of an approve or a reject, and words alone are refused. A
     recorded answer is the same JSON in the log, the read model and the feed.
