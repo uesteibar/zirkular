@@ -97,7 +97,7 @@ private fun Block(
     when {
         picture != null -> {
             val alt = Regex(ALT_OF_PICTURE).find(block.text)?.groupValues?.get(1).orEmpty()
-            FileMedia(r.files[picture], alt, creds, links.onPicture)
+            FileMedia(r.files[picture] ?: state.uploaded[picture], alt, creds, links.onPicture)
         }
         block.kind == BlockKind.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.line))
         block.kind == BlockKind.Code -> Box(Modifier.fillMaxWidth().background(c.wash, RoundedCornerShape(12.dp)).padding(12.dp)) {

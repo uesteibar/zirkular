@@ -149,7 +149,11 @@ class ZirkularApi(
         name: String,
         contentType: String,
         bytes: ByteArray,
-    ): UploadedFile = uploadRaw(credentials, "/api/files?name=${queryPart(name)}", contentType, bytes)
+    ): UploadedFile {
+        val text = uploadRawText(credentials, "/api/files?name=${queryPart(name)}", contentType, bytes)
+        val pending = ZkJson.decodeFromString(UploadedPending.serializer(), text)
+        return UploadedFile(pending.file.asFile(), pending.events)
+    }
 
     suspend fun removeFile(credentials: Credentials, id: String) {
         signedIn(credentials, Request.Builder().url("${credentials.server}/api/files/${pathPart(id)}").delete())
@@ -287,13 +291,19 @@ class ZirkularApi(
         path: String,
         contentType: String,
         bytes: ByteArray,
-    ): UploadedFile {
+    ): UploadedFile = ZkJson.decodeFromString(UploadedFile.serializer(), uploadRawText(credentials, path, contentType, bytes))
+
+    private suspend fun uploadRawText(
+        credentials: Credentials,
+        path: String,
+        contentType: String,
+        bytes: ByteArray,
+    ): String {
         val mediaType = contentType.ifBlank { OCTET_STREAM }.toMediaTypeOrNull() ?: OCTET_STREAM.toMediaType()
-        val text = signedIn(
+        return signedIn(
             credentials,
             Request.Builder().url("${credentials.server}$path").post(bytes.toRequestBody(mediaType)),
         )
-        return ZkJson.decodeFromString(UploadedFile.serializer(), text)
     }
 
     private fun pathPart(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")

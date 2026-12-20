@@ -43,6 +43,7 @@ fun MyIssuesScreen(
     uiState: ListsUiState,
     onOpenIssue: (String) -> Unit,
     onOpenProject: (String) -> Unit,
+    onNewIssue: () -> Unit = {},
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -65,6 +66,7 @@ fun MyIssuesScreen(
             ZkTopBar(
                 title = "My issues",
                 actions = listOf(
+                    ZkAction(ZkIcons.SquarePen, "New issue", onNewIssue),
                     ZkAction(ZkIcons.Ellipsis, "More") { menuOpen = true },
                 ),
             )

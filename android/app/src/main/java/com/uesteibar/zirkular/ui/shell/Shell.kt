@@ -57,6 +57,8 @@ import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.lists.ListsUiState
 import com.uesteibar.zirkular.ui.lists.MyIssuesScreen
+import com.uesteibar.zirkular.ui.newissue.NewIssueOrigin
+import com.uesteibar.zirkular.ui.newissue.NewIssueSheet
 import com.uesteibar.zirkular.ui.lists.ProjectScreen
 import com.uesteibar.zirkular.ui.members.ConnectAgentSheet
 import com.uesteibar.zirkular.ui.members.InviteHumanSheet
@@ -101,6 +103,7 @@ fun Shell(
     var connectAgentOpen by rememberSaveable { mutableStateOf(false) }
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
+    var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
     val toastState = rememberZkToastState()
     val listsUi = remember { ListsUiState() }
     val replicaState by replica.state.collectAsStateWithLifecycle()
@@ -178,6 +181,7 @@ fun Shell(
                                     uiState = listsUi,
                                     onOpenIssue = { key -> nav.navigate("issue/$key") },
                                     onOpenProject = { id -> nav.navigate("project/$id") },
+                                    onNewIssue = { newIssue = NewIssueOrigin(onMyIssues = true) },
                                 )
                                 Place.Search -> SearchPage()
                                 Place.Members -> MembersScreen(
@@ -273,6 +277,7 @@ fun Shell(
                                 if (nextEpic != null) nav.navigate("project/$id/epic/$nextEpic")
                             },
                             onToast = { message, icon -> toastState.show(message, icon = icon) },
+                            onNewIssue = { newIssue = NewIssueOrigin(project = id) },
                         )
                     }
                     composable(
@@ -306,6 +311,7 @@ fun Shell(
                                 }
                             },
                             onToast = { message, icon -> toastState.show(message, icon = icon) },
+                            onNewIssue = { newIssue = NewIssueOrigin(project = id, epic = epicId) },
                         )
                     }
                     composable(
@@ -375,6 +381,19 @@ fun Shell(
                 MenuRow(Place.SyncDebugPage, place, ::go)
             }
         }
+        NewIssueSheet(
+            origin = newIssue,
+            replica = replica,
+            writes = writes,
+            credentials = session.credentials,
+            me = session.member.id,
+            writeScope = scope,
+            onCreated = { key ->
+                newIssue = null
+                showToast("$key created")
+            },
+            onDismiss = { newIssue = null },
+        )
         ConnectAgentSheet(
             visible = connectAgentOpen,
             credentials = session.credentials,

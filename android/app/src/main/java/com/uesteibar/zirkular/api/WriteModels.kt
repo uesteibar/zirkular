@@ -36,6 +36,28 @@ data class CreatedEpic(val epic: Epic, val events: List<LogEvent> = emptyList())
 @Serializable
 data class UploadedFile(val file: IssueFile, val events: List<LogEvent> = emptyList())
 
+/** What `POST /api/files` answers: a file that waits for its issue, so it has no issue key and no comment. */
+@Serializable
+data class UploadedPending(val file: PendingFileInfo, val events: List<LogEvent> = emptyList())
+
+@Serializable
+data class PendingFileInfo(
+    val id: String,
+    val name: String,
+    val size: Long,
+    val type: String,
+    val sha256: String,
+    val by: String,
+    val at: Long,
+) {
+    /** The shape the editor's upload expects; the empty key says no issue holds it yet. */
+    fun asFile() = IssueFile(id, NO_ISSUE, null, name, size, type, sha256, by, at)
+
+    companion object {
+        const val NO_ISSUE = ""
+    }
+}
+
 @Serializable
 data class ChangedRequest(val request: AgentRequest, val events: List<LogEvent> = emptyList())
 

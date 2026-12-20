@@ -3,6 +3,7 @@ package com.uesteibar.zirkular.ui.editor
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
@@ -42,6 +43,9 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
     var focusRequest by mutableStateOf<FocusRequest?>(null)
         private set
     val uploads = mutableStateListOf<Upload>()
+
+    /** Pictures this editor uploaded, by file id: a file nobody holds yet (a new issue's) is not in the replica to be drawn from. */
+    val uploaded = mutableStateMapOf<String, IssueFile>()
 
     var onChange: (String) -> Unit = {}
     var onBlur: () -> Unit = {}
@@ -244,6 +248,7 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         val upload = uploads.firstOrNull { it.token == token } ?: return
         uploads.remove(upload)
         if (file == null || mediaKind(file) == null) return
+        uploaded[file.id] = file
         val line = EditorBlock(BlockKind.Paragraph, fileMarkdown(file))
         val i = indexOf(upload.afterBlockId).let { if (it < 0) doc.blocks.lastIndex else it }
         val at = doc.blocks.getOrNull(i)

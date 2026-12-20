@@ -150,6 +150,21 @@ class WriteApiTest {
     }
 
     @Test
+    fun pendingUploadReadsAFileThatBelongsToNoIssueYet() = runTest {
+        reply(
+            201,
+            """{"file":{"id":"a_1","name":"pic.png","size":5,"type":"image/png","sha256":"abc","by":"m_1","at":1000,"url":"/api/files/a_1/pic.png","markdown":"![pic.png](/api/files/a_1/pic.png)"},"events":[]}""",
+        )
+
+        val uploaded = api.uploadPendingFile(creds, "pic.png", "image/png", "bytes".toByteArray())
+
+        assertEquals("/api/files?name=pic.png", server.takeRequest().target)
+        assertEquals("a_1", uploaded.file.id)
+        assertEquals("image/png", uploaded.file.type)
+        assertEquals("", uploaded.file.issueKey)
+    }
+
+    @Test
     fun epicsLabelsAndProjectsHitExpectedRoutes() = runTest {
         reply(201, """{"epic":{"id":"e_1","project_id":"p_1","name":"Sync","created_at":1000},"events":[]}""")
         reply(200)

@@ -74,6 +74,7 @@ fun ProjectScreen(
     onOpenIssue: (String) -> Unit,
     onSelectEpic: (String?) -> Unit,
     onToast: (String, ImageVector?) -> Unit,
+    onNewIssue: () -> Unit = {},
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -136,6 +137,7 @@ fun ProjectScreen(
                 ZkTopBar(
                     onBack = onBack,
                     actions = listOf(
+                        ZkAction(ZkIcons.SquarePen, "New issue", onNewIssue),
                         layoutAction,
                         ZkAction(ZkIcons.SlidersHorizontal, "Display") { displayOpen = true },
                     ),
