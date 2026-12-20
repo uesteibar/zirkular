@@ -158,6 +158,7 @@ fun Shell(
                             replica = replica,
                             writes = writes,
                             toasts = toastState.asToaster(),
+                            writeScope = scope,
                             nav = IssueNavTargets(
                                 member = { open("member/$it") },
                                 project = { open("project/$it") },

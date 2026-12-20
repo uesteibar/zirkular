@@ -57,6 +57,7 @@ import com.uesteibar.zirkular.ui.pickers.PropertyActions
 import com.uesteibar.zirkular.ui.pickers.PropertyPickers
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -70,7 +71,8 @@ private const val COPIED_KEY = "Key copied"
 /**
  * The issue page, route `issue/{key}`: back and `⋯` over the key and title, the property panel, the text, what
  * hangs off the issue, Activity, and Linear's floating comment bar. [toasts] belong to the shell so that an
- * Undo outlives this page (a delete leaves it at once).
+ * Undo outlives this page (a delete leaves it at once). Writes run in [writeScope], which also outlives the page:
+ * a screen-bound scope would be cancelled by the pop that follows a delete, and the Undo would never be sent.
  */
 @Composable
 fun IssueScreen(
@@ -78,6 +80,7 @@ fun IssueScreen(
     replica: ReplicaStore,
     writes: ReplicaWrites,
     toasts: Toaster,
+    writeScope: CoroutineScope,
     nav: IssueNavTargets,
     onBack: () -> Unit,
 ) {
@@ -87,8 +90,8 @@ fun IssueScreen(
     val me = session?.member?.id.orEmpty()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val actions = remember(writes, toasts, scope) { IssueActions(writes, toasts, scope) }
-    val pickerActions = remember(replica, writes, toasts, scope) { PropertyActions(replica, writes, toasts, scope) }
+    val actions = remember(writes, toasts, writeScope) { IssueActions(writes, toasts, writeScope) }
+    val pickerActions = remember(replica, writes, toasts, writeScope) { PropertyActions(replica, writes, toasts, writeScope) }
     val now by produceState(replica.now()) {
         while (true) {
             delay(CLOCK_TICK_MS)
