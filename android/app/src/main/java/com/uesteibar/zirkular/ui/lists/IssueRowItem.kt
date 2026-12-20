@@ -1,0 +1,274 @@
+package com.uesteibar.zirkular.ui.lists
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.replica.WaitingOn
+import com.uesteibar.zirkular.ui.components.ZkProjectIcon
+import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.icons.StatusGlyph
+import com.uesteibar.zirkular.ui.icons.ZkAvatar
+import com.uesteibar.zirkular.ui.icons.ZkIcon
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
+import kotlinx.coroutines.delay
+
+/** Lightweight ticking clock (every 30s) so active/stale claims and 24h Done summaries stay current. */
+@Composable
+fun rememberNowMs(): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            now = System.currentTimeMillis()
+        }
+    }
+    return now
+}
+
+/**
+ * Assignee avatar (human initials/photo, agent glyph, or dashed ring when unassigned) with the
+ * ZIR-88 monochrome active-claim dot on its bottom-end corner. Stale claims show nothing.
+ */
+@Composable
+fun IssueAvatarWithClaim(
+    member: Member?,
+    hasActiveClaim: Boolean,
+    cutoutColor: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 22.dp,
+) {
+    val c = Zk.colors
+    Box(
+        modifier
+            .size(size)
+            .semantics {
+                if (hasActiveClaim) contentDescription = "Active claim"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (member != null) {
+            ZkAvatar(member.avatar, member.isAgent, size = size, image = member.avatarImage)
+        } else {
+            val ringColor = c.t4.copy(alpha = 0.7f)
+            Canvas(Modifier.size(size)) {
+                val stroke = 1.3.dp.toPx()
+                val inset = 1.dp.toPx()
+                drawCircle(
+                    color = ringColor,
+                    radius = (this.size.minDimension - stroke) / 2f - inset,
+                    style = Stroke(
+                        width = stroke,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.4.dp.toPx(), 2.2.dp.toPx())),
+                    ),
+                )
+            }
+        }
+        if (hasActiveClaim) {
+            // 9dp dot + 2dp background ring (ZIR-88 members-demo.html `.claim-dot`).
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 2.dp, y = 2.dp)
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(cutoutColor)
+                    .padding(1.5.dp)
+                    .clip(CircleShape)
+                    .background(c.t2),
+            )
+        }
+    }
+}
+
+/** Pause mark: a quiet pause glyph on rows (ZIR-88 demo) and a quiet pill on board cards. */
+@Composable
+fun PausedMark(compact: Boolean, modifier: Modifier = Modifier) {
+    val c = Zk.colors
+    if (compact) {
+        ZkIcon(
+            ZkIcons.Pause,
+            modifier = modifier,
+            tint = c.t3,
+            size = 14.dp,
+            contentDescription = "Paused",
+        )
+    } else {
+        Row(
+            modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(c.wash)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ZkIcon(ZkIcons.Pause, tint = c.t2, size = 12.dp)
+            ZkText("Paused", style = Zk.type.caption, color = c.t2)
+        }
+    }
+}
+
+/** Waiting mark: solid ink when waiting on me, outlined when waiting on someone else. */
+@Composable
+fun WaitingMark(
+    waiting: WaitingOn,
+    whoShort: String?,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val c = Zk.colors
+    if (compact) {
+        val bg = if (waiting.mine) c.ink else c.wash
+        val fg = if (waiting.mine) c.onInk else c.t2
+        Box(
+            modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(bg),
+            contentAlignment = Alignment.Center,
+        ) {
+            ZkIcon(
+                ZkIcons.Inbox,
+                tint = fg,
+                size = 12.dp,
+                contentDescription = if (waiting.mine) "Waiting for you" else "Waiting",
+            )
+        }
+    } else {
+        val shape = RoundedCornerShape(6.dp)
+        val bg = if (waiting.mine) c.ink else c.surface
+        val fg = if (waiting.mine) c.onInk else c.t2
+        val borderMod = if (waiting.mine) Modifier else Modifier.border(1.dp, c.line2, shape)
+        val label = if (waiting.mine) "Waiting" else "Waiting · ${whoShort.orEmpty()}"
+        Row(
+            modifier
+                .clip(shape)
+                .background(bg)
+                .then(borderMod)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ZkIcon(ZkIcons.Inbox, tint = fg, size = 12.dp)
+            ZkText(label, style = Zk.type.caption, color = fg)
+        }
+    }
+}
+
+/**
+ * Compact ~50 dp issue row matching Linear's anatomy (`f001`–`f012`), the web's phone row CSS,
+ * and the ZIR-88 claim dot & pause mark.
+ */
+@Composable
+fun IssueRowItem(
+    issue: Issue,
+    view: Replica,
+    marks: IssueMarksIndex,
+    nowMs: Long,
+    showProjectIcon: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Zk.colors
+    val status = issueStatusOf(issue.status)
+    val assignee = issue.assigneeId?.let { view.members[it] }
+    val hasActiveClaim = activeClaim(issue, nowMs) != null
+    val isPaused = !issue.pausedBy.isNullOrEmpty()
+    val waiting = marks.waitingByIssue[issue.key]
+    val parentTitle = marks.parentTitleByChild[issue.key]
+    val project = if (showProjectIcon) view.projects[issue.projectId] else null
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = ZkDimens.row)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = ZkDimens.page, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
+            StatusGlyph(status, size = 16.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            ZkText(
+                text = issue.title,
+                style = Zk.type.body,
+                color = c.t1,
+                maxLines = 1,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (showProjectIcon) {
+                    ZkProjectIcon(project = project, size = 12.dp, tint = c.t3)
+                }
+                ZkText(
+                    text = issue.key,
+                    style = Zk.type.mono,
+                    color = c.t3,
+                )
+                if (parentTitle != null) {
+                    ZkText(
+                        text = "› $parentTitle",
+                        style = Zk.type.caption,
+                        color = c.t4,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isPaused) {
+                PausedMark(compact = true)
+            }
+            if (waiting != null) {
+                WaitingMark(waiting, view.members[waiting.who]?.short, compact = true)
+            }
+            IssueAvatarWithClaim(
+                member = assignee,
+                hasActiveClaim = hasActiveClaim,
+                cutoutColor = c.bg,
+                size = 22.dp,
+            )
+        }
+    }
+}

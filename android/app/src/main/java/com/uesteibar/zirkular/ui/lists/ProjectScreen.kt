@@ -1,0 +1,430 @@
+package com.uesteibar.zirkular.ui.lists
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.uesteibar.zirkular.replica.ConnectionState
+import com.uesteibar.zirkular.replica.ReplicaStore
+import com.uesteibar.zirkular.replica.ReplicaWrites
+import com.uesteibar.zirkular.replica.WriteResult
+import com.uesteibar.zirkular.replica.epicProgress
+import com.uesteibar.zirkular.replica.issuesOf
+import com.uesteibar.zirkular.replica.projectEpics
+import com.uesteibar.zirkular.replica.projectIssues
+import com.uesteibar.zirkular.ui.components.ZkAction
+import com.uesteibar.zirkular.ui.components.ZkEmptyState
+import com.uesteibar.zirkular.ui.components.ZkProjectIcon
+import com.uesteibar.zirkular.ui.components.ZkReplicaOfflineState
+import com.uesteibar.zirkular.ui.components.ZkSegmentedTabs
+import com.uesteibar.zirkular.ui.components.ZkSpinner
+import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.ZkToastHost
+import com.uesteibar.zirkular.ui.components.ZkToastMessage
+import com.uesteibar.zirkular.ui.components.ZkTopBar
+import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.icons.ZkIcon
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.shell.PillClearance
+import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
+import kotlinx.coroutines.launch
+
+/**
+ * The project and epic screen (`project/{id}`, `project/{id}/epic/{epicId}`, and `project/all`):
+ * - Linear's project anatomy (`f001.png`): back + top-right cluster, project key/breadcrumb kicker,
+ *   project icon + title, segmented epic tabs with integrated filter button.
+ * - List and Board layouts with a 1-tap layout toggle and Display popover (layout, grouping
+ *   none/epic/assignee/project, show/hide Done and Canceled).
+ * - Multi-select filter picker and removable filter chips for epic, assignee, and label.
+ * - Long-press board drag-and-drop with haptic tick, optimistic rank/PATCH, rollback, and
+ *   agent ownership refusal.
+ */
+@Composable
+fun ProjectScreen(
+    projectId: String,
+    epicId: String?,
+    memberId: String,
+    replica: ReplicaStore,
+    writes: ReplicaWrites,
+    uiState: ListsUiState,
+    onBack: () -> Unit,
+    onOpenIssue: (String) -> Unit,
+    onSelectEpic: (String?) -> Unit,
+) {
+    val state by replica.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val nowMs = rememberNowMs()
+
+    var displayOpen by rememberSaveable { mutableStateOf(false) }
+    var filterOpen by rememberSaveable { mutableStateOf(false) }
+    var toastSeq by remember { mutableLongStateOf(0L) }
+    var toast by remember { mutableStateOf<ZkToastMessage?>(null) }
+
+    fun showToast(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector? = null) {
+        toastSeq += 1
+        toast = ZkToastMessage(id = toastSeq, text = text, icon = icon)
+    }
+
+    val onAll = projectId == ALL_SCOPE
+    val view = state.view
+    val project = if (onAll) null else view.projects[projectId]
+    val epic = if (!onAll && !epicId.isNullOrEmpty()) view.epics[epicId] else null
+    val onEpic = epic != null
+
+    val epics = remember(view, projectId, onAll) {
+        if (onAll) emptyList() else projectEpics(view, projectId)
+    }
+    val everyIssue = remember(view, projectId, epicId, onAll) {
+        if (onAll) issuesOf(view) else projectIssues(view, projectId, epicId)
+    }
+
+    val filterScope = if (onAll) ALL_SCOPE else projectId
+    val viewScope = if (onAll) ALL_SCOPE else projectId + (epicId.orEmpty())
+    val rawFilters = uiState.filtersFor(filterScope)
+    val effectiveFilters = if (onEpic) rawFilters.withoutEpic() else rawFilters
+    val issues = remember(everyIssue, effectiveFilters) {
+        applyFilters(everyIssue, effectiveFilters)
+    }
+
+    val layout = uiState.layout
+    val groupings = availableGroupings(onAll = onAll, onEpic = onEpic)
+    val activeGrouping = uiState.groupingFor(onAll = onAll, onEpic = onEpic)
+    val doneOpen = uiState.isDoneOpen(viewScope)
+    val canceledOpen = uiState.isCanceledOpen(viewScope)
+
+    // Tabs: All issues + active epics (+ current archived epic if viewing one).
+    val tabs: List<Pair<String?, String>> = remember(epics, epic, onAll) {
+        if (onAll) {
+            listOf(null to "All issues")
+        } else {
+            val base = listOf<Pair<String?, String>>(null to "All issues") + epics.map { it.id to it.name }
+            if (epic != null && epic.archived) base + (epic.id to epic.name) else base
+        }
+    }
+    val selectedTab = tabs.indexOfFirst { it.first == epicId }.coerceAtLeast(0)
+
+    Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
+        Column(Modifier.fillMaxSize()) {
+            // Top bar with back button and 2-action floating cluster (layout switch + Display)
+            Box(Modifier.fillMaxWidth()) {
+                val layoutAction = if (layout == ProjectLayout.List) {
+                    ZkAction(ZkIcons.Kanban, "Board view") { uiState.selectLayout(ProjectLayout.Board) }
+                } else {
+                    ZkAction(ZkIcons.List, "List view") { uiState.selectLayout(ProjectLayout.List) }
+                }
+                ZkTopBar(
+                    onBack = onBack,
+                    actions = listOf(
+                        layoutAction,
+                        ZkAction(ZkIcons.SlidersHorizontal, "Display") { displayOpen = true },
+                    ),
+                )
+                Box(Modifier.align(Alignment.BottomEnd)) {
+                    DisplayPopoverMenu(
+                        expanded = displayOpen,
+                        onDismiss = { displayOpen = false },
+                        layout = layout,
+                        onSelectLayout = { uiState.selectLayout(it) },
+                        groupings = groupings,
+                        activeGrouping = activeGrouping,
+                        onSelectGrouping = { uiState.selectGrouping(onAll, it) },
+                        doneOpen = doneOpen,
+                        onToggleDone = { uiState.toggleDone(viewScope) },
+                        canceledOpen = canceledOpen,
+                        onToggleCanceled = { uiState.toggleCanceled(viewScope) },
+                    )
+                }
+            }
+
+            when {
+                !state.ready && state.connection == ConnectionState.Connecting -> {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        ZkSpinner()
+                    }
+                }
+                !state.ready && state.connection == ConnectionState.Offline -> {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        ZkReplicaOfflineState(
+                            state = state,
+                            onRetry = { scope.launch { replica.catchUp() } },
+                        )
+                    }
+                    PillClearance()
+                }
+                !onAll && (project == null || (!epicId.isNullOrEmpty() && epic == null)) -> {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        ZkEmptyState(
+                            icon = ZkIcons.Box,
+                            title = if (project == null) "Project not found" else "Epic not found",
+                            message = "It may have been deleted or you no longer have access.",
+                            actionLabel = "Go back",
+                            onAction = onBack,
+                        )
+                    }
+                    PillClearance()
+                }
+                else -> {
+                    // Header: kicker (project key or project breadcrumb) + icon + title (f001.png anatomy)
+                    ProjectHeader(
+                        onAll = onAll,
+                        project = project,
+                        epic = epic,
+                        epicIssues = if (onEpic) everyIssue else emptyList(),
+                        onBackToProject = { onSelectEpic(null) },
+                    )
+
+                    // Segmented tabs (All issues + epics) with Linear's integrated Filter button
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = ZkDimens.page, end = ZkDimens.page, top = 4.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ZkSegmentedTabs(
+                            tabs = tabs.map { it.second },
+                            selected = selectedTab,
+                            onSelect = { idx ->
+                                val targetEpic = tabs.getOrNull(idx)?.first
+                                if (targetEpic != epicId) onSelectEpic(targetEpic)
+                            },
+                            trailingIcon = ZkIcons.Funnel,
+                            trailingLabel = "Filter",
+                            onTrailing = { filterOpen = true },
+                        )
+                    }
+
+                    // Active removable filter chips
+                    ActiveFilterChipsRow(
+                        selected = effectiveFilters,
+                        view = view,
+                        includeEpic = !onEpic && !onAll,
+                        onRemove = { kind, value -> uiState.toggleFilter(filterScope, kind, value) },
+                        onClear = { uiState.clearFilters(filterScope) },
+                    )
+
+                    // Offline write refusal note above board
+                    if (layout == ProjectLayout.Board && state.writeRefusedReason != null) {
+                        Box(Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp)) {
+                            ZkWriteDisabledNote(state.writeRefusedReason)
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (issues.isEmpty()) {
+                            val filtered = hasFilters(effectiveFilters, includeEpic = !onEpic && !onAll)
+                            Column(Modifier.fillMaxSize()) {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    if (filtered) {
+                                        ZkEmptyState(
+                                            icon = ZkIcons.Funnel,
+                                            title = "No matching issues",
+                                            message = "Try adjusting or clearing your filters.",
+                                            actionLabel = "Clear filters",
+                                            onAction = { uiState.clearFilters(filterScope) },
+                                        )
+                                    } else {
+                                        ZkEmptyState(
+                                            icon = ZkIcons.ListTodo,
+                                            title = "No issues here",
+                                            message = "Issues in this project will show up here.",
+                                        )
+                                    }
+                                }
+                                PillClearance()
+                            }
+                        } else if (layout == ProjectLayout.Board) {
+                            ProjectBoard(
+                                projectId = if (onAll) null else projectId,
+                                scope = viewScope,
+                                issues = issues,
+                                view = view,
+                                me = memberId,
+                                by = activeGrouping,
+                                hideEpic = onEpic,
+                                nowMs = nowMs,
+                                doneOpen = doneOpen,
+                                canceledOpen = canceledOpen,
+                                isLaneClosed = { laneId -> uiState.isLaneClosed(viewScope, activeGrouping, laneId) },
+                                onToggleDone = { uiState.toggleDone(viewScope) },
+                                onToggleCanceled = { uiState.toggleCanceled(viewScope) },
+                                onToggleLane = { laneId -> uiState.toggleLane(viewScope, activeGrouping, laneId) },
+                                onOpenIssue = onOpenIssue,
+                                writeRefusedReason = state.writeRefusedReason,
+                                onDrop = { issueKey, drop, collapsedDone ->
+                                    scope.launch {
+                                        when (val result = writes.moveIssue(issueKey, drop)) {
+                                            is WriteResult.Ok -> {
+                                                if (collapsedDone) {
+                                                    showToast("$issueKey moved to Done", ZkIcons.Check)
+                                                }
+                                            }
+                                            is WriteResult.Refused -> {
+                                                showToast(result.message, ZkIcons.X)
+                                            }
+                                        }
+                                    }
+                                },
+                                onRefused = { message, locked ->
+                                    showToast(message, if (locked) ZkIcons.Lock else ZkIcons.WifiOff)
+                                },
+                            )
+                        } else {
+                            val listLanes = remember(view, projectId, onAll, issues, activeGrouping, memberId, canceledOpen) {
+                                if (activeGrouping == Grouping.None) {
+                                    null
+                                } else {
+                                    laneDefs(
+                                        r = view,
+                                        projectId = if (onAll) null else projectId,
+                                        issues = issues,
+                                        by = activeGrouping,
+                                        me = memberId,
+                                        includeCanceled = canceledOpen,
+                                    )
+                                }
+                            }
+                            GroupedIssueList(
+                                issues = issues,
+                                view = view,
+                                me = memberId,
+                                nowMs = nowMs,
+                                doneOpen = doneOpen,
+                                canceledOpen = canceledOpen,
+                                onToggleDone = { uiState.toggleDone(viewScope) },
+                                onToggleCanceled = { uiState.toggleCanceled(viewScope) },
+                                onOpenIssue = onOpenIssue,
+                                showProjectIcon = onAll && activeGrouping != Grouping.Project,
+                                lanes = listLanes,
+                                grouping = activeGrouping,
+                                isLaneClosed = { laneId -> uiState.isLaneClosed(viewScope, activeGrouping, laneId) },
+                                onToggleLane = { laneId -> uiState.toggleLane(viewScope, activeGrouping, laneId) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Filter picker overlay
+        FilterPickerOverlay(
+            visible = filterOpen,
+            projectId = if (onAll) null else projectId,
+            includeEpic = !onEpic && !onAll,
+            view = view,
+            selected = effectiveFilters,
+            onToggle = { kind, value -> uiState.toggleFilter(filterScope, kind, value) },
+            onDismiss = { filterOpen = false },
+        )
+
+        // Feedback toast (ownership refusal, rollback error, collapsed Done move)
+        ZkToastHost(
+            message = toast,
+            onDismiss = { toast = null },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+}
+
+@Composable
+private fun ProjectHeader(
+    onAll: Boolean,
+    project: com.uesteibar.zirkular.replica.Project?,
+    epic: com.uesteibar.zirkular.replica.Epic?,
+    epicIssues: List<com.uesteibar.zirkular.replica.Issue>,
+    onBackToProject: () -> Unit,
+) {
+    val c = Zk.colors
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ZkDimens.page)
+            .padding(top = 2.dp, bottom = 10.dp),
+    ) {
+        when {
+            onAll -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ZkIcon(ZkIcons.Kanban, tint = c.t1, size = 24.dp)
+                    ZkText(
+                        text = "All projects",
+                        modifier = Modifier.semantics { heading() },
+                        style = Zk.type.title,
+                        color = c.t1,
+                    )
+                }
+            }
+            epic != null && project != null -> {
+                val prog = remember(epicIssues) { epicProgress(epicIssues) }
+                Row(
+                    Modifier
+                        .clickable(role = Role.Button, onClick = onBackToProject)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ZkProjectIcon(project = project, size = 14.dp, tint = c.t3)
+                    ZkText(project.name, style = Zk.type.secondary, color = c.t3)
+                    if (prog.total > 0) {
+                        ZkText("· ${prog.done}/${prog.total}", style = Zk.type.secondary, color = c.t4)
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                val title = if (epic.archived) "${epic.name} (archived)" else epic.name
+                ZkText(
+                    text = title,
+                    modifier = Modifier.semantics { heading() },
+                    style = Zk.type.title,
+                    color = c.t1,
+                    maxLines = 2,
+                )
+            }
+            project != null -> {
+                ZkText(project.key, style = Zk.type.mono, color = c.t3)
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ZkProjectIcon(project = project, size = 24.dp, tint = c.t1)
+                    ZkText(
+                        text = project.name,
+                        modifier = Modifier.semantics { heading() },
+                        style = Zk.type.title,
+                        color = c.t1,
+                        maxLines = 2,
+                    )
+                }
+            }
+        }
+    }
+}
