@@ -35,7 +35,6 @@ import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
-import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -319,7 +318,6 @@ private fun StatusGroupHeader(
                 size = 14.dp,
             )
         }
-        StatusGlyph(issueStatusOf(status), size = 14.dp)
         ZkText(
             text = label,
             modifier = Modifier.semantics { heading() },

@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -284,32 +284,27 @@ fun IssueRowItem(
         Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
             StatusGlyph(status, size = 16.dp)
         }
-        Column(Modifier.weight(1f)) {
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (showProjectIcon) {
+                ZkProjectIcon(project = project, size = 12.dp, tint = c.t3)
+            }
             ZkText(
                 text = issue.title,
+                modifier = Modifier.weight(1f),
                 style = Zk.type.body,
                 color = c.t1,
-                maxLines = 1,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (showProjectIcon) {
-                    ZkProjectIcon(project = project, size = 12.dp, tint = c.t3)
-                }
+            if (parentTitle != null) {
                 ZkText(
-                    text = issue.key,
-                    style = Zk.type.mono,
-                    color = c.t3,
+                    text = "› $parentTitle",
+                    modifier = Modifier.widthIn(max = 220.dp),
+                    style = Zk.type.caption,
+                    color = c.t4,
                 )
-                if (parentTitle != null) {
-                    ZkText(
-                        text = "› $parentTitle",
-                        style = Zk.type.caption,
-                        color = c.t4,
-                    )
-                }
             }
         }
         Spacer(Modifier.width(10.dp))
