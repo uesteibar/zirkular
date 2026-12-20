@@ -173,13 +173,14 @@ private fun PanelLine(
     val c = Zk.colors
     val color = if (muted) c.t4 else c.t2
     Row(Modifier.fillMaxWidth().padding(start = 8.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        ZkText(label, Modifier.weight(1f, fill = false), style = Zk.type.secondary, color = color, maxLines = 1)
-        if (fixed != null) ZkText(" · $fixed", style = Zk.type.secondary, color = color, maxLines = 1)
-        if (tag != null) {
-            Spacer(Modifier.width(8.dp))
-            ZkText(tag, style = Zk.type.caption, color = c.t3, maxLines = 1)
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            ZkText(label, Modifier.weight(1f, fill = false), style = Zk.type.secondary, color = color, maxLines = 1)
+            if (fixed != null) ZkText(" · $fixed", style = Zk.type.secondary, color = color, maxLines = 1)
+            if (tag != null) {
+                Spacer(Modifier.width(8.dp))
+                ZkText(tag, style = Zk.type.caption, color = c.t3, maxLines = 1)
+            }
         }
-        Spacer(Modifier.weight(1f))
         action?.let { (text, onClick) ->
             Box(
                 Modifier.heightIn(min = 40.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
