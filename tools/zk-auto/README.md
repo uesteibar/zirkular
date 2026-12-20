@@ -2,7 +2,7 @@
 
 No-LLM watcher that starts an agent session for each Zirkular issue assigned to the agent.
 One agent is one harness profile with one Zirkular token; run one watcher per profile.
-Hermes is the only harness so far. Python 3 and the standard library only: copy or clone it, and run `tools/zk-auto/zk-auto`.
+Harnesses: Hermes (the default) and [T3 Code](#t3-code) (`--harness t3`); this page describes Hermes where they differ. Python 3 and the standard library only: copy or clone it, and run `tools/zk-auto/zk-auto`.
 Nothing in it assumes code: a project can be a house move or a company's books.
 
 Board and token come from the profile: `ZIRKULAR_URL` and `ZIRKULAR_TOKEN`, from the process environment first, then the profile's `.env`.
@@ -35,6 +35,32 @@ A comment by someone else that mentions the agent, or replies to one of its comm
 - These turns run outside `--max-running`. A mention that arrives during a live turn of that issue waits in `KEY/pending.json`. If the issue is started while a mention waits, the mention goes out as a wake after that turn.
 - `status` lists `would answer mention KEY (by Name)`. When the issue later goes to Todo for the agent, the normal start resumes the same session by title. Done archives it as before.
 
+## T3 Code
+
+`--harness t3` runs each issue as a thread in [T3 Code](https://t3.codes), through the `t3 thread` commands. The T3 Code server must be running on this machine.
+T3 Code has no profiles, so the profile is a folder you make, `~/.config/zk-auto/NAME/` (`$XDG_CONFIG_HOME` counts), with the two variables in `.env` and the projects in `t3.json`:
+
+```json
+{
+  "projects": { "ZIR": "~/code/zirkular", "BLD": "~/admin/building" },
+  "provider": "claudeAgent"
+}
+```
+
+- `projects` maps a Zirkular project key to a folder of an existing T3 Code project. Nothing is created: an issue of a project that is not in the map is not claimed, and zk-auto logs it once.
+- `provider` (optional) is the T3 Code provider instance for a `--model` or router answer that names none. T3 Code takes a model only with a provider; without one the project's default model runs. `reasoning` becomes the option `effort` (Claude) or `reasoningEffort` (Codex), and is left out for other providers.
+
+The agent in T3 Code needs the zirkular MCP server with the same token as `.env`: zk-auto makes the claim, the thread works under it. A thread runs with the project's own permission settings.
+
+`zk-auto install --profile NAME --harness t3` sets up the service, with the harness in a drop-in of that profile (`ZK_AUTO_HARNESS`). Pass `--harness t3` to `status` and `once` too, or set that variable.
+
+What differs from Hermes:
+- The session is `t3:KEY`; the thread is titled `KEY` and runs in the project folder, not in a worktree of its own. With `--max-running` above 1, two issues of one project share that folder, so tell the agents in `AGENTS.md` to make worktrees, or use 1.
+- A start is `t3 thread start --wait`, a wake is `t3 thread send --wait`. The claim `url` is the thread's `https://app.t3.codes/...` link.
+- A thread that waits for an answer in T3 Code itself is not woken, because the message would be taken as the answer. zk-auto logs it; the events go out after someone answers there.
+- The `t3` CLI cannot archive a thread. The start prompt asks the agent to settle its thread when it moves the issue to Done. An issue that is reopened goes on in the same thread.
+- While T3 Code is not running, passes fail and are retried: nothing is claimed and no event is lost.
+
 ## Router: a model and effort per issue
 
 By default every new session uses `--model` or the profile's own model. `--router CMD` lets a command of yours choose, for each new session, from the issue itself, for example from its `complexity` (`trivial`, `mid`, `deep`, or none).
@@ -65,8 +91,8 @@ While a session waits on a person it keeps its claim and costs no slot. A commen
 An issue in Done has its session archived once it is quiet.
 If the harness exits non-zero, zk-auto releases the claim and comments on the issue.
 
-State is in `<profile home>/cache/zk-auto/`: `feed.cursor`, and for each issue `prompt.md`, `pending.json`, `zk-auto.log`, `hermes.log`.
+State is in `<profile home>/cache/zk-auto/`: `feed.cursor`, and for each issue `prompt.md`, `pending.json`, `zk-auto.log`, `hermes.log` (or `t3.log`).
 To try another board without touching the profile: `--url`, `--token-var NAME`, `--state-dir DIR`, `--title-prefix PREFIX`.
-Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--hermes`.
+Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--harness`, `--hermes`, `--t3`.
 Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error. The token is never printed or logged.
-Tests: `python3 tools/zk-auto/test_zk_auto.py` (a fake board, a fake `hermes`, a fake `systemctl`; no network).
+Tests: `python3 tools/zk-auto/test_zk_auto.py` (a fake board, a fake `hermes`, a fake `t3`, a fake `systemctl`; no network).

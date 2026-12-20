@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for zk-auto against a fake board (local HTTP server), a fake `hermes` and a fake
+"""Tests for zk-auto against a fake board (local HTTP server), a fake `hermes`, a fake `t3` and a fake
 `systemctl` (executables that record their argv). Nothing here touches a real board, a real
 Hermes home or the real systemd user directory: every run gets its own HOME."""
 
@@ -133,6 +133,81 @@ elif argv[:2] == ["sessions", "archive"]:
 else:
     print("fake hermes: unknown command", file=sys.stderr)
     sys.exit(2)
+'''
+
+FAKE_T3 = r'''#!__PYTHON__
+# Flags, output and exit codes follow `t3 thread` of T3 Code 0.1.18; an unknown flag fails as there.
+import argparse, json, os, sys, time
+
+ROOT = os.environ["FAKE_HERMES_ROOT"]
+STATE = os.path.join(ROOT, "threads.json")
+
+
+def threads():
+    try:
+        return json.load(open(STATE))
+    except OSError:
+        return []
+
+
+def save(items):
+    json.dump(items, open(STATE + ".tmp", "w"))
+    os.replace(STATE + ".tmp", STATE)
+
+
+if sys.argv[1:] == ["--version"]:
+    print("t3 v0")
+    sys.exit(0)
+p = argparse.ArgumentParser(allow_abbrev=False)
+sub = p.add_subparsers(dest="group", required=True).add_parser("thread").add_subparsers(dest="cmd", required=True)
+cmds = {name: sub.add_parser(name) for name in ("list", "start", "send", "show")}
+for c in cmds.values():
+    c.add_argument("--json", action="store_true")
+cmds["list"].add_argument("--project", default=".")
+for flag in ("--title", "--provider", "--model"):
+    cmds["start"].add_argument(flag)
+cmds["start"].add_argument("--option", action="append", default=[])
+cmds["start"].add_argument("project")
+for name in ("start", "send"):
+    cmds[name].add_argument("--wait", action="store_true")
+cmds["send"].add_argument("thread")
+for name in ("start", "send"):
+    cmds[name].add_argument("message")
+cmds["show"].add_argument("--messages", type=int, default=10)
+cmds["show"].add_argument("thread")
+a = p.parse_args()
+
+if os.environ.get("FAKE_T3_DOWN"):
+    sys.exit("No running T3 Code server uses /x. Start T3 Code, then retry.")
+project = getattr(a, "project", None)
+if project and not os.path.isdir(project):
+    sys.exit(f"No T3 Code project matches '{project}'.")
+if a.cmd == "list":
+    print(json.dumps([t for t in threads() if t["projectId"] == project]))
+elif a.cmd == "show":
+    t = next((t for t in threads() if t["threadId"] == a.thread), None)
+    if t is None:
+        sys.exit(f"Thread {a.thread} is no longer available.")
+    print(json.dumps({"thread": t, "messages": [], "error": None}))
+else:
+    if a.cmd == "start" and bool(a.provider) != bool(a.model):
+        sys.exit("--provider and --model go together.")
+    if a.cmd == "start" and a.option and not a.model:
+        sys.exit("--option needs --provider and --model.")
+    prompt = sys.stdin.read() if a.message == "-" else a.message
+    with open(os.path.join(ROOT, "argv.log"), "a") as f:
+        f.write(json.dumps({"kind": "chat", "ts": time.time_ns(), "cwd": os.getcwd(), **vars(a), "prompt": prompt}) + "\n")
+    items = threads()
+    status = os.environ.get("FAKE_T3_STATUS", "completed")
+    if a.cmd == "start":
+        sid = f"mcp:{time.time_ns()}"
+        items.append({"threadId": sid, "projectId": a.project, "title": a.title, "status": status,
+                      "link": f"https://app.t3.codes/threads/env/{sid}", "waitingForInput": False,
+                      "pendingBackgroundTasks": [], "createdAt": f"2026-12-20T14:00:{len(items):02}.000Z"})
+        save(items)
+        print(f"Thread {sid}", file=sys.stderr, flush=True)
+    print("Done.\nThread of thought")
+    sys.exit(int(os.environ.get("FAKE_T3_EXIT", "0")))
 '''
 
 FAKE_SYSTEMCTL = r'''#!__PYTHON__
@@ -283,7 +358,7 @@ class ZkAutoCase(unittest.TestCase):
         self.state_dir = self.home / "cache" / "zk-auto"
         self.sleepers = []
         self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith(("ZIRKULAR", "HERMES", "XDG_")) and k != "PATH"}
+                    if not k.startswith(("ZIRKULAR", "HERMES", "XDG_", "ZK_AUTO", "T3")) and k != "PATH"}
         self.env.update({"HOME": str(self.fake_user_home), "PATH": str(self.bin), "FAKE_HERMES_ROOT": str(self.root),
                          "FAKE_HERMES_PROFILE": PROFILE, "ZIRKULAR_URL": self.board.url, "ZIRKULAR_TOKEN": TOKEN})
 
@@ -343,6 +418,9 @@ class ZkAutoCase(unittest.TestCase):
     def first_claims(self):
         """The claims that start a run; the renewal that carries the session link has a url."""
         return [c for c in self.board.calls("POST", "/claim") if "url" not in c["body"]]
+
+    def dropin(self, profile, name="router.conf"):
+        return self.fake_user_home / ".config" / "systemd" / "user" / f"zk-auto@{profile}.service.d" / name
 
     def claim(self, key, label="zk-auto", prefix=""):
         return {"member": ME, "session": f"hermes:{prefix}{key}", "label": label, "stale": False}
@@ -1045,9 +1123,6 @@ class InstallTests(ZkAutoCase):
         router.chmod(0o755)
         return router
 
-    def dropin(self, profile):
-        return self.unit_dir() / f"zk-auto@{profile}.service.d" / "router.conf"
-
     def test_install_router_is_a_drop_in_of_that_profile_and_the_template_has_none(self):
         router = self.make_router()
         run = self.zk("install", "--profile", PROFILE, "--router", f"{router} --map 'a b'")
@@ -1153,6 +1228,195 @@ class InstallTests(ZkAutoCase):
         self.assertIn("no `systemctl --user`", run.stdout)
         self.assertIn(f"{ZK_AUTO} watch --profile {PROFILE}", run.stdout)
         self.assertFalse(self.unit_dir().exists())
+
+
+class T3Tests(ZkAutoCase):
+    """`--harness t3`: one T3 Code thread per issue, in the folder `t3.json` maps its project to."""
+
+    def setUp(self):
+        super().setUp()
+        (self.bin / "t3").write_text(FAKE_T3.replace("__PYTHON__", sys.executable))
+        (self.bin / "t3").chmod(0o755)
+        self.env["ZK_AUTO_HARNESS"] = "t3"
+        self.home = self.fake_user_home / ".config" / "zk-auto" / PROFILE
+        self.home.mkdir(parents=True)
+        self.state_dir = self.home / "cache" / "zk-auto"
+        self.configure(projects={"ZIR": str(self.folder)})
+
+    def configure(self, **config):
+        (self.home / "t3.json").write_text(json.dumps(config))
+
+    def claim(self, key, **kw):
+        return {**super().claim(key, **kw), "session": f"t3:{key}"}
+
+    def seed_thread(self, sid, title, created="2026-12-20T10:00:00.000Z", **more):
+        path = self.root / "threads.json"
+        items = json.loads(path.read_text()) if path.exists() else []
+        path.write_text(json.dumps(items + [{
+            "threadId": sid, "projectId": str(self.folder), "title": title, "status": "completed",
+            "link": f"https://app.t3.codes/threads/env/{sid}", "waitingForInput": False,
+            "pendingBackgroundTasks": [], "createdAt": created, **more}]))
+
+    def idle_issue(self, key="ZIR-2", **thread):
+        """An issue in progress whose thread had its turn; the first pass records the end of the feed."""
+        self.seed_thread("mcp:2", key, **thread)
+        self.board.add_issue(key, status="in_progress", claim=self.claim(key))
+        self.once()
+
+    def run_log(self, key, text):
+        path = self.state_dir / key / "zk-auto.log"
+        self.assertTrue(wait_for(lambda: path.exists() and text in path.read_text()), f"no {text!r} in {path}")
+
+    def router(self, route):
+        path = self.root / "router"
+        path.write_text(f"#!/bin/sh\necho '{json.dumps(route)}'\n")
+        path.chmod(0o755)
+        return str(path)
+
+    def test_a_new_issue_is_claimed_and_gets_a_thread_titled_with_its_key(self):
+        self.board.add_issue("ZIR-1")
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertEqual((chat["cmd"], chat["title"], chat["project"], chat["wait"]), ("start", "ZIR-1", str(self.folder), True))
+        self.assertEqual((chat["cwd"], chat["message"]), (str(self.folder), "-"))
+        self.assertIsNone(chat["model"])
+        self.assertIn("session `t3:ZIR-1`", chat["prompt"])
+        self.assertIn("settle this thread", chat["prompt"])
+        self.assertEqual(self.first_claims()[0]["body"]["session"], "t3:ZIR-1")
+
+    def test_the_claim_links_to_the_thread(self):
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.assertTrue(wait_for(lambda: (self.board.issues["ZIR-1"]["claim"] or {}).get("url")))
+        thread = json.loads((self.root / "threads.json").read_text())[0]
+        self.assertEqual(self.board.issues["ZIR-1"]["claim"]["url"], thread["link"])
+
+    def test_a_comment_is_sent_to_the_newest_thread_of_the_issue(self):
+        self.seed_thread("mcp:old", "ZIR-2", created="2026-12-19T10:00:00.000Z")
+        self.seed_thread("mcp:20", "ZIR-20")
+        self.idle_issue()
+        self.board.add_event("ZIR-2", "comment.created", body="Use the second quote")
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertEqual((chat["cmd"], chat["thread"], chat["wait"]), ("send", "mcp:2", True))
+        self.assertIn('Alex commented: "Use the second quote"', chat["prompt"])
+
+    def test_an_event_waits_while_the_thread_asks_something_in_t3_code(self):
+        # `t3 thread send` would hand the digest over as the answer.
+        self.idle_issue(waitingForInput=True, status="waiting")
+        self.board.add_event("ZIR-2", "comment.created", body="Hi")
+        self.assertIn("waiting for an answer in T3 Code", self.once().stdout)
+        self.assertIn("asks something in T3 Code, 1 event(s) pending", self.zk("status", "--profile", PROFILE).stdout)
+        self.assertEqual(self.chats(), [])
+        (self.root / "threads.json").unlink()
+        self.seed_thread("mcp:2", "ZIR-2")
+        self.once()
+        self.assertIn('Alex commented: "Hi"', self.wait_chats(1)[0]["prompt"])
+
+    def test_a_thread_that_works_without_a_zk_auto_turn_holds_a_slot(self):
+        self.idle_issue(status="running")
+        self.board.add_issue("ZIR-3")
+        self.assertIn("free slot", self.once("--max-running", "1").stdout)
+        (self.root / "threads.json").unlink()
+        self.seed_thread("mcp:2", "ZIR-2", pendingBackgroundTasks=[{"taskId": "t", "kind": "command"}])
+        self.assertIn("free slot", self.once("--max-running", "1").stdout)
+        (self.root / "threads.json").unlink()
+        self.seed_thread("mcp:2", "ZIR-2", pendingBackgroundTasks=[{"taskId": "t", "kind": "command", "awaited": False}])
+        self.once("--max-running", "1")
+        self.assertEqual(self.wait_chats(1)[0]["title"], "ZIR-3")
+
+    def test_an_issue_of_an_unmapped_project_is_not_claimed(self):
+        self.board.add_issue("BLD-1")
+        self.assertIn("not started, T3 Code has no project for: BLD-1", self.once().stdout)
+        self.assertIn("project not mapped", self.zk("status", "--profile", PROFILE).stdout)
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+
+    def test_nothing_is_claimed_or_lost_while_t3_code_is_not_running(self):
+        self.idle_issue()
+        self.board.add_issue("ZIR-3")
+        self.board.add_event("ZIR-2", "comment.created", body="Hi")
+        run = self.zk("once", "--profile", PROFILE, env={"FAKE_T3_DOWN": "1"})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("No running T3 Code server", run.stderr)
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        self.once()
+        self.assertEqual({c["cmd"] for c in self.wait_chats(2)}, {"send", "start"})
+
+    def test_a_failed_turn_releases_the_claim_with_a_comment(self):
+        self.board.add_issue("ZIR-1")
+        self.once(env={"FAKE_T3_EXIT": "1", "FAKE_T3_STATUS": "failed"})
+        self.assertTrue(wait_for(lambda: self.board.calls("POST", "/comments")))
+        self.assertIsNone(self.board.issues["ZIR-1"]["claim"])
+        self.assertIn("t3.log", self.board.calls("POST", "/comments")[0]["body"]["body"])
+
+    def test_a_wake_that_t3_code_refuses_is_a_failure_although_the_last_turn_completed(self):
+        self.idle_issue()
+        self.board.add_event("ZIR-2", "comment.created", body="Hi")
+        self.once(env={"FAKE_T3_EXIT": "1"})
+        self.assertTrue(wait_for(lambda: self.board.calls("POST", "/comments")))
+        self.assertIsNone(self.board.issues["ZIR-2"]["claim"])
+
+    def test_a_turn_that_asks_or_goes_on_without_the_cli_keeps_the_claim(self):
+        for n, (code, status) in enumerate((("2", "waiting"), ("1", "running")), start=1):
+            self.board.add_issue(f"ZIR-{n}")
+            self.once(env={"FAKE_T3_EXIT": code, "FAKE_T3_STATUS": status})
+            self.run_log(f"ZIR-{n}", f"exited {code}")
+            time.sleep(0.5)
+            self.assertIsNotNone(self.board.issues[f"ZIR-{n}"]["claim"])
+        self.assertEqual(self.board.calls("POST", "/comments"), [])
+
+    def test_the_router_picks_provider_model_and_the_effort_option_of_that_provider(self):
+        for n, (provider, option) in enumerate((("claudeAgent", ["effort=high"]), ("codex", ["reasoningEffort=high"]),
+                                                ("other", [])), start=1):
+            self.board.add_issue(f"ZIR-{n}")
+            self.once("--max-running", "9", "--router", self.router({"model": "big", "provider": provider, "reasoning": "high"}))
+            chat = self.wait_chats(n)[-1]
+            self.assertEqual((chat["provider"], chat["model"], chat["option"]), (provider, "big", option))
+
+    def test_a_model_without_a_provider_takes_the_one_in_t3_json_or_is_left_out(self):
+        self.board.add_issue("ZIR-1")
+        self.once("--model", "big")
+        self.assertIsNone(self.wait_chats(1)[0]["model"])
+        self.run_log("ZIR-1", "needs a model and a provider together")
+        self.configure(projects={"ZIR": str(self.folder)}, provider="codex")
+        self.board.add_issue("ZIR-2")
+        self.once("--model", "big")
+        chat = self.wait_chats(2)[-1]
+        self.assertEqual((chat["provider"], chat["model"]), ("codex", "big"))
+
+    def test_a_done_issue_keeps_its_thread(self):
+        self.seed_thread("mcp:5", "ZIR-5")
+        self.board.add_issue("ZIR-5", status="done")
+        before = (self.root / "threads.json").read_text()
+        self.assertNotIn("archive", self.zk("status", "--profile", PROFILE).stdout)
+        self.once()
+        self.assertEqual((self.root / "threads.json").read_text(), before)
+
+    def test_a_missing_or_wrong_t3_json_is_a_local_error(self):
+        for text in (None, "[]", '{"projects": {}}', '{"projects": {"ZIR": 1}}'):
+            (self.home / "t3.json").unlink(missing_ok=True)
+            if text:
+                (self.home / "t3.json").write_text(text)
+            run = self.zk("once", "--profile", PROFILE)
+            self.assertEqual(run.returncode, 1, text)
+            self.assertIn("t3.json", run.stderr)
+            self.assertNotIn("Traceback", run.stderr)
+
+    def test_install_keeps_the_harness_in_a_drop_in_of_that_profile(self):
+        dropin = self.dropin(PROFILE, "harness.conf")
+        run = self.zk("install", "--profile", PROFILE, "--harness", "t3")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(dropin.read_text(), '[Service]\nEnvironment="ZK_AUTO_HARNESS=t3"\n')
+        unit = (self.fake_user_home / ".config/systemd/user/zk-auto@.service").read_text()
+        self.assertNotIn("HARNESS", unit)
+        self.zk("uninstall", "--profile", PROFILE)
+        self.assertFalse(dropin.parent.exists())
+
+    def test_install_refuses_when_t3_code_is_not_running(self):
+        run = self.zk("install", "--profile", PROFILE, "--harness", "t3", env={"FAKE_T3_DOWN": "1"})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("No running T3 Code server", run.stderr)
+        self.assertFalse(self.dropin(PROFILE, "harness.conf").exists())
 
 
 if __name__ == "__main__":

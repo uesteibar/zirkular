@@ -18,10 +18,15 @@ shows under Home. An archived project is not matched: a new one is created.
 Nothing here assumes code: a project
 may be a freelance admin or a building's administration.
 
-Harness: `HermesHarness` is the only one. With the Hermes gateway running,
+Harness: `--harness hermes` (the default) or `t3`. With the Hermes gateway running,
 `hermes chat` hands the turn to it: the gateway owns the session and its
 background processes, so a notifying background process still opens a new turn
-after this one-shot client has exited.
+after this one-shot client has exited. The project rules above are Hermes's.
+
+T3 Code (`--harness t3`): one thread per issue, through the `t3 thread` commands of a
+running T3 Code server. T3 Code has no profiles: the profile is a folder of zk-auto's own,
+~/.config/zk-auto/<profile>/, with `.env` and `t3.json`, which maps Zirkular project keys
+to folders of T3 Code projects. An issue of a project that is not in the map is not started.
 
 Wake-ups: when a turn has ended but the issue still carries the zk-auto claim
 (the session waits on a person), each pass reads the agent's event feed. A
@@ -30,7 +35,7 @@ on that issue resumes the session with a digest of what happened. Events that
 arrive while zk-auto follows a turn of that session wait until it ends.
 
 Mentions: a comment by someone else that mentions this agent or replies to one of its
-comments, on an issue it holds no `hermes:KEY` claim on, starts the issue's session (or
+comments, on an issue it holds no `hermes:KEY` (or `t3:KEY`) claim on, starts the issue's session (or
 resumes the one titled KEY) to answer it with `reply_to`. No claim is made: the session
 claims only if it takes on the work. A claim of this member for another session is left
 alone. These turns run outside --max-running, never beside a live turn of the same issue
@@ -42,7 +47,7 @@ nothing.
 Done: each pass archives the session of every issue in Done once it is quiet (no
 zk-auto turn, no notifying background process, no wake pending). Polled, because
 the feed leaves out this agent's own moves and the session usually moves its issue
-to Done itself.
+to Done itself. The t3 CLI cannot archive: a T3 Code thread stays.
 
 Router: `--router CMD` picks the model and effort of each NEW session. It is run once, when the
 session starts (never on a wake), with the issue as JSON on stdin (key, title, description,
@@ -94,6 +99,8 @@ EXIT_LOCAL, EXIT_TOKEN, EXIT_API = 1, 3, 4
 SERVICE_TEMPLATE = "zk-auto@.service"
 ROUTER_ENV = "ZK_AUTO_ROUTER"
 ROUTER_DROPIN = "router.conf"
+HARNESS_ENV = "ZK_AUTO_HARNESS"
+HARNESS_DROPIN = "harness.conf"
 SERVICE_CMD_TIMEOUT = 60
 ROUTER_TIMEOUT = 10
 ROUTER_REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -355,23 +362,39 @@ class Harness:
     home()                           the profile's home folder (state, .env)
     find_session(title)              the live Session with that title, or None
     issue_sessions(prefix, key_re)   {issue key: Session} of live sessions titled <prefix><key>
-    find_project(name)               the HarnessProject matching a Zirkular project name, or None
-    ensure_project(name)             find it, or create it with its own folder in the profile home
+    serves(key)                      False when issues of this Zirkular project cannot run here
+    find_project(name, key)          the HarnessProject for a Zirkular project, or None
+    ensure_project(name, key)        find it, or create it with its own folder in the profile home
     workdir(project)                 where a new session for that project runs
-    command(...)                     argv of the turn: a resume, or a new session
+    command(...)                     argv of the turn: a resume of a Session, or a new session
+    prompt_on_stdin                  True when that command reads the prompt from stdin
+    prompt_note                      a line added to the default start prompt
     new_session_id(line)             the id a new session announces on an output line, or None
     name_session(id, title)          give a new session its title; True on success
     session_url(id)                  the link a human opens to reach that session, or None
+    turn_failed(id, code)            whether a turn whose command exited with ``code`` failed
     background_owners()              ids of sessions that own a live notifying background process
+    asking()                         ids of sessions that wait for an answer inside the harness
     archive(session, title)          archive that one session; True when done
     """
     label = "harness"
+    prompt_on_stdin = False
+    prompt_note = ""
 
     def __init__(self, profile, exe):
         self.profile, self.exe = profile, exe
 
+    def serves(self, key):
+        return True
+
     def session_url(self, sid):
         return None
+
+    def turn_failed(self, sid, code):
+        return code != 0
+
+    def asking(self):
+        return set()
 
 
 def slugify(name):
@@ -471,14 +494,14 @@ class HermesHarness(Harness):
         m = re.search(r"^\s+\*\s+(/.+?)(?: \(.*\))?\s*$", run.stdout, re.M)  # the folder marked primary
         return m.group(1) if m else None
 
-    def find_project(self, name):
+    def find_project(self, name, key=None):
         want, want_slug = name.strip().lower(), slugify(name)
         for slug, hname in self._projects():
             if hname.strip().lower() == want or slug == want_slug or slugify(hname) == want_slug:
                 return HarnessProject(slug, hname, self._folder(slug))
         return None
 
-    def ensure_project(self, name):
+    def ensure_project(self, name, key=None):
         project = self.find_project(name)
         if project:
             return project
@@ -571,6 +594,160 @@ class HermesHarness(Harness):
         return True
 
 
+class T3Harness(Harness):
+    """T3 Code: one thread per issue, through the `t3` CLI of a running server.
+
+    The CLI can start, message, list and show threads. It cannot archive one, so a Done issue
+    keeps its thread, and a reopened one goes on in it."""
+    label = "T3 Code"
+    prompt_on_stdin = True
+    prompt_note = ("This session is a T3 Code thread. After you move the issue to Done, settle this thread with "
+                   "`t3_thread_organize` if you have that tool.\n")
+    THREAD_ANNOUNCE = re.compile(rb"^Thread (\S+)\s*$")
+    QUIET = ("idle", "completed", "failed", "cancelled", "interrupted", "rolled_back")
+
+    def __init__(self, profile, exe):
+        super().__init__(profile, exe)
+        self._config = self._threads = None
+
+    def _t3(self, *argv, timeout=60):
+        try:
+            run = subprocess.run([self.exe, *argv], capture_output=True, text=True, timeout=timeout,
+                                 stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HarnessError(f"cannot run {self.exe}: {e}") from None
+        if run.returncode != 0:
+            raise HarnessError(f"`t3 {' '.join(argv)}` exited {run.returncode}: {run.stderr.strip()[:200]}")
+        return run.stdout
+
+    def _t3_json(self, *argv):
+        try:
+            return json.loads(self._t3(*argv, "--json"))
+        except ValueError:
+            raise HarnessError(f"`t3 {' '.join(argv)}` printed no JSON") from None
+
+    def check(self):
+        self._t3("--version")
+        self._load_threads()  # the server runs and knows every mapped project
+
+    def home(self):
+        return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "zk-auto" / self.profile
+
+    def config(self):
+        if self._config is None:
+            path = self.home() / "t3.json"
+            try:
+                config = json.loads(path.read_text())
+            except (OSError, ValueError) as e:
+                raise HarnessError(f"cannot read {path}: {e}") from None
+            projects = config.get("projects") if isinstance(config, dict) else None
+            if not isinstance(projects, dict) or not projects or not all(isinstance(f, str) for f in projects.values()):
+                raise HarnessError(f'{path} must map Zirkular project keys to folders: {{"projects": {{"KEY": "/folder"}}}}')
+            self._config = {**config, "projects": {k: str(Path(f).expanduser()) for k, f in projects.items()}}
+        return self._config
+
+    def _load_threads(self):
+        self._threads = [(t, folder) for folder in dict.fromkeys(self.config()["projects"].values())
+                         for t in self._t3_json("thread", "list", "--project", folder)]
+        return self._threads
+
+    def find_session(self, title):
+        threads = self._load_threads() if self._threads is None else self._threads
+        found = [Session(t["threadId"], t["createdAt"], folder) for t, folder in threads if t["title"] == title]
+        return max(found, key=lambda s: s.started, default=None)
+
+    def issue_sessions(self, prefix, key_re):
+        return {}  # only read to archive sessions, which the CLI cannot do
+
+    def serves(self, key):
+        return key in self.config()["projects"]
+
+    def find_project(self, name, key=None):
+        folder = self.config()["projects"].get(key)
+        return HarnessProject(key, name, folder) if folder else None
+
+    def ensure_project(self, name, key=None):
+        project = self.find_project(name, key)
+        if not project:
+            raise HarnessError(f"project {key} is not in {self.home() / 't3.json'}")
+        if not Path(project.folder).is_dir():
+            raise HarnessError(f"the folder of project {key} does not exist: {project.folder}")
+        return project
+
+    def workdir(self, project):
+        return Path(project.folder) if project else self.home()
+
+    def command(self, title, resume, prompt_file, workdir, model, provider=None, reasoning=None):
+        """`--wait` follows the turn and the background work it leaves behind; the prompt comes on stdin."""
+        if resume:
+            return [self.exe, "thread", "send", "--wait", resume.id, "-"]
+        cmd = [self.exe, "thread", "start", "--wait", "--title", title]
+        return cmd + self._model_flags(model, provider or self.config().get("provider"), reasoning) + [str(workdir), "-"]
+
+    def _model_flags(self, model, provider, reasoning):
+        """The CLI takes a model only with its provider, and an effort only with both."""
+        if not (model and provider):
+            if model or reasoning:
+                log("T3 Code needs a model and a provider together; using the project's default model")
+            return []
+        flags = ["--provider", provider, "--model", model]
+        # The id of the effort option is the provider's own; these two are the ones the CLI documents.
+        option = next((o for name, o in (("claude", "effort"), ("codex", "reasoningEffort")) if name in provider.lower()), None)
+        if reasoning and option:
+            flags += ["--option", f"{option}={reasoning}"]
+        elif reasoning:
+            log(f"no known effort option for T3 Code provider {provider}; using its default")
+        return flags
+
+    def new_session_id(self, line):
+        m = self.THREAD_ANNOUNCE.match(line)
+        return m.group(1).decode() if m else None
+
+    def name_session(self, sid, title):
+        return True  # `thread start --title` did
+
+    def _show(self, sid):
+        return self._t3_json("thread", "show", "--messages", "0", sid)["thread"]
+
+    def session_url(self, sid):
+        try:
+            return self._show(sid).get("link")
+        except HarnessError as e:
+            log(f"no link for thread {sid}: {e}")
+            return None
+
+    def turn_failed(self, sid, code):
+        """`--wait` also exits non-zero when the thread asks something, or when the connection drops
+        while the thread goes on. Neither is a failure: the thread keeps the issue. A quiet thread is one,
+        also after "completed": that may be an older turn, and this message never arrived."""
+        if code == 0 or not sid:
+            return code != 0
+        try:
+            return self._show(sid)["status"] in self.QUIET
+        except HarnessError:
+            return True
+
+    def background_owners(self):
+        """Threads that work without a zk-auto turn: a person wrote there, or background tasks run.
+        Every pass asks this before it starts anything, so it also reads the threads afresh, and
+        fails the pass when T3 Code is not running."""
+        return {t["threadId"] for t, _ in self._load_threads() if not t.get("waitingForInput")
+                and (t["status"] not in self.QUIET
+                     or any(task.get("awaited") is not False for task in t.get("pendingBackgroundTasks") or []))}
+
+    def asking(self):
+        return {t["threadId"] for t, _ in self._threads or [] if t.get("waitingForInput")}
+
+
+HARNESSES = {"hermes": HermesHarness, "t3": T3Harness}
+
+
+def default_t3():
+    """The `t3` executable: on PATH, or where T3 Code installs it (a service may not have that on PATH)."""
+    return shutil.which("t3") or next((str(p) for p in (Path.home() / ".local/bin/t3", Path.home() / ".t3/bin/t3")
+                                       if os.access(p, os.X_OK)), "t3")
+
+
 # ---- passes ----------------------------------------------------------------
 
 def live_runs(args):
@@ -600,7 +777,18 @@ def title(args, key):
 
 
 def session_id(args, key):
-    return f"hermes:{title(args, key)}"
+    return f"{args.harness}:{title(args, key)}"
+
+
+def harness_log(args, key):
+    return args.state_dir / key / f"{args.harness}.log"
+
+
+def log_once(args, topic, msg):
+    """Log ``msg`` unless the last pass said the same about ``topic``."""
+    if msg and msg != getattr(args, topic, None):
+        log(msg)
+    setattr(args, topic, msg)
 
 
 def key_pattern(args):
@@ -610,11 +798,15 @@ def key_pattern(args):
 def watching(args, harness, keys):
     """Keys whose session owns a live background process that will notify it: the harness opens a
     turn there when it ends, so the session still takes a slot."""
-    owners = harness.background_owners()
+    return keys_of(args, harness, keys, harness.background_owners())
+
+
+def keys_of(args, harness, keys, ids):
+    """The ``keys`` whose session is one of ``ids``."""
     found = set()
-    for key in keys:
+    for key in keys if ids else ():
         session = harness.find_session(title(args, key))
-        if session and session.id in owners:
+        if session and session.id in ids:
             found.add(key)
     return found
 
@@ -667,7 +859,7 @@ def write_json(path, data):
 
 
 def render_prompt(args, issue, project_name, board_url):
-    template = Path(args.prompt_file).read_text() if args.prompt_file else DEFAULT_PROMPT
+    template = Path(args.prompt_file).read_text() if args.prompt_file else DEFAULT_PROMPT + HARNESSES[args.harness].prompt_note
     return template.format(
         key=issue["key"], title=issue["title"], project=project_name, link=f"{board_url}/issue/{issue['key']}",
         board=board_url, session=session_id(args, issue["key"]), label=args.label)
@@ -774,7 +966,7 @@ def start(args, board, issue, names):
         raise
     pid = spawn(args, key, render_prompt(args, issue, names.get(project_key(key), project_key(key)), board.url))
     log(f"{key}: claimed as {session_id(args, key)}; session '{title(args, key)}' starting (pid {pid}, "
-        f"log {args.state_dir / key / 'hermes.log'})")
+        f"log {harness_log(args, key)})")
     return True
 
 
@@ -876,7 +1068,8 @@ def answer_mention(args, board, key, entries):
 
 def passthrough(args):
     """The options a detached ``_run`` needs to act like this process."""
-    out = ["--profile", args.profile, "--label", args.label, "--hermes", args.hermes,
+    out = ["--profile", args.profile, "--label", args.label, "--harness", args.harness,
+           "--hermes", args.hermes, "--t3", args.t3,
            "--state-dir", str(args.state_dir), "--token-var", args.token_var]
     for flag, value in (("--url", args.url), ("--model", args.model), ("--project", args.project),
                         ("--title-prefix", args.title_prefix), ("--router", args.router)):
@@ -914,7 +1107,7 @@ def plan_session(args, board, harness, key, resume):
     name = board.project_names().get(project_key(key), project_key(key))
     with open(args.state_dir / "projects.lock", "w") as lock:  # two new issues must not both create it
         fcntl.flock(lock, fcntl.LOCK_EX)
-        project = harness.ensure_project(name)
+        project = harness.ensure_project(name, project_key(key))
     if not project.folder:
         log(f"{key}: Hermes project '{project.name}' has no folder; the session runs in {harness.home()} "
             f"and will show under Home, not under the project")
@@ -926,8 +1119,8 @@ def run_one(args, board, harness):
     key = args.key
     name = title(args, key)
     run_dir = args.state_dir / key
-    resume = harness.find_session(name)
     try:
+        resume = harness.find_session(name)
         workdir = plan_session(args, board, harness, key, resume)
     except (HarnessError, ApiError) as e:
         log(f"{key}: cannot prepare the session: {e}")
@@ -942,16 +1135,17 @@ def run_one(args, board, harness):
         except ApiError as e:
             issue, route_note = {"key": key}, f"could not read the issue for the router: {e}"
         log(route_text(issue, route, route_note))
-    cmd = harness.command(name, bool(resume), run_dir / "prompt.md", workdir,
+    cmd = harness.command(name, resume, run_dir / "prompt.md", workdir,
                           route.get("model") or args.model, route.get("provider"), route.get("reasoning"))
     log(f"{key}: {'resuming session ' + resume.id if resume else 'new session'}: {' '.join(cmd)}")
     if resume:
         link_claim(args, board, harness, key, resume.id)
     sid = resume.id if resume else None
-    with open(run_dir / "hermes.log", "ab") as out:
+    with open(harness_log(args, key), "ab") as out, \
+            open(run_dir / "prompt.md" if harness.prompt_on_stdin else os.devnull, "rb") as stdin:
         out.write(f"\n=== {time.strftime('%F %T')} zk-auto start {key}\n".encode())
         out.flush()
-        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        child = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, cwd=str(workdir))
         named = bool(resume)
         for line in child.stdout:
@@ -967,8 +1161,8 @@ def run_one(args, board, harness):
     log(f"{key}: {harness.label} exited {code}")
     if sid:
         link_claim(args, board, harness, key, sid)  # a claim the session made itself has no link yet
-    if code != 0:
-        release_failed_claim(args, board, key, f"exit {code}", run_dir / "hermes.log")
+    if harness.turn_failed(sid, code):
+        release_failed_claim(args, board, key, f"exit {code}", harness_log(args, key))
     return code
 
 
@@ -998,15 +1192,18 @@ def one_pass(args, board, harness, dry=False):
     claimed = {i["key"]: i for i in board.running(args.project, args.label)
                if (i.get("claim") or {}).get("session") == session_id(args, i["key"])}
     waiting = board.waiting(args.project, args.status)
+    unserved = [i["key"] for i in waiting if not harness.serves(project_key(i["key"]))]
+    waiting = [i for i in waiting if i["key"] not in unserved]
     names = board.project_names() if waiting else {}
     pending, mentions = collect_wakes(args, board, set(claimed), save=not dry)
     live = live_runs(args)                          # a zk-auto run follows a turn of this session
     watch = watching(args, harness, set(claimed))   # the session waits on its own background work
+    asking = keys_of(args, harness, set(claimed) | set(mentions), harness.asking())  # a wake would pass for the answer
     busy = (live & set(claimed)) | watch            # a turn that only answers a mention takes no slot
     free = max(0, args.max_running - len(busy))
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
-    to_wake = [k for k in sorted(claimed) if k in pending and k not in live]
+    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and k not in asking]
     woken, queued_wakes = [], []
     for key in to_wake:
         if key in busy:
@@ -1019,20 +1216,22 @@ def one_pass(args, board, harness, dry=False):
     # A mention is answered outside the slot limit, but never beside a live turn of that issue, and
     # never on an issue that starts now (its pending mention then goes out as a wake).
     starting = {i["key"] for i in waiting[:free] if i["key"] not in live}
-    to_answer = [k for k in sorted(mentions) if k not in live and k not in starting]
+    to_answer = [k for k in sorted(mentions) if k not in live and k not in starting and k not in asking]
     if dry:
         print(f"board {board.url} · project {args.project or 'all'} · "
               f"busy {len(busy)}/{args.max_running} · zk-auto claims {len(claimed)}")
         for key in sorted(claimed):
             i = claimed[key]
             state = "working" if key in live else "watching its workers" if key in watch else "idle (waits)"
+            if key in asking:
+                state = f"asks something in {harness.label}"
             if key in pending:
                 state += f", {len(pending[key])} event(s) pending"
             print(f"  {state:<40} {key}  {i['status']:<12} {i['title'][:60]}")
         for n, i in enumerate(waiting):
             verdict = "would start" if n < free else "queued (limit)"
             print(f"  {verdict:<40} {i['key']}  {i['status']:<12} {i['title'][:60]}")
-            print(f"  {'':<40} {describe_target(harness, names.get(project_key(i['key']), project_key(i['key'])))}")
+            print(f"  {'':<40} {describe_target(harness, names.get(project_key(i['key']), project_key(i['key'])), project_key(i['key']))}")
             if args.router:
                 print(f"  {'':<40} {route_text(i, *route_issue(args, i, names.get(project_key(i['key']), project_key(i['key']))))}")
         for key in to_wake:
@@ -1044,9 +1243,12 @@ def one_pass(args, board, harness, dry=False):
             if key in to_answer:
                 print(f"  would answer mention {key} (by {who})")
             else:
-                print(f"  mention {key} (by {who}) waits: " + ("its zk-auto turn runs" if key in live else "the issue starts first"))
+                print(f"  mention {key} (by {who}) waits: " + ("its zk-auto turn runs" if key in live else f"the session asks something in {harness.label}"
+                                                               if key in asking else "the issue starts first"))
+        for key in unserved:
+            print(f"  {'not started (project not mapped)':<40} {key}")
         archive_done(args, board, harness, live, dry=True)
-        if not claimed and not waiting and not mentions:
+        if not claimed and not waiting and not mentions and not unserved:
             print("  nothing waits for this agent")
         return
     for key in woken:
@@ -1059,16 +1261,16 @@ def one_pass(args, board, harness, dry=False):
         started += answer_mention(args, board, key, mentions[key])
     archive_done(args, board, harness, live)
     queued = sorted([f"wake {k}" for k in queued_wakes] + [i["key"] for i in waiting[free:]])
-    if queued and queued != getattr(args, "_queued", None):
-        log(f"waiting for a free slot (limit {args.max_running}): {', '.join(queued)}")
-    args._queued = queued
+    log_once(args, "_queued", queued and f"waiting for a free slot (limit {args.max_running}): {', '.join(queued)}")
+    log_once(args, "_unserved", unserved and f"not started, {harness.label} has no project for: {', '.join(unserved)}")
+    log_once(args, "_asking", asking and f"waiting for an answer in {harness.label}; no wake until then: {', '.join(sorted(asking))}")
     return started
 
 
-def describe_target(harness, project_name):
+def describe_target(harness, project_name, key):
     """`status` line: which harness project a new session for ``project_name`` would land in."""
     try:
-        project = harness.find_project(project_name)
+        project = harness.find_project(project_name, key)
     except HarnessError as e:
         return f"-> {harness.label} project '{project_name}': cannot look it up ({e})"
     if not project:
@@ -1161,23 +1363,31 @@ WantedBy=default.target
 
 def foreground_hint(args):
     router = f" --router {shlex.quote(installed_router(args.router))}" if args.router else ""
-    return f"{os.path.abspath(__file__)} watch --profile {args.profile}{router}"
+    harness = f" --harness {args.harness}" if args.harness != "hermes" else ""
+    return f"{os.path.abspath(__file__)} watch --profile {args.profile}{harness}{router}"
 
 
-def router_dropin(profile):
-    """The drop-in that gives one instance of the template its router. The template stays router-free."""
-    return systemd_unit_dir() / f"zk-auto@{profile}.service.d" / ROUTER_DROPIN
+def dropin_path(profile, name):
+    """A drop-in gives one instance of the template its router or harness. The template has neither."""
+    return systemd_unit_dir() / f"zk-auto@{profile}.service.d" / name
 
 
-def router_dropin_text(router):
+def dropin_text(variable, value):
     # Environment= takes C-style escapes inside double quotes; systemd expands % there, not $.
-    value = f"{ROUTER_ENV}={router}".replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    value = f"{variable}={value}".replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
     return f'[Service]\nEnvironment="{value}"\n'
 
 
-def remove_router_dropin(profile):
+def write_dropin(profile, name, variable, value):
+    dropin = dropin_path(profile, name)
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    dropin.write_text(dropin_text(variable, value))
+    return dropin
+
+
+def remove_dropin(profile, name):
     """Returns True when there was one. The folder goes with it when nothing else is in it."""
-    dropin = router_dropin(profile)
+    dropin = dropin_path(profile, name)
     if not dropin.exists():
         return False
     dropin.unlink()
@@ -1233,12 +1443,13 @@ def install(args, harness):
     (unit_dir / SERVICE_TEMPLATE).write_text(service_unit())
     print(f"wrote {unit_dir / SERVICE_TEMPLATE}")
     if router:
-        dropin = router_dropin(args.profile)
-        dropin.parent.mkdir(parents=True, exist_ok=True)
-        dropin.write_text(router_dropin_text(router))
-        print(f"wrote {dropin}: the router of this profile only")
-    elif remove_router_dropin(args.profile):
+        print(f"wrote {write_dropin(args.profile, ROUTER_DROPIN, ROUTER_ENV, router)}: the router of this profile only")
+    elif remove_dropin(args.profile, ROUTER_DROPIN):
         print(f"removed the router of profile {args.profile}: new sessions use the profile's model")
+    if args.harness != "hermes":
+        print(f"wrote {write_dropin(args.profile, HARNESS_DROPIN, HARNESS_ENV, args.harness)}: the harness of this profile only")
+    elif remove_dropin(args.profile, HARNESS_DROPIN):
+        print(f"profile {args.profile} runs on Hermes again")
     unit = f"zk-auto@{args.profile}.service"
     for step in (("daemon-reload",), ("enable", "--now", unit)):
         run = systemctl(*step)
@@ -1261,9 +1472,10 @@ def uninstall(args, harness):
         raise HarnessError(f"`systemctl --user disable --now {unit}` exited {run.returncode}: {run.stderr.strip()[:200]}")
     print(f"stopped and disabled {unit}; sessions it started keep running")
     unit_dir = systemd_unit_dir()
-    if remove_router_dropin(args.profile):
+    removed = [name for name in (ROUTER_DROPIN, HARNESS_DROPIN) if remove_dropin(args.profile, name)]
+    if removed:
         systemctl("daemon-reload")
-        print(f"removed the router of profile {args.profile}")
+        print(f"removed {', '.join(removed)} of profile {args.profile}")
     others = list(unit_dir.glob("*.target.wants/zk-auto@*.service"))
     if not others and (unit_dir / SERVICE_TEMPLATE).exists():
         (unit_dir / SERVICE_TEMPLATE).unlink()
@@ -1285,6 +1497,8 @@ def parse(argv):
                 kw["default"] = default
             parser.add_argument(*flags, **kw)
         add("--profile", default=None, help="harness profile of the agent (required)")
+        add("--harness", choices=sorted(HARNESSES), default=None,
+            help=f"agent harness (default: ${HARNESS_ENV}, else hermes; install: a drop-in for this profile only)")
         add("--url", default=None, help=f"board URL (default: ${URL_VAR} of the profile)")
         add("--token-var", default=TOKEN_VAR, help=f"name of the token variable (default {TOKEN_VAR})")
         add("--project", default=None, help="only this Zirkular project key (default: every project the agent sees)")
@@ -1301,6 +1515,7 @@ def parse(argv):
         add("--prompt-file", default=None, help="prompt template with {key} {title} {project} {link} {board} "
                                                 "{session} {label}")
         add("--hermes", default=shutil.which("hermes") or "hermes", help="hermes executable")
+        add("--t3", default=default_t3(), help="t3 executable (with --harness t3)")
         add("--state-dir", type=Path, default=None, help="prompts, logs, cursor (default <profile home>/cache/zk-auto)")
         add("--title-prefix", default="", help="prefix of session titles; use one for a test board")
 
@@ -1312,8 +1527,12 @@ def parse(argv):
     run.add_argument("key")
     args = p.parse_args(argv)
     args.status = args.status or ["todo"]
-    if args.command not in ("install", "uninstall"):  # install takes the flag alone: a shell variable must not leak into a unit
+    if args.command not in ("install", "uninstall"):  # install takes the flags alone: a shell variable must not leak into a unit
+        args.harness = args.harness or os.environ.get(HARNESS_ENV) or None
         args.router = args.router or os.environ.get(ROUTER_ENV) or None
+    args.harness = args.harness or "hermes"
+    if args.harness not in HARNESSES:
+        p.error(f"${HARNESS_ENV} is {args.harness!r}; use one of {', '.join(sorted(HARNESSES))}")
     return args
 
 
@@ -1322,7 +1541,7 @@ def main(argv=None):
     if not args.profile:
         print("zk-auto: --profile is required (the harness profile of the agent)", file=sys.stderr)
         return EXIT_LOCAL
-    harness = HermesHarness(args.profile, args.hermes)
+    harness = HARNESSES[args.harness](args.profile, getattr(args, args.harness))
     try:
         if args.command == "install":
             return install(args, harness)
