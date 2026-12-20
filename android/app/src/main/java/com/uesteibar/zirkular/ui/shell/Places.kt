@@ -26,7 +26,7 @@ enum class Place(
     val about: String,
 ) {
     Inbox("inbox", "Inbox", ZkIcons.Inbox, Slot.Tab, Slices.INBOX, "Updates on the issues you follow, read and unread, with archive and Undo."),
-    MyIssues("my", "My issues", ZkIcons.UserRound, Slot.Tab, Slices.LISTS, "The issues assigned to you, grouped by status."),
+    MyIssues("my", "My issues", ZkIcons.UserRound, Slot.Tab, null, "The issues assigned to you, grouped by status."),
     Projects("projects", "Projects", ZkIcons.Box, Slot.Tab, Slices.PROJECTS, "Every project with its epics and issues."),
     Search("search", "Search", ZkIcons.Search, Slot.Search, Slices.LISTS, "Find issues by title, key or text, and jump to projects and people."),
     Members("members", "Members", ZkIcons.Users, Slot.Menu, null, "The humans and agents in this workspace."),

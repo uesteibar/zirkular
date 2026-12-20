@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +50,9 @@ import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.rememberZkToastState
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.lists.ListsUiState
+import com.uesteibar.zirkular.ui.lists.MyIssuesScreen
+import com.uesteibar.zirkular.ui.lists.ProjectScreen
 import com.uesteibar.zirkular.ui.members.ConnectAgentSheet
 import com.uesteibar.zirkular.ui.members.InviteHumanSheet
 import com.uesteibar.zirkular.ui.members.MemberScreen
@@ -82,6 +86,7 @@ fun Shell(
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
     val toastState = rememberZkToastState()
+    val listsUi = remember { ListsUiState() }
     val replicaState by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     fun showToast(message: String, onUndo: (() -> Unit)? = null) {
@@ -122,6 +127,13 @@ fun Shell(
                     Place.entries.filter { it.available }.forEach { p ->
                         composable(p.route) {
                             when (p) {
+                                Place.MyIssues -> MyIssuesScreen(
+                                    memberId = session.member.id,
+                                    replica = replica,
+                                    uiState = listsUi,
+                                    onOpenIssue = { key -> nav.navigate("issue/$key") },
+                                    onOpenProject = { id -> nav.navigate("project/$id") },
+                                )
                                 Place.Search -> SearchPage()
                                 Place.Members -> MembersScreen(
                                     meId = session.member.id,
@@ -196,6 +208,59 @@ fun Shell(
                             onProfileUpdated = onRefreshSession,
                             onSignOut = onSignOut,
                             onToast = ::showToast,
+                        )
+                    }
+                    composable(
+                        route = "project/{id}",
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                    ) { backStack ->
+                        val id = backStack.arguments?.getString("id").orEmpty()
+                        ProjectScreen(
+                            projectId = id,
+                            epicId = null,
+                            memberId = session.member.id,
+                            replica = replica,
+                            writes = writes,
+                            uiState = listsUi,
+                            onBack = { nav.popBackStack() },
+                            onOpenIssue = { key -> nav.navigate("issue/$key") },
+                            onSelectEpic = { nextEpic ->
+                                if (nextEpic != null) nav.navigate("project/$id/epic/$nextEpic")
+                            },
+                            onToast = { message, icon -> toastState.show(message, icon = icon) },
+                        )
+                    }
+                    composable(
+                        route = "project/{id}/epic/{epicId}",
+                        arguments = listOf(
+                            navArgument("id") { type = NavType.StringType },
+                            navArgument("epicId") { type = NavType.StringType },
+                        ),
+                    ) { backStack ->
+                        val id = backStack.arguments?.getString("id").orEmpty()
+                        val epicId = backStack.arguments?.getString("epicId").orEmpty()
+                        ProjectScreen(
+                            projectId = id,
+                            epicId = epicId,
+                            memberId = session.member.id,
+                            replica = replica,
+                            writes = writes,
+                            uiState = listsUi,
+                            onBack = { nav.popBackStack() },
+                            onOpenIssue = { key -> nav.navigate("issue/$key") },
+                            onSelectEpic = { nextEpic ->
+                                if (nextEpic == null) {
+                                    if (!nav.popBackStack("project/$id", inclusive = false)) {
+                                        nav.navigate("project/$id") { launchSingleTop = true }
+                                    }
+                                } else {
+                                    nav.navigate("project/$id/epic/$nextEpic") {
+                                        popUpTo("project/$id") { inclusive = false }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                            onToast = { message, icon -> toastState.show(message, icon = icon) },
                         )
                     }
                     composable(

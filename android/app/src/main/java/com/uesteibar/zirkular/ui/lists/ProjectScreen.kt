@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -23,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -43,8 +43,6 @@ import com.uesteibar.zirkular.ui.components.ZkReplicaOfflineState
 import com.uesteibar.zirkular.ui.components.ZkSegmentedTabs
 import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkText
-import com.uesteibar.zirkular.ui.components.ZkToastHost
-import com.uesteibar.zirkular.ui.components.ZkToastMessage
 import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -75,6 +73,7 @@ fun ProjectScreen(
     onBack: () -> Unit,
     onOpenIssue: (String) -> Unit,
     onSelectEpic: (String?) -> Unit,
+    onToast: (String, ImageVector?) -> Unit,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -82,12 +81,9 @@ fun ProjectScreen(
 
     var displayOpen by rememberSaveable { mutableStateOf(false) }
     var filterOpen by rememberSaveable { mutableStateOf(false) }
-    var toastSeq by remember { mutableLongStateOf(0L) }
-    var toast by remember { mutableStateOf<ZkToastMessage?>(null) }
 
-    fun showToast(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector? = null) {
-        toastSeq += 1
-        toast = ZkToastMessage(id = toastSeq, text = text, icon = icon)
+    fun showToast(text: String, icon: ImageVector? = null) {
+        onToast(text, icon)
     }
 
     val onAll = projectId == ALL_SCOPE
@@ -342,13 +338,6 @@ fun ProjectScreen(
             selected = effectiveFilters,
             onToggle = { kind, value -> uiState.toggleFilter(filterScope, kind, value) },
             onDismiss = { filterOpen = false },
-        )
-
-        // Feedback toast (ownership refusal, rollback error, collapsed Done move)
-        ZkToastHost(
-            message = toast,
-            onDismiss = { toast = null },
-            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }
