@@ -1,0 +1,555 @@
+package com.uesteibar.zirkular.ui.projects
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.replica.Epic
+import com.uesteibar.zirkular.replica.Project
+import com.uesteibar.zirkular.replica.isPersonal
+import com.uesteibar.zirkular.ui.components.ZkButton
+import com.uesteibar.zirkular.ui.components.ZkButtonKind
+import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
+import com.uesteibar.zirkular.ui.components.ZkDivider
+import com.uesteibar.zirkular.ui.components.ZkOverlay
+import com.uesteibar.zirkular.ui.components.ZkPickerCard
+import com.uesteibar.zirkular.ui.components.ZkSendButton
+import com.uesteibar.zirkular.ui.components.ZkSheet
+import com.uesteibar.zirkular.ui.components.ZkSheetBody
+import com.uesteibar.zirkular.ui.components.ZkSheetHeader
+import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.ZkTextField
+import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.icons.ZkIcon
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
+import com.uesteibar.zirkular.ui.theme.ZkLift
+import com.uesteibar.zirkular.ui.theme.zkFloating
+
+private const val ICON_GRID_COLUMNS = 6
+private const val EPIC_NAME_MAX = 80
+private const val EPIC_DESC_MAX = 200
+private const val DISABLED_ALPHA = 0.4f
+
+/**
+ * Full-height sheet for creating a project (`web/src/shell/ProjectDialogs.tsx`).
+ * Key follows [suggestKey] until typed manually; invalid keys show the web's message and disable create.
+ */
+@Composable
+fun NewProjectSheet(
+    visible: Boolean,
+    writeRefusedReason: String?,
+    actions: ProjectActions,
+    onCreated: (Project) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember(visible) { mutableStateOf("") }
+    var typedKey by remember(visible) { mutableStateOf<String?>(null) }
+    var busy by remember(visible) { mutableStateOf(false) }
+    var serverError by remember(visible) { mutableStateOf<String?>(null) }
+    val nameFocus = remember { FocusRequester() }
+
+    val key = typedKey ?: suggestKey(name)
+    val localError = projectKeyError(name, typedKey)
+    val keyError = serverError ?: localError
+    val canWrite = writeRefusedReason == null
+    val ready = canWrite && name.isNotBlank() && validKey(key) && !busy
+
+    fun submit() {
+        if (!ready) return
+        busy = true
+        serverError = null
+        actions.createProject(
+            name = name,
+            key = key,
+            onCreated = { project ->
+                busy = false
+                onDismiss()
+                onCreated(project)
+            },
+            onRefused = { msg ->
+                busy = false
+                serverError = msg
+            },
+        )
+    }
+
+    ZkSheet(
+        visible = visible,
+        onDismiss = { if (!busy) onDismiss() },
+        header = {
+            ZkSheetHeader(
+                onClose = { if (!busy) onDismiss() },
+                center = { ZkText("New project", style = Zk.type.heading) },
+                action = { ZkSendButton(onClick = ::submit, enabled = ready, label = "Create project") },
+            )
+        },
+        footer = {
+            ZkButton(
+                label = "Create project",
+                onClick = ::submit,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = ready,
+                busy = busy,
+            )
+        },
+    ) {
+        LaunchedEffect(visible) {
+            if (visible) runCatching { nameFocus.requestFocus() }.getOrNull()
+        }
+        ZkSheetBody {
+            ZkWriteDisabledNote(writeRefusedReason, Modifier.padding(bottom = 12.dp))
+            ZkTextField(
+                value = name,
+                onValueChange = {
+                    name = it
+                    serverError = null
+                },
+                label = "Name",
+                placeholder = "Project name",
+                enabled = canWrite && !busy,
+                focusRequester = nameFocus,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next,
+                ),
+            )
+            Spacer(Modifier.height(16.dp))
+            ZkTextField(
+                value = key,
+                onValueChange = {
+                    typedKey = cleanKey(it)
+                    serverError = null
+                },
+                label = "Key",
+                placeholder = "KEY",
+                enabled = canWrite && !busy,
+                error = keyError,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+            if (keyError == null) {
+                Spacer(Modifier.height(6.dp))
+                ZkText(
+                    text = projectKeyNote(key),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    style = Zk.type.secondary,
+                    color = Zk.colors.t3,
+                    maxLines = 3,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Full-height sheet for creating an epic inside a project (`web/src/shell/EpicUi.tsx`).
+ */
+@Composable
+fun NewEpicSheet(
+    visible: Boolean,
+    project: Project?,
+    writeRefusedReason: String?,
+    actions: ProjectActions,
+    onCreated: (Epic) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val projectId = project?.id
+    var name by remember(visible, projectId) { mutableStateOf("") }
+    var description by remember(visible, projectId) { mutableStateOf("") }
+    var busy by remember(visible, projectId) { mutableStateOf(false) }
+    var error by remember(visible, projectId) { mutableStateOf<String?>(null) }
+    val nameFocus = remember { FocusRequester() }
+
+    val canWrite = writeRefusedReason == null
+    val ready = canWrite && projectId != null && name.isNotBlank() && !busy
+
+    fun submit() {
+        val pid = projectId ?: return
+        if (!ready) return
+        busy = true
+        error = null
+        actions.createEpic(
+            projectId = pid,
+            name = name,
+            description = description,
+            onCreated = { epic ->
+                busy = false
+                onDismiss()
+                onCreated(epic)
+            },
+            onRefused = { msg ->
+                busy = false
+                error = msg
+            },
+        )
+    }
+
+    ZkSheet(
+        visible = visible && project != null,
+        onDismiss = { if (!busy) onDismiss() },
+        header = {
+            ZkSheetHeader(
+                onClose = { if (!busy) onDismiss() },
+                center = { ZkText("New epic", style = Zk.type.heading) },
+                action = { ZkSendButton(onClick = ::submit, enabled = ready, label = "Create epic") },
+            )
+        },
+        footer = {
+            ZkButton(
+                label = "Create epic",
+                onClick = ::submit,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = ready,
+                busy = busy,
+            )
+        },
+    ) {
+        LaunchedEffect(visible, projectId) {
+            if (visible && projectId != null) runCatching { nameFocus.requestFocus() }.getOrNull()
+        }
+        ZkSheetBody {
+            if (project != null) {
+                ZkText(
+                    text = "in ${project.name}",
+                    modifier = Modifier.padding(start = 4.dp, bottom = 12.dp),
+                    style = Zk.type.secondary,
+                    color = Zk.colors.t3,
+                )
+            }
+            ZkWriteDisabledNote(writeRefusedReason, Modifier.padding(bottom = 12.dp))
+            ZkTextField(
+                value = name,
+                onValueChange = {
+                    name = it.take(EPIC_NAME_MAX)
+                    error = null
+                },
+                label = "Name",
+                placeholder = "Epic name",
+                enabled = canWrite && !busy,
+                error = error,
+                focusRequester = nameFocus,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next,
+                ),
+            )
+            Spacer(Modifier.height(16.dp))
+            ZkTextField(
+                value = description,
+                onValueChange = { description = it.take(EPIC_DESC_MAX) },
+                label = "Description",
+                placeholder = "Description (optional)",
+                enabled = canWrite && !busy,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+        }
+    }
+}
+
+/**
+ * Compact bottom card for renaming a project/epic or editing an epic's description.
+ */
+@Composable
+fun TextEditCardSheet(
+    visible: Boolean,
+    title: String,
+    fieldLabel: String,
+    initialValue: String,
+    placeholder: String,
+    required: Boolean,
+    maxLength: Int,
+    writeRefusedReason: String?,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var value by remember(visible, initialValue) { mutableStateOf(initialValue) }
+    val focus = remember { FocusRequester() }
+    val canWrite = writeRefusedReason == null
+    val valid = !required || value.isNotBlank()
+    val canSave = canWrite && valid
+
+    fun commit() {
+        if (!canSave) return
+        onDismiss()
+        onSave(value)
+    }
+
+    ZkOverlay(visible, onDismiss) { transition ->
+        val c = Zk.colors
+        val p by transition.animateFloat(
+            { if (targetState) spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 600f) else tween(160) },
+            label = "editCard",
+        ) { if (it) 1f else 0f }
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() }.getOrNull() }
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = p }
+                    .background(c.scrim)
+                    .clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
+            )
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .imePadding()
+                    .padding(12.dp)
+                    .graphicsLayer {
+                        alpha = p
+                        translationY = (1f - p) * 24.dp.toPx()
+                    }
+                    .fillMaxWidth()
+                    .zkFloating(RoundedCornerShape(ZkDimens.cardRadius), lift = ZkLift.Card)
+                    .clickable(remember { MutableInteractionSource() }, null) {}
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
+            ) {
+                ZkText(title, style = Zk.type.heading, maxLines = 2)
+                Spacer(Modifier.height(12.dp))
+                ZkWriteDisabledNote(writeRefusedReason, Modifier.padding(bottom = 10.dp))
+                ZkTextField(
+                    value = value,
+                    onValueChange = { value = it.take(maxLength) },
+                    label = fieldLabel,
+                    placeholder = placeholder,
+                    enabled = canWrite,
+                    focusRequester = focus,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { commit() }),
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ZkButton("Cancel", onClick = onDismiss, modifier = Modifier.weight(1f), kind = ZkButtonKind.Secondary)
+                    ZkButton("Save", onClick = ::commit, modifier = Modifier.weight(1f), enabled = canSave)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Linear picker card for changing a shared project's icon (`web/src/shell/IconPicker.tsx`).
+ */
+@Composable
+fun ProjectIconPicker(
+    visible: Boolean,
+    project: Project?,
+    writeRefusedReason: String?,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val active = visible && project != null && !isPersonal(project)
+    var query by remember(active, project?.id) { mutableStateOf("") }
+    val current = project?.icon?.takeIf { it.isNotEmpty() } ?: DEFAULT_PROJECT_ICON
+    val found = remember(query) { findProjectIcons(query) }
+    val rows = remember(found) { found.chunked(ICON_GRID_COLUMNS) }
+    val canWrite = writeRefusedReason == null
+
+    ZkPickerCard(
+        visible = active,
+        title = "Project icon",
+        onDismiss = onDismiss,
+        query = query,
+        onQueryChange = { query = it },
+        searchPlaceholder = "Search icons",
+        autoFocus = false,
+    ) {
+        if (writeRefusedReason != null) {
+            item("refused") {
+                ZkWriteDisabledNote(writeRefusedReason, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            }
+        }
+        if (found.isEmpty()) {
+            item("empty") {
+                ZkText(
+                    text = "No icon matches “${query.trim()}”",
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+                    style = Zk.type.secondary,
+                    color = Zk.colors.t3,
+                )
+            }
+        } else {
+            items(rows.size, key = { "row-$it-${rows[it].first()}" }) { idx ->
+                val row = rows[idx]
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 3.dp)
+                        .then(if (!canWrite) Modifier.alpha(DISABLED_ALPHA) else Modifier),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    row.forEach { iconName ->
+                        val isSelected = iconName == current
+                        IconGridCell(
+                            iconName = iconName,
+                            selected = isSelected,
+                            enabled = canWrite,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onPick(iconName)
+                                onDismiss()
+                            },
+                        )
+                    }
+                    repeat(ICON_GRID_COLUMNS - row.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        item("footer") {
+            val c = Zk.colors
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                ZkDivider(Modifier.padding(horizontal = 12.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ZkText("Everyone sees it", Modifier.weight(1f), style = Zk.type.secondary, color = c.t3)
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .then(if (!canWrite) Modifier.alpha(DISABLED_ALPHA) else Modifier)
+                            .clickable(enabled = canWrite, role = Role.Button) {
+                                onPick(DEFAULT_PROJECT_ICON)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ZkIcon(ZkIcons.RotateCcw, tint = c.t2, size = 14.dp)
+                        Spacer(Modifier.width(6.dp))
+                        ZkText("Default", style = Zk.type.secondary, color = c.t1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconGridCell(
+    iconName: String,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val c = Zk.colors
+    val shape = RoundedCornerShape(12.dp)
+    val label = iconLabel(iconName)
+    Box(
+        modifier
+            .height(48.dp)
+            .clip(shape)
+            .then(
+                if (selected) {
+                    Modifier.background(c.sel).border(1.dp, c.line2, shape)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                this.selected = selected
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        ZkIcon(
+            icon = projectIconVector(iconName),
+            tint = if (selected) c.t1 else c.t2,
+            size = 20.dp,
+        )
+    }
+}
+
+@Composable
+fun DeleteProjectConfirmSheet(
+    project: Project?,
+    issueCount: Int,
+    onConfirm: (Project) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ZkConfirmSheet(
+        visible = project != null,
+        title = if (project != null) "Delete ${project.name}?" else "",
+        message = project?.let { deleteProjectMessage(it, issueCount) },
+        confirmLabel = "Delete project",
+        onConfirm = { project?.let(onConfirm) },
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+fun DeleteEpicConfirmSheet(
+    epic: Epic?,
+    projectName: String?,
+    issueCount: Int,
+    onConfirm: (Epic) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ZkConfirmSheet(
+        visible = epic != null,
+        title = if (epic != null) "Delete epic ${epic.name}?" else "",
+        message = epic?.let { deleteEpicMessage(projectName, issueCount) },
+        confirmLabel = "Delete epic",
+        onConfirm = { epic?.let(onConfirm) },
+        onDismiss = onDismiss,
+    )
+}
