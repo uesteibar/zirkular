@@ -1,0 +1,131 @@
+package com.uesteibar.zirkular.ui.search
+
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.Project
+import com.uesteibar.zirkular.replica.Replica
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Mirrors `web/src/shell/paletteItems.test.ts` plus projects and recent items. */
+class SearchResultsTest {
+    private fun issue(n: Int, title: String, updated: Long, projectId: String = "p1") = Issue(
+        key = "ZIR-$n",
+        projectId = projectId,
+        number = n.toLong(),
+        title = title,
+        status = "todo",
+        rank = "a0",
+        creatorId = "u1",
+        createdAt = 0,
+        updatedAt = updated,
+    )
+
+    private fun member(id: String, name: String, kind: String = "human", revoked: Long? = null) = Member(
+        id = id,
+        kind = kind,
+        name = name,
+        short = name,
+        avatar = name.take(1),
+        role = if (kind == Member.KIND_AGENT) "Agent" else "Member",
+        createdAt = 1,
+        revokedAt = revoked,
+    )
+
+    private fun project(id: String, key: String, name: String, createdAt: Long = 1, ownerId: String? = null) = Project(
+        id = id,
+        key = key,
+        name = name,
+        nextNumber = 1,
+        createdAt = createdAt,
+        ownerId = ownerId,
+    )
+
+    @Test
+    fun listsMostRecentlyUpdatedIssuesFirstAndCapsIdleList() {
+        val issues = (1..9).associate { n -> "ZIR-$n" to issue(n, "Issue $n", n.toLong()) }
+        val res = searchResults(Replica(issues = issues), "u1", "")
+        assertEquals(RECENT_ISSUES_LIMIT, res.issues.size)
+        assertEquals("ZIR-9", res.issues.first().key)
+    }
+
+    @Test
+    fun findsIssuesByKeyOrTitleAndMembersAndProjectsWhenTyping() {
+        val p1 = project("p1", "ZIR", "Zirkular", createdAt = 2)
+        val pOwn = project("p_me", "ADA", "Personal", createdAt = 5, ownerId = "u1")
+        val r = Replica(
+            projects = mapOf(p1.id to p1, pOwn.id to pOwn),
+            issues = mapOf("ZIR-1" to issue(1, "Fix login", 1), "ZIR-2" to issue(2, "Board", 2)),
+            members = mapOf("m1" to member("m1", "Ane"), "m2" to member("m2", "Gone", revoked = 5)),
+        )
+        assertEquals(emptyList<Member>(), searchResults(r, "u1", "").members)
+        assertEquals(emptyList<Project>(), searchResults(r, "u1", "").projects)
+
+        assertEquals(listOf("ZIR-1"), searchResults(r, "u1", "login").issues.map { it.key })
+        assertEquals(listOf("ZIR-2"), searchResults(r, "u1", "zir-2").issues.map { it.key })
+        assertEquals(listOf("m1"), searchResults(r, "u1", "an").members.map { it.id })
+        assertEquals(listOf("p1"), searchResults(r, "u1", "zirk").projects.map { it.id })
+        assertEquals(listOf("p_me"), searchResults(r, "u1", "ADA").projects.map { it.id })
+    }
+
+    @Test
+    fun contextualIssueActionsAppearOnlyWhileIssueIsOpen() {
+        val r = Replica(issues = mapOf("ZIR-1" to issue(1, "Fix login", 1)))
+        assertEquals(emptyList<SearchCommand>(), searchResults(r, "u1", "").issueActions)
+        assertEquals(
+            listOf(SearchCommandId.EditTitle, SearchCommandId.AddSubIssue, SearchCommandId.DeleteIssue),
+            searchResults(r, "u1", "", SearchContext(openIssueKey = "ZIR-1")).issueActions.map { it.id },
+        )
+        assertEquals(
+            emptyList<SearchCommand>(),
+            searchResults(r, "u1", "delete", SearchContext(openIssueKey = "ZIR-99")).issueActions,
+        )
+    }
+
+    @Test
+    fun createEpicOfferedOnlyInsideAProject() {
+        val p1 = project("p1", "ZIR", "Zirkular")
+        val r = Replica(projects = mapOf(p1.id to p1))
+        assertEquals(emptyList<SearchCommand>(), searchResults(r, "u1", "epic").create)
+        assertEquals(
+            listOf(SearchCommandId.CreateEpic),
+            searchResults(r, "u1", "epic", SearchContext(projectId = "p1")).create.map { it.id },
+        )
+    }
+
+    @Test
+    fun filtersGoToAndCreateCommandsByLabelAndMatchText() {
+        val r = Replica()
+        assertEquals(listOf(SearchCommandId.GoProjects), searchResults(r, "u1", "go to projects").goTo.map { it.id })
+        assertEquals(listOf(SearchCommandId.GoMembers), searchResults(r, "u1", "members").goTo.map { it.id })
+        assertEquals(listOf(SearchCommandId.CreateProject), searchResults(r, "u1", "create project").create.map { it.id })
+        assertEquals(listOf(SearchCommandId.ConnectAgent), searchResults(r, "u1", "agent").create.map { it.id })
+    }
+
+    @Test
+    fun recentItemsStoreDeduplicatesAndDropsDeletedOrRevoked() {
+        val p1 = project("p1", "ZIR", "Zirkular")
+        val i1 = issue(1, "Alpha", 1)
+        val m1 = member("m1", "Ada")
+        val mRevoked = member("m2", "Old", revoked = 10)
+        val r = Replica(
+            projects = mapOf(p1.id to p1),
+            issues = mapOf(i1.key to i1),
+            members = mapOf(m1.id to m1, mRevoked.id to mRevoked),
+        )
+        val store = RecentItemsStore()
+        store.recordIssue("ZIR-1")
+        store.recordProject("p1")
+        store.recordMember("m1")
+        store.recordMember("m2")
+        store.recordIssue("ZIR-1")
+        store.recordProject("all")
+
+        val resolved = store.resolve(r)
+        assertEquals(3, resolved.size)
+        assertTrue(resolved[0] is ResolvedRecent.IssueEntry)
+        assertTrue(resolved[1] is ResolvedRecent.MemberEntry)
+        assertTrue(resolved[2] is ResolvedRecent.ProjectEntry)
+    }
+}

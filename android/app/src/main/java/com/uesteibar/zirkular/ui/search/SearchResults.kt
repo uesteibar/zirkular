@@ -1,0 +1,232 @@
+package com.uesteibar.zirkular.ui.search
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.Project
+import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.replica.activeMembers
+import com.uesteibar.zirkular.replica.issuesOf
+import com.uesteibar.zirkular.replica.projectsPersonalFirst
+
+/*
+ * Search & command palette logic, mirroring `web/src/shell/paletteItems.ts` plus projects and
+ * recent items for the phone search screen.
+ */
+
+const val RECENT_ISSUES_LIMIT = 6
+const val SEARCH_ISSUES_LIMIT = 12
+const val RECENT_ITEMS_LIMIT = 8
+
+enum class SearchCommandId {
+    GoInbox,
+    GoMyIssues,
+    GoProjects,
+    GoMembers,
+    CreateIssue,
+    CreateProject,
+    CreateEpic,
+    ConnectAgent,
+    EditTitle,
+    AddSubIssue,
+    DeleteIssue,
+}
+
+enum class SearchCommandGroup {
+    GoTo,
+    Create,
+    Issue,
+}
+
+data class SearchCommand(
+    val id: SearchCommandId,
+    val group: SearchCommandGroup,
+    val label: String,
+    val matchText: String,
+    val requiresWrite: Boolean = false,
+    val destructive: Boolean = false,
+)
+
+/** Where Search was opened from, driving contextual commands. */
+data class SearchContext(
+    val openIssueKey: String? = null,
+    val projectId: String? = null,
+)
+
+data class SearchOutput(
+    val goTo: List<SearchCommand>,
+    val create: List<SearchCommand>,
+    val issueActions: List<SearchCommand>,
+    val issues: List<Issue>,
+    val projects: List<Project>,
+    val members: List<Member>,
+) {
+    val isEmpty: Boolean
+        get() = goTo.isEmpty() &&
+            create.isEmpty() &&
+            issueActions.isEmpty() &&
+            issues.isEmpty() &&
+            projects.isEmpty() &&
+            members.isEmpty()
+}
+
+private val GO_TO_COMMANDS = listOf(
+    SearchCommand(SearchCommandId.GoInbox, SearchCommandGroup.GoTo, "Inbox", "Go to Inbox"),
+    SearchCommand(SearchCommandId.GoMyIssues, SearchCommandGroup.GoTo, "My issues", "Go to My issues"),
+    SearchCommand(SearchCommandId.GoProjects, SearchCommandGroup.GoTo, "Projects", "Go to Projects"),
+    SearchCommand(SearchCommandId.GoMembers, SearchCommandGroup.GoTo, "Members", "Go to Members"),
+)
+
+private val BASE_CREATE_COMMANDS = listOf(
+    SearchCommand(SearchCommandId.CreateIssue, SearchCommandGroup.Create, "Create issue", "Create issue", requiresWrite = true),
+    SearchCommand(SearchCommandId.CreateProject, SearchCommandGroup.Create, "Create project", "Create project", requiresWrite = true),
+    SearchCommand(SearchCommandId.ConnectAgent, SearchCommandGroup.Create, "Connect an agent", "Connect an agent", requiresWrite = true),
+)
+
+private val CREATE_EPIC_COMMAND = SearchCommand(
+    SearchCommandId.CreateEpic,
+    SearchCommandGroup.Create,
+    "Create epic",
+    "Create epic",
+    requiresWrite = true,
+)
+
+private val ISSUE_COMMANDS = listOf(
+    SearchCommand(SearchCommandId.EditTitle, SearchCommandGroup.Issue, "Edit title", "Edit title", requiresWrite = true),
+    SearchCommand(SearchCommandId.AddSubIssue, SearchCommandGroup.Issue, "Add sub-issue", "Add sub-issue", requiresWrite = true),
+    SearchCommand(SearchCommandId.DeleteIssue, SearchCommandGroup.Issue, "Delete issue", "Delete issue", requiresWrite = true, destructive = true),
+)
+
+fun searchResults(
+    replica: Replica,
+    meId: String,
+    query: String,
+    context: SearchContext = SearchContext(),
+): SearchOutput {
+    val q = query.trim().lowercase()
+    val issueOpen = !context.openIssueKey.isNullOrEmpty() && context.openIssueKey in replica.issues
+    val effectiveProjectId = context.projectId?.takeIf { it in replica.projects }
+        ?: context.openIssueKey?.let { replica.issues[it]?.projectId }?.takeIf { it in replica.projects }
+
+    fun matches(cmd: SearchCommand): Boolean =
+        q.isEmpty() || cmd.matchText.lowercase().contains(q) || cmd.label.lowercase().contains(q)
+
+    val goTo = GO_TO_COMMANDS.filter(::matches)
+
+    val createOffered = buildList {
+        add(BASE_CREATE_COMMANDS[0])
+        add(BASE_CREATE_COMMANDS[1])
+        if (effectiveProjectId != null) add(CREATE_EPIC_COMMAND)
+        add(BASE_CREATE_COMMANDS[2])
+    }
+    val create = createOffered.filter(::matches)
+
+    val issueActions = if (issueOpen) ISSUE_COMMANDS.filter(::matches) else emptyList()
+
+    val issues = issuesOf(replica)
+        .filter { i ->
+            q.isEmpty() ||
+                i.key.lowercase().contains(q) ||
+                i.title.lowercase().contains(q)
+        }
+        .sortedByDescending { it.updatedAt }
+        .take(if (q.isEmpty()) RECENT_ISSUES_LIMIT else SEARCH_ISSUES_LIMIT)
+
+    val projects = if (q.isEmpty()) {
+        emptyList()
+    } else {
+        projectsPersonalFirst(replica, meId).filter { p ->
+            p.name.lowercase().contains(q) || p.key.lowercase().contains(q)
+        }
+    }
+
+    val members = if (q.isEmpty()) {
+        emptyList()
+    } else {
+        (activeMembers(replica, "human") + activeMembers(replica, Member.KIND_AGENT)).filter { m ->
+            m.name.lowercase().contains(q) || m.short.lowercase().contains(q)
+        }
+    }
+
+    return SearchOutput(
+        goTo = goTo,
+        create = create,
+        issueActions = issueActions,
+        issues = issues,
+        projects = projects,
+        members = members,
+    )
+}
+
+/** A recently opened item shown when the search field is empty. */
+sealed interface RecentRef {
+    val stableKey: String
+
+    data class IssueRef(val key: String) : RecentRef {
+        override val stableKey: String = "recent-issue-$key"
+    }
+
+    data class ProjectRef(val id: String) : RecentRef {
+        override val stableKey: String = "recent-project-$id"
+    }
+
+    data class MemberRef(val id: String) : RecentRef {
+        override val stableKey: String = "recent-member-$id"
+    }
+}
+
+sealed interface ResolvedRecent {
+    val stableKey: String
+
+    data class IssueEntry(val issue: Issue) : ResolvedRecent {
+        override val stableKey: String = "recent-issue-${issue.key}"
+    }
+
+    data class ProjectEntry(val project: Project) : ResolvedRecent {
+        override val stableKey: String = "recent-project-${project.id}"
+    }
+
+    data class MemberEntry(val member: Member) : ResolvedRecent {
+        override val stableKey: String = "recent-member-${member.id}"
+    }
+}
+
+/** Keeps the most recently visited issues, projects, and members for Search's empty state. */
+@Stable
+class RecentItemsStore {
+    var refs by mutableStateOf<List<RecentRef>>(emptyList())
+        private set
+
+    fun recordIssue(key: String) {
+        if (key.isBlank()) return
+        record(RecentRef.IssueRef(key))
+    }
+
+    fun recordProject(id: String) {
+        if (id.isBlank() || id == "all") return
+        record(RecentRef.ProjectRef(id))
+    }
+
+    fun recordMember(id: String) {
+        if (id.isBlank()) return
+        record(RecentRef.MemberRef(id))
+    }
+
+    private fun record(ref: RecentRef) {
+        refs = (listOf(ref) + refs.filterNot { it == ref }).take(RECENT_ITEMS_LIMIT)
+    }
+
+    /** Resolves stored refs against [replica], dropping deleted/revoked entities. */
+    fun resolve(replica: Replica): List<ResolvedRecent> = refs.mapNotNull { ref ->
+        when (ref) {
+            is RecentRef.IssueRef -> replica.issues[ref.key]?.let { ResolvedRecent.IssueEntry(it) }
+            is RecentRef.ProjectRef -> replica.projects[ref.id]?.let { ResolvedRecent.ProjectEntry(it) }
+            is RecentRef.MemberRef -> replica.members[ref.id]
+                ?.takeIf { (it.revokedAt ?: 0L) == 0L }
+                ?.let { ResolvedRecent.MemberEntry(it) }
+        }
+    }
+}
