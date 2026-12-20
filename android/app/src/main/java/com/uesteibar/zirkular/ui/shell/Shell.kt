@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.shell
 
+import android.net.Uri
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,16 +44,27 @@ import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.StoredSession
+import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
-import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
 import com.uesteibar.zirkular.ui.components.ZkNavBar
 import com.uesteibar.zirkular.ui.components.ZkOfflineBanner
 import com.uesteibar.zirkular.ui.components.ZkPillTab
 import com.uesteibar.zirkular.ui.components.ZkToastHost
-import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.rememberZkToastState
+import com.uesteibar.zirkular.ui.inbox.ApiMentionsBackend
+import com.uesteibar.zirkular.ui.inbox.DemoTicketCache
+import com.uesteibar.zirkular.ui.inbox.InboxScreen
+import com.uesteibar.zirkular.ui.inbox.InboxUiState
+import com.uesteibar.zirkular.ui.inbox.MarkOutcome
+import com.uesteibar.zirkular.ui.inbox.MentionsStore
+import com.uesteibar.zirkular.ui.inbox.RequestScreen
+import com.uesteibar.zirkular.ui.inbox.archiveMark
+import com.uesteibar.zirkular.ui.inbox.forYou
+import com.uesteibar.zirkular.ui.inbox.pendingRowCount
+import com.uesteibar.zirkular.ui.inbox.previousMark
+import com.uesteibar.zirkular.ui.inbox.unreadMark
 import com.uesteibar.zirkular.ui.pickers.asToaster
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -81,8 +94,6 @@ import kotlinx.coroutines.launch
 
 private val ISSUE_TOAST_CLEARANCE = 84.dp
 
-private val TABS = Place.tabs.map { ZkPillTab(it.route, it.label, it.icon) }
-
 /** The signed-in app: pages under the floating pill, the search button and the pill's menu. */
 @Composable
 fun Shell(
@@ -106,6 +117,8 @@ fun Shell(
     }
     val onIssue = route == ISSUE_ROUTE_PATTERN
     val onSearch = route == Place.Search.route
+    val onRequest = route == "request/{id}"
+    val hideNavBar = onIssue || onSearch || onRequest
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var connectAgentOpen by rememberSaveable { mutableStateOf(false) }
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
@@ -115,6 +128,8 @@ fun Shell(
     val listsUi = remember { ListsUiState() }
     val recentItems = remember { RecentItemsStore() }
     var searchContext by remember { mutableStateOf(SearchContext()) }
+    val inboxUi = remember { InboxUiState() }
+    val ticketCache = remember { DemoTicketCache() }
     val replicaState by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LaunchedEffect(entry) {
@@ -136,6 +151,32 @@ fun Shell(
             }
             Place.Search.route -> Unit
             else -> searchContext = SearchContext()
+        }
+    }
+    val mentionsStore = remember(api, replica, scope) {
+        MentionsStore(ApiMentionsBackend(api), replica, scope)
+    }
+    DisposableEffect(session.member.id, mentionsStore) {
+        mentionsStore.start(session.member.id)
+        onDispose { mentionsStore.stop() }
+    }
+    LaunchedEffect(replicaState.connection) {
+        if (replicaState.connection == ConnectionState.Live && !mentionsStore.state.value.loaded) {
+            mentionsStore.reload()
+        }
+    }
+    val mentionsState by mentionsStore.state.collectAsStateWithLifecycle()
+    val openDecisionCount = remember(replicaState.view.requests, session.member.id) {
+        pendingRowCount(replicaState.view.requests.values.toList(), session.member.id)
+    }
+    val hasUnreadMentions = mentionsState.unreadCount > 0
+    val pillTabs = remember(openDecisionCount, hasUnreadMentions) {
+        Place.tabs.map { tab ->
+            if (tab == Place.Inbox) {
+                ZkPillTab(tab.route, tab.label, tab.icon, badgeCount = openDecisionCount, badgeDot = hasUnreadMentions)
+            } else {
+                ZkPillTab(tab.route, tab.label, tab.icon)
+            }
         }
     }
     fun showToast(message: String, onUndo: (() -> Unit)? = null) {
@@ -187,6 +228,55 @@ fun Shell(
                 ) {
                     composable(ISSUE_ROUTE_PATTERN) { back ->
                         val key = back.arguments?.getString("key").orEmpty()
+                        val mentionRow = inboxUi.activeMentionRow?.takeIf { it.issueKey == key }
+                        val fy = remember(mentionRow) { mentionRow?.let(::forYou) }
+                        val canWrite = replicaState.writeRefusedReason == null
+                        val mentionActions = if (mentionRow != null && canWrite) {
+                            listOf(
+                                ZkAction(ZkIcons.CircleUnread, "Mark as unread") {
+                                    val had = mentionsStore.state.value.rows
+                                    inboxUi.activeMentionRow = null
+                                    nav.popBackStack()
+                                    scope.launch {
+                                        when (val res = mentionsStore.mark(listOf(unreadMark(mentionRow)))) {
+                                            MarkOutcome.Ok -> inboxUi.showReceipt(
+                                                title = "Marked as unread",
+                                                onUndo = {
+                                                    scope.launch {
+                                                        val u = mentionsStore.mark(listOf(previousMark(mentionRow)), had = had)
+                                                        if (u is MarkOutcome.Failed) showToast(u.message)
+                                                    }
+                                                },
+                                            )
+                                            is MarkOutcome.Failed -> showToast(res.message)
+                                        }
+                                    }
+                                },
+                                ZkAction(ZkIcons.Archive, "Archive") {
+                                    val had = mentionsStore.state.value.rows
+                                    val title = replicaState.view.issues[key]?.title
+                                    inboxUi.activeMentionRow = null
+                                    nav.popBackStack()
+                                    scope.launch {
+                                        when (val res = mentionsStore.mark(listOf(archiveMark(mentionRow)))) {
+                                            MarkOutcome.Ok -> inboxUi.showReceipt(
+                                                title = "Archived",
+                                                subtitle = if (title != null) "$key $title" else key,
+                                                onUndo = {
+                                                    scope.launch {
+                                                        val u = mentionsStore.mark(listOf(previousMark(mentionRow)), had = had)
+                                                        if (u is MarkOutcome.Failed) showToast(u.message)
+                                                    }
+                                                },
+                                            )
+                                            is MarkOutcome.Failed -> showToast(res.message)
+                                        }
+                                    }
+                                },
+                            )
+                        } else {
+                            emptyList()
+                        }
                         IssueScreen(
                             key = key,
                             replica = replica,
@@ -196,16 +286,38 @@ fun Shell(
                             nav = IssueNavTargets(
                                 member = { open("member/$it") },
                                 project = { open("project/$it") },
-                                issue = { open(issueRoute(it)) },
-                                request = { open("request/$it") },
+                                issue = {
+                                    inboxUi.activeMentionRow = null
+                                    open(issueRoute(it))
+                                },
+                                request = { open("request/${Uri.encode(it)}") },
                                 url = { runCatching { uri.openUri(it) } },
                             ),
-                            onBack = { nav.popBackStack() },
+                            onBack = {
+                                inboxUi.activeMentionRow = null
+                                nav.popBackStack()
+                            },
+                            focusCommentId = fy?.newest,
+                            forYouComments = fy?.comments.orEmpty(),
+                            extraTopActions = mentionActions,
                         )
                     }
                     Place.entries.filter { it.available }.forEach { p ->
                         composable(p.route) {
                             when (p) {
+                                Place.Inbox -> InboxScreen(
+                                    meId = session.member.id,
+                                    replica = replica,
+                                    mentionsStore = mentionsStore,
+                                    uiState = inboxUi,
+                                    writeScope = scope,
+                                    onOpenRequest = { reqId -> nav.navigate("request/${Uri.encode(reqId)}") },
+                                    onOpenMention = { row ->
+                                        inboxUi.activeMentionRow = row
+                                        nav.navigate(issueRoute(row.issueKey))
+                                    },
+                                    onToast = { showToast(it) },
+                                )
                                 Place.MyIssues -> MyIssuesScreen(
                                     memberId = session.member.id,
                                     replica = replica,
@@ -441,14 +553,28 @@ fun Shell(
                     composable(
                         route = "request/{id}",
                         arguments = listOf(navArgument("id") { type = NavType.StringType }),
-                    ) {
-                        Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
-                            ZkTopBar(onBack = { nav.popBackStack() })
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                ZkEmptyState(ZkIcons.Inbox, "Request comes in ZIR-87")
-                            }
-                            PillClearance()
-                        }
+                    ) { back ->
+                        val rawId = back.arguments?.getString("id").orEmpty()
+                        val reqId = Uri.decode(rawId)
+                        RequestScreen(
+                            id = reqId,
+                            meId = session.member.id,
+                            replica = replica,
+                            writes = writes,
+                            api = api,
+                            uiState = inboxUi,
+                            ticketCache = ticketCache,
+                            writeScope = scope,
+                            onBack = { nav.popBackStack() },
+                            onOpenIssue = { key ->
+                                inboxUi.activeMentionRow = null
+                                nav.navigate(issueRoute(key))
+                            },
+                            onOpenMember = { id -> nav.navigate("member/$id") },
+                            onOpenProject = { id -> nav.navigate("project/$id") },
+                            onOpenUrl = { runCatching { uri.openUri(it) } },
+                            onToast = { showToast(it) },
+                        )
                     }
                 }
             }
@@ -456,10 +582,10 @@ fun Shell(
         ZkToastHost(
             toastState,
             Modifier.align(Alignment.BottomCenter).imePadding(),
-            bottomPadding = if (onIssue || onSearch) ISSUE_TOAST_CLEARANCE else ZkDimens.pill + ZkDimens.pillLift + 16.dp,
+            bottomPadding = if (hideNavBar) ISSUE_TOAST_CLEARANCE else ZkDimens.pill + ZkDimens.pillLift + 16.dp,
         )
-        if (!onIssue && !onSearch) ZkNavBar(
-            tabs = TABS,
+        if (!hideNavBar) ZkNavBar(
+            tabs = pillTabs,
             selectedKey = place.route.takeIf { place.slot == Place.Slot.Tab },
             onSelect = { tab -> Place.of(tab.key)?.let(::go) },
             menuOpen = menuOpen,

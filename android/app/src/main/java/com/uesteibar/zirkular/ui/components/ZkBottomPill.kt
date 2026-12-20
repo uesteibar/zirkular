@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,9 +45,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -55,7 +59,13 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
 import kotlin.coroutines.cancellation.CancellationException
 
 /** One destination of the bottom pill. */
-data class ZkPillTab(val key: String, val label: String, val icon: ImageVector)
+data class ZkPillTab(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+    val badgeCount: Int = 0,
+    val badgeDot: Boolean = false,
+)
 
 private const val SLOTS = 4
 private val PillPadding = 4.dp
@@ -197,8 +207,50 @@ private fun PillTabs(
         )
         Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
             tabs.forEachIndexed { i, tab ->
-                Slot(tab.label, i == index, enabled, { onSelect(tab) }) {
+                val a11yLabel = when {
+                    tab.badgeCount > 0 && tab.badgeDot -> "${tab.label}, ${tab.badgeCount} open, unread mentions"
+                    tab.badgeCount > 0 -> "${tab.label}, ${tab.badgeCount} open"
+                    tab.badgeDot -> "${tab.label}, unread mentions"
+                    else -> tab.label
+                }
+                Slot(a11yLabel, i == index, enabled, { onSelect(tab) }) {
                     ZkIcon(tab.icon, tint = if (i == index) c.t1 else c.t2, size = 22.dp)
+                    when {
+                        tab.badgeCount > 0 -> {
+                            val badgeBg = if (i == index) c.sel else c.surface
+                            val text = if (tab.badgeCount > 99) "99+" else tab.badgeCount.toString()
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 4.dp, end = 8.dp)
+                                    .widthIn(min = 18.dp)
+                                    .height(18.dp)
+                                    .clip(CircleShape)
+                                    .background(c.ink)
+                                    .border(1.5.dp, badgeBg, CircleShape)
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ZkText(
+                                    text = text,
+                                    style = Zk.type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold),
+                                    color = c.onInk,
+                                )
+                            }
+                        }
+                        tab.badgeDot -> {
+                            val badgeBg = if (i == index) c.sel else c.surface
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 8.dp, end = 14.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(c.ink)
+                                    .border(1.5.dp, badgeBg, CircleShape),
+                            )
+                        }
+                    }
                 }
             }
             Slot("Menu", index == SLOTS - 1, enabled, onMenu) {

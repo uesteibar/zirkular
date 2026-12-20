@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -44,9 +45,11 @@ import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.upload
 import com.uesteibar.zirkular.replica.pauseOffered
+import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkIconButton
+import com.uesteibar.zirkular.ui.components.ZkIconCluster
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
@@ -87,6 +90,9 @@ fun IssueScreen(
     writeScope: CoroutineScope,
     nav: IssueNavTargets,
     onBack: () -> Unit,
+    focusCommentId: String? = null,
+    forYouComments: Set<String> = emptySet(),
+    extraTopActions: List<ZkAction> = emptyList(),
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val r = state.view
@@ -164,6 +170,10 @@ fun IssueScreen(
             ) {
                 ZkIconButton(ZkIcons.ChevronLeft, "Back", onBack, iconSize = 22.dp)
                 Spacer(Modifier.weight(1f))
+                if (extraTopActions.isNotEmpty()) {
+                    ZkIconCluster(extraTopActions)
+                    Spacer(Modifier.width(8.dp))
+                }
                 if (issue != null) {
                     Box {
                         ZkIconButton(ZkIcons.Ellipsis, "More", { menu = true })
@@ -219,10 +229,17 @@ fun IssueScreen(
                     Relations(issue, ctx)
                     Attachments(issue, ctx, onDownload = ::download, onRemove = { actions.removeFile(it.id, it.name) })
                     PullRequests(issue, ctx, linking, { linking = it }, onLink = { actions.linkPullRequest(key, it) }, onUnlink = { actions.unlinkPullRequest(key, it) })
-                    ActivityView(timeline, ctx, onReply = { c ->
-                        reply = ReplyTarget(c.id, c.authorId, ctx.name(c.authorId))
-                        commentEditor.focusEnd()
-                    }, onDownload = ::download)
+                    ActivityView(
+                        timeline,
+                        ctx,
+                        onReply = { c ->
+                            reply = ReplyTarget(c.id, c.authorId, ctx.name(c.authorId))
+                            commentEditor.focusEnd()
+                        },
+                        onDownload = ::download,
+                        forYouComments = forYouComments,
+                        focusCommentId = focusCommentId,
+                    )
                     Spacer(Modifier.height(24.dp))
                 }
                 val active = listOf(descriptionEditor, commentEditor).firstOrNull { it.isFocused }

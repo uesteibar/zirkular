@@ -1,20 +1,27 @@
 package com.uesteibar.zirkular.ui.issue
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,7 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Comment
 import com.uesteibar.zirkular.replica.IssueFile
@@ -58,6 +67,8 @@ fun ActivityView(
     ctx: IssueContext,
     onReply: (Comment) -> Unit,
     onDownload: (IssueFile) -> Unit,
+    forYouComments: Set<String> = emptySet(),
+    focusCommentId: String? = null,
 ) {
     ZkSectionHeader("Activity")
     val names = remember(ctx.r) {
@@ -76,7 +87,16 @@ fun ActivityView(
                     is ActivityItem.Line -> ChangeLine(item, ctx, names)
                     is ActivityItem.Comment -> {
                         val comment = ctx.r.comments[ctx.key].orEmpty().firstOrNull { it.id == item.commentId }
-                        if (comment != null) CommentView(comment, ctx, onReply, onDownload)
+                        if (comment != null) {
+                            CommentView(
+                                comment = comment,
+                                ctx = ctx,
+                                onReply = onReply,
+                                onDownload = onDownload,
+                                forYou = comment.id in forYouComments,
+                                focus = comment.id == focusCommentId,
+                            )
+                        }
                     }
                     is ActivityItem.Request -> ctx.r.requests[item.requestId]?.let { RequestCard(it, ctx) }
                 }
@@ -141,49 +161,91 @@ private fun MentionLine(item: TimelineItem.Mentioned, ctx: IssueContext) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CommentView(comment: Comment, ctx: IssueContext, onReply: (Comment) -> Unit, onDownload: (IssueFile) -> Unit) {
+private fun CommentView(
+    comment: Comment,
+    ctx: IssueContext,
+    onReply: (Comment) -> Unit,
+    onDownload: (IssueFile) -> Unit,
+    forYou: Boolean = false,
+    focus: Boolean = false,
+) {
     val c = Zk.colors
     val author = ctx.r.members[comment.authorId]
     val files = ctx.r.files.values.filter { it.commentId == comment.id }
-    Column(Modifier.fillMaxWidth().padding(horizontal = ZkDimens.page, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (author != null) ZkAvatar(author.avatar, author.isAgent, size = 24.dp, image = author.avatarImage)
-            ZkText(author?.short ?: "someone", style = Zk.type.bodyStrong)
-            ZkText(rel(comment.at, ctx.now), style = Zk.type.secondary, color = c.t4)
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(focus, comment.id) {
+        if (focus) {
+            kotlinx.coroutines.delay(120)
+            bringIntoView.bringIntoView()
         }
-        if (comment.replyTo != null) {
-            val quoted = ctx.r.comments[ctx.key].orEmpty().firstOrNull { it.id == comment.replyTo }
-            Row(Modifier.fillMaxWidth().padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.width(2.dp).heightIn(min = 18.dp).background(c.line2))
-                Column(Modifier.weight(1f)) {
-                    ZkText(ctx.name(comment.replyToAuthor ?: quoted?.authorId), style = Zk.type.secondary, color = c.t3)
-                    quoted?.let { ZkText(excerpt(it.body, ctx::name), style = Zk.type.secondary, color = c.t3, maxLines = 2) }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoView)
+            .height(IntrinsicSize.Min)
+            .padding(horizontal = ZkDimens.page, vertical = 10.dp),
+    ) {
+        if (forYou) {
+            Box(Modifier.padding(end = 10.dp).width(2.dp).fillMaxHeight().background(c.ink))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (author != null) ZkAvatar(author.avatar, author.isAgent, size = 24.dp, image = author.avatarImage)
+                ZkText(author?.short ?: "someone", style = Zk.type.bodyStrong)
+                ZkText(rel(comment.at, ctx.now), style = Zk.type.secondary, color = c.t4)
+                if (forYou) {
+                    Box(
+                        Modifier
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(c.ink)
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ZkText(
+                            "FOR YOU",
+                            style = Zk.type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold),
+                            color = c.onInk,
+                        )
+                    }
                 }
             }
-        }
-        Markdown(comment.body, ctx.r, ctx.credentials, ctx.nav.links)
-        files.forEach { file ->
-            if (mediaKind(file) != null) {
-                FileMedia(file, file.name, ctx.credentials, ctx.nav.picture)
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button) { onDownload(file) },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ZkIcon(ZkIcons.FileText, tint = c.t2, size = 18.dp)
-                    ZkText(file.name, color = c.t2)
+            if (comment.replyTo != null) {
+                val quoted = ctx.r.comments[ctx.key].orEmpty().firstOrNull { it.id == comment.replyTo }
+                Row(Modifier.fillMaxWidth().padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.width(2.dp).heightIn(min = 18.dp).background(c.line2))
+                    Column(Modifier.weight(1f)) {
+                        ZkText(ctx.name(comment.replyToAuthor ?: quoted?.authorId), style = Zk.type.secondary, color = c.t3)
+                        quoted?.let { ZkText(excerpt(it.body, ctx::name), style = Zk.type.secondary, color = c.t3, maxLines = 2) }
+                    }
                 }
             }
-        }
-        Row(
-            Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).clickable(enabled = ctx.canWrite, role = Role.Button) { onReply(comment) }.padding(end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            ZkIcon(ZkIcons.Reply, tint = c.t3, size = 16.dp)
-            ZkText("Reply", style = Zk.type.secondary, color = c.t3)
+            Markdown(comment.body, ctx.r, ctx.credentials, ctx.nav.links)
+            files.forEach { file ->
+                if (mediaKind(file) != null) {
+                    FileMedia(file, file.name, ctx.credentials, ctx.nav.picture)
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button) { onDownload(file) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ZkIcon(ZkIcons.FileText, tint = c.t2, size = 18.dp)
+                        ZkText(file.name, color = c.t2)
+                    }
+                }
+            }
+            Row(
+                Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).clickable(enabled = ctx.canWrite, role = Role.Button) { onReply(comment) }.padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ZkIcon(ZkIcons.Reply, tint = c.t3, size = 16.dp)
+                ZkText("Reply", style = Zk.type.secondary, color = c.t3)
+            }
         }
     }
 }
