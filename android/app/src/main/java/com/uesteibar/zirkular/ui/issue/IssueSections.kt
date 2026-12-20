@@ -1,6 +1,8 @@
 package com.uesteibar.zirkular.ui.issue
 
+import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,8 @@ import com.uesteibar.zirkular.ui.files.FileMedia
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.editor.EditorState
+import com.uesteibar.zirkular.ui.editor.RichEditor
 import com.uesteibar.zirkular.ui.markdown.Markdown
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
@@ -56,30 +60,22 @@ private const val LINK_PLACEHOLDER = "Paste a pull request link"
 
 private fun statusOf(wire: String) = IssueStatus.entries.firstOrNull { it.wire == wire } ?: IssueStatus.Backlog
 
-/** The description, read as Markdown. A tap turns it into a plain text editor that saves on Save. */
+/**
+ * The description. Where the person may write it is the editor itself, with no mode to enter: a tap puts the caret
+ * there and what is typed is saved as it goes. Otherwise it is read as Markdown.
+ */
 @Composable
-fun DescriptionSection(issue: Issue, ctx: IssueContext, onSave: (String) -> Unit, modifier: Modifier = Modifier) {
-    var editing by remember(issue.key) { mutableStateOf(false) }
-    var draft by remember(issue.key) { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
-    if (editing) {
-        LaunchedEffect(Unit) { focus.requestFocus() }
-        Column(modifier.fillMaxWidth().padding(horizontal = ZkDimens.page), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlainTextArea(draft, { draft = it }, ADD_DESCRIPTION, Modifier.fillMaxWidth(), minLines = 4, focusRequester = focus)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                ZkButton("Cancel", { editing = false }, kind = ZkButtonKind.Text)
-                ZkButton("Save", { onSave(draft.trim()); editing = false }, enabled = ctx.canWrite && draft.trim() != issue.description.trim())
-            }
+fun DescriptionSection(issue: Issue, ctx: IssueContext, editor: EditorState, onPicture: (Uri) -> Unit, modifier: Modifier = Modifier) {
+    val box = modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = ZkDimens.page, vertical = 4.dp)
+    if (!ctx.canWrite) {
+        Box(box) {
+            if (issue.description.isBlank()) ZkText(ADD_DESCRIPTION, color = Zk.colors.t4)
+            else Markdown(issue.description, ctx.r, ctx.credentials, ctx.nav.links)
         }
         return
     }
-    val open = { if (ctx.canWrite) { draft = issue.description; editing = true } }
-    Box(modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = ctx.canWrite, role = Role.Button, onClick = { open() }).padding(horizontal = ZkDimens.page, vertical = 4.dp)) {
-        if (issue.description.isBlank()) {
-            ZkText(ADD_DESCRIPTION, color = Zk.colors.t4)
-        } else {
-            Markdown(issue.description, ctx.r, ctx.credentials, ctx.nav.links)
-        }
+    Box(box.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { editor.focusEnd() }) {
+        RichEditor(editor, ctx.r, ctx.credentials, ctx.nav.links, placeholder = ADD_DESCRIPTION, onPicture = onPicture)
     }
 }
 
@@ -149,7 +145,7 @@ fun Relations(issue: Issue, ctx: IssueContext) {
 @Composable
 fun Attachments(issue: Issue, ctx: IssueContext, onDownload: (IssueFile) -> Unit, onRemove: (IssueFile) -> Unit) {
     val inText = referencedFileIds(issue.description)
-    val files = visibleFiles(ctx.r.files, issue.key, emptySet()).filter { it.commentId == null && it.id !in inText }
+    val files = visibleFiles(ctx.r.files, issue.key, ctx.held).filter { it.commentId == null && it.id !in inText }
     if (files.isEmpty()) return
     ZkSectionHeader("Files", count = files.size)
     files.forEach { file ->

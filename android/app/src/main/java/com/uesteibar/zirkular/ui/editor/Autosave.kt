@@ -28,7 +28,8 @@ class Autosave<T>(
     private var timer: Job? = null
     private val turn = Mutex()
 
-    val isPending: Boolean get() = timer != null
+    /** Text is waiting for its pause, or being written: what comes from the server now is not newer than the text here. */
+    val isBusy: Boolean get() = timer != null || turn.isLocked
 
     /** Text changed: it is saved once typing pauses. */
     fun change(value: T) {

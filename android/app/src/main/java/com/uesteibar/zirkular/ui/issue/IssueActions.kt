@@ -17,6 +17,9 @@ import kotlinx.coroutines.launch
  * What the issue page writes besides the property pickers. Every write is optimistic and goes out at
  * once; a refusal comes back as a toast in the server's words, and an Undo sends the real inverse write.
  */
+private const val SAVE_FAILED = "Could not save. Your text is still here"
+private const val RETRY = "Retry"
+
 class IssueActions(
     private val writes: ReplicaWrites,
     private val toasts: Toaster,
@@ -30,9 +33,16 @@ class IssueActions(
     }
 
     /** Sends a comment; [onSent] runs once it is in, so the bar can clear. */
-    fun comment(key: String, body: String, replyTo: String?, replyToAuthor: String?, onResult: (Boolean) -> Unit) {
+    fun comment(
+        key: String,
+        body: String,
+        replyTo: String?,
+        replyToAuthor: String?,
+        attachments: List<String> = emptyList(),
+        onResult: (Boolean) -> Unit,
+    ) {
         scope.launch {
-            when (val r = writes.addComment(key, body, replyTo = replyTo, replyToAuthor = replyToAuthor)) {
+            when (val r = writes.addComment(key, body, attachments, replyTo = replyTo, replyToAuthor = replyToAuthor)) {
                 is WriteResult.Ok -> onResult(true)
                 is WriteResult.Refused -> {
                     toasts.show(r.message)
@@ -42,8 +52,18 @@ class IssueActions(
         }
     }
 
-    fun saveDescription(key: String, text: String) {
-        send({ writes.updateIssue(key, IssuePatch(description = text)) })
+    /** Writes the description as it is typed; the autosave decides what a refusal means, so there is no toast here. */
+    suspend fun writeDescription(key: String, text: String): Boolean =
+        writes.updateIssue(key, IssuePatch(description = text)) is WriteResult.Ok
+
+    /** The autosave could not write: the text stays in the editor, and Retry writes it again. */
+    fun saveFailed(retry: () -> Unit) {
+        toasts.showAction(SAVE_FAILED, RETRY, retry)
+    }
+
+    /** Files a comment did not keep: deleted without a word, as the web does. */
+    fun discardFiles(ids: Collection<String>) {
+        ids.forEach { id -> scope.launch { writes.removeFile(id) } }
     }
 
     fun release(key: String) {

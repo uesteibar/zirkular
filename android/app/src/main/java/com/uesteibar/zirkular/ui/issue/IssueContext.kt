@@ -30,6 +30,8 @@ class IssueContext(
     /** Null when writes may go; otherwise the reason they may not. */
     val refused: String?,
     val nav: IssueNav,
+    /** Files uploaded for a comment that is not sent yet: the comment bar shows them, the issue's list does not. */
+    val held: Set<String> = emptySet(),
 ) {
     val canWrite: Boolean get() = refused == null
     val iAmHuman: Boolean get() = r.members[me]?.isAgent == false

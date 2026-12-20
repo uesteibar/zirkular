@@ -2,13 +2,13 @@ package com.uesteibar.zirkular.ui.editor
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.fileMarkdown
+import com.uesteibar.zirkular.replica.mediaKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -199,6 +199,12 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         commit()
     }
 
+    /** Puts the caret at the end of the text, as a tap below it does. */
+    fun focusEnd() {
+        val last = doc.blocks.lastOrNull() ?: return
+        focusRequest = FocusRequest(last.id, last.text.length, ++nonce)
+    }
+
     fun clearFocusRequest(request: FocusRequest) {
         if (focusRequest == request) focusRequest = null
     }
@@ -237,7 +243,7 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
     fun finishUpload(token: Long, file: IssueFile?) {
         val upload = uploads.firstOrNull { it.token == token } ?: return
         uploads.remove(upload)
-        if (file == null) return
+        if (file == null || mediaKind(file) == null) return
         val line = EditorBlock(BlockKind.Paragraph, fileMarkdown(file))
         val i = indexOf(upload.afterBlockId).let { if (it < 0) doc.blocks.lastIndex else it }
         val at = doc.blocks.getOrNull(i)

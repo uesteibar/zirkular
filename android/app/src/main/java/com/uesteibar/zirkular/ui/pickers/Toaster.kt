@@ -9,9 +9,15 @@ import com.uesteibar.zirkular.ui.components.ZkToastState
  */
 interface Toaster {
     fun show(message: String, undo: (() -> Unit)? = null)
+
+    /** A message with an action of its own, named [label] (a failed save offers "Retry"). */
+    fun showAction(message: String, label: String, action: () -> Unit) = show(message, action)
 }
 
 fun ZkToastState.asToaster(): Toaster = object : Toaster {
     override fun show(message: String, undo: (() -> Unit)?) =
         if (undo != null) showUndo(message, undo) else this@asToaster.show(message)
+
+    override fun showAction(message: String, label: String, action: () -> Unit) =
+        this@asToaster.show(message, actionLabel = label, onAction = action)
 }

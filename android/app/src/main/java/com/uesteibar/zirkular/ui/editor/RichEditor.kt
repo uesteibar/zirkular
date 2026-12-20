@@ -182,7 +182,7 @@ private fun BlockField(
         decorator = TextFieldDecorator { inner ->
             Box {
                 if (placeholder != null && state.text.length <= LEAD.length) {
-                    ZkText(placeholder, style = style, color = c.t3)
+                    ZkText(placeholder, style = style, color = c.t4)
                 }
                 inner()
             }

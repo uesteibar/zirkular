@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.issue
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,40 +8,48 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.editor.EditorState
+import com.uesteibar.zirkular.ui.editor.RichEditor
+import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
 import com.uesteibar.zirkular.ui.theme.zkFloating
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
 
 private const val COMMENT_PLACEHOLDER = "Add comment…"
-private const val COMMENT_LINES_MAX = 6
+private val COMMENT_MAX_HEIGHT = 144.dp
 
 /** Who a comment in the bar answers. */
 data class ReplyTarget(val commentId: String, val authorId: String, val author: String)
 
 /**
  * Linear's floating comment bar: an attach button, a wide pill for the text and a send button.
- * It is a plain Markdown text field until the rich editor of ZIR-86 takes its place.
+ * The text is the rich editor, so a comment is written the way it is read.
  */
 @Composable
 fun CommentBar(
-    text: String,
-    onText: (String) -> Unit,
+    editor: EditorState,
+    replica: Replica,
+    credentials: Credentials?,
+    links: MarkdownLinks,
+    onPicture: (Uri) -> Unit,
     reply: ReplyTarget?,
     onClearReply: () -> Unit,
     canWrite: Boolean,
     sending: Boolean,
     onAttach: () -> Unit,
     onSend: () -> Unit,
-    focus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val c = Zk.colors
@@ -65,14 +74,16 @@ fun CommentBar(
                     }
                 }
             }
-            PlainTextArea(text, onText, COMMENT_PLACEHOLDER, Modifier.fillMaxWidth(), enabled = canWrite, maxLines = COMMENT_LINES_MAX, focusRequester = focus)
+            Box(Modifier.fillMaxWidth().heightIn(max = COMMENT_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
+                RichEditor(editor, replica, credentials, links, placeholder = COMMENT_PLACEHOLDER, onPicture = onPicture)
+            }
         }
         ZkIconButton(
             ZkIcons.ArrowUp,
             "Send comment",
             onSend,
-            look = if (text.isNotBlank()) ZkButtonLook.Filled else ZkButtonLook.Floating,
-            enabled = canWrite && !sending && text.isNotBlank(),
+            look = if (!editor.isEmpty) ZkButtonLook.Filled else ZkButtonLook.Floating,
+            enabled = canWrite && !sending && !editor.isEmpty && !editor.isUploading,
         )
     }
 }

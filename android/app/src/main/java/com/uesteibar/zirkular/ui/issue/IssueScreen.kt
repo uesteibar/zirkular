@@ -32,7 +32,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +39,10 @@ import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.mentionsOf
+import com.uesteibar.zirkular.replica.referencedFileIds
+import com.uesteibar.zirkular.ui.editor.EditorBar
+import com.uesteibar.zirkular.ui.editor.EditorState
+import com.uesteibar.zirkular.ui.editor.upload
 import com.uesteibar.zirkular.replica.pauseOffered
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
@@ -67,6 +70,7 @@ private const val CLOCK_TICK_MS = 30_000L
 private const val UNKNOWN_FILE_TYPE = "application/octet-stream"
 private const val COPIED_LINK = "Link copied"
 private const val COPIED_KEY = "Key copied"
+private const val PICTURE_TYPES = "image/*"
 
 /**
  * The issue page, route `issue/{key}`: back and `⋯` over the key and title, the property panel, the text, what
@@ -104,8 +108,11 @@ fun IssueScreen(
     val issueNav = remember(nav) {
         IssueNav(nav.member, nav.project, nav.issue, nav.request, nav.url) { picture = it }
     }
-    val ctx = IssueContext(key, r, me, now, session?.credentials, state.writeRefusedReason, issueNav)
+    var held by remember(key) { mutableStateOf(emptySet<String>()) }
+    val ctx = IssueContext(key, r, me, now, session?.credentials, state.writeRefusedReason, issueNav, held)
     val issue = r.issues[key]
+    val descriptionEditor = rememberDescriptionEditor(key, issue?.description, actions, writeScope)
+    val commentEditor = remember(key) { EditorState("", scope) }
 
     var open by remember(key) { mutableStateOf<Property?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -114,14 +121,27 @@ fun IssueScreen(
     var linking by remember(key) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
-    var draft by remember(key) { mutableStateOf("") }
     var reply by remember(key) { mutableStateOf<ReplyTarget?>(null) }
     var sending by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
+    var pictureFor by remember { mutableStateOf<EditorState?>(null) }
     val scroll = rememberScrollState()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch { attach(context, uri, key, actions) }
+    }
+    fun pictureInto(editor: EditorState, uri: Uri) {
+        val forComment = editor === commentEditor
+        editor.upload(
+            scope, context, uri,
+            send = { writes.uploadFile(key, it.name, it.type, it.bytes) },
+            onRefused = { toasts.show(it) },
+            // A picture for a comment is held: the comment will own it once sent.
+            onUploaded = { if (forComment) held = held + it.id },
+        )
+    }
+    val pictures = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val target = pictureFor
+        if (uri != null && target != null) pictureInto(target, uri)
     }
     fun download(file: IssueFile) {
         val creds = ctx.credentials ?: return
@@ -182,8 +202,8 @@ fun IssueScreen(
                 ZkEmptyState(ZkIcons.Search, "Issue not found", message = "$key is not here. It may have been deleted.")
             } else {
                 val history = r.history[key].orEmpty()
-                val timeline = remember(history, r.mentions, r.files, key) {
-                    timeline(activityItems(history, key, emptySet()), mentionsOf(r, key), newestFirst = false)
+                val timeline = remember(history, r.mentions, r.files, key, held) {
+                    timeline(activityItems(history, key, held), mentionsOf(r, key), newestFirst = false)
                 }
                 Column(Modifier.weight(1f).verticalScroll(scroll)) {
                     IssueTitle(issue)
@@ -191,7 +211,7 @@ fun IssueScreen(
                     WaitingBanner(issue, ctx)
                     ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
                     Spacer(Modifier.height(8.dp))
-                    DescriptionSection(issue, ctx, onSave = { actions.saveDescription(key, it) })
+                    DescriptionSection(issue, ctx, descriptionEditor, onPicture = { pictureInto(descriptionEditor, it) })
                     SubIssues(issue, ctx, addingSub, pendingSubs, { addingSub = it }, { title ->
                         pendingSubs = pendingSubs + title
                         actions.addSubIssue(issue, title) { pendingSubs = pendingSubs - title }
@@ -201,29 +221,38 @@ fun IssueScreen(
                     PullRequests(issue, ctx, linking, { linking = it }, onLink = { actions.linkPullRequest(key, it) }, onUnlink = { actions.unlinkPullRequest(key, it) })
                     ActivityView(timeline, ctx, onReply = { c ->
                         reply = ReplyTarget(c.id, c.authorId, ctx.name(c.authorId))
-                        focus.requestFocus()
+                        commentEditor.focusEnd()
                     }, onDownload = ::download)
                     Spacer(Modifier.height(24.dp))
                 }
+                val active = listOf(descriptionEditor, commentEditor).firstOrNull { it.isFocused }
+                EditorBar(active, r, onPicture = if (ctx.canWrite) ({ pictureFor = active; pictures.launch(PICTURE_TYPES) }) else null)
                 CommentBar(
-                    text = draft,
-                    onText = { draft = it },
+                    editor = commentEditor,
+                    replica = r,
+                    credentials = ctx.credentials,
+                    links = issueNav.links,
+                    onPicture = { pictureInto(commentEditor, it) },
                     reply = reply,
                     onClearReply = { reply = null },
                     canWrite = ctx.canWrite,
                     sending = sending,
                     onAttach = { picker.launch("*/*") },
                     onSend = {
+                        val text = commentEditor.markdown.trim()
+                        val used = referencedFileIds(text)
+                        val kept = held.filter { it in used }
                         sending = true
-                        actions.comment(key, draft.trim(), reply?.commentId, reply?.authorId) { ok ->
+                        actions.comment(key, text, reply?.commentId, reply?.authorId, kept) { ok ->
                             sending = false
                             if (ok) {
-                                draft = ""
+                                commentEditor.load("")
+                                actions.discardFiles(held - kept.toSet())
+                                held = emptySet()
                                 reply = null
                             }
                         }
                     },
-                    focus = focus,
                     modifier = Modifier.padding(bottom = navigationBarPadding()),
                 )
             }
