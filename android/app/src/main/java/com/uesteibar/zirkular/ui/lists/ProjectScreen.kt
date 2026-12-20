@@ -72,7 +72,7 @@ import kotlinx.coroutines.launch
  * The project and epic screen (`project/{id}`, `project/{id}/epic/{epicId}`, and `project/all`):
  * - Linear's project anatomy (`f001.png`): back + top-right cluster, project key/breadcrumb kicker,
  *   project icon + title, segmented epic tabs with integrated filter button.
- * - List and Board layouts with a 1-tap layout toggle and Display popover (layout, grouping
+ * - List and Board layouts, switched from the Display popover (layout, grouping
  *   none/epic/assignee/project, show/hide Done and Canceled).
  * - Multi-select filter picker and removable filter chips for epic, assignee, and label.
  * - Long-press board drag-and-drop with haptic tick, optimistic rank/PATCH, rollback, and
@@ -155,14 +155,8 @@ fun ProjectScreen(
     val selectedTab = tabs.indexOfFirst { it.first == epicId }.coerceAtLeast(0)
     val listState = rememberSaveable(projectId, epicId, saver = LazyListState.Saver) { LazyListState() }
 
-    val layoutAction = if (layout == ProjectLayout.List) {
-        ZkAction(ZkIcons.Kanban, "Board view") { uiState.selectLayout(ProjectLayout.Board) }
-    } else {
-        ZkAction(ZkIcons.List, "List view") { uiState.selectLayout(ProjectLayout.List) }
-    }
     val topActions = buildList {
         add(ZkAction(ZkIcons.SquarePen, "New issue", onNewIssue))
-        add(layoutAction)
         add(ZkAction(ZkIcons.SlidersHorizontal, "Display") { displayOpen = true })
         if (!onAll && project != null && projectActions != null) {
             add(ZkAction(ZkIcons.Ellipsis, if (onEpic) "Epic menu" else "Project menu") { moreMenuOpen = true })
