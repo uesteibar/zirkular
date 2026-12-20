@@ -1,0 +1,77 @@
+package com.uesteibar.zirkular.ui.newissue
+
+import com.uesteibar.zirkular.api.NewIssue
+import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.replica.STATUS_FLOW
+import com.uesteibar.zirkular.replica.assignablePeople
+import com.uesteibar.zirkular.replica.personalProject
+import com.uesteibar.zirkular.replica.referencedFileIds
+import com.uesteibar.zirkular.replica.sortedProjects
+
+/** The sheet offers the open statuses; canceled and done are for existing issues. */
+private const val OFFERED_STATUSES = 5
+
+val NEW_ISSUE_STATUSES: List<String> = STATUS_FLOW.take(OFFERED_STATUSES)
+
+/** What the chips of the new-issue sheet hold until Create. */
+data class NewIssueDraft(
+    val project: String,
+    val epic: String? = null,
+    val status: String = IssueStatus.Todo.wire,
+    val assignee: String? = null,
+    val complexity: String? = null,
+    val labels: List<String> = emptyList(),
+) {
+    /** An epic belongs to one project, so a new project clears it; so does an assignee who cannot take issues there. */
+    fun withProject(r: Replica, id: String): NewIssueDraft {
+        if (id == project) return this
+        val people = assignablePeople(r, id)
+        val keep = people == null || people.any { it.id == assignee }
+        return copy(project = id, epic = null, assignee = if (keep) assignee else null)
+    }
+
+    fun withLabelToggled(label: String): NewIssueDraft =
+        copy(labels = if (label in labels) labels - label else labels + label)
+
+    fun toRequest(title: String, description: String, files: List<String>): NewIssue = NewIssue(
+        projectId = project,
+        title = title.trim(),
+        description = description,
+        status = status,
+        assigneeId = assignee,
+        epicId = epic,
+        complexity = complexity,
+        labels = labels,
+        files = files.takeIf { it.isNotEmpty() },
+    )
+}
+
+/**
+ * The draft a sheet opens with. The page it opens from names the project; elsewhere the issue goes to the
+ * member's personal project, then the oldest one. On My issues it starts assigned to [me].
+ */
+fun startDraft(r: Replica, me: String, project: String?, onMyIssues: Boolean, epic: String? = null): NewIssueDraft {
+    val fallback = personalProject(r.projects, me)?.id ?: sortedProjects(r).firstOrNull()?.id.orEmpty()
+    val chosen = project?.takeIf { it in r.projects } ?: fallback
+    val inProject = epic?.takeIf { r.epics[it]?.projectId == chosen }
+    return NewIssueDraft(project = chosen, epic = inProject, assignee = if (onMyIssues) me else null)
+}
+
+fun canCreate(title: String, uploading: Boolean, busy: Boolean): Boolean =
+    title.isNotBlank() && !uploading && !busy
+
+/** A file uploaded for the issue that is not created yet. [inline] is a picture put into the text. */
+data class PendingFile(val id: String, val inline: Boolean)
+
+class SortedPending(val link: List<String>, val discard: List<String>)
+
+/**
+ * Which pending files go with the issue. A picture is wanted while the text still shows it; a file attached on
+ * its own is wanted until it is taken out. Everything else is to be deleted.
+ */
+fun sortPending(mine: List<PendingFile>, text: String): SortedPending {
+    val shown = referencedFileIds(text)
+    val (wanted, unwanted) = mine.partition { !it.inline || it.id in shown }
+    return SortedPending(link = wanted.map { it.id }, discard = unwanted.map { it.id })
+}
