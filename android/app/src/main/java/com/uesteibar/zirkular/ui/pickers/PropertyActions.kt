@@ -11,7 +11,6 @@ import com.uesteibar.zirkular.replica.SetTo
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.dueLabel
 import com.uesteibar.zirkular.replica.linkProblem
-import com.uesteibar.zirkular.ui.components.ZkToasts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -20,7 +19,7 @@ import java.time.LocalDate
 class PropertyActions(
     private val replica: ReplicaStore,
     private val writes: ReplicaWrites,
-    private val toasts: ZkToasts,
+    private val toasts: Toaster,
     private val scope: CoroutineScope,
 ) {
     private fun issue(key: String): Issue? = replica.state.value.view.issues[key]

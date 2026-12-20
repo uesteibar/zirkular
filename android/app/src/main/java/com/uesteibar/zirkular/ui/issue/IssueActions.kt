@@ -4,7 +4,7 @@ import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.api.PullRequestsPatch
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
-import com.uesteibar.zirkular.ui.components.ZkToasts
+import com.uesteibar.zirkular.ui.pickers.Toaster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
  */
 class IssueActions(
     private val writes: ReplicaWrites,
-    private val toasts: ZkToasts,
+    private val toasts: Toaster,
     private val scope: CoroutineScope,
 ) {
     private fun <T> send(block: suspend () -> WriteResult<T>, onOk: (T) -> Unit = {}): Job = scope.launch {

@@ -47,7 +47,7 @@ import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
-import com.uesteibar.zirkular.ui.components.ZkToasts
+import com.uesteibar.zirkular.ui.pickers.Toaster
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.files.FileLoader
 import com.uesteibar.zirkular.ui.files.PictureViewer
@@ -77,7 +77,7 @@ fun IssueScreen(
     key: String,
     replica: ReplicaStore,
     writes: ReplicaWrites,
-    toasts: ZkToasts,
+    toasts: Toaster,
     nav: IssueNavTargets,
     onBack: () -> Unit,
 ) {
