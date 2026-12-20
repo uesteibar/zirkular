@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
@@ -174,8 +173,8 @@ private fun PanelLine(
     val c = Zk.colors
     val color = if (muted) c.t4 else c.t2
     Row(Modifier.fillMaxWidth().padding(start = 8.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        ZkText(label, Modifier.weight(1f, fill = false), style = Zk.type.secondary, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (fixed != null) ZkText(" · $fixed", style = Zk.type.secondary, color = color, maxLines = 1, softWrap = false)
+        ZkText(label, Modifier.weight(1f, fill = false), style = Zk.type.secondary, color = color, maxLines = 1)
+        if (fixed != null) ZkText(" · $fixed", style = Zk.type.secondary, color = color, maxLines = 1)
         if (tag != null) {
             Spacer(Modifier.width(8.dp))
             ZkText(tag, style = Zk.type.caption, color = c.t3, maxLines = 1)
