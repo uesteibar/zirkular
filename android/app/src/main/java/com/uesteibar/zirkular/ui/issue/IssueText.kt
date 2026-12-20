@@ -28,10 +28,6 @@ fun relLong(at: Long, now: Long): String = rel(at, now).let { if (it == "now") "
 /** A claim past its expiry counts as free: the server never sends an event for it. */
 fun isStale(claim: Claim, now: Long): Boolean = claim.expiresAt <= now
 
-/** `Tenex · PM chat · renewed 12m ago`: who, which chat, and how fresh. */
-fun claimSummary(claim: Claim, holder: String?, now: Long): String =
-    listOfNotNull(holder ?: "someone", claim.label?.takeIf { it.isNotEmpty() }, "renewed ${relLong(claim.renewedAt, now)}").joinToString(" · ")
-
 /** What a pull request link shows: `owner/repo #12` for GitHub, `host · repo !7` for merge requests, else host and path. */
 data class PullRequestLink(val url: String, val label: String)
 

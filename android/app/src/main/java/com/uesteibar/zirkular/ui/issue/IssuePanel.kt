@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
@@ -55,7 +56,7 @@ fun IssueTitle(issue: Issue, modifier: Modifier = Modifier) {
 /** The property chips in one quiet tray, a chip for each property whether it has a value or not. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PropertyPanel(issue: Issue, ctx: IssueContext, onOpen: (Property) -> Unit, modifier: Modifier = Modifier) {
+fun PropertyPanel(issue: Issue, ctx: IssueContext, actions: IssueActions, onOpen: (Property) -> Unit, modifier: Modifier = Modifier) {
     val r = ctx.r
     val c = Zk.colors
     val assignee = issue.assigneeId?.let { r.members[it] }
@@ -63,6 +64,7 @@ fun PropertyPanel(issue: Issue, ctx: IssueContext, onOpen: (Property) -> Unit, m
     val parent = parentOf(r, issue.key)
     val today = LocalDate.now()
     Box(modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.wash).padding(8.dp)) {
+      Column {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val status = IssueStatus.entries.firstOrNull { it.wire == issue.status } ?: IssueStatus.Backlog
             ZkChip({ onOpen(Property.Status) }, label = STATUS_LABEL[issue.status] ?: issue.status, leading = { StatusGlyph(status, size = 16.dp) })
@@ -89,6 +91,8 @@ fun PropertyPanel(issue: Issue, ctx: IssueContext, onOpen: (Property) -> Unit, m
             )
             ZkChip({ onOpen(Property.Parent) }, label = parent ?: "Parent", placeholder = parent == null, icon = ZkIcons.CornerDownRight)
         }
+        ClaimRows(issue, ctx, actions)
+      }
     }
 }
 
@@ -126,36 +130,62 @@ private fun QuietLine(
     }
 }
 
-/** Who handles the issue now, whether it is paused, and who it waits on: the lines under the chips. */
+/**
+ * Who handles the issue now and whether it is paused: the last rows of the chip panel, one line each. The label gives
+ * way with an ellipsis before "renewed …" wraps, and Release stays on the right of the same line.
+ */
 @Composable
-fun ClaimLines(issue: Issue, ctx: IssueContext, actions: IssueActions, modifier: Modifier = Modifier) {
-    val r = ctx.r
+private fun ClaimRows(issue: Issue, ctx: IssueContext, actions: IssueActions) {
     val claim = issue.claim
     val paused = !issue.pausedBy.isNullOrEmpty()
-    Column(modifier) {
-        if (claim != null) {
-            val stale = isStale(claim, ctx.now)
-            val holder = r.members[claim.member]?.short
-            val pause = !paused && pauseOffered(r, issue.key) && !stale
-            QuietLine(
-                "Handled by ${claimSummary(claim, holder, ctx.now)}",
-                muted = stale,
-                tag = if (stale) "Stale" else null,
-                actions = buildList {
-                    if (ctx.iAmHuman && ctx.canWrite) {
-                        if (pause) add("Pause" to { actions.pause(issue.key) })
-                        add("Release" to { actions.release(issue.key) })
-                    }
-                },
-            )
+    val canAct = ctx.iAmHuman && ctx.canWrite
+    if (claim != null) {
+        val stale = isStale(claim, ctx.now)
+        val label = listOfNotNull(
+            "Handled by ${ctx.r.members[claim.member]?.short ?: "someone"}",
+            claim.label?.takeIf { it.isNotEmpty() },
+        ).joinToString(" · ")
+        PanelLine(
+            label,
+            fixed = "renewed ${relLong(claim.renewedAt, ctx.now)}",
+            muted = stale,
+            tag = if (stale) "Stale" else null,
+            action = if (canAct) "Release" to { actions.release(issue.key) } else null,
+        )
+    }
+    if (paused) {
+        val by = if (issue.pausedBy == ctx.me) "you" else ctx.name(issue.pausedBy)
+        PanelLine(
+            "Paused by $by",
+            fixed = issue.pausedAt?.let { relLong(it, ctx.now) },
+            action = if (ctx.canWrite) "Resume" to { actions.resume(issue.key) } else null,
+        )
+    }
+}
+
+@Composable
+private fun PanelLine(
+    label: String,
+    fixed: String?,
+    muted: Boolean = false,
+    tag: String? = null,
+    action: Pair<String, () -> Unit>? = null,
+) {
+    val c = Zk.colors
+    val color = if (muted) c.t4 else c.t2
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        ZkText(label, Modifier.weight(1f, fill = false), style = Zk.type.secondary, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (fixed != null) ZkText(" · $fixed", style = Zk.type.secondary, color = color, maxLines = 1, softWrap = false)
+        if (tag != null) {
+            Spacer(Modifier.width(8.dp))
+            ZkText(tag, style = Zk.type.caption, color = c.t3, maxLines = 1)
         }
-        if (paused) {
-            val by = if (issue.pausedBy == ctx.me) "you" else ctx.name(issue.pausedBy)
-            val ago = issue.pausedAt?.let { " · ${relLong(it, ctx.now)}" }.orEmpty()
-            QuietLine(
-                "Paused by $by$ago. Agents stop working on it.",
-                actions = if (ctx.canWrite) listOf("Resume" to { actions.resume(issue.key) }) else emptyList(),
-            )
+        Spacer(Modifier.weight(1f))
+        action?.let { (text, onClick) ->
+            Box(
+                Modifier.heightIn(min = 40.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { ZkText(text, style = Zk.type.label, color = c.t1, maxLines = 1) }
         }
     }
 }

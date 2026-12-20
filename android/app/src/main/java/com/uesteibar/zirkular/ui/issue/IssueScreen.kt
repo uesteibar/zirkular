@@ -187,8 +187,7 @@ fun IssueScreen(
                 }
                 Column(Modifier.weight(1f).verticalScroll(scroll)) {
                     IssueTitle(issue)
-                    PropertyPanel(issue, ctx, onOpen = { open = it })
-                    ClaimLines(issue, ctx, actions)
+                    PropertyPanel(issue, ctx, actions, onOpen = { open = it })
                     WaitingBanner(issue, ctx)
                     ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
                     Spacer(Modifier.height(8.dp))

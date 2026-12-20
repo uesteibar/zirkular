@@ -32,12 +32,10 @@ class IssueTextTest {
     }
 
     @Test
-    fun aClaimPastItsExpiryIsStaleAndTheSummaryNamesWhoWhichChatAndHowFresh() {
+    fun aClaimPastItsExpiryIsStale() {
         val claim = Claim("a1", "s1", label = "PM chat", expiresAt = NOW, renewedAt = NOW - 12 * MINUTE)
         assertTrue(isStale(claim, NOW))
         assertFalse(isStale(claim.copy(expiresAt = NOW + 1), NOW))
-        assertEquals("Tenex · PM chat · renewed 12m ago", claimSummary(claim, "Tenex", NOW))
-        assertEquals("someone · renewed 12m ago", claimSummary(claim.copy(label = null), null, NOW))
     }
 
     @Test
