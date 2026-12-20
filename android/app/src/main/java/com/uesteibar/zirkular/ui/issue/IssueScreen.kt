@@ -7,6 +7,15 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,7 +42,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.replica.IssueFile
@@ -43,6 +56,7 @@ import com.uesteibar.zirkular.replica.mentionsOf
 import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
+import com.uesteibar.zirkular.ui.editor.SavedCaret
 import com.uesteibar.zirkular.ui.editor.upload
 import com.uesteibar.zirkular.replica.pauseOffered
 import com.uesteibar.zirkular.ui.components.ZkAction
@@ -53,7 +67,11 @@ import com.uesteibar.zirkular.ui.components.ZkIconCluster
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
+import com.uesteibar.zirkular.ui.pickers.PickerFocusState
 import com.uesteibar.zirkular.ui.pickers.Toaster
+import com.uesteibar.zirkular.ui.pickers.onFocusSettled
+import com.uesteibar.zirkular.ui.pickers.onPickerClosed
+import com.uesteibar.zirkular.ui.pickers.onPickerOpened
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.files.FileLoader
 import com.uesteibar.zirkular.ui.files.PictureViewer
@@ -74,6 +92,15 @@ private const val UNKNOWN_FILE_TYPE = "application/octet-stream"
 private const val COPIED_LINK = "Link copied"
 private const val COPIED_KEY = "Key copied"
 private const val PICTURE_TYPES = "image/*"
+private const val FOCUS_HOLD_FALLBACK_MS = 200L
+private const val COMMENT_BAR_ENTER_MS = 180
+private const val COMMENT_BAR_EXIT_MS = 140
+private val COMMENT_BAR_CLEARANCE = 88.dp
+
+private sealed interface IssueSavedFocus {
+    data class Description(val caret: SavedCaret) : IssueSavedFocus
+    data class Comment(val caret: SavedCaret) : IssueSavedFocus
+}
 
 /**
  * The issue page, route `issue/{key}`: back and `⋯` over the key and title, the property panel, the text, what
@@ -100,6 +127,7 @@ fun IssueScreen(
     val me = session?.member?.id.orEmpty()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val actions = remember(writes, toasts, writeScope) { IssueActions(writes, toasts, writeScope) }
     val pickerActions = remember(replica, writes, toasts, writeScope) { PropertyActions(replica, writes, toasts, writeScope) }
     val now by produceState(replica.now()) {
@@ -121,7 +149,48 @@ fun IssueScreen(
     val commentEditor = remember(key) { EditorState("", scope) }
 
     var open by remember(key) { mutableStateOf<Property?>(null) }
+    var pickerFocus by remember(key) { mutableStateOf(PickerFocusState<IssueSavedFocus>()) }
     var menu by remember { mutableStateOf(false) }
+
+    fun currentSavedFocus(): IssueSavedFocus? =
+        descriptionEditor.captureCaret()?.let { IssueSavedFocus.Description(it) }
+            ?: commentEditor.captureCaret()?.let { IssueSavedFocus.Comment(it) }
+
+    fun openPicker(property: Property) {
+        pickerFocus = onPickerOpened(pickerFocus, currentSavedFocus(), property.hasSearchField)
+        open = property
+    }
+
+    fun closePicker() {
+        open = null
+        val result = onPickerClosed(pickerFocus, currentSavedFocus())
+        pickerFocus = result.state
+        when (val target = result.restore) {
+            is IssueSavedFocus.Description -> descriptionEditor.restoreCaret(target.caret)
+            is IssueSavedFocus.Comment -> commentEditor.restoreCaret(target.caret)
+            null -> Unit
+        }
+    }
+
+    LaunchedEffect(open, descriptionEditor.isFocused, commentEditor.isFocused) {
+        pickerFocus = onFocusSettled(
+            pickerFocus,
+            pickerOpen = open != null,
+            hasLiveFocus = descriptionEditor.isFocused || commentEditor.isFocused,
+        )
+        if (open == null && pickerFocus.held != null) {
+            delay(FOCUS_HOLD_FALLBACK_MS)
+            pickerFocus = pickerFocus.copy(held = null)
+        }
+    }
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var wasImeVisible by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(imeVisible) {
+        if (wasImeVisible && !imeVisible && open == null && (descriptionEditor.isFocused || commentEditor.isFocused)) {
+            focusManager.clearFocus()
+        }
+        wasImeVisible = imeVisible
+    }
     var addingSub by remember(key) { mutableStateOf(false) }
     var pendingSubs by remember(key) { mutableStateOf(emptyList<String>()) }
     var linking by remember(key) { mutableStateOf(false) }
@@ -215,63 +284,102 @@ fun IssueScreen(
                 val timeline = remember(history, r.mentions, r.files, key, held) {
                     timeline(activityItems(history, key, held), mentionsOf(r, key), newestFirst = false)
                 }
-                Column(Modifier.weight(1f).verticalScroll(scroll)) {
-                    IssueTitle(issue)
-                    PropertyPanel(issue, ctx, actions, onOpen = { open = it })
-                    WaitingBanner(issue, ctx)
-                    ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
-                    Spacer(Modifier.height(8.dp))
-                    DescriptionSection(issue, ctx, descriptionEditor, onPicture = { pictureInto(descriptionEditor, it) })
-                    SubIssues(issue, ctx, addingSub, pendingSubs, { addingSub = it }, { title ->
-                        pendingSubs = pendingSubs + title
-                        actions.addSubIssue(issue, title) { pendingSubs = pendingSubs - title }
-                    })
-                    Relations(issue, ctx)
-                    Attachments(issue, ctx, onDownload = ::download, onRemove = { actions.removeFile(it.id, it.name) })
-                    PullRequests(issue, ctx, linking, { linking = it }, onLink = { actions.linkPullRequest(key, it) }, onUnlink = { actions.unlinkPullRequest(key, it) })
-                    ActivityView(
-                        timeline,
-                        ctx,
-                        onReply = { c ->
-                            reply = ReplyTarget(c.id, c.authorId, ctx.name(c.authorId))
-                            commentEditor.focusEnd()
-                        },
-                        onDownload = ::download,
-                        forYouComments = forYouComments,
-                        focusCommentId = focusCommentId,
-                    )
-                    Spacer(Modifier.height(24.dp))
+                val heldFocus = when (pickerFocus.held) {
+                    is IssueSavedFocus.Description -> IssueFocus.Description
+                    is IssueSavedFocus.Comment -> IssueFocus.Comment
+                    null -> null
                 }
-                val active = listOf(descriptionEditor, commentEditor).firstOrNull { it.isFocused }
-                CommentBar(
-                    editor = commentEditor,
-                    replica = r,
-                    credentials = ctx.credentials,
-                    links = issueNav.links,
-                    onPicture = { pictureInto(commentEditor, it) },
-                    reply = reply,
-                    onClearReply = { reply = null },
-                    canWrite = ctx.canWrite,
-                    sending = sending,
-                    onAttach = { picker.launch("*/*") },
-                    onSend = {
-                        val text = commentEditor.markdown.trim()
-                        val used = referencedFileIds(text)
-                        val kept = held.filter { it in used }
-                        sending = true
-                        actions.comment(key, text, reply?.commentId, reply?.authorId, kept) { ok ->
-                            sending = false
-                            if (ok) {
-                                commentEditor.load("")
-                                actions.discardFiles(held - kept.toSet())
-                                held = emptySet()
-                                reply = null
-                            }
-                        }
-                    },
-                    modifier = Modifier.padding(bottom = navigationBarPadding()),
+                val resolvedFocus = resolveIssueFocus(
+                    descriptionFocused = descriptionEditor.isFocused,
+                    commentFocused = commentEditor.isFocused,
+                    inlineEntryFocused = addingSub || linking,
+                    pendingCommentFocus = commentEditor.focusRequest != null,
+                    heldWhilePickerOpen = heldFocus,
                 )
-                EditorBar(active, r, onPicture = if (ctx.canWrite) ({ pictureFor = active; pictures.launch(PICTURE_TYPES) }) else null)
+                val bottomOwner = bottomOwnerFor(resolvedFocus)
+                val active = when (bottomOwner.formattingOwner) {
+                    ActiveIssueEditor.Description -> descriptionEditor
+                    ActiveIssueEditor.Comment -> commentEditor
+                    null -> null
+                }
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scroll)
+                            .clickable(remember { MutableInteractionSource() }, null) { focusManager.clearFocus() },
+                    ) {
+                        IssueTitle(issue)
+                        PropertyPanel(issue, ctx, actions, onOpen = ::openPicker)
+                        WaitingBanner(issue, ctx)
+                        ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
+                        Spacer(Modifier.height(8.dp))
+                        DescriptionSection(issue, ctx, descriptionEditor, onPicture = { pictureInto(descriptionEditor, it) })
+                        SubIssues(issue, ctx, addingSub, pendingSubs, { addingSub = it }, { title ->
+                            pendingSubs = pendingSubs + title
+                            actions.addSubIssue(issue, title) { pendingSubs = pendingSubs - title }
+                        })
+                        Relations(issue, ctx)
+                        Attachments(issue, ctx, onDownload = ::download, onRemove = { actions.removeFile(it.id, it.name) })
+                        PullRequests(issue, ctx, linking, { linking = it }, onLink = { actions.linkPullRequest(key, it) }, onUnlink = { actions.unlinkPullRequest(key, it) })
+                        ActivityView(
+                            timeline,
+                            ctx,
+                            onReply = { c ->
+                                reply = ReplyTarget(c.id, c.authorId, ctx.name(c.authorId))
+                                commentEditor.focusEnd()
+                            },
+                            onDownload = ::download,
+                            forYouComments = forYouComments,
+                            focusCommentId = focusCommentId,
+                        )
+                        Spacer(Modifier.height(COMMENT_BAR_CLEARANCE))
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = bottomOwner.showCommentBar,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        enter = fadeIn(tween(COMMENT_BAR_ENTER_MS)) + slideInVertically(tween(COMMENT_BAR_ENTER_MS)) { it / 2 },
+                        exit = fadeOut(tween(COMMENT_BAR_EXIT_MS)) + slideOutVertically(tween(COMMENT_BAR_EXIT_MS)) { it / 2 },
+                    ) {
+                        val bg = Zk.colors.bg
+                        CommentBar(
+                            editor = commentEditor,
+                            replica = r,
+                            credentials = ctx.credentials,
+                            links = issueNav.links,
+                            onPicture = { pictureInto(commentEditor, it) },
+                            reply = reply,
+                            onClearReply = { reply = null },
+                            canWrite = ctx.canWrite,
+                            sending = sending,
+                            onAttach = { picker.launch("*/*") },
+                            onSend = {
+                                val text = commentEditor.markdown.trim()
+                                val used = referencedFileIds(text)
+                                val kept = held.filter { it in used }
+                                sending = true
+                                actions.comment(key, text, reply?.commentId, reply?.authorId, kept) { ok ->
+                                    sending = false
+                                    if (ok) {
+                                        commentEditor.load("")
+                                        actions.discardFiles(held - kept.toSet())
+                                        held = emptySet()
+                                        reply = null
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .background(Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.92f), bg)))
+                                .padding(bottom = navigationBarPadding()),
+                        )
+                    }
+                }
+                EditorBar(
+                    active,
+                    r,
+                    onPicture = if (ctx.canWrite) ({ pictureFor = active; pictures.launch(PICTURE_TYPES) }) else null,
+                    visible = active != null,
+                )
             }
         }
         PropertyPickers(
@@ -281,7 +389,7 @@ fun IssueScreen(
             me = me,
             writeRefusedReason = state.writeRefusedReason,
             actions = pickerActions,
-            onDismiss = { open = null },
+            onDismiss = ::closePicker,
         )
         ZkConfirmSheet(
             visible = confirmDelete,
