@@ -87,7 +87,7 @@ fun blockers(r: AgentRequest, d: DecisionDraft): List<String> {
         val v = d.values[b.id]
         when (b) {
             is DecisionBlock.Multi -> (v as? BlockValue.Multi)?.options?.size.let { it ?: 0 } < (b.min ?: 1)
-            is DecisionBlock.FreeText -> (v as? BlockValue.FreeText)?.text?.isBlank() != false
+            is DecisionBlock.FreeText -> if (b.optional) false else (v as? BlockValue.FreeText)?.text?.isBlank() != false
             is DecisionBlock.Choice,
             is DecisionBlock.Variants,
             is DecisionBlock.Number,
@@ -148,6 +148,7 @@ fun payloadValuesOf(
     val out = LinkedHashMap<String, BlockValue>()
     for (b in answerBlocks(r)) {
         val v = d.values[b.id] ?: continue
+        if (b is DecisionBlock.FreeText && b.optional && v is BlockValue.FreeText && v.text.isBlank()) continue
         out[b.id] = fitted(b, v)
     }
     return out to null

@@ -153,6 +153,7 @@ sealed interface DecisionBlock {
         override val id: String,
         override val label: String? = null,
         val placeholder: String? = null,
+        val optional: Boolean = false,
     ) : Answer
 
     data class Approval(
@@ -274,6 +275,7 @@ private fun parseBlock(obj: JsonObject): DecisionBlock? = when (val type = obj.s
         id = obj.str("id").orEmpty().ifEmpty { type },
         label = obj.str("label"),
         placeholder = obj.str("placeholder"),
+        optional = obj.bool("optional") ?: false,
     )
     "approval" -> DecisionBlock.Approval(
         id = obj.str("id").orEmpty().ifEmpty { type },

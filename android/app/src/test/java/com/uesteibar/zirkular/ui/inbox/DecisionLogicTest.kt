@@ -131,6 +131,50 @@ class DecisionLogicTest {
     }
 
     @Test
+    fun optionalFreeTextParsesAndIsIgnoredWhenBlank() {
+        val req = makeRequest(
+            """
+            [
+              {"type":"choice","id":"db","options":[{"id":"1","label":"SQLite"},{"id":"2","label":"Postgres"}]},
+              {"type":"free_text","id":"note","label":"Anything else you see (optional)","optional":true}
+            ]
+            """.trimIndent(),
+        )
+        val blocks = req.parsedBlocks()
+        assertTrue((blocks[1] as DecisionBlock.FreeText).optional)
+        val required = makeRequest("""[{"type":"free_text","id":"why"}]""")
+        assertFalse((required.parsedBlocks()[0] as DecisionBlock.FreeText).optional)
+        assertTrue(blockers(required, initialDraft(required)) == listOf("why"))
+        assertTrue(
+            blockers(required, initialDraft(required).copy(values = mapOf("why" to BlockValue.FreeText("   ")))) ==
+                listOf("why"),
+        )
+
+        // The unpicked choice still blocks; the absent optional field does not.
+        assertEquals(listOf("db"), blockers(req, initialDraft(req)))
+        val picked = initialDraft(req).copy(values = mapOf("db" to BlockValue.Choice("2")))
+        assertTrue(blockers(req, picked).isEmpty())
+        assertEquals(LiveSummary("Postgres", ready = true), liveSummary(req, picked))
+        val apiBlank = toApiAnswerDraft(req, picked)
+        assertNull(apiBlank.words)
+        assertFalse(apiBlank.values.containsKey("note"))
+        assertEquals("2", apiBlank.values["db"]!!.jsonObject["option"]!!.jsonPrimitive.content)
+        assertEquals("Postgres", apiBlank.values["db"]!!.jsonObject["label"]!!.jsonPrimitive.content)
+
+        val blank = picked.copy(values = picked.values + mapOf("note" to BlockValue.FreeText("  \n\t ")))
+        assertTrue(blockers(req, blank).isEmpty())
+        assertEquals(LiveSummary("Postgres", ready = true), liveSummary(req, blank))
+        val apiWhitespace = toApiAnswerDraft(req, blank)
+        assertFalse(apiWhitespace.values.containsKey("note"))
+
+        val written = picked.copy(values = picked.values + mapOf("note" to BlockValue.FreeText("  Anything else  ")))
+        assertTrue(blockers(req, written).isEmpty())
+        assertEquals(LiveSummary("Postgres · Anything else", ready = true), liveSummary(req, written))
+        val apiWritten = toApiAnswerDraft(req, written)
+        assertEquals("Anything else", apiWritten.values["note"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun approvalAndDraftAttachOwnWordsAsNoteAndTrackDiff() {
         val req = makeRequest(
             """[{"type":"draft","id":"email","format":"email","text":"Add 10 seats on Monday."}]""",
