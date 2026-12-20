@@ -56,6 +56,10 @@ class IssueActions(
     suspend fun writeDescription(key: String, text: String): Boolean =
         writes.updateIssue(key, IssuePatch(description = text)) is WriteResult.Ok
 
+    /** Writes the title as it is typed; the autosave decides what a refusal means, so there is no toast here. */
+    suspend fun writeTitle(key: String, title: String): Boolean =
+        writes.updateIssue(key, IssuePatch(title = title)) is WriteResult.Ok
+
     /** The autosave could not write: the text stays in the editor, and Retry writes it again. */
     fun saveFailed(retry: () -> Unit) {
         toasts.showAction(SAVE_FAILED, RETRY, retry)
