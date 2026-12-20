@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +41,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -50,8 +53,8 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
 
 /**
  * A floating card near the top of the screen for choosing a value: a title, a round close
- * button, a search field (focused, with the keyboard up, when [autoFocus]) and the choices
- * as [ZkPickerRow]s. A light scrim behind it; a tap on it or back closes the card.
+ * button, an optional search field (shown when [searchable], focused when [autoFocus]) and
+ * the choices as [ZkPickerRow]s. A light scrim behind it; a tap on it or back closes the card.
  */
 @Composable
 fun ZkPickerCard(
@@ -63,6 +66,12 @@ fun ZkPickerCard(
     modifier: Modifier = Modifier,
     searchPlaceholder: String = "Search",
     autoFocus: Boolean = true,
+    searchable: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(
+        capitalization = KeyboardCapitalization.Sentences,
+        autoCorrectEnabled = true,
+        keyboardType = KeyboardType.Text,
+    ),
     content: LazyListScope.() -> Unit,
 ) {
     ZkOverlay(visible, onDismiss) { transition ->
@@ -73,14 +82,27 @@ fun ZkPickerCard(
         ) { if (it) 1f else 0f }
         val scrim = if (c.isDark) c.scrim.copy(alpha = c.scrim.alpha * 0.7f) else Color.Black.copy(alpha = 0.07f)
         val focus = remember { FocusRequester() }
-        if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        if (searchable && autoFocus) {
+            LaunchedEffect(visible) {
+                if (visible) {
+                    try {
+                        focus.requestFocus()
+                    } catch (_: IllegalStateException) {
+                        // Focus target not attached yet.
+                    }
+                }
+            }
+        }
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = p }
                     .background(scrim)
-                    .clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
+                    .then(
+                        if (visible) Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss)
+                        else Modifier,
+                    ),
             )
             Column(
                 modifier
@@ -104,7 +126,18 @@ fun ZkPickerCard(
                     ZkText(title, Modifier.weight(1f), style = Zk.type.heading)
                     ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
                 }
-                ZkSearchField(query, onQueryChange, Modifier.padding(horizontal = 12.dp, vertical = 12.dp), searchPlaceholder, focus)
+                if (searchable) {
+                    ZkSearchField(
+                        query,
+                        onQueryChange,
+                        Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        searchPlaceholder,
+                        focus,
+                        keyboardOptions = keyboardOptions,
+                    )
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = 8.dp), content = content)
             }
         }

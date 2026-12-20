@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uesteibar.zirkular.ZirkularApp
 import com.uesteibar.zirkular.session.SessionState
+import com.uesteibar.zirkular.ui.components.ZkOverlayHost
 import com.uesteibar.zirkular.ui.connect.ConnectScreen
 import com.uesteibar.zirkular.ui.shell.PairLinkSheet
 import com.uesteibar.zirkular.ui.shell.PairLinkViewModel
@@ -25,38 +26,40 @@ fun AppRoot(app: ZirkularApp) {
     val state by app.sessions.state.collectAsStateWithLifecycle()
     val link by app.pendingLink.collectAsStateWithLifecycle()
     val issueLink by app.pendingIssue.collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
-        when (val s = state) {
-            SessionState.Loading -> Unit
-            is SessionState.SignedOut -> ConnectScreen(
-                sessions = app.sessions,
-                signedOutBecause = s.reason,
-                link = link,
-                onLinkTaken = { app.pendingLink.value = null },
-            )
-            is SessionState.SignedIn -> {
-                // Signed in, a pairing link asks before it replaces this phone's session.
-                val links = viewModel { PairLinkViewModel(app.sessions) }
-                LaunchedEffect(link) {
-                    link?.let {
-                        links.open(it)
-                        app.pendingLink.value = null
+    ZkOverlayHost {
+        Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
+            when (val s = state) {
+                SessionState.Loading -> Unit
+                is SessionState.SignedOut -> ConnectScreen(
+                    sessions = app.sessions,
+                    signedOutBecause = s.reason,
+                    link = link,
+                    onLinkTaken = { app.pendingLink.value = null },
+                )
+                is SessionState.SignedIn -> {
+                    // Signed in, a pairing link asks before it replaces this phone's session.
+                    val links = viewModel { PairLinkViewModel(app.sessions) }
+                    LaunchedEffect(link) {
+                        link?.let {
+                            links.open(it)
+                            app.pendingLink.value = null
+                        }
                     }
+                    // A new session starts the shell afresh: its pages belong to the old one.
+                    key(s.session.token) {
+                        Shell(
+                            session = s.session,
+                            replica = app.replica,
+                            writes = app.writes,
+                            api = app.sessions.api,
+                            onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
+                            onSignOut = { app.scope.launch { app.sessions.signOut() } },
+                            openIssue = issueLink,
+                            onIssueOpened = { app.pendingIssue.value = null },
+                        )
+                    }
+                    PairLinkSheet(links)
                 }
-                // A new session starts the shell afresh: its pages belong to the old one.
-                key(s.session.token) {
-                    Shell(
-                        session = s.session,
-                        replica = app.replica,
-                        writes = app.writes,
-                        api = app.sessions.api,
-                        onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
-                        onSignOut = { app.scope.launch { app.sessions.signOut() } },
-                        openIssue = issueLink,
-                        onIssueOpened = { app.pendingIssue.value = null },
-                    )
-                }
-                PairLinkSheet(links)
             }
         }
     }

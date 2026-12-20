@@ -39,6 +39,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.replica.Replica
@@ -178,7 +180,11 @@ private fun BlockField(
         lineLimits = TextFieldLineLimits.MultiLine(),
         inputTransformation = input,
         outputTransformation = output,
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = block.kind != BlockKind.Code),
+        keyboardOptions = KeyboardOptions(
+            capitalization = if (block.kind == BlockKind.Code) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
+            autoCorrectEnabled = block.kind != BlockKind.Code,
+            keyboardType = KeyboardType.Text,
+        ),
         decorator = TextFieldDecorator { inner ->
             Box {
                 if (placeholder != null && state.text.length <= LEAD.length) {

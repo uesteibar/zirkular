@@ -26,6 +26,9 @@ data class ActiveTrigger(val blockId: Long, val trigger: Trigger, val caret: Int
 /** Where the caret goes once the block with [blockId] is on screen. [nonce] makes every request new. */
 data class FocusRequest(val blockId: Long, val caret: Int, val nonce: Long)
 
+/** A snapshot of the focused block and caret offset so a picker can return focus to the same spot. */
+data class SavedCaret(val blockId: Long, val caret: Int)
+
 /** A picture on its way up: shown where it will land, and never part of the Markdown. */
 data class Upload(val token: Long, val name: String, val afterBlockId: Long?)
 
@@ -207,6 +210,21 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
     fun focusEnd() {
         val last = doc.blocks.lastOrNull() ?: return
         focusRequest = FocusRequest(last.id, last.text.length, ++nonce)
+    }
+
+    /** Captures the currently focused block and caret offset, or null when this editor is unfocused. */
+    fun captureCaret(): SavedCaret? {
+        val id = focusedId ?: return null
+        return SavedCaret(id, caretOf(id))
+    }
+
+    /** Returns focus to a previously captured block and caret (or the end if that block is gone). */
+    fun restoreCaret(saved: SavedCaret) {
+        if (indexOf(saved.blockId) >= 0) {
+            focusRequest = FocusRequest(saved.blockId, saved.caret, ++nonce)
+        } else {
+            focusEnd()
+        }
     }
 
     fun clearFocusRequest(request: FocusRequest) {

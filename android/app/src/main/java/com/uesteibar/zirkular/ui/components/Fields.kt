@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -96,6 +98,11 @@ fun ZkSearchField(
     modifier: Modifier = Modifier,
     placeholder: String = "Search",
     focusRequester: FocusRequester? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(
+        capitalization = KeyboardCapitalization.Sentences,
+        autoCorrectEnabled = true,
+        keyboardType = KeyboardType.Text,
+    ),
 ) {
     val c = Zk.colors
     BasicTextField(
@@ -107,6 +114,7 @@ fun ZkSearchField(
         singleLine = true,
         textStyle = Zk.type.body.copy(color = c.t1),
         cursorBrush = SolidColor(c.t1),
+        keyboardOptions = keyboardOptions,
         decorationBox = { inner ->
             Row(
                 Modifier.fillMaxWidth().height(44.dp).background(c.sel, CircleShape).padding(horizontal = 14.dp),

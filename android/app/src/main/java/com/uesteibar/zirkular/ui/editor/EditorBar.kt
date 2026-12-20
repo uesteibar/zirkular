@@ -42,8 +42,14 @@ private val TOOL_SIZE = 44.dp
  * typed, and always Linear's formatting row. [onPicture] opens the picker; null when pictures are not offered.
  */
 @Composable
-fun EditorBar(editor: EditorState?, replica: Replica, onPicture: (() -> Unit)?, modifier: Modifier = Modifier) {
-    if (editor == null || !editor.isFocused) return
+fun EditorBar(
+    editor: EditorState?,
+    replica: Replica,
+    onPicture: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    visible: Boolean = editor?.isFocused == true,
+) {
+    if (editor == null || !visible) return
     val c = Zk.colors
     Column(modifier.fillMaxWidth().background(c.bg)) {
         Box(Modifier.fillMaxWidth().size(0.5.dp).background(c.line))
