@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -41,16 +42,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlinx.coroutines.delay
 
-/** A transient bottom toast message with an optional Undo action. */
+/** A transient bottom toast message with an optional leading icon and Undo action. */
 data class ZkToastData(
     val id: Long,
     val message: String,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
+    val icon: ImageVector? = null,
     val durationMs: Long = if (actionLabel != null) 5_000L else 2_600L,
 )
 
@@ -61,13 +64,19 @@ class ZkToastState {
     var current: ZkToastData? by mutableStateOf(null)
         private set
 
-    fun show(message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+    fun show(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+        icon: ImageVector? = null,
+    ) {
         nextId++
         current = ZkToastData(
             id = nextId,
             message = message,
             actionLabel = actionLabel,
             onAction = onAction,
+            icon = icon,
         )
     }
 
@@ -159,6 +168,10 @@ private fun ZkToastPill(data: ZkToastData, onAction: () -> Unit) {
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (data.icon != null) {
+            ZkIcon(data.icon, tint = c.onInk, size = 16.dp)
+            Spacer(Modifier.width(8.dp))
+        }
         ZkText(
             text = data.message,
             modifier = Modifier.weight(1f, fill = false).padding(vertical = 4.dp),
