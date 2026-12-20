@@ -21,7 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.vector.ImageVector
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
 import com.uesteibar.zirkular.ui.components.ZkText

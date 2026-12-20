@@ -226,7 +226,6 @@ fun IssueScreen(
                     Spacer(Modifier.height(24.dp))
                 }
                 val active = listOf(descriptionEditor, commentEditor).firstOrNull { it.isFocused }
-                EditorBar(active, r, onPicture = if (ctx.canWrite) ({ pictureFor = active; pictures.launch(PICTURE_TYPES) }) else null)
                 CommentBar(
                     editor = commentEditor,
                     replica = r,
@@ -255,6 +254,7 @@ fun IssueScreen(
                     },
                     modifier = Modifier.padding(bottom = navigationBarPadding()),
                 )
+                EditorBar(active, r, onPicture = if (ctx.canWrite) ({ pictureFor = active; pictures.launch(PICTURE_TYPES) }) else null)
             }
         }
         PropertyPickers(
