@@ -28,6 +28,9 @@ class ListsUiState(
     var groupByAll by mutableStateOf(Grouping.Project)
         private set
 
+    var timelineNewestFirst by mutableStateOf(true)
+        private set
+
     private var doneOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var canceledOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var laneClosed by mutableStateOf<Map<String, Boolean>>(emptyMap())
@@ -40,6 +43,10 @@ class ListsUiState(
 
     fun toggleLayout() {
         layout = if (layout == ProjectLayout.List) ProjectLayout.Board else ProjectLayout.List
+    }
+
+    fun toggleTimelineOrder() {
+        timelineNewestFirst = !timelineNewestFirst
     }
 
     fun selectGrouping(onAll: Boolean, next: Grouping) {

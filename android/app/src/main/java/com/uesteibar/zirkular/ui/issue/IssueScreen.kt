@@ -120,6 +120,8 @@ fun IssueScreen(
     focusCommentId: String? = null,
     forYouComments: Set<String> = emptySet(),
     extraTopActions: List<ZkAction> = emptyList(),
+    timelineNewestFirst: Boolean,
+    onToggleTimelineOrder: () -> Unit,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val r = state.view
@@ -281,8 +283,8 @@ fun IssueScreen(
                 ZkEmptyState(ZkIcons.Search, "Issue not found", message = "$key is not here. It may have been deleted.")
             } else {
                 val history = r.history[key].orEmpty()
-                val timeline = remember(history, r.mentions, r.files, key, held) {
-                    timeline(activityItems(history, key, held), mentionsOf(r, key), newestFirst = false)
+                val timeline = remember(history, r.mentions, r.files, key, held, timelineNewestFirst) {
+                    timeline(activityItems(history, key, held), mentionsOf(r, key), newestFirst = timelineNewestFirst)
                 }
                 val heldFocus = when (pickerFocus.held) {
                     is IssueSavedFocus.Description -> IssueFocus.Description
@@ -332,6 +334,8 @@ fun IssueScreen(
                             onDownload = ::download,
                             forYouComments = forYouComments,
                             focusCommentId = focusCommentId,
+                            newestFirst = timelineNewestFirst,
+                            onToggleOrder = onToggleTimelineOrder,
                         )
                         Spacer(Modifier.height(COMMENT_BAR_CLEARANCE))
                     }

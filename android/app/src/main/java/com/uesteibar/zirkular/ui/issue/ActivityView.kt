@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,8 +71,29 @@ fun ActivityView(
     onDownload: (IssueFile) -> Unit,
     forYouComments: Set<String> = emptySet(),
     focusCommentId: String? = null,
+    newestFirst: Boolean,
+    onToggleOrder: () -> Unit,
 ) {
-    ZkSectionHeader("Activity")
+    val c = Zk.colors
+    val orderLabel = if (newestFirst) "Newest first" else "Oldest first"
+    val orderDescription = "Order: ${orderLabel.lowercase()}. Change for every issue"
+    ZkSectionHeader(
+        "Activity",
+        trailing = {
+            Row(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .clickable(role = Role.Button, onClickLabel = orderDescription, onClick = onToggleOrder)
+                    .semantics { contentDescription = orderDescription }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ZkIcon(ZkIcons.ArrowDownUp, tint = c.t3, size = 14.dp)
+                ZkText(orderLabel, style = Zk.type.secondary, color = c.t3)
+            }
+        },
+    )
     val names = remember(ctx.r) {
         ChangeNames(
             member = { id -> ctx.r.members[id]?.short ?: "someone" },

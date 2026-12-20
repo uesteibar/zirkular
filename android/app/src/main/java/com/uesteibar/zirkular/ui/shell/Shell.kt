@@ -304,6 +304,8 @@ fun Shell(
                             focusCommentId = fy?.newest,
                             forYouComments = fy?.comments.orEmpty(),
                             extraTopActions = mentionActions,
+                            timelineNewestFirst = listsUi.timelineNewestFirst,
+                            onToggleTimelineOrder = listsUi::toggleTimelineOrder,
                         )
                     }
                     Place.entries.filter { it.available }.forEach { p ->

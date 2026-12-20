@@ -97,6 +97,16 @@ class ListsBehaviorTest {
     }
 
     @Test
+    fun timelineOrderDefaultsToNewestAndToggles() {
+        val state = ListsUiState()
+        assertTrue(state.timelineNewestFirst)
+        state.toggleTimelineOrder()
+        assertFalse(state.timelineNewestFirst)
+        state.toggleTimelineOrder()
+        assertTrue(state.timelineNewestFirst)
+    }
+
+    @Test
     fun epicRouteDropsEpicFilterAndCollapsesEpicGrouping() {
         val state = ListsUiState()
         state.selectGrouping(onAll = false, Grouping.Epic)
