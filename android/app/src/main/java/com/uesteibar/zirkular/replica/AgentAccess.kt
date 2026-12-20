@@ -7,6 +7,9 @@ import com.uesteibar.zirkular.api.ProjectPatch
  * The web's project agent-access rules (web/src/replica/agentAccess.ts, web/src/shell/allowedAgents.tsx).
  */
 
+/** The kind of a person. */
+private const val KIND_HUMAN = "human"
+
 /** The first row of the Allowed agents picker. No member has this id. */
 const val ALL_AGENTS_ROW = "all-agents"
 
@@ -121,4 +124,18 @@ fun agentPickMessage(r: Replica, project: Project, pick: AgentPick): String {
     val gained = pick.gained.firstOrNull()
     if (gained != null) return "${gained.short} can use ${project.name}"
     return "New agents will not see ${project.name}"
+}
+
+/**
+ * Who an issue of this project can go to: every human of a shared project (the owner of a personal one) and the
+ * agents that can use it. `null` means everyone.
+ */
+fun assignablePeople(r: Replica, projectId: String): List<Member>? {
+    val project = r.projects[projectId] ?: return null
+    if (isPersonal(project)) {
+        val owner = project.ownerId?.let { r.members[it] }?.takeIf { (it.revokedAt ?: 0L) == 0L }
+        return listOfNotNull(owner) + allowedAgents(r, project)
+    }
+    if (isOpenToAllAgents(project)) return null
+    return activeMembers(r, KIND_HUMAN) + listedAgents(r, project)
 }
