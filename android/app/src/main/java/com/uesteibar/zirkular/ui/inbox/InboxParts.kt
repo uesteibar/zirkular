@@ -34,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -111,7 +113,8 @@ fun AppBadge(
             contentAlignment = Alignment.Center,
         ) {
             if (pic is PictureState.Ready) {
-                Image(pic.image, label, Modifier.size(iconSize), contentScale = ContentScale.Crop)
+                val mono = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
+                Image(pic.image, label, Modifier.size(iconSize), contentScale = ContentScale.Crop, colorFilter = mono)
             } else {
                 ZkText(
                     text = label.take(1).uppercase(),

@@ -449,20 +449,20 @@ private fun DecisionEntryRow(
             .fillMaxWidth()
             .heightIn(min = 72.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            .padding(top = 12.dp, bottom = 12.dp),
     ) {
         if (unread && !done) {
             Box(
                 Modifier
                     .align(Alignment.TopStart)
-                    .padding(top = 12.dp)
+                    .padding(start = 7.dp, top = 12.dp)
                     .size(7.dp)
                     .clip(CircleShape)
                     .background(c.ink),
             )
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = if (unread && !done) 12.dp else 0.dp),
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
@@ -711,20 +711,20 @@ private fun MentionRow(
                 onClick = onClick,
                 onLongClick = { if (canWrite) rowMenuOpen = true },
             )
-            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            .padding(top = 12.dp, bottom = 12.dp),
     ) {
         if (row.unread) {
             Box(
                 Modifier
                     .align(Alignment.TopStart)
-                    .padding(top = 12.dp)
+                    .padding(start = 7.dp, top = 12.dp)
                     .size(7.dp)
                     .clip(CircleShape)
                     .background(c.ink),
             )
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = if (row.unread) 12.dp else 0.dp),
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
