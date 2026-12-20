@@ -65,6 +65,8 @@ import com.uesteibar.zirkular.ui.inbox.forYou
 import com.uesteibar.zirkular.ui.inbox.pendingRowCount
 import com.uesteibar.zirkular.ui.inbox.previousMark
 import com.uesteibar.zirkular.ui.inbox.unreadMark
+import com.uesteibar.zirkular.ui.ctxmenu.IssueContextMenuHost
+import com.uesteibar.zirkular.ui.ctxmenu.rememberIssueContextMenuState
 import com.uesteibar.zirkular.ui.pickers.asToaster
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -125,6 +127,7 @@ fun Shell(
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
     var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
     val toastState = rememberZkToastState()
+    val ctxMenuState = rememberIssueContextMenuState()
     val listsUi = remember { ListsUiState() }
     val recentItems = remember { RecentItemsStore() }
     var searchContext by remember { mutableStateOf(SearchContext()) }
@@ -179,6 +182,7 @@ fun Shell(
             }
         }
     }
+    LaunchedEffect(route) { ctxMenuState.dismissMenu() }
     fun showToast(message: String, onUndo: (() -> Unit)? = null) {
         if (onUndo != null) toastState.showUndo(message, onUndo) else toastState.show(message)
     }
@@ -325,6 +329,8 @@ fun Shell(
                                     onOpenIssue = { key -> nav.navigate("issue/$key") },
                                     onOpenProject = { id -> nav.navigate("project/$id") },
                                     onNewIssue = { newIssue = NewIssueOrigin(onMyIssues = true) },
+                                    highlightedIssueKey = ctxMenuState.highlightedKey,
+                                    onIssueLongPress = { ctxMenuState.open(it) },
                                 )
                                 Place.Projects -> ProjectsScreen(
                                     meId = session.member.id,
@@ -470,6 +476,8 @@ fun Shell(
                                     nav.goTo(Place.Projects)
                                 }
                             },
+                            highlightedIssueKey = ctxMenuState.highlightedKey,
+                            onIssueLongPress = { ctxMenuState.open(it) },
                         )
                     }
                     composable(
@@ -513,6 +521,8 @@ fun Shell(
                                     nav.goTo(Place.Projects)
                                 }
                             },
+                            highlightedIssueKey = ctxMenuState.highlightedKey,
+                            onIssueLongPress = { ctxMenuState.open(it) },
                         )
                     }
                     composable(
@@ -579,6 +589,15 @@ fun Shell(
                 }
             }
         }
+        IssueContextMenuHost(
+            state = ctxMenuState,
+            server = session.server,
+            me = session.member.id,
+            replica = replica,
+            writes = writes,
+            toasts = toastState.asToaster(),
+            writeScope = scope,
+        )
         ZkToastHost(
             toastState,
             Modifier.align(Alignment.BottomCenter).imePadding(),
