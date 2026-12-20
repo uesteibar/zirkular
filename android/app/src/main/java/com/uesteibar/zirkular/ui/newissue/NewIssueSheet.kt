@@ -29,7 +29,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -104,7 +103,7 @@ fun NewIssueSheet(
     if (origin != null) shown = origin
     val form = shown ?: return
     var draft by remember(form) { mutableStateOf(startDraft(r, me, form.project, form.onMyIssues, form.epic)) }
-    var title by rememberSaveable(form) { mutableStateOf("") }
+    var title by remember(form) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val editor = remember(form) { EditorState("", scope) }
     val pending = remember(form) { mutableStateListOf<PendingFile>() }
