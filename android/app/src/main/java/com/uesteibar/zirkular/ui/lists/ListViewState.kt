@@ -32,6 +32,7 @@ class ListsUiState(
     private var canceledOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var laneClosed by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var filtersByProject by mutableStateOf<Map<String, IssueFilters>>(emptyMap())
+    private var boardColumnByScope by mutableStateOf<Map<String, String>>(emptyMap())
 
     fun selectLayout(next: ProjectLayout) {
         layout = next
@@ -84,5 +85,14 @@ class ListsUiState(
 
     fun clearFilters(projectScope: String) {
         filtersByProject = filtersByProject - projectScope
+    }
+
+    /** Last viewed status column on the board for [projectScope], remembered while the app runs. */
+    fun boardColumnFor(projectScope: String): String? = boardColumnByScope[projectScope]
+
+    fun selectBoardColumn(projectScope: String, status: String) {
+        if (boardColumnByScope[projectScope] != status) {
+            boardColumnByScope = boardColumnByScope + (projectScope to status)
+        }
     }
 }

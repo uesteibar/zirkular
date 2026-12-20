@@ -475,6 +475,8 @@ fun ProjectScreen(
                                     onRefused = { message, locked ->
                                         showToast(message, if (locked) ZkIcons.Lock else ZkIcons.WifiOff)
                                     },
+                                    initialColumnStatus = uiState.boardColumnFor(filterScope),
+                                    onColumnChanged = { status -> uiState.selectBoardColumn(filterScope, status) },
                                     highlightedIssueKey = highlightedIssueKey,
                                     onIssueLongPress = onIssueLongPress,
                                 )
