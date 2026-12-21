@@ -2,6 +2,7 @@ import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { setDueDate } from '../../replica/actions'
 import { pendingOnIssue, STATUS_LABEL } from '../../replica/select'
+import { parentOf } from '../../replica/relations'
 import { useReplica } from '../../replica/store'
 import type { Issue, Status } from '../../replica/types'
 import { path } from '../../shell/routes'
@@ -84,6 +85,10 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
   const waiting = useReplica((s) => pendingOnIssue(s.view, issue.key).length > 0)
   const epic = useReplica((s) => (issue.epic_id ? s.view.epics[issue.epic_id] : undefined))
   const project = useReplica((s) => s.view.projects[issue.project_id])
+  const parentShown = useReplica((s) => {
+    const parent = parentOf(s.view, issue.key)
+    return parent !== null && s.view.issues[parent] !== undefined
+  })
   const assignee = useMember(issue.assignee_id)
   const wrap = useRef<HTMLDivElement>(null)
   const row = useRef<HTMLDivElement>(null)
@@ -91,6 +96,9 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
   const swiped = useRef(false)
   const overdue = !!issue.due_date && issue.due_date < today && !isClosed(issue.status)
   const closed = isClosed(issue.status)
+  // On a phone the second line names the parent, the project and an overdue day. Without any, the row is one line.
+  const projectName = hideProject ? undefined : project?.name
+  const subLine = parentShown || projectName !== undefined || overdue
 
   useEffect(() => {
     if (!leaving) return
@@ -170,8 +178,9 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
       </div>
       <div
         ref={row}
-        className="row daily-row"
+        className={'row daily-row' + (subLine ? ' has-sub' : '')}
         role="link"
+        aria-label={issue.title}
         tabIndex={-1}
         data-key={issue.key}
         onPointerDown={onDown}
@@ -189,13 +198,14 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
           if (!(e.target as Element).closest('a')) void navigate(path.issue(issue.key))
         }}
       >
-        <span className="key">
-          {issue.key}
-          <ParentCrumb issueKey={issue.key} />
-          {/* On a phone the chips do not fit: the project and an overdue day ride on the key's line. */}
-          {!hideProject && project && <span className="d-sub">{project.name}</span>}
-          {overdue && <span className="d-sub od">{dueLabel(issue.due_date!, new Date())}</span>}
-        </span>
+        {subLine && (
+          /* On a phone the chips do not fit: the parent, the project and an overdue day form the line above the title. */
+          <span className="d-line">
+            <ParentCrumb issueKey={issue.key} />
+            {projectName !== undefined && <span className="d-sub">{projectName}</span>}
+            {overdue && <span className="d-sub od">{dueLabel(issue.due_date!, new Date())}</span>}
+          </span>
+        )}
         <button
           className={'hit st-btn ck' + (leaving ? ' ck-pop' : '')}
           data-menu="status"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { updateIssue } from '../../replica/actions'
 import { projectsPersonalFirst } from '../../replica/personal'
@@ -99,10 +99,6 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
     })
   }, [])
 
-  const keyColumn = useMemo(
-    () => ({ '--keyw': `calc(${Math.max(4, ...shown.map((i) => i.key.length))}ch + 2px)` }) as CSSProperties,
-    [shown],
-  )
   const rows = (items: Issue[], hideProject: boolean) =>
     items.map((i) => (
       <DailyRow
@@ -124,7 +120,7 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
   return (
     <>
       <DayStrip day={day} today={today} marked={marked} onPick={pick} />
-      <div className="daily-list" id="list" style={keyColumn}>
+      <div className="daily-list" id="list">
         {list.overdue.length > 0 && (
           <section className="dgroup" data-group={OVERDUE}>
             <div className="group-h">
