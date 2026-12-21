@@ -176,6 +176,18 @@ export type Device = {
   current: boolean
 }
 
+/** Quiet hours: pushes wait from `from` to `to` (`HH:MM`, 24 h, in `tz`), and all weekend when `weekend` is on. */
+export type QuietHours = { enabled: boolean; from: string; to: string; weekend: boolean; tz: string }
+
+/** A human's push settings: the same on every device. */
+export type Notifications = { requests: boolean; mentions: boolean; replies: boolean; quiet: QuietHours }
+
+/** Any subset of the settings, nested `quiet` keys included. */
+export type NotificationsPatch = Partial<Omit<Notifications, 'quiet'>> & { quiet?: Partial<QuietHours> }
+
+/** What a browser's push subscription gives the server. */
+export type BrowserSubscription = { endpoint: string; p256dh: string; auth: string; name: string }
+
 /** A one-time code a phone redeems; `url` is what the QR carries. */
 export type PairingCode = { code: string; expires_at: number; url: string }
 
@@ -278,6 +290,15 @@ export const api = {
   createPairingCode: () => post<PairingCode>('/api/devices/pairing-codes'),
   devices: () => request<{ devices: Device[] }>('/api/devices').then((r) => r.devices),
   revokeDevice: (id: string) => request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /** The server's public VAPID key (base64url), which a browser subscribes against. */
+  pushConfig: () => request<{ vapid_public_key: string }>('/api/push/config'),
+  /** Tells the server where to push this browser. Upserts by endpoint; signing out removes it. */
+  registerBrowser: (body: BrowserSubscription) => request<unknown>('/api/me/push/browsers', { method: 'PUT', json: body }),
+  removeBrowser: (endpoint: string) => request<void>('/api/me/push/browsers', { method: 'DELETE', json: { endpoint } }),
+  notifications: () => request<Notifications>('/api/me/notifications'),
+  /** Answers the whole settings after the change. */
+  updateNotifications: (changes: NotificationsPatch) => patch<Notifications>('/api/me/notifications', changes),
 }
 
 /** An attachment's bytes: images go straight into an <img>. */
