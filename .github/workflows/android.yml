@@ -70,12 +70,24 @@ jobs:
             exit 1
           fi
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+      # Push: the Firebase client config and the relay URL come from the repo's secrets and variables,
+      # never from the tree. Without them the build still works and says push is not available.
+      - env:
+          GOOGLE_SERVICES_B64: ${{ secrets.ZIRKULAR_GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_B64" ]; then
+            echo "::warning::ZIRKULAR_GOOGLE_SERVICES_JSON_B64 is not set: this release has no push"
+          else
+            printf '%s' "$GOOGLE_SERVICES_B64" | base64 --decode > "$RUNNER_TEMP/google-services.json"
+          fi
       - env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION: ${{ steps.version.outputs.version }}
+          ZIRKULAR_GOOGLE_SERVICES_JSON: ${{ runner.temp }}/google-services.json
+          ZIRKULAR_PUSH_RELAY_URL: ${{ vars.ZIRKULAR_PUSH_RELAY_URL }}
         run: ./gradlew assembleRelease -PzkVersion="$VERSION"
       # An unsigned build is named app-release-unsigned.apk, so this step also fails when signing did not happen.
       - env:
