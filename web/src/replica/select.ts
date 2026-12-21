@@ -54,6 +54,13 @@ export const everyEpic = inProject
 /** The archived epics of a project, in the order they were made. */
 export const archivedEpics = (r: Replica, projectId: string) => inProject(r, projectId).filter((e) => e.archived)
 
+/** The recurrences anyone may see: those of a deleted project stay in the replica until it comes back or a snapshot. */
+export const visibleRecurrences = (r: Replica) => Object.values(r.recurrences).filter((x) => !!r.projects[x.project_id])
+
+/** A project's recurrences, newest first, as the server lists them. */
+export const projectRecurrences = (r: Replica, projectId: string) =>
+  r.projects[projectId] ? Object.values(r.recurrences).filter((x) => x.project_id === projectId).sort((a, b) => b.created_at - a.created_at) : []
+
 const FINISHED: Status[] = ['done', 'canceled']
 
 /** How far along an epic is: finished issues, out of all of them. */

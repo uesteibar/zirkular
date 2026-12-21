@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { archivedEpics, epicProgress, projectEpics, pauseOffered, waitingOn } from './select'
-import { EMPTY_REPLICA, type AgentRequest, type Issue, type Member, type Replica } from './types'
+import { archivedEpics, epicProgress, projectEpics, projectRecurrences, pauseOffered, visibleRecurrences, waitingOn } from './select'
+import { EMPTY_REPLICA, type AgentRequest, type Issue, type Member, type Project, type Recurrence, type Replica } from './types'
 
 const member = (id: string, kind: Member['kind']): Member => ({
   id,
@@ -113,5 +113,24 @@ describe('epicProgress', () => {
 
   it('an empty epic has no progress to show', () => {
     expect(epicProgress([])).toEqual({ done: 0, total: 0, share: 0 })
+  })
+})
+
+describe('recurrences', () => {
+  const rec = (id: string, project: string, created_at: number) =>
+    ({ id, project_id: project, created_at }) as Recurrence
+  const r: Replica = {
+    ...EMPTY_REPLICA,
+    projects: { p: { id: 'p' } as Project },
+    recurrences: { a: rec('a', 'p', 1), b: rec('b', 'p', 3), c: rec('c', 'gone', 2) },
+  }
+
+  it("a project's are newest first", () => {
+    expect(projectRecurrences(r, 'p').map((x) => x.id)).toEqual(['b', 'a'])
+  })
+
+  it('those of a deleted project show nowhere until the project comes back', () => {
+    expect(visibleRecurrences(r).map((x) => x.id).sort()).toEqual(['a', 'b'])
+    expect(projectRecurrences(r, 'gone')).toEqual([])
   })
 })

@@ -243,15 +243,18 @@ export function reopenRequest(id: string): Promise<boolean> {
 /** How long to wait for the log to show a delete the server has accepted. */
 const DELETE_SETTLE_MS = 8_000
 
-/** Resolves when the confirmed state no longer holds the issue (or after a while). */
-function untilGone(held: (r: Replica) => boolean, settleMs = DELETE_SETTLE_MS) {
+/** Resolves when the confirmed state shows `landed` (or after a while). */
+export function untilConfirmed(landed: (r: Replica) => boolean, settleMs = DELETE_SETTLE_MS) {
   return new Promise<void>((resolve) => {
     const done = () => (unsubscribe(), clearTimeout(timer), resolve())
-    const unsubscribe = useReplica.subscribe((s) => held(s.base) || done())
+    const unsubscribe = useReplica.subscribe((s) => !landed(s.base) || done())
     const timer = setTimeout(done, settleMs)
-    if (!held(useReplica.getState().base)) done()
+    if (landed(useReplica.getState().base)) done()
   })
 }
+
+/** Resolves when the confirmed state no longer holds the issue (or after a while). */
+const untilGone = (held: (r: Replica) => boolean, settleMs = DELETE_SETTLE_MS) => untilConfirmed((r) => !held(r), settleMs)
 
 /**
  * A DELETE answers 204 with no events: the local removal stays until the log
@@ -360,18 +363,23 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
   return ok
 }
 
+/** Labels are made on the server before anything names them. Throws what the server refused. */
+export async function ensureLabels(names: string[]) {
+  for (const name of names) {
+    if (view().labels.includes(name)) continue
+    await api.createLabel(name).catch((e) => {
+      // Created by someone else a moment ago: fine, use it.
+      if (!(e instanceof ApiError && e.status === 409)) throw e
+    })
+  }
+}
+
 /** Create an issue. Resolves to its key once the server has made it, or `null` after a toast. */
 export async function createIssue(input: NewIssue): Promise<string | null> {
   const standing = standingHandler()
   if (standing?.ownsProject(input.project_id)) return standing.createIssue(input)
   try {
-    for (const name of input.labels ?? []) {
-      if (view().labels.includes(name)) continue
-      await api.createLabel(name).catch((e) => {
-        // Created by someone else a moment ago: fine, use it.
-        if (!(e instanceof ApiError && e.status === 409)) throw e
-      })
-    }
+    await ensureLabels(input.labels ?? [])
     const { issue, events } = await api.createIssue(input)
     receiveEvents(events)
     return issue.key
