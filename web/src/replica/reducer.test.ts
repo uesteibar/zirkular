@@ -218,9 +218,24 @@ describe('restores', () => {
     r = applyEvent(r, ev('request.reopened', { id: 'r1' }, { issue_key: 'ZIR-1' }))
     expect(r.requests['r1']).toMatchObject({ state: 'pending', answer: null })
   })
+})
 
-  it('are kinds this bundle knows', () => {
-    for (const kind of ['issue.restored', 'epic.restored', 'project.restored', 'request.reopened']) expect(isKnownKind(kind)).toBe(true)
+// A kind this bundle does not know drops the cache, so every kind the server writes is listed.
+describe('isKnownKind', () => {
+  it.each([
+    'issue.restored',
+    'epic.restored',
+    'project.restored',
+    'request.reopened',
+    'issue.text_settled',
+    'issue.linked',
+    'issue.unlinked',
+    'project.agent_access',
+    'file.added',
+    'file.removed',
+    'file.restored',
+  ])('knows %s', (kind) => {
+    expect(isKnownKind(kind)).toBe(true)
   })
 })
 
@@ -426,7 +441,6 @@ describe('issue.text_settled', () => {
     const base = applyEvent(withIssue(), ev('issue.updated', { description: { from: '', to: 'see ZIR-2' } }, { issue_key: 'ZIR-1' }))
     expect(base.mentions).toHaveLength(1)
     const settled = ev('issue.text_settled', { field: 'description', through: base.seq, mentions: ['u1'], owners: [] }, { issue_key: 'ZIR-1' })
-    expect(isKnownKind('issue.text_settled')).toBe(true)
     const r = applyEvent(base, settled)
     expect(issue(r)).toEqual(issue(base))
     expect(r.mentions).toEqual(base.mentions)
@@ -574,10 +588,6 @@ describe('issue links', () => {
     expect(r.links).toEqual([])
     expect(r.mentions).toEqual([])
   })
-
-  it('the bundle knows both link kinds, so a cache can go past them', () => {
-    expect(isKnownKind('issue.linked') && isKnownKind('issue.unlinked')).toBe(true)
-  })
 })
 
 describe('mentions', () => {
@@ -641,10 +651,6 @@ describe('agent access', () => {
     ])
     expect(r.projects.p1!.agent_access).toBe('all')
     expect(r.projects.p1!.agents ?? []).toEqual([])
-  })
-
-  it('knows the kind, so a replica never skips it', () => {
-    expect(isKnownKind('project.agent_access')).toBe(true)
   })
 
   it('reads the mode from a snapshot', () => {
@@ -734,9 +740,5 @@ describe('files on issues', () => {
     expect(Object.keys(r.files)).toEqual(['a_2'])
     r = applyEvent(r, ev('project.restored', { id: 'p1', project, epics: [], issues: [slice] }))
     expect(Object.keys(r.files).sort()).toEqual(['a_1', 'a_2'])
-  })
-
-  it('are kinds this bundle knows, so a cache is not dropped for them', () => {
-    for (const kind of ['file.added', 'file.removed', 'file.restored']) expect(isKnownKind(kind)).toBe(true)
   })
 })

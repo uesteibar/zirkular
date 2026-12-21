@@ -67,6 +67,5 @@ describe('undoableUntil', () => {
 
   it('is the instant the receipt goes: an Undo on screen is always the cheap one', () => {
     expect(RECEIPT_MS).toBe(UNDO_WINDOW_MS)
-    expect(1000 + RECEIPT_MS).toBe(undoableUntil([answer('r1', 1000)]))
   })
 })

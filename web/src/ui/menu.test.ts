@@ -85,12 +85,12 @@ describe('a virtual anchor', () => {
     useMenu.setState({ lastClosed: null })
   })
 
-  it('stores the menu without throwing and clears the previous opener', () => {
+  it('stores the menu and clears the previous opener', () => {
     const chip = control()
     openMenu(chip.el, config({ sig: 'first' }))
     expect(chip.pressed()).toBe(true)
     const virtual = { getBoundingClientRect: () => ({}) as DOMRect } as Element
-    expect(() => openMenu(virtual, config({ sig: 'mention' }))).not.toThrow()
+    openMenu(virtual, config({ sig: 'mention' }))
     expect(useMenu.getState().menu?.sig).toBe('mention')
     expect(chip.pressed()).toBe(false)
   })
