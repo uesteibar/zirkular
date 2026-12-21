@@ -398,10 +398,13 @@ pub(super) fn create_issue(
 }
 
 /// An issue assigned to an agent changes status only by that agent. Everyone
-/// else may only send it to Backlog. Reordering inside a status is not a status
-/// change and stays free.
+/// else may send it to Backlog, and from Backlog to Todo. Reordering inside a
+/// status is not a status change and stays free.
 fn check_ownership(tx: &mut dyn Tx, who: &Who, issue: &Issue, to: Status) -> Result<()> {
     if to == issue.status || to == Status::Backlog {
+        return Ok(());
+    }
+    if issue.status == Status::Backlog && to == Status::Todo {
         return Ok(());
     }
     let Some(assignee_id) = &issue.assignee_id else {
@@ -412,7 +415,7 @@ fn check_ownership(tx: &mut dyn Tx, who: &Who, issue: &Issue, to: Status) -> Res
     }
     match tx.member(assignee_id)? {
         Some(assignee) if assignee.kind == Kind::Agent => Err(Error::Owned(format!(
-            "Assigned to {name}. Only {name} moves it; you can move it to Backlog.",
+            "Assigned to {name}. Only {name} moves it; you can move it to Backlog, or from Backlog to Todo.",
             name = assignee.name
         ))),
         _ => Ok(()),
@@ -1420,7 +1423,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_assigned_agent_moves_its_issue_others_can_only_send_it_to_backlog() {
+    fn only_the_assigned_agent_moves_its_issue_others_can_send_it_to_backlog_or_from_backlog_to_todo() {
         let w = World::new();
         let key = agent_issue(&w, Status::Todo);
         let move_as = |actor: &Actor, status| {
@@ -1457,6 +1460,11 @@ mod tests {
             w.store.issue(&key).unwrap().unwrap().status,
             Status::Backlog
         );
+        assert_eq!(move_as(&w.human, Status::InProgress).unwrap_err(), "owned");
+        assert_eq!(w.store.issue(&key).unwrap().unwrap().status, Status::Backlog);
+
+        move_as(&w.human, Status::Todo).unwrap();
+        assert_eq!(w.store.issue(&key).unwrap().unwrap().status, Status::Todo);
 
         move_as(&w.agent, Status::InProgress).unwrap();
         update_as(&w.agent, Status::InReview).unwrap();
@@ -1659,7 +1667,7 @@ mod tests {
         let name = w.store.member(w.agent.id()).unwrap().unwrap().name;
         assert_eq!(
             error.message(),
-            format!("Assigned to {name}. Only {name} moves it; you can move it to Backlog.")
+            format!("Assigned to {name}. Only {name} moves it; you can move it to Backlog, or from Backlog to Todo.")
         );
     }
 

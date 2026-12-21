@@ -85,7 +85,7 @@ Every event has `seq`, `at`, `actor`, `kind`, `issue_key` and `payload`. Kinds: 
 Statuses: backlog, todo, in_progress, waiting, in_review, done, canceled. \
 `waiting` means you are blocked by something that is not you (another PR, a third party, a deploy, a date, a quota): move to it with a `note` saying what you wait for and from whom, which is posted as a comment (`move_issue` or `update_issue`; no note, or a note with any other status, is refused). \
 It is not `in_review`: `in_review` with `ask_human` is for a human to decide or check. Nothing leaves `waiting` by itself when the blocker closes: you move it back. A waiting issue is not ready to start. `before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \
-An issue assigned to an agent changes status only by that agent; anyone else can only move it to `backlog` (error `owned`).",
+An issue assigned to an agent changes status only by that agent; anyone else can only move it to `backlog`, or from `backlog` to `todo` (error `owned`).",
     ),
     line(
         &["add_comment"],

@@ -1774,7 +1774,7 @@ async fn an_issue_assigned_to_an_agent_is_moved_only_by_that_agent() {
     assert_eq!(refused.code(), "owned");
     assert_eq!(
         refused.json["error"]["message"],
-        "Assigned to Scout. Only Scout moves it; you can move it to Backlog."
+        "Assigned to Scout. Only Scout moves it; you can move it to Backlog, or from Backlog to Todo."
     );
 
     server
@@ -1784,6 +1784,22 @@ async fn an_issue_assigned_to_an_agent_is_moved_only_by_that_agent() {
             json!({"key": key, "status": "backlog"}),
         )
         .await;
+    let refused = server
+        .tool(
+            &forge,
+            "move_issue",
+            json!({"key": key, "status": "in_progress"}),
+        )
+        .await;
+    assert_eq!(refused.code(), "owned");
+    let moved = server
+        .ok(
+            &forge,
+            "move_issue",
+            json!({"key": key, "status": "todo"}),
+        )
+        .await;
+    assert_eq!(moved["issue"]["status"], "todo");
     let moved = server
         .ok(
             &scout,

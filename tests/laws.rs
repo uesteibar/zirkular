@@ -3033,8 +3033,9 @@ proptest! {
     }
 
     /// Law 13. Ownership: an issue assigned to an agent changes status only by
-    /// that agent. Anyone else can only send it to Backlog. The check is made
-    /// against the assignee the issue had before the command.
+    /// that agent. Anyone else can only send it to Backlog, or from Backlog to
+    /// Todo. The check is made against the assignee and status the issue had
+    /// before the command.
     #[test]
     fn law_13_ownership(steps in steps()) {
         let mut failure = None;
@@ -3049,8 +3050,10 @@ proptest! {
                 let owner = before.assignee_id.as_deref().and_then(|id| {
                     o.world_before.members.iter().find(|m| m.id == id && m.kind == Kind::Agent)
                 });
+                let from_backlog_to_todo =
+                    before.status == Status::Backlog && to == Status::Todo.as_str();
                 if let Some(owner) = owner {
-                    if event.actor != owner.id && to != Status::Backlog.as_str() {
+                    if event.actor != owner.id && to != Status::Backlog.as_str() && !from_backlog_to_todo {
                         failure = Some(format!(
                             "{} moved {key} of {} to {to} after {:?}", event.actor, owner.id, o.step
                         ));

@@ -56,8 +56,9 @@ Rules that no change may break. Each law has a property test in
     exactly the claim the log leaves. A stale claim is computed when read and
     never logged, so replay stays exact (law 1).
 13. **Ownership.** An issue assigned to an agent changes status only by that
-    agent. Anyone else can only move it to Backlog. Reordering inside a status,
-    pausing, reassigning and every other edit stay free.
+    agent. Anyone else can only move it to Backlog, or from Backlog to Todo.
+    Reordering inside a status, pausing, reassigning and every other edit stay
+    free.
 14. **Settling.** A run of saves of one field by one member is told once, and
     only after that member has not saved the field for 60 seconds
     (`SettleText`, given by the server's clock, never by a member). The

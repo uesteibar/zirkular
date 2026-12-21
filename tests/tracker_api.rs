@@ -512,6 +512,33 @@ async fn waiting_takes_a_note_that_becomes_a_comment_and_is_never_ready_to_start
 }
 
 #[tokio::test]
+async fn a_human_moves_an_agents_backlog_issue_to_todo_and_no_further() {
+    let agent = Client::app();
+    let forge = agent.another("Forge");
+    let ana = agent.human("ana");
+    let project = agent.project("ZIR").await;
+    let (_, body) = agent
+        .post(
+            "/api/issues",
+            json!({"project_id": project, "title": "Owned", "status": "backlog", "assignee_id": forge.id}),
+        )
+        .await;
+    let key = body["issue"]["key"].as_str().unwrap().to_string();
+    let path = format!("/api/issues/{key}/move");
+
+    let (status, body) = ana.post(&path, json!({"status": "in_progress"})).await;
+    assert_eq!((status, error_code(&body)), (StatusCode::CONFLICT, "owned"));
+    assert_eq!(
+        body["error"]["message"],
+        "Assigned to Forge. Only Forge moves it; you can move it to Backlog, or from Backlog to Todo."
+    );
+
+    let (status, body) = ana.post(&path, json!({"status": "todo"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["status"], "todo");
+}
+
+#[tokio::test]
 async fn patching_into_waiting_takes_the_same_note_and_an_agents_issue_stays_its_own() {
     let c = Client::app();
     let forge = c.another("Forge");

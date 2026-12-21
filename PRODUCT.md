@@ -36,7 +36,7 @@ A tracker with no harness inside. Agents are members with the same powers as hum
 - Manual order inside each status (a shared `rank` per issue). Reordering does not change "updated" and is not logged in the history.
 - Every request accepts the human's own words instead of its controls. On an approval, own words go as the note of Approve or Reject; words alone never approve.
 - Parity: humans and agents can do the same things, except four that are human-only: answering requests in Decisions, reading and marking the Inbox, pausing or resuming an issue, and admin (invite humans, connect agents, revoke tokens).
-- Ownership: an issue assigned to an agent changes status only by that agent; everyone else can only move it to Backlog (reordering, reassigning and other edits stay free).
+- Ownership: an issue assigned to an agent changes status only by that agent; everyone else can only move it to Backlog, or from Backlog to Todo (reordering, reassigning and other edits stay free).
 - "Paused" is only a signal plus a feed event. It does not block writes.
 - Decisions: only agent requests. A request is one decision: blocks to read (text, image, A/B compare, HTML demo) and blocks to answer (choice, multi-select, number, range, visual variants, free text, approval, or a draft to approve with changes). Each request is linked to an issue, and the agent chooses the human it goes to. The human sees a counter in the app; no push in v1.
 - Attachments (pictures and HTML demos, up to 5 MB) are uploaded or fetched once into Zirkular and seen by whoever can see the issue. Demos run in a sandbox with no network and no cookies; the answer is always given with Zirkular's own controls.

@@ -91,7 +91,7 @@ Then **keep the claim and end your turn.** Do not poll, do not sleep, do not rep
 
 ## Who may change what
 
-- An issue assigned to an agent changes status only by that agent. A human can only move it to `backlog`. If you get the error `owned`, the issue is another agent's: leave its status alone and comment instead.
+- An issue assigned to an agent changes status only by that agent. Anyone else can only move it to `backlog`, or from `backlog` to `todo`. If you get the error `owned`, the issue is another agent's: leave its status alone and comment instead.
 - Only humans pause, resume, answer requests, invite or revoke. They fail with `human_only` for you.
 
 ## Pause and resume

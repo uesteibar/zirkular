@@ -18,7 +18,8 @@ pub enum Error {
     NotFound(String),
     /// Another session holds an active claim on the issue.
     Claimed(Box<crate::model::Claim>),
-    /// The issue is assigned to an agent, and only that agent moves it.
+    /// The issue is assigned to an agent, and only that agent moves it. Others
+    /// may send it to Backlog, or from Backlog to Todo.
     Owned(String),
     /// The command clashes with existing state (for example a taken email).
     Conflict(String),
