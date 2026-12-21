@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
@@ -109,7 +110,7 @@ fun ZkLargeTitleScaffold(
     //    is item 0 and scrolls up under the top bar; pinnedControls is a stickyHeader flush under it.
     if (onBack != null) {
         Column(modifier.fillMaxSize().background(c.bg)) {
-            Box(Modifier.fillMaxWidth().background(c.bg)) {
+            Box(Modifier.fillMaxWidth().zIndex(1f).background(c.bg)) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -218,7 +219,7 @@ fun ZkLargeTitleScaffold(
     //    bar and cross-fades calmly to compact style as the list scrolls beneath pinnedControls.
     if (pinnedControls != null) {
         Column(modifier.fillMaxSize().background(c.bg)) {
-            Box(Modifier.fillMaxWidth().background(c.bg)) {
+            Box(Modifier.fillMaxWidth().zIndex(1f).background(c.bg)) {
                 Row(
                     Modifier
                         .fillMaxWidth()
