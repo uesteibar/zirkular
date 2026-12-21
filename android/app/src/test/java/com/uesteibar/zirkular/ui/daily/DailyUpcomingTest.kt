@@ -161,14 +161,17 @@ class DailyUpcomingTest {
     }
 
     @Test
-    fun `the strip's days are asked, and the selected day's week too when the strip was paged away from it`() {
+    fun `the strip's days from today are asked, and the selected day's week too when the strip was paged away from it`() {
         val december = DayRange(LocalDate.of(2026, 11, 30), LocalDate.of(2027, 1, 3))
         assertEquals(december, shownRange(LocalDate.of(2026, 12, 21)))
-        assertEquals(listOf(december), rangesToAsk(december, today))
+        val restOfDecember = DayRange(today, LocalDate.of(2027, 1, 3))
+        assertEquals(listOf(restOfDecember), rangesToAsk(december, today, today))
         assertEquals(
-            listOf(december, DayRange(LocalDate.of(2027, 2, 15), LocalDate.of(2027, 2, 21))),
-            rangesToAsk(december, LocalDate.of(2027, 2, 17)),
+            listOf(restOfDecember, DayRange(LocalDate.of(2027, 2, 15), LocalDate.of(2027, 2, 21))),
+            rangesToAsk(december, LocalDate.of(2027, 2, 17), today),
         )
+        val november = shownRange(LocalDate.of(2026, 11, 9))
+        assertEquals(emptyList<DayRange>(), rangesToAsk(november, LocalDate.of(2026, 11, 11), today))
     }
 
     @Test

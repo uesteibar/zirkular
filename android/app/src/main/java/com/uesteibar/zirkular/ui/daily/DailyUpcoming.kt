@@ -121,11 +121,14 @@ data class DayRange(val from: LocalDate, val to: LocalDate) {
 /** The days the calendar shows around [weekMonday], open or folded: its month's grid. */
 fun shownRange(weekMonday: LocalDate): DayRange = monthGridForWeek(weekMonday).days.let { DayRange(it.first(), it.last()) }
 
-/** The calendar's days, and the selected day's week too when the calendar was paged away from it. */
-fun rangesToAsk(shown: DayRange, day: LocalDate): List<DayRange> {
-    if (day in shown) return listOf(shown)
+/**
+ * The calendar's days, and the selected day's week too when the calendar was paged away from it, each from
+ * [today] on: a past day has no upcoming period, since one that passed is a copy or waits in the queue.
+ */
+fun rangesToAsk(shown: DayRange, day: LocalDate, today: LocalDate): List<DayRange> {
     val monday = mondayOf(day)
-    return listOf(shown, DayRange(monday, monday.plusDays(6)))
+    val ranges = if (day in shown) listOf(shown) else listOf(shown, DayRange(monday, monday.plusDays(6)))
+    return ranges.filter { it.to >= today }.map { if (it.from < today) it.copy(from = today) else it }
 }
 
 /**

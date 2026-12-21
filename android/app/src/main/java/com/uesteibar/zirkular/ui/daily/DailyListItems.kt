@@ -57,6 +57,8 @@ fun LazyListScope.dailyIssueListItems(
     onOpenIssue: (String) -> Unit,
     highlightedIssueKey: String? = null,
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
+    upcoming: Map<String, UpcomingIssue> = emptyMap(),
+    onOpenRecurring: (projectId: String, id: String) -> Unit = { _, _ -> },
 ) {
     var hasEmittedSection = false
 
@@ -122,8 +124,13 @@ fun LazyListScope.dailyIssueListItems(
         items(
             items = group.issues,
             key = { "daily:open:${group.id}:${it.key}" },
-            contentType = { "daily_row" },
+            contentType = { if (isUpcoming(it)) "daily_upcoming" else "daily_row" },
         ) { issue ->
+            val row = upcoming[issue.key]
+            if (row != null) {
+                DailyUpcomingRow(row, view, today, showProjectIconOnOpen, onOpenRecurring)
+                return@items
+            }
             DailySwipeRow(
                 issue = issue,
                 view = view,

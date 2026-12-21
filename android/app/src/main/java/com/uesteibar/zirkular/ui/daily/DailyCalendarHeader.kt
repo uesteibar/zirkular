@@ -106,6 +106,7 @@ fun DailyCalendarHeader(
     openWork: Map<String, Int>,
     onSelectDay: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    onShownWeekChange: (LocalDate) -> Unit = {},
 ) {
     val c = Zk.colors
     val density = LocalDensity.current
@@ -117,6 +118,7 @@ fun DailyCalendarHeader(
     var gridWidthPx by remember { mutableIntStateOf(0) }
 
     val grid = remember(displayedWeek) { monthGridForWeek(displayedWeek) }
+    LaunchedEffect(displayedWeek) { onShownWeekChange(displayedWeek) }
     val rowHeightPx = with(density) { ROW_HEIGHT.toPx() }
     val puckWidthPx = with(density) { STRIP_GLASS_WIDTH.toPx() }
     val puckHeightPx = with(density) { STRIP_GLASS_HEIGHT.toPx() }

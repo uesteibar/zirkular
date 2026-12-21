@@ -36,7 +36,12 @@ import com.uesteibar.zirkular.ui.daily.DailyActionOverlays
 import com.uesteibar.zirkular.ui.daily.DailyCalendarHeader
 import com.uesteibar.zirkular.ui.daily.DailyGrouping
 import com.uesteibar.zirkular.ui.daily.availableDailyGroupings
+import com.uesteibar.zirkular.ui.daily.DailyPage
+import com.uesteibar.zirkular.ui.daily.OccurrencesFetch
 import com.uesteibar.zirkular.ui.daily.buildDailyDayContent
+import com.uesteibar.zirkular.ui.daily.mondayOf
+import com.uesteibar.zirkular.ui.daily.rememberUpcomingCopies
+import com.uesteibar.zirkular.ui.daily.upcomingOnPage
 import com.uesteibar.zirkular.ui.daily.dailyIssueListItems
 import com.uesteibar.zirkular.ui.daily.openWorkByDay
 import com.uesteibar.zirkular.ui.daily.rememberDailyActionController
@@ -66,6 +71,8 @@ fun MyIssuesScreen(
     onNewIssue: (dueDate: String?) -> Unit = {},
     highlightedIssueKey: String? = null,
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
+    occurrences: OccurrencesFetch? = null,
+    onOpenRecurring: (projectId: String, id: String) -> Unit = { _, _ -> },
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -176,10 +183,18 @@ fun MyIssuesScreen(
     val ready = state.ready || (state.connection != ConnectionState.Connecting && state.connection != ConnectionState.Offline)
     if (ready && layout == ProjectLayout.Daily) {
         val marks = remember(view, memberId) { IssueMarksIndex.build(view, memberId) }
-        val openWork = remember(myIssues, today) { openWorkByDay(myIssues, today) }
-        val dailyContent = remember(myIssues, view, memberId, selectedDay, today, dailyGrouping, doneOpen) {
+        var shownWeek by remember { mutableStateOf(mondayOf(selectedDay)) }
+        val upcoming = rememberUpcomingCopies(
+            occurrences, view, state.connection == ConnectionState.Live, shownWeek, selectedDay, today, projectId = null,
+        )
+        val upcomingByKey = remember(upcoming) { upcoming.associateBy { it.issue.key } }
+        val dailyIssues = remember(myIssues, upcoming, memberId) {
+            myIssues + upcomingOnPage(upcoming.map { it.issue }, DailyPage.Mine(memberId))
+        }
+        val openWork = remember(dailyIssues, today) { openWorkByDay(dailyIssues, today) }
+        val dailyContent = remember(dailyIssues, view, memberId, selectedDay, today, dailyGrouping, doneOpen) {
             buildDailyDayContent(
-                issues = myIssues,
+                issues = dailyIssues,
                 view = view,
                 memberId = memberId,
                 selectedDay = selectedDay,
@@ -209,6 +224,7 @@ fun MyIssuesScreen(
                         today = today,
                         openWork = openWork,
                         onSelectDay = { uiState.selectDailyDay(MY_SCOPE, it) },
+                        onShownWeekChange = { shownWeek = it },
                     )
                 },
                 contentPadding = pillContentPadding(),
@@ -229,6 +245,8 @@ fun MyIssuesScreen(
                     onOpenIssue = onOpenIssue,
                     highlightedIssueKey = highlightedIssueKey,
                     onIssueLongPress = onIssueLongPress,
+                    upcoming = upcomingByKey,
+                    onOpenRecurring = onOpenRecurring,
                 )
             }
             DailyActionOverlays(

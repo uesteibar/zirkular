@@ -66,7 +66,12 @@ import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
 import com.uesteibar.zirkular.ui.daily.DailyActionOverlays
 import com.uesteibar.zirkular.ui.daily.DailyCalendarHeader
 import com.uesteibar.zirkular.ui.daily.availableDailyGroupings
+import com.uesteibar.zirkular.ui.daily.DailyPage
+import com.uesteibar.zirkular.ui.daily.OccurrencesFetch
 import com.uesteibar.zirkular.ui.daily.buildDailyDayContent
+import com.uesteibar.zirkular.ui.daily.mondayOf
+import com.uesteibar.zirkular.ui.daily.rememberUpcomingCopies
+import com.uesteibar.zirkular.ui.daily.upcomingOnPage
 import com.uesteibar.zirkular.ui.daily.dailyIssueListItems
 import com.uesteibar.zirkular.ui.daily.openWorkByDay
 import com.uesteibar.zirkular.ui.daily.rememberDailyActionController
@@ -118,6 +123,8 @@ fun ProjectScreen(
     onProjectDeleted: () -> Unit = onBack,
     highlightedIssueKey: String? = null,
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
+    occurrences: OccurrencesFetch? = null,
+    onOpenRecurrence: (projectId: String, id: String) -> Unit = { _, _ -> },
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -346,13 +353,28 @@ fun ProjectScreen(
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
         if (isReady && (layout != ProjectLayout.Board || issues.isNotEmpty())) {
             val marks = remember(view, memberId) { IssueMarksIndex.build(view, memberId) }
-            val openWork = remember(issues, today, layout) {
-                if (layout == ProjectLayout.Daily) openWorkByDay(issues, today) else emptyMap()
+            var shownWeek by remember { mutableStateOf(mondayOf(selectedDay)) }
+            val upcoming = rememberUpcomingCopies(
+                fetch = if (layout == ProjectLayout.Daily) occurrences else null,
+                view = view,
+                live = state.connection == ConnectionState.Live,
+                shownWeek = shownWeek,
+                selectedDay = selectedDay,
+                today = today,
+                projectId = if (onAll) null else projectId,
+            )
+            val upcomingByKey = remember(upcoming) { upcoming.associateBy { it.issue.key } }
+            val dailyIssues = remember(issues, upcoming, onAll, projectId, epicId, effectiveFilters) {
+                val page = if (onAll) DailyPage.All else DailyPage.Project(projectId, epicId?.takeIf { it.isNotEmpty() })
+                issues + upcomingOnPage(upcoming.map { it.issue }, page, effectiveFilters)
             }
-            val dailyContent = remember(issues, view, memberId, selectedDay, today, activeDailyGrouping, doneOpen, layout) {
+            val openWork = remember(dailyIssues, today, layout) {
+                if (layout == ProjectLayout.Daily) openWorkByDay(dailyIssues, today) else emptyMap()
+            }
+            val dailyContent = remember(dailyIssues, view, memberId, selectedDay, today, activeDailyGrouping, doneOpen, layout) {
                 if (layout == ProjectLayout.Daily) {
                     buildDailyDayContent(
-                        issues = issues,
+                        issues = dailyIssues,
                         view = view,
                         memberId = memberId,
                         selectedDay = selectedDay,
@@ -430,6 +452,7 @@ fun ProjectScreen(
                                 today = today,
                                 openWork = openWork,
                                 onSelectDay = { uiState.selectDailyDay(layoutScope, it) },
+                                onShownWeekChange = { shownWeek = it },
                             )
                         }
                     }
@@ -481,6 +504,8 @@ fun ProjectScreen(
                         onOpenIssue = onOpenIssue,
                         highlightedIssueKey = highlightedIssueKey,
                         onIssueLongPress = onIssueLongPress,
+                        upcoming = upcomingByKey,
+                        onOpenRecurring = onOpenRecurrence,
                     )
                 } else if (issues.isEmpty()) {
                     val filtered = hasFilters(effectiveFilters, includeEpic = !onEpic && !onAll)

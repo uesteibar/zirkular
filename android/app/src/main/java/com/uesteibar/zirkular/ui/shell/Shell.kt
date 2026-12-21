@@ -402,6 +402,8 @@ fun Shell(
                                     onNewIssue = { due -> newIssue = NewIssueOrigin(onMyIssues = true, dueDate = due) },
                                     highlightedIssueKey = ctxMenuState.highlightedKey,
                                     onIssueLongPress = { ctxMenuState.open(it) },
+                                    occurrences = recurrenceReads::occurrences,
+                                    onOpenRecurring = { pid, rid -> nav.navigate(recurringRoute(pid, rid)) },
                                 )
                                 Place.Projects -> ProjectsScreen(
                                     meId = session.member.id,
@@ -544,6 +546,8 @@ fun Shell(
                             onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
                             onOpenArchivedEpics = { pid -> nav.navigate("project/$pid/archived") },
                             onOpenRecurring = { pid -> nav.navigate(recurringListRoute(pid)) },
+                            occurrences = recurrenceReads::occurrences,
+                            onOpenRecurrence = { pid, rid -> nav.navigate(recurringRoute(pid, rid)) },
                             onProjectDeleted = {
                                 if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
                                     nav.goTo(Place.Projects)
@@ -590,6 +594,8 @@ fun Shell(
                             onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
                             onOpenArchivedEpics = { pid -> nav.navigate("project/$pid/archived") },
                             onOpenRecurring = { pid -> nav.navigate(recurringListRoute(pid)) },
+                            occurrences = recurrenceReads::occurrences,
+                            onOpenRecurrence = { pid, rid -> nav.navigate(recurringRoute(pid, rid)) },
                             onProjectDeleted = {
                                 if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
                                     nav.goTo(Place.Projects)
