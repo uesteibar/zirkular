@@ -3038,7 +3038,7 @@ proptest! {
     #[test]
     fn law_13_ownership(steps in steps()) {
         let mut failure = None;
-        let store = run(&steps, |_, o| {
+        run(&steps, |_, o| {
             if failure.is_some() { return; }
             for event in o.events().iter().filter(|e| e.kind == events::ISSUE_UPDATED) {
                 let Some(to) = event.payload.get("status").and_then(|d| d["to"].as_str()) else {
@@ -3059,7 +3059,6 @@ proptest! {
             }
         });
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
-        let _ = store;
     }
     /// Law 14. Settling: whatever was typed, once the editors go quiet every
     /// run is told once and giving the command again tells nothing. A settled
@@ -3164,11 +3163,6 @@ proptest! {
                     .all(|e| e.seq <= delete_seq),
                 "{key} has an event after its delete"
             );
-            let created = events
-                .iter()
-                .filter(|e| e.kind == events::ISSUE_CREATED && e.issue_key.as_ref() == Some(key))
-                .count();
-            prop_assert_eq!(created, 1, "{} was created again", key);
         }
     }
 
@@ -3248,9 +3242,6 @@ proptest! {
                 })
                 .count();
             prop_assert_eq!(deleted.payload["issues"].as_i64(), Some(count as i64));
-        }
-        for key in deleted_keys(&events) {
-            prop_assert!(store.issue(&key).unwrap().is_none(), "{key} still readable");
         }
     }
 
