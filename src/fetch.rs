@@ -17,6 +17,8 @@ pub const MAX_REDIRECTS: usize = 3;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = concat!("Zirkular/", env!("CARGO_PKG_VERSION"));
 const SCHEMES: [&str; 2] = ["http", "https"];
+const FETCH_REFUSAL: &str = "this machine, link-local or multicast";
+const PUSH_REFUSAL: &str = "a push goes only to a public host";
 
 /// What fetches may reach. The default is what the server runs with.
 #[derive(Debug, Clone, Default)]
@@ -62,10 +64,7 @@ pub fn parse(url: &str) -> Result<Url> {
 
 /// Whether a fetch may connect to this address.
 pub fn reachable(ip: IpAddr, policy: &Policy) -> bool {
-    let ip = match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
-        v4 => v4,
-    };
+    let ip = unmapped(ip);
     if ip.is_loopback() {
         return policy.allow_loopback;
     }
@@ -85,7 +84,36 @@ pub fn reachable(ip: IpAddr, policy: &Policy) -> bool {
     }
 }
 
-async fn addresses(url: &Url, policy: &Policy) -> Result<Vec<SocketAddr>> {
+/// Whether a push may connect to this address: only public hosts, where push
+/// services live. Unlike fetches, a subscription never reaches the owner's
+/// network.
+pub fn public(ip: IpAddr, policy: &Policy) -> bool {
+    let private = match unmapped(ip) {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            let shared = a == 100 && (b & 0xc0) == 64;
+            v4.is_private() || shared
+        }
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
+    };
+    !private && reachable(ip, policy)
+}
+
+fn unmapped(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
+    }
+}
+
+/// The addresses `url` resolves to, each one allowed by `allowed`, which
+/// `refusal` names (such as "this machine, link-local or multicast").
+async fn addresses(
+    url: &Url,
+    policy: &Policy,
+    allowed: fn(IpAddr, &Policy) -> bool,
+    refusal: &str,
+) -> Result<Vec<SocketAddr>> {
     let host = url.host_str().unwrap_or_default();
     let port = url.port_or_known_default().unwrap_or(80);
     let bare = host.trim_start_matches('[').trim_end_matches(']');
@@ -100,9 +128,9 @@ async fn addresses(url: &Url, policy: &Policy) -> Result<Vec<SocketAddr>> {
         return Err(refused(format!("could not resolve {host}")));
     }
     // Every address must be fine: a name that also points here is refused.
-    if let Some(bad) = found.iter().find(|a| !reachable(a.ip(), policy)) {
+    if let Some(bad) = found.iter().find(|a| !allowed(a.ip(), policy)) {
         return Err(refused(format!(
-            "{host} resolves to {}, which fetches may not reach (this machine, link-local or multicast)",
+            "{host} resolves to {}, which may not be reached ({refusal})",
             bad.ip()
         )));
     }
@@ -152,7 +180,7 @@ pub async fn get(policy: &Policy, url: &str, max_bytes: usize) -> Result<Fetched
 
 async fn follow(policy: &Policy, mut url: Url, max_bytes: usize) -> Result<Fetched> {
     for _ in 0..=MAX_REDIRECTS {
-        let addrs = addresses(&url, policy).await?;
+        let addrs = addresses(&url, policy, reachable, FETCH_REFUSAL).await?;
         let response = client(&url, &addrs)?
             .get(url.clone())
             .send()
@@ -189,6 +217,31 @@ async fn follow(policy: &Policy, mut url: Url, max_bytes: usize) -> Result<Fetch
     Err(refused(format!(
         "too many redirects: a fetch follows at most {MAX_REDIRECTS}"
     )))
+}
+
+/// Posts `body` once to a public host, without following a redirect: the
+/// status it answered. Pushes go this way.
+pub async fn post(
+    policy: &Policy,
+    url: &str,
+    headers: reqwest::header::HeaderMap,
+    body: Vec<u8>,
+) -> Result<reqwest::StatusCode> {
+    let url = parse(url)?;
+    let addrs = addresses(&url, policy, public, PUSH_REFUSAL).await?;
+    let response = client(&url, &addrs)?
+        .post(url.clone())
+        .headers(headers)
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| {
+            refused(format!(
+                "posting to {} failed: {e}",
+                url.origin().ascii_serialization()
+            ))
+        })?;
+    Ok(response.status())
 }
 
 async fn read_capped(mut response: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>> {
@@ -254,6 +307,37 @@ mod tests {
         };
         assert!(reachable("127.0.0.1".parse().unwrap(), &local));
         assert!(!reachable("169.254.169.254".parse().unwrap(), &local));
+    }
+
+    #[test]
+    fn pushes_reach_only_public_hosts() {
+        let strict = Policy::default();
+        for open in [
+            "93.184.216.34",
+            "142.250.184.234",
+            "2a00:1450:4003:80f::200a",
+        ] {
+            assert!(public(open.parse().unwrap(), &strict), "{open}");
+        }
+        for closed in [
+            "10.0.0.5",
+            "172.16.0.1",
+            "192.168.1.2",
+            "100.101.102.103",
+            "fd7a:115c:a1e0::1",
+            "::ffff:192.168.1.2",
+            "127.0.0.1",
+            "169.254.169.254",
+            "fe80::1",
+        ] {
+            assert!(!public(closed.parse().unwrap(), &strict), "{closed}");
+        }
+        let local = Policy {
+            allow_loopback: true,
+            ..Policy::default()
+        };
+        assert!(public("127.0.0.1".parse().unwrap(), &local));
+        assert!(!public("10.0.0.5".parse().unwrap(), &local));
     }
 
     #[test]

@@ -4,10 +4,12 @@ pub mod crypto;
 pub mod notify;
 pub mod payload;
 pub mod quiet;
+pub mod send;
 pub mod subscription;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crypto::Vapid;
@@ -19,17 +21,28 @@ pub const DEVICE_PUSH_ID_PREFIX: &str = "pd_";
 #[derive(Clone)]
 pub struct Push {
     vapid: Arc<Vapid>,
+    backoff: Duration,
 }
 
 impl Push {
     pub fn new(vapid: Vapid) -> Push {
         Push {
             vapid: Arc::new(vapid),
+            backoff: send::BACKOFF,
         }
+    }
+
+    /// The same, waiting `backoff` before a second try. Tests shorten it.
+    pub fn with_backoff(self, backoff: Duration) -> Push {
+        Push { backoff, ..self }
     }
 
     pub fn vapid(&self) -> &Vapid {
         &self.vapid
+    }
+
+    pub fn backoff(&self) -> Duration {
+        self.backoff
     }
 }
 
