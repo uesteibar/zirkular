@@ -67,6 +67,11 @@ Links are how people and agents coordinate on Zirkular. They are part of the iss
 - An epic groups issues. When all of its issues are done, you may archive it with `update_epic` and `archived: true`; `false` brings it back. Archiving hides the epic and changes none of its issues.
 - You cannot put an issue into an archived epic. An issue already in one keeps working: carry on, or take it out with `epic_id: null`.
 
+## Recurring issues
+
+- An issue with `recurrence_id` is a copy a recurrence made for one period (`occurrence_at`). Work it like any issue; editing it never changes the recurrence.
+- Close it (done or canceled) when the work is over: the next copy waits until no copy is open.
+
 ## How to ask the human
 
 If you need a choice, an approval or an answer that only a person can give, do not guess and do not ask somewhere else. Send it to that person's Decisions with `ask_human`, on the issue. Ask whoever gave you the work (the issue's creator), else an admin. Agents cannot be asked.

@@ -62,12 +62,16 @@ const fn member(name: &'static str, toolset: Toolset) -> Spec {
     }
 }
 
-pub const SPECS: [Spec; 21] = [
+pub const SPECS: [Spec; 25] = [
     member("get_workspace", Toolset::Workspace),
     member("create_project", Toolset::Workspace),
     member("update_project", Toolset::Workspace),
     member("create_epic", Toolset::Workspace),
     member("update_epic", Toolset::Workspace),
+    member("create_recurrence", Toolset::Workspace),
+    member("update_recurrence", Toolset::Workspace),
+    member("list_recurrences", Toolset::Workspace),
+    member("delete_recurrence", Toolset::Workspace),
     member("list_issues", Toolset::Issues),
     member("get_issue", Toolset::Issues),
     member("create_issue", Toolset::Issues),
@@ -96,11 +100,14 @@ pub fn spec(name: &str) -> Option<&'static Spec> {
 
 /// Input properties where `null` means something (it clears the field). Every
 /// other optional property is left out instead of sent as `null`.
-const NULLABLE: [(&str, &str); 4] = [
+const NULLABLE: [(&str, &str); 7] = [
     ("update_issue", "assignee_id"),
     ("update_issue", "epic_id"),
     ("update_issue", "due_date"),
     ("update_issue", "complexity"),
+    ("update_recurrence", "assignee_id"),
+    ("update_recurrence", "epic_id"),
+    ("update_recurrence", "complexity"),
 ];
 
 /// The tools as a client sees them, sorted by name: schemas made flat and strict.

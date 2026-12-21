@@ -17,12 +17,16 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 20] = [
+const MEMBER_TOOLS: [(&str, &str); 24] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
     ("create_epic", "workspace"),
     ("update_epic", "workspace"),
+    ("create_recurrence", "workspace"),
+    ("update_recurrence", "workspace"),
+    ("list_recurrences", "workspace"),
+    ("delete_recurrence", "workspace"),
     ("list_issues", "issues"),
     ("get_issue", "issues"),
     ("create_issue", "issues"),
@@ -41,9 +45,30 @@ const MEMBER_TOOLS: [(&str, &str); 20] = [
 ];
 /// The one tool for a caller with no credentials.
 const VISITOR_TOOL: &str = "connect_agent";
-const READ_TOOLS: [&str; 4] = ["get_workspace", "list_issues", "get_issue", "get_feed"];
-const IDEMPOTENT_TOOLS: [&str; 3] = ["update_issue", "update_project", "update_epic"];
-const DESTRUCTIVE_TOOLS: [&str; 1] = ["delete_issue"];
+const READ_TOOLS: [&str; 5] = [
+    "get_workspace",
+    "list_issues",
+    "get_issue",
+    "get_feed",
+    "list_recurrences",
+];
+const IDEMPOTENT_TOOLS: [&str; 4] = [
+    "update_issue",
+    "update_project",
+    "update_epic",
+    "update_recurrence",
+];
+const DESTRUCTIVE_TOOLS: [&str; 2] = ["delete_issue", "delete_recurrence"];
+/// Input properties where `null` clears the field.
+const NULLABLE: [(&str, &str); 7] = [
+    ("update_issue", "assignee_id"),
+    ("update_issue", "epic_id"),
+    ("update_issue", "due_date"),
+    ("update_issue", "complexity"),
+    ("update_recurrence", "assignee_id"),
+    ("update_recurrence", "epic_id"),
+    ("update_recurrence", "complexity"),
+];
 /// Tools that reach outside Zirkular (a URL fetch).
 const OPEN_WORLD_TOOLS: [&str; 1] = ["attach_file"];
 const MAX_DESCRIPTION: usize = 250;
@@ -389,11 +414,7 @@ async fn every_tool_is_annotated_described_briefly_and_strict() {
             // Single-`type` dialects (Gemini's) reject `type: [.., "null"]`.
             assert!(!property["type"].is_array(), "{name}.{field}: {property}");
             let nullable = property.to_string().contains("null");
-            let clears = name == "update_issue"
-                && (field == "assignee_id"
-                    || field == "epic_id"
-                    || field == "due_date"
-                    || field == "complexity");
+            let clears = NULLABLE.contains(&(name, field.as_str()));
             assert_eq!(nullable, clears, "{name}.{field}: {property}");
             assert!(property["description"].is_string(), "{name}.{field}");
         }
@@ -582,6 +603,33 @@ async fn the_tour_calls_every_tool_the_server_lists() {
         "Everything that reads feeds"
     );
     let forge_id = workspace["me"].as_str().unwrap().to_string();
+
+    // recurrences
+    let weekly = tour
+        .ok(
+            &forge,
+            "create_recurrence",
+            json!({"project": "ZIR", "text": "every monday at 9", "title": "Weekly review"}),
+        )
+        .await;
+    let recurrence_id = weekly["recurrence"]["id"].as_str().unwrap().to_string();
+    tour.ok(
+        &forge,
+        "update_recurrence",
+        json!({"recurrence": recurrence_id, "paused": true}),
+    )
+    .await;
+    let recurrences = tour
+        .ok(&forge, "list_recurrences", json!({"project": "ZIR"}))
+        .await;
+    assert_eq!(recurrences["recurrences"][0]["paused"], true);
+    tour.ok(
+        &forge,
+        "delete_recurrence",
+        json!({"recurrence": recurrence_id}),
+    )
+    .await;
+
     assert_eq!(
         workspace["projects"]
             .as_array()
@@ -3456,4 +3504,177 @@ async fn list_issues_filters_on_due_dates_and_teaches_a_bad_one() {
         .as_str()
         .unwrap()
         .contains("due_from is after due_to"));
+}
+
+/// One working example of each form a recurrence's `text` takes.
+const RULE_FORMS: [&str; 3] = [
+    "every weekday at 9",
+    "0 9 * * 1-5",
+    "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9",
+];
+const MINUTE_MS: i64 = 60_000;
+
+#[tokio::test]
+async fn an_agent_previews_makes_changes_and_deletes_a_recurrence_through_the_tools() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    server.project(&forge, "OPS").await;
+
+    // A dry run answers the preview and stores nothing.
+    let before = server.store.head_seq().unwrap();
+    let preview = server
+        .ok(
+            &forge,
+            "create_recurrence",
+            json!({"project": "OPS", "text": "every weekday at 9", "title": "Standup notes", "dry_run": true}),
+        )
+        .await;
+    assert_eq!(
+        preview["rule"],
+        "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0"
+    );
+    assert_eq!(preview["rule_kind"], "rrule");
+    assert_eq!(preview["sentence"], "Every weekday at 09:00");
+    assert_eq!(preview["tz"], "Europe/Madrid");
+    assert_eq!(preview["next"].as_array().unwrap().len(), 5);
+
+    // A text that cannot be kept teaches the three forms; one too often, the minimum.
+    let unknown = server
+        .tool(
+            &forge,
+            "create_recurrence",
+            json!({"project": "OPS", "text": "whenever it rains", "title": "Umbrella"}),
+        )
+        .await;
+    assert!(unknown.is_error);
+    assert_eq!(unknown.code(), "invalid");
+    let message = unknown.json["error"]["message"].as_str().unwrap();
+    for form in RULE_FORMS {
+        assert!(message.contains(form), "{message}");
+    }
+    let often = server
+        .tool(
+            &forge,
+            "create_recurrence",
+            json!({"project": "OPS", "text": "every 5 minutes", "title": "Poll", "dry_run": true}),
+        )
+        .await;
+    assert_eq!(often.code(), "invalid");
+    assert!(often.json["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("15 minutes"));
+    assert_eq!(server.store.head_seq().unwrap(), before);
+
+    // An issue becomes the first copy and lends the template its fields.
+    let issue = server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": "OPS", "title": "Rotate keys", "status": "todo"}),
+        )
+        .await;
+    let first = issue["issue"]["key"].as_str().unwrap().to_string();
+    let made = server
+        .ok(
+            &forge,
+            "create_recurrence",
+            json!({"project": "OPS", "text": "every 15 minutes", "from_issue": first}),
+        )
+        .await;
+    let id = made["recurrence"]["id"].as_str().unwrap().to_string();
+    assert_eq!(made["recurrence"]["template"]["title"], "Rotate keys");
+    assert_eq!(made["recurrence"]["open_copy"], first.as_str());
+    assert_eq!(made["recurrence"]["sentence"], "Every 15 minutes");
+
+    // A dry run of a change answers the changed rule's preview and stores nothing.
+    let before = server.store.head_seq().unwrap();
+    let changed_rule = server
+        .ok(
+            &forge,
+            "update_recurrence",
+            json!({"recurrence": id, "text": "every monday at 8:30", "dry_run": true}),
+        )
+        .await;
+    assert_eq!(changed_rule["sentence"], "Every Monday at 08:30");
+    assert_eq!(changed_rule["tz"], "Europe/Madrid");
+    assert_eq!(server.store.head_seq().unwrap(), before);
+    let renamed = server
+        .ok(
+            &forge,
+            "update_recurrence",
+            json!({"recurrence": id, "title": "Rotate the keys", "complexity": "trivial"}),
+        )
+        .await;
+    assert_eq!(
+        renamed["recurrence"]["template"]["title"],
+        "Rotate the keys"
+    );
+    assert_eq!(renamed["recurrence"]["sentence"], "Every 15 minutes");
+    let cleared = server
+        .ok(
+            &forge,
+            "update_recurrence",
+            json!({"recurrence": id, "complexity": null}),
+        )
+        .await;
+    assert!(cleared["recurrence"]["template"]
+        .get("complexity")
+        .is_none());
+
+    // Once the first copy closes, the next period's copy carries where it comes from.
+    server
+        .ok(
+            &forge,
+            "move_issue",
+            json!({"key": first, "status": "done"}),
+        )
+        .await;
+    let later = zirkular::now_ms() + 20 * MINUTE_MS;
+    let (written, failed) =
+        zirkular::apply::recurrences::create_due_copies(&*server.store, later).unwrap();
+    assert!(failed.is_empty() && written.len() == 1);
+    let copies = server
+        .ok(&forge, "list_issues", json!({"recurrence": id}))
+        .await;
+    let listed = copies["issues"].as_array().unwrap();
+    assert_eq!(listed.len(), 2);
+    let copy = listed.iter().find(|i| i["key"] != first.as_str()).unwrap();
+    assert_eq!(copy["title"], "Rotate the keys");
+    assert_eq!(copy["recurrence_id"], id.as_str());
+    let at = copy["occurrence_at"].as_i64().unwrap();
+    assert!(at <= later);
+    let detail = server
+        .ok(&forge, "get_issue", json!({"key": copy["key"]}))
+        .await;
+    assert_eq!(detail["issue"]["recurrence_id"], id.as_str());
+    assert_eq!(detail["issue"]["occurrence_at"], at);
+
+    let listed = server
+        .ok(&forge, "list_recurrences", json!({"project": "OPS"}))
+        .await;
+    let recurrences = listed["recurrences"].as_array().unwrap();
+    assert_eq!(recurrences.len(), 1);
+    assert_eq!(recurrences[0]["open_copy"], copy["key"]);
+
+    // Deleted, it is gone from the list; its copies stay.
+    server
+        .ok(&forge, "delete_recurrence", json!({"recurrence": id}))
+        .await;
+    let listed = server
+        .ok(&forge, "list_recurrences", json!({"project": "OPS"}))
+        .await;
+    assert!(listed["recurrences"].as_array().unwrap().is_empty());
+    let gone = server
+        .tool(
+            &forge,
+            "update_recurrence",
+            json!({"recurrence": id, "paused": true}),
+        )
+        .await;
+    assert_eq!(gone.code(), "not_found");
+    let kept = server
+        .ok(&forge, "get_issue", json!({"key": copy["key"]}))
+        .await;
+    assert_eq!(kept["issue"]["recurrence_id"], id.as_str());
 }

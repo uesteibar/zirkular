@@ -124,6 +124,9 @@ struct ListIssuesArgs {
     /// Epic id.
     #[serde(skip_serializing_if = "Option::is_none")]
     epic: Option<String>,
+    /// Recurrence id: only its copies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recurrence: Option<String>,
     /// backlog, todo, in_progress, waiting, in_review, done or canceled.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
@@ -226,6 +229,123 @@ struct UpdateEpicArgs {
     /// `true` archives the epic (hidden from lists and pickers; its issues stay in it); `false` brings it back.
     #[serde(skip_serializing_if = "Option::is_none")]
     archived: Option<bool>,
+}
+
+/// The `text` field of `create_recurrence` and `update_recurrence`.
+const RULE_TEXT_DOC: &str = "When a copy is due, in one of three forms: English (`every weekday at 9`), cron (`0 9 * * 1-5`) or RRULE (`FREQ=WEEKLY;BYDAY=MO;BYHOUR=9`). Read in `tz`. Periods at least 15 minutes apart. No time means 00:00.";
+
+fn rule_text_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "string", "description": RULE_TEXT_DOC})
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateRecurrenceArgs {
+    /// Project id or key.
+    #[serde(skip_serializing)]
+    project: String,
+    #[schemars(schema_with = "rule_text_schema")]
+    text: String,
+    /// IANA time zone the rule reads in, such as `Europe/Madrid` (the default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tz: Option<String>,
+    /// Milliseconds since the epoch: no period before it. Default now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    starts_at: Option<i64>,
+    /// Title of every copy. Required unless `from_issue` lends it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    /// Markdown description of every copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    /// Names of labels that exist already, put on every copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    labels: Option<Vec<String>>,
+    /// Member id each copy is assigned to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignee_id: Option<String>,
+    /// Epic id, from the same project, each copy goes in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    epic_id: Option<String>,
+    /// `trivial`, `mid` or `deep`, set on every copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    complexity: Option<String>,
+    /// Key of an issue in the project: it becomes the first copy and lends the fields you leave out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_issue: Option<String>,
+    /// `true`: answer the preview (`rule`, `sentence`, `tz`, the `next` 5 times) and store nothing.
+    #[serde(skip_serializing)]
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UpdateRecurrenceArgs {
+    /// Recurrence id, like `rec_1a2b3c4d5e6f`.
+    #[serde(skip_serializing)]
+    recurrence: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "rule_text_schema")]
+    text: Option<String>,
+    /// IANA time zone the rule reads in, such as `Europe/Madrid`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tz: Option<String>,
+    /// Milliseconds since the epoch: no period before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    starts_at: Option<i64>,
+    /// `true` pauses: periods pass with no copy. `false` resumes, counting from now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paused: Option<bool>,
+    /// New title of the copies to come.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    /// New markdown description; an empty string clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    /// The complete new set of label names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    labels: Option<Vec<String>>,
+    /// Member id; null leaves copies unassigned.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    assignee_id: Option<Option<String>>,
+    /// Epic id; null leaves copies out of any epic.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    epic_id: Option<Option<String>>,
+    /// `trivial`, `mid` or `deep`; null removes it.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    complexity: Option<Option<String>>,
+    /// `true`: answer the preview of the rule after this change and store nothing.
+    #[serde(skip_serializing)]
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectArgs {
+    /// Project id or key.
+    project: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RecurrenceArgs {
+    /// Recurrence id, like `rec_1a2b3c4d5e6f`.
+    recurrence: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -653,6 +773,93 @@ impl Zirkular {
         let path = format!("/api/epics/{}", segment(&args.epic));
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
         self.rest(&ctx, Method::PATCH, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "Make a recurrence in a project (id or key): a new issue (copy) from its template at each period of `text`, one open copy at a time. `dry_run: true` previews the next 5 times and stores nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_recurrence(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<CreateRecurrenceArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if args.dry_run == Some(true) {
+            let body = json!({"text": args.text, "tz": args.tz, "starts_at": args.starts_at});
+            return self.preview(&ctx, body).await;
+        }
+        let path = format!("/api/projects/{}/recurrences", segment(&args.project));
+        let body = serde_json::to_value(&args).unwrap_or(Value::Null);
+        self.rest(&ctx, Method::POST, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "Change a recurrence: its `text`, `tz` or `starts_at` (counted again from now; periods queued under the old rule are dropped), `paused`, or the template of the copies to come. Send only what changes; `dry_run: true` previews.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn update_recurrence(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<UpdateRecurrenceArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/recurrences/{}", segment(&args.recurrence));
+        if args.dry_run == Some(true) {
+            let headers = caller_headers(&ctx);
+            let (status, current) = self.send(&headers, Method::GET, &path, None).await?;
+            if !status.is_success() {
+                return Ok(into_result(status, current));
+            }
+            let current = &current["recurrence"];
+            let body = json!({
+                "text": args.text.as_deref().map(Value::from).unwrap_or(current["text"].clone()),
+                "tz": args.tz.as_deref().map(Value::from).unwrap_or(current["tz"].clone()),
+                "starts_at": args.starts_at.map(Value::from).unwrap_or(current["starts_at"].clone()),
+            });
+            return self.preview(&ctx, body).await;
+        }
+        let body = serde_json::to_value(&args).unwrap_or(Value::Null);
+        self.rest(&ctx, Method::PATCH, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "A project's recurrences (id or key), newest first, each with `sentence`, `template`, `open_copy`, `next_at` and `queued` (periods due, waiting for the open copy to close). Copies: `list_issues` with `recurrence`.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_recurrences(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<ProjectArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/projects/{}/recurrences", segment(&args.project));
+        self.rest(&ctx, Method::GET, path, None).await
+    }
+
+    #[tool(
+        description = "Delete a recurrence: no more copies, and queued periods are dropped; the copies made stay. Restore it within ten minutes with `POST /api/recurrences/{id}/restore`; it then counts from the restore.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_recurrence(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<RecurrenceArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/recurrences/{}", segment(&args.recurrence));
+        self.rest(&ctx, Method::DELETE, path, None).await
     }
 
     #[tool(
@@ -1274,6 +1481,22 @@ impl Zirkular {
         let (status, mut value) = self.send(&headers, method, &path, body).await?;
         shape::drop_events(&mut value);
         Ok(into_result(status, value))
+    }
+
+    /// What a rule would do, from `POST /api/recurrences/preview`; stores nothing.
+    async fn preview(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        mut body: Value,
+    ) -> Result<CallToolResult, ErrorData> {
+        shape::clean(&mut body);
+        self.rest(
+            ctx,
+            Method::POST,
+            "/api/recurrences/preview".into(),
+            Some(body),
+        )
+        .await
     }
 
     async fn send(

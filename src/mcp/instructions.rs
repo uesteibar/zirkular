@@ -25,7 +25,7 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (someone else holds the claim; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 25] = [
+const GUIDE: [Line; 26] = [
     line(
         &[],
         "How to work an issue (claim, report, ask a human, pause, hand back) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
@@ -146,6 +146,11 @@ or `payload.words` has the human's own words instead. On an `approval` or `draft
     line(
         &["update_issue"],
         "Link the PR when you open one: `update_issue` with `pull_requests: {add: [url]}` (`remove` unlinks). Links are kept as text, nothing is fetched; `get_issue` returns them.",
+    ),
+    line(
+        &["create_recurrence"],
+        "Work that comes back on a schedule is a recurrence (`create_recurrence`). At each period of its `text`, Zirkular makes a new issue from its template (a copy): in todo, due that day, with `recurrence_id` and `occurrence_at`. One copy is open at a time: periods due meanwhile wait (`queued`), and the next copy comes as soon as the open one is done or canceled. \
+Pausing, deleting or changing the rule skips periods; no copy is made late for them. A copy is never made before its time, and it makes no Inbox row or push.",
     ),
     line(
         &["create_issue", "get_workspace"],
