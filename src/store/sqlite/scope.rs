@@ -443,7 +443,8 @@ mod tests {
     fn back_to_version_12(store: &SqliteStore) {
         store
             .raw_exec_for_tests(&format!(
-                "DROP TABLE recurrences;
+                "DROP TABLE deleted_recurrences;
+                 DROP TABLE recurrences;
                  DROP INDEX issues_recurrence;
                  ALTER TABLE issues DROP COLUMN recurrence_id;
                  ALTER TABLE issues DROP COLUMN occurrence_at;
