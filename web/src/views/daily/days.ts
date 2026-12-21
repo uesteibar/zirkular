@@ -9,6 +9,8 @@ const DAYS_IN_WEEK = 7
 const THURSDAY = 3
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const WEEKDAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+export const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const BACK_FROM_DONE: Status = 'todo'
 
 export const ALL_GROUP = 'all'
@@ -63,6 +65,13 @@ export function shortDay(day: string, today: string): string {
   return day.slice(0, 4) === today.slice(0, 4) ? text : `${text} ${d.getFullYear()}`
 }
 
+/** "Wednesday, 23 December", with the year when it is not today's. */
+export function longDay(day: string, today: string): string {
+  const d = toDate(day)
+  const text = `${WEEKDAY_LONG[d.getDay()]}, ${d.getDate()} ${MONTH_LONG[d.getMonth()]}`
+  return day.slice(0, 4) === today.slice(0, 4) ? text : `${text} ${d.getFullYear()}`
+}
+
 /** The header's name for a day: Today, Tomorrow, Yesterday, else its date. */
 export function dayTitle(day: string, today: string): string {
   if (day === today) return 'Today'
@@ -86,16 +95,22 @@ export function dayIssues(issues: Issue[], day: string, today: string): DayIssue
   }
 }
 
-/** The days the strip marks with a dot: those with open issues, and today while anything open is overdue. */
-export function openDays(issues: Issue[], today: string): Set<string> {
-  const days = new Set<string>()
+/** Each day's open work: the open issues due that day, and on today also the open overdue ones. Past days hold none. */
+export function openWork(issues: Issue[], today: string): Map<string, number> {
+  const work = new Map<string, number>()
   for (const i of issues) {
     if (!i.due_date || !isOpen(i)) continue
-    days.add(i.due_date)
-    if (i.due_date < today) days.add(today)
+    const day = i.due_date < today ? today : i.due_date
+    work.set(day, (work.get(day) ?? 0) + 1)
   }
-  return days
+  return work
 }
+
+/** A day's glass is full at this much open work. */
+const GLASS_FULL = 10
+
+/** How full a day's glass is, from 0 to 1, for its open work. */
+export const glassLevel = (open: number) => Math.min(open, GLASS_FULL) / GLASS_FULL
 
 export type DailyGroup = { id: string; issues: Issue[] }
 

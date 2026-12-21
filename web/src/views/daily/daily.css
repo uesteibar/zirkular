@@ -2,29 +2,67 @@
 .content.dailyc{display:flex;flex-direction:column;overflow:hidden}
 .daily-list{flex:1;min-height:0;overflow:auto;padding:8px 0 24px}
 
-/* the week that opens into the month */
-.calwrap{flex:none;background:var(--bg);border-bottom:1px solid var(--line);padding:6px 18px 2px;--rh:46px;--dn:30px}
-.cal-top{display:flex;align-items:center;gap:8px;height:36px}
-.cal-top .ttl{font-weight:600;font-size:var(--fs-lg);white-space:nowrap}
+/* ZIR-151: every day is a glass. Its liquid is the day's open work, filling from the bottom and darker as it fills. */
+.gl{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
+.lq{position:absolute;left:0;right:0;bottom:0;transition:height .7s var(--ease),background-color .7s var(--ease)}
+
+/* the header's title, Today and the arrows */
+:is(.cal-top,.dh-top) .grow{flex:1}
+:is(.cal-top,.dh-top) .icon-btn{margin-left:0;border:0;background:none;color:var(--t3)}
+:is(.cal-top,.dh-top) .icon-btn:hover{background:var(--hover);color:var(--t1)}
+
+/* desktop: the day in a centred column, under its title and a strip of tall day tiles */
+.dhead{flex:none;width:100%;max-width:720px;margin:0 auto;padding:26px 24px 0;--gap:8px;--rh:36px;--gw:32px;--gh:32px;--gr:8px}
+.dhead::after{content:"";display:block;height:1px;background:var(--line);margin-top:4px}
+.dh-top{display:flex;align-items:center;gap:8px;height:36px;margin:0 0 12px 8px}
+.dh-ttl{font-size:22px;font-weight:600;letter-spacing:-.01em;white-space:nowrap}
+.dh-sub{color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dstrip-vp{touch-action:pan-y}
+.dstrip{position:relative;display:grid;grid-template-columns:repeat(7,1fr);gap:var(--gap)}
+.sd{all:unset;box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:78px;border-radius:12px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;user-select:none;-webkit-user-select:none;transition:box-shadow .15s}
+.sd > span:not(.gl){position:relative}
+.sd .w{font-size:11px;color:var(--t3)}
+.sd .num{font-size:19px;font-weight:500;color:var(--t2);font-variant-numeric:tabular-nums}
+.sd.past{background:var(--wash)}
+.sd.past .num{color:var(--t4)}
+.sd.has .w{color:var(--t2)}
+.sd.has .num,.sd.today .w,.sd.today .num,.sd.on .w{color:var(--t1)}
+.sd.today .num{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1.5px}
+.sd.on .num{font-weight:600}
+@media (hover:hover){.sd:hover{box-shadow:inset 0 0 0 1px var(--line2)}}
+.sd:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
+.dsel{position:absolute;z-index:2;top:0;width:calc((100% - 6 * var(--gap)) / 7);height:100%;border-radius:12px;box-shadow:inset 0 0 0 1.5px var(--ink);pointer-events:none;transition:left .26s var(--ease),opacity .15s}
+.dhead .cal-body{max-width:420px;margin:0 auto 2px}
+
+/* phone: the week is a row of the month, which opens under it */
+.calwrap{flex:none;background:var(--bg);border-bottom:1px solid var(--line);padding:2px 12px 0;--rh:56px;--gw:40px;--gh:46px;--gr:10px}
+.calwrap.open{--gw:36px;--gh:36px;--gr:9px}
+.cal-top{display:flex;align-items:center;gap:8px;height:36px;padding:0 6px}
+.cal-top .ttl{font-weight:600;font-size:17px;white-space:nowrap}
 .cal-top .sub{color:var(--t3);font-size:var(--fs-sm);white-space:nowrap}
-.cal-top .grow{flex:1}
-.cal-top .icon-btn{margin-left:0;border:0;background:none;color:var(--t3)}
-.cal-top .icon-btn:hover{background:var(--hover);color:var(--t1)}
-.cal-body{max-width:560px;margin:0 auto}
+
+/* the month grid, a phone's week strip included: small glass squares */
 .cal-wd{display:grid;grid-template-columns:repeat(7,1fr);height:20px;align-items:center;font-size:11px;color:var(--t3);text-align:center;user-select:none}
+.calwrap .cal-wd{font-size:12px}
 .cal-vp{position:relative;overflow:hidden;transition:height .3s var(--ease);touch-action:pan-y}
 .cal-grid{position:relative;display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:var(--rh);transition:transform .3s var(--ease)}
-.cday{all:unset;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;user-select:none;-webkit-user-select:none}
-.cday:focus-visible .dn{outline:2px solid #8e8e98;outline-offset:1px}
-.cday .dn{width:var(--dn);height:var(--dn);border-radius:50%;display:grid;place-items:center;font-size:var(--fs-md);font-variant-numeric:tabular-nums;color:var(--t2);transition:color .2s,background .15s}
-@media (hover:hover){.cday:hover:not(.on) .dn{background:var(--hover)}}
+.cday{all:unset;position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;-webkit-user-select:none}
+.cday .cg{position:relative;display:grid;place-items:center;width:var(--gw);height:var(--gh);border-radius:var(--gr);background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);transition:width .3s var(--ease),height .3s var(--ease),border-radius .3s var(--ease),box-shadow .15s}
+.cday:focus-visible .cg{outline:2px solid #8e8e98;outline-offset:1px}
+.cday .dn{position:relative;font-size:var(--fs-sm);font-variant-numeric:tabular-nums;color:var(--t2)}
+.calwrap .cday .dn{font-size:15px}
+@media (hover:hover){.cday:hover .cg{box-shadow:inset 0 0 0 1px var(--line2)}}
 .cday.past .dn,.cday.out .dn{color:var(--t4)}
-.cday.today .dn{box-shadow:inset 0 0 0 1px #b4b4bb;color:var(--t1);font-weight:500}
-.cday.on .dn{color:#fff;box-shadow:none;font-weight:500;background:none}
-.cday .dot{width:4px;height:4px;border-radius:50%;background:transparent}
-.cday.has .dot{background:var(--t3)}
-.puck{position:absolute;z-index:0;width:calc(100% / 7);height:var(--rh);display:flex;justify-content:center;pointer-events:none;transition:left .26s var(--ease),top .26s var(--ease),opacity .15s}
-.puck i{display:block;width:var(--dn);height:var(--dn);border-radius:50%;background:var(--ink);margin-top:calc((var(--rh) - var(--dn) - 5px) / 2)}
+.cday.has .dn{color:var(--t1)}
+.cday.today .cg{box-shadow:inset 0 0 0 1px #b4b4bb}
+.cday.today .dn{color:var(--t1);font-weight:500}
+.cday.on .dn{color:var(--t1);font-weight:600}
+.open .cday.out .cg{box-shadow:none}
+.open .cday.out .gl{opacity:0}
+.open .cday.out .dn{color:var(--t4)}
+/* the selected day's outline, which slides from cell to cell */
+.puck{position:absolute;z-index:2;width:calc(100% / 7);height:var(--rh);display:flex;align-items:center;justify-content:center;pointer-events:none;transition:left .26s var(--ease),top .26s var(--ease),opacity .15s}
+.puck i{display:block;width:var(--gw);height:var(--gh);border-radius:var(--gr);box-shadow:inset 0 0 0 1.5px var(--ink);transition:width .3s var(--ease),height .3s var(--ease),border-radius .3s var(--ease)}
 .grab{all:unset;display:block;width:100%;height:16px;cursor:grab;touch-action:none}
 .grab::after{content:"";display:block;width:36px;height:4px;border-radius:2px;background:var(--line2);margin:6px auto 0;transition:background .15s,width .2s var(--ease)}
 @media (hover:hover){.grab:hover::after{background:#c4c4cb;width:44px}}
@@ -56,11 +94,18 @@
 /* touch: the date button is always there */
 @media (hover:none) and (pointer:coarse),(max-width:760px){
   .calbtn{opacity:1}
-  .calwrap{--rh:56px;--dn:36px;padding:2px 12px 0}
-  .cal-top{padding:0 6px}
-  .cal-top .ttl{font-size:17px}
-  .cal-wd{font-size:12px}
-  .cday .dn{font-size:15px}
+}
+
+/* desktop: the day's list in the header's column, under flat group headers */
+@media (min-width:761px){
+  .daily-col{max-width:720px;margin:0 auto;padding:0 24px}
+  .daily-list .dgroup + .dgroup{margin-top:18px}
+  .daily-list .group-h{height:30px;margin:0;padding:0 8px;background:var(--bg);font-size:var(--fs-sm)}
+  .daily-list .group-fold,.daily-list .group-fold > .i:first-child{color:var(--t3)}
+  .daily-list .group-h .n{color:var(--t4)}
+  .daily-list [data-group="overdue"] :is(.group-fold,.group-fold > .i:first-child){color:var(--t1)}
+  .drow{border-radius:8px}
+  .row.daily-row{padding:0 8px}
 }
 
 /* phones: a line above the title names the parent, the project and an overdue day. A row with none of them is one line. */

@@ -18,7 +18,7 @@ import { doneKey } from '../board/lanes'
 import { pageKeysBlocked } from '../keyGuard'
 import { DailyRow } from './DailyRow'
 import { DayStrip } from './DayStrip'
-import { addDays, ALL_GROUP, dayIssues, dayTitle, groupDaily, openDays, statusBeforeDone, type DailyGroup } from './days'
+import { addDays, ALL_GROUP, dayIssues, dayTitle, groupDaily, openWork, statusBeforeDone, type DailyGroup } from './days'
 
 const KEY_PREV = 'ArrowLeft'
 const KEY_NEXT = 'ArrowRight'
@@ -78,7 +78,7 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
 
   const shown = useMemo(() => (Object.keys(leaving).length ? issues.map((i) => leaving[i.key]?.was ?? i) : issues), [issues, leaving])
   const list = useMemo(() => dayIssues(shown, day, today), [shown, day, today])
-  const marked = useMemo(() => openDays(issues, today), [issues, today])
+  const work = useMemo(() => openWork(issues, today), [issues, today])
   const groups = useMemo(() => groupDaily(list.open, by, projectOrder), [list.open, by, projectOrder])
 
   const toggle = useCallback((issue: Issue) => {
@@ -119,38 +119,40 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
 
   return (
     <>
-      <DayStrip day={day} today={today} marked={marked} onPick={pick} />
+      <DayStrip day={day} today={today} work={work} onPick={pick} />
       <div className="daily-list" id="list">
-        {list.overdue.length > 0 && (
-          <section className="dgroup" data-group={OVERDUE}>
-            <div className="group-h">
-              <span className="group-fold">
-                <Icon name="calendar-x" size="sm" />
-                Overdue <span className="n">{list.overdue.length}</span>
-              </span>
-            </div>
-            <div className="drows">{rows(list.overdue, oneProject)}</div>
-          </section>
-        )}
-        {groups.map((g) => (
-          <section className="dgroup" key={g.id} data-group={g.id}>
-            <GroupHeader group={g} by={by} dayName={dayTitle(day, today)} afterOverdue={list.overdue.length > 0} />
-            <div className="drows">{rows(g.issues, byProject)}</div>
-          </section>
-        ))}
-        {nothing && <NothingDue day={day} today={today} />}
-        {showDone && list.done.length > 0 && (
-          <section className="dgroup" data-group="completed">
-            <div className="group-h">
-              <button className="group-fold" aria-expanded={completedOpen} onClick={() => setCompletedOpen((o) => !o)}>
-                <Chevron open={completedOpen} small />
-                <StatusIcon status="done" />
-                Completed <span className="n">{list.done.length}</span>
-              </button>
-            </div>
-            {completedOpen && <div className="drows">{rows(list.done, oneProject)}</div>}
-          </section>
-        )}
+        <div className="daily-col">
+          {list.overdue.length > 0 && (
+            <section className="dgroup" data-group={OVERDUE}>
+              <div className="group-h">
+                <span className="group-fold">
+                  <Icon name="calendar-x" size="sm" />
+                  Overdue <span className="n">{list.overdue.length}</span>
+                </span>
+              </div>
+              <div className="drows">{rows(list.overdue, oneProject)}</div>
+            </section>
+          )}
+          {groups.map((g) => (
+            <section className="dgroup" key={g.id} data-group={g.id}>
+              <GroupHeader group={g} by={by} dayName={dayTitle(day, today)} afterOverdue={list.overdue.length > 0} />
+              <div className="drows">{rows(g.issues, byProject)}</div>
+            </section>
+          ))}
+          {nothing && <NothingDue day={day} today={today} />}
+          {showDone && list.done.length > 0 && (
+            <section className="dgroup" data-group="completed">
+              <div className="group-h">
+                <button className="group-fold" aria-expanded={completedOpen} onClick={() => setCompletedOpen((o) => !o)}>
+                  <Chevron open={completedOpen} small />
+                  <StatusIcon status="done" />
+                  Completed <span className="n">{list.done.length}</span>
+                </button>
+              </div>
+              {completedOpen && <div className="drows">{rows(list.done, oneProject)}</div>}
+            </section>
+          )}
+        </div>
       </div>
     </>
   )

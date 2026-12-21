@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Issue, LogEvent, Status } from '../../replica/types'
-import { dayIssues, dayTitle, groupDaily, monthOfWeek, nextMonday, openDays, shiftMonth, statusBeforeDone, weekOf } from './days'
+import { dayIssues, dayTitle, glassLevel, groupDaily, monthOfWeek, nextMonday, openWork, shiftMonth, statusBeforeDone, weekOf } from './days'
 
 const TODAY = '2026-12-21' // a Monday
 
@@ -70,9 +70,29 @@ describe('the issues a day shows', () => {
     ])
   })
 
-  it('marks with a dot the days with open issues, and today while anything is overdue', () => {
-    expect([...openDays([lateDone, tomorrow, todayCanceled, undated], TODAY)]).toEqual(['2026-12-22'])
-    expect(openDays([late], TODAY)).toEqual(new Set(['2026-12-18', TODAY]))
+})
+
+describe("a day's open work, which fills its glass", () => {
+  it('counts the open issues due each day', () => {
+    const work = openWork([issue(TODAY), issue(TODAY, 'in_review'), issue('2026-12-22'), issue('2026-12-24', 'backlog')], TODAY)
+    expect(work).toEqual(new Map([[TODAY, 2], ['2026-12-22', 1], ['2026-12-24', 1]]))
+  })
+
+  it('puts the open overdue issues on today, and leaves past days empty', () => {
+    const work = openWork([issue('2026-12-18'), issue('2026-12-20'), issue(TODAY)], TODAY)
+    expect(work).toEqual(new Map([[TODAY, 3]]))
+  })
+
+  it('never counts done or canceled issues, nor undated ones', () => {
+    const work = openWork([issue(TODAY, 'done'), issue('2026-12-18', 'canceled'), issue('2026-12-22', 'done'), issue(null)], TODAY)
+    expect(work.size).toBe(0)
+  })
+
+  it('a glass is full at ten open issues and stays full past that', () => {
+    expect(glassLevel(0)).toBe(0)
+    expect(glassLevel(3)).toBe(0.3)
+    expect(glassLevel(10)).toBe(1)
+    expect(glassLevel(14)).toBe(1)
   })
 })
 
