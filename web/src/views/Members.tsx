@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { revokeMember } from '../replica/actions'
-import { activeMembers, issuesOf, openCount, STATUS_FLOW } from '../replica/select'
+import { activeMembers, openCount } from '../replica/select'
 import { useReplica } from '../replica/store'
 import type { Member as MemberT } from '../replica/types'
 import { useSession } from '../session'
@@ -14,7 +14,6 @@ import { useUi } from '../ui/state'
 import { rel, useNow } from '../ui/time'
 import { AvatarPicker } from './AvatarPicker'
 import { Devices } from './Devices'
-import { IssueRow } from './IssueRow'
 import { NotFound } from './NotFound'
 import { kindOf } from './decision/kind'
 
@@ -89,13 +88,6 @@ export function Member() {
   const navigate = useNavigate()
   const me = useSession((s) => s.member!.id)
   const p = useMember(id)
-  const issues = useReplica(
-    useShallow((s) =>
-      issuesOf(s.view)
-        .filter((i) => i.assignee_id === id && i.status !== 'canceled')
-        .sort((a, b) => STATUS_FLOW.indexOf(b.status) - STATUS_FLOW.indexOf(a.status) || a.updated_at - b.updated_at),
-    ),
-  )
   const reqs = useReplica(
     useShallow((s) =>
       Object.values(s.view.requests).filter(
@@ -170,12 +162,6 @@ export function Member() {
               })}
             </div>
           )}
-          <div className="box">
-            <div className="box-h">
-              Assigned <span className="n">{issues.length}</span>
-            </div>
-            {issues.length ? issues.map((i) => <IssueRow key={i.key} issue={i} />) : <div className="list-foot">No issues assigned.</div>}
-          </div>
           {p.id === me && <Devices />}
           {p.id === me && (
             <div className="danger-zone">

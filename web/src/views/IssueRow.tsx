@@ -78,7 +78,7 @@ export function WaitingMark({ issueKey }: { issueKey: string }) {
   )
 }
 
-export function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean }) {
+function IssueRow({ issue, hideEpic }: { issue: Issue; hideEpic?: boolean }) {
   const navigate = useNavigate()
   const waiting = useReplica((s) => pendingOnIssue(s.view, issue.key).length > 0)
   const epic = useReplica((s) => (issue.epic_id ? s.view.epics[issue.epic_id] : undefined))
