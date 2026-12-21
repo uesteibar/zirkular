@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.ui.daily
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,7 +11,6 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,7 +36,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -48,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkDivider
@@ -64,12 +76,18 @@ import kotlin.math.roundToInt
 
 internal val DAILY_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 private val ROW_HEIGHT = 56.dp
-private val DAY_CIRCLE = 36.dp
-private val DOT_SIZE = 4.dp
-private val DOT_GAP = 2.dp
-private val CIRCLE_TOP_IN_ROW = (ROW_HEIGHT - (DAY_CIRCLE + DOT_GAP + DOT_SIZE)) / 2
+
+// A day is a glass: taller in the week strip, square in the month; sizes ease between the two as the month opens.
+private val STRIP_GLASS_WIDTH = 40.dp
+private val STRIP_GLASS_HEIGHT = 46.dp
+private val STRIP_GLASS_CORNER = 10.dp
+private val MONTH_GLASS_SIZE = 36.dp
+private val MONTH_GLASS_CORNER = 9.dp
+private val GLASS_EDGE = 1.dp
+private val SELECTION_OUTLINE = 1.5.dp
 private val WEEKDAY_LETTERS = listOf("M", "T", "W", "T", "F", "S", "S")
 private const val PUCK_SLIDE_MS = 260
+private const val GLASS_LEVEL_MS = 700
 private const val EXPAND_MS = 300
 private const val MONTH_FOLD_DELAY_MS = 170L
 private const val WEEK_SLIDE_MS = 240
@@ -77,14 +95,15 @@ private const val WEEK_SLIDE_MS = 240
 /**
  * Variant D ("Week that opens into the month"):
  * - Date bar: selected day label + long date (or Month Year when open), Today pill when away, prev/next arrows.
- * - 7-day Monday-first week strip with sliding selection puck (~260ms), today ring, and open-issue dots.
+ * - 7-day Monday-first week strip of day glasses filled by their open work, a sliding selection outline (~260ms)
+ *   and a today ring.
  * - Horizontal swipe changes week (or month when open); vertical drag or tap on the grabber expands/folds the month.
  */
 @Composable
 fun DailyCalendarHeader(
     selectedDay: LocalDate,
     today: LocalDate,
-    dotDays: Set<String>,
+    openWork: Map<String, Int>,
     onSelectDay: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -99,8 +118,8 @@ fun DailyCalendarHeader(
 
     val grid = remember(displayedWeek) { monthGridForWeek(displayedWeek) }
     val rowHeightPx = with(density) { ROW_HEIGHT.toPx() }
-    val circlePx = with(density) { DAY_CIRCLE.toPx() }
-    val circleTopPx = with(density) { CIRCLE_TOP_IN_ROW.toPx() }
+    val puckWidthPx = with(density) { STRIP_GLASS_WIDTH.toPx() }
+    val puckHeightPx = with(density) { STRIP_GLASS_HEIGHT.toPx() }
     val swipeThresholdPx = with(density) { 48.dp.toPx() }
     val slideOffsetPx = with(density) { 36.dp.toPx() }
 
@@ -339,10 +358,21 @@ fun DailyCalendarHeader(
                         alpha = (1f - (abs(sx) / (gridWidthPx.coerceAtLeast(1) * 0.85f))).coerceIn(0.4f, 1f)
                     },
             ) {
-                // Sliding selection puck rendered behind the day numbers (pure graphicsLayer transform).
+                MonthDayCells(
+                    grid = grid,
+                    selectedDay = selectedDay,
+                    today = today,
+                    openWork = openWork,
+                    monthOpen = calOpen,
+                    expand = { expandProgress.value.coerceIn(0f, 1f) },
+                    todayRingColor = todayRingColor,
+                    onPickDay = ::jumpToDay,
+                )
+
+                // Sliding selection outline drawn over the glasses (pure graphicsLayer transform and draw).
                 Box(
                     Modifier
-                        .size(DAY_CIRCLE)
+                        .size(STRIP_GLASS_WIDTH, STRIP_GLASS_HEIGHT)
                         .graphicsLayer {
                             val w = gridWidthPx
                             val a = puckAlpha.value
@@ -350,22 +380,15 @@ fun DailyCalendarHeader(
                                 alpha = 0f
                             } else {
                                 val cellW = w / 7f
-                                translationX = puckCol.value * cellW + (cellW - circlePx) / 2f
-                                translationY = puckRow.value * rowHeightPx + circleTopPx
+                                translationX = puckCol.value * cellW + (cellW - puckWidthPx) / 2f
+                                translationY = puckRow.value * rowHeightPx + (rowHeightPx - puckHeightPx) / 2f
                                 alpha = a
                             }
                         }
-                        .clip(CircleShape)
-                        .background(c.ink),
-                )
-
-                MonthDayCells(
-                    grid = grid,
-                    selectedDay = selectedDay,
-                    today = today,
-                    dotDays = dotDays,
-                    todayRingColor = todayRingColor,
-                    onPickDay = ::jumpToDay,
+                        .drawBehind {
+                            val p = expandProgress.value.coerceIn(0f, 1f)
+                            drawGlassEdge(glassBounds(p), glassCorner(p), SELECTION_OUTLINE.toPx(), c.ink)
+                        },
                 )
             }
         }
@@ -420,7 +443,9 @@ private fun MonthDayCells(
     grid: MonthGrid,
     selectedDay: LocalDate,
     today: LocalDate,
-    dotDays: Set<String>,
+    openWork: Map<String, Int>,
+    monthOpen: Boolean,
+    expand: () -> Float,
     todayRingColor: Color,
     onPickDay: (LocalDate) -> Unit,
 ) {
@@ -430,45 +455,66 @@ private fun MonthDayCells(
             Row(Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
                 for (col in 0 until 7) {
                     val day = grid.days[r * 7 + col]
-                    val isSelected = day == selectedDay
-                    val isToday = day == today
-                    val isPast = day.isBefore(today)
-                    val isOutOfMonth = day.monthValue != grid.month
-                    val hasDot = isoDay(day) in dotDays
-                    val textColor = when {
-                        isSelected -> c.onInk
-                        isToday -> c.t1
-                        isOutOfMonth || isPast -> c.t4
-                        else -> c.t2
-                    }
-                    val weight = if (isSelected || isToday) FontWeight.Medium else FontWeight.Normal
+                    // Keyed by day so a new week or month shows its levels at once; only a change on the same day eases.
+                    key(day) {
+                        val isSelected = day == selectedDay
+                        val isToday = day == today
+                        val isOutOfMonth = day.monthValue != grid.month
+                        val open = openWork[isoDay(day)] ?: 0
+                        val level by animateFloatAsState(
+                            targetValue = glassLevel(open),
+                            animationSpec = tween(GLASS_LEVEL_MS, easing = DAILY_EASE),
+                            label = "glass level",
+                        )
+                        val textColor = when {
+                            isOutOfMonth && monthOpen -> c.t4
+                            isSelected || isToday || open > 0 -> c.t1
+                            isOutOfMonth || day.isBefore(today) -> c.t4
+                            else -> c.t2
+                        }
+                        val weight = when {
+                            isSelected -> FontWeight.SemiBold
+                            isToday -> FontWeight.Medium
+                            else -> FontWeight.Normal
+                        }
+                        val edgeColor = if (isToday) todayRingColor else c.line
+                        val description = if (open > 0) "${longDayLabel(day)}, $open open" else longDayLabel(day)
+                        val liquidClip = remember { Path() }
 
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .height(ROW_HEIGHT)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = longDayLabel(day),
-                            ) { onPickDay(day) }
-                            .semantics {
-                                contentDescription = longDayLabel(day)
-                                selected = isSelected
-                            },
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
                         Box(
                             Modifier
-                                .size(DAY_CIRCLE)
-                                .clip(CircleShape)
-                                .then(
-                                    if (isToday && !isSelected) {
-                                        Modifier.border(1.dp, todayRingColor, CircleShape)
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
+                                .weight(1f)
+                                .height(ROW_HEIGHT)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = longDayLabel(day),
+                                ) { onPickDay(day) }
+                                .semantics {
+                                    contentDescription = description
+                                    selected = isSelected
+                                }
+                                .drawBehind {
+                                    val p = expand()
+                                    // Days outside the month fade away as it opens, as on the web.
+                                    val shown = if (isOutOfMonth) 1f - p else 1f
+                                    if (shown <= 0f) return@drawBehind
+                                    val bounds = glassBounds(p)
+                                    val corner = glassCorner(p)
+                                    if (level > 0f) {
+                                        liquidClip.reset()
+                                        liquidClip.addRoundRect(RoundRect(bounds, corner))
+                                        clipPath(liquidClip) {
+                                            val h = bounds.height * level
+                                            drawRect(
+                                                color = heat(level, c.glassEmpty, c.glassFull),
+                                                topLeft = Offset(bounds.left, bounds.bottom - h),
+                                                size = Size(bounds.width, h),
+                                                alpha = shown,
+                                            )
+                                        }
+                                    }
+                                    drawGlassEdge(bounds, corner, GLASS_EDGE.toPx(), edgeColor, shown)
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             ZkText(
@@ -478,16 +524,39 @@ private fun MonthDayCells(
                                 align = TextAlign.Center,
                             )
                         }
-                        Spacer(Modifier.height(DOT_GAP))
-                        Box(
-                            Modifier
-                                .size(DOT_SIZE)
-                                .clip(CircleShape)
-                                .background(if (hasDot) c.t3 else Color.Transparent),
-                        )
                     }
                 }
             }
         }
     }
 }
+
+/** The glass centred in its cell, as the week ([expand] 0) opens into the month (1). */
+private fun DrawScope.glassBounds(expand: Float): Rect {
+    val w = lerp(STRIP_GLASS_WIDTH, MONTH_GLASS_SIZE, expand).toPx()
+    val h = lerp(STRIP_GLASS_HEIGHT, MONTH_GLASS_SIZE, expand).toPx()
+    return Rect(Offset((size.width - w) / 2f, (size.height - h) / 2f), Size(w, h))
+}
+
+private fun DrawScope.glassCorner(expand: Float): CornerRadius =
+    CornerRadius(lerp(STRIP_GLASS_CORNER, MONTH_GLASS_CORNER, expand).toPx())
+
+/** A stroke drawn inside [bounds], like the web's inset box-shadow. */
+private fun DrawScope.drawGlassEdge(bounds: Rect, corner: CornerRadius, width: Float, color: Color, alpha: Float = 1f) {
+    val half = width / 2f
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(bounds.left + half, bounds.top + half),
+        size = Size(bounds.width - width, bounds.height - width),
+        cornerRadius = CornerRadius(corner.x - half, corner.y - half),
+        style = Stroke(width),
+        alpha = alpha,
+    )
+}
+
+/** The liquid's colour at [level], moving linearly in RGB from [empty] to [full] like the web's ramp. */
+private fun heat(level: Float, empty: Color, full: Color): Color = Color(
+    red = empty.red + (full.red - empty.red) * level,
+    green = empty.green + (full.green - empty.green) * level,
+    blue = empty.blue + (full.blue - empty.blue) * level,
+)

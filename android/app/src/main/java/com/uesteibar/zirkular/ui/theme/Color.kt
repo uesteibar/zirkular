@@ -40,6 +40,10 @@ data class ZkColors(
     val shadow: Color,
     /** Edge drawn on floating surfaces where a shadow does not read (dark). */
     val edge: Color,
+    /** A day glass's liquid at one open issue; it moves linearly to [glassFull] as the day fills. */
+    val glassEmpty: Color,
+    /** A full day glass's liquid (ten or more open issues). */
+    val glassFull: Color,
     val isDark: Boolean,
 )
 
@@ -62,6 +66,8 @@ val LightColors = ZkColors(
     scrim = Color(0x33000000),
     shadow = Color(0x2918181B),
     edge = Color(0x00000000),
+    glassEmpty = Color(0xFFF4F4F6),
+    glassFull = Color(0xFF92929C),
     isDark = false,
 )
 
@@ -84,5 +90,7 @@ val DarkColors = ZkColors(
     scrim = Color(0x8C000000),
     shadow = Color(0x99000000),
     edge = Color(0x14FFFFFF),
+    glassEmpty = Color(0xFF26262A),
+    glassFull = Color(0xFF5E5E67),
     isDark = true,
 )

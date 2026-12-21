@@ -68,7 +68,7 @@ import com.uesteibar.zirkular.ui.daily.DailyCalendarHeader
 import com.uesteibar.zirkular.ui.daily.availableDailyGroupings
 import com.uesteibar.zirkular.ui.daily.buildDailyDayContent
 import com.uesteibar.zirkular.ui.daily.dailyIssueListItems
-import com.uesteibar.zirkular.ui.daily.openDotDays
+import com.uesteibar.zirkular.ui.daily.openWorkByDay
 import com.uesteibar.zirkular.ui.daily.rememberDailyActionController
 import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -344,8 +344,8 @@ fun ProjectScreen(
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
         if (isReady && (layout != ProjectLayout.Board || issues.isNotEmpty())) {
             val marks = remember(view, memberId) { IssueMarksIndex.build(view, memberId) }
-            val dotDays = remember(issues, today, layout) {
-                if (layout == ProjectLayout.Daily) openDotDays(issues, today) else emptySet()
+            val openWork = remember(issues, today, layout) {
+                if (layout == ProjectLayout.Daily) openWorkByDay(issues, today) else emptyMap()
             }
             val dailyContent = remember(issues, view, memberId, selectedDay, today, activeDailyGrouping, doneOpen, layout) {
                 if (layout == ProjectLayout.Daily) {
@@ -426,7 +426,7 @@ fun ProjectScreen(
                             DailyCalendarHeader(
                                 selectedDay = selectedDay,
                                 today = today,
-                                dotDays = dotDays,
+                                openWork = openWork,
                                 onSelectDay = { uiState.selectDailyDay(layoutScope, it) },
                             )
                         }

@@ -173,22 +173,25 @@ fun dayCompletedIssues(issues: List<Issue>, day: LocalDate): List<Issue> {
 }
 
 /**
- * ISO dates (`YYYY-MM-DD`) that should display an activity dot under their cell in the calendar:
- * any day with an open issue due on it, plus [today] when there is at least one open overdue issue.
+ * Open issues per ISO day (`YYYY-MM-DD`), the work that fills each day's glass in the calendar.
+ * Open overdue issues count on [today], so past days stay empty; done, canceled and undated issues never count.
  */
-fun openDotDays(issues: List<Issue>, today: LocalDate): Set<String> {
+fun openWorkByDay(issues: List<Issue>, today: LocalDate): Map<String, Int> {
     val todayIso = isoDay(today)
-    val dots = HashSet<String>()
-    var hasOverdue = false
+    val work = HashMap<String, Int>()
     for (issue in issues) {
         val due = issue.dueDate
         if (due.isNullOrEmpty() || !isDailyOpen(issue)) continue
-        dots += due
-        if (due < todayIso) hasOverdue = true
+        val day = if (due < todayIso) todayIso else due
+        work[day] = (work[day] ?: 0) + 1
     }
-    if (hasOverdue) dots += todayIso
-    return dots
+    return work
 }
+
+private const val GLASS_FULL = 10
+
+/** How full a day's glass is, from 0 to 1: a tenth per open issue, full at [GLASS_FULL]. */
+fun glassLevel(open: Int): Float = open.coerceAtMost(GLASS_FULL).toFloat() / GLASS_FULL
 
 /** One section of open issues on a Daily day. */
 data class DailyGroup(

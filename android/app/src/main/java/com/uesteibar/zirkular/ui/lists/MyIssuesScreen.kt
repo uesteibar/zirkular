@@ -38,7 +38,7 @@ import com.uesteibar.zirkular.ui.daily.DailyGrouping
 import com.uesteibar.zirkular.ui.daily.availableDailyGroupings
 import com.uesteibar.zirkular.ui.daily.buildDailyDayContent
 import com.uesteibar.zirkular.ui.daily.dailyIssueListItems
-import com.uesteibar.zirkular.ui.daily.openDotDays
+import com.uesteibar.zirkular.ui.daily.openWorkByDay
 import com.uesteibar.zirkular.ui.daily.rememberDailyActionController
 import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -176,7 +176,7 @@ fun MyIssuesScreen(
     val ready = state.ready || (state.connection != ConnectionState.Connecting && state.connection != ConnectionState.Offline)
     if (ready && layout == ProjectLayout.Daily) {
         val marks = remember(view, memberId) { IssueMarksIndex.build(view, memberId) }
-        val dotDays = remember(myIssues, today) { openDotDays(myIssues, today) }
+        val openWork = remember(myIssues, today) { openWorkByDay(myIssues, today) }
         val dailyContent = remember(myIssues, view, memberId, selectedDay, today, dailyGrouping, doneOpen) {
             buildDailyDayContent(
                 issues = myIssues,
@@ -207,7 +207,7 @@ fun MyIssuesScreen(
                     DailyCalendarHeader(
                         selectedDay = selectedDay,
                         today = today,
-                        dotDays = dotDays,
+                        openWork = openWork,
                         onSelectDay = { uiState.selectDailyDay(MY_SCOPE, it) },
                     )
                 },

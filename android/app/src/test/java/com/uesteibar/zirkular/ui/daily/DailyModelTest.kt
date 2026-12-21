@@ -161,18 +161,34 @@ class DailyModelTest {
         val onEmpty = buildDailyDayContent(all, replica, me.id, emptyDay, today, DailyGrouping.Project, showDone = true)
         assertTrue(onEmpty.isEmptyOpen)
         assertTrue(onEmpty.groups.isEmpty())
+    }
 
-        // Dots: days with open issues + today (when overdue exists); never done/canceled/undated
-        val dots = openDotDays(all, today)
-        assertTrue("2026-12-19" in dots)
-        assertTrue("2026-12-20" in dots)
-        assertTrue("2026-12-21" in dots)
-        assertTrue("2026-12-22" in dots)
-        assertFalse("2026-12-25" in dots)
+    @Test
+    fun `a day's open work counts its open issues, with overdue work on today and past days empty`() {
+        val work = openWorkByDay(
+            listOf(
+                issue("ME-1", status = IssueStatus.Todo, dueDate = "2026-12-19"),
+                issue("ME-2", status = IssueStatus.InProgress, dueDate = "2026-12-20"),
+                issue("ME-3", status = IssueStatus.Todo, dueDate = "2026-12-21"),
+                issue("ME-4", status = IssueStatus.InReview, dueDate = "2026-12-23"),
+                issue("ME-5", status = IssueStatus.Backlog, dueDate = "2026-12-23"),
+                issue("ME-6", status = IssueStatus.Done, dueDate = "2026-12-21"),
+                issue("ME-7", status = IssueStatus.Canceled, dueDate = "2026-12-21"),
+                issue("ME-8", status = IssueStatus.Done, dueDate = "2026-12-19"),
+                issue("ME-9", status = IssueStatus.Canceled, dueDate = "2026-12-23"),
+                issue("ME-10", status = IssueStatus.Todo, dueDate = null),
+            ),
+            today,
+        )
+        assertEquals(mapOf("2026-12-21" to 3, "2026-12-23" to 2), work)
+    }
 
-        // Overdue alone still places a dot on today
-        val dotsOnlyOverdue = openDotDays(listOf(overdue1, todayDone, undated), today)
-        assertEquals(setOf("2026-12-19", "2026-12-21"), dotsOnlyOverdue)
+    @Test
+    fun `a day's glass fills a tenth per open issue and stops at ten`() {
+        assertEquals(0f, glassLevel(0), 0f)
+        assertEquals(0.3f, glassLevel(3), 1e-6f)
+        assertEquals(1f, glassLevel(10), 0f)
+        assertEquals(1f, glassLevel(14), 0f)
     }
 
     @Test
