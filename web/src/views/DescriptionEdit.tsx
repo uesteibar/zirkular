@@ -2,11 +2,13 @@ import { EditorContent, type Editor } from '@tiptap/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { stopEditing, useEditing, type CaretAt } from '../editor/editing'
 import { markdownOf, setMarkdown, useRichEditor } from '../editor/useRichEditor'
-import { useTextAutosave } from '../editor/useTextAutosave'
+import type { FileUploader } from '../editor/fileUploads'
+import { useAutosave, type Write } from '../editor/useTextAutosave'
 import { saveText } from '../replica/actions'
 import { uploadFile } from '../replica/fileActions'
+import { saveRecurrenceText } from '../replica/recurrenceActions'
 import { useReplica } from '../replica/store'
-import type { Issue, LogEvent } from '../replica/types'
+import type { Issue, LogEvent, Recurrence } from '../replica/types'
 import { useSession } from '../session'
 import { useMember } from '../ui/people'
 import { Rich } from '../ui/rich'
@@ -22,26 +24,55 @@ type Theirs = { text: string; by: string | undefined }
 // ───────────────────────────── the editor ─────────────────────────────
 
 export default function DescriptionEdit({ issue }: { issue: Issue }) {
+  const history = useReplica((s) => s.view.history[issue.key])
+  return (
+    <DescriptionField
+      id={issue.key}
+      text={issue.description}
+      write={(to, opts) => saveText(issue.key, 'description', to, opts)}
+      uploader={(file) => uploadFile(issue.key, file)}
+      history={history}
+    />
+  )
+}
+
+/** A recurring issue's description: it is the description of every copy it makes. Files have nowhere to go, so pasted files are ignored. */
+export function RecurrenceDescriptionEdit({ rec }: { rec: Recurrence }) {
+  return <DescriptionField id={rec.id} text={rec.template.description} write={(to, opts) => saveRecurrenceText(rec.id, 'description', to, opts)} />
+}
+
+type FieldProps = {
+  /** Names what is edited: a new one starts a new autosave. */
+  id: string
+  /** The text the replica holds. */
+  text: string
+  write: Write
+  uploader?: FileUploader
+  /** The edits behind `text`, to name who else changed it. */
+  history?: LogEvent[]
+}
+
+function DescriptionField({ id, text, write, uploader, history }: FieldProps) {
   const me = useSession((s) => s.member!.id)
-  const stored = useRef(issue.description)
-  stored.current = issue.description
+  const stored = useRef(text)
+  stored.current = text
   const focused = useRef(false)
   // True once something was typed since the editor got focus: then a change by someone else is a clash.
   const typed = useRef(false)
   // Every text this editor has put in the replica. The replica showing one of them back is not someone else's edit.
-  const mine = useRef(new Set([issue.description]))
+  const mine = useRef(new Set([text]))
   // After a failed save the replica goes back to the old text, but what is on screen is what was typed.
   const failed = useRef(false)
   const [theirs, setTheirs] = useState<Theirs | null>(null)
   const [viewing, setViewing] = useState(false)
   const [done, setDone] = useState(false)
   const editorRef = useRef<Editor | null>(null)
-  const save = useTextAutosave(issue.key, 'description', (f) => (failed.current = f))
+  const save = useAutosave(id + '|description', write, (f) => (failed.current = f))
 
   const editor = useRichEditor({
-    content: issue.description,
+    content: text,
     label: 'Description',
-    uploader: (file) => uploadFile(issue.key, file),
+    uploader,
     onFocus: () => {
       focused.current = true
       typed.current = false
@@ -64,11 +95,10 @@ export default function DescriptionEdit({ issue }: { issue: Issue }) {
   editorRef.current = editor
 
   // The replica moves: someone else wrote, or our own write came back.
-  const history = useReplica((s) => s.view.history[issue.key])
   useEffect(() => {
     const ed = editorRef.current
     if (!ed) return
-    const description = issue.description
+    const description = text
     if (mine.current.has(description) || failed.current) return
     if (focused.current) {
       // Not while the person types: the editor keeps their text. If they typed, tell them on blur.
@@ -77,7 +107,7 @@ export default function DescriptionEdit({ issue }: { issue: Issue }) {
       return
     }
     if (markdownOf(ed) !== description.trim()) setMarkdown(ed, description)
-  }, [issue.description, history, me])
+  }, [text, history, me])
 
   const focus = useEditing((s) => s.field === 'description')
   const at = useEditing((s) => s.at)
@@ -91,10 +121,10 @@ export default function DescriptionEdit({ issue }: { issue: Issue }) {
     if (!theirs || !editor) return
     setMarkdown(editor, theirs.text)
     mine.current.add(theirs.text)
-    void saveText(issue.key, 'description', theirs.text).catch(() => failed.current = true)
+    void write(theirs.text, { keepalive: false }).catch(() => (failed.current = true))
     setTheirs(null)
     setViewing(false)
-  }, [theirs, editor, issue.key])
+  }, [theirs, editor, write])
 
   return (
     <>
