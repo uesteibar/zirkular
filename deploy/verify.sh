@@ -17,8 +17,10 @@ start() { # start <name> <command>: run in the background, log to $logs/<name>.l
   pids+=($!)
 }
 
-start cargo 'cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test'
-start web 'cd web && npm run typecheck && npm test && npm run build'
+# The web build rewrites web/dist, which debug builds of the server read from disk:
+# it runs after cargo test, in the same job, so no test sees a half-written folder.
+start cargo 'cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test; cd web && npm run build'
+start web 'cd web && npm run typecheck && npm test'
 start zk-wait 'PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-wait/test_zk_wait.py'
 start zk-auto 'PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-auto/test_zk_auto.py'
 start pre-reset 'deploy/test_pre_reset.sh'
