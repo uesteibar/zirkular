@@ -3,7 +3,7 @@ import type { Occurrence } from '../../api'
 import type { Issue, Recurrence } from '../../replica/types'
 import { applyFilters, NO_FILTERS } from '../filters'
 import { dayIssues, groupDaily, openWork } from './days'
-import { isUpcoming, upcomingIssues } from './upcoming'
+import { isUpcoming, upcomingIssues, upcomingNote, upcomingTip } from './upcoming'
 
 const TODAY = '2026-12-21'
 const TOMORROW = '2026-12-22'
@@ -137,5 +137,42 @@ describe('upcoming copies among the issues of a day', () => {
 
   it("counts them in their day's glass", () => {
     expect(openWork([real, ...upcoming], TODAY).get(TOMORROW)).toBe(3)
+  })
+})
+
+describe('a recurrence with several periods on one day', () => {
+  const sweep = recurrence('rec_sweep', { text: 'every 15 minutes', sentence: 'Every 15 minutes' })
+  const at = (time: string, day = TOMORROW) => Date.parse(`${day}T${time}:00Z`)
+  const DAY_AFTER = '2026-12-23'
+  // Out of order on purpose: the fold must not depend on the order the server lists periods in.
+  const periods = [occurrence(sweep.id, at('09:15')), occurrence(sweep.id, at('23:45')), occurrence(sweep.id, at('09:00')), occurrence(sweep.id, at('09:00', DAY_AFTER))]
+  const [many, one] = upcomingIssues(periods, { recurrences: byId(sweep), issues: {} })
+
+  it("shows one row a day: the day's first period, standing for all of them", () => {
+    expect([many, one].map((r) => [r!.due_date, r!.occurrence_at, r!.periods])).toEqual([
+      [TOMORROW, at('09:00'), 3],
+      [DAY_AFTER, at('09:00', DAY_AFTER), 1],
+    ])
+  })
+
+  it("counts once in its day's glass", () => {
+    expect(openWork([many!, one!], TODAY).get(TOMORROW)).toBe(1)
+  })
+
+  it('counts only the periods still to come once one has its copy', () => {
+    const copy = realIssue('ZK-9', TOMORROW, { recurrence_id: sweep.id, occurrence_at: at('09:00') })
+    const [first] = upcomingIssues(periods, { recurrences: byId(sweep), issues: byKey(copy) })
+    expect([first!.occurrence_at, first!.periods]).toEqual([at('09:15'), 2])
+  })
+
+  it('says in its meta how many periods the day has, and nothing for a single one', () => {
+    expect(upcomingNote(many!, sweep.sentence, TOMORROW)).toBe('every 15 minutes · 3 today')
+    expect(upcomingNote(many!, sweep.sentence, TODAY)).toBe('every 15 minutes · 3 that day')
+    expect(upcomingNote(one!, sweep.sentence, TODAY)).toBeNull()
+  })
+
+  it("names the day's first and last time in its tooltip, or when a single copy is made", () => {
+    expect(upcomingTip(many!, 'UTC', TODAY)).toBe('Repeats · 09:00 to 23:45')
+    expect(upcomingTip(one!, 'UTC', TODAY)).toBe('Repeats · created Wed 23 Dec at 09:00')
   })
 })

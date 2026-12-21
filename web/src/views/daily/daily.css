@@ -87,6 +87,8 @@
 .proj-chip{cursor:default}
 /* A copy a recurring issue will make: a normal row, marked only by the repeat icon after its title. Nothing in it acts. */
 .daily-row .d-rep{flex:none;width:13px;height:13px;color:var(--t3)}
+/* A rule with several periods that day shows once; its meta says how many. */
+.daily-row .d-count{font-size:var(--fs-sm);color:var(--t3);white-space:nowrap}
 .drow.upcoming .st-btn:hover{background:none}
 .calbtn{all:unset;box-sizing:border-box;justify-self:end;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--t3);cursor:pointer;opacity:0;transition:opacity .12s}
 .daily-row:hover .calbtn,.calbtn:focus-visible,.calbtn[data-menu-open]{opacity:1}

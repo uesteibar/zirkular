@@ -1,16 +1,14 @@
 import { useNavigate } from 'react-router'
 import { useReplica } from '../../replica/store'
-import type { Issue } from '../../replica/types'
 import { path } from '../../shell/routes'
 import { Icon, StatusIcon } from '../../ui/icons'
 import { AvById, useMember } from '../../ui/people'
 import { ProjectIcon } from '../../ui/ProjectIcon'
-import { nextRows } from '../../ui/repeat'
-import { shortDay } from './days'
+import { type UpcomingIssue, upcomingNote, upcomingTip } from './upcoming'
 
 type Props = {
   /** An upcoming copy, as `upcomingIssues` makes it. */
-  issue: Issue
+  issue: UpcomingIssue
   today: string
   hideProject: boolean
   hideEpic?: boolean
@@ -18,31 +16,34 @@ type Props = {
 
 /**
  * A copy a recurring issue will make on this day, as the row it will be, marked only by a repeat icon after its
- * title. It cannot be acted on yet: no tick, no swipe, no date button, no menus. A click opens the recurring issue.
+ * title. A rule with several periods that day shows once, with their count in the meta.
+ * It cannot be acted on yet: no tick, no swipe, no date button, no menus. A click opens the recurring issue.
  */
 export function UpcomingRow({ issue, today, hideProject, hideEpic }: Props) {
   const navigate = useNavigate()
   const recurrenceId = issue.recurrence_id!
-  const tz = useReplica((s) => s.view.recurrences[recurrenceId]?.tz)
+  const rec = useReplica((s) => s.view.recurrences[recurrenceId])
   const project = useReplica((s) => s.view.projects[issue.project_id])
   const epic = useReplica((s) => (issue.epic_id ? s.view.epics[issue.epic_id] : undefined))
   const assignee = useMember(issue.assignee_id)
   const projectName = hideProject ? undefined : project?.name
-  const time = tz ? nextRows([issue.occurrence_at!], tz)[0]!.time : ''
-  const tip = `Repeats · created ${shortDay(issue.due_date!, today)} at ${time}`
+  const tip = rec ? upcomingTip(issue, rec.tz, today) : ''
+  const note = rec ? upcomingNote(issue, rec.sentence, today) : null
+  const hasSub = projectName !== undefined || !!note
 
   return (
     <div className="drow upcoming" data-k={issue.key}>
       <div
-        className={'row daily-row' + (projectName !== undefined ? ' has-sub' : '')}
+        className={'row daily-row' + (hasSub ? ' has-sub' : '')}
         role="link"
-        aria-label={`${issue.title}. ${tip}`}
+        aria-label={[issue.title, note, tip].filter(Boolean).join('. ')}
         tabIndex={-1}
         onClick={() => void navigate(path.recurrence(issue.project_id, recurrenceId))}
       >
-        {projectName !== undefined && (
+        {hasSub && (
           <span className="d-line">
-            <span className="d-sub">{projectName}</span>
+            {projectName !== undefined && <span className="d-sub">{projectName}</span>}
+            {note && <span className="d-sub">{note}</span>}
           </span>
         )}
         <span className="hit st-btn" aria-hidden>
@@ -53,6 +54,7 @@ export function UpcomingRow({ issue, today, hideProject, hideEpic }: Props) {
           <Icon name="repeat" className="d-rep" />
         </span>
         <span className="r-meta">
+          {note && <span className="d-count">{note}</span>}
           {projectName !== undefined && project && (
             <span className="chip proj-chip">
               <ProjectIcon id={project.id} size="sm" />
