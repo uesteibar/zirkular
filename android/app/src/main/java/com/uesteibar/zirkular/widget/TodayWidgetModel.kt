@@ -26,7 +26,10 @@ enum class CheckAction { Toggle, OpenIssue }
 sealed interface TodayWidgetItem {
     data class Header(val id: String, val label: String, val count: Int, val projectId: String?, val strong: Boolean) : TodayWidgetItem
 
-    data class Row(val issue: Issue, val dueLabel: String?, val checked: Boolean, val check: CheckAction) : TodayWidgetItem
+    data class Row(val issue: Issue, val dueLabel: String?, val checked: Boolean, val check: CheckAction) : TodayWidgetItem {
+        /** A copy a recurrence already made: its row carries the repeat mark. */
+        val recurring: Boolean get() = issue.recurrenceId != null
+    }
 }
 
 data class TodayWidgetContent(val items: List<TodayWidgetItem>) {

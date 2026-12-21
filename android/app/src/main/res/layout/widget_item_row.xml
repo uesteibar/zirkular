@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One issue in the Today widget: the round check, the title, and an overdue row's due label. -->
+<!-- One issue in the Today widget: the round check, the title, the repeat mark for a recurring copy, and an overdue row's due label. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/row"
@@ -14,6 +14,12 @@
     <TextView
         android:id="@+id/row_title"
         style="@style/TodayWidgetRowTitle" />
+
+    <!-- A copy a recurrence already made: the row's repeat mark, hidden for every other issue. -->
+    <ImageView
+        android:id="@+id/row_repeat"
+        style="@style/TodayWidgetRowRepeat"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/row_due"

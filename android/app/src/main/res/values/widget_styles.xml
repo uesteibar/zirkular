@@ -136,6 +136,16 @@
         <item name="android:ellipsize">end</item>
     </style>
 
+    <style name="TodayWidgetRowRepeat">
+        <item name="android:layout_width">13dp</item>
+        <item name="android:layout_height">13dp</item>
+        <item name="android:layout_marginStart">6dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:src">@drawable/widget_icon_repeat</item>
+        <item name="android:tint">@color/widget_t3</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
     <style name="TodayWidgetRowDue">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>

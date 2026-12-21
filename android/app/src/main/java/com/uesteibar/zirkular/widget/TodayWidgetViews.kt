@@ -15,6 +15,7 @@ import com.uesteibar.zirkular.R
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.ui.components.projectIconOf
 import com.uesteibar.zirkular.ui.daily.longDayLabel
+import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.issue.ISSUE_LINK_HOST
 import com.uesteibar.zirkular.ui.shell.APP_LINK_SCHEME
 import com.uesteibar.zirkular.ui.shell.ShellLink
@@ -42,6 +43,8 @@ internal const val EXTRA_ISSUE_KEY = "com.uesteibar.zirkular.widget.extra.ISSUE_
 /** Rows, project heads and the Overdue head. */
 private const val ITEM_VIEW_TYPES = 3
 private const val HEAD_ICON_DP = 13
+/** The repeat mark on a recurring copy's row, the same size as a group head's project icon. */
+private const val REPEAT_ICON_DP = 13
 /** A checked overdue row drops its due label to regular weight; a span is how a widget can say so. */
 private const val REGULAR_FAMILY = "sans-serif"
 
@@ -117,6 +120,11 @@ private fun rowViews(context: Context, row: TodayWidgetItem.Row): RemoteViews {
     views.setContentDescription(R.id.row_check, context.getString(if (row.checked) R.string.widget_reopen else R.string.widget_mark_done))
     views.setTextViewText(R.id.row_title, if (row.checked) styled(row.issue.title, StrikethroughSpan()) else row.issue.title)
     views.setColorStateList(R.id.row_title, "setTextColor", textColor)
+    views.setViewVisibility(R.id.row_repeat, if (row.recurring) View.VISIBLE else View.GONE)
+    if (row.recurring) {
+        val px = (REPEAT_ICON_DP * context.resources.displayMetrics.density).toInt()
+        views.setImageViewBitmap(R.id.row_repeat, widgetIconBitmap(ZkIcons.Repeat, px))
+    }
     val due = row.dueLabel
     views.setViewVisibility(R.id.row_due, if (due == null) View.GONE else View.VISIBLE)
     if (due != null) {

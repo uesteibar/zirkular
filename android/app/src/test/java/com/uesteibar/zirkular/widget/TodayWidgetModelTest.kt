@@ -9,6 +9,7 @@ import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.ui.daily.DoneToggle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -27,6 +28,7 @@ class TodayWidgetModelTest {
         dueDate: String? = today.toString(),
         rank: String = "M",
         assigneeId: String? = me.id,
+        recurrenceId: String? = null,
     ) = Issue(
         key = key,
         projectId = projectId,
@@ -39,6 +41,7 @@ class TodayWidgetModelTest {
         creatorId = me.id,
         createdAt = 1000,
         updatedAt = 1000,
+        recurrenceId = recurrenceId,
     )
 
     private fun replica(vararg issues: Issue, links: List<IssueLink> = emptyList()) = Replica(
@@ -120,5 +123,17 @@ class TodayWidgetModelTest {
             .filterIsInstance<TodayWidgetItem.Row>().single()
 
         assertEquals(CheckAction.OpenIssue, row.check)
+    }
+
+    @Test
+    fun `a copy a recurrence already made is a repeating row`() {
+        val copy = issue("ZIR-1", recurrenceId = "rec_1")
+        val plain = issue("ZIR-2")
+
+        val rows = todayWidgetContent(replica(copy, plain), me.id, today, checks = emptyMap(), nowMs = 0)
+            .items.filterIsInstance<TodayWidgetItem.Row>().associateBy { it.issue.key }
+
+        assertTrue(rows.getValue(copy.key).recurring)
+        assertFalse(rows.getValue(plain.key).recurring)
     }
 }

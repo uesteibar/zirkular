@@ -65,6 +65,7 @@
         <TextView
             style="@style/TodayWidgetRowTitle"
             android:text="@string/widget_preview_row_2" />
+        <ImageView style="@style/TodayWidgetRowRepeat" />
     </LinearLayout>
 
     <LinearLayout style="@style/TodayWidgetHead">
