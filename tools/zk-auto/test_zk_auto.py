@@ -23,7 +23,9 @@ TOKEN = "zkt_test_secret_token"
 ME = "m_agent"
 HUMAN = "u_human"
 OTHER = "u_other"
-SESSION_PROMPT_WAIT = 15
+# A detached _run starts python and calls the fake hermes several times; under load that took over
+# 15 s. The wait ends as soon as the condition holds, so a long limit costs nothing when it is quick.
+SESSION_PROMPT_WAIT = 60
 
 FAKE_HERMES = r'''#!__PYTHON__
 import json, os, re, sqlite3, sys, time

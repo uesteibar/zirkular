@@ -15,6 +15,9 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ZK_WAIT = pathlib.Path(__file__).resolve().with_name("zk-wait")
+# A run that must wake exits on the event, so a long limit costs nothing; it only keeps a loaded
+# machine from reaching the timeout before the test has produced the event.
+WAKE_WAIT = 30
 
 
 class FakeZirkular:
@@ -293,7 +296,7 @@ class FakeZirkular:
         self.stop()
 
 
-def wait_until(predicate, timeout=3.0):
+def wait_until(predicate, timeout=WAKE_WAIT):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -310,7 +313,7 @@ class ZkWaitTests(unittest.TestCase):
     def cursor_path(self, name="s1"):
         return os.path.join(self.tmp.name, "zk-wait", name + ".cursor")
 
-    def spawn(self, server, session="s1", cursor=None, timeout=3.0, interval=0.05,
+    def spawn(self, server, session="s1", cursor=None, timeout=WAKE_WAIT, interval=0.05,
               extra_args=None, env_override=None):
         cursor = cursor or self.cursor_path(session)
         env = os.environ.copy()
@@ -341,7 +344,7 @@ class ZkWaitTests(unittest.TestCase):
             env=env,
         )
 
-    def finish(self, proc, timeout=5):
+    def finish(self, proc, timeout=WAKE_WAIT):
         out, err = proc.communicate(timeout=timeout)
         return proc.returncode, out, err
 
@@ -354,7 +357,7 @@ class ZkWaitTests(unittest.TestCase):
             server.comment("ZIR-1", "u_unai", "old history")
             cursor = self.cursor_path()
 
-            proc = self.spawn(server, cursor=cursor, timeout=3)
+            proc = self.spawn(server, cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             with open(cursor, "r", encoding="utf-8") as handle:
                 self.assertEqual(int(handle.read()), 1)
@@ -378,7 +381,7 @@ class ZkWaitTests(unittest.TestCase):
             self.assertEqual(code2, 2, err2)
             self.assertEqual(out2, "")
 
-            proc3 = self.spawn(server, cursor=cursor, timeout=3)
+            proc3 = self.spawn(server, cursor=cursor, timeout=WAKE_WAIT)
             server.pause("ZIR-1", "u_unai")
             code3, out3, err3 = self.finish(proc3)
             self.assertEqual(code3, 0, err3)
@@ -410,7 +413,7 @@ class ZkWaitTests(unittest.TestCase):
                 with FakeZirkular() as server:
                     server.claim("ZIR-1", name)
                     cursor = self.cursor_path(name)
-                    proc = self.spawn(server, session=name, cursor=cursor, timeout=3)
+                    proc = self.spawn(server, session=name, cursor=cursor, timeout=WAKE_WAIT)
                     self.assertTrue(wait_until(lambda p=cursor: os.path.exists(p)))
                     trigger(server)
                     code, out, err = self.finish(proc)
@@ -436,7 +439,7 @@ class ZkWaitTests(unittest.TestCase):
                 session = "typed%d" % i
                 server.claim("ZIR-4", session)
                 cursor = self.cursor_path(session)
-                proc = self.spawn(server, session=session, cursor=cursor, timeout=3)
+                proc = self.spawn(server, session=session, cursor=cursor, timeout=WAKE_WAIT)
                 self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
                 server.answer_request("ZIR-4", "u_unai", "r_1", payload)
                 code, out, err = self.finish(proc)
@@ -447,7 +450,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-4", "req")
             cursor = self.cursor_path("req")
-            proc = self.spawn(server, session="req", cursor=cursor, timeout=3)
+            proc = self.spawn(server, session="req", cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.answer_request(
                 "ZIR-4", "u_unai", "r_12", {"values": {"s": {"type": "choice", "option": "1", "label": "Waiting"}}}
@@ -465,7 +468,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-5", "mention")
             cursor = self.cursor_path("mention")
-            proc = self.spawn(server, session="mention", cursor=cursor, timeout=3)
+            proc = self.spawn(server, session="mention", cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.comment(
                 "ZIR-5", "u_ane", "ping @tenex", mentions=[server.me_id]
@@ -483,7 +486,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-2", "assign")
             cursor = self.cursor_path("assign")
-            proc = self.spawn(server, session="assign", cursor=cursor, timeout=3)
+            proc = self.spawn(server, session="assign", cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.assign("ZIR-2", server.me_id, "u_unai")
             code, out, err = self.finish(proc)
@@ -499,7 +502,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-3", "created")
             cursor = self.cursor_path("created")
-            proc = self.spawn(server, session="created", cursor=cursor, timeout=3)
+            proc = self.spawn(server, session="created", cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.create_issue_assigned("ZIR-3", server.me_id, "u_unai")
             code, out, err = self.finish(proc)
@@ -531,7 +534,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-1", "s1")
             cursor = self.cursor_path()
-            proc = self.spawn(server, cursor=cursor, timeout=3)
+            proc = self.spawn(server, cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             text = ""
             for letter in "Hello":
@@ -552,7 +555,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-9", "s1")
             cursor = self.cursor_path()
-            proc = self.spawn(server, cursor=cursor, timeout=3)
+            proc = self.spawn(server, cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.edit_text("ZIR-9", "description", "", "Hel")
             server.edit_text("ZIR-9", "description", "Hel", "Hello")
@@ -570,7 +573,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-9", "s1")
             cursor = self.cursor_path()
-            proc = self.spawn(server, cursor=cursor, timeout=3)
+            proc = self.spawn(server, cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.settled("ZIR-9", "title", owners=[server.me_id])
             code, out, err = self.finish(proc)
@@ -584,7 +587,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-9", "s1")
             cursor = self.cursor_path()
-            proc = self.spawn(server, cursor=cursor, timeout=30)
+            proc = self.spawn(server, cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.settled("ZIR-9", "description", owners=[server.me_id], actor=server.me_id)
             server.settled("ZIR-9", "description", owners=["u_other"], mentions=[server.me_id])
@@ -602,7 +605,7 @@ class ZkWaitTests(unittest.TestCase):
         with FakeZirkular() as server:
             server.claim("ZIR-1", "s1")
             cursor = self.cursor_path()
-            proc = self.spawn(server, cursor=cursor, timeout=3)
+            proc = self.spawn(server, cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             for i in range(25):
                 server.comment("ZIR-1", "u_unai", "comment %d" % i)
@@ -635,7 +638,7 @@ class ZkWaitTests(unittest.TestCase):
             proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
             )
-            out, err = proc.communicate(timeout=5)
+            out, err = proc.communicate(timeout=WAKE_WAIT)
             self.assertEqual(proc.returncode, 2, err)
             self.assertEqual(out, "")
             cursor = os.path.join(home, ".cache", "zk-wait", "s1.cursor")
@@ -689,7 +692,7 @@ class ZkWaitTests(unittest.TestCase):
                 "--interval",
                 "0.05",
                 "--timeout",
-                "3",
+                str(WAKE_WAIT),
                 "--cursor-file",
                 cursor,
             ]
@@ -698,7 +701,7 @@ class ZkWaitTests(unittest.TestCase):
             )
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.pause("ZIR-1", "u_unai")
-            out, err = proc.communicate(timeout=5)
+            out, err = proc.communicate(timeout=WAKE_WAIT)
             self.assertEqual(proc.returncode, 0, err)
             self.assertIn("ZIR-1 · paused by Unai", out)
 
@@ -722,7 +725,7 @@ class ZkWaitTests(unittest.TestCase):
             "--interval",
             "0.05",
             "--timeout",
-            "15",
+            str(WAKE_WAIT),
             "--cursor-file",
             cursor,
         ]
@@ -733,9 +736,9 @@ class ZkWaitTests(unittest.TestCase):
             time.sleep(0.15)
             self.assertIsNone(proc.poll())
             server.start()
-            self.assertTrue(wait_until(lambda: os.path.exists(cursor), timeout=15))
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor), timeout=WAKE_WAIT))
             server.pause("ZIR-1", "u_unai")
-            out, err = proc.communicate(timeout=5)
+            out, err = proc.communicate(timeout=WAKE_WAIT)
             self.assertEqual(proc.returncode, 0, err)
             self.assertIn("ZIR-1 · paused by Unai", out)
         finally:
@@ -750,7 +753,7 @@ class ZkWaitTests(unittest.TestCase):
             server.claim("ZIR-1", "s1")
             server.claim("ZIR-2", "another-session")
             cursor = self.cursor_path()
-            proc = self.spawn(server, session="s1", cursor=cursor, timeout=3)
+            proc = self.spawn(server, session="s1", cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.comment("ZIR-2", "u_unai", "for another session")
             server.release("ZIR-2", actor="u_unai")
@@ -776,7 +779,7 @@ class ZkWaitTests(unittest.TestCase):
                 server,
                 session="s1",
                 cursor=cursor,
-                timeout=3,
+                timeout=WAKE_WAIT,
                 extra_args=["--issue", "ZIR-1"],
             )
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -803,7 +806,7 @@ class ZkWaitTests(unittest.TestCase):
                 server,
                 session="s1",
                 cursor=cursor,
-                timeout=3,
+                timeout=WAKE_WAIT,
                 extra_args=["--issue", "ZIR-1", "--issue", "ZIR-3"],
             )
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
@@ -827,7 +830,7 @@ class ZkWaitTests(unittest.TestCase):
             server.claim("ZIR-1", "s1")
             cursor = self.cursor_path("done")
             sidecar = cursor + ".claims"
-            proc = self.spawn(server, session="s1", cursor=cursor, timeout=3)
+            proc = self.spawn(server, session="s1", cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             self.assertTrue(wait_until(lambda: os.path.exists(sidecar)))
             with open(sidecar, "r", encoding="utf-8") as handle:
@@ -857,7 +860,7 @@ class ZkWaitTests(unittest.TestCase):
                 json.dump(["ZIR-1"], handle)
             server.comment("ZIR-1", "u_unai", "held before the restart")
             server.comment("ZIR-2", "u_unai", "never held by the session")
-            proc = self.spawn(server, session="restart", cursor=cursor, timeout=3)
+            proc = self.spawn(server, session="restart", cursor=cursor, timeout=WAKE_WAIT)
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
             self.assertEqual(
@@ -897,7 +900,7 @@ class ZkWaitTests(unittest.TestCase):
                     with open(sidecar, "w", encoding="utf-8") as handle:
                         handle.write(content)
                 server.comment("ZIR-1", "u_unai", "still works")
-                proc = self.spawn(server, session="s1", cursor=cursor, timeout=3)
+                proc = self.spawn(server, session="s1", cursor=cursor, timeout=WAKE_WAIT)
                 code, out, err = self.finish(proc)
                 self.assertEqual(code, 0, err)
                 self.assertEqual(
