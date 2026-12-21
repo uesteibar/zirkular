@@ -22,9 +22,6 @@ const val READ_FAILED = "Could not read the rule: check the connection and try a
 /** The field's hint: one example of each form the server reads. */
 const val REPEAT_PLACEHOLDER = "every weekday at 9 · 0 9 * * 1-5 · FREQ=…"
 
-/** The rule a new recurring issue starts from, as the web's "New recurring issue" opens it. */
-const val NEW_RECURRING_RULE = "every weekday at 9"
-
 enum class RuleForm(val label: String) { English("English"), Cron("cron"), RRule("RRULE") }
 
 data class Example(val form: RuleForm, val text: String)

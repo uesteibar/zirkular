@@ -103,4 +103,11 @@ class RecurringModelTest {
         assertEquals("Tomorrow", upcomingTag(occurrence("rec1", "2026-12-22"), today))
         assertEquals("In 3 days", upcomingTag(occurrence("rec1", "2026-12-24"), today))
     }
+
+    @Test
+    fun `creating a recurring issue says when its first copy comes, when the preview knew`() {
+        assertEquals("Recurring issue created · first copy Tue 22 Dec", recurringCreatedMessage("2026-12-22", today))
+        assertEquals("Recurring issue created · first copy Fri 1 Jan 2027", recurringCreatedMessage("2027-01-01", today))
+        assertEquals("Recurring issue created", recurringCreatedMessage(null, today))
+    }
 }

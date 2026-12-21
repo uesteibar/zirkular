@@ -79,6 +79,10 @@ import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.pickers.Property
 import com.uesteibar.zirkular.ui.pickers.PropertyActions
 import com.uesteibar.zirkular.ui.pickers.PropertyPickers
+import com.uesteibar.zirkular.api.RecurrencePreview
+import com.uesteibar.zirkular.api.RecurrencePreviewBody
+import com.uesteibar.zirkular.ui.repeat.RepeatOpen
+import com.uesteibar.zirkular.ui.repeat.RepeatSheet
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlinx.coroutines.CoroutineScope
@@ -122,6 +126,7 @@ fun IssueScreen(
     extraTopActions: List<ZkAction> = emptyList(),
     timelineNewestFirst: Boolean,
     onToggleTimelineOrder: () -> Unit,
+    repeatPreview: suspend (RecurrencePreviewBody) -> RecurrencePreview,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val r = state.view
@@ -152,6 +157,7 @@ fun IssueScreen(
     val commentEditor = remember(key) { EditorState("", scope) }
 
     var open by remember(key) { mutableStateOf<Property?>(null) }
+    var repeatOpen by remember(key) { mutableStateOf<RepeatOpen?>(null) }
     var pickerFocus by remember(key) { mutableStateOf(PickerFocusState<IssueSavedFocus>()) }
     var menu by remember { mutableStateOf(false) }
 
@@ -318,7 +324,7 @@ fun IssueScreen(
                             editor = titleEditor.takeIf { ctx.canWrite },
                             onNext = { descriptionEditor.focusEnd() },
                         )
-                        PropertyPanel(issue, ctx, actions, onOpen = ::openPicker)
+                        PropertyPanel(issue, ctx, actions, onOpen = ::openPicker, onRepeat = { repeatOpen = RepeatOpen(it) })
                         WaitingBanner(issue, ctx)
                         ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
                         Spacer(Modifier.height(8.dp))
@@ -414,6 +420,16 @@ fun IssueScreen(
                 onBack()
             },
         )
+        RepeatSheet(
+            open = repeatOpen.takeIf { !leaving },
+            replica = replica,
+            writes = writes,
+            preview = repeatPreview,
+            writeScope = writeScope,
+            toaster = toasts,
+            onDismiss = { repeatOpen = null },
+            onOpenRecurrence = nav.recurrence,
+        )
         PictureViewer(picture, ctx.credentials) { picture = null }
     }
 }
@@ -431,6 +447,7 @@ class IssueNavTargets(
     val issue: (String) -> Unit,
     val request: (String) -> Unit,
     val url: (String) -> Unit,
+    val recurrence: (projectId: String, id: String) -> Unit = { _, _ -> },
 )
 
 private suspend fun attach(context: Context, uri: Uri, key: String, actions: IssueActions) {

@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -40,6 +43,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.RecurrencePreview
+import com.uesteibar.zirkular.api.RecurrencePreviewBody
+import com.uesteibar.zirkular.api.RecurrenceRead
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.STATUS_LABEL
@@ -63,7 +69,14 @@ import com.uesteibar.zirkular.ui.editor.SavedCaret
 import com.uesteibar.zirkular.ui.editor.upload
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
+import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.pickers.Toaster
+import com.uesteibar.zirkular.ui.recurring.dayTitle
+import com.uesteibar.zirkular.ui.repeat.RepeatOpen
+import com.uesteibar.zirkular.ui.repeat.RepeatSheet
+import com.uesteibar.zirkular.ui.repeat.RepeatTarget
+import com.uesteibar.zirkular.ui.repeat.firstDay
 import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
 import com.uesteibar.zirkular.ui.pickers.PickerFocusState
 import com.uesteibar.zirkular.ui.pickers.onFocusSettled
@@ -86,6 +99,8 @@ class NewIssueOrigin(
     val epic: String? = null,
     val onMyIssues: Boolean = false,
     val dueDate: String? = null,
+    /** Opens the Repeat sheet at once: a new recurring issue. */
+    val repeatFirst: Boolean = false,
 )
 
 private const val PICTURE_TYPES = "image/*"
@@ -93,6 +108,9 @@ private const val TITLE_PLACEHOLDER = "Issue title"
 private const val DESCRIPTION_PLACEHOLDER = "Description…"
 private const val WAITING_FOR_UPLOADS = "Waiting for uploads to finish"
 private const val FOCUS_HOLD_FALLBACK_MS = 200L
+private const val NEW_RECURRING = "New recurring issue"
+private const val EACH_PERIOD = "Each period makes a copy in Todo, due that day."
+private const val CREATE_RECURRING = "Create recurring issue"
 private val NO_LINKS = MarkdownLinks({}, {}, {}, {}, {})
 
 private sealed interface NewIssueFocus {
@@ -115,6 +133,9 @@ fun NewIssueSheet(
     writeScope: CoroutineScope,
     onCreated: (String) -> Unit,
     onDismiss: () -> Unit,
+    preview: suspend (RecurrencePreviewBody) -> RecurrencePreview,
+    toaster: Toaster,
+    onRecurringCreated: (RecurrenceRead, firstDay: String?) -> Unit,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val r = state.view
@@ -129,6 +150,7 @@ fun NewIssueSheet(
     val pending = remember(form) { mutableStateListOf<PendingFile>() }
     val extraLabels = remember(form) { mutableStateListOf<String>() }
     var open by remember { mutableStateOf<DraftProperty?>(null) }
+    var repeatOpen by remember(form) { mutableStateOf(if (form.repeatFirst) RepeatOpen(RepeatTarget.OfDraft) else null) }
     var titleFocused by remember(form) { mutableStateOf(false) }
     var pickerFocus by remember(form) { mutableStateOf(PickerFocusState<NewIssueFocus>()) }
     var busy by remember(form) { mutableStateOf(false) }
@@ -166,6 +188,7 @@ fun NewIssueSheet(
         if (closed[0]) return
         closed[0] = true
         open = null
+        repeatOpen = null
         pickerFocus = PickerFocusState()
         if (!created[0]) pending.toList().forEach { writeScope.launch { writes.removeFile(it.id) } }
     }
@@ -202,6 +225,22 @@ fun NewIssueSheet(
         busy = true
         error = null
         val text = editor.markdown.trim()
+        val repeat = draft.repeat
+        if (repeat != null) {
+            writeScope.launch {
+                when (val result = writes.createRecurrence(draft.project, draft.toRecurrence(title, text))) {
+                    is WriteResult.Ok -> {
+                        release()
+                        onRecurringCreated(result.value, firstDay(repeat.preview))
+                    }
+                    is WriteResult.Refused -> {
+                        error = result.message
+                        busy = false
+                    }
+                }
+            }
+            return
+        }
         val sorted = sortPending(pending.toList(), text)
         writeScope.launch {
             when (val result = writes.createIssue(draft.toRequest(title, text, sorted.link))) {
@@ -234,7 +273,7 @@ fun NewIssueSheet(
                         look = ZkChipLook.Floating,
                     )
                 },
-                action = { ZkSendButton(::create, enabled = ready) },
+                action = { ZkSendButton(::create, enabled = ready, label = if (draft.repeat != null) CREATE_RECURRING else "Create") },
             )
         },
         footer = {
@@ -244,12 +283,15 @@ fun NewIssueSheet(
                 if (editor.isUploading) {
                     ZkText(WAITING_FOR_UPLOADS, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3)
                 }
+                if (draft.repeat != null) {
+                    ZkText(EACH_PERIOD, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3, maxLines = 2)
+                }
                 if (editor.trigger == null) {
-                    ChipTray(draft, r, extraLabels.toList(), ::openPicker)
+                    ChipTray(draft, r, extraLabels.toList(), ::openPicker, onRepeat = { repeatOpen = RepeatOpen(RepeatTarget.OfDraft, draft.repeat) })
                     Spacer(Modifier.height(8.dp))
                 }
                 val showEditorBar = editor.isFocused || pickerFocus.held is NewIssueFocus.Description
-                EditorBar(editor, r, onPicture = { picker.launch(PICTURE_TYPES) }, visible = showEditorBar)
+                EditorBar(editor, r, onPicture = { picker.launch(PICTURE_TYPES) }.takeIf { draft.repeat == null }, visible = showEditorBar)
             }
         },
     ) {
@@ -268,9 +310,16 @@ fun NewIssueSheet(
                     // Title field not attached.
                 }
             }
+            if (draft.repeat != null) {
+                Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ZkIcon(ZkIcons.Repeat, tint = Zk.colors.t3, size = 16.dp)
+                    Spacer(Modifier.width(8.dp))
+                    ZkText(NEW_RECURRING, style = Zk.type.secondary, color = Zk.colors.t3)
+                }
+            }
             TitleField(title, { title = it }, titleFocus, onFocusChanged = { titleFocused = it }, onNext = editor::focusEnd)
             Spacer(Modifier.height(8.dp))
-            RichEditor(editor, r, credentials, NO_LINKS, followLinks = false, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = ::pictureInto)
+            RichEditor(editor, r, credentials, NO_LINKS, followLinks = false, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = if (draft.repeat == null) ::pictureInto else null)
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -286,6 +335,16 @@ fun NewIssueSheet(
             draft = draft.withLabelToggled(name)
         },
         onDismiss = ::closePicker,
+    )
+    RepeatSheet(
+        open = repeatOpen,
+        replica = replica,
+        writes = writes,
+        preview = preview,
+        writeScope = writeScope,
+        toaster = toaster,
+        onDismiss = { repeatOpen = null },
+        onDraft = { draft = draft.copy(repeat = it) },
     )
 }
 
@@ -317,16 +376,25 @@ private fun TitleField(
 
 /** Status, assignee, epic, complexity and the labels, in Linear's tray above the keyboard. */
 @Composable
-private fun ChipTray(draft: NewIssueDraft, r: com.uesteibar.zirkular.replica.Replica, extra: List<String>, open: (DraftProperty) -> Unit) {
+private fun ChipTray(
+    draft: NewIssueDraft,
+    r: com.uesteibar.zirkular.replica.Replica,
+    extra: List<String>,
+    open: (DraftProperty) -> Unit,
+    onRepeat: () -> Unit,
+) {
     val assignee = draft.assignee?.let { r.members[it] }
     val epic = draft.epic?.let { r.epics[it] }
     val today = remember { LocalDate.now() }
+    val repeat = draft.repeat
     ZkChipTray {
-        ZkChip(
-            { open(DraftProperty.Status) },
-            label = STATUS_LABEL.getValue(draft.status),
-            leading = { StatusGlyph(IssueStatus.entries.first { it.wire == draft.status }, size = 16.dp) },
-        )
+        if (repeat == null) {
+            ZkChip(
+                { open(DraftProperty.Status) },
+                label = STATUS_LABEL.getValue(draft.status),
+                leading = { StatusGlyph(IssueStatus.entries.first { it.wire == draft.status }, size = 16.dp) },
+            )
+        }
         ZkChip(
             { open(DraftProperty.Assignee) },
             label = assignee?.short ?: "Assignee",
@@ -334,12 +402,19 @@ private fun ChipTray(draft: NewIssueDraft, r: com.uesteibar.zirkular.replica.Rep
             leading = assignee?.let { { ZkAvatar(it, size = 16.dp) } },
             placeholder = assignee == null,
         )
-        ZkChip(
-            { open(DraftProperty.Due) },
-            label = draft.dueDate?.let { newIssueDueChipLabel(it, today) } ?: "Due date",
-            icon = ZkIcons.Calendar,
-            placeholder = draft.dueDate == null,
-        )
+        val firstDue = repeat?.let { firstDay(it.preview) }
+        if (firstDue != null) {
+            // Each copy is due on its own period's day: this one shows the first, and cannot change.
+            ZkChip({}, label = "Due ${dayTitle(LocalDate.parse(firstDue), today)}", icon = ZkIcons.Calendar, enabled = false)
+        } else if (repeat == null) {
+            ZkChip(
+                { open(DraftProperty.Due) },
+                label = draft.dueDate?.let { newIssueDueChipLabel(it, today) } ?: "Due date",
+                icon = ZkIcons.Calendar,
+                placeholder = draft.dueDate == null,
+            )
+        }
+        ZkChip(onRepeat, label = repeat?.preview?.sentence ?: "Repeat", icon = ZkIcons.Repeat, placeholder = repeat == null)
         ZkChip({ open(DraftProperty.Epic) }, label = epic?.name ?: "Epic", icon = ZkIcons.Layers, placeholder = epic == null)
         ZkChip(
             { open(DraftProperty.Complexity) },

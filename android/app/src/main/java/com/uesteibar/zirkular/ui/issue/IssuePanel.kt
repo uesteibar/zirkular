@@ -45,11 +45,14 @@ import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.pickers.Property
+import com.uesteibar.zirkular.ui.repeat.RepeatTarget
+import com.uesteibar.zirkular.ui.repeat.repeatOf
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import java.time.LocalDate
 
 private const val MAX_LABELS_SHOWN = 2
+private const val REPEAT_LABEL = "Repeat"
 
 /** The key over the title, as in Linear: grey, then big and bold. With an editor the title is edited in place. */
 @Composable
@@ -96,7 +99,14 @@ fun IssueTitle(
 /** The property chips in one quiet tray, a chip for each property whether it has a value or not. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PropertyPanel(issue: Issue, ctx: IssueContext, actions: IssueActions, onOpen: (Property) -> Unit, modifier: Modifier = Modifier) {
+fun PropertyPanel(
+    issue: Issue,
+    ctx: IssueContext,
+    actions: IssueActions,
+    onOpen: (Property) -> Unit,
+    modifier: Modifier = Modifier,
+    onRepeat: (RepeatTarget) -> Unit = {},
+) {
     val r = ctx.r
     val c = Zk.colors
     val assignee = issue.assigneeId?.let { r.members[it] }
@@ -122,6 +132,15 @@ fun PropertyPanel(issue: Issue, ctx: IssueContext, actions: IssueActions, onOpen
                 label = issue.dueDate?.let { dueLabel(it, today) } ?: "Due date",
                 placeholder = issue.dueDate == null,
                 icon = ZkIcons.Calendar,
+            )
+            val repeat = repeatOf(issue, r.recurrences)
+            val rec = (repeat as? RepeatTarget.OfRecurrence)?.let { r.recurrences[it.id] }
+            ZkChip(
+                { repeat?.let(onRepeat) },
+                label = rec?.sentence ?: REPEAT_LABEL,
+                placeholder = rec == null,
+                icon = ZkIcons.Repeat,
+                enabled = repeat != null,
             )
             ZkChip(
                 { onOpen(Property.Complexity) },

@@ -37,7 +37,8 @@ enum class ZkChipLook {
 
 /**
  * A property chip: icon and label in a stadium. [placeholder] greys the label for a property
- * that has no value yet ("Status", "Assignee"). With no label the chip is a round icon button.
+ * that has no value yet ("Status", "Assignee"). With no label the chip is a round icon button. A chip not
+ * [enabled] only shows its value.
  */
 @Composable
 fun ZkChip(
@@ -49,6 +50,7 @@ fun ZkChip(
     placeholder: Boolean = false,
     look: ZkChipLook = ZkChipLook.Filled,
     trailingIcon: ImageVector? = null,
+    enabled: Boolean = true,
 ) {
     val c = Zk.colors
     val surface = when (look) {
@@ -61,7 +63,7 @@ fun ZkChip(
             .height(ZkDimens.chip)
             .then(if (round) Modifier.width(ZkDimens.chip) else Modifier)
             .then(surface)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = if (round) 0.dp else 11.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,

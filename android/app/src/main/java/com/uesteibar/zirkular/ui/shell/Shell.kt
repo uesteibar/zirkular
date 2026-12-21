@@ -97,6 +97,10 @@ import com.uesteibar.zirkular.ui.issue.issueRoute
 import com.uesteibar.zirkular.ui.issue.ISSUE_ROUTE_PATTERN
 import com.uesteibar.zirkular.ui.issue.IssueNavTargets
 import com.uesteibar.zirkular.ui.issue.IssueScreen
+import com.uesteibar.zirkular.ui.recurring.OPEN_LABEL
+import com.uesteibar.zirkular.ui.recurring.RecurrenceReads
+import com.uesteibar.zirkular.ui.recurring.recurringCreatedMessage
+import com.uesteibar.zirkular.ui.recurring.recurringRoute
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import java.time.LocalDate
@@ -148,6 +152,7 @@ fun Shell(
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
     var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
     val toastState = rememberZkToastState()
+    val recurrenceReads = remember(api, session.credentials) { RecurrenceReads(api, session.credentials) }
     val ctxMenuState = rememberIssueContextMenuState()
     val persistedLayouts by savedLayouts.collectAsStateWithLifecycle()
     val persistedShowSubIssues by savedShowSubIssues.collectAsStateWithLifecycle()
@@ -350,6 +355,7 @@ fun Shell(
                                 },
                                 request = { open("request/${Uri.encode(it)}") },
                                 url = { runCatching { uri.openUri(it) } },
+                                recurrence = { pid, rid -> open(recurringRoute(pid, rid)) },
                             ),
                             onBack = {
                                 inboxUi.activeMentionRow = null
@@ -360,6 +366,7 @@ fun Shell(
                             extraTopActions = mentionActions,
                             timelineNewestFirst = listsUi.timelineNewestFirst,
                             onToggleTimelineOrder = listsUi::toggleTimelineOrder,
+                            repeatPreview = recurrenceReads::preview,
                         )
                     }
                     Place.entries.filter { it.available }.forEach { p ->
@@ -705,6 +712,17 @@ fun Shell(
                 showToast("$key created")
             },
             onDismiss = { newIssue = null },
+            preview = recurrenceReads::preview,
+            toaster = toastState.asToaster(),
+            onRecurringCreated = { rec, first ->
+                newIssue = null
+                toastState.show(
+                    recurringCreatedMessage(first, LocalDate.now()),
+                    actionLabel = OPEN_LABEL,
+                    onAction = { open(recurringRoute(rec.projectId, rec.id)) },
+                    icon = ZkIcons.Repeat,
+                )
+            },
         )
         ConnectAgentSheet(
             visible = connectAgentOpen,
