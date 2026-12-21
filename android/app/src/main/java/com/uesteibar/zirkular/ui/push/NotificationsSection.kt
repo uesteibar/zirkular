@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.uesteibar.zirkular.R
+import com.uesteibar.zirkular.ui.members.PillActionButton
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.NotificationSettings
 import com.uesteibar.zirkular.api.ZirkularApi
@@ -38,6 +40,8 @@ import kotlinx.coroutines.launch
 
 internal const val PUSH_UNAVAILABLE = "Push is not available in this build"
 internal const val PUSH_NEEDS_PLAY = "Push needs Google Play services"
+private const val NOTE_LINES = 4
+
 internal const val PUSH_DENIED = "Notifications are turned off for Zirkular in the system settings. Allow them there to get pushes on this phone."
 internal const val OPEN_SYSTEM_SETTINGS = "Open notification settings"
 internal const val PHONE_SWITCH = "Notifications on this phone"
@@ -98,7 +102,7 @@ fun NotificationsContent(
             PushSection.Denied -> {
                 Note(PUSH_DENIED)
                 Box(Modifier.padding(horizontal = ZkDimens.page, vertical = 4.dp)) {
-                    ZkButton(OPEN_SYSTEM_SETTINGS, onClick = onOpenSystemSettings, kind = ZkButtonKind.Secondary)
+                    PillActionButton(label = OPEN_SYSTEM_SETTINGS, onClick = onOpenSystemSettings)
                 }
             }
             PushSection.Off, PushSection.On -> ZkSwitchRow(
@@ -152,7 +156,7 @@ private fun TimeRow(label: String, value: String, enabled: Boolean, onPick: (Str
         title = label,
         trailing = { ZkText(value, color = Zk.colors.t2) },
         onClick = if (enabled) {
-            { TimePickerDialog(context, { _, h, m -> onPick(formatClock(h, m)) }, hour, minute, CLOCK_24H).show() }
+            { TimePickerDialog(context, R.style.Theme_Zirkular_Picker, { _, h, m -> onPick(formatClock(h, m)) }, hour, minute, CLOCK_24H).show() }
         } else {
             null
         },
@@ -166,6 +170,7 @@ internal fun Note(text: String) {
         modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp),
         style = Zk.type.secondary,
         color = Zk.colors.t3,
+        maxLines = NOTE_LINES,
     )
 }
 

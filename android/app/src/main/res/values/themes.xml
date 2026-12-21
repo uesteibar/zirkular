@@ -11,4 +11,9 @@
         <item name="android:windowSplashScreenBackground">@color/zk_bg</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
     </style>
+    <!-- The platform time picker, with ink instead of the system accent. -->
+    <style name="Theme.Zirkular.Picker" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/zk_t1</item>
+        <item name="android:colorControlActivated">@color/zk_t1</item>
+    </style>
 </resources>
