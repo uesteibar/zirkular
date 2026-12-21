@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +38,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -47,9 +47,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkDivider
@@ -199,10 +197,7 @@ fun DailyCalendarHeader(
         }
     }
 
-    val p = expandProgress.value.coerceIn(0f, 1f)
     val activeWeekRow = foldRowOverride ?: grid.weekIndex
-    val viewportHeight = lerp(ROW_HEIGHT, ROW_HEIGHT * grid.rows, p)
-    val gridTranslateY = -activeWeekRow * rowHeightPx * (1f - p)
     val todayRingColor = if (c.isDark) c.t4 else Color(0xFFB4B4BB)
 
     Column(
@@ -300,11 +295,19 @@ fun DailyCalendarHeader(
         }
 
         // 3. Calendar viewport (1 row when folded, full month rows when open) with horizontal swipe.
+        // Animation reads stay in layout/graphicsLayer phases so day cells never recompose per frame.
         Box(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .height(viewportHeight)
+                .layout { measurable, constraints ->
+                    val p = expandProgress.value.coerceIn(0f, 1f)
+                    val hPx = (rowHeightPx + (grid.rows - 1) * rowHeightPx * p).roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(constraints.copy(minHeight = hPx, maxHeight = hPx))
+                    layout(placeable.width, hPx) {
+                        placeable.place(0, 0)
+                    }
+                }
                 .clipToBounds()
                 .onSizeChanged { gridWidthPx = it.width }
                 .draggable(
@@ -323,99 +326,47 @@ fun DailyCalendarHeader(
                     },
                 ),
         ) {
-            val swipeAlpha = (1f - (abs(swipeX.value) / (gridWidthPx.coerceAtLeast(1) * 0.85f))).coerceIn(0.4f, 1f)
             Box(
                 Modifier
                     .fillMaxWidth()
                     .wrapContentHeight(Alignment.Top, unbounded = true)
                     .height(ROW_HEIGHT * grid.rows)
                     .graphicsLayer {
-                        translationY = gridTranslateY
-                        translationX = swipeX.value
-                        alpha = swipeAlpha
+                        val p = expandProgress.value.coerceIn(0f, 1f)
+                        val sx = swipeX.value
+                        translationY = -activeWeekRow * rowHeightPx * (1f - p)
+                        translationX = sx
+                        alpha = (1f - (abs(sx) / (gridWidthPx.coerceAtLeast(1) * 0.85f))).coerceIn(0.4f, 1f)
                     },
             ) {
-                // Sliding selection puck rendered behind the day numbers.
-                if (gridWidthPx > 0 && puckAlpha.value > 0.01f) {
-                    val cellW = gridWidthPx / 7f
-                    val px = (puckCol.value * cellW + (cellW - circlePx) / 2f).roundToInt()
-                    val py = (puckRow.value * rowHeightPx + circleTopPx).roundToInt()
-                    Box(
-                        Modifier
-                            .offset { IntOffset(px, py) }
-                            .size(DAY_CIRCLE)
-                            .graphicsLayer { alpha = puckAlpha.value }
-                            .clip(CircleShape)
-                            .background(c.ink),
-                    )
-                }
-
-                // Grid of day cells.
-                Column(Modifier.fillMaxWidth()) {
-                    for (r in 0 until grid.rows) {
-                        Row(Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
-                            for (col in 0 until 7) {
-                                val day = grid.days[r * 7 + col]
-                                val isSelected = day == selectedDay
-                                val isToday = day == today
-                                val isPast = day.isBefore(today)
-                                val isOutOfMonth = day.monthValue != grid.month
-                                val hasDot = isoDay(day) in dotDays
-                                val textColor = when {
-                                    isSelected -> c.onInk
-                                    isToday -> c.t1
-                                    isOutOfMonth || isPast -> c.t4
-                                    else -> c.t2
-                                }
-                                val weight = if (isSelected || isToday) FontWeight.Medium else FontWeight.Normal
-
-                                Column(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(ROW_HEIGHT)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = longDayLabel(day),
-                                        ) { jumpToDay(day) }
-                                        .semantics {
-                                            contentDescription = longDayLabel(day)
-                                            selected = isSelected
-                                        },
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(DAY_CIRCLE)
-                                            .clip(CircleShape)
-                                            .then(
-                                                if (isToday && !isSelected) {
-                                                    Modifier.border(1.dp, todayRingColor, CircleShape)
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        ZkText(
-                                            text = day.dayOfMonth.toString(),
-                                            style = Zk.type.label.copy(fontWeight = weight),
-                                            color = textColor,
-                                            align = TextAlign.Center,
-                                        )
-                                    }
-                                    Spacer(Modifier.height(DOT_GAP))
-                                    Box(
-                                        Modifier
-                                            .size(DOT_SIZE)
-                                            .clip(CircleShape)
-                                            .background(if (hasDot) c.t3 else Color.Transparent),
-                                    )
-                                }
+                // Sliding selection puck rendered behind the day numbers (pure graphicsLayer transform).
+                Box(
+                    Modifier
+                        .size(DAY_CIRCLE)
+                        .graphicsLayer {
+                            val w = gridWidthPx
+                            val a = puckAlpha.value
+                            if (w <= 0 || a <= 0.01f) {
+                                alpha = 0f
+                            } else {
+                                val cellW = w / 7f
+                                translationX = puckCol.value * cellW + (cellW - circlePx) / 2f
+                                translationY = puckRow.value * rowHeightPx + circleTopPx
+                                alpha = a
                             }
                         }
-                    }
-                }
+                        .clip(CircleShape)
+                        .background(c.ink),
+                )
+
+                MonthDayCells(
+                    grid = grid,
+                    selectedDay = selectedDay,
+                    today = today,
+                    dotDays = dotDays,
+                    todayRingColor = todayRingColor,
+                    onPickDay = ::jumpToDay,
+                )
             }
         }
 
@@ -461,5 +412,82 @@ fun DailyCalendarHeader(
             )
         }
         ZkDivider()
+    }
+}
+
+@Composable
+private fun MonthDayCells(
+    grid: MonthGrid,
+    selectedDay: LocalDate,
+    today: LocalDate,
+    dotDays: Set<String>,
+    todayRingColor: Color,
+    onPickDay: (LocalDate) -> Unit,
+) {
+    val c = Zk.colors
+    Column(Modifier.fillMaxWidth()) {
+        for (r in 0 until grid.rows) {
+            Row(Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
+                for (col in 0 until 7) {
+                    val day = grid.days[r * 7 + col]
+                    val isSelected = day == selectedDay
+                    val isToday = day == today
+                    val isPast = day.isBefore(today)
+                    val isOutOfMonth = day.monthValue != grid.month
+                    val hasDot = isoDay(day) in dotDays
+                    val textColor = when {
+                        isSelected -> c.onInk
+                        isToday -> c.t1
+                        isOutOfMonth || isPast -> c.t4
+                        else -> c.t2
+                    }
+                    val weight = if (isSelected || isToday) FontWeight.Medium else FontWeight.Normal
+
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .height(ROW_HEIGHT)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = longDayLabel(day),
+                            ) { onPickDay(day) }
+                            .semantics {
+                                contentDescription = longDayLabel(day)
+                                selected = isSelected
+                            },
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(DAY_CIRCLE)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isToday && !isSelected) {
+                                        Modifier.border(1.dp, todayRingColor, CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ZkText(
+                                text = day.dayOfMonth.toString(),
+                                style = Zk.type.label.copy(fontWeight = weight),
+                                color = textColor,
+                                align = TextAlign.Center,
+                            )
+                        }
+                        Spacer(Modifier.height(DOT_GAP))
+                        Box(
+                            Modifier
+                                .size(DOT_SIZE)
+                                .clip(CircleShape)
+                                .background(if (hasDot) c.t3 else Color.Transparent),
+                        )
+                    }
+                }
+            }
+        }
     }
 }

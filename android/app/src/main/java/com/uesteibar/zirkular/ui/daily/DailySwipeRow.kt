@@ -125,27 +125,25 @@ fun DailySwipeRow(
                     )
                 },
         ) {
-            val dx = offset.value
-            if (dx > 0.5f) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(c.ink)
-                        .padding(start = 22.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    ZkIcon(ZkIcons.Check, tint = c.onInk, size = 20.dp)
-                }
-            } else if (dx < -0.5f) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(if (c.isDark) DARK_DATE_BG else LIGHT_DATE_BG)
-                        .padding(end = 22.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    ZkIcon(ZkIcons.Calendar, tint = Color.White, size = 20.dp)
-                }
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = if (offset.value > 0.5f) 1f else 0f }
+                    .background(c.ink)
+                    .padding(start = 22.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                ZkIcon(ZkIcons.Check, tint = c.onInk, size = 20.dp)
+            }
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = if (offset.value < -0.5f) 1f else 0f }
+                    .background(if (c.isDark) DARK_DATE_BG else LIGHT_DATE_BG)
+                    .padding(end = 22.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                ZkIcon(ZkIcons.Calendar, tint = Color.White, size = 20.dp)
             }
 
             Box(
