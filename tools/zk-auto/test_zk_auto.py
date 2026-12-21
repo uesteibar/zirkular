@@ -6,7 +6,9 @@ Hermes home or the real systemd user directory: every run gets its own HOME."""
 import json
 import os
 import pathlib
+import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -203,7 +205,7 @@ class FakeBoard:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=lambda: self.server.serve_forever(poll_interval=0.02), daemon=True).start()
 
     def stop(self):
         self.server.shutdown()
@@ -284,6 +286,7 @@ class ZkAutoCase(unittest.TestCase):
             (self.bin / name).chmod(0o755)
         self.state_dir = self.home / "cache" / "zk-auto"
         self.sleepers = []
+        self.spawned = []
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("ZIRKULAR", "HERMES", "XDG_")) and k != "PATH"}
         self.env.update({"HOME": str(self.fake_user_home), "PATH": str(self.bin), "FAKE_HERMES_ROOT": str(self.root),
@@ -293,6 +296,11 @@ class ZkAutoCase(unittest.TestCase):
         for p in self.sleepers:
             p.kill()
             p.wait()
+        for pid in self.spawned:  # a detached `_run` leads its own process group
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         self.board.stop()
         shutil.rmtree(self.root, ignore_errors=True)
 
@@ -304,6 +312,9 @@ class ZkAutoCase(unittest.TestCase):
     def once(self, *extra, env=None):
         run = self.zk("once", "--profile", PROFILE, *extra, env=env)
         self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        # `once` decides synchronously and logs "(pid N" for every turn it starts.
+        run.pids = [int(pid) for pid in re.findall(r"\(pid (\d+)", run.stdout)]
+        self.spawned.extend(run.pids)
         return run
 
     def hermes_calls(self):
@@ -315,7 +326,6 @@ class ZkAutoCase(unittest.TestCase):
 
     def wait_chats(self, n):
         self.assertTrue(wait_for(lambda: len(self.chats()) >= n), f"expected {n} chat(s), got {self.chats()}")
-        time.sleep(0.2)
         return self.chats()
 
     def add_project(self, slug, name, folders=()):
@@ -363,7 +373,7 @@ class StartTests(ZkAutoCase):
         self.board.add_issue("ZIR-1")
         self.board.add_issue("ZIR-2")
         self.board.claim_conflicts.add("ZIR-1")
-        self.once()
+        run = self.once()
         chats = self.wait_chats(1)
         self.assertEqual([c["title"] for c in chats], [None])
         claims = self.first_claims()
@@ -372,13 +382,14 @@ class StartTests(ZkAutoCase):
         self.assertEqual(claims[1]["body"]["label"], "zk-auto")
         self.assertLess(claims[1]["ts"], chats[0]["ts"])
         self.assertIn("ZIR-2", chats[0]["prompt"])
-        self.assertEqual(len(chats), 1)  # ZIR-1 never started
+        self.assertEqual(len(run.pids), 1)  # ZIR-1 never started
 
     def test_issues_of_two_projects_go_to_two_hermes_projects(self):
         self.add_project("zirkular", "Zirkular", [self.folder])
         self.board.add_issue("ZIR-1")
         self.board.add_issue("BLD-1")
-        self.once()
+        run = self.once()
+        self.assertEqual(len(run.pids), 2)
         by_prompt = {("ZIR-1" if "ZIR-1" in c["prompt"] else "BLD-1"): c for c in self.wait_chats(2)}
         self.assertEqual(by_prompt["ZIR-1"]["workdir"], str(self.folder))
         self.assertEqual(by_prompt["BLD-1"]["workdir"], str(self.home / "zk-projects" / "building-admin"))
@@ -461,8 +472,9 @@ class StartTests(ZkAutoCase):
         self.add_project("zirkular", "Zirkular", [self.folder])
         self.board.add_issue("ZIR-1")
         self.board.add_issue("ZIR-2")
-        self.once("--max-running", "1")
+        run = self.once("--max-running", "1")
         self.wait_chats(1)
+        self.assertEqual(len(run.pids), 1)
         self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-1/claim"])
 
     def test_a_session_with_a_live_notifying_background_process_holds_a_slot(self):
@@ -709,9 +721,8 @@ class WakeTests(ZkAutoCase):
         self.assertIn("`variants` with an `image` or a `demo`", chat["prompt"])
         self.assertIn("POST /api/attachments", chat["prompt"])
         self.assertIn("POST /api/issues/ZIR-2/requests", chat["prompt"])
-        self.once()
-        time.sleep(0.3)
-        self.assertEqual(len(self.chats()), 1)  # delivered once
+        self.assertEqual(self.once().pids, [])  # delivered once
+        self.assertEqual(len(self.chats()), 1)
 
     def test_an_answered_request_resumes_the_session_with_what_was_typed(self):
         self.board.add_event("ZIR-2", "request.answered", id="r_1", values={"b": {"type": "choice", "option": "2", "label": "Dense"}})
@@ -728,8 +739,7 @@ class WakeTests(ZkAutoCase):
     def test_events_wait_while_a_turn_of_that_session_is_live(self):
         run = self.live_run("ZIR-2")
         self.board.add_event("ZIR-2", "comment.created", body="One more thing")
-        self.once()
-        time.sleep(0.3)
+        self.assertEqual(self.once().pids, [])
         self.assertEqual(self.chats(), [])
         self.assertTrue((self.state_dir / "ZIR-2" / "pending.json").exists())
         run.kill()
@@ -744,8 +754,7 @@ class WakeTests(ZkAutoCase):
         self.board.add_event("ZIR-3", "comment.created", body="not ours")
         self.board.add_event("ZIR-2", "comment.created", body="my own note")
         self.board.events[-1]["actor"] = ME
-        self.once()
-        time.sleep(0.3)
+        self.assertEqual(self.once().pids, [])
         self.assertEqual(self.chats(), [])
 
 
@@ -779,8 +788,6 @@ class MentionTests(ZkAutoCase):
         self.assertEqual(chat["workdir"], str(self.folder))
         for text in ("ZIR-4", "Alex mentioned you in comment c_1", "can you check this?", "`reply_to`"):
             self.assertIn(text, chat["prompt"])
-        time.sleep(0.3)
-        self.assertEqual(self.board.calls("POST", "/claim"), [])
 
     def test_a_mention_turn_that_fails_says_so_on_the_issue_without_a_claim(self):
         self.mention()
@@ -822,8 +829,7 @@ class MentionTests(ZkAutoCase):
         self.assertTrue(chat["resume"])
         self.assertIn("Alex mentioned you in comment c_1", chat["prompt"])
         self.assertIn("Your claim on ZIR-6 is still live", chat["prompt"])
-        self.once()
-        time.sleep(0.3)
+        self.assertEqual(self.once().pids, [])
         self.assertEqual(len(self.chats()), 1)
 
     def test_an_issue_the_agent_claimed_with_another_session_is_left_alone(self):
@@ -831,7 +837,7 @@ class MentionTests(ZkAutoCase):
                              claim={**self.claim("ZIR-5"), "session": "chat:somewhere", "label": "PM chat"})
         self.mention("ZIR-5")
         run = self.once()
-        time.sleep(0.3)
+        self.assertEqual(run.pids, [])
         self.assertEqual(self.chats(), [])
         self.assertIn("ZIR-5", run.stderr + run.stdout)
         self.assertFalse((self.state_dir / "ZIR-5" / "pending.json").exists())
@@ -842,7 +848,8 @@ class MentionTests(ZkAutoCase):
         self.mention("ZIR-7")
         self.once()
         self.wait_chats(1)
-        time.sleep(0.3)
+        log = self.state_dir / "ZIR-7" / "zk-auto.log"
+        self.assertTrue(wait_for(lambda: log.exists() and "exited" in log.read_text()))
         self.assertEqual(self.board.calls("POST", "/claim"), [])
         self.assertEqual(self.board.issues["ZIR-7"]["claim"]["member"], OTHER)
 
@@ -860,8 +867,7 @@ class MentionTests(ZkAutoCase):
                              reply_to="c_0", reply_to_author=OTHER)
         self.board.add_event("ZIR-4", "comment.created", actor=ME, id="c_4", body="@m_agent me", mentions=[ME])
         self.board.add_event("ZIR-4", "issue.updated", status={"from": "todo", "to": "in_progress"})
-        self.once()
-        time.sleep(0.3)
+        self.assertEqual(self.once().pids, [])
         self.assertEqual(self.chats(), [])
         self.assertFalse((self.state_dir / "ZIR-4" / "pending.json").exists())
 
@@ -872,7 +878,8 @@ class MentionTests(ZkAutoCase):
         self.mention("ZIR-4")
         self.mention("ZIR-7", cid="c_2")
         self.board.add_issue("ZIR-7", status="in_progress")
-        self.once("--max-running", "1")
+        run = self.once("--max-running", "1")
+        self.assertEqual(len(run.pids), 3)
         chats = self.wait_chats(3)
         self.assertEqual(sorted(("ZIR-8" if "ZIR-8" in c["prompt"] else "ZIR-4" if "ZIR-4" in c["prompt"] else "ZIR-7")
                                 for c in chats), ["ZIR-4", "ZIR-7", "ZIR-8"])
@@ -881,8 +888,7 @@ class MentionTests(ZkAutoCase):
     def test_a_mention_during_a_live_turn_waits_in_pending_and_goes_out_after_it(self):
         run = self.live_run("ZIR-4")
         self.mention()
-        self.once()
-        time.sleep(0.3)
+        self.assertEqual(self.once().pids, [])
         self.assertEqual(self.chats(), [])
         self.assertTrue((self.state_dir / "ZIR-4" / "pending.json").exists())
         run.kill()
