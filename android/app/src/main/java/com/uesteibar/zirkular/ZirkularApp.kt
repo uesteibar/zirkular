@@ -81,6 +81,13 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { layoutStore.save(pageScope, clean) }
     }
 
+    val savedShowSubIssues = MutableStateFlow(true)
+
+    fun persistShowSubIssues(show: Boolean) {
+        savedShowSubIssues.value = show
+        scope.launch { layoutStore.saveShowSubIssues(show) }
+    }
+
     /** The text of a `zirkular://pair` link that opened the app, until Connect takes it. */
     val pendingLink = MutableStateFlow<String?>(null)
 
@@ -99,6 +106,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         super.onCreate()
         registerForegroundObserver()
         scope.launch { savedLayouts.value = layoutStore.loadAll() }
+        scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
         scope.launch { sessions.start() }
         scope.launch {
             sessions.state.collect { state ->

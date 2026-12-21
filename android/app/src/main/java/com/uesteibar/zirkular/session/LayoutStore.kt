@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.session
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.uesteibar.zirkular.ui.lists.ALL_SCOPE
@@ -13,6 +14,7 @@ private const val LAYOUT_PREFIX = "layout:"
 private const val MY_KEY = "${LAYOUT_PREFIX}my"
 private const val ALL_KEY = "${LAYOUT_PREFIX}all"
 private const val PROJECT_PREFIX = "${LAYOUT_PREFIX}project:"
+private const val SHOW_SUB_ISSUES_KEY = "show_sub_issues"
 
 /**
  * Stable DataStore preference key for a page's layout choice.
@@ -36,8 +38,8 @@ fun sanitizeLayoutForPage(layout: ProjectLayout, pageScope: String): ProjectLayo
     if (pageScope == MY_SCOPE && layout == ProjectLayout.Board) ProjectLayout.List else layout
 
 /**
- * Persists per-page layout choices (My issues, each project id, All projects) across app restarts
- * in DataStore Preferences.
+ * Persists per-page layout choices (My issues, each project id, All projects) and display
+ * settings such as "show sub-issues" across app restarts in DataStore Preferences.
  */
 class LayoutStore(private val data: DataStore<Preferences>) {
     /** Reads every saved layout keyed by [layoutPrefKey]. */
@@ -63,5 +65,13 @@ class LayoutStore(private val data: DataStore<Preferences>) {
         val clean = sanitizeLayoutForPage(layout, pageScope)
         val prefKey = stringPreferencesKey(layoutPrefKey(pageScope))
         data.edit { it[prefKey] = clean.wire }
+    }
+
+    /** Whether lists show sub-issues; on unless the phone saved it off. */
+    suspend fun loadShowSubIssues(): Boolean =
+        data.data.first()[booleanPreferencesKey(SHOW_SUB_ISSUES_KEY)] ?: true
+
+    suspend fun saveShowSubIssues(show: Boolean) {
+        data.edit { it[booleanPreferencesKey(SHOW_SUB_ISSUES_KEY)] = show }
     }
 }

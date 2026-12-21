@@ -55,6 +55,8 @@ fun AppRoot(app: ZirkularApp) {
                             api = app.sessions.api,
                             savedLayouts = app.savedLayouts,
                             onPersistLayout = app::persistLayout,
+                            savedShowSubIssues = app.savedShowSubIssues,
+                            onPersistShowSubIssues = app::persistShowSubIssues,
                             onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
                             onSignOut = { app.scope.launch { app.sessions.signOut() } },
                             openIssue = issueLink,

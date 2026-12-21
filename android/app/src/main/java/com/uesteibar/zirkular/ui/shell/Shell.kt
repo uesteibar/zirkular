@@ -118,6 +118,8 @@ fun Shell(
     onSignOut: () -> Unit,
     savedLayouts: StateFlow<Map<String, ProjectLayout>> = remember { MutableStateFlow(emptyMap()) },
     onPersistLayout: (String, ProjectLayout) -> Unit = { _, _ -> },
+    savedShowSubIssues: StateFlow<Boolean> = remember { MutableStateFlow(true) },
+    onPersistShowSubIssues: (Boolean) -> Unit = {},
     openIssue: String? = null,
     onIssueOpened: () -> Unit = {},
     openLink: ShellLink? = null,
@@ -145,8 +147,17 @@ fun Shell(
     val toastState = rememberZkToastState()
     val ctxMenuState = rememberIssueContextMenuState()
     val persistedLayouts by savedLayouts.collectAsStateWithLifecycle()
-    val listsUi = remember { ListsUiState(initialLayouts = persistedLayouts, onPersistLayout = onPersistLayout) }
+    val persistedShowSubIssues by savedShowSubIssues.collectAsStateWithLifecycle()
+    val listsUi = remember {
+        ListsUiState(
+            initialLayouts = persistedLayouts,
+            onPersistLayout = onPersistLayout,
+            initialShowSubIssues = persistedShowSubIssues,
+            onPersistShowSubIssues = onPersistShowSubIssues,
+        )
+    }
     LaunchedEffect(persistedLayouts) { listsUi.hydrateLayouts(persistedLayouts) }
+    LaunchedEffect(persistedShowSubIssues) { listsUi.hydrateShowSubIssues(persistedShowSubIssues) }
     val recentItems = remember { RecentItemsStore() }
     var searchContext by remember { mutableStateOf(SearchContext()) }
     val inboxUi = remember { InboxUiState() }

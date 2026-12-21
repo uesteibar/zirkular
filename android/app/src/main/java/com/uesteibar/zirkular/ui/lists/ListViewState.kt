@@ -27,6 +27,8 @@ enum class ProjectLayout(val wire: String, val label: String) {
 class ListsUiState(
     initialLayouts: Map<String, ProjectLayout> = emptyMap(),
     private val onPersistLayout: (pageScope: String, layout: ProjectLayout) -> Unit = { _, _ -> },
+    initialShowSubIssues: Boolean = true,
+    private val onPersistShowSubIssues: (Boolean) -> Unit = {},
 ) {
     private var layoutByKey by mutableStateOf(initialLayouts)
 
@@ -39,9 +41,11 @@ class ListsUiState(
     var timelineNewestFirst by mutableStateOf(true)
         private set
 
-    /** Project, epic and all-projects pages list sub-issues; one setting for every page, for this session. */
-    var showSubIssues by mutableStateOf(true)
+    /** Project, epic and all-projects pages list sub-issues; one setting for every page, saved on this phone. */
+    var showSubIssues by mutableStateOf(initialShowSubIssues)
         private set
+
+    private var showSubIssuesTouched = false
 
     private var doneOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var canceledOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
@@ -118,6 +122,13 @@ class ListsUiState(
 
     fun toggleSubIssues() {
         showSubIssues = !showSubIssues
+        showSubIssuesTouched = true
+        onPersistShowSubIssues(showSubIssues)
+    }
+
+    /** Applies a saved value unless this session already toggled the setting. */
+    fun hydrateShowSubIssues(saved: Boolean) {
+        if (!showSubIssuesTouched) showSubIssues = saved
     }
 
     fun toggleTimelineOrder() {

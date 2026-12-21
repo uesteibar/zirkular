@@ -14,7 +14,9 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -74,5 +76,30 @@ class LayoutStoreTest {
         store.save(MY_SCOPE, ProjectLayout.Board)
         val ui = ListsUiState(initialLayouts = open().loadAll())
         assertEquals(ProjectLayout.List, ui.layoutFor(MY_SCOPE))
+    }
+
+    @Test
+    fun `show sub-issues setting is on by default and survives a restart`() = runBlocking {
+        val store = open()
+        assertTrue("default is on", store.loadShowSubIssues())
+        store.saveShowSubIssues(false)
+        assertFalse(open().loadShowSubIssues())
+        open().saveShowSubIssues(true)
+        assertTrue(open().loadShowSubIssues())
+    }
+
+    @Test
+    fun `show sub-issues setting stays out of saved layouts and hydrates the list state`() = runBlocking {
+        val store = open()
+        store.save(MY_SCOPE, ProjectLayout.Daily)
+        store.saveShowSubIssues(false)
+        val reloaded = open()
+        assertEquals(mapOf(layoutPrefKey(MY_SCOPE) to ProjectLayout.Daily), reloaded.loadAll())
+        val ui = ListsUiState(
+            initialLayouts = reloaded.loadAll(),
+            initialShowSubIssues = reloaded.loadShowSubIssues(),
+        )
+        assertEquals(ProjectLayout.Daily, ui.layoutFor(MY_SCOPE))
+        assertFalse(ui.showSubIssues)
     }
 }

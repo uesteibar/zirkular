@@ -88,10 +88,24 @@ class ListsBehaviorTest {
 
     @Test
     fun showSubIssuesIsOnUntilToggled() {
-        val state = ListsUiState()
+        val persisted = mutableListOf<Boolean>()
+        val state = ListsUiState(onPersistShowSubIssues = { persisted.add(it) })
         assertTrue(state.showSubIssues)
         state.toggleSubIssues()
         assertFalse(state.showSubIssues)
+        assertEquals(listOf(false), persisted)
+    }
+
+    @Test
+    fun savedShowSubIssuesHydratesUnlessTheSessionAlreadyToggledIt() {
+        val untouched = ListsUiState()
+        untouched.hydrateShowSubIssues(false)
+        assertFalse(untouched.showSubIssues)
+
+        val toggled = ListsUiState()
+        toggled.toggleSubIssues()
+        toggled.hydrateShowSubIssues(true)
+        assertFalse("a late load does not undo this session's toggle", toggled.showSubIssues)
     }
 
     @Test
