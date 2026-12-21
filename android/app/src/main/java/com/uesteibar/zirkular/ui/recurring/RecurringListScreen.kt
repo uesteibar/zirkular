@@ -39,6 +39,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.projectRecurrences
 import com.uesteibar.zirkular.ui.components.ZkAction
+import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
@@ -230,7 +231,7 @@ private fun RecurringRow(
         }
         if (canWrite) {
             Box {
-                ZkIconButton(ZkIcons.Ellipsis, "More", { menu = true })
+                ZkIconButton(ZkIcons.Ellipsis, "More", { menu = true }, look = ZkButtonLook.Plain, size = 40.dp, iconSize = 18.dp, tint = c.t2)
                 RecurrenceMenu(menu, { menu = false }, rec.paused, onPaused, onDelete)
             }
         } else {
