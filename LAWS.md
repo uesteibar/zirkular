@@ -208,6 +208,7 @@ Rules that no change may break. Each law has a property test in
     Needs you shows: the unread notifications on an issue and the requests to
     them still pending there. They get one push per issue, replaced in place,
     and it counts exactly those items, less any kind the human switched off.
+    A tap opens what the newest of them is: the request itself, else the issue.
     Something new from someone else shows. Their own actions never do, and
     agents get no pushes. Quiet hours hold a push and never drop it: when the
     window ends, every issue that still has something new open shows once.

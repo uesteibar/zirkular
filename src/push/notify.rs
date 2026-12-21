@@ -270,8 +270,7 @@ fn shown(
     let newest = items.last().expect("a show has an open item");
     let title = store.issue(issue)?.map(|i| i.title).unwrap_or_default();
     let (kind, open) = match &newest.kind {
-        OpenItemKind::Request(id) if items.len() == 1 => (Kind::Request, Open::Request(id.clone())),
-        OpenItemKind::Request(_) => (Kind::Request, Open::Issue(issue.to_string())),
+        OpenItemKind::Request(id) => (Kind::Request, Open::Request(id.clone())),
         OpenItemKind::Notification(NotificationKind::Reply) => {
             (Kind::Reply, Open::Issue(issue.to_string()))
         }
@@ -604,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_item_counts_and_opens_the_issue() {
+    fn a_mention_after_a_request_opens_the_issue() {
         let team = Team::new();
         ask(&team, &team.ana, "Which name?", T0);
         sent(&team, T0);
@@ -615,6 +614,35 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].count, 2);
         assert_eq!(out[0].open, Open::Issue(team.issue.clone()));
+    }
+
+    #[test]
+    fn two_requests_open_the_newest_one() {
+        let team = Team::new();
+        ask(&team, &team.ana, "Which name?", T0);
+        sent(&team, T0);
+        let newest = ask(&team, &team.ana, "And the colour?", LATER);
+
+        let out = shows(&team, LATER);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].count, 2);
+        assert_eq!(out[0].open, Open::Request(newest));
+    }
+
+    #[test]
+    fn answering_the_newest_request_opens_the_remaining_one_silently() {
+        let team = Team::new();
+        let first = ask(&team, &team.ana, "Which name?", T0);
+        let second = ask(&team, &team.ana, "And the colour?", T0);
+        sent(&team, T0);
+        answer(&team, &team.ana, &second, LATER);
+
+        let out = shows(&team, LATER);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].count, out[0].alert), (1, false));
+        assert_eq!(out[0].open, Open::Request(first));
     }
 
     #[test]

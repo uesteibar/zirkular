@@ -35,7 +35,7 @@ use zirkular::model::{
     RecurrencePatch, Relation, Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS,
     DEFAULT_TZ, GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
 };
-use zirkular::push::payload::Message;
+use zirkular::push::payload::{Message, Open};
 use zirkular::push::{notify, quiet};
 use zirkular::store::{IssueFilter, Snapshot, SqliteStore, Store};
 use zirkular::Error;
@@ -4364,6 +4364,8 @@ struct Opened {
     seq: i64,
     by: String,
     toggle: Toggle,
+    /// The request, when it is one: a tap on the push opens it.
+    request: Option<String>,
 }
 
 /// What a human has open on each issue they may see, by law 28: the requests
@@ -4393,23 +4395,27 @@ fn open_model(world: &Snapshot, log: &[Event], member: &str) -> BTreeMap<String,
                 Toggle::Mentions
             };
             (e.seq > marks.get(key.as_str()).copied().unwrap_or(0))
-                .then(|| (key, e.actor.clone(), toggle))
+                .then(|| (key, e.actor.clone(), toggle, None))
         } else if e.kind == events::REQUEST_CREATED {
             world
                 .requests
                 .iter()
                 .find(|r| e.payload["id"] == r.id.as_str())
                 .filter(|r| r.to == member && r.state == RequestState::Pending)
-                .map(|r| (r.issue_key.clone(), r.from.clone(), Toggle::Requests))
+                .map(|r| {
+                    let id = Some(r.id.clone());
+                    (r.issue_key.clone(), r.from.clone(), Toggle::Requests, id)
+                })
         } else {
             None
         };
-        if let Some((key, by, toggle)) = opened {
+        if let Some((key, by, toggle, request)) = opened {
             if may_see_issue(world, member, &key) {
                 open.entry(key).or_default().push(Opened {
                     seq: e.seq,
                     by,
                     toggle,
+                    request,
                 });
             }
         }
@@ -4498,6 +4504,16 @@ impl Pushes {
                         return Err(format!(
                             "showed {issue} to {member} counting {}, with {items:?} open",
                             show.count
+                        ));
+                    }
+                    let tap = match items.last().and_then(|i| i.request.clone()) {
+                        Some(request) => Open::Request(request),
+                        None => Open::Issue(issue.to_string()),
+                    };
+                    if show.open != tap {
+                        return Err(format!(
+                            "a tap on {issue} opens {:?} for {member}, with {items:?} open",
+                            show.open
                         ));
                     }
                     if items.iter().all(|i| i.by == member) {
