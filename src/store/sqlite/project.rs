@@ -299,7 +299,10 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                  WHERE id = ?1",
                 params![r.id],
             )?;
-            conn.execute("DELETE FROM deleted_recurrences WHERE id = ?1", params![r.id])?;
+            conn.execute(
+                "DELETE FROM deleted_recurrences WHERE id = ?1",
+                params![r.id],
+            )?;
         }
         events::LABEL_CREATED => {
             let p: LabelCreated = serde_json::from_value(event.payload.clone())?;
