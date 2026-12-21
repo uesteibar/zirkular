@@ -10,10 +10,15 @@ import com.uesteibar.zirkular.api.LinkRelation
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.MemberPatch
 import com.uesteibar.zirkular.api.NewIssue
+import com.uesteibar.zirkular.api.NewRecurrence
 import com.uesteibar.zirkular.api.ProjectPatch
+import com.uesteibar.zirkular.api.RecurrencePatch
+import com.uesteibar.zirkular.api.RecurrencePreview
+import com.uesteibar.zirkular.api.RecurrenceRead
 import com.uesteibar.zirkular.api.ResolveOutcome
 import com.uesteibar.zirkular.api.ResolveRequestBody
 import com.uesteibar.zirkular.api.ZirkularApi
+import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.api.toIssuePatch
 import com.uesteibar.zirkular.model.IssueStatus
 import kotlinx.coroutines.CompletableDeferred
@@ -35,6 +40,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.concurrent.ConcurrentHashMap
@@ -615,6 +621,79 @@ class ReplicaWrites(
         )
     }
 
+    // ---- Recurrences ----
+
+    /**
+     * Makes a recurrence, or with `from_issue` makes that issue its first copy. Answers once the replica holds
+     * it, so a screen that opens on it finds it.
+     */
+    suspend fun createRecurrence(projectId: String, body: NewRecurrence): WriteResult<RecurrenceRead> =
+        store.commit(emptyList()) { creds ->
+            ensureLabels(creds, body.labels.orEmpty())
+            val answer = api.createRecurrence(creds, projectId, body)
+            store.awaitBase { answer.recurrence.id in it.recurrences }
+            WrittenOutcome(answer.recurrence, answer.events)
+        }
+
+    /**
+     * Shows the change at once and sends only what changed. [preview] is what the Repeat sheet read of a new
+     * `text`, so its sentence shows before the server answers. The answer may leave its events to the log:
+     * then the local change stays until the confirmed state shows it, so nothing flickers back.
+     */
+    suspend fun updateRecurrence(id: String, patch: RecurrencePatch, preview: RecurrencePreview? = null): WriteResult<Unit> {
+        val r = view().recurrences[id] ?: return WriteResult.Refused(RECURRENCE_GONE)
+        val delta = recurrenceDelta(r, patch, preview)
+        if (delta.size == 1) return WriteResult.Ok(Unit, emptyList())
+        val local = listOf(localEvent(actorId(), Kind.RECURRENCE_UPDATED, null, delta, store.now()))
+        return store.commit(local) { creds ->
+            ensureLabels(creds, patch.labels.orEmpty())
+            val answer = api.updateRecurrence(creds, id, patch)
+            if (answer.events.isEmpty()) store.awaitBase { patch.shownIn(it.recurrences[id]) }
+            WrittenOutcome(Unit, answer.events)
+        }
+    }
+
+    suspend fun setRecurrencePaused(id: String, paused: Boolean): WriteResult<Unit> =
+        updateRecurrence(id, RecurrencePatch(paused = paused))
+
+    /** It leaves every list and Daily at once and the DELETE goes out. Undo restores it, once the delete is in. */
+    fun deleteRecurrence(scope: CoroutineScope, id: String): UndoableWrite<Unit>? {
+        val r = view().recurrences[id] ?: return null
+        val definition = ZkJson.encodeToJsonElement(Recurrence.serializer(), r).jsonObject
+        val sent = scope.async {
+            store.commit(listOf(localEvent(actorId(), Kind.RECURRENCE_DELETED, null, definition, store.now()))) { creds ->
+                deleteOrGone { api.deleteRecurrence(creds, id) }
+                store.awaitBase { id !in it.recurrences }
+                WrittenOutcome(Unit, emptyList())
+            }
+        }
+        return UndoableWrite(
+            message = recurrenceDeletedMessage(r.template.title),
+            sent = sent,
+            onUndo = { prior ->
+                val local = listOf(localEvent(actorId(), Kind.RECURRENCE_RESTORED, null, definition, store.now()))
+                store.commitAfter(first = { prior.await() }, local = local) { creds ->
+                    val answer = api.restoreRecurrence(creds, id)
+                    if (answer.events.isEmpty()) store.awaitBase { id in it.recurrences }
+                    WrittenOutcome(Unit, answer.events)
+                }
+            },
+        )
+    }
+
+    /** The labels a write names must exist: those the replica does not know are made first. */
+    private suspend fun ensureLabels(creds: Credentials, names: List<String>) {
+        for (name in names) {
+            if (name in view().labels) continue
+            try {
+                api.createLabel(creds, name)
+            } catch (e: ApiException) {
+                // Made by someone else a moment ago: fine, use it.
+                if (e.status != 409) throw e
+            }
+        }
+    }
+
     private suspend fun deleteOrGone(block: suspend () -> Unit) {
         try {
             block()
@@ -674,6 +753,11 @@ class ReplicaWrites(
 }
 
 /** A write already in flight, paired with its toast message and a real inverse Undo write. */
+/** What the Undo toast of a deleted recurring issue says. */
+fun recurrenceDeletedMessage(title: String): String = "Deleted “$title” · its copies stay"
+
+private const val RECURRENCE_GONE = "This recurring issue is gone"
+
 class UndoableWrite<T>(
     val message: String,
     private val sent: Deferred<WriteResult<T>>,
