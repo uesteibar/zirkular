@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Today widget (ZIR-168): header, then the rows, or the empty or signed-out message. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@android:id/background"
     style="@style/TodayWidgetCard"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:orientation="vertical">
 
     <LinearLayout
         android:id="@+id/widget_header"
@@ -18,9 +20,11 @@
             android:id="@+id/widget_date"
             style="@style/TodayWidgetDate" />
 
+        <!-- Its description is set in code, with the click. -->
         <ImageView
             android:id="@+id/widget_new_issue"
-            style="@style/TodayWidgetPlus" />
+            style="@style/TodayWidgetPlus"
+            tools:ignore="ContentDescription" />
     </LinearLayout>
 
     <!-- The list wraps its rows, so a tap below the last one lands here and opens the app. -->

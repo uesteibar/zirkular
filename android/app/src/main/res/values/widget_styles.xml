@@ -5,7 +5,6 @@
     <style name="TodayWidgetCard">
         <item name="android:background">@drawable/widget_background</item>
         <item name="android:clipToOutline">true</item>
-        <item name="android:orientation">vertical</item>
     </style>
 
     <style name="TodayWidgetHeader">
