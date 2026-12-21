@@ -42,9 +42,10 @@ nothing.
 Usage limit: when a turn exits non-zero and its last result record shows the model provider's rate
 or usage limit (HTTP 429, "rate limit", "usage limit", "spend limit"), zk-auto does not fail the turn.
 The issue keeps its claim, zk-auto comments once, saves the prompt of the turn, and the whole profile
-waits: no start, wake or mention answer until the limit resets (the time the harness gives, else 15, 30,
-60, then every 120 minutes). Events still pile up in each issue's pending.json, claims are renewed on every
-pass, and Done sessions are still archived. Then the turn runs again, first, with the events that came in.
+waits: no start, wake or mention answer until the limit resets (the time the harness gives plus a minute,
+else 15, 30, 60, then every 120 minutes). Events still pile up in each issue's pending.json, claims are
+renewed once they are half way to expiring, and Done sessions are still archived. Then the turn runs
+again, first, with the events that came in.
 A mention turn waits the same way, without a claim. An issue that is Done, Canceled or in Backlog, or no
 longer holds this session's claim, drops its retry; a paused one keeps it until it is resumed. State:
 limit.json in the state dir, retry.json and retry-prompt.md in the issue folder. Any other non-zero exit
@@ -112,6 +113,7 @@ ROUTER_REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 LIMIT_FILE, LIMIT_LOCK = "limit.json", "limit.lock"  # in the state dir: the wait of the whole profile
 RETRY_FILE, RETRY_PROMPT = "retry.json", "retry-prompt.md"  # in an issue folder: the turn that hit the limit
 LIMIT_BACKOFF = (15 * 60, 30 * 60, 60 * 60, 120 * 60)  # seconds, when the harness gives no reset time; the last repeats
+LIMIT_MARGIN = 60  # seconds added to a reset time the harness gave: the provider may lag by a few
 RETRY_DROP_STATUSES = ("done", "canceled", "backlog")
 PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project zk-auto creates
 
@@ -1001,7 +1003,7 @@ def extend_limit(args, key, resets_at, reason, now):
         attempt = 1 if not old else int(old.get("attempt") or 1) + (0 if waiting else 1)
         known = bool(resets_at and resets_at > now)
         if known:
-            until = resets_at
+            until = resets_at + LIMIT_MARGIN
         elif waiting:
             until = old["until"]
         else:
@@ -1034,7 +1036,7 @@ def hold_for_limit(args, board, key, resets_at, result, run_dir):
     limit, first, known = extend_limit(args, key, resets_at, excerpt(result.get("error") or result.get("text"), 120), now)
     if not first:
         return
-    when = f" (resets {clock(limit['until'], now)})" if known else ""
+    when = f" (resets {clock(limit['until'] - LIMIT_MARGIN, now)})" if known else ""
     again = ("runs this turn again then" if known
              else f"tries again in {max(1, round((limit['until'] - now) / 60))} min")
     try:
@@ -1045,27 +1047,35 @@ def hold_for_limit(args, board, key, resets_at, result, run_dir):
 
 
 def retry_state(args, board, key, retry):
-    """("ready" | "paused" | "drop", why) for the saved turn of ``key``. A paused issue keeps its
-    retry; one a person moved out of the work, or whose claim this session lost, does not."""
+    """("ready" | "paused" | "drop", why, claim) for the saved turn of ``key``. A paused issue keeps
+    its retry; one a person moved out of the work, or whose claim this session lost, does not.
+    ``claim`` is the claim the issue carries now."""
     if not (args.state_dir / key / str(retry.get("prompt") or RETRY_PROMPT)).is_file():
-        return "drop", "its saved prompt is gone"
+        return "drop", "its saved prompt is gone", {}
     try:
         issue = (board.call("GET", f"/api/issues/{key}") or {}).get("issue") or {}
     except ApiError as e:
         if e.status == 404:
-            return "drop", "the issue is gone"
+            return "drop", "the issue is gone", {}
         raise
-    if issue.get("status") in RETRY_DROP_STATUSES:
-        return "drop", f"the issue is in {STATUS_LABELS[issue['status']]}"
     claim = issue.get("claim") or {}
+    if issue.get("status") in RETRY_DROP_STATUSES:
+        return "drop", f"the issue is in {STATUS_LABELS[issue['status']]}", claim
     if retry.get("claimed") and (claim.get("session") != session_id(args, key) or claim.get("stale")):
-        return "drop", "this session no longer holds the claim"
-    return ("paused", None) if issue.get("paused_at") else ("ready", None)
+        return "drop", "this session no longer holds the claim", claim
+    return ("paused" if issue.get("paused_at") else "ready"), None, claim
 
 
-def settle_retries(args, board, dry):
+def claim_needs_renewal(claim, now):
+    """True when the claim expires within half its TTL (``expires_at`` is epoch ms), or says nothing."""
+    expires_at = claim.get("expires_at")
+    return not isinstance(expires_at, (int, float)) or expires_at / 1000 - now < CLAIM_TTL / 2
+
+
+def settle_retries(args, board, dry, now):
     """Drop the saved turns that no longer apply and renew the claim of the others that keep one
-    (a long wait must not let it lapse). Changes nothing when ``dry``.
+    once it is half way to expiring (a long wait must not let it lapse, and every renewal is an event
+    on the issue). Changes nothing when ``dry``.
     Returns ({key: (retry, state)}, {key: why dropped})."""
     kept, dropped = {}, {}
     if not args.state_dir.is_dir():
@@ -1075,7 +1085,7 @@ def settle_retries(args, board, dry):
         if not isinstance(retry, dict):
             continue
         key = d.name
-        state, why = retry_state(args, board, key, retry)
+        state, why, claim = retry_state(args, board, key, retry)
         if state == "drop":
             dropped[key] = why
             if not dry:
@@ -1083,7 +1093,7 @@ def settle_retries(args, board, dry):
                 log(f"{key}: not running the turn again after the usage limit: {why}")
             continue
         kept[key] = (retry, state)
-        if retry.get("claimed") and not dry:
+        if retry.get("claimed") and not dry and claim_needs_renewal(claim, now):
             try:
                 board.call("POST", f"/api/issues/{key}/claim",
                            {"session": session_id(args, key), "label": args.label, "ttl_secs": CLAIM_TTL})
@@ -1215,7 +1225,7 @@ def one_pass(args, board, harness, dry=False):
     busy = (live & set(claimed)) | watch            # a turn that only answers a mention takes no slot
     limit = read_limit(args)
     hold = bool(limit and limit["until"] > now)     # the usage limit: nothing starts, wakes or answers
-    retries, dropped = settle_retries(args, board, dry)
+    retries, dropped = settle_retries(args, board, dry, now)
     waiting = [i for i in waiting if i["key"] not in retries]  # its saved turn runs first
     free = 0 if hold else max(0, args.max_running - len(busy))
     # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
@@ -1292,7 +1302,7 @@ def one_pass(args, board, harness, dry=False):
         return
     for key in again:
         run_again(args, board, key, pending.get(key, []) + [e["line"] for e in mentions.get(key, [])])
-    end_limit_wait(args, limit, hold, again, queued_again, live)
+    end_limit_wait(args, limit, hold, again, queued_again, live, now)
     for key in woken:
         wake(args, board, key, pending[key])
     started = len(woken) + len(again)
@@ -1310,20 +1320,29 @@ def one_pass(args, board, harness, dry=False):
     return started
 
 
-def end_limit_wait(args, limit, hold, again, queued_again, live):
+def end_limit_wait(args, limit, hold, again, queued_again, live, now):
     """Once the wait is over, remember the turns run again (limit.json keeps ``retrying``), and remove
-    the file when none is left to run or live: a hit of a later turn then starts a new wait."""
+    the file when none is left to run or live: a hit of a later turn then starts a new wait.
+
+    ``limit`` is what this pass read. A retried turn that hit the limit again writes a new wait from
+    its own process meanwhile: under the lock the file is read again and left alone when it is not the
+    wait this pass read, or has not ended."""
     if not limit or hold:
         return
-    retrying = limit.get("retrying")
-    if retrying is None:
-        log(f"usage limit wait is over (attempt {limit.get('attempt')}); running {len(again) + len(queued_again)} "
-            f"saved turn(s) again")
-    retrying = sorted(set(retrying or []) | set(again))
-    if again or queued_again or live & set(retrying):
-        write_json(args.state_dir / LIMIT_FILE, {**limit, "retrying": retrying})
-    else:
-        (args.state_dir / LIMIT_FILE).unlink(missing_ok=True)
+    with open(args.state_dir / LIMIT_LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = read_limit(args)
+        if current != limit or current["until"] > now:
+            return
+        retrying = limit.get("retrying")
+        if retrying is None:
+            log(f"usage limit wait is over (attempt {limit.get('attempt')}); running "
+                f"{len(again) + len(queued_again)} saved turn(s) again")
+        retrying = sorted(set(retrying or []) | set(again))
+        if again or queued_again or live & set(retrying):
+            write_json(args.state_dir / LIMIT_FILE, {**limit, "retrying": retrying})
+        else:
+            (args.state_dir / LIMIT_FILE).unlink(missing_ok=True)
 
 
 def describe_target(harness, project_name):

@@ -253,7 +253,7 @@ class FakeBoard:
                 # Like the server: a renewal without a url keeps the held one.
                 url = body.get("url") or (held or {}).get("url")
                 issue["claim"] = {"member": ME, "session": body["session"], "label": body["label"], "url": url,
-                                  "stale": False}
+                                  "stale": False, "expires_at": int((time.time() + body["ttl_secs"]) * 1000)}
                 return 200, {"issue": issue}
             if path.endswith("/claim") and method == "DELETE":
                 issue["claim"] = None
@@ -1087,14 +1087,17 @@ class UsageLimitTests(ZkAutoCase):
         self.assertIn("look", (self.state_dir / "ZIR-3" / "pending.json").read_text())
         self.assertNotIn("waiting for a free slot", run.stdout)
 
-    def test_the_claim_is_renewed_on_every_pass_of_the_wait(self):
+    def test_the_claim_is_renewed_once_while_many_passes_wait_and_again_when_it_nears_its_end(self):
         self.hit()
         before = len(self.renewals())
+        for _ in range(3):
+            self.once()
+        self.assertEqual(len(self.renewals()), before)  # 24 h left: no renewal, no event on the issue
+        self.board.issues["ZIR-1"]["claim"]["expires_at"] = int((time.time() + 11 * 3600) * 1000)
         self.once()
         self.once()
         renewals = self.renewals()[before:]
-        self.assertEqual([r["body"] for r in renewals],
-                         [{"session": "hermes:ZIR-1", "label": "zk-auto", "ttl_secs": 24 * 3600}] * 2)
+        self.assertEqual([r["body"] for r in renewals], [{"session": "hermes:ZIR-1", "label": "zk-auto", "ttl_secs": 24 * 3600}])
         self.assertEqual(self.board.calls("DELETE", "/claim"), [])
 
     def test_the_turn_runs_again_after_the_wait_first_and_with_the_events_that_came_in(self):
@@ -1189,6 +1192,7 @@ class UsageLimitTests(ZkAutoCase):
         self.hit()
         self.end_wait()
         self.board.issues["ZIR-1"]["paused_at"] = 1
+        self.board.issues["ZIR-1"]["claim"]["expires_at"] = int((time.time() + 3600) * 1000)
         before = len(self.renewals())
         self.assertEqual(self.once().pids, [])
         self.assertEqual(len(self.chats()), 1)
@@ -1252,11 +1256,39 @@ class UsageLimitTests(ZkAutoCase):
         now = 1_000_000.0
         with contextlib.redirect_stdout(io.StringIO()):
             limit, first, known = zk.extend_limit(args, "ZIR-1", now + 7200, "429", now)
-            self.assertEqual((limit["attempt"], limit["until"], first, known), (1, now + 7200, True, True))
+            self.assertEqual((limit["attempt"], limit["until"], first, known), (1, now + 7200 + 60, True, True))
             limit, first, known = zk.extend_limit(args, "ZIR-2", None, "429", now + 60)
-            self.assertEqual((limit["attempt"], limit["until"], first, known), (1, now + 7200, True, False))
+            self.assertEqual((limit["attempt"], limit["until"], first, known), (1, now + 7200 + 60, True, False))
             limit, first, _ = zk.extend_limit(args, "ZIR-2", None, "429", now + 90)
             self.assertEqual((limit["attempt"], first, limit["notified"]), (1, False, ["ZIR-1", "ZIR-2"]))
+
+    def test_a_reset_time_the_harness_gave_gets_a_minute_of_margin_and_the_comment_keeps_the_providers_time(self):
+        zk = mod_for_unit_tests()
+        args = type("A", (), {"state_dir": self.state_dir})()
+        self.state_dir.mkdir(parents=True)
+        now = 1_000_000.0
+        with contextlib.redirect_stdout(io.StringIO()):
+            limit, _, _ = zk.extend_limit(args, "ZIR-1", now + 600, "429", now)
+        self.assertEqual(limit["until"], now + 660)
+        self.assertEqual(zk.clock(limit["until"] - zk.LIMIT_MARGIN, now), zk.clock(now + 600, now))
+
+    def test_a_wait_that_a_retried_turn_wrote_while_the_pass_ran_survives_the_end_of_the_old_one(self):
+        zk = mod_for_unit_tests()
+        args = type("A", (), {"state_dir": self.state_dir})()
+        self.state_dir.mkdir(parents=True)
+        now = 1_000_000.0
+        old = {"until": now - 1, "reason": "429", "attempt": 1, "key": "ZIR-1", "notified": ["ZIR-1"]}
+        zk.write_json(self.state_dir / "limit.json", old)
+        read_at_the_start = zk.read_limit(args)
+        with contextlib.redirect_stdout(io.StringIO()):
+            limit, _, _ = zk.extend_limit(args, "ZIR-1", None, "429", now)  # the retry hit it again
+            zk.end_limit_wait(args, read_at_the_start, False, [], [], set(), now)
+        self.assertEqual(zk.read_limit(args), limit)
+        self.assertEqual((limit["attempt"], limit["until"]), (2, now + 1800))
+        with contextlib.redirect_stdout(io.StringIO()):  # and the end of a wait nothing changed still removes it
+            zk.write_json(self.state_dir / "limit.json", old)
+            zk.end_limit_wait(args, zk.read_limit(args), False, [], [], set(), now)
+        self.assertIsNone(zk.read_limit(args))
 
     def test_without_a_reset_time_the_wait_backs_off_15_30_60_then_every_120_minutes(self):
         zk = mod_for_unit_tests()
