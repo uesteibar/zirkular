@@ -407,11 +407,24 @@ mod tests {
 
     #[test]
     fn a_claim_logged_before_urls_existed_still_replays() {
-        let old = serde_json::json!({
-            "member": "m_1", "session": "s", "label": null, "expires_at": 5
-        });
-        let claimed: crate::events::IssueClaimed = serde_json::from_value(old).unwrap();
-        assert_eq!(claimed.url, None);
+        let team = Team::new();
+        team.run(
+            &team.agent(),
+            claim_with_url(&team, "s1", Some("https://example.test/chat/1")),
+            T0,
+        )
+        .unwrap();
+        team.store
+            .raw_exec_for_tests(
+                "DROP TRIGGER events_no_update;
+                 UPDATE events SET payload = json_remove(payload, '$.url') WHERE kind = 'issue.claimed'",
+            )
+            .unwrap();
+
+        team.store.rebuild_projections().unwrap();
+
+        let claim = held(&team).expect("the claim replays");
+        assert_eq!((claim.session.as_str(), claim.url), ("s1", None));
     }
 
     #[test]
