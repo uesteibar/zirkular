@@ -1,0 +1,77 @@
+package com.uesteibar.zirkular.push
+
+import com.uesteibar.zirkular.api.ZkJson
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+
+/** What the newest open item on an issue is (wire section 4, `newest.kind`). */
+enum class PushKind(val wire: String) {
+    Request("request"),
+    Mention("mention"),
+    Reply("reply"),
+}
+
+data class PushNewest(val kind: PushKind, val actor: String, val text: String)
+
+/** Where a tap goes: the issue, or its one open request. */
+sealed interface PushOpen {
+    data class Issue(val key: String) : PushOpen
+    data class Request(val id: String) : PushOpen
+}
+
+/** A decoded push (wire section 4). */
+sealed interface PushMessage {
+    data class Show(
+        val issue: String,
+        val title: String,
+        val count: Int,
+        val alert: Boolean,
+        val newest: PushNewest,
+        val open: PushOpen,
+    ) : PushMessage
+
+    data class Clear(val issue: String) : PushMessage
+}
+
+object PushPayload {
+    private const val VERSION = 1
+    private const val TYPE_SHOW = "show"
+    private const val TYPE_CLEAR = "clear"
+
+    /** The message, or null for anything this build does not understand: an unknown version or type, or damage. */
+    fun parse(text: String): PushMessage? {
+        val root = runCatching { ZkJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
+        if (root.int("v") != VERSION) return null
+        return when (root.text("type")) {
+            TYPE_SHOW -> show(root)
+            TYPE_CLEAR -> root.text("issue")?.let { PushMessage.Clear(it) }
+            else -> null
+        }
+    }
+
+    private fun show(root: JsonObject): PushMessage.Show? {
+        val newest = root.obj("newest") ?: return null
+        val kind = PushKind.entries.firstOrNull { it.wire == newest.text("kind") } ?: return null
+        val open = root.obj("open")
+        return PushMessage.Show(
+            issue = root.text("issue") ?: return null,
+            title = root.text("title") ?: return null,
+            count = root.int("count") ?: return null,
+            alert = root.bool("alert") ?: return null,
+            newest = PushNewest(kind, newest.text("actor") ?: return null, newest.text("text") ?: return null),
+            open = open?.text("request")?.let { PushOpen.Request(it) }
+                ?: open?.text("issue")?.let { PushOpen.Issue(it) }
+                ?: return null,
+        )
+    }
+
+    private fun JsonObject.prim(name: String): JsonPrimitive? = this[name] as? JsonPrimitive
+    private fun JsonObject.text(name: String): String? = prim(name)?.takeIf { it.isString }?.content
+    private fun JsonObject.int(name: String): Int? = prim(name)?.intOrNull
+    private fun JsonObject.bool(name: String): Boolean? = prim(name)?.booleanOrNull
+    private fun JsonObject.obj(name: String): JsonObject? = (this[name] as? JsonElement) as? JsonObject
+}
