@@ -1,0 +1,93 @@
+package com.uesteibar.zirkular.widget
+
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.replica.isClosed
+import com.uesteibar.zirkular.replica.issuesOf
+import com.uesteibar.zirkular.ui.daily.DailyGrouping
+import com.uesteibar.zirkular.ui.daily.DoneToggle
+import com.uesteibar.zirkular.ui.daily.buildDailyDayContent
+import com.uesteibar.zirkular.ui.daily.dailyOverdueLabel
+import com.uesteibar.zirkular.ui.daily.doneToggle
+import java.time.LocalDate
+
+/** How long a checked row stays in the widget, checked and struck; a second tap in that time takes the check back. */
+const val CHECK_WINDOW_MS = 3_000L
+
+const val OVERDUE_GROUP_LABEL = "Overdue"
+private const val OVERDUE_GROUP_ID = "overdue"
+
+/** A row checked in the widget: the issue as it was before the check, and when. */
+data class WidgetCheck(val before: Issue, val atMs: Long)
+
+/** What a tap on a row's round check does in the widget: send the move, or open the issue when it needs a sheet. */
+enum class CheckAction { Toggle, OpenIssue }
+
+sealed interface TodayWidgetItem {
+    data class Header(val id: String, val label: String, val count: Int, val projectId: String?, val strong: Boolean) : TodayWidgetItem
+
+    data class Row(val issue: Issue, val dueLabel: String?, val checked: Boolean, val check: CheckAction) : TodayWidgetItem
+}
+
+data class TodayWidgetContent(val items: List<TodayWidgetItem>) {
+    val isEmpty: Boolean get() = items.isEmpty()
+}
+
+private fun activeChecks(checks: Map<String, WidgetCheck>, nowMs: Long): Map<String, WidgetCheck> =
+    checks.filterValues { nowMs - it.atMs < CHECK_WINDOW_MS }
+
+/**
+ * My Daily for [today], as the widget shows it: the groups Daily builds with Project grouping and done hidden,
+ * from my issues only. A row checked in the widget keeps its place, as it was, until its window ends.
+ */
+fun todayWidgetContent(
+    view: Replica,
+    me: String,
+    today: LocalDate,
+    checks: Map<String, WidgetCheck>,
+    nowMs: Long,
+): TodayWidgetContent {
+    val active = activeChecks(checks, nowMs)
+    val myIssues = issuesOf(view)
+        .map { active[it.key]?.before ?: it }
+        .filter { it.assigneeId == me }
+    val day = buildDailyDayContent(myIssues, view, me, today, today, DailyGrouping.Project, showDone = false)
+
+    fun row(shown: Issue, dueLabel: String?): TodayWidgetItem.Row {
+        val current = view.issues.getValue(shown.key)
+        val toggle = doneToggle(view, current, me, active[shown.key]?.before?.status)
+        val check = if (toggle is DoneToggle.Send) CheckAction.Toggle else CheckAction.OpenIssue
+        return TodayWidgetItem.Row(shown, dueLabel, checked = shown.key in active, check = check)
+    }
+
+    val items = buildList {
+        if (day.overdue.isNotEmpty()) {
+            add(TodayWidgetItem.Header(OVERDUE_GROUP_ID, OVERDUE_GROUP_LABEL, day.overdue.size, projectId = null, strong = true))
+            day.overdue.forEach { add(row(it, it.dueDate?.let { due -> dailyOverdueLabel(due, today) })) }
+        }
+        day.groups.forEach { group ->
+            add(TodayWidgetItem.Header(group.id, group.label.orEmpty(), group.issues.size, group.projectId, strong = false))
+            group.issues.forEach { add(row(it, dueLabel = null)) }
+        }
+    }
+    return TodayWidgetContent(items)
+}
+
+/** The outcome of a tap on a row's check: the move to make, and the checks after it. */
+data class CheckTap(val toggle: DoneToggle, val checks: Map<String, WidgetCheck>)
+
+/**
+ * A tap on [key]'s check. An open issue is checked (remembered as it was, for [CHECK_WINDOW_MS]); a tap on a
+ * row checked inside its window takes the check back to the status it had.
+ */
+fun tapCheck(view: Replica, me: String, key: String, checks: Map<String, WidgetCheck>, nowMs: Long): CheckTap? {
+    val issue = view.issues[key] ?: return null
+    val active = activeChecks(checks, nowMs)
+    val toggle = doneToggle(view, issue, me, active[key]?.before?.status)
+    val next = when {
+        toggle !is DoneToggle.Send -> active
+        isClosed(toggle.target) -> active + (key to WidgetCheck(issue, nowMs))
+        else -> active - key
+    }
+    return CheckTap(toggle, next)
+}
