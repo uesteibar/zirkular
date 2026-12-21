@@ -2,10 +2,13 @@
 //! subscription on its device, a browser's on its session, the VAPID key, and
 //! what agents are told.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::extract::State;
+use axum::http::{header, HeaderMap, Request, StatusCode};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use http_body_util::BodyExt;
@@ -13,8 +16,10 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 use zirkular::apply::apply;
 use zirkular::auth;
-use zirkular::model::{Actor, Command};
-use zirkular::push::crypto::Receiver;
+use zirkular::fetch::Policy;
+use zirkular::model::{Actor, Command, NewPushSubscription};
+use zirkular::push::crypto::{Receiver, Vapid};
+use zirkular::push::Push;
 use zirkular::server::{router_with, AppState, SESSION_COOKIE};
 use zirkular::store::{SqliteStore, Store};
 
@@ -66,6 +71,19 @@ impl Client {
             state: AppState::new(store.clone()),
             store,
             credential: None,
+        }
+    }
+
+    /// A server that sends pushes to this machine, retrying at once.
+    fn sending_here(self) -> Client {
+        let policy = Policy {
+            allow_loopback: true,
+            ..Policy::default()
+        };
+        let push = Push::new(Vapid::generate()).with_backoff(Duration::from_millis(1));
+        Client {
+            state: self.state.with_fetch(policy).with_push(push),
+            ..self
         }
     }
 
@@ -169,6 +187,10 @@ impl Client {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        self.call("POST", path, Some(body)).await
     }
 
     async fn get(&self, path: &str) -> (StatusCode, Value) {
@@ -573,4 +595,137 @@ async fn notification_settings_are_for_humans() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert!(message(&body).contains("/api/me/events"), "{body}");
     }
+}
+
+/// A push service on this machine: it keeps what it gets and answers the
+/// statuses it is given, then 201. Its endpoint is plain http, which only a
+/// subscription written straight to the store can have.
+/// A push as the service got it: its headers and encrypted body.
+type Received = (HeaderMap, Vec<u8>);
+
+#[derive(Clone, Default)]
+struct PushService {
+    received: Arc<Mutex<Vec<Received>>>,
+    answers: Arc<Mutex<VecDeque<u16>>>,
+}
+
+impl PushService {
+    async fn start() -> (PushService, String) {
+        let service = PushService::default();
+        let app = axum::Router::new()
+            .route("/wpush/{token}", axum::routing::post(push_service_receive))
+            .with_state(service.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/wpush/ada-phone", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (service, endpoint)
+    }
+
+    fn answer_next(&self, status: u16) {
+        self.answers.lock().unwrap().push_back(status);
+    }
+
+    /// What it got so far, decrypted for `receiver`, with each push's Urgency.
+    fn opened(&self, receiver: &Receiver) -> Vec<(String, Value)> {
+        self.received
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(headers, body)| {
+                let urgency = headers["urgency"].to_str().unwrap().to_string();
+                let plaintext = receiver.decrypt(body).unwrap();
+                (urgency, serde_json::from_slice(&plaintext).unwrap())
+            })
+            .collect()
+    }
+}
+
+async fn push_service_receive(
+    State(service): State<PushService>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> StatusCode {
+    service
+        .received
+        .lock()
+        .unwrap()
+        .push((headers, body.to_vec()));
+    let answer = service.answers.lock().unwrap().pop_front().unwrap_or(201);
+    StatusCode::from_u16(answer).unwrap()
+}
+
+#[tokio::test]
+async fn a_mention_reaches_the_phone_and_reading_it_clears_it_there() {
+    let (service, endpoint) = PushService::start().await;
+    let client = Client::new().sending_here();
+    let ada = client.human("Ada", ADA).await;
+    let bo = client.human("Bo", BO).await;
+    let phone = ada.phone(PHONE).await;
+    let (_, devices) = phone.get("/api/devices").await;
+    let device = devices["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["current"] == true)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let receiver = Receiver::generate();
+    let sub = NewPushSubscription {
+        endpoint,
+        p256dh: receiver.public_key(),
+        auth: receiver.auth.to_vec(),
+    };
+    client
+        .store
+        .put_device_push(&ada.id().await, &device, &sub, zirkular::now_ms())
+        .unwrap();
+    bo.post("/api/projects", json!({"key": "ZIR", "name": "Zirkular"}))
+        .await;
+    let (_, created) = bo
+        .post(
+            "/api/issues",
+            json!({"project": "ZIR", "title": "Ship push"}),
+        )
+        .await;
+    let issue = created["issue"]["key"].as_str().unwrap().to_string();
+    let text = format!("Look, @{{{}}}", ada.id().await);
+    let (status, body) = bo
+        .post(
+            &format!("/api/issues/{issue}/comments"),
+            json!({"body": text}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    client.state.send_pushes().await.unwrap();
+
+    let show = json!({
+        "v": 1, "type": "show", "issue": issue, "title": "Ship push", "count": 1,
+        "alert": true,
+        "newest": {"kind": "mention", "actor": "Bo", "text": "Look, @Ada"},
+        "open": {"issue": issue},
+    });
+    assert_eq!(
+        service.opened(&receiver),
+        [("high".to_string(), show.clone())]
+    );
+
+    // Read on the web: the phone's notification goes, and the service, which
+    // has since forgotten the phone, answers 410.
+    let (_, inbox) = ada.get("/api/me/inbox").await;
+    let seq = inbox["rows"][0]["latest"]["seq"].as_i64().unwrap();
+    let mark = json!({"marks": [{"issue_key": issue, "read_through": seq, "archived_through": 0}]});
+    let (status, body) = ada.post("/api/me/inbox/marks", mark).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    service.answer_next(410);
+    client.state.send_pushes().await.unwrap();
+
+    let clear = json!({"v": 1, "type": "clear", "issue": issue});
+    assert_eq!(
+        service.opened(&receiver),
+        [("high".to_string(), show), ("normal".to_string(), clear)]
+    );
+    assert_eq!(ada.device_push().await, [(PHONE.to_string(), false)]);
 }

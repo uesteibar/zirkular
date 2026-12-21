@@ -456,7 +456,8 @@ async fn serve_briefly(home: &Path) {
     let files = Arc::new(IssueFiles::open(home, 1 << 20).unwrap());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let server = tokio::spawn(zirkular::server::serve(store, files, listener));
+    let state = zirkular::server::AppState::with_issue_files(store, files);
+    let server = tokio::spawn(zirkular::server::serve(state, listener));
 
     // The socket is bound already, so the request waits in its backlog until
     // the server starts serving.

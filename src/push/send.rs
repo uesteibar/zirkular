@@ -2,6 +2,7 @@
 //! posted to its push service with VAPID (wire §1). A subscription gets its
 //! messages in order; different subscriptions are sent to at once.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use reqwest::header::{
@@ -11,10 +12,12 @@ use reqwest::StatusCode;
 
 use crate::error::{Error, Result};
 use crate::fetch::{self, Policy};
-use crate::model::PushSubscription;
+use crate::model::{MemberId, PushSubscription};
 use crate::push::crypto;
+use crate::push::notify::Outgoing;
 use crate::push::payload::Message;
 use crate::push::Push;
+use crate::store::Store;
 
 /// One message for one subscription.
 #[derive(Debug, Clone)]
@@ -38,6 +41,23 @@ const AES128GCM: &str = "aes128gcm";
 const OCTET_STREAM: &str = "application/octet-stream";
 const URGENT: &str = "high";
 const NOT_URGENT: &str = "normal";
+
+/// Each message for each subscription its human has now.
+pub fn jobs(store: &dyn Store, outgoing: Vec<Outgoing>, now: i64) -> Result<Vec<Job>> {
+    let mut subscriptions: HashMap<MemberId, Vec<PushSubscription>> = HashMap::new();
+    let mut jobs = vec![];
+    for Outgoing { member, message } in outgoing {
+        if !subscriptions.contains_key(&member) {
+            let theirs = store.push_subscriptions(&member, now)?;
+            subscriptions.insert(member.clone(), theirs);
+        }
+        jobs.extend(subscriptions[&member].iter().map(|subscription| Job {
+            subscription: subscription.clone(),
+            message: message.clone(),
+        }));
+    }
+    Ok(jobs)
+}
 
 /// What became of one message.
 enum Outcome {

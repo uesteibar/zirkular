@@ -20,6 +20,10 @@ const HOME_ENV: &str = "ZIRKULAR_HOME";
 const DEV_HOME_DIR: &str = ".zirkular-dev";
 #[cfg(not(debug_assertions))]
 const DEFAULT_HOME_SUBDIR: &str = ".local/share/zirkular";
+/// Set to 1, a debug build lets fetches and pushes reach this machine: a
+/// scratch server with a fake push service beside it. Release builds ignore it.
+#[cfg(debug_assertions)]
+const DEV_LOOPBACK_ENV: &str = "ZIRKULAR_DEV_LOOPBACK";
 const DB_FILE: &str = "zirkular.db";
 const DEFAULT_PORT: u16 = 7780;
 const DEFAULT_ROLE: &str = "Member";
@@ -149,6 +153,19 @@ fn default_home(home_dir: Option<PathBuf>) -> Option<PathBuf> {
     home_dir.map(|h| h.join(DEFAULT_HOME_SUBDIR))
 }
 
+#[cfg(debug_assertions)]
+fn fetch_policy() -> crate::fetch::Policy {
+    crate::fetch::Policy {
+        allow_loopback: std::env::var(DEV_LOOPBACK_ENV).is_ok_and(|v| v == "1"),
+        ..crate::fetch::Policy::default()
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn fetch_policy() -> crate::fetch::Policy {
+    crate::fetch::Policy::default()
+}
+
 fn db_path(home: &Path) -> PathBuf {
     home.join(DB_FILE)
 }
@@ -182,6 +199,10 @@ fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
         crate::issue_files::IssueFiles::open(home, max_bytes)
             .map_err(|e| Error::Internal(format!("cannot open the attachments folder: {e}")))?,
     );
+    let push = crate::push::Push::new(crate::push::vapid_in(home)?);
+    let state = crate::server::AppState::with_issue_files(store, files)
+        .with_push(push)
+        .with_fetch(fetch_policy());
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -197,9 +218,7 @@ fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
             .map_err(io_err)?;
         let addr = listener.local_addr().map_err(io_err)?;
         println!("listening on http://{addr}");
-        crate::server::serve(store, files, listener)
-            .await
-            .map_err(io_err)
+        crate::server::serve(state, listener).await.map_err(io_err)
     })
 }
 

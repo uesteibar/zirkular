@@ -132,6 +132,29 @@ impl AppState {
         Ok(())
     }
 
+    /// Send the pushes the log calls for since the last time (`push::notify`):
+    /// whether more of the log waits to be read.
+    pub async fn send_pushes(&self) -> Result<bool> {
+        let store = self.store.clone();
+        let now = crate::now_ms();
+        let (jobs, behind) = blocking(move || {
+            let outgoing = crate::push::notify::step(&*store, now)?;
+            let jobs = crate::push::send::jobs(&*store, outgoing, now)?;
+            Ok((jobs, store.push_cursor()? < store.head_seq()?))
+        })
+        .await?;
+        let gone = crate::push::send::deliver(&self.push, &self.fetch, jobs, now).await;
+        if !gone.is_empty() {
+            let store = self.store.clone();
+            blocking(move || {
+                gone.iter()
+                    .try_for_each(|id| store.delete_push_subscription(id))
+            })
+            .await?;
+        }
+        Ok(behind)
+    }
+
     /// Run a command as `actor` off the async threads, then wake the streams.
     pub(crate) async fn apply(&self, actor: &Member, command: Command) -> Result<Vec<Event>> {
         let store = self.store.clone();
@@ -183,12 +206,7 @@ fn rest_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-pub async fn serve(
-    store: Arc<dyn Store>,
-    files: Arc<IssueFiles>,
-    listener: tokio::net::TcpListener,
-) -> std::io::Result<()> {
-    let state = AppState::with_issue_files(store, files);
+pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> std::io::Result<()> {
     let hub = state.hub.clone();
     if let Some(files) = &state.issue_files {
         if let Err(e) = files.clear_temp() {
@@ -202,6 +220,7 @@ pub async fn serve(
     tokio::spawn(apply_due_actions_forever(state.clone()));
     tokio::spawn(settle_text_forever(state.clone()));
     tokio::spawn(sweep_attachments_forever(state.clone()));
+    tokio::spawn(send_pushes_forever(state.clone()));
     axum::serve(listener, router_with(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
@@ -238,6 +257,29 @@ async fn apply_due_actions_forever(state: AppState) {
         tick.tick().await;
         if let Err(e) = state.apply_due_actions().await {
             tracing::warn!("applying held actions failed: {e}");
+        }
+    }
+}
+
+/// How often the log is read for pushes. A push leaves at most this much
+/// after its event, or after the quiet hours that held it.
+const PUSH_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Sends on the notifier's own cursor, so a slow push service never holds up
+/// a write.
+async fn send_pushes_forever(state: AppState) {
+    let mut tick = tokio::time::interval(PUSH_TICK);
+    loop {
+        tick.tick().await;
+        loop {
+            match state.send_pushes().await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(e) => {
+                    tracing::warn!("sending pushes failed: {e}");
+                    break;
+                }
+            }
         }
     }
 }
