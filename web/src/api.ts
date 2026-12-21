@@ -1,5 +1,5 @@
 import type { InboxMark, InboxRow } from './views/inbox/rows'
-import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, LogEvent, Member, Project, Snapshot, Status } from './replica/types'
+import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status } from './replica/types'
 
 export type { Member }
 
@@ -32,7 +32,9 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown; q
     if (res.status === 401 && !quiet401) onUnauthenticated?.()
     throw new ApiError(res.status, body?.error?.code ?? 'unknown', body?.error?.message ?? res.statusText)
   }
-  return res.status === 204 ? (undefined as T) : ((await res.json()) as T)
+  // A 204, or a 200 with nothing in it (a delete), answers nothing.
+  const text = res.status === 204 ? '' : await res.text()
+  return (text ? JSON.parse(text) : undefined) as T
 }
 
 const post = <T>(path: string, json?: unknown) => request<T>(path, { method: 'POST', json: json ?? {} })
@@ -126,6 +128,36 @@ export type NewIssue = {
   files?: string[]
 }
 
+/** What `POST /api/recurrences/preview` reads of a rule: stored nowhere. `next` holds the next 5 periods (ms). */
+export type RecurrencePreview = { rule: string; rule_kind: RuleKind; sentence: string; tz: string; next: number[] }
+
+/** The template fields of a recurrence, as a write sends them. */
+type TemplateBody = {
+  title?: string
+  description?: string
+  labels?: string[]
+  assignee_id?: string | null
+  epic_id?: string | null
+  complexity?: Complexity | null
+}
+
+/** The body of `POST /api/projects/{id}/recurrences`. `from_issue`: an issue of the project that becomes the first copy. */
+export type NewRecurrence = TemplateBody & { text: string; tz?: string; starts_at?: number; from_issue?: string }
+
+/** The body of `PATCH /api/recurrences/{id}`: only what is sent changes. */
+export type RecurrencePatch = TemplateBody & { text?: string; tz?: string; starts_at?: number; paused?: boolean }
+
+/** A copy as `GET /api/recurrences/{id}` lists it, newest first. */
+export type RecurrenceCopy = { key: string; title: string; status: Status; due_date: string | null; occurrence_at: number | null }
+
+/** A period not created yet. `day` is its day in the recurrence's zone: the due date its copy will get. */
+export type Occurrence = { recurrence_id: string; project_id: string; at: number; day: string; title: string; assignee_id: string | null; queued: boolean }
+
+type RecurrenceWritten = Written & { recurrence: RecurrenceRead }
+
+/** A recurrence write answers the recurrence; the events it wrote may come with it, or only through the log. */
+const withEvents = (r: Partial<Written> & { recurrence: RecurrenceRead }): RecurrenceWritten => ({ ...r, events: r.events ?? [] })
+
 export type MoveBody = { status?: Status; before?: string; after?: string; note?: string }
 
 export type InviteInfo = {
@@ -180,6 +212,21 @@ export const api = {
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteEpic: (id: string) => request<void>(`/api/epics/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   restoreEpic: (id: string) => post<Written>(`/api/epics/${encodeURIComponent(id)}/restore`),
+  /** Reads a rule without storing it; a rule it cannot read answers 400 with what works. */
+  previewRecurrence: (body: { text: string; tz?: string; starts_at?: number }, signal?: AbortSignal) =>
+    request<RecurrencePreview>('/api/recurrences/preview', { method: 'POST', json: body, signal }),
+  recurrences: (projectId: string) => request<{ recurrences: RecurrenceRead[] }>(`/api/projects/${encodeURIComponent(projectId)}/recurrences`),
+  recurrence: (id: string) => request<{ recurrence: RecurrenceRead; copies: RecurrenceCopy[] }>(`/api/recurrences/${encodeURIComponent(id)}`),
+  createRecurrence: (projectId: string, body: NewRecurrence) =>
+    post<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/projects/${encodeURIComponent(projectId)}/recurrences`, body).then(withEvents),
+  /** `keepalive` lets a typed title or description finish saving while the page is closing. */
+  updateRecurrence: (id: string, body: RecurrencePatch, opts?: { keepalive?: boolean }) =>
+    request<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'PATCH', json: body, keepalive: opts?.keepalive }).then(withEvents),
+  deleteRecurrence: (id: string) => request<void>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  restoreRecurrence: (id: string) => post<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}/restore`).then(withEvents),
+  /** The periods not created yet between two days, inclusive, at most 62 days apart. */
+  occurrences: (from: string, to: string, projectId?: string) =>
+    request<{ occurrences: Occurrence[] }>(`/api/occurrences?${new URLSearchParams({ from, to, ...(projectId ? { project: projectId } : {}) })}`),
   /** `keepalive` lets the write finish while the page is closing. */
   updateIssue: (key: string, changes: IssuePatch, opts?: { keepalive?: boolean }) =>
     request<Written>(`/api/issues/${encodeURIComponent(key)}`, { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
