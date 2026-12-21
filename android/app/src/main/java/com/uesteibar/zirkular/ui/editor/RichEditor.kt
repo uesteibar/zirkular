@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.TransferableContent
 import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +73,7 @@ fun RichEditor(
     replica: Replica,
     credentials: Credentials?,
     links: MarkdownLinks,
+    followLinks: Boolean = true,
     modifier: Modifier = Modifier,
     placeholder: String? = null,
     onPicture: ((Uri) -> Unit)? = null,
@@ -75,7 +83,7 @@ fun RichEditor(
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BLOCK_GAP)) {
         blocks.forEachIndexed { i, block ->
             val hint = if (blocks.size == 1) placeholder else null
-            Block(state, blocks, i, block, replica, credentials, links, hint, onPicture, style)
+            Block(state, blocks, i, block, replica, credentials, links, followLinks, hint, onPicture, style)
             state.uploads.filter { it.afterBlockId == block.id }.forEach { UploadStandIn(it.name) }
         }
     }
@@ -90,13 +98,16 @@ private fun Block(
     r: Replica,
     creds: Credentials?,
     links: MarkdownLinks,
+    followLinks: Boolean,
     placeholder: String?,
     onPicture: ((Uri) -> Unit)?,
     style: TextStyle,
 ) {
     val c = Zk.colors
     val picture = block.picture()
-    val field = @Composable { s: TextStyle, hint: String?, mod: Modifier -> BlockField(state, block, s, r, hint, onPicture, mod) }
+    val field = @Composable { s: TextStyle, hint: String?, mod: Modifier ->
+        BlockField(state, block, s, r, links, followLinks, hint, onPicture, mod)
+    }
     when {
         picture != null -> {
             val alt = Regex(ALT_OF_PICTURE).find(block.text)?.groupValues?.get(1).orEmpty()
@@ -141,12 +152,19 @@ internal fun numberOf(blocks: List<EditorBlock>, i: Int): Int {
     return n
 }
 
+/** The layout of the drawn text, kept off snapshot state: a new layout only has to be readable by the tap gesture. */
+private class TextLayoutHolder {
+    var layout: TextLayoutResult? = null
+}
+
 @Composable
 private fun BlockField(
     editor: EditorState,
     block: EditorBlock,
     style: TextStyle,
     r: Replica,
+    links: MarkdownLinks,
+    followLinks: Boolean,
     placeholder: String?,
     onPicture: ((Uri) -> Unit)?,
     modifier: Modifier,
@@ -157,7 +175,27 @@ private fun BlockField(
     val input = remember(block.id, block.kind) { BlockInput(block.id, block.kind, editor) }
     val look = InlineLook(c.wash, c.wash)
     val replica = rememberUpdatedState(r)
+    val currentLinks = rememberUpdatedState(links)
     val output = remember(block.kind, c.isDark) { BlockOutput(block.kind, look) { replica.value } }
+    val layout = remember(block.id) { TextLayoutHolder() }
+    val tap = if (followLinks) {
+        Modifier.pointerInput(block.id) {
+            awaitEachGesture {
+                val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                val target = chipAt(layout.layout, output.targets, down.position) ?: return@awaitEachGesture
+                down.consume()
+                val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                if (up != null) {
+                    val moved = (up.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    val held = up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+                    up.consume()
+                    if (!moved && !held) followChip(target, replica.value, currentLinks.value)
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
 
     LaunchedEffect(state) {
         snapshotFlow { state.text to state.selection }.collect { editor.fieldChanged(block.id) }
@@ -174,6 +212,7 @@ private fun BlockField(
     BasicTextField(
         state = state,
         modifier = modifier
+            .then(tap)
             .focusRequester(focus)
             .onFocusChanged { editor.focusChanged(block.id, it.isFocused) }
             .then(if (onPicture != null) Modifier.contentReceiver(PictureReceiver(onPicture)) else Modifier),
@@ -182,6 +221,7 @@ private fun BlockField(
         lineLimits = TextFieldLineLimits.MultiLine(),
         inputTransformation = input,
         outputTransformation = output,
+        onTextLayout = { getLayout -> layout.layout = getLayout() },
         keyboardOptions = KeyboardOptions(
             capitalization = if (block.kind == BlockKind.Code) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
             autoCorrectEnabled = block.kind != BlockKind.Code,
@@ -196,6 +236,29 @@ private fun BlockField(
             }
         },
     )
+}
+
+/** The target a tap at [at] hits, testing each drawn character's box so empty space after a chip is not a hit. */
+private fun chipAt(layout: TextLayoutResult?, targets: List<ChipTarget>, at: Offset): ChipTarget? {
+    if (layout == null) return null
+    val length = layout.layoutInput.text.length
+    for (t in targets) {
+        if (t.start < 0 || t.end > length) continue
+        for (i in t.start until t.end) {
+            val box = layout.getBoundingBox(i)
+            if (at.x >= box.left && at.x < box.right && at.y >= box.top && at.y < box.bottom) return t
+        }
+    }
+    return null
+}
+
+/** Follows a chip only if the replica still knows it: an unknown key or id is not a link. */
+private fun followChip(target: ChipTarget, replica: Replica, links: MarkdownLinks) {
+    when (target.kind) {
+        ChipTargetKind.Issue -> if (replica.issues.containsKey(target.value)) links.onIssue(target.value)
+        ChipTargetKind.Member -> if (replica.members[target.value] != null) links.onMember(target.value)
+        ChipTargetKind.Project -> if (replica.projects[target.value] != null) links.onProject(target.value)
+    }
 }
 
 /** Hands each picture or video a keyboard or a paste brings to [onPicture]. */

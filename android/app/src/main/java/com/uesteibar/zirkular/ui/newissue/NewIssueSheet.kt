@@ -263,7 +263,7 @@ fun NewIssueSheet(
             }
             TitleField(title, { title = it }, titleFocus, onFocusChanged = { titleFocused = it }, onNext = editor::focusEnd)
             Spacer(Modifier.height(8.dp))
-            RichEditor(editor, r, credentials, NO_LINKS, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = ::pictureInto)
+            RichEditor(editor, r, credentials, NO_LINKS, followLinks = false, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = ::pictureInto)
             Spacer(Modifier.height(24.dp))
         }
     }
