@@ -2,6 +2,7 @@
 """Tests for zk-wait against a fake HTTP server (stdlib unittest)."""
 
 import copy
+import importlib.util
 import json
 import os
 import pathlib
@@ -12,6 +13,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+from importlib.machinery import SourceFileLoader
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ZK_WAIT = pathlib.Path(__file__).resolve().with_name("zk-wait")
@@ -305,6 +307,15 @@ def wait_until(predicate, timeout=WAKE_WAIT):
     return predicate()
 
 
+def zk_wait_module():
+    """The zk-wait script as a module, for tests that call its functions in-process."""
+    loader = SourceFileLoader("zk_wait_under_test", str(ZK_WAIT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
 def cursor_value(path):
     try:
         with open(path, "r", encoding="utf-8") as handle:
@@ -448,17 +459,10 @@ class ZkWaitTests(unittest.TestCase):
             ({"values": {"b": {"type": "free_text", "text": "Use the second"}}}, '"Use the second"'),
             ({"words": "Neither, ship Friday"}, '"Neither, ship Friday"'),
         ]
-        for i, (payload, said) in enumerate(cases):
-            with self.subTest(said), FakeZirkular() as server:
-                session = "typed%d" % i
-                server.claim("ZIR-4", session)
-                cursor = self.cursor_path(session)
-                proc = self.spawn(server, session=session, cursor=cursor, timeout=WAKE_WAIT)
-                self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
-                server.answer_request("ZIR-4", "u_unai", "r_1", payload)
-                code, out, err = self.finish(proc)
-                self.assertEqual(code, 0, err)
-                self.assertEqual(out.splitlines()[0], "ZIR-4 · request r_1 answered: " + said)
+        zk_wait = zk_wait_module()
+        for payload, said in cases:
+            with self.subTest(said):
+                self.assertEqual(zk_wait.answer_text(payload), said)
 
     def test_request_answer_mention_and_assignment_digests(self):
         with FakeZirkular() as server:
