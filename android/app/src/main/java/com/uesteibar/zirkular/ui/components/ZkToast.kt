@@ -3,10 +3,18 @@ package com.uesteibar.zirkular.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,14 +37,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +60,8 @@ import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** A transient bottom toast message with an optional leading icon and Undo action. */
 data class ZkToastData(
@@ -113,9 +129,11 @@ fun ZkToastHost(
     val active = state.current
     var shown by remember { mutableStateOf(active) }
     if (active != null) shown = active
+    var touchedId by remember { mutableStateOf<Long?>(null) }
+    val held = active != null && touchedId == active.id
 
-    LaunchedEffect(active?.id) {
-        if (active == null) return@LaunchedEffect
+    LaunchedEffect(active?.id, held) {
+        if (active == null || held) return@LaunchedEffect
         delay(active.durationMs)
         if (state.current?.id == active.id) state.dismiss()
     }
@@ -142,6 +160,10 @@ fun ZkToastHost(
                         state.dismiss()
                         data.onAction?.invoke()
                     },
+                    onDismiss = { state.dismiss() },
+                    onTouchChange = { down ->
+                        touchedId = if (down) data.id else touchedId.takeUnless { it == data.id }
+                    },
                 )
             }
         }
@@ -149,17 +171,66 @@ fun ZkToastHost(
 }
 
 @Composable
-private fun ZkToastPill(data: ZkToastData, onAction: () -> Unit) {
+private fun ZkToastPill(
+    data: ZkToastData,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+    onTouchChange: (Boolean) -> Unit,
+) {
     val c = Zk.colors
     val shape = RoundedCornerShape(22.dp)
+    val scope = rememberCoroutineScope()
+    val offset = remember(data.id) { Animatable(0f) }
+    var widthPx by remember(data.id) { mutableIntStateOf(0) }
     Row(
         Modifier
             .widthIn(max = 360.dp)
             .heightIn(min = 44.dp)
+            .onSizeChanged { widthPx = it.width }
+            .graphicsLayer {
+                translationX = offset.value
+                alpha = (1f - abs(offset.value) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            }
             .shadow(12.dp, shape, ambientColor = c.shadow, spotColor = c.shadow)
             .clip(shape)
             .background(c.ink)
-            .semantics { liveRegion = LiveRegionMode.Polite }
+            .draggable(
+                state = rememberDraggableState { delta ->
+                    scope.launch { offset.snapTo(offset.value + delta) }
+                },
+                orientation = Orientation.Horizontal,
+                onDragStopped = { velocity ->
+                    val width = widthPx.toFloat()
+                    if (toastSwipeDismisses(offset.value, width, velocity)) {
+                        offset.animateTo(toastSwipeDirection(offset.value, velocity) * width, tween(140))
+                        onDismiss()
+                    } else {
+                        offset.animateTo(0f, spring(stiffness = 600f))
+                    }
+                },
+            )
+            .pointerInput(data.id) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    onTouchChange(true)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        onTouchChange(false)
+                    }
+                }
+            }
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                customActions = listOf(
+                    CustomAccessibilityAction("Dismiss") {
+                        onDismiss()
+                        true
+                    },
+                )
+            }
             .padding(
                 start = 18.dp,
                 end = if (data.actionLabel != null) 6.dp else 18.dp,
@@ -200,4 +271,18 @@ private fun ZkToastPill(data: ZkToastData, onAction: () -> Unit) {
             }
         }
     }
+}
+
+private const val TOAST_FLING_VELOCITY = 1_000f
+
+/** True when releasing a dragged toast at [offsetPx] with [velocityPx] should dismiss it. */
+internal fun toastSwipeDismisses(offsetPx: Float, widthPx: Float, velocityPx: Float): Boolean =
+    abs(velocityPx) >= TOAST_FLING_VELOCITY ||
+        (widthPx > 0f && abs(offsetPx) >= widthPx / 3f)
+
+/** Which way the toast slides out: its fling direction, else the side it was dragged to. */
+internal fun toastSwipeDirection(offsetPx: Float, velocityPx: Float): Float = when {
+    abs(velocityPx) >= TOAST_FLING_VELOCITY -> if (velocityPx >= 0f) 1f else -1f
+    offsetPx < 0f -> -1f
+    else -> 1f
 }
