@@ -34,8 +34,8 @@ fn sees_project(reader: usize) -> String {
 }
 
 /// Kinds of events only their actor ever sees, whatever their scope: a
-/// member's own Inbox marks.
-const PRIVATE_KINDS: &[&str] = &[events::INBOX_MARKED];
+/// member's own Inbox marks and push settings.
+const PRIVATE_KINDS: &[&str] = &[events::INBOX_MARKED, events::NOTIFICATIONS_UPDATED];
 
 /// The events a reader may see, as a SQL condition on `events` aliased `e`,
 /// for the reader bound to `?{reader}`. The sync stream and the feed both read

@@ -19,6 +19,7 @@ use crate::model::{
 /// Projection tables, children before parents, so they can be cleared in order.
 pub const PROJECTION_TABLES: &[&str] = &[
     "inbox_marks",
+    "notification_settings",
     "issue_links",
     "issue_mentions",
     "involvement",
@@ -513,6 +514,13 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             conn.execute(
                 "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
                 params![event.at, a.issue_key],
+            )?;
+        }
+        events::NOTIFICATIONS_UPDATED => {
+            conn.execute(
+                "INSERT INTO notification_settings (member_id, settings) VALUES (?1, ?2)
+                 ON CONFLICT (member_id) DO UPDATE SET settings = excluded.settings",
+                params![event.actor, event.payload.to_string()],
             )?;
         }
         events::INBOX_MARKED => {

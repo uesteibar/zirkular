@@ -24,8 +24,8 @@ use crate::events::{
 };
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile,
-    IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, PendingAction, PendingFile, Project,
-    ReleaseReason, Request, Status, SYSTEM_ACTOR,
+    IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, NotificationSettings, PendingAction,
+    PendingFile, Project, ReleaseReason, Request, Status, SYSTEM_ACTOR,
 };
 use crate::store::{Hidden, IssueFilter, Tx};
 
@@ -547,6 +547,9 @@ impl Tx for Masked<'_> {
     }
     fn head_seq(&mut self) -> Result<i64> {
         self.tx.head_seq()
+    }
+    fn notification_settings(&mut self, member_id: &str) -> Result<NotificationSettings> {
+        self.tx.notification_settings(member_id)
     }
     fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>> {
         self.tx.events_of_kinds_since(kinds, since)

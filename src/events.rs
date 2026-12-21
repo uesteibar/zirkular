@@ -44,6 +44,9 @@ pub const REQUEST_ANSWERED: &str = "request.answered";
 pub const REQUEST_RESOLVED: &str = "request.resolved";
 pub const REQUEST_REOPENED: &str = "request.reopened";
 pub const INBOX_MARKED: &str = "inbox.marked";
+/// A human changed their push settings. The payload is the whole
+/// `NotificationSettings` after the change; only the actor ever sees it.
+pub const NOTIFICATIONS_UPDATED: &str = "notifications.updated";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberJoined {

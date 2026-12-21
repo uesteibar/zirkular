@@ -451,3 +451,126 @@ async fn agents_are_told_pushes_are_for_humans() {
         assert!(message(&body).contains("/api/me/events"), "{body}");
     }
 }
+
+const NOTIFICATIONS: &str = "/api/me/notifications";
+
+impl Client {
+    async fn patch(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        self.call("PATCH", path, Some(body)).await
+    }
+}
+
+fn defaults() -> Value {
+    json!({
+        "requests": true,
+        "mentions": true,
+        "replies": true,
+        "quiet": {
+            "enabled": false,
+            "from": "22:00",
+            "to": "08:00",
+            "weekend": false,
+            "tz": "Europe/Madrid"
+        }
+    })
+}
+
+#[tokio::test]
+async fn notification_settings_start_on_and_take_any_subset() {
+    let ada = Client::new().human("Ada", ADA).await;
+    let phone = ada.phone(PHONE).await;
+    assert_eq!(ada.get(NOTIFICATIONS).await, (StatusCode::OK, defaults()));
+
+    let (status, body) = phone
+        .patch(
+            NOTIFICATIONS,
+            json!({"replies": false, "quiet": {"enabled": true, "tz": "America/New_York"}}),
+        )
+        .await;
+
+    let mut expected = defaults();
+    expected["replies"] = json!(false);
+    expected["quiet"]["enabled"] = json!(true);
+    expected["quiet"]["tz"] = json!("America/New_York");
+    assert_eq!((status, body), (StatusCode::OK, expected.clone()));
+    assert_eq!(
+        ada.get(NOTIFICATIONS).await,
+        (StatusCode::OK, expected.clone())
+    );
+
+    let (_, body) = ada
+        .patch(
+            NOTIFICATIONS,
+            json!({"quiet": {"from": "23:30", "weekend": true}}),
+        )
+        .await;
+    expected["quiet"]["from"] = json!("23:30");
+    expected["quiet"]["weekend"] = json!(true);
+    assert_eq!(body, expected);
+}
+
+#[tokio::test]
+async fn notification_settings_teach_what_they_take() {
+    let ada = Client::new().human("Ada", ADA).await;
+
+    for (patch, teaches) in [
+        (json!({"quiet": {"from": "25:00"}}), "HH:MM"),
+        (json!({"quiet": {"to": "8:00"}}), "HH:MM"),
+        (json!({"quiet": {"tz": "Mars/Olympus"}}), "IANA"),
+        (
+            json!({"quiet": {"enabled": true, "from": "08:00", "to": "08:00"}}),
+            "enabled",
+        ),
+        (json!({"mentions": "yes"}), "mentions"),
+        (json!({"sounds": true}), "sounds"),
+    ] {
+        let (status, answer) = ada.patch(NOTIFICATIONS, patch.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{patch} → {answer}");
+        assert!(message(&answer).contains(teaches), "{patch} → {answer}");
+    }
+    // The same times are fine while quiet hours are off.
+    let (status, _) = ada
+        .patch(
+            NOTIFICATIONS,
+            json!({"quiet": {"from": "08:00", "to": "08:00"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ada.get(NOTIFICATIONS).await.1["quiet"]["to"], "08:00");
+}
+
+#[tokio::test]
+async fn notification_settings_reach_only_their_human() {
+    let ada = Client::new().human("Ada", ADA).await;
+    let bo = ada.human("Bo", BO).await;
+    let ada_id = ada.id().await;
+    let bo_id = bo.id().await;
+    ada.patch(NOTIFICATIONS, json!({"quiet": {"tz": "Pacific/Auckland"}}))
+        .await;
+    assert_eq!(bo.get(NOTIFICATIONS).await.1, defaults());
+
+    let kinds = |id: &str| -> Vec<String> {
+        let (events, _) = ada.store.events_after_for(id, 0, 1000).unwrap();
+        events.into_iter().map(|e| e.kind).collect()
+    };
+    assert!(kinds(&ada_id).contains(&"notifications.updated".to_string()));
+    assert!(!kinds(&bo_id).contains(&"notifications.updated".to_string()));
+    let (_, snapshot) = bo.get("/api/snapshot").await;
+    assert!(!snapshot.to_string().contains("Pacific/Auckland"));
+    let fed = ada.store.feed(&ada_id, 0, 1000).unwrap().events;
+    assert!(fed.iter().all(|e| e.kind != "notifications.updated"));
+}
+
+#[tokio::test]
+async fn notification_settings_are_for_humans() {
+    let ada = Client::new().human("Ada", ADA).await;
+    let agent = ada.agent();
+
+    for (status, body) in [
+        agent.get(NOTIFICATIONS).await,
+        agent.patch(NOTIFICATIONS, json!({"replies": false})).await,
+    ] {
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(message(&body).contains("/api/me/events"), "{body}");
+    }
+}

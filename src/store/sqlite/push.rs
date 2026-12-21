@@ -4,7 +4,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::error::Result;
-use crate::model::{NewPushSubscription, PushSubscription};
+use crate::model::{NewPushSubscription, NotificationSettings, PushSubscription};
 
 const COLUMNS: &str =
     "p.id, p.member_id, p.endpoint, p.p256dh, p.auth, p.device_id, p.name, p.created_at";
@@ -152,4 +152,18 @@ pub fn live(conn: &Connection, member_id: &str, now: i64) -> Result<Vec<PushSubs
     ))?;
     let rows = stmt.query_map(params![member_id, now], from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn settings(conn: &Connection, member_id: &str) -> Result<NotificationSettings> {
+    let saved: Option<String> = conn
+        .query_row(
+            "SELECT settings FROM notification_settings WHERE member_id = ?1",
+            [member_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match saved {
+        Some(json) => serde_json::from_str(&json)?,
+        None => NotificationSettings::default(),
+    })
 }

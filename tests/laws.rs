@@ -29,10 +29,10 @@ use zirkular::decision::{self, attachment_uses};
 use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, InboxMark,
-    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, PendingAction,
-    PendingFile, Platform, Project, Relation, Request, RequestState, Resolution, Status,
-    DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
-    PROJECT_ICONS,
+    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, NotificationsPatch,
+    PendingAction, PendingFile, Platform, Project, QuietPatch, Relation, Request, RequestState,
+    Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS,
+    MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
 };
 use zirkular::store::{Snapshot, SqliteStore, Store};
 use zirkular::Error;
@@ -324,6 +324,13 @@ enum CommandSpec {
     MarkInbox {
         marks: Vec<(usize, MarkSeq, MarkSeq)>,
         /// Act as a human, who has an Inbox, when there is one.
+        as_human: bool,
+    },
+    /// Push settings: kinds turned on or off, quiet hours, or a time the
+    /// rules refuse.
+    UpdateNotifications {
+        patch: NotificationsPatch,
+        /// Act as a human, who gets pushes, when there is one.
         as_human: bool,
     },
 }
@@ -880,7 +887,32 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             prop_oneof![3 => Just(true), 1 => Just(false)],
         )
             .prop_map(|(marks, as_human)| CommandSpec::MarkInbox { marks, as_human }),
+        2 => (notifications_patch(), prop_oneof![3 => Just(true), 1 => Just(false)])
+            .prop_map(|(patch, as_human)| CommandSpec::UpdateNotifications { patch, as_human }),
     ]
+}
+
+/// Some push settings: each kind on, off or left, and quiet hours that start,
+/// stop or name a time the rules refuse.
+fn notifications_patch() -> impl Strategy<Value = NotificationsPatch> {
+    let toggle = || prop::option::of(any::<bool>());
+    let time = prop_oneof![
+        2 => Just(None),
+        1 => Just(Some("23:00".to_string())),
+        1 => Just(Some("7:00".to_string())),
+    ];
+    (toggle(), toggle(), toggle(), toggle(), time).prop_map(
+        |(requests, mentions, replies, enabled, from)| NotificationsPatch {
+            requests,
+            mentions,
+            replies,
+            quiet: (enabled.is_some() || from.is_some()).then(|| QuietPatch {
+                enabled,
+                from,
+                ..QuietPatch::default()
+            }),
+        },
+    )
 }
 
 /// A team, a project, an issue to work on and a question on it, so that runs
@@ -1486,6 +1518,9 @@ impl CommandSpec {
             CommandSpec::ReopenRequest { request: r, .. } => {
                 Command::ReopenRequest { id: request(*r) }
             }
+            CommandSpec::UpdateNotifications { patch, .. } => Command::UpdateNotifications {
+                patch: patch.clone(),
+            },
             CommandSpec::MarkInbox { marks, .. } => Command::MarkInbox {
                 marks: marks
                     .iter()
@@ -1789,7 +1824,9 @@ impl Step {
         {
             return Actor::System;
         }
-        if let CommandSpec::MarkInbox { as_human: true, .. } = &self.command {
+        if let CommandSpec::MarkInbox { as_human: true, .. }
+        | CommandSpec::UpdateNotifications { as_human: true, .. } = &self.command
+        {
             let human = world
                 .members
                 .iter()
@@ -4290,6 +4327,7 @@ fn human_only(command: &Command) -> bool {
             | Command::RestoreEpic { .. }
             | Command::ReopenRequest { .. }
             | Command::MarkInbox { .. }
+            | Command::UpdateNotifications { .. }
     )
 }
 

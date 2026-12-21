@@ -9,8 +9,9 @@ use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
-    LaneEntry, Member, MemberId, Mention, NewEvent, NewPushSubscription, PendingAction,
-    PendingFile, Project, ProjectId, PushSubscription, Request, RequestState, Status,
+    LaneEntry, Member, MemberId, Mention, NewEvent, NewPushSubscription, NotificationSettings,
+    PendingAction, PendingFile, Project, ProjectId, PushSubscription, Request, RequestState,
+    Status,
 };
 
 pub use sqlite::SqliteStore;
@@ -55,6 +56,8 @@ pub trait Tx {
     /// Events of these kinds with `at >= since`, oldest first.
     /// The sequence number of the last event, 0 for an empty log.
     fn head_seq(&mut self) -> Result<i64>;
+    /// A member's push settings, the defaults when they never changed them.
+    fn notification_settings(&mut self, member_id: &str) -> Result<NotificationSettings>;
     fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>>;
     /// The personal projects `viewer` may not see.
     fn hidden_from(&mut self, viewer: &str) -> Result<Hidden>;
@@ -134,6 +137,8 @@ pub trait Store: Send + Sync + 'static {
 
     /// The sequence number of the last event, 0 for an empty log.
     fn head_seq(&self) -> Result<i64>;
+    /// A member's push settings, the defaults when they never changed them.
+    fn notification_settings(&self, member_id: &str) -> Result<NotificationSettings>;
     /// Events that matter to `member`, with the cursor for the next page.
     fn feed(&self, member: &str, after: i64, limit: usize) -> Result<Feed>;
     /// `member`'s Inbox: one row per issue they can see with a notification

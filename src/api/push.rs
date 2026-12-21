@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::Body;
 use crate::error::{Error, Result};
-use crate::model::Kind;
+use crate::model::{Command, Kind, NotificationSettings, NotificationsPatch};
 use crate::push::{subscription, BROWSER_PUSH_ID_PREFIX};
 use crate::server::{blocking, json_body, AppState, Caller};
 
@@ -25,6 +25,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/push/config", get(config))
         .route(DEVICE_PUSH_PATH, put(put_device).delete(delete_device))
         .route(BROWSER_PUSH_PATH, put(put_browser).delete(delete_browser))
+        .route(
+            "/api/me/notifications",
+            get(notifications).patch(update_notifications),
+        )
 }
 
 /// The caller, refused unless a human.
@@ -154,4 +158,31 @@ async fn delete_browser(
     let store = state.store.clone();
     blocking(move || store.delete_browser_push(&caller.member.id, endpoint.trim())).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn notifications(
+    caller: Caller,
+    State(state): State<AppState>,
+) -> Result<Json<NotificationSettings>> {
+    let me = human(caller)?.member;
+    let store = state.store.clone();
+    Ok(Json(
+        blocking(move || store.notification_settings(&me.id)).await?,
+    ))
+}
+
+async fn update_notifications(
+    caller: Caller,
+    State(state): State<AppState>,
+    body: Body<NotificationsPatch>,
+) -> Result<Json<NotificationSettings>> {
+    let me = human(caller)?.member;
+    let patch = json_body(body)?;
+    state
+        .apply(&me, Command::UpdateNotifications { patch })
+        .await?;
+    let store = state.store.clone();
+    Ok(Json(
+        blocking(move || store.notification_settings(&me.id)).await?,
+    ))
 }

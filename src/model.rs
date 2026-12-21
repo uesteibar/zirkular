@@ -1174,6 +1174,104 @@ pub enum Command {
     MarkInbox {
         marks: Vec<InboxMark>,
     },
+    /// Change some of the actor's push settings; the rest stay. Only a human
+    /// gets pushes.
+    UpdateNotifications {
+        patch: NotificationsPatch,
+    },
+}
+
+/// The time zone quiet hours are in until a human picks theirs.
+pub const DEFAULT_TZ: &str = "Europe/Madrid";
+
+/// A human's push settings (law 28): which kinds of item push, and the quiet
+/// hours that hold pushes back. Folded from their own private
+/// `notifications.updated` events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationSettings {
+    /// Requests addressed to them.
+    pub requests: bool,
+    /// Comments and descriptions that mention them.
+    pub mentions: bool,
+    /// Comments that answer one of theirs.
+    pub replies: bool,
+    pub quiet: QuietHours,
+}
+
+/// A daily window, `from` to `to` in `tz`, and optionally the weekend, during
+/// which pushes wait.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuietHours {
+    pub enabled: bool,
+    /// `HH:MM`, 24-hour clock. `from` after `to` crosses midnight.
+    pub from: String,
+    pub to: String,
+    pub weekend: bool,
+    /// An IANA time zone name.
+    pub tz: String,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> NotificationSettings {
+        NotificationSettings {
+            requests: true,
+            mentions: true,
+            replies: true,
+            quiet: QuietHours {
+                enabled: false,
+                from: "22:00".into(),
+                to: "08:00".into(),
+                weekend: false,
+                tz: DEFAULT_TZ.into(),
+            },
+        }
+    }
+}
+
+/// Some of the settings; what is left out stays.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationsPatch {
+    pub requests: Option<bool>,
+    pub mentions: Option<bool>,
+    pub replies: Option<bool>,
+    pub quiet: Option<QuietPatch>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuietPatch {
+    pub enabled: Option<bool>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub weekend: Option<bool>,
+    pub tz: Option<String>,
+}
+
+impl NotificationSettings {
+    /// These settings with the patch laid over them, unchecked.
+    pub fn patched(&self, patch: &NotificationsPatch) -> NotificationSettings {
+        let quiet = patch.quiet.clone().unwrap_or_default();
+        let q = &self.quiet;
+        NotificationSettings {
+            requests: patch.requests.unwrap_or(self.requests),
+            mentions: patch.mentions.unwrap_or(self.mentions),
+            replies: patch.replies.unwrap_or(self.replies),
+            quiet: QuietHours {
+                enabled: quiet.enabled.unwrap_or(q.enabled),
+                from: quiet
+                    .from
+                    .map_or_else(|| q.from.clone(), |t| t.trim().to_string()),
+                to: quiet
+                    .to
+                    .map_or_else(|| q.to.clone(), |t| t.trim().to_string()),
+                weekend: quiet.weekend.unwrap_or(q.weekend),
+                tz: quiet
+                    .tz
+                    .map_or_else(|| q.tz.clone(), |t| t.trim().to_string()),
+            },
+        }
+    }
 }
 
 /// An event as stored: the unit of the append-only log.

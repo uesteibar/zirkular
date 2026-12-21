@@ -22,8 +22,8 @@ use crate::error::Result;
 use crate::events::{self, IssueSlice};
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
-    Kind, LaneEntry, Member, Mention, NewEvent, NewPushSubscription, PendingAction, PendingFile,
-    Platform, Project, PushSubscription, Request, Status,
+    Kind, LaneEntry, Member, Mention, NewEvent, NewPushSubscription, NotificationSettings,
+    PendingAction, PendingFile, Platform, Project, PushSubscription, Request, Status,
 };
 
 /// The migration after which every member has a personal project.
@@ -382,6 +382,10 @@ impl Tx for SqliteTx<'_> {
         feed::head_seq(&self.0)
     }
 
+    fn notification_settings(&mut self, member_id: &str) -> Result<NotificationSettings> {
+        push::settings(&self.0, member_id)
+    }
+
     fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>> {
         let marks = vec!["?"; kinds.len()].join(", ");
         let mut stmt = self.0.prepare(&format!(
@@ -651,6 +655,10 @@ impl Store for SqliteStore {
 
     fn head_seq(&self) -> Result<i64> {
         feed::head_seq(&self.conn())
+    }
+
+    fn notification_settings(&self, member_id: &str) -> Result<NotificationSettings> {
+        push::settings(&self.conn(), member_id)
     }
 
     fn feed(&self, member: &str, after: i64, limit: usize) -> Result<Feed> {
