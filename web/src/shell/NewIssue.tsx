@@ -16,6 +16,10 @@ import { Chevron, Icon, StatusIcon } from '../ui/icons'
 import { pickFiles } from '../ui/pickFiles'
 import { openMenu, useMenu, type MenuConfig } from '../ui/menu'
 import { Av } from '../ui/people'
+import { openDayPicker } from '../ui/DueDatePicker'
+import { isoDay } from '../ui/dueDate'
+import { useNow } from '../ui/time'
+import { dayTitle } from '../views/daily/days'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
@@ -30,7 +34,7 @@ const WAITING_FOR_UPLOADS = 'Waiting for uploads to finish'
 
 let dialogs = 0
 
-type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; complexity: Complexity | null; labels: string[] }
+type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; complexity: Complexity | null; labels: string[]; due: string | null }
 
 type ModalMenu = 'status' | 'assignee' | 'project' | 'epic' | 'labels' | 'complexity'
 
@@ -50,10 +54,11 @@ function useOrigin() {
 
 export function NewIssue() {
   const opener = useUi((s) => s.newIssue)
-  return opener ? <Dialog status={opener.status ?? DEFAULT_STATUS} project={opener.project} /> : null
+  return opener ? <Dialog status={opener.status ?? DEFAULT_STATUS} project={opener.project} due={opener.due} /> : null
 }
 
-function Dialog({ status, project: asked }: { status: Status; project?: string }) {
+/** `due` comes from Daily: the day it showed. Only then does the dialog offer a due date. */
+function Dialog({ status, project: asked, due: preset }: { status: Status; project?: string; due?: string }) {
   const found = useOrigin()
   // A project lane asks for its own project; the epic of the page it opened from belongs to another one.
   const origin = asked ? { project: asked, epic: null } : found
@@ -61,7 +66,8 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
   const { pathname } = useLocation()
   const me = useSession((s) => s.member?.id)
   const view = useReplica((s) => s.view)
-  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [] }))
+  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: preset ?? null }))
+  const today = isoDay(new Date(useNow()))
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
   const title = useRef<HTMLInputElement>(null)
@@ -108,6 +114,7 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
       epic_id: d.epic,
       ...(d.complexity ? { complexity: d.complexity } : {}),
       labels: d.labels,
+      ...(d.due ? { due_date: d.due } : {}),
       ...(link.length ? { files: link } : {}),
     })
     if (!key) return setBusy(false)
@@ -265,6 +272,16 @@ function Dialog({ status, project: asked }: { status: Status; project?: string }
             <Icon name="plus" />
             {draft.labels.length ? '' : 'Label'}
           </button>
+          {preset && (
+            <button
+              className={'chip' + (draft.due ? '' : ' muted')}
+              data-menu="ni-due"
+              onClick={(e) => openDayPicker(e.currentTarget, now.current.due, (day) => set({ due: day }))}
+            >
+              <Icon name="calendar" />
+              {draft.due ? `Due ${dayTitle(draft.due, today)}` : 'Due date'}
+            </button>
+          )}
         </div>
         <div className="modal-f">
           <button type="button" className="attach" onClick={() => void attach()} aria-label="Attach file" data-tip="Attach file">

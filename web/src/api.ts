@@ -120,6 +120,8 @@ export type NewIssue = {
   epic_id?: string | null
   complexity?: Complexity | null
   labels?: string[]
+  /** `YYYY-MM-DD`. */
+  due_date?: string | null
   /** Ids of the uploader's own files that wait for an issue (`POST /api/files`): they become the issue's files. */
   files?: string[]
 }

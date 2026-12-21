@@ -14,19 +14,28 @@ const ARROW_DAYS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, Arrow
 const REOPEN_GUARD_MS = 250
 const TITLE = 'Due date'
 
-type Open = { key: string; anchor: Element; rect: DOMRect }
+/** A day for something that is not an issue yet, such as the new-issue dialog: the picker reports the choice and writes nothing. */
+type Draft = { value: string | null; onChoose: (day: string | null) => void }
+type Open = { key: string; anchor: Element; rect: DOMRect; draft?: Draft }
 type PickerStore = { open: Open | null; lastClosed: { key: string; at: number } | null }
 export const useDuePicker = create<PickerStore>(() => ({ open: null, lastClosed: null }))
+const DRAFT_KEY = 'draft'
 
-/** Hangs the date picker of one issue from the control that opened it: the chip on a card or row, or the rail. */
-export function openDuePicker(key: string, anchor: Element) {
+function openPicker(key: string, anchor: Element, draft?: Draft) {
   const { lastClosed } = useDuePicker.getState()
   // The press that closed it must not reopen it.
   if (lastClosed && lastClosed.key === key && Date.now() - lastClosed.at < REOPEN_GUARD_MS) return
   closeMenu()
   anchor.setAttribute(MENU_OPEN_ATTR, '')
-  useDuePicker.setState({ open: { key, anchor, rect: anchor.getBoundingClientRect() } })
+  useDuePicker.setState({ open: { key, anchor, rect: anchor.getBoundingClientRect(), draft } })
 }
+
+/** Hangs the date picker of one issue from the control that opened it: the chip on a card or row, or the rail. */
+export const openDuePicker = (key: string, anchor: Element) => openPicker(key, anchor)
+
+/** The same picker for a day that is not on an issue yet: `onChoose` gets the day, or null for No due date. */
+export const openDayPicker = (anchor: Element, value: string | null, onChoose: (day: string | null) => void) =>
+  openPicker(DRAFT_KEY, anchor, { value, onChoose })
 
 export function closeDuePicker() {
   const { open } = useDuePicker.getState()
@@ -43,8 +52,9 @@ export function DuePickerHost() {
 }
 
 function Picker({ open }: { open: Open }) {
-  const due = useReplica((s) => s.view.issues[open.key]?.due_date ?? null)
-  const exists = useReplica((s) => !!s.view.issues[open.key])
+  const issueDue = useReplica((s) => s.view.issues[open.key]?.due_date ?? null)
+  const due = open.draft ? open.draft.value : issueDue
+  const exists = useReplica((s) => !!open.draft || !!s.view.issues[open.key])
   const ref = useRef<HTMLDivElement>(null)
   const sheet = isMobile()
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
@@ -110,7 +120,8 @@ function Picker({ open }: { open: Open }) {
   }, [shown])
   const choose = (day: string | null) => {
     closeDuePicker()
-    void setDueDate(open.key, day)
+    if (open.draft) open.draft.onChoose(day)
+    else void setDueDate(open.key, day)
   }
   // The day to focus first: the due date when it is in view, else today when it is, else the 1st.
   const inView = (d: string) => d.startsWith(`${shown.year}-${String(shown.month + 1).padStart(2, '0')}`)
