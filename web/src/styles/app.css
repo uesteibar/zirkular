@@ -296,6 +296,7 @@ code{font:var(--fs-sm)/1 var(--mono);background:var(--hover);border-radius:4px;p
 .prop-l{color:var(--t3);font-size:var(--fs-sm)}
 .pick{position:relative;display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:7px;min-width:0;cursor:pointer;color:var(--t1)}
 .pick:hover{background:var(--hover)}
+.pick[data-menu="repeat"]:disabled,button.chip[data-menu="repeat"]:disabled{cursor:default;color:var(--t4);background:none}
 .pick span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pick select{position:absolute;inset:0;opacity:0;cursor:pointer;font:inherit;width:100%}
 .pick.muted{color:var(--t3)}
