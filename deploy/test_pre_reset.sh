@@ -54,9 +54,15 @@ SQL
     sqlite3 "$prod" "INSERT INTO devices (id, member_id, name, platform, secret_hash, created_at, last_used_at)
       VALUES ('d_prod', 'm_prod_human', 'Prod Phone', 'android', 'prod-device-token', 1, 1);"
   fi
+  if has_table "$prod" push_subscriptions; then
+    sqlite3 "$prod" "INSERT INTO push_subscriptions (id, member_id, endpoint, p256dh, auth, device_id, session_hash, created_at)
+      VALUES ('pd_prod', 'm_prod_human', 'https://push.example.test/prod-phone', x'04', x'00', 'd_prod', NULL, 1),
+             ('pb_prod', 'm_prod_human', 'https://push.example.test/prod-browser', x'04', x'00', NULL, 'prod-session', 1);"
+  fi
 }
 
-has_devices() { [ "$(q "$1" "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'devices';")" = 1 ]; }
+has_table() { [ "$(q "$1" "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '$2';")" = 1 ]; }
+has_devices() { has_table "$1" devices; }
 
 seed_old_pre() {
   make_db "$pre"
@@ -80,6 +86,8 @@ INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at)
 VALUES ('pre-code', 'connect', 'm_test_human', 1, 9999999999999);
 INSERT INTO devices (id, member_id, name, platform, secret_hash, created_at, last_used_at)
 VALUES ('d_pre', 'm_test_human', 'Pre Phone', 'android', 'pre-device-token', 1, 1);
+INSERT INTO push_subscriptions (id, member_id, endpoint, p256dh, auth, device_id, session_hash, created_at)
+VALUES ('pd_pre', 'm_test_human', 'https://push.example.test/pre-phone', x'04', x'00', 'd_pre', NULL, 1);
 SQL
 }
 
@@ -125,6 +133,7 @@ assert_eq "$(q "$pre" "SELECT group_concat(secret_hash || ':' || member_id, '|')
 assert_eq "$(q "$pre" "SELECT count(*) FROM sessions;")" "0" "sessions dropped"
 assert_eq "$(q "$pre" "SELECT count(*) FROM codes;")" "0" "codes dropped"
 assert_eq "$(q "$pre" "SELECT count(*) FROM devices;")" "0" "devices dropped, prod's and pre's alike"
+assert_eq "$(q "$pre" "SELECT count(*) FROM push_subscriptions;")" "0" "push subscriptions dropped, prod's and pre's alike"
 assert_eq "$(q "$pre" "SELECT count(*) FROM events;")" "1" "events come from prod"
 
 # 2. Missing old pre database: fall back to prod members only, with one-line warning.
@@ -137,6 +146,7 @@ assert_eq "$(q "$pre" "SELECT group_concat(id || ':' || name, '|') FROM (SELECT 
   "members after fallback (missing)"
 assert_eq "$(q "$pre" "SELECT count(*) FROM tokens;")" "0" "no tokens after fallback (missing)"
 assert_eq "$(q "$pre" "SELECT count(*) FROM devices;")" "0" "no devices after fallback (missing)"
+assert_eq "$(q "$pre" "SELECT count(*) FROM push_subscriptions;")" "0" "no push subscriptions after fallback (missing)"
 
 # 3. Unreadable old pre database: same fallback.
 mkdir -p "$(dirname "$pre")"

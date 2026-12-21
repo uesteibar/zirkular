@@ -32,16 +32,25 @@ pub struct AppState {
     /// with no data directory (the in-memory ones of most tests): uploads then
     /// answer an error.
     pub issue_files: Option<Arc<IssueFiles>>,
+    /// What signs and sends Web Push.
+    pub push: crate::push::Push,
 }
 
 impl AppState {
+    /// A state with a VAPID key of its own, made now: `with_push` gives the
+    /// one kept in the server home.
     pub fn new(store: Arc<dyn Store>) -> AppState {
         AppState {
             store,
             hub: Arc::new(Hub::default()),
             fetch: crate::fetch::Policy::default(),
             issue_files: None,
+            push: crate::push::Push::new(crate::push::crypto::Vapid::generate()),
         }
+    }
+
+    pub fn with_push(self, push: crate::push::Push) -> AppState {
+        AppState { push, ..self }
     }
 
     pub fn with_fetch(self, fetch: crate::fetch::Policy) -> AppState {
@@ -307,6 +316,8 @@ impl FromRequestParts<AppState> for Auth {
 pub struct Caller {
     pub member: Member,
     pub device: Option<String>,
+    /// The hash of the browser session the request came with, when it did.
+    pub session: Option<String>,
 }
 
 impl FromRequestParts<AppState> for Caller {
@@ -323,12 +334,14 @@ impl FromRequestParts<AppState> for Caller {
                     auth::token_bearer(&*store, &token, now)?.map(|(member, device)| Caller {
                         member,
                         device: device.map(|d| d.id),
+                        session: None,
                     })
                 }
                 (None, Some(secret)) => {
                     auth::member_for_session(&*store, &secret, now)?.map(|member| Caller {
                         member,
                         device: None,
+                        session: Some(auth::hash_secret(&secret)),
                     })
                 }
                 (None, None) => None,

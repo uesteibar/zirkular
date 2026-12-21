@@ -39,7 +39,19 @@ const JWT_HEADER: &str = r#"{"typ":"JWT","alg":"ES256"}"#;
 pub fn encrypt(ua_public: &[u8], auth: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
     let mut salt = [0u8; SALT_LEN];
     rand::rng().fill(&mut salt);
-    encrypt_with(&random_secret().to_bytes(), salt, ua_public, auth, plaintext)
+    encrypt_with(
+        &random_secret().to_bytes(),
+        salt,
+        ua_public,
+        auth,
+        plaintext,
+    )
+}
+
+/// Whether `encrypt` can use this as a receiver's `p256dh`: an uncompressed
+/// point on P-256.
+pub fn is_receiver_key(key: &[u8]) -> bool {
+    key.len() == PUBLIC_KEY_LEN && PublicKey::from_sec1_bytes(key).is_ok()
 }
 
 /// How many bytes `encrypt` makes of a plaintext this long.
@@ -59,7 +71,13 @@ fn encrypt_with(
         .map_err(|_| Error::Invalid("p256dh is not a P-256 public key".into()))?;
     let as_public = uncompressed(&sender.public_key());
     let shared = sender.diffie_hellman(&receiver);
-    let (cek, nonce) = content_keys(shared.raw_secret_bytes(), auth, ua_public, &as_public, &salt)?;
+    let (cek, nonce) = content_keys(
+        shared.raw_secret_bytes(),
+        auth,
+        ua_public,
+        &as_public,
+        &salt,
+    )?;
     let mut record = plaintext.to_vec();
     record.push(LAST_RECORD);
     let sealed = Aes128Gcm::new_from_slice(&cek)

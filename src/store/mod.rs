@@ -9,8 +9,8 @@ use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
-    LaneEntry, Member, MemberId, Mention, NewEvent, PendingAction, PendingFile, Project, ProjectId,
-    Request, RequestState, Status,
+    LaneEntry, Member, MemberId, Mention, NewEvent, NewPushSubscription, PendingAction,
+    PendingFile, Project, ProjectId, PushSubscription, Request, RequestState, Status,
 };
 
 pub use sqlite::SqliteStore;
@@ -176,6 +176,35 @@ pub trait Store: Send + Sync + 'static {
     fn devices(&self, member_id: &str) -> Result<Vec<Device>>;
     /// End one of the member's live devices. False when there is none by that id.
     fn revoke_device(&self, member_id: &str, id: &str, at: i64) -> Result<bool>;
+
+    /// Point a device's pushes at `sub`, in place of what it had. Any other
+    /// subscription with that endpoint goes: an endpoint is one receiver.
+    fn put_device_push(
+        &self,
+        member_id: &str,
+        device_id: &str,
+        sub: &NewPushSubscription,
+        now: i64,
+    ) -> Result<PushSubscription>;
+    fn delete_device_push(&self, device_id: &str) -> Result<()>;
+    /// Register a browser's subscription on its session. The same endpoint
+    /// keeps its row and id; `id` names a new one.
+    fn put_browser_push(
+        &self,
+        id: &str,
+        member_id: &str,
+        session_hash: &str,
+        sub: &NewPushSubscription,
+        name: &str,
+        now: i64,
+    ) -> Result<PushSubscription>;
+    /// Drop the member's browser subscription with this endpoint, if any.
+    fn delete_browser_push(&self, member_id: &str, endpoint: &str) -> Result<()>;
+    /// The member's subscriptions still in use at `now`: on a live device or an
+    /// unexpired session.
+    fn push_subscriptions(&self, member_id: &str, now: i64) -> Result<Vec<PushSubscription>>;
+    /// Drop a subscription its push service no longer knows.
+    fn delete_push_subscription(&self, id: &str) -> Result<()>;
 
     /// Schema version, integrity check result and counts, for `doctor`.
     fn health(&self) -> Result<Health>;

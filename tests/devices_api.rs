@@ -421,7 +421,8 @@ async fn the_list_shows_my_live_devices_most_recently_used_first() {
             "id",
             "last_used_at",
             "name",
-            "platform"
+            "platform",
+            "push"
         ]
     );
     assert_eq!(

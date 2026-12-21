@@ -463,6 +463,10 @@ mod tests {
                  DROP TABLE issue_attachments;
                  DROP TABLE pending_files;
                  DROP TABLE inbox_marks;
+                 DROP TABLE push_subscriptions;
+                 DROP TABLE push_issues;
+                 DROP TABLE push_cursor;
+                 DROP TABLE notification_settings;
                  DROP TABLE devices;
                  DROP TABLE pending_actions;
                  DROP INDEX events_kind;

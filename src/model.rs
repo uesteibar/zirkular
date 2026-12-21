@@ -615,6 +615,34 @@ pub struct Device {
     /// Noted at most once per `auth::DEVICE_TOUCH_MS`.
     pub last_used_at: i64,
     pub revoked_at: Option<i64>,
+    /// Whether the device has a push subscription.
+    pub push: bool,
+}
+
+/// Where Web Push delivers a human's pushes (law 28): the endpoint and the keys
+/// each payload is encrypted to. A phone's belongs to its device, a browser's
+/// to the session that registered it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushSubscription {
+    pub id: String,
+    pub member_id: MemberId,
+    pub endpoint: String,
+    /// The receiver's P-256 public key, uncompressed.
+    pub p256dh: Vec<u8>,
+    pub auth: Vec<u8>,
+    pub device_id: Option<String>,
+    /// A browser's name for itself. A phone goes by its device's.
+    pub name: Option<String>,
+    pub created_at: i64,
+}
+
+/// A subscription as a client sent it, checked: an `https:` endpoint and keys
+/// that encrypt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPushSubscription {
+    pub endpoint: String,
+    pub p256dh: Vec<u8>,
+    pub auth: Vec<u8>,
 }
 
 /// A write that is stored next to the log, never in it. Applied in the same

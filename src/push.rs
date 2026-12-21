@@ -1,11 +1,34 @@
 //! Web Push to a human's devices and browsers: what reaches them, when, and how.
 
 pub mod crypto;
+pub mod subscription;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crypto::Vapid;
+
+pub const BROWSER_PUSH_ID_PREFIX: &str = "pb_";
+pub const DEVICE_PUSH_ID_PREFIX: &str = "pd_";
+
+/// What the server signs and sends pushes with.
+#[derive(Clone)]
+pub struct Push {
+    vapid: Arc<Vapid>,
+}
+
+impl Push {
+    pub fn new(vapid: Vapid) -> Push {
+        Push {
+            vapid: Arc::new(vapid),
+        }
+    }
+
+    pub fn vapid(&self) -> &Vapid {
+        &self.vapid
+    }
+}
 
 /// The server's VAPID private key, in its home beside the database. It is not
 /// in the database, so a copy of prod (pre, a preview) never signs as prod.
@@ -15,7 +38,10 @@ pub const VAPID_KEY_FILE: &str = "push-vapid.key";
 pub fn vapid_in(home: &Path) -> Result<Vapid> {
     let path = home.join(VAPID_KEY_FILE);
     let failed = |e: std::io::Error| {
-        Error::Internal(format!("cannot keep the VAPID key in {}: {e}", path.display()))
+        Error::Internal(format!(
+            "cannot keep the VAPID key in {}: {e}",
+            path.display()
+        ))
     };
     match std::fs::read_to_string(&path) {
         Ok(saved) => return Vapid::from_secret_b64(&saved),

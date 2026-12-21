@@ -103,6 +103,7 @@ fn add(
                 created_at: now,
                 last_used_at: now,
                 revoked_at: None,
+                push: false,
             },
             secret_hash: token_hash.to_string(),
         }],

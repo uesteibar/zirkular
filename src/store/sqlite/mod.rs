@@ -2,6 +2,7 @@ mod feed;
 mod inbox;
 mod links;
 mod project;
+mod push;
 mod queue;
 mod read;
 mod scope;
@@ -21,8 +22,8 @@ use crate::error::Result;
 use crate::events::{self, IssueSlice};
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
-    Kind, LaneEntry, Member, Mention, NewEvent, PendingAction, PendingFile, Platform, Project,
-    Request, Status,
+    Kind, LaneEntry, Member, Mention, NewEvent, NewPushSubscription, PendingAction, PendingFile,
+    Platform, Project, PushSubscription, Request, Status,
 };
 
 /// The migration after which every member has a personal project.
@@ -55,6 +56,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (23, include_str!("migrations/0023_devices.sql")),
     (24, include_str!("migrations/0024_project_icon.sql")),
     (25, include_str!("migrations/0025_pending_actions.sql")),
+    (26, include_str!("migrations/0026_push.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -73,7 +75,8 @@ const MEMBER_COLUMNS: &str =
     "id, kind, name, short, avatar, email, role, created_at, revoked_at, avatar_image";
 const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload";
 const DEVICE_COLUMNS: &str =
-    "d.id, d.member_id, d.name, d.platform, d.created_at, d.last_used_at, d.revoked_at";
+    "d.id, d.member_id, d.name, d.platform, d.created_at, d.last_used_at, d.revoked_at,
+     EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.device_id = d.id)";
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -210,6 +213,7 @@ fn device_from_row(r: &Row, at: usize) -> rusqlite::Result<Device> {
         created_at: r.get(at + 4)?,
         last_used_at: r.get(at + 5)?,
         revoked_at: r.get(at + 6)?,
+        push: r.get(at + 7)?,
     })
 }
 
@@ -471,6 +475,7 @@ impl Tx for SqliteTx<'_> {
             Effect::EndAccess { member_id } => {
                 conn.execute("DELETE FROM sessions WHERE member_id = ?1", [member_id])?;
                 conn.execute("DELETE FROM tokens WHERE member_id = ?1", [member_id])?;
+                push::delete_for_member(conn, member_id)?;
                 conn.execute("DELETE FROM devices WHERE member_id = ?1", [member_id])?;
             }
             Effect::HoldAction { action } => queue::insert(conn, action)?,
@@ -795,12 +800,62 @@ impl Store for SqliteStore {
     }
 
     fn revoke_device(&self, member_id: &str, id: &str, at: i64) -> Result<bool> {
-        let changed = self.conn().execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
             "UPDATE devices SET revoked_at = ?3
              WHERE id = ?1 AND member_id = ?2 AND revoked_at IS NULL",
             params![id, member_id, at],
         )?;
+        push::delete_for_device(&tx, id)?;
+        tx.commit()?;
         Ok(changed > 0)
+    }
+
+    fn put_device_push(
+        &self,
+        member_id: &str,
+        device_id: &str,
+        sub: &NewPushSubscription,
+        now: i64,
+    ) -> Result<PushSubscription> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let row = push::put_for_device(&tx, member_id, device_id, sub, now)?;
+        tx.commit()?;
+        Ok(row)
+    }
+
+    fn delete_device_push(&self, device_id: &str) -> Result<()> {
+        push::delete_for_device(&self.conn(), device_id)
+    }
+
+    fn put_browser_push(
+        &self,
+        id: &str,
+        member_id: &str,
+        session_hash: &str,
+        sub: &NewPushSubscription,
+        name: &str,
+        now: i64,
+    ) -> Result<PushSubscription> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let row = push::put_for_browser(&tx, id, member_id, session_hash, sub, name, now)?;
+        tx.commit()?;
+        Ok(row)
+    }
+
+    fn delete_browser_push(&self, member_id: &str, endpoint: &str) -> Result<()> {
+        push::delete_for_browser(&self.conn(), member_id, endpoint)
+    }
+
+    fn push_subscriptions(&self, member_id: &str, now: i64) -> Result<Vec<PushSubscription>> {
+        push::live(&self.conn(), member_id, now)
+    }
+
+    fn delete_push_subscription(&self, id: &str) -> Result<()> {
+        push::delete(&self.conn(), id)
     }
 
     fn health(&self) -> Result<Health> {

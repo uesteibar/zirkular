@@ -39,6 +39,7 @@ struct DeviceView {
     created_at: i64,
     last_used_at: i64,
     current: bool,
+    push: bool,
 }
 
 fn view(device: Device, current: Option<&str>) -> DeviceView {
@@ -49,6 +50,7 @@ fn view(device: Device, current: Option<&str>) -> DeviceView {
         platform: device.platform,
         created_at: device.created_at,
         last_used_at: device.last_used_at,
+        push: device.push,
     }
 }
 
@@ -153,7 +155,7 @@ async fn login(
 }
 
 async fn devices(caller: Caller, State(state): State<AppState>) -> Result<Json<Value>> {
-    let Caller { member, device } = human(caller)?;
+    let Caller { member, device, .. } = human(caller)?;
     let store = state.store.clone();
     let devices = blocking(move || store.devices(&member.id)).await?;
     let devices: Vec<_> = devices
@@ -174,7 +176,7 @@ async fn revoke(
 
 /// The app's "Sign out": the device whose token made the request.
 async fn revoke_current(caller: Caller, State(state): State<AppState>) -> Result<StatusCode> {
-    let Caller { member, device } = human(caller)?;
+    let Caller { member, device, .. } = human(caller)?;
     let id = device.ok_or_else(|| {
         Error::Invalid(
             "only a device token can sign its own device out; this request has none".into(),

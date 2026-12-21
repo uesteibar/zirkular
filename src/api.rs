@@ -4,6 +4,7 @@ mod agents;
 mod attachments;
 mod devices;
 mod issue_files;
+mod push;
 
 pub use agents::{invite_url, refuse_misplaced_hold, HOLD_PARAM, PUBLIC_URL_ENV};
 pub use attachments::{DEMO_CSP, DEMO_PATH};
@@ -68,6 +69,7 @@ pub fn routes() -> Router<AppState> {
         .merge(agents::routes())
         .merge(attachments::routes())
         .merge(devices::routes())
+        .merge(push::routes())
 }
 
 /// The routes of files, with the body limit only the upload gets.
