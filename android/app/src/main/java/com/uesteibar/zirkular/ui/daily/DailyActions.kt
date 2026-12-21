@@ -11,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
-import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaStore
@@ -19,9 +18,6 @@ import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.WAITING_QUESTION
 import com.uesteibar.zirkular.replica.isClosed
-import com.uesteibar.zirkular.replica.lockOwner
-import com.uesteibar.zirkular.replica.mayMoveTo
-import com.uesteibar.zirkular.replica.ownedMessage
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
 import com.uesteibar.zirkular.ui.components.ZkPickerRow
@@ -32,7 +28,6 @@ import com.uesteibar.zirkular.ui.pickers.DueDatePickerCard
 import com.uesteibar.zirkular.ui.pickers.PropertyActions
 import com.uesteibar.zirkular.ui.pickers.StatusStep
 import com.uesteibar.zirkular.ui.pickers.Toaster
-import com.uesteibar.zirkular.ui.pickers.statusStep
 import com.uesteibar.zirkular.ui.theme.Zk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -118,29 +113,14 @@ class DailyActionController(
             return
         }
         val wasOpen = !isClosed(issue.status)
-        val target = if (wasOpen) {
-            IssueStatus.Done.wire
-        } else {
-            reopenStatusFor(uiState.previousStatusBeforeDone(issue.key))
-        }
-
-        // Agent ownership check (Law 13): show the existing owned refusal, nothing changes.
-        if (!mayMoveTo(view, issue, me, target)) {
-            val owner = lockOwner(view, issue, me)
-            if (owner != null) toasts.show(ownedMessage(owner.name))
-            return
-        }
-
-        when (val step = statusStep(view, issue, me, target)) {
-            is StatusStep.AskClose -> {
-                pendingClose = PendingClose(issue = issue, target = target, plan = step)
-                return
+        when (val toggle = doneToggle(view, issue, me, uiState.previousStatusBeforeDone(issue.key))) {
+            is DoneToggle.Refused -> toggle.message?.let { toasts.show(it) }
+            is DoneToggle.Ask -> when (val step = toggle.step) {
+                is StatusStep.AskClose -> pendingClose = PendingClose(issue = issue, target = toggle.target, plan = step)
+                StatusStep.AskNote -> pendingWaiting = PendingWaiting(issueKey = issue.key, target = toggle.target)
+                StatusStep.Send -> commitToggleAnimated(issue, toggle.target, wasOpen)
             }
-            StatusStep.AskNote -> {
-                pendingWaiting = PendingWaiting(issueKey = issue.key, target = target)
-                return
-            }
-            StatusStep.Send -> commitToggleAnimated(issue, target, wasOpen)
+            is DoneToggle.Send -> commitToggleAnimated(issue, toggle.target, wasOpen)
         }
     }
 
