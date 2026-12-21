@@ -17,3 +17,18 @@ export function createKeyGuard() {
 
 /** The one guard of the inbox form. */
 export const keyGuard = createKeyGuard()
+
+const TYPING = /^(input|textarea|select)$/i
+const DIALOG = '[role="dialog"], [role="alertdialog"]'
+
+type Focused = { tagName: string; isContentEditable: boolean; closest: (selector: string) => unknown } | null
+
+/**
+ * Whether a page's plain keys (arrows, letters) must leave a key press alone: it belongs to the text field,
+ * the open menu or the dialog that has it.
+ */
+export function pageKeysBlocked(target: Focused, open: { menuOpen: boolean; dialogOpen: boolean }): boolean {
+  if (open.menuOpen || open.dialogOpen) return true
+  if (!target) return false
+  return TYPING.test(target.tagName) || target.isContentEditable || !!target.closest(DIALOG)
+}
