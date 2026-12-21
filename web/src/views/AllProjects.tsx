@@ -1,6 +1,7 @@
 import { useShallow } from 'zustand/react/shallow'
 import { issuesOf } from '../replica/select'
 import { useReplica } from '../replica/store'
+import type { Issue } from '../replica/types'
 import { useSession } from '../session'
 import { NewIssueButton, Topbar } from '../shell/Topbar'
 import { ALL_PAGE, useLayout, useUi } from '../ui/state'
@@ -22,7 +23,9 @@ export function AllProjects() {
   const selected = useFilters((s) => s.byProject[ALL_SCOPE] ?? NO_FILTERS)
   const pageSubIssues = usePageSubIssues()
   useFlash()
-  const issues = pageSubIssues(applyFilters(everyIssue, selected))
+  // The page's filters, for its issues and for the copies recurring issues will make.
+  const narrow = (list: Issue[]) => pageSubIssues(applyFilters(list, selected))
+  const issues = narrow(everyIssue)
   const viewHead = (
     <>
       <div className="view-head">
@@ -51,7 +54,7 @@ export function AllProjects() {
         {topbar}
         <div className="content dailyc">
           {viewHead}
-          <Daily issues={issues} scope={ALL_SCOPE} page={ALL_PAGE} />
+          <Daily issues={issues} scope={ALL_SCOPE} page={ALL_PAGE} upcoming={{ narrow }} />
         </div>
       </>
     )

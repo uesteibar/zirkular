@@ -85,6 +85,9 @@
 .daily-row .d-line{display:none}
 .daily-row .d-sub{display:none}
 .proj-chip{cursor:default}
+/* A copy a recurring issue will make: a normal row, marked only by the repeat icon after its title. Nothing in it acts. */
+.daily-row .d-rep{flex:none;width:13px;height:13px;color:var(--t3)}
+.drow.upcoming .st-btn:hover{background:none}
 .calbtn{all:unset;box-sizing:border-box;justify-self:end;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--t3);cursor:pointer;opacity:0;transition:opacity .12s}
 .daily-row:hover .calbtn,.calbtn:focus-visible,.calbtn[data-menu-open]{opacity:1}
 .calbtn:hover,.calbtn[data-menu-open]{background:var(--hover);color:var(--t1)}
@@ -122,4 +125,5 @@
   .row.daily-row:not(.has-sub) .st-btn{grid-row:1;align-self:center;margin:0}
   .row.daily-row:not(.has-sub) .r-title{grid-row:1;align-self:center;padding-left:0}
   .row.daily-row:not(.has-sub) .av-btn,.row.daily-row:not(.has-sub) .calbtn{grid-row:1}
+  .drow.upcoming .r-title > .r-text{flex:0 1 auto}
 }

@@ -18,7 +18,10 @@ import { doneKey } from '../board/lanes'
 import { pageKeysBlocked } from '../keyGuard'
 import { DailyRow } from './DailyRow'
 import { DayStrip } from './DayStrip'
-import { addDays, ALL_GROUP, dayIssues, dayTitle, groupDaily, openWork, statusBeforeDone, type DailyGroup } from './days'
+import { addDays, ALL_GROUP, dayIssues, dayTitle, groupDaily, mondayOf, openWork, statusBeforeDone, type DailyGroup } from './days'
+import { isUpcoming, upcomingIssues } from './upcoming'
+import { UpcomingRow } from './UpcomingRow'
+import { rangesToAsk, useOccurrences, type DayRange } from './useOccurrences'
 
 const KEY_PREV = 'ArrowLeft'
 const KEY_NEXT = 'ArrowRight'
@@ -32,13 +35,18 @@ type Props = {
   /** The page whose layout and grouping this is. */
   page: string
   hideEpic?: boolean
+  /**
+   * The copies recurring issues will make, shown on their days: `project` narrows what is asked for, and `narrow`
+   * keeps what the page lists, the same scope and filters as its issues, read on each copy's template.
+   */
+  upcoming: { project?: string; narrow: (issues: Issue[]) => Issue[] }
 }
 
 /**
  * The Daily layout: one day's issues under a week strip that opens into the month. Today also lists what is
  * overdue; the day's done issues fold into Completed when done issues are shown. Undated issues never show.
  */
-export function Daily({ issues, scope, page, hideEpic }: Props) {
+export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) {
   const now = useNow()
   const today = isoDay(new Date(now))
   // No pick follows today, so an open page rolls over at midnight.
@@ -51,6 +59,16 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
   const [leaving, setLeaving] = useState<Record<string, { was: Issue; to: Status }>>({})
   const me = useSession((s) => s.member!.id)
   const projectOrder = useReplica(useShallow((s) => projectsPersonalFirst(s.view, me).map((p) => p.id)))
+
+  const [strip, setStrip] = useState<DayRange>(() => ({ from: mondayOf(day), to: addDays(mondayOf(day), 6) }))
+  const onShown = useCallback((from: string, to: string) => setStrip((r) => (r.from === from && r.to === to ? r : { from, to })), [])
+  const ranges = useMemo(() => rangesToAsk(strip, day), [strip, day])
+  const occurrences = useOccurrences(ranges, upcoming.project, today)
+  const recurrences = useReplica((s) => s.view.recurrences)
+  const everyIssue = useReplica((s) => s.view.issues)
+  const future = useMemo(() => upcomingIssues(occurrences, { recurrences, issues: everyIssue }), [occurrences, recurrences, everyIssue])
+  const shownFuture = upcoming.narrow(future)
+  const issues = useMemo(() => (shownFuture.length ? [...real, ...shownFuture] : real), [real, shownFuture])
 
   const pick = useCallback((d: string) => setPicked(d === isoDay(new Date()) ? null : d), [])
   const step = useCallback((n: number) => setPicked((p) => addDays(p ?? isoDay(new Date()), n)), [])
@@ -100,18 +118,22 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
   }, [])
 
   const rows = (items: Issue[], hideProject: boolean) =>
-    items.map((i) => (
-      <DailyRow
-        key={i.key}
-        issue={i}
-        today={today}
-        leaving={leaving[i.key]?.to ?? null}
-        onToggle={toggle}
-        onGone={gone}
-        hideProject={hideProject}
-        hideEpic={hideEpic}
-      />
-    ))
+    items.map((i) =>
+      isUpcoming(i) ? (
+        <UpcomingRow key={i.key} issue={i} today={today} hideProject={hideProject} hideEpic={hideEpic} />
+      ) : (
+        <DailyRow
+          key={i.key}
+          issue={i}
+          today={today}
+          leaving={leaving[i.key]?.to ?? null}
+          onToggle={toggle}
+          onGone={gone}
+          hideProject={hideProject}
+          hideEpic={hideEpic}
+        />
+      ),
+    )
   // The project chip says nothing on a project page, or under its own project's header.
   const oneProject = isProjectPage(page)
   const byProject = oneProject || by === 'project'
@@ -119,7 +141,7 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
 
   return (
     <>
-      <DayStrip day={day} today={today} work={work} onPick={pick} />
+      <DayStrip day={day} today={today} work={work} onPick={pick} onShown={onShown} />
       <div className="daily-list" id="list">
         <div className="daily-col">
           {list.overdue.length > 0 && (

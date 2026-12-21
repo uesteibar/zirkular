@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { dueLong } from '../../ui/dueDate'
 import { Icon } from '../../ui/icons'
 import { reducedMotion, usePhone } from '../../ui/state'
@@ -56,6 +56,8 @@ type Props = {
   /** Each day's open work, which fills its glass: open issues due that day, and on today the overdue ones too. */
   work: Map<string, number>
   onPick: (day: string) => void
+  /** The days on screen, the week or the open month, each time they change. */
+  onShown: (from: string, to: string) => void
 }
 
 /**
@@ -64,7 +66,7 @@ type Props = {
  * weeks, or months when open. A desktop shows the week as tall tiles in a centred column, a phone as a row of the
  * month that opens downward.
  */
-export function DayStrip({ day, today, work, onPick }: Props) {
+export function DayStrip({ day, today, work, onPick, onShown }: Props) {
   const phone = usePhone()
   const [shown, setShown] = useState<Shown>(() => show(mondayOf(day), 0, 0))
   const [open, setOpen] = useState(false)
@@ -112,6 +114,9 @@ export function DayStrip({ day, today, work, onPick }: Props) {
     el.firstElementChild?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: OPEN_MS, easing: EASE })
   }, [open])
   useLayoutEffect(() => () => clearTimeout(foldTimer.current), [])
+  const shownFrom = open ? shown.grid.start : shown.week
+  const shownTo = addDays(shownFrom, (open ? shown.grid.rows : 1) * 7 - 1)
+  useEffect(() => onShown(shownFrom, shownTo), [shownFrom, shownTo, onShown])
 
   const page = (by: number) => {
     clearTimeout(foldTimer.current)

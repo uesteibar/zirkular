@@ -89,6 +89,8 @@ const dueFirst = (a: Issue, b: Issue) => {
   return a.due_date < b.due_date ? -1 : 1
 }
 
+const byPeriod = (a: Issue, b: Issue) => (a.occurrence_at !== undefined && b.occurrence_at !== undefined ? a.occurrence_at - b.occurrence_at : 0)
+
 /** The key's prefix, then its number ascending, a key with no number last: ZIR-9 before ZIR-12. */
 const byKey = (a: string, b: string) => {
   const prefixA = a.split('-')[0]
@@ -102,14 +104,15 @@ const byKey = (a: string, b: string) => {
 
 /**
  * Daily's one row order, shared by every list in it: due date, then rank, then the project's place in `projectOrder`
- * (a project it misses last), then the key. Equal ranks are common across projects, so the later keys decide the order.
+ * (a project it misses last), then the period's time for copies of recurring issues, then the key. Equal ranks are
+ * common across projects, and every upcoming copy has the same one, so the later keys decide the order.
  */
 export function dailyOrder(projectOrder: string[]): (a: Issue, b: Issue) => number {
   const projectIndex = (i: Issue) => {
     const at = projectOrder.indexOf(i.project_id)
     return at === -1 ? projectOrder.length : at
   }
-  return (a, b) => dueFirst(a, b) || byRank(a, b) || projectIndex(a) - projectIndex(b) || byKey(a.key, b.key)
+  return (a, b) => dueFirst(a, b) || byRank(a, b) || projectIndex(a) - projectIndex(b) || byPeriod(a, b) || byKey(a.key, b.key)
 }
 
 export type DayIssues = { overdue: Issue[]; open: Issue[]; done: Issue[] }

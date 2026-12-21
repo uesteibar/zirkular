@@ -2,6 +2,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { Link, useNavigate, useParams } from 'react-router'
 import { projectEpics, projectIssues } from '../replica/select'
 import { useReplica } from '../replica/store'
+import type { Issue } from '../replica/types'
 import { NewIssueButton, Sep, Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
 import { AllowedAgentsHeader } from '../shell/allowedAgents'
@@ -38,7 +39,10 @@ export function Project() {
   useFlash()
   if (!project || (epicId && !epic)) return <NotFound />
   // Every issue on an epic page has that epic, so a project-wide epic filter does not apply there.
-  const issues = pageSubIssues(applyFilters(everyIssue, epic ? { ...selected, epic: [] } : selected))
+  // The page's epic and filters, for its issues and for the copies its recurring issues will make.
+  const narrow = (list: Issue[]) =>
+    pageSubIssues(applyFilters(epicId ? list.filter((i) => i.epic_id === epicId) : list, epic ? { ...selected, epic: [] } : selected))
+  const issues = narrow(everyIssue)
   const menuButton = (label: string, open: (anchor: Element) => void) => (
     <button className="icon-btn ghost crumb-more" onClick={(e) => open(e.currentTarget)} data-tip="More" aria-label={label} aria-haspopup="menu">
       <Icon name="ellipsis" />
@@ -119,7 +123,7 @@ export function Project() {
         <div className="content dailyc">
           {viewHead}
           {header}
-          <Daily issues={issues} scope={scope} page={project.id} hideEpic={!!epic} />
+          <Daily issues={issues} scope={scope} page={project.id} hideEpic={!!epic} upcoming={{ project: project.id, narrow }} />
         </div>
       </>
     )
