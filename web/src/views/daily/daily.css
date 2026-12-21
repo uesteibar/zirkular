@@ -73,6 +73,7 @@
   .daily-row .d-sub::before{content:"·";margin-right:6px;color:var(--t4)}
   .daily-row .d-line > .d-sub:first-child::before{content:none}
   .daily-row .d-sub.od{color:var(--t1);font-weight:500}
+  .row.daily-row:not(.has-sub){min-height:44px}
   .row.daily-row:not(.has-sub) .st-btn{grid-row:1;align-self:center;margin:0}
   .row.daily-row:not(.has-sub) .r-title{grid-row:1;align-self:center;padding-left:0}
   .row.daily-row:not(.has-sub) .av-btn,.row.daily-row:not(.has-sub) .calbtn{grid-row:1}
