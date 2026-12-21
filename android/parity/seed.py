@@ -322,6 +322,9 @@ def story(base: str, ada: Client) -> None:
         seq = max(r.get("seq", 0) for r in rows)
         ada.post("/api/me/inbox/marks", {"marks": [{"issue_key": rows[0]["issue_key"], "read_through": seq, "archived_through": 0}]})
 
+    # Push settings: private like the marks, so also only in the viewer's stream.
+    ada.patch("/api/me/notifications", {"replies": False, "quiet": {"enabled": True, "from": "22:00", "to": "07:00", "tz": "Europe/Madrid"}})
+
     # Recurring issues: every field of one changes, and it pauses and resumes. An agent makes one from an existing
     # issue, which is deleted and restored. A third is deleted for good. The last one's first period is the next
     # minute, so the server makes its first copy within a minute, with recurrence_id and occurrence_at, and the

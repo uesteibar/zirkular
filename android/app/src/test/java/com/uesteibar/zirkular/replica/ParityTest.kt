@@ -35,8 +35,7 @@ class ParityTest {
 
     @Test
     fun `the recorded log has every kind this build knows`() {
-        // notifications.updated reduces to nothing, and the log was recorded before the web knew it (ZIR-163).
-        assertEquals(Kind.KNOWN - Kind.NOTIFICATIONS_UPDATED, events.map { it.kind }.toSet())
+        assertEquals(Kind.KNOWN, events.map { it.kind }.toSet())
     }
 
     @Test
