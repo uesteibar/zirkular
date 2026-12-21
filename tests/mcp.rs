@@ -2397,13 +2397,18 @@ async fn the_workspace_lists_who_can_see_a_personal_project_only_to_those_who_ca
         assert_eq!(seen["agents"], json!([forge_id]), "{seen}");
     }
     let workspace = server.ok(&spark, "get_workspace", json!({})).await;
+    // Ana is a member everyone sees, so her id may appear; her personal project and its owner id may not.
     assert!(
-        !workspace.to_string().contains(&ana_id)
-            || workspace["projects"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|p| p["id"] != mine["id"])
+        !workspace.to_string().contains(mine["id"].as_str().unwrap()),
+        "{workspace}"
+    );
+    assert!(
+        workspace["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["owner_id"] != json!(ana_id)),
+        "{workspace}"
     );
 }
 
