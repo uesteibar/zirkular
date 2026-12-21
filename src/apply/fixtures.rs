@@ -21,7 +21,11 @@ pub struct Team {
 
 impl Team {
     pub fn new() -> Team {
-        let store = SqliteStore::open_in_memory().unwrap();
+        Team::on(SqliteStore::open_in_memory().unwrap())
+    }
+
+    /// The same team in `store`, such as one in a file that outlives it.
+    pub fn on(store: SqliteStore) -> Team {
         let mut team = Team {
             store,
             ana: String::new(),

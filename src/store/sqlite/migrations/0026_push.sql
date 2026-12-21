@@ -19,19 +19,22 @@ CREATE INDEX push_subscriptions_member ON push_subscriptions(member_id);
 CREATE INDEX push_subscriptions_session ON push_subscriptions(session_hash);
 
 -- What the notifier last worked out for a human and an issue: how many open
--- items, the seq of the newest, the newest it has dealt with (sent, or passed
--- over on purpose), and when it last sent a `show`. Quiet hours leave
--- `newest_seq > handled_seq`: that is the held set, so it survives a restart.
--- Bookkeeping of what was sent, not a projection: a rebuild keeps it.
+-- items, the seq of the newest, whether something new still waits to be shown
+-- (quiet hours hold it: `due` survives a restart), whether their devices show
+-- a notification for it now, and when it last sent a `show`. Bookkeeping of
+-- what was sent, not a projection: a rebuild keeps it.
 CREATE TABLE push_issues (
-  member_id   TEXT NOT NULL,
-  issue_key   TEXT NOT NULL,
-  count       INTEGER NOT NULL,
-  newest_seq  INTEGER NOT NULL,
-  handled_seq INTEGER NOT NULL,
-  shown_at    INTEGER,
+  member_id  TEXT NOT NULL,
+  issue_key  TEXT NOT NULL,
+  count      INTEGER NOT NULL,
+  newest_seq INTEGER NOT NULL,
+  due        INTEGER NOT NULL,
+  showing    INTEGER NOT NULL,
+  shown_at   INTEGER,
+  shown_seq  INTEGER NOT NULL,
   PRIMARY KEY (member_id, issue_key)
 );
+CREATE INDEX push_issues_open ON push_issues(issue_key) WHERE count > 0;
 
 -- The last event the notifier has read. It starts at the head: pushes are for
 -- what happens from now on.

@@ -837,6 +837,60 @@ pub struct InboxMark {
     pub archived_through: i64,
 }
 
+/// What a human has open on an issue, for a push (law 28).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenItemKind {
+    /// A pending request to them, by id.
+    Request(String),
+    /// An unread, unarchived Inbox notification.
+    Notification(NotificationKind),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenItem {
+    pub seq: i64,
+    pub kind: OpenItemKind,
+    /// Who asked, mentioned or answered.
+    pub actor: MemberId,
+    /// The request's title, the comment, or the description.
+    pub text: String,
+}
+
+/// What the push notifier last worked out for a human and an issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushIssue {
+    pub member_id: MemberId,
+    pub issue_key: IssueKey,
+    /// Open items whose kind the human gets pushes for.
+    pub count: u32,
+    /// The seq of the newest of them, 0 when there is none.
+    pub newest_seq: i64,
+    /// Something new waits to be shown: quiet hours hold it.
+    pub due: bool,
+    /// Their devices show a notification for the issue now.
+    pub showing: bool,
+    /// When the last `show` went out.
+    pub shown_at: Option<i64>,
+    /// The seq of the newest item in the last `show`: anything newer is not
+    /// on their devices yet.
+    pub shown_seq: i64,
+}
+
+impl PushIssue {
+    pub fn empty(member_id: &str, issue_key: &str) -> PushIssue {
+        PushIssue {
+            member_id: member_id.into(),
+            issue_key: issue_key.into(),
+            count: 0,
+            newest_seq: 0,
+            due: false,
+            showing: false,
+            shown_at: None,
+            shown_seq: 0,
+        }
+    }
+}
+
 /// What brought an issue to a member's Inbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -18,6 +18,11 @@ const DESCRIPTION: &str = "description";
 /// someone else settled that newly mentions them. Only issues that exist and
 /// that `member` can see count.
 pub fn rows(conn: &Connection, member: &str) -> Result<Vec<InboxRow>> {
+    rows_on(conn, member, None)
+}
+
+/// [`rows`], on one issue only when `issue` names one.
+pub fn rows_on(conn: &Connection, member: &str, issue: Option<&str>) -> Result<Vec<InboxRow>> {
     let hidden = super::scope::hidden_from(conn, member)?;
     let marks = marks(conn, member)?;
     let mut stmt = conn.prepare(
@@ -30,6 +35,7 @@ pub fn rows(conn: &Connection, member: &str) -> Result<Vec<InboxRow>> {
              OR (e.kind = ?3
                  AND json_extract(e.payload, '$.field') = ?4
                  AND EXISTS (SELECT 1 FROM json_each(e.payload, '$.mentions') WHERE value = ?1)))
+           AND (?5 IS NULL OR e.issue_key = ?5)
          ORDER BY e.seq",
     )?;
     let found = stmt.query_map(
@@ -37,7 +43,8 @@ pub fn rows(conn: &Connection, member: &str) -> Result<Vec<InboxRow>> {
             member,
             events::COMMENT_CREATED,
             events::ISSUE_TEXT_SETTLED,
-            DESCRIPTION
+            DESCRIPTION,
+            issue
         ],
         |r| {
             Ok((

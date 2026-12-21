@@ -10,8 +10,8 @@ use crate::events::IssueSlice;
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
     LaneEntry, Member, MemberId, Mention, NewEvent, NewPushSubscription, NotificationSettings,
-    PendingAction, PendingFile, Project, ProjectId, PushSubscription, Request, RequestState,
-    Status,
+    OpenItem, PendingAction, PendingFile, Project, ProjectId, PushIssue, PushSubscription, Request,
+    RequestState, Status,
 };
 
 pub use sqlite::SqliteStore;
@@ -139,6 +139,17 @@ pub trait Store: Send + Sync + 'static {
     fn head_seq(&self) -> Result<i64>;
     /// A member's push settings, the defaults when they never changed them.
     fn notification_settings(&self, member_id: &str) -> Result<NotificationSettings>;
+    /// What `member` has open on `issue` up to `through`, oldest first: the
+    /// pending requests to them and their unread, unarchived Inbox
+    /// notifications. Nothing when they cannot see the issue.
+    fn open_items(&self, member: &str, issue: &str, through: i64) -> Result<Vec<OpenItem>>;
+    /// The last event the push notifier has read.
+    fn push_cursor(&self) -> Result<i64>;
+    fn push_issue(&self, member: &str, issue: &str) -> Result<Option<PushIssue>>;
+    /// The push notifier's rows with something open.
+    fn open_push_issues(&self) -> Result<Vec<PushIssue>>;
+    /// Keeps the rows and moves the cursor to `cursor`, together.
+    fn save_push(&self, rows: &[PushIssue], cursor: i64) -> Result<()>;
     /// Events that matter to `member`, with the cursor for the next page.
     fn feed(&self, member: &str, after: i64, limit: usize) -> Result<Feed>;
     /// `member`'s Inbox: one row per issue they can see with a notification

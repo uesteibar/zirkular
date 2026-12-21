@@ -1,0 +1,897 @@
+//! Who gets which push, and when (law 28). The notifier reads the log on from
+//! its cursor. For each human and issue it touches it works out what they
+//! have open there, exactly what their Inbox and Needs you show, and compares
+//! it with what it worked out last time: something new from someone else is a
+//! `show`, nothing left is a `clear`. Quiet hours hold a `show` until their
+//! window ends; a `clear` always goes.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::error::Result;
+use crate::events::{self, InboxMarked};
+use crate::model::{
+    Event, Kind as MemberKind, MemberId, NotificationKind, NotificationSettings, OpenItem,
+    OpenItemKind, PushIssue,
+};
+use crate::push::payload::{one_line, Kind, Message, Newest, Open, Show};
+use crate::push::quiet;
+use crate::store::Store;
+
+/// A `show` within this long of the last one for the issue does not alert.
+pub const ALERT_GAP_MS: i64 = 2 * 60 * 1000;
+/// Events read in one step.
+pub const BATCH: usize = 500;
+/// The text field whose new mentions notify.
+const DESCRIPTION: &str = "description";
+
+/// A message for every device and browser of one human.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub member: MemberId,
+    pub message: Message,
+}
+
+/// Why a human and an issue are looked at again in this step.
+#[derive(Debug, Clone, Copy, Default)]
+struct Touch {
+    /// Someone else did something there.
+    by_other: bool,
+    /// They took an answer back: the request is theirs to answer again.
+    reopened: bool,
+}
+
+/// Reads the log on from the cursor, releases what quiet hours no longer
+/// hold, and moves the cursor: the messages to send now. The state is kept
+/// before anything is sent.
+pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
+    let cursor = store.push_cursor()?;
+    let events = store.events_after(cursor, BATCH)?;
+    let through = events.last().map_or(cursor, |e| e.seq);
+    let open = store.open_push_issues()?;
+
+    let mut touched: Vec<((MemberId, String), Touch)> = vec![];
+    let mut touch = |member: &str, issue: &str, by_other: bool, reopened: bool| {
+        let key = (member.to_string(), issue.to_string());
+        let at = match touched.iter().position(|(k, _)| *k == key) {
+            Some(at) => at,
+            None => {
+                touched.push((key, Touch::default()));
+                touched.len() - 1
+            }
+        };
+        touched[at].1.by_other |= by_other;
+        touched[at].1.reopened |= reopened;
+    };
+    for event in &events {
+        let reopened = event.kind == events::REQUEST_REOPENED;
+        for (member, issue) in targets(store, event, &open)? {
+            touch(&member, &issue, event.actor != member, reopened);
+        }
+    }
+    for row in open.iter().filter(|row| row.due) {
+        touch(&row.member_id, &row.issue_key, false, false);
+    }
+
+    let mut humans = Humans::new(store);
+    let mut out = vec![];
+    let mut rows = vec![];
+    for ((member, issue), touch) in touched {
+        let Some(settings) = humans.settings(&member)? else {
+            continue;
+        };
+        let items: Vec<OpenItem> = store
+            .open_items(&member, &issue, through)?
+            .into_iter()
+            .filter(|item| wanted(&settings, &item.kind))
+            .collect();
+        let prev = store
+            .push_issue(&member, &issue)?
+            .unwrap_or_else(|| PushIssue::empty(&member, &issue));
+        let held = quiet::holds(&settings.quiet, now);
+        let (row, sent) = settle(&prev, &items, touch, held, now);
+        let message = match sent {
+            None => None,
+            Some(Sent::Clear) => Some(Message::Clear(issue.clone())),
+            Some(Sent::Show { alert }) => Some(Message::Show(shown(
+                store,
+                &mut humans,
+                &issue,
+                &items,
+                alert,
+            )?)),
+        };
+        if let Some(message) = message {
+            out.push(Outgoing {
+                member: member.clone(),
+                message,
+            });
+        }
+        if row != prev {
+            rows.push(row);
+        }
+    }
+    store.save_push(&rows, through)?;
+    Ok(out)
+}
+
+/// The humans and issues an event may change what is open for: whoever it
+/// asks, mentions or answers, whoever marked their Inbox, and everyone with
+/// something open on its issue (or anywhere, for an event on no issue, such
+/// as a deleted project).
+fn targets(
+    store: &dyn Store,
+    event: &Event,
+    open: &[PushIssue],
+) -> Result<Vec<(MemberId, String)>> {
+    let mut found: Vec<(MemberId, String)> = vec![];
+    let on_issue = |members: Vec<String>| -> Vec<(MemberId, String)> {
+        match &event.issue_key {
+            Some(issue) => members.into_iter().map(|m| (m, issue.clone())).collect(),
+            None => vec![],
+        }
+    };
+    let ids = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let payload = &event.payload;
+    match event.kind.as_str() {
+        events::COMMENT_CREATED => {
+            let mut members = ids(&payload["mentions"]);
+            members.extend(payload["reply_to_author"].as_str().map(str::to_string));
+            found.extend(on_issue(members));
+        }
+        events::ISSUE_TEXT_SETTLED if payload["field"] == DESCRIPTION => {
+            found.extend(on_issue(ids(&payload["mentions"])));
+        }
+        events::REQUEST_CREATED => {
+            found.extend(on_issue(
+                payload["to"]
+                    .as_str()
+                    .map(str::to_string)
+                    .into_iter()
+                    .collect(),
+            ));
+        }
+        events::REQUEST_ANSWERED | events::REQUEST_RESOLVED | events::REQUEST_REOPENED => {
+            if let Some(request) = payload["id"]
+                .as_str()
+                .map(|id| store.request(id))
+                .transpose()?
+            {
+                found.extend(request.map(|r| (r.to, r.issue_key)));
+            }
+        }
+        events::INBOX_MARKED => {
+            let marked: InboxMarked = serde_json::from_value(payload.clone())?;
+            found.extend(
+                marked
+                    .marks
+                    .into_iter()
+                    .map(|m| (event.actor.clone(), m.issue_key)),
+            );
+        }
+        _ => {}
+    }
+    let everywhere = event.issue_key.is_none()
+        && ![events::INBOX_MARKED, events::NOTIFICATIONS_UPDATED].contains(&event.kind.as_str());
+    found.extend(
+        open.iter()
+            .filter(|row| everywhere || event.issue_key.as_deref() == Some(&row.issue_key))
+            .map(|row| (row.member_id.clone(), row.issue_key.clone())),
+    );
+    Ok(found)
+}
+
+/// Whether the human gets pushes for this kind of item.
+fn wanted(settings: &NotificationSettings, kind: &OpenItemKind) -> bool {
+    match kind {
+        OpenItemKind::Request(_) => settings.requests,
+        OpenItemKind::Notification(NotificationKind::Reply) => settings.replies,
+        OpenItemKind::Notification(NotificationKind::Mention | NotificationKind::Description) => {
+            settings.mentions
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    Show { alert: bool },
+    Clear,
+}
+
+/// The next state of a human's issue and what to send for it.
+///
+/// Something new from someone else is due: it shows now, or when quiet hours
+/// end if it is still open then. Without anything new, a notification already
+/// up is kept true, and a request they took back comes back, both silently.
+/// Nothing left clears whatever is up, quiet hours or not.
+fn settle(
+    prev: &PushIssue,
+    items: &[OpenItem],
+    touch: Touch,
+    held: bool,
+    now: i64,
+) -> (PushIssue, Option<Sent>) {
+    let mut row = prev.clone();
+    let Some(newest) = items.last() else {
+        row.count = 0;
+        row.newest_seq = 0;
+        row.due = false;
+        row.showing = false;
+        return (row, prev.showing.then_some(Sent::Clear));
+    };
+    let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
+    let grew = count > prev.count || newest.seq > prev.newest_seq;
+    let changed = grew || newest.seq != prev.newest_seq;
+    row.count = count;
+    row.newest_seq = newest.seq;
+    let unseen = items.iter().any(|item| item.seq > prev.shown_seq);
+    row.due = (prev.due || (grew && touch.by_other)) && unseen;
+    if held {
+        return (row, None);
+    }
+    let alert = if row.due {
+        prev.shown_at.is_none_or(|at| now - at >= ALERT_GAP_MS)
+    } else if (changed && prev.showing) || (grew && touch.reopened) {
+        false
+    } else {
+        return (row, None);
+    };
+    row.due = false;
+    row.showing = true;
+    row.shown_at = Some(now);
+    row.shown_seq = newest.seq;
+    (row, Some(Sent::Show { alert }))
+}
+
+fn shown(
+    store: &dyn Store,
+    humans: &mut Humans,
+    issue: &str,
+    items: &[OpenItem],
+    alert: bool,
+) -> Result<Show> {
+    let newest = items.last().expect("a show has an open item");
+    let title = store.issue(issue)?.map(|i| i.title).unwrap_or_default();
+    let (kind, open) = match &newest.kind {
+        OpenItemKind::Request(id) if items.len() == 1 => (Kind::Request, Open::Request(id.clone())),
+        OpenItemKind::Request(_) => (Kind::Request, Open::Issue(issue.to_string())),
+        OpenItemKind::Notification(NotificationKind::Reply) => {
+            (Kind::Reply, Open::Issue(issue.to_string()))
+        }
+        OpenItemKind::Notification(_) => (Kind::Mention, Open::Issue(issue.to_string())),
+    };
+    let mut names = HashMap::new();
+    for id in crate::push::payload::mentioned(&newest.text).chain([newest.actor.as_str()]) {
+        if !names.contains_key(id) {
+            names.insert(id.to_string(), humans.name(id)?);
+        }
+    }
+    let name = |id: &str| names.get(id).cloned().flatten();
+    Ok(Show {
+        issue: issue.to_string(),
+        title,
+        count: items.len(),
+        alert,
+        newest: Newest {
+            kind,
+            actor: name(&newest.actor).unwrap_or_else(|| newest.actor.clone()),
+            text: one_line(&newest.text, name),
+        },
+        open,
+    })
+}
+
+/// Members looked up once per step: names, and settings for the humans who
+/// can still get pushes.
+struct Humans<'a> {
+    store: &'a dyn Store,
+    names: HashMap<String, Option<String>>,
+    settings: HashMap<String, Option<NotificationSettings>>,
+}
+
+impl<'a> Humans<'a> {
+    fn new(store: &'a dyn Store) -> Humans<'a> {
+        Humans {
+            store,
+            names: HashMap::new(),
+            settings: HashMap::new(),
+        }
+    }
+
+    fn name(&mut self, id: &str) -> Result<Option<String>> {
+        if let Some(name) = self.names.get(id) {
+            return Ok(name.clone());
+        }
+        let name = self.store.member(id)?.map(|m| m.name);
+        self.names.insert(id.to_string(), name.clone());
+        Ok(name)
+    }
+
+    /// The settings of an active human; nothing for agents and the revoked.
+    fn settings(&mut self, id: &str) -> Result<Option<NotificationSettings>> {
+        if let Some(settings) = self.settings.get(id) {
+            return Ok(settings.clone());
+        }
+        let human = self
+            .store
+            .member(id)?
+            .is_some_and(|m| m.kind == MemberKind::Human && m.revoked_at.is_none());
+        let settings = if human {
+            Some(self.store.notification_settings(id)?)
+        } else {
+            None
+        };
+        self.settings.insert(id.to_string(), settings.clone());
+        Ok(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apply::fixtures::{payload_id, Team, T0};
+    use crate::apply::SETTLE_MS;
+    use crate::model::{
+        Actor, AnswerDraft, Block, BlockValue, Command, InboxMark, IssueDraft, IssuePatch,
+        NotificationsPatch, QuietPatch, Resolution,
+    };
+    use crate::push::payload::{Kind, Newest, Open, Show};
+    use crate::store::SqliteStore;
+
+    const MADRID: &str = "Europe/Madrid";
+    const ISSUE_TITLE: &str = "First";
+    const ANA_NAME: &str = "Ana Ruiz";
+    const BO_NAME: &str = "Bo Lee";
+    const BOT_NAME: &str = "Forge";
+    const LATER: i64 = T0 + 10 * ALERT_GAP_MS;
+
+    fn mention(id: &str) -> String {
+        format!("@{{{id}}}")
+    }
+
+    fn comment(team: &Team, by: &str, body: &str, reply_to: Option<&str>, now: i64) -> String {
+        let events = team
+            .run(
+                &Actor::Member(by.into()),
+                Command::CreateComment {
+                    attachments: vec![],
+                    reply_to: reply_to.map(str::to_string),
+                    issue_key: team.issue.clone(),
+                    body: body.into(),
+                },
+                now,
+            )
+            .unwrap();
+        payload_id(&events[0])
+    }
+
+    fn describe(team: &Team, by: &str, text: &str, now: i64) {
+        let patch = IssuePatch {
+            description: Some(text.into()),
+            ..IssuePatch::default()
+        };
+        let key = team.issue.clone();
+        team.run(
+            &Actor::Member(by.into()),
+            Command::UpdateIssue { key, patch },
+            now,
+        )
+        .unwrap();
+        team.run(&Actor::System, Command::SettleText, now + SETTLE_MS + 1)
+            .unwrap();
+    }
+
+    fn ask(team: &Team, to: &str, title: &str, now: i64) -> String {
+        let events = team
+            .run(
+                &team.agent(),
+                Command::CreateRequest {
+                    issue_key: team.issue.clone(),
+                    to: to.into(),
+                    title: title.into(),
+                    app: None,
+                    blocks: vec![Block::FreeText {
+                        id: String::new(),
+                        label: None,
+                        placeholder: None,
+                        optional: false,
+                    }],
+                },
+                now,
+            )
+            .unwrap();
+        payload_id(&events[0])
+    }
+
+    fn answer(team: &Team, by: &str, id: &str, now: i64) {
+        let answer = AnswerDraft::value("free_text", BlockValue::FreeText { text: "Yes".into() });
+        team.run(
+            &Actor::Member(by.into()),
+            Command::AnswerRequest {
+                id: id.into(),
+                answer,
+            },
+            now,
+        )
+        .unwrap();
+    }
+
+    /// Marks everything on the team's issue so far read, and archived too
+    /// when `archive`.
+    fn mark(team: &Team, by: &str, archive: bool, now: i64) {
+        let head = team.store.head_seq().unwrap();
+        let mark = InboxMark {
+            issue_key: team.issue.clone(),
+            read_through: head,
+            archived_through: if archive { head } else { 0 },
+        };
+        team.run(
+            &Actor::Member(by.into()),
+            Command::MarkInbox { marks: vec![mark] },
+            now,
+        )
+        .unwrap();
+    }
+
+    fn set(team: &Team, member: &str, patch: NotificationsPatch, now: i64) {
+        team.run(
+            &Actor::Member(member.into()),
+            Command::UpdateNotifications { patch },
+            now,
+        )
+        .unwrap();
+    }
+
+    /// Quiet from 22:00 to 08:00 in Madrid.
+    fn nights_off(team: &Team, member: &str) {
+        let quiet = QuietPatch {
+            enabled: Some(true),
+            from: Some("22:00".into()),
+            to: Some("08:00".into()),
+            tz: Some(MADRID.into()),
+            ..QuietPatch::default()
+        };
+        let patch = NotificationsPatch {
+            quiet: Some(quiet),
+            ..NotificationsPatch::default()
+        };
+        set(team, member, patch, T0);
+    }
+
+    /// A Madrid wall-clock time, `2026-12-22T23:30` style, as ms.
+    fn madrid(local: &str) -> i64 {
+        format!("{local}:00[{MADRID}]")
+            .parse::<jiff::Zoned>()
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    }
+
+    fn sent(team: &Team, now: i64) -> Vec<Outgoing> {
+        step(&team.store, now).unwrap()
+    }
+
+    fn shows(team: &Team, now: i64) -> Vec<Show> {
+        sent(team, now)
+            .into_iter()
+            .filter_map(|o| match o.message {
+                Message::Show(show) => Some(show),
+                Message::Clear(_) => None,
+            })
+            .collect()
+    }
+
+    fn show(team: &Team, count: usize, alert: bool, newest: Newest, open: Open) -> Show {
+        Show {
+            issue: team.issue.clone(),
+            title: ISSUE_TITLE.into(),
+            count,
+            alert,
+            newest,
+            open,
+        }
+    }
+
+    fn newest(kind: Kind, actor: &str, text: &str) -> Newest {
+        Newest {
+            kind,
+            actor: actor.into(),
+            text: text.into(),
+        }
+    }
+
+    fn to(member: &str, message: Message) -> Outgoing {
+        Outgoing {
+            member: member.into(),
+            message,
+        }
+    }
+
+    fn clear(team: &Team, member: &str) -> Outgoing {
+        to(member, Message::Clear(team.issue.clone()))
+    }
+
+    #[test]
+    fn a_mention_by_someone_else_shows_the_comment() {
+        let team = Team::new();
+        sent(&team, T0);
+        comment(
+            &team,
+            &team.bo,
+            &format!("{} have a look", mention(&team.ana)),
+            None,
+            T0,
+        );
+
+        let out = sent(&team, T0);
+
+        let text = format!("@{ANA_NAME} have a look");
+        let expected = show(
+            &team,
+            1,
+            true,
+            newest(Kind::Mention, BO_NAME, &text),
+            Open::Issue(team.issue.clone()),
+        );
+        assert_eq!(out, [to(&team.ana, Message::Show(expected))]);
+        assert_eq!(sent(&team, T0), [], "each event is read once");
+    }
+
+    #[test]
+    fn an_answer_to_their_comment_shows_as_a_reply() {
+        let team = Team::new();
+        let theirs = comment(&team, &team.ana, "Ship it?", None, T0);
+        sent(&team, T0);
+        comment(&team, &team.bo, "Not yet", Some(&theirs), T0);
+
+        let out = shows(&team, T0);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].newest, newest(Kind::Reply, BO_NAME, "Not yet"));
+    }
+
+    #[test]
+    fn a_description_that_newly_mentions_them_shows_as_a_mention() {
+        let team = Team::new();
+        sent(&team, T0);
+        describe(
+            &team,
+            &team.bo,
+            &format!("Owner: {}", mention(&team.ana)),
+            T0,
+        );
+
+        let out = shows(&team, T0 + SETTLE_MS + 1);
+
+        let text = format!("Owner: @{ANA_NAME}");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].newest, newest(Kind::Mention, BO_NAME, &text));
+    }
+
+    #[test]
+    fn a_request_shows_and_opens_the_request() {
+        let team = Team::new();
+        sent(&team, T0);
+        let id = ask(&team, &team.ana, "Which name?", T0);
+
+        let out = sent(&team, T0);
+
+        let expected = show(
+            &team,
+            1,
+            true,
+            newest(Kind::Request, BOT_NAME, "Which name?"),
+            Open::Request(id),
+        );
+        assert_eq!(out, [to(&team.ana, Message::Show(expected))]);
+    }
+
+    #[test]
+    fn a_second_item_counts_and_opens_the_issue() {
+        let team = Team::new();
+        ask(&team, &team.ana, "Which name?", T0);
+        sent(&team, T0);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+
+        let out = shows(&team, LATER);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].count, 2);
+        assert_eq!(out[0].open, Open::Issue(team.issue.clone()));
+    }
+
+    #[test]
+    fn their_own_actions_never_push() {
+        let team = Team::new();
+        sent(&team, T0);
+        let theirs = comment(&team, &team.ana, &mention(&team.ana), None, T0);
+        comment(&team, &team.ana, "And me", Some(&theirs), T0);
+
+        assert_eq!(sent(&team, T0), []);
+    }
+
+    #[test]
+    fn nothing_pushes_from_an_issue_they_cannot_see() {
+        let team = Team::new();
+        let bo = Actor::Member(team.bo.clone());
+        let personal = team
+            .store
+            .projects()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.owner_id.as_deref() == Some(team.bo.as_str()))
+            .unwrap();
+        let draft = IssueDraft {
+            project_id: personal.id,
+            title: "Private".into(),
+            description: None,
+            status: None,
+            assignee_id: None,
+            epic_id: None,
+            due_date: None,
+            complexity: None,
+            labels: vec![],
+            parent: None,
+            files: vec![],
+        };
+        let created = team.run(&bo, Command::CreateIssue(draft), T0).unwrap();
+        let key = created[0].issue_key.clone().unwrap();
+        sent(&team, T0);
+        team.run(
+            &bo,
+            Command::CreateComment {
+                attachments: vec![],
+                reply_to: None,
+                issue_key: key,
+                body: mention(&team.ana),
+            },
+            T0,
+        )
+        .unwrap();
+
+        assert_eq!(sent(&team, T0), []);
+    }
+
+    #[test]
+    fn agents_get_no_pushes() {
+        let team = Team::new();
+        sent(&team, T0);
+        comment(&team, &team.ana, &mention(&team.bot), None, T0);
+
+        assert_eq!(sent(&team, T0), []);
+    }
+
+    #[test]
+    fn a_kind_turned_off_never_shows() {
+        let off = |requests, mentions, replies| NotificationsPatch {
+            requests,
+            mentions,
+            replies,
+            quiet: None,
+        };
+        let cases: [(&str, NotificationsPatch); 3] = [
+            ("requests", off(Some(false), None, None)),
+            ("mentions", off(None, Some(false), None)),
+            ("replies", off(None, None, Some(false))),
+        ];
+        for (kind, patch) in cases {
+            let team = Team::new();
+            let theirs = comment(&team, &team.ana, "Ship it?", None, T0);
+            set(&team, &team.ana, patch, T0);
+            sent(&team, T0);
+            ask(&team, &team.ana, "Which name?", T0);
+            comment(&team, &team.bo, &mention(&team.ana), None, T0);
+            describe(&team, &team.bo, &mention(&team.ana), T0);
+            comment(&team, &team.bo, "Not yet", Some(&theirs), T0);
+
+            let out = shows(&team, LATER);
+
+            let kinds: Vec<Kind> = match out.as_slice() {
+                [only] => vec![only.newest.kind],
+                _ => panic!("{kind}: {out:?}"),
+            };
+            let counted = out[0].count;
+            match kind {
+                "requests" => assert_eq!((kinds, counted), (vec![Kind::Reply], 3), "{kind}"),
+                "mentions" => assert_eq!((kinds, counted), (vec![Kind::Reply], 2), "{kind}"),
+                _ => assert_eq!((kinds, counted), (vec![Kind::Mention], 3), "{kind}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_clear_goes_out_even_for_a_kind_turned_off_since() {
+        let team = Team::new();
+        let id = ask(&team, &team.ana, "Which name?", T0);
+        sent(&team, T0);
+        let off = NotificationsPatch {
+            requests: Some(false),
+            ..NotificationsPatch::default()
+        };
+        set(&team, &team.ana, off, T0);
+        answer(&team, &team.ana, &id, T0);
+
+        assert_eq!(sent(&team, T0), [clear(&team, &team.ana)]);
+    }
+
+    #[test]
+    fn a_burst_alerts_once_and_alerts_again_after_two_quiet_minutes() {
+        let team = Team::new();
+        sent(&team, T0);
+        let alerts = |now: i64| -> Vec<(usize, bool)> {
+            comment(&team, &team.bo, &mention(&team.ana), None, now);
+            shows(&team, now)
+                .into_iter()
+                .map(|s| (s.count, s.alert))
+                .collect()
+        };
+
+        let first = alerts(T0);
+        let soon = alerts(T0 + ALERT_GAP_MS - 1);
+        let after_a_pause = alerts(T0 + ALERT_GAP_MS - 1 + ALERT_GAP_MS);
+
+        assert_eq!(first, [(1, true)]);
+        assert_eq!(soon, [(2, false)]);
+        assert_eq!(after_a_pause, [(3, true)]);
+    }
+
+    #[test]
+    fn reading_or_archiving_clears_the_issue() {
+        for archive in [false, true] {
+            let team = Team::new();
+            comment(&team, &team.bo, &mention(&team.ana), None, T0);
+            sent(&team, T0);
+            mark(&team, &team.ana, archive, T0);
+
+            assert_eq!(
+                sent(&team, T0),
+                [clear(&team, &team.ana)],
+                "archive: {archive}"
+            );
+        }
+    }
+
+    #[test]
+    fn answering_or_withdrawing_the_request_clears_the_issue() {
+        let team = Team::new();
+        let id = ask(&team, &team.ana, "Which name?", T0);
+        sent(&team, T0);
+        answer(&team, &team.ana, &id, T0);
+        assert_eq!(sent(&team, T0), [clear(&team, &team.ana)]);
+
+        let id = ask(&team, &team.ana, "And the colour?", LATER);
+        sent(&team, LATER);
+        let withdraw = Command::ResolveRequest {
+            id,
+            resolution: Resolution::Withdrawn { reason: None },
+        };
+        team.run(&team.agent(), withdraw, LATER).unwrap();
+        assert_eq!(sent(&team, LATER), [clear(&team, &team.ana)]);
+    }
+
+    #[test]
+    fn taking_an_answer_back_shows_the_request_again_without_alerting() {
+        let team = Team::new();
+        let id = ask(&team, &team.ana, "Which name?", T0);
+        sent(&team, T0);
+        answer(&team, &team.ana, &id, LATER);
+        sent(&team, LATER);
+        let ana = Actor::Member(team.ana.clone());
+        team.run(&ana, Command::ReopenRequest { id: id.clone() }, LATER)
+            .unwrap();
+
+        let out = shows(&team, LATER);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].count, out[0].alert), (1, false));
+        assert_eq!(out[0].open, Open::Request(id));
+    }
+
+    #[test]
+    fn quiet_hours_hold_a_show_and_release_it_once_when_they_end() {
+        let team = Team::new();
+        nights_off(&team, &team.ana);
+        sent(&team, T0);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        comment(&team, &team.bo, "Also this", None, T0);
+        comment(
+            &team,
+            &team.bo,
+            &format!("{} and this", mention(&team.ana)),
+            None,
+            T0,
+        );
+
+        let at_night = sent(&team, madrid("2026-12-22T23:30"));
+        let before_eight = sent(&team, madrid("2026-12-23T07:59"));
+        let at_eight = shows(&team, madrid("2026-12-23T08:00"));
+        let after = sent(&team, madrid("2026-12-23T08:01"));
+
+        assert_eq!(at_night, []);
+        assert_eq!(before_eight, []);
+        let text = format!("@{ANA_NAME} and this");
+        let expected = show(
+            &team,
+            2,
+            true,
+            newest(Kind::Mention, BO_NAME, &text),
+            Open::Issue(team.issue.clone()),
+        );
+        assert_eq!(at_eight, [expected]);
+        assert_eq!(after, []);
+    }
+
+    #[test]
+    fn what_they_read_during_quiet_hours_is_never_sent() {
+        let team = Team::new();
+        nights_off(&team, &team.ana);
+        sent(&team, T0);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, madrid("2026-12-22T23:30"));
+        mark(&team, &team.ana, false, T0);
+
+        let while_quiet = sent(&team, madrid("2026-12-22T23:45"));
+        let at_eight = sent(&team, madrid("2026-12-23T08:00"));
+
+        assert_eq!(while_quiet, []);
+        assert_eq!(at_eight, []);
+    }
+
+    #[test]
+    fn a_release_needs_something_new_left_not_just_something_open() {
+        let team = Team::new();
+        nights_off(&team, &team.ana);
+        ask(&team, &team.ana, "Which name?", T0);
+        sent(&team, madrid("2026-12-22T21:00"));
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, madrid("2026-12-22T23:30"));
+        mark(&team, &team.ana, false, T0);
+        sent(&team, madrid("2026-12-22T23:45"));
+
+        assert_eq!(sent(&team, madrid("2026-12-23T08:00")), []);
+    }
+
+    #[test]
+    fn a_clear_goes_out_during_quiet_hours() {
+        let team = Team::new();
+        nights_off(&team, &team.ana);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, madrid("2026-12-22T21:00"));
+        mark(&team, &team.ana, false, T0);
+
+        assert_eq!(
+            sent(&team, madrid("2026-12-22T23:00")),
+            [clear(&team, &team.ana)]
+        );
+    }
+
+    #[test]
+    fn a_held_show_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("zirkular.db");
+        let team = Team::on(SqliteStore::open(&path).unwrap());
+        nights_off(&team, &team.ana);
+        sent(&team, T0);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        assert_eq!(sent(&team, madrid("2026-12-22T23:30")), []);
+        let ana = team.ana.clone();
+        drop(team);
+
+        let reopened = SqliteStore::open(&path).unwrap();
+        let out = step(&reopened, madrid("2026-12-23T08:00")).unwrap();
+
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].member, ana);
+    }
+}

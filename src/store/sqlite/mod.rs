@@ -23,7 +23,8 @@ use crate::events::{self, IssueSlice};
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
     Kind, LaneEntry, Member, Mention, NewEvent, NewPushSubscription, NotificationSettings,
-    PendingAction, PendingFile, Platform, Project, PushSubscription, Request, Status,
+    OpenItem, PendingAction, PendingFile, Platform, Project, PushIssue, PushSubscription, Request,
+    Status,
 };
 
 /// The migration after which every member has a personal project.
@@ -667,6 +668,30 @@ impl Store for SqliteStore {
 
     fn inbox(&self, member: &str) -> Result<Vec<InboxRow>> {
         inbox::rows(&self.conn(), member)
+    }
+
+    fn open_items(&self, member: &str, issue: &str, through: i64) -> Result<Vec<OpenItem>> {
+        push::open_items(&self.conn(), member, issue, through)
+    }
+
+    fn push_cursor(&self) -> Result<i64> {
+        push::cursor(&self.conn())
+    }
+
+    fn push_issue(&self, member: &str, issue: &str) -> Result<Option<PushIssue>> {
+        push::issue(&self.conn(), member, issue)
+    }
+
+    fn open_push_issues(&self) -> Result<Vec<PushIssue>> {
+        push::open_issues(&self.conn())
+    }
+
+    fn save_push(&self, rows: &[PushIssue], cursor: i64) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        push::save(&tx, rows, cursor)?;
+        tx.commit()?;
+        Ok(())
     }
 
     fn snapshot(&self) -> Result<Snapshot> {
