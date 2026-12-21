@@ -682,7 +682,7 @@ async fn the_feed_of_a_mentioned_agent_can_be_read_page_by_page() {
     }
 
     let mut bodies = vec![];
-    let mut read = 0;
+    let mut issue_kinds = vec![];
     let mut after = 0;
     loop {
         let (status, page) = reader
@@ -690,7 +690,12 @@ async fn the_feed_of_a_mentioned_agent_can_be_read_page_by_page() {
             .await;
         assert_eq!(status, StatusCode::OK, "{page}");
         let events = page["events"].as_array().unwrap();
-        read += events.len();
+        issue_kinds.extend(
+            events
+                .iter()
+                .filter(|e| !e["issue_key"].is_null())
+                .map(|e| e["kind"].as_str().unwrap().to_string()),
+        );
         bodies.extend(
             events
                 .iter()
@@ -703,8 +708,9 @@ async fn the_feed_of_a_mentioned_agent_can_be_read_page_by_page() {
         assert!(next > after);
         after = next;
     }
-    // Nothing of the issue before the mention: every event read is one of the four comments.
-    assert_eq!((read, bodies.len()), (4, 4));
+    // Nothing of the issue before the mention: its events are the four comments, not its creation.
+    assert_eq!(issue_kinds, vec!["comment.created"; 4]);
+    assert_eq!(bodies.len(), 4);
     assert!(bodies[0].starts_with("hi "));
     // The author's own feed holds none of the author's own events.
     let (_, own) = c.get("/api/me/events?limit=1000").await;
