@@ -8,6 +8,7 @@ import { changeCount, wordDiff } from './diff'
 import { formatValue, isPrefixUnit, payloadOf, summarize } from './draft'
 import type { Flow } from './flow'
 import { DemoFrame, Img } from './media'
+import { commitNumber, commitRange, commitRangeTo, parseTyped, typedTextToShow } from './typed'
 
 type B<K extends AnswerBlock['type']> = Extract<AnswerBlock, { type: K }>
 
@@ -87,17 +88,41 @@ export function MultiCtl({ b, flow, keys = true }: { b: B<'multi'>; flow: Flow; 
   )
 }
 
-const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
-const snap = (n: number, step: number, from: number) => from + Math.round((n - from) / step) * step
 const DEFAULT_STEP = 1
 const at = (n: number, lo: number, hi: number) => (hi > lo ? ((n - lo) / (hi - lo)) * 100 : 0)
-const parse = (s: string) => Number(s.replace(/[^\d.-]/g, ''))
+
+type Typed = { text: string; at: number }
+
+/**
+ * A number field that shows what is typed while it has focus. Each keystroke that parses is committed
+ * (`commitOf` says to what); a change from elsewhere wins, and on blur the committed value shows again.
+ */
+function TypedField({ value, commitOf, onCommit, label }: { value: number; commitOf: (n: number) => number; onCommit: (n: number) => void; label: string }) {
+  const [typed, setTyped] = useState<Typed | null>(null)
+  const fallback = String(value)
+  const shown = typed ? typedTextToShow(typed.text, typed.at, value, fallback, commitOf) : fallback
+  return (
+    <input
+      inputMode="decimal"
+      value={shown}
+      onChange={(e) => {
+        const text = e.target.value
+        setTyped({ text, at: value })
+        const n = parseTyped(text)
+        if (n !== null) onCommit(n)
+      }}
+      onBlur={() => setTyped(null)}
+      aria-label={label}
+    />
+  )
+}
 
 export function NumberCtl({ b, flow }: { b: B<'number'>; flow: Flow }) {
   const v = flow.draft.values[b.id]
   const step = b.step ?? DEFAULT_STEP
   const value = v?.type === 'number' ? v.value : (b.suggested ?? b.min)
-  const setN = (n: number) => flow.set(b.id, { type: 'number', value: clamp(snap(n, step, b.min), b.min, b.max) })
+  const commitOf = (n: number) => commitNumber(n, b.min, b.max, step)
+  const setN = (n: number) => flow.set(b.id, { type: 'number', value: commitOf(n) })
   const label = b.label ?? 'Value'
   return (
     <div className="rq-num">
@@ -107,15 +132,7 @@ export function NumberCtl({ b, flow }: { b: B<'number'>; flow: Flow }) {
             <Icon name="minus" size="sm" />
           </button>
           <label className="rq-num-field">
-            <input
-              inputMode="decimal"
-              value={value}
-              onChange={(e) => {
-                const n = parse(e.target.value)
-                if (!Number.isNaN(n)) flow.set(b.id, { type: 'number', value: clamp(n, b.min, b.max) })
-              }}
-              aria-label={label}
-            />
+            <TypedField value={value} commitOf={commitOf} onCommit={setN} label={label} />
             {b.unit && <span>{b.unit}</span>}
           </label>
           <button onClick={() => setN(value + step)} disabled={value >= b.max} aria-label="More">
@@ -144,7 +161,10 @@ export function RangeCtl({ b, flow }: { b: B<'range'>; flow: Flow }) {
   const step = b.step ?? DEFAULT_STEP
   const lo = v?.type === 'range' ? v.min : b.min
   const hi = v?.type === 'range' ? v.max : b.max
-  const put = (a: number, z: number) => flow.set(b.id, { type: 'range', min: clamp(snap(a, step, b.min), b.min, z), max: clamp(snap(z, step, b.min), a, b.max) })
+  const put = (a: number, z: number) => {
+    const [min, max] = commitRange(a, z, b.min, b.max, step)
+    flow.set(b.id, { type: 'range', min, max })
+  }
   const prefix = isPrefixUnit(b.unit)
   const suffix = b.unit && !prefix ? <span>{b.unit}</span> : null
   const s = b.suggested
@@ -154,14 +174,14 @@ export function RangeCtl({ b, flow }: { b: B<'range'>; flow: Flow }) {
         <label className="rq-num-field boxed">
           <span className="lbl">From</span>
           {prefix && <span>{b.unit}</span>}
-          <input inputMode="decimal" value={lo} onChange={(e) => put(parse(e.target.value) || 0, hi)} aria-label="From" />
+          <TypedField value={lo} commitOf={(n) => commitRange(n, hi, b.min, b.max, step)[0]} onCommit={(n) => put(n, hi)} label="From" />
           {suffix}
         </label>
         <span className="rq-dash">–</span>
         <label className="rq-num-field boxed">
           <span className="lbl">To</span>
           {prefix && <span>{b.unit}</span>}
-          <input inputMode="decimal" value={hi} onChange={(e) => put(lo, parse(e.target.value) || 0)} aria-label="To" />
+          <TypedField value={hi} commitOf={(n) => commitRangeTo(lo, n, b.min, b.max, step)[1]} onCommit={(n) => flow.set(b.id, { type: 'range', min: lo, max: commitRangeTo(lo, n, b.min, b.max, step)[1] })} label="To" />
           {suffix}
         </label>
         {s && (lo !== s[0] || hi !== s[1]) && (
