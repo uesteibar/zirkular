@@ -7,7 +7,6 @@ import {
   bulkTargets,
   byNewest,
   forYou,
-  ISSUE_TEXT_SETTLED,
   moreCount,
   nextAfterArchive,
   previousMark,
@@ -162,7 +161,7 @@ describe('touchesInbox', () => {
     ['my own marks from another device', ev(KIND.inboxMarked, { marks: [] }, me)],
     ['a comment that mentions me', ev(KIND.commentCreated, { mentions: [me] })],
     ['a reply to me', ev(KIND.commentCreated, { mentions: [], reply_to_author: me })],
-    ['a description that settled with me in it', ev(ISSUE_TEXT_SETTLED, { field: 'description', mentions: [me] })],
+    ['a description that settled with me in it', ev(KIND.issueTextSettled, { field: 'description', mentions: [me] })],
     ['an issue deleted', ev(KIND.issueDeleted)],
     ['an issue restored', ev(KIND.issueRestored)],
     ['a project deleted', ev(KIND.projectDeleted)],
@@ -171,7 +170,7 @@ describe('touchesInbox', () => {
 
   it.each([
     ['a comment for someone else', ev(KIND.commentCreated, { mentions: ['m_c'] })],
-    ['a title that settled', ev(ISSUE_TEXT_SETTLED, { field: 'title', mentions: [me] })],
+    ['a title that settled', ev(KIND.issueTextSettled, { field: 'title', mentions: [me] })],
     ['an issue update', ev(KIND.issueUpdated, {})],
   ])('leaves the rows alone on %s', (_, e) => expect(touchesInbox(e, me)).toBe(false))
 })

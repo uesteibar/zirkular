@@ -28,8 +28,6 @@ export const WHAT_HAPPENED: Record<NoticeKind, string> = {
   description: 'mentioned you in the description',
 }
 
-/** The server settles a description edit in this event; the web does not reduce it. */
-export const ISSUE_TEXT_SETTLED = 'issue.text_settled'
 const DESCRIPTION_FIELD = 'description'
 
 export const byNewest = (rows: InboxRow[]) => [...rows].sort((a, b) => b.latest.seq - a.latest.seq)
@@ -98,6 +96,6 @@ export function touchesInbox(e: LogEvent, me: string): boolean {
   const p = e.payload ?? {}
   if (e.kind === KIND.inboxMarked) return e.actor === me
   if (e.kind === KIND.commentCreated) return e.actor !== me && (!!p.mentions?.includes(me) || p.reply_to_author === me)
-  if (e.kind === ISSUE_TEXT_SETTLED) return e.actor !== me && p.field === DESCRIPTION_FIELD && !!p.mentions?.includes(me)
+  if (e.kind === KIND.issueTextSettled) return e.actor !== me && p.field === DESCRIPTION_FIELD && !!p.mentions?.includes(me)
   return VISIBILITY_KINDS.has(e.kind)
 }

@@ -421,6 +421,19 @@ describe('applyEvent', () => {
   })
 })
 
+describe('issue.text_settled', () => {
+  it('is a known kind whose event keeps the issue and mentions and advances seq', () => {
+    const base = applyEvent(withIssue(), ev('issue.updated', { description: { from: '', to: 'see ZIR-2' } }, { issue_key: 'ZIR-1' }))
+    expect(base.mentions).toHaveLength(1)
+    const settled = ev('issue.text_settled', { field: 'description', through: base.seq, mentions: ['u1'], owners: [] }, { issue_key: 'ZIR-1' })
+    expect(isKnownKind('issue.text_settled')).toBe(true)
+    const r = applyEvent(base, settled)
+    expect(issue(r)).toEqual(issue(base))
+    expect(r.mentions).toEqual(base.mentions)
+    expect(r.seq).toBe(settled.seq)
+  })
+})
+
 describe('mergeHistory', () => {
   it('merges loaded events with the ones that arrived live, once each, in order', () => {
     const a = issueCreated()

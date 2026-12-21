@@ -46,6 +46,8 @@ export const KIND = {
   issueUnlinked: 'issue.unlinked',
   issueClaimed: 'issue.claimed',
   issueReleased: 'issue.released',
+  /** The server settles a run of text saves in it; the replica keeps nothing of it. */
+  issueTextSettled: 'issue.text_settled',
   commentCreated: 'comment.created',
   fileAdded: 'file.added',
   fileRemoved: 'file.removed',
