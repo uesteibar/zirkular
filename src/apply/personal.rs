@@ -25,7 +25,7 @@ use crate::events::{
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile,
     IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, NotificationSettings, PendingAction,
-    PendingFile, Project, ReleaseReason, Request, Status, SYSTEM_ACTOR,
+    PendingFile, Project, Recurrence, ReleaseReason, Request, Status, SYSTEM_ACTOR,
 };
 use crate::store::{Hidden, IssueFilter, Tx};
 
@@ -104,6 +104,12 @@ fn addressed(event: &NewEvent) -> Option<(&'static str, &str)> {
             .as_str()
             .map(|id| ("assignee", id)),
         events::REQUEST_CREATED => payload["to"].as_str().map(|id| ("the member asked,", id)),
+        events::RECURRENCE_CREATED => payload["template"]["assignee_id"]
+            .as_str()
+            .map(|id| ("assignee", id)),
+        events::RECURRENCE_UPDATED => payload["assignee_id"]["to"]
+            .as_str()
+            .map(|id| ("assignee", id)),
         _ => None,
     }
 }
@@ -513,6 +519,12 @@ impl Tx for Masked<'_> {
             return Ok(vec![]);
         }
         self.tx.project_epics(project_id)
+    }
+    fn recurrence(&mut self, id: &str) -> Result<Option<Recurrence>> {
+        Ok(self
+            .tx
+            .recurrence(id)?
+            .filter(|r| !self.hidden.project(&r.project_id)))
     }
     fn request(&mut self, id: &str) -> Result<Option<Request>> {
         Ok(self

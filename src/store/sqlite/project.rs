@@ -8,12 +8,12 @@ use crate::events::{
     self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, ImageChange, InboxMarked,
     IssueClaimed, IssueCreated, IssueRanked, IssueSlice, IssueUpdated, LabelCreated, MemberJoined,
     MemberRevoked, MemberUpdated, ProjectAgent, ProjectAgentAccess, ProjectCreated, ProjectDeleted,
-    ProjectRestored, ProjectUpdated, RequestAnswered, RequestCreated, RequestReopened,
-    RequestResolved, ResolveOutcome, TextSettled,
+    ProjectRestored, ProjectUpdated, RecurrenceCreated, RecurrenceUpdated, RequestAnswered,
+    RequestCreated, RequestReopened, RequestResolved, ResolveOutcome, TextSettled,
 };
 use crate::model::{
-    AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, RequestState,
-    Withdrawal,
+    AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, Recurrence,
+    RequestState, Withdrawal,
 };
 
 /// Projection tables, children before parents, so they can be cleared in order.
@@ -29,6 +29,7 @@ pub const PROJECTION_TABLES: &[&str] = &[
     "issue_labels",
     "issue_pull_requests",
     "issues",
+    "recurrences",
     "labels",
     "epics",
     "project_agents",
@@ -196,6 +197,12 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             for slice in &p.contents.issues {
                 restore_issue(conn, slice, event.seq)?;
             }
+            // Its recurrences stayed, out of sight; the periods while it was
+            // deleted are skipped.
+            conn.execute(
+                "UPDATE recurrences SET counts_from = MAX(counts_from, ?1) WHERE project_id = ?2",
+                params![event.at, project.id],
+            )?;
         }
         events::EPIC_RESTORED => {
             let epic: Epic = serde_json::from_value(event.payload.clone())?;
@@ -250,6 +257,36 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             let p: EpicDeleted = serde_json::from_value(event.payload.clone())?;
             conn.execute("DELETE FROM epics WHERE id = ?1", params![p.id])?;
         }
+        events::RECURRENCE_CREATED => {
+            let p: RecurrenceCreated = serde_json::from_value(event.payload.clone())?;
+            // A recurrence made from an issue starts after that issue: its
+            // first new period is the first one after now.
+            let counts_from = if p.from_issue.is_some() {
+                event.at + 1
+            } else {
+                event.at
+            };
+            insert_recurrence(conn, &p.recurrence, counts_from)?;
+            if let Some(key) = &p.from_issue {
+                conn.execute(
+                    "UPDATE issues SET recurrence_id = ?1 WHERE key = ?2",
+                    params![p.recurrence.id, key],
+                )?;
+            }
+        }
+        events::RECURRENCE_UPDATED => {
+            let p: RecurrenceUpdated = serde_json::from_value(event.payload.clone())?;
+            project_recurrence_updated(conn, event.at, &p)?;
+        }
+        events::RECURRENCE_DELETED => {
+            let r: Recurrence = serde_json::from_value(event.payload.clone())?;
+            conn.execute("DELETE FROM recurrences WHERE id = ?1", params![r.id])?;
+        }
+        // Periods count from the restore: the ones while it was deleted are skipped.
+        events::RECURRENCE_RESTORED => {
+            let r: Recurrence = serde_json::from_value(event.payload.clone())?;
+            insert_recurrence(conn, &r, event.at)?;
+        }
         events::LABEL_CREATED => {
             let p: LabelCreated = serde_json::from_value(event.payload.clone())?;
             conn.execute(
@@ -288,6 +325,17 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             involve_permanently(conn, key, &event.actor, event.seq)?;
             if let Some(assignee) = &p.assignee_id {
                 open_assignment(conn, key, assignee, event.seq)?;
+            }
+            if let Some(recurrence) = &p.recurrence_id {
+                conn.execute(
+                    "UPDATE issues SET recurrence_id = ?1, occurrence_at = ?2 WHERE key = ?3",
+                    params![recurrence, p.occurrence_at, key],
+                )?;
+                // The period is taken for good, even if this copy is deleted later.
+                conn.execute(
+                    "UPDATE recurrences SET last_at = MAX(COALESCE(last_at, ?1), ?1) WHERE id = ?2",
+                    params![p.occurrence_at, recurrence],
+                )?;
             }
         }
         events::ISSUE_UPDATED => {
@@ -638,6 +686,87 @@ fn set_agents(conn: &Connection, project_id: &str, agents: &[String]) -> Result<
     Ok(())
 }
 
+fn insert_recurrence(conn: &Connection, r: &Recurrence, counts_from: i64) -> Result<()> {
+    let t = &r.template;
+    conn.execute(
+        "INSERT INTO recurrences (id, project_id, text, rule, rule_kind, sentence, tz, starts_at,
+           title, description, labels, assignee_id, epic_id, complexity, paused, maker_id,
+           created_at, updated_at, counts_from)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        params![
+            r.id,
+            r.project_id,
+            r.text,
+            r.rule,
+            r.rule_kind.as_str(),
+            r.sentence,
+            r.tz,
+            r.starts_at,
+            t.title,
+            t.description,
+            serde_json::to_string(&t.labels)?,
+            t.assignee_id,
+            t.epic_id,
+            t.complexity.map(Complexity::as_str),
+            r.paused,
+            r.maker_id,
+            r.created_at,
+            r.updated_at,
+            counts_from
+        ],
+    )?;
+    Ok(())
+}
+
+fn project_recurrence_updated(conn: &Connection, at: i64, p: &RecurrenceUpdated) -> Result<()> {
+    // `column` comes from the fixed lists below, never from input.
+    let set = |column: &str, value: &dyn rusqlite::ToSql| -> Result<()> {
+        conn.execute(
+            &format!("UPDATE recurrences SET {column} = ?1 WHERE id = ?2"),
+            params![value, p.id],
+        )?;
+        Ok(())
+    };
+    for (column, change) in [
+        ("text", &p.text),
+        ("rule", &p.rule),
+        ("sentence", &p.sentence),
+        ("tz", &p.tz),
+        ("title", &p.title),
+        ("description", &p.description),
+        ("maker_id", &p.maker_id),
+    ] {
+        if let Some(change) = change {
+            set(column, &change.to)?;
+        }
+    }
+    if let Some(change) = &p.rule_kind {
+        set("rule_kind", &change.to.as_str())?;
+    }
+    if let Some(change) = &p.starts_at {
+        set("starts_at", &change.to)?;
+    }
+    if let Some(change) = &p.labels {
+        set("labels", &serde_json::to_string(&change.to)?)?;
+    }
+    if let Some(change) = &p.assignee_id {
+        set("assignee_id", &change.to)?;
+    }
+    if let Some(change) = &p.epic_id {
+        set("epic_id", &change.to)?;
+    }
+    if let Some(change) = &p.complexity {
+        set("complexity", &change.to.map(Complexity::as_str))?;
+    }
+    if let Some(change) = &p.paused {
+        set("paused", &change.to)?;
+    }
+    if p.counts_again() {
+        set("counts_from", &at)?;
+    }
+    set("updated_at", &at)
+}
+
 fn insert_epic(conn: &Connection, epic: &Epic) -> Result<()> {
     conn.execute(
         "INSERT INTO epics (id, project_id, name, description, created_at, archived)
@@ -661,8 +790,9 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
     let i = &slice.issue;
     conn.execute(
         "INSERT INTO issues (key, project_id, number, epic_id, title, description, status,
-           assignee_id, due_date, complexity, rank, creator_id, created_at, updated_at, paused_by, paused_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+           assignee_id, due_date, complexity, rank, creator_id, created_at, updated_at, paused_by,
+           paused_at, recurrence_id, occurrence_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             i.key,
             i.project_id,
@@ -679,7 +809,9 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
             i.created_at,
             i.updated_at,
             i.paused_by,
-            i.paused_at
+            i.paused_at,
+            i.recurrence_id,
+            i.occurrence_at
         ],
     )?;
     set_labels(conn, &i.key, &i.labels)?;

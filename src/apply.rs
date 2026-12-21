@@ -19,6 +19,7 @@ mod personal;
 #[cfg(test)]
 mod project_icon_tests;
 pub mod queue;
+pub mod recurrences;
 mod requests;
 pub mod restore;
 mod settle;
@@ -260,6 +261,15 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
         ),
         Command::DeleteEpic { id } => tracker::delete_epic(tx, who, now, id),
         Command::RestoreEpic { id } => restore::restore_epic(tx, who, now, id),
+        Command::CreateRecurrence(draft) => recurrences::create_recurrence(tx, who, now, draft),
+        Command::UpdateRecurrence { id, patch } => {
+            recurrences::update_recurrence(tx, who, now, id, patch)
+        }
+        Command::DeleteRecurrence { id } => recurrences::delete_recurrence(tx, who, now, id),
+        Command::RestoreRecurrence { id } => recurrences::restore_recurrence(tx, who, now, id),
+        Command::CreateCopy { recurrence_id } => {
+            recurrences::create_copy(tx, who, now, recurrence_id)
+        }
         Command::CreateLabel { name } => tracker::create_label(tx, who, now, name),
         Command::CreateIssue(draft) => tracker::create_issue(tx, who, now, draft),
         Command::UpdateIssue { key, patch } => tracker::update_issue(tx, who, now, key, patch),

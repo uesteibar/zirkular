@@ -16,6 +16,7 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::model::Recurrence;
 
 /// Two consecutive periods are at least this many minutes apart.
 pub const MIN_GAP_MINUTES: i64 = 15;
@@ -26,6 +27,8 @@ pub const EXAMPLES: &str = "Write it in English, such as \"every weekday at 9\";
 as \"0 9 * * 1-5\"; or as an RRULE, such as \"FREQ=WEEKLY;BYDAY=MO;BYHOUR=9\".";
 /// How many periods the 15-minute check looks at past the first.
 const GAP_SAMPLE: usize = 400;
+/// The most queued periods a read counts.
+pub const MAX_QUEUED: usize = 1000;
 
 /// The form a rule is kept in. English is kept as an RRULE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -133,6 +136,73 @@ pub fn plan(text: &str, tz: &str, starts_at: Option<i64>, now: i64) -> Result<Pl
         kind: reading.kind,
         starts_at,
         schedule,
+    })
+}
+
+/// The schedule of a kept recurrence.
+pub fn schedule_of(recurrence: &Recurrence) -> Result<Schedule> {
+    Schedule::new(
+        &recurrence.rule,
+        recurrence.rule_kind,
+        &recurrence.tz,
+        recurrence.starts_at,
+    )
+}
+
+/// The earliest moment a recurrence's next copy may stand for. Every period
+/// before it was created already or skipped: by a pause, a rule change, a
+/// delete or a maker who left.
+pub fn floor(recurrence: &Recurrence) -> i64 {
+    let after_last = recurrence.last_at.map_or(i64::MIN, |at| at + 1);
+    recurrence
+        .starts_at
+        .max(recurrence.counts_from)
+        .max(after_last)
+}
+
+/// The period the next copy is for, once its time has come.
+pub fn due(recurrence: &Recurrence, now: i64) -> Result<Option<i64>> {
+    let schedule = schedule_of(recurrence)?;
+    let next = schedule.periods_from(floor(recurrence)).next();
+    Ok(next.filter(|at| *at <= now))
+}
+
+/// Where a recurrence stands, as a read shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    /// The next period not created yet; in the past while it is queued.
+    pub next_at: Option<i64>,
+    /// Periods whose time has come and that are not created yet.
+    pub queued: usize,
+    /// No period is left.
+    pub ended: bool,
+}
+
+/// Where `recurrence` stands at `now`. A stopped one (paused, or its maker
+/// left) queues nothing: it shows the period it would make next if it went
+/// on now, since going on counts from that moment.
+pub fn progress(recurrence: &Recurrence, stopped: bool, now: i64) -> Result<Progress> {
+    let schedule = schedule_of(recurrence)?;
+    let from = if stopped {
+        floor(recurrence).max(now)
+    } else {
+        floor(recurrence)
+    };
+    let mut periods = schedule.periods_from(from);
+    let next_at = periods.next();
+    let queued = match next_at {
+        Some(at) if !stopped && at <= now => {
+            1 + periods
+                .take_while(|at| *at <= now)
+                .take(MAX_QUEUED - 1)
+                .count()
+        }
+        _ => 0,
+    };
+    Ok(Progress {
+        next_at,
+        queued,
+        ended: next_at.is_none(),
     })
 }
 

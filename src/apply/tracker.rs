@@ -127,7 +127,7 @@ fn project_key(key: &str) -> Result<String> {
 }
 
 /// A project by id or by key (`ZIR`, in any case).
-fn project_ref(tx: &mut dyn Tx, id_or_key: &str) -> Result<Option<Project>> {
+pub(super) fn project_ref(tx: &mut dyn Tx, id_or_key: &str) -> Result<Option<Project>> {
     match tx.project_by_id(id_or_key)? {
         Some(project) => Ok(Some(project)),
         None => tx.project_by_key(&id_or_key.trim().to_uppercase()),
@@ -388,6 +388,8 @@ pub(super) fn create_issue(
         complexity,
         labels,
         rank,
+        recurrence_id: None,
+        occurrence_at: None,
     };
     let (file_events, effects) =
         issue_files::link_pending(tx, who, now, &key, &payload.description, &draft.files)?;
@@ -824,7 +826,7 @@ pub(super) fn text_field(value: &str, field: &str) -> Result<String> {
     Ok(value.trim().to_string())
 }
 
-fn resolve_assignee(tx: &mut dyn Tx, id: &str) -> Result<MemberId> {
+pub(super) fn resolve_assignee(tx: &mut dyn Tx, id: &str) -> Result<MemberId> {
     match tx.member(id)? {
         Some(member) if member.revoked_at.is_none() => Ok(member.id),
         _ => Err(Error::Unprocessable(format!(
@@ -833,7 +835,7 @@ fn resolve_assignee(tx: &mut dyn Tx, id: &str) -> Result<MemberId> {
     }
 }
 
-fn resolve_epic(tx: &mut dyn Tx, id: &str, project_id: &str) -> Result<EpicId> {
+pub(super) fn resolve_epic(tx: &mut dyn Tx, id: &str, project_id: &str) -> Result<EpicId> {
     match tx.epic(id)? {
         Some(epic) if epic.project_id == project_id && epic.archived => {
             Err(Error::Unprocessable(format!("epic {id} is archived")))
@@ -847,7 +849,7 @@ fn resolve_epic(tx: &mut dyn Tx, id: &str, project_id: &str) -> Result<EpicId> {
 }
 
 /// The stored spelling of each label, without duplicates, in one stable order.
-fn resolve_labels(tx: &mut dyn Tx, names: &[String]) -> Result<Vec<String>> {
+pub(super) fn resolve_labels(tx: &mut dyn Tx, names: &[String]) -> Result<Vec<String>> {
     let mut labels = Vec::with_capacity(names.len());
     for name in names {
         let label = tx
@@ -864,7 +866,7 @@ pub(super) fn first_rank(tx: &mut dyn Tx, project_id: &str, status: Status) -> R
     rank::between(None, lane.first().map(|entry| entry.rank.as_str()))
 }
 
-fn delta<T: PartialEq + Clone>(from: &T, to: T) -> Option<Delta<T>> {
+pub(super) fn delta<T: PartialEq + Clone>(from: &T, to: T) -> Option<Delta<T>> {
     (*from != to).then(|| Delta {
         from: from.clone(),
         to,

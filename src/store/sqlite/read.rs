@@ -11,8 +11,10 @@ use crate::error::Result;
 use crate::events::{self, IssueSlice, Kept};
 use crate::model::{
     sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Complexity, Epic, Issue,
-    IssueFile, LaneEntry, PendingFile, Project, Request, RequestState, Status,
+    IssueFile, LaneEntry, PendingFile, Project, Recurrence, Request, RequestState, Status,
+    Template,
 };
+use crate::recur::RuleKind;
 use crate::store::{AssigneeFilter, IssueFilter, ParentFilter, RequestFilter};
 
 const PROJECT_COLUMNS: &str = "id, key, name, next_number, created_at, owner_id, agents_restricted,
@@ -96,11 +98,67 @@ pub fn labels(conn: &Connection) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+const RECURRENCE_COLUMNS: &str = "r.id, r.project_id, r.text, r.rule, r.rule_kind, r.sentence,
+    r.tz, r.starts_at, r.title, r.description, r.labels, r.assignee_id, r.epic_id, r.complexity,
+    r.paused, r.maker_id, r.created_at, r.updated_at, r.counts_from, r.last_at";
+
+fn recurrence_from_row(r: &Row) -> rusqlite::Result<Recurrence> {
+    let kind: String = r.get(4)?;
+    Ok(Recurrence {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        text: r.get(2)?,
+        rule: r.get(3)?,
+        rule_kind: RuleKind::parse(&kind).unwrap_or(RuleKind::Rrule),
+        sentence: r.get(5)?,
+        tz: r.get(6)?,
+        starts_at: r.get(7)?,
+        template: Template {
+            title: r.get(8)?,
+            description: r.get(9)?,
+            labels: serde_json::from_str(&r.get::<_, String>(10)?).unwrap_or_default(),
+            assignee_id: r.get(11)?,
+            epic_id: r.get(12)?,
+            complexity: r
+                .get::<_, Option<String>>(13)?
+                .as_deref()
+                .and_then(Complexity::parse),
+        },
+        paused: r.get(14)?,
+        maker_id: r.get(15)?,
+        created_at: r.get(16)?,
+        updated_at: r.get(17)?,
+        counts_from: r.get(18)?,
+        last_at: r.get(19)?,
+    })
+}
+
+/// A recurrence that is not deleted, in a project that is not deleted.
+pub fn recurrence(conn: &Connection, id: &str) -> Result<Option<Recurrence>> {
+    let sql = format!(
+        "SELECT {RECURRENCE_COLUMNS} FROM recurrences r JOIN projects p ON p.id = r.project_id
+         WHERE r.id = ?1"
+    );
+    Ok(conn.query_row(&sql, [id], recurrence_from_row).optional()?)
+}
+
+/// The recurrences of one project, or of all, newest first. Those of a
+/// deleted project are left out.
+pub fn recurrences(conn: &Connection, project_id: Option<&str>) -> Result<Vec<Recurrence>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {RECURRENCE_COLUMNS} FROM recurrences r JOIN projects p ON p.id = r.project_id
+         WHERE ?1 IS NULL OR r.project_id = ?1
+         ORDER BY r.created_at DESC, r.id DESC"
+    ))?;
+    let rows = stmt.query_map([project_id], recurrence_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 const ISSUE_COLUMNS: &str = "i.key, i.project_id, i.number, i.epic_id, i.title, i.description,
     i.status, i.assignee_id, i.rank, i.creator_id, i.created_at, i.updated_at,
     i.paused_by, i.paused_at,
     i.claim_member, i.claim_session, i.claim_label, i.claim_expires_at, i.claim_at,
-    i.due_date, i.complexity, i.claim_url";
+    i.due_date, i.complexity, i.claim_url, i.recurrence_id, i.occurrence_at";
 
 fn issue_from_row(r: &Row) -> rusqlite::Result<Issue> {
     let status: String = r.get(6)?;
@@ -127,6 +185,8 @@ fn issue_from_row(r: &Row) -> rusqlite::Result<Issue> {
         paused_by: r.get(12)?,
         paused_at: r.get(13)?,
         claim: claim_from_row(r)?,
+        recurrence_id: r.get(22)?,
+        occurrence_at: r.get(23)?,
     })
 }
 
@@ -221,6 +281,7 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
                  WHERE k.kind = 'parent' AND k.from_key = i.key))
            AND (?12 IS NULL OR i.due_date >= ?12)
            AND (?13 IS NULL OR i.due_date <= ?13)
+           AND (?14 IS NULL OR i.recurrence_id = ?14)
          ORDER BY p.created_at, p.id,
            CASE i.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2
              WHEN 'waiting' THEN 3 WHEN 'in_review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END,
@@ -244,7 +305,8 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
             },
             (filter.parent == Some(ParentFilter::TopLevel)).then_some(1),
             filter.due_from,
-            filter.due_to
+            filter.due_to,
+            filter.recurrence
         ],
         issue_from_row,
     )?;

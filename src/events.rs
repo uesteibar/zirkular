@@ -4,9 +4,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AgentAccess, Comment, Complexity, Epic, EpicId, InboxMark, Issue, IssueFile, IssueLink, Kind,
-    LinkKind, MemberId, Mention, Project, ProjectId, ReleaseReason, Request, Status,
+    AgentAccess, Comment, Complexity, Epic, EpicId, InboxMark, Issue, IssueFile, IssueKey,
+    IssueLink, Kind, LinkKind, MemberId, Mention, Project, ProjectId, Recurrence, RecurrenceId,
+    ReleaseReason, Request, Status,
 };
+use crate::recur::RuleKind;
 
 pub const MEMBER_JOINED: &str = "member.joined";
 pub const MEMBER_UPDATED: &str = "member.updated";
@@ -44,6 +46,14 @@ pub const REQUEST_ANSWERED: &str = "request.answered";
 pub const REQUEST_RESOLVED: &str = "request.resolved";
 pub const REQUEST_REOPENED: &str = "request.reopened";
 pub const INBOX_MARKED: &str = "inbox.marked";
+/// A recurrence was made. The payload is the `Recurrence`, plus `from_issue`
+/// when an issue became its first copy.
+pub const RECURRENCE_CREATED: &str = "recurrence.created";
+pub const RECURRENCE_UPDATED: &str = "recurrence.updated";
+/// The payload is the `Recurrence` as it was, so a restore can bring it back.
+pub const RECURRENCE_DELETED: &str = "recurrence.deleted";
+/// The payload is the `Recurrence` as it comes back.
+pub const RECURRENCE_RESTORED: &str = "recurrence.restored";
 /// A human changed their push settings. The payload is the whole
 /// `NotificationSettings` after the change; only the actor ever sees it.
 pub const NOTIFICATIONS_UPDATED: &str = "notifications.updated";
@@ -253,6 +263,73 @@ pub struct IssueCreated {
     pub complexity: Option<Complexity>,
     pub labels: Vec<String>,
     pub rank: String,
+    /// Set on a copy: the recurrence that made it. Absent on other issues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence_id: Option<RecurrenceId>,
+    /// Set on a copy: the period it stands for (ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecurrenceCreated {
+    #[serde(flatten)]
+    pub recurrence: Recurrence,
+    /// The issue that became the first copy: it gets `recurrence_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_issue: Option<IssueKey>,
+}
+
+/// The fields an edit changed, each `{from, to}`. A field that stayed the
+/// same is absent. Template fields sit at the top, by their own names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecurrenceUpdated {
+    pub id: RecurrenceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<Delta<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<Delta<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_kind: Option<Delta<RuleKind>>,
+    /// Follows `rule`, so a replica need not read rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<Delta<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<Delta<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts_at: Option<Delta<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<Delta<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Delta<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Delta<Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_id: Option<Delta<Option<MemberId>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epic_id: Option<Delta<Option<EpicId>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity: Option<Delta<Option<Complexity>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<Delta<bool>>,
+    /// The member who took over a recurrence whose maker left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker_id: Option<Delta<MemberId>>,
+}
+
+impl RecurrenceUpdated {
+    /// Whether periods count again from this edit: the rule or its zone or
+    /// start changed, the recurrence was resumed, or a member took over from
+    /// a maker who left.
+    pub fn counts_again(&self) -> bool {
+        self.rule.is_some()
+            || self.rule_kind.is_some()
+            || self.text.is_some()
+            || self.tz.is_some()
+            || self.starts_at.is_some()
+            || self.maker_id.is_some()
+            || self.paused.as_ref().is_some_and(|p| !p.to)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

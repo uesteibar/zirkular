@@ -468,6 +468,8 @@ struct IssueQuery {
     due_from: Option<String>,
     /// `YYYY-MM-DD`, inclusive: issues due on or before this day.
     due_to: Option<String>,
+    /// A recurrence id: only its copies.
+    recurrence: Option<String>,
 }
 
 /// A due date bound of the list: a real day, or a 400 that shows how to write one.
@@ -554,6 +556,7 @@ async fn issues(
             },
             due_from,
             due_to,
+            recurrence: q.recurrence.clone(),
         })?;
         Ok(found
             .into_iter()

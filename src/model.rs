@@ -10,6 +10,8 @@ pub type ProjectId = String;
 pub type EpicId = String;
 /// `ZIR-12`: the project key and the issue number.
 pub type IssueKey = String;
+/// `rec_3f9a1c2b7d4e`.
+pub type RecurrenceId = String;
 
 /// Event `actor` value for writes that no member made (the operator CLI).
 pub const SYSTEM_ACTOR: &str = "system";
@@ -296,6 +298,14 @@ pub struct Issue {
     /// read back from JSON: a restored issue comes back unclaimed.
     #[serde(skip_deserializing)]
     pub claim: Option<Claim>,
+    /// The recurrence that made this issue, or the one it was turned into.
+    /// Absent on every other issue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence_id: Option<RecurrenceId>,
+    /// The period of the recurrence this copy stands for (ms). Absent on an
+    /// issue the recurrence did not make.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence_at: Option<i64>,
 }
 
 /// A claim lasts this long unless the claimer asks for another time.
@@ -959,6 +969,90 @@ pub struct IssuePatch {
     pub note: Option<String>,
 }
 
+/// The fields each copy of a recurrence gets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Template {
+    pub title: String,
+    /// Markdown.
+    pub description: String,
+    /// Sorted by `sorted_labels`.
+    pub labels: Vec<String>,
+    pub assignee_id: Option<MemberId>,
+    pub epic_id: Option<EpicId>,
+    pub complexity: Option<Complexity>,
+}
+
+/// A recurrence: a rule in a zone and the issue each of its periods makes.
+/// What events carry and the snapshot holds; the read shape adds what is
+/// derived from it (`recur::Derived`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recurrence {
+    pub id: RecurrenceId,
+    pub project_id: ProjectId,
+    /// As the member wrote it, kept for editing.
+    pub text: String,
+    /// The canonical form the server evaluates.
+    pub rule: String,
+    pub rule_kind: crate::recur::RuleKind,
+    /// The rule in plain English, for display.
+    pub sentence: String,
+    /// An IANA time zone name.
+    pub tz: String,
+    /// The anchor of intervals and the earliest possible period (ms).
+    pub starts_at: i64,
+    pub template: Template,
+    pub paused: bool,
+    /// Who made it, or the member who took it over: the actor of its copies.
+    pub maker_id: MemberId,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// No period before this moment is ever created: it moves on when the
+    /// recurrence is resumed, restored or given another rule. Kept by the
+    /// projection, never sent.
+    #[serde(skip)]
+    pub counts_from: i64,
+    /// The latest period a copy was created for, even when the copy was
+    /// deleted since. Kept by the projection, never sent.
+    #[serde(skip)]
+    pub last_at: Option<i64>,
+}
+
+/// A new recurrence as sent. Template fields are checked like a new issue's.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RecurrenceDraft {
+    pub project_id: ProjectId,
+    pub text: String,
+    /// Absent: the maker's zone.
+    pub tz: Option<String>,
+    pub starts_at: Option<i64>,
+    /// Absent only with `from_issue`, which then gives it.
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub labels: Option<Vec<String>>,
+    pub assignee_id: Option<MemberId>,
+    pub epic_id: Option<EpicId>,
+    /// `trivial`, `mid` or `deep`, as sent.
+    pub complexity: Option<String>,
+    /// An issue of the project that becomes the first copy.
+    pub from_issue: Option<IssueKey>,
+}
+
+/// Changes to a recurrence. `None` leaves a field alone; for the nullable
+/// fields, `Some(None)` clears it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RecurrencePatch {
+    pub text: Option<String>,
+    pub tz: Option<String>,
+    pub starts_at: Option<i64>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub labels: Option<Vec<String>>,
+    pub assignee_id: Option<Option<MemberId>>,
+    pub epic_id: Option<Option<EpicId>>,
+    pub complexity: Option<Option<String>>,
+    pub paused: Option<bool>,
+}
+
 /// Who issues a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
@@ -1222,6 +1316,26 @@ pub enum Command {
     },
     ReleaseIssue {
         key: IssueKey,
+    },
+    CreateRecurrence(RecurrenceDraft),
+    UpdateRecurrence {
+        id: RecurrenceId,
+        patch: RecurrencePatch,
+    },
+    /// The copies stay; no period is created while it is deleted.
+    DeleteRecurrence {
+        id: RecurrenceId,
+    },
+    /// Bring a deleted recurrence back within the restore window. It counts
+    /// periods from the restore.
+    RestoreRecurrence {
+        id: RecurrenceId,
+    },
+    /// Create the copy of the recurrence's earliest period not created yet,
+    /// when its time has come and no copy is open (`apply::recurrences`).
+    /// Only the system gives it, on a timer; giving it again writes nothing.
+    CreateCopy {
+        recurrence_id: RecurrenceId,
     },
     /// Set the actor's read and archive marks on some issues of their Inbox,
     /// in one event. Only a human has an Inbox.

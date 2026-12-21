@@ -23,8 +23,8 @@ use crate::events::{self, IssueSlice};
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
     Kind, LaneEntry, Member, Mention, NewEvent, NewPushSubscription, NotificationSettings,
-    OpenItem, PendingAction, PendingFile, Platform, Project, PushIssue, PushSubscription, Request,
-    Status,
+    OpenItem, PendingAction, PendingFile, Platform, Project, PushIssue, PushSubscription,
+    Recurrence, Request, Status,
 };
 
 /// The migration after which every member has a personal project.
@@ -58,6 +58,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (24, include_str!("migrations/0024_project_icon.sql")),
     (25, include_str!("migrations/0025_pending_actions.sql")),
     (26, include_str!("migrations/0026_push.sql")),
+    (27, include_str!("migrations/0027_recurrences.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -363,6 +364,10 @@ impl Tx for SqliteTx<'_> {
         read::epics(&self.0, Some(project_id))
     }
 
+    fn recurrence(&mut self, id: &str) -> Result<Option<Recurrence>> {
+        read::recurrence(&self.0, id)
+    }
+
     fn request(&mut self, id: &str) -> Result<Option<Request>> {
         read::request(&self.0, id)
     }
@@ -565,6 +570,14 @@ impl Store for SqliteStore {
 
     fn epic(&self, id: &str) -> Result<Option<Epic>> {
         read::epic(&self.conn(), id)
+    }
+
+    fn recurrence(&self, id: &str) -> Result<Option<Recurrence>> {
+        read::recurrence(&self.conn(), id)
+    }
+
+    fn recurrences(&self, project_id: Option<&str>) -> Result<Vec<Recurrence>> {
+        read::recurrences(&self.conn(), project_id)
     }
 
     fn labels(&self) -> Result<Vec<String>> {
@@ -1149,7 +1162,12 @@ mod waiting_migration_tests {
         migrate(&mut conn).unwrap();
 
         assert_eq!(issue_rows(&conn), rows);
-        assert_eq!(indexes(&conn), indexes_before);
+        // Later migrations may add indexes of their own.
+        let kept: Vec<_> = indexes(&conn)
+            .into_iter()
+            .filter(|index| indexes_before.iter().any(|(name, _)| *name == index.0))
+            .collect();
+        assert_eq!(kept, indexes_before);
         let violations: i64 = conn
             .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
                 r.get(0)

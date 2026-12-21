@@ -143,6 +143,7 @@ pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
         links: links::links(conn)?,
         mentions: links::mentions(conn)?,
         files: read::issue_files(conn, None)?,
+        recurrences: read::recurrences(conn, None)?,
     })
 }
 

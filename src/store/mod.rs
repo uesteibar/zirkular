@@ -10,8 +10,8 @@ use crate::events::IssueSlice;
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
     LaneEntry, Member, MemberId, Mention, NewEvent, NewPushSubscription, NotificationSettings,
-    OpenItem, PendingAction, PendingFile, Project, ProjectId, PushIssue, PushSubscription, Request,
-    RequestState, Status,
+    OpenItem, PendingAction, PendingFile, Project, ProjectId, PushIssue, PushSubscription,
+    Recurrence, Request, RequestState, Status,
 };
 
 pub use sqlite::SqliteStore;
@@ -47,6 +47,8 @@ pub trait Tx {
     fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>>;
     /// The epics of a project, oldest first.
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>>;
+    /// A recurrence that is not deleted, in a project that is not deleted.
+    fn recurrence(&mut self, id: &str) -> Result<Option<Recurrence>>;
     fn request(&mut self, id: &str) -> Result<Option<Request>>;
     fn attachment(&mut self, id: &str) -> Result<Option<Attachment>>;
     /// A one-time code of this kind, found by the hash of its plaintext.
@@ -97,6 +99,11 @@ pub trait Store: Send + Sync + 'static {
     /// Epics of one project, or of all of them.
     fn epics(&self, project_id: Option<&str>) -> Result<Vec<Epic>>;
     fn epic(&self, id: &str) -> Result<Option<Epic>>;
+    /// A recurrence that is not deleted, in a project that is not deleted.
+    fn recurrence(&self, id: &str) -> Result<Option<Recurrence>>;
+    /// The recurrences of one project, or of all, newest first; deleted ones
+    /// and those of deleted projects are left out.
+    fn recurrences(&self, project_id: Option<&str>) -> Result<Vec<Recurrence>>;
     fn labels(&self) -> Result<Vec<String>>;
 
     fn issue(&self, key: &str) -> Result<Option<Issue>>;
@@ -300,6 +307,8 @@ pub struct Snapshot {
     pub links: Vec<IssueLink>,
     pub mentions: Vec<Mention>,
     pub files: Vec<IssueFile>,
+    /// Definitions only: what is derived from them is read through REST.
+    pub recurrences: Vec<Recurrence>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -317,6 +326,8 @@ pub struct IssueFilter {
     /// Inclusive `YYYY-MM-DD` bounds on the due date; an issue with none never matches.
     pub due_from: Option<String>,
     pub due_to: Option<String>,
+    /// Only the copies of this recurrence (and the issue it was made from).
+    pub recurrence: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

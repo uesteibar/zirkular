@@ -83,6 +83,13 @@ pub fn scope_of(
             |r| r.get(0),
         )
         .optional()?
+    } else if kind == events::RECURRENCE_UPDATED {
+        conn.query_row(
+            "SELECT project_id FROM recurrences WHERE id = ?1",
+            [text("id").unwrap_or_default()],
+            |r| r.get(0),
+        )
+        .optional()?
     } else {
         None
     })
@@ -217,6 +224,9 @@ pub fn snapshot_for(conn: &Connection, viewer: &str) -> Result<Snapshot> {
     snapshot.comments.retain(|c| !hidden.issue(&c.issue_key));
     snapshot.requests.retain(|r| !hidden.issue(&r.issue_key));
     snapshot.files.retain(|a| !hidden.issue(&a.issue_key));
+    snapshot
+        .recurrences
+        .retain(|r| !hidden.project(&r.project_id));
     // Links stay inside one project, so one end says where both are. A mention
     // crosses projects: it is hidden when either end is.
     snapshot.links.retain(|l| !hidden.issue(&l.from));
@@ -433,7 +443,11 @@ mod tests {
     fn back_to_version_12(store: &SqliteStore) {
         store
             .raw_exec_for_tests(&format!(
-                "DROP TABLE attachments;
+                "DROP TABLE recurrences;
+                 DROP INDEX issues_recurrence;
+                 ALTER TABLE issues DROP COLUMN recurrence_id;
+                 ALTER TABLE issues DROP COLUMN occurrence_at;
+                 DROP TABLE attachments;
                  DROP TABLE app_icons;
                  DROP TABLE demo_tickets;
                  DROP TABLE requests;
