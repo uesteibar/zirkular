@@ -5,6 +5,7 @@ import { Icon } from '../ui/icons'
 import { Av } from '../ui/people'
 import { openMenu, type MenuItem } from '../ui/menu'
 import { PopoverButton } from '../ui/popover'
+import { Switch } from '../ui/Switch'
 import { dailyGroupings, pageLayouts, useDailyGroup, useLayout, useUi, type Layout } from '../ui/state'
 import { ALL_GROUPINGS, ALL_SCOPE, GROUPINGS, GROUPING_LABEL, type Grouping } from './board/lanes'
 import { doneKey, canceledKey } from './board/lanes'
@@ -101,15 +102,6 @@ function DisplayPanel({ scope, page, onEpic, noSubIssues }: DisplayProps) {
       )}
       {!noSubIssues && <Switch label="Show sub-issues" on={subs} onChange={() => useUi.getState().toggleSubIssues()} />}
     </div>
-  )
-}
-
-function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: () => void }) {
-  return (
-    <button className="disp-row disp-switch" role="switch" aria-checked={on} onClick={onChange}>
-      <span>{label}</span>
-      <span className={'sw' + (on ? ' on' : '')} aria-hidden="true" />
-    </button>
   )
 }
 

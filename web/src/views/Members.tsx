@@ -15,6 +15,7 @@ import { rel, useNow } from '../ui/time'
 import { AvatarPicker } from './AvatarPicker'
 import { Devices } from './Devices'
 import { NotFound } from './NotFound'
+import { NotificationsSection } from './Notifications'
 import { kindOf } from './decision/kind'
 
 function MemberRow({ m }: { m: MemberT }) {
@@ -162,6 +163,7 @@ export function Member() {
               })}
             </div>
           )}
+          {p.id === me && <NotificationsSection />}
           {p.id === me && <Devices />}
           {p.id === me && (
             <div className="danger-zone">

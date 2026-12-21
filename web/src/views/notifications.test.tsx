@@ -1,0 +1,120 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import type { Notifications } from '../api'
+import { NotificationsView, type NotificationsViewProps } from './Notifications'
+
+const SETTINGS: Notifications = {
+  requests: true,
+  mentions: false,
+  replies: true,
+  quiet: { enabled: false, from: '22:00', to: '08:00', weekend: false, tz: 'Europe/Madrid' },
+}
+const noop = () => {}
+const render = (over: Partial<NotificationsViewProps> = {}) =>
+  renderToStaticMarkup(
+    <NotificationsView
+      settings={SETTINGS}
+      problem={null}
+      saveProblem={null}
+      browser="off"
+      why={null}
+      browserProblem={null}
+      busy={false}
+      onBrowser={noop}
+      onChange={noop}
+      {...over}
+    />,
+  )
+const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+/** The switch with this label: whether it is on, and whether it can be used. */
+function switchOf(html: string, label: string) {
+  const button = html.split('<button').find((b) => b.includes(`<span>${label}</span>`))
+  if (!button) throw new Error(`no switch "${label}"`)
+  return { on: button.includes('aria-checked="true"'), disabled: /^[^>]*\sdisabled/.test(button) }
+}
+
+describe('notifications on this browser', () => {
+  it('is on or off as the browser is', () => {
+    expect(switchOf(render({ browser: 'on' }), 'Notifications on this browser')).toEqual({ on: true, disabled: false })
+    expect(switchOf(render({ browser: 'off' }), 'Notifications on this browser')).toEqual({ on: false, disabled: false })
+  })
+
+  it('says how to allow it when the browser blocks it, and cannot be turned on', () => {
+    const html = render({ browser: 'blocked' })
+    expect(switchOf(html, 'Notifications on this browser')).toEqual({ on: false, disabled: true })
+    expect(text(html)).toContain('Blocked by this browser')
+    expect(text(html)).toContain('site settings')
+  })
+
+  it('says why a browser cannot do it, differently outside a secure connection', () => {
+    const missing = render({ browser: 'unsupported', why: 'missing' })
+    const insecure = render({ browser: 'unsupported', why: 'insecure' })
+    expect(switchOf(missing, 'Notifications on this browser').disabled).toBe(true)
+    expect(text(missing)).toContain('does not support push notifications')
+    expect(text(insecure)).toContain('secure connection')
+    expect(text(insecure)).not.toContain('does not support')
+  })
+
+  it('waits while it checks, and while a change is on its way', () => {
+    expect(switchOf(render({ browser: 'loading' }), 'Notifications on this browser').disabled).toBe(true)
+    expect(switchOf(render({ browser: 'off', busy: true }), 'Notifications on this browser').disabled).toBe(true)
+  })
+
+  it('shows what went wrong turning it on, as an alert', () => {
+    const html = render({ browserProblem: 'The push service refused' })
+    expect(html).toMatch(/role="alert"[^>]*>[^<]*The push service refused/)
+  })
+})
+
+describe('what to notify', () => {
+  it('has one switch per kind, set as the server has it', () => {
+    const html = render()
+    expect(switchOf(html, 'Requests to me').on).toBe(true)
+    expect(switchOf(html, 'Mentions').on).toBe(false)
+    expect(switchOf(html, 'Replies').on).toBe(true)
+  })
+
+  it('says once that it holds on all devices', () => {
+    expect(text(render()).match(/on all your devices/g)).toHaveLength(1)
+  })
+})
+
+describe('quiet hours', () => {
+  it('shows only the switch while they are off', () => {
+    const html = render()
+    expect(switchOf(html, 'Quiet hours').on).toBe(false)
+    expect(html).not.toContain('type="time"')
+    expect(text(html)).not.toContain('Whole weekend')
+  })
+
+  it('shows From, To, the weekend and the zone once they are on', () => {
+    const html = render({ settings: { ...SETTINGS, quiet: { ...SETTINGS.quiet, enabled: true, from: '23:30', weekend: true } } })
+    expect(switchOf(html, 'Quiet hours').on).toBe(true)
+    expect(html).toMatch(/aria-label="From"[^>]*value="23:30"|value="23:30"[^>]*aria-label="From"/)
+    expect(html).toMatch(/aria-label="To"[^>]*value="08:00"|value="08:00"[^>]*aria-label="To"/)
+    expect(html.match(/type="time"/g)).toHaveLength(2)
+    expect(switchOf(html, 'Whole weekend').on).toBe(true)
+    expect(text(html)).toContain('Times in Europe/Madrid')
+    expect(text(html)).toContain('wait until they end')
+  })
+})
+
+describe('problems', () => {
+  it('shows the server\'s words when it refuses a change', () => {
+    const html = render({ saveProblem: 'quiet.to is "25:00"' })
+    expect(html).toMatch(/role="alert"[^>]*>[^<]*quiet\.to is &quot;25:00&quot;/)
+  })
+
+  it('shows why the settings cannot load, and no switch for them', () => {
+    const html = render({ settings: null, problem: 'Server unreachable' })
+    expect(html).toContain('role="alert"')
+    expect(text(html)).toContain('Server unreachable')
+    expect(html).not.toContain('Requests to me')
+  })
+
+  it('waits quietly while the settings load', () => {
+    const html = render({ settings: null })
+    expect(html).not.toContain('Requests to me')
+    expect(html).not.toContain('role="alert"')
+  })
+})
