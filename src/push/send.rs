@@ -11,7 +11,7 @@ use reqwest::header::{
 use reqwest::StatusCode;
 
 use crate::error::{Error, Result};
-use crate::fetch::{self, Policy};
+use crate::fetch::{self, Answer, Policy};
 use crate::model::{MemberId, PushSubscription};
 use crate::push::crypto;
 use crate::push::notify::Outgoing;
@@ -129,16 +129,31 @@ async fn send(
         )
         .await
         {
-            Ok(status) if status.is_success() => return Outcome::Delivered,
-            Ok(StatusCode::NOT_FOUND | StatusCode::GONE) => return Outcome::Gone,
-            Ok(status) if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() => {
-                last = format!("answered {status}");
+            Ok(answer) if answer.status.is_success() => return Outcome::Delivered,
+            Ok(Answer {
+                status: StatusCode::NOT_FOUND | StatusCode::GONE,
+                ..
+            }) => return Outcome::Gone,
+            Ok(answer)
+                if answer.status == StatusCode::TOO_MANY_REQUESTS
+                    || answer.status.is_server_error() =>
+            {
+                last = answered(&answer);
             }
-            Ok(status) => return Outcome::Failed(format!("answered {status}")),
+            Ok(answer) => return Outcome::Failed(answered(&answer)),
             Err(e) => last = e.to_string(),
         }
     }
     Outcome::Failed(format!("{last}, {MAX_TRIES} times"))
+}
+
+/// "answered 502 Bad Gateway: <what it said>", for the log line.
+fn answered(answer: &Answer) -> String {
+    if answer.body.is_empty() {
+        format!("answered {}", answer.status)
+    } else {
+        format!("answered {}: {}", answer.status, answer.body)
+    }
 }
 
 fn encrypt_and_sign(
@@ -202,13 +217,22 @@ mod tests {
     #[derive(Clone, Default)]
     struct Service {
         received: Arc<Mutex<Vec<Received>>>,
-        answers: Arc<Mutex<VecDeque<u16>>>,
+        answers: Arc<Mutex<VecDeque<(u16, String)>>>,
     }
 
     impl Service {
         async fn start(answers: &[u16]) -> (Service, String) {
+            let answers: Vec<_> = answers.iter().map(|s| (*s, "")).collect();
+            Service::start_with_bodies(&answers).await
+        }
+
+        async fn start_with_bodies(answers: &[(u16, &str)]) -> (Service, String) {
             let service = Service::default();
-            service.answers.lock().unwrap().extend(answers);
+            service
+                .answers
+                .lock()
+                .unwrap()
+                .extend(answers.iter().map(|(s, b)| (*s, b.to_string())));
             let app = Router::new()
                 .route(PATH, axum::routing::post(receive))
                 .with_state(service.clone());
@@ -227,13 +251,18 @@ mod tests {
         State(service): State<Service>,
         headers: HeaderMap,
         body: axum::body::Bytes,
-    ) -> StatusCode {
+    ) -> (StatusCode, String) {
         service.received.lock().unwrap().push(Received {
             headers,
             body: body.to_vec(),
         });
-        let answer = service.answers.lock().unwrap().pop_front().unwrap_or(201);
-        StatusCode::from_u16(answer).unwrap()
+        let (status, body) = service
+            .answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or((201, String::new()));
+        (StatusCode::from_u16(status).unwrap(), body)
     }
 
     fn quick() -> (Push, Policy) {
@@ -373,6 +402,63 @@ mod tests {
             assert!(gone.is_empty(), "{answers:?}");
             assert_eq!(service.received().len(), tries, "{answers:?}");
         }
+    }
+
+    /// What `send` would log for a message when the service answers `answers`.
+    async fn failure_reason(answers: &[(u16, &str)]) -> String {
+        let (_service, endpoint) = Service::start_with_bodies(answers).await;
+        let (push, policy) = quick();
+        let sub = subscription("pb_1", &endpoint, &Receiver::generate());
+        match send(&push, &policy, &sub, &show(), T0).await {
+            Outcome::Failed(why) => why,
+            _ => panic!("expected a failure"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_carries_the_relays_reason_into_the_log_line() {
+        let relay = r#"{"error":{"code":"upstream","message":"FCM did not accept the message (403 PERMISSION_DENIED). Retry later.","fcm":{"stage":"send","status":403,"code":"PERMISSION_DENIED"}}}"#;
+
+        let why = failure_reason(&[(502, relay), (502, relay), (502, relay)]).await;
+
+        assert_eq!(why, format!("answered 502 Bad Gateway: {relay}, 3 times"));
+        assert!(why.contains("PERMISSION_DENIED"));
+    }
+
+    #[tokio::test]
+    async fn a_client_error_keeps_its_body_in_the_reason() {
+        let why = failure_reason(&[(400, "bad vapid")]).await;
+
+        assert_eq!(why, "answered 400 Bad Request: bad vapid");
+    }
+
+    #[tokio::test]
+    async fn a_long_body_is_cut_to_300_bytes_and_marked() {
+        let body = "x".repeat(10_000);
+
+        let why = failure_reason(&[(400, &body)]).await;
+
+        assert_eq!(
+            why,
+            format!("answered 400 Bad Request: {}…", "x".repeat(300))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_body_with_newlines_comes_out_on_one_line() {
+        let why = failure_reason(&[(400, "line one\r\nline two\n\ttabbed\n")]).await;
+
+        assert_eq!(why, "answered 400 Bad Request: line one  line two  tabbed");
+    }
+
+    #[test]
+    fn a_cut_inside_a_character_drops_the_half_character() {
+        let body = format!("{}é", "x".repeat(299));
+
+        assert_eq!(
+            fetch::loggable(body.as_bytes(), 300),
+            format!("{}…", "x".repeat(299))
+        );
     }
 
     #[tokio::test]

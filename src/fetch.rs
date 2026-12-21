@@ -219,14 +219,26 @@ async fn follow(policy: &Policy, mut url: Url, max_bytes: usize) -> Result<Fetch
     )))
 }
 
+/// What a push service answered: the status and, when it was not a success,
+/// the start of its body made safe for a log line (see [`PUSH_ANSWER_BYTES`]).
+#[derive(Debug)]
+pub struct Answer {
+    pub status: reqwest::StatusCode,
+    pub body: String,
+}
+
+/// How much of a refusal's body a push keeps. The rest is never read.
+pub const PUSH_ANSWER_BYTES: usize = 300;
+
 /// Posts `body` once to a public host, without following a redirect: the
-/// status it answered. Pushes go this way.
+/// status it answered and, for a refusal, the start of its body. Pushes go
+/// this way.
 pub async fn post(
     policy: &Policy,
     url: &str,
     headers: reqwest::header::HeaderMap,
     body: Vec<u8>,
-) -> Result<reqwest::StatusCode> {
+) -> Result<Answer> {
     let url = parse(url)?;
     let addrs = addresses(&url, policy, public, PUSH_REFUSAL).await?;
     let response = client(&url, &addrs)?
@@ -241,7 +253,51 @@ pub async fn post(
                 url.origin().ascii_serialization()
             ))
         })?;
-    Ok(response.status())
+    let status = response.status();
+    let body = if status.is_success() {
+        String::new()
+    } else {
+        read_loggable(response, PUSH_ANSWER_BYTES).await
+    };
+    Ok(Answer { status, body })
+}
+
+/// The first `max_bytes` of the body as one line of text: lossy UTF-8, control
+/// characters (newlines included) as spaces, cut at a character boundary and
+/// marked with `…` when there was more. Stops reading once it has enough; a
+/// body that cannot be read gives what came before.
+async fn read_loggable(mut response: reqwest::Response, max_bytes: usize) -> String {
+    let mut bytes = Vec::new();
+    while bytes.len() <= max_bytes {
+        match response.chunk().await {
+            Ok(Some(chunk)) => bytes.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+    loggable(&bytes, max_bytes)
+}
+
+pub(crate) fn loggable(bytes: &[u8], max_bytes: usize) -> String {
+    let truncated = bytes.len() > max_bytes;
+    let bytes = &bytes[..bytes.len().min(max_bytes)];
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        // The cut fell inside a character: drop the half.
+        Err(e) if truncated && e.error_len().is_none() => {
+            String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()
+        }
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    let line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = line.trim();
+    if truncated {
+        format!("{line}…")
+    } else {
+        line.to_owned()
+    }
 }
 
 async fn read_capped(mut response: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>> {
