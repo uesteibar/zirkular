@@ -242,7 +242,7 @@ fn settle(
     }
     let alert = if row.due {
         prev.shown_at.is_none_or(|at| now - at >= ALERT_GAP_MS)
-    } else if (changed && prev.showing) || (grew && touch.reopened) {
+    } else if ((changed && prev.showing) || (grew && touch.reopened)) && from_others(prev, items) {
         false
     } else {
         return (row, None);
@@ -252,6 +252,12 @@ fn settle(
     row.shown_at = Some(now);
     row.shown_seq = newest.seq;
     (row, Some(Sent::Show { alert }))
+}
+
+/// Whether anything open came from someone else: a push never shows a human
+/// only their own doing (a request they asked themselves).
+fn from_others(prev: &PushIssue, items: &[OpenItem]) -> bool {
+    items.iter().any(|item| item.actor != prev.member_id)
 }
 
 fn shown(
