@@ -36,6 +36,8 @@ import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.replica.relationsOf
 import com.uesteibar.zirkular.replica.subIssues
 import com.uesteibar.zirkular.replica.visibleFiles
+import com.uesteibar.zirkular.ui.components.Clamp
+import com.uesteibar.zirkular.ui.components.DESCRIPTION_LINES
 import com.uesteibar.zirkular.ui.components.ZkButton
 import com.uesteibar.zirkular.ui.components.ZkButtonKind
 import com.uesteibar.zirkular.ui.components.ZkIconButton
@@ -70,12 +72,17 @@ fun DescriptionSection(issue: Issue, ctx: IssueContext, editor: EditorState, onP
     if (!ctx.canWrite) {
         Box(box) {
             if (issue.description.isBlank()) ZkText(ADD_DESCRIPTION, color = Zk.colors.t4)
-            else Markdown(issue.description, ctx.r, ctx.credentials, ctx.nav.links)
+            else Clamp(DESCRIPTION_LINES) { Markdown(issue.description, ctx.r, ctx.credentials, ctx.nav.links) }
         }
         return
     }
-    Box(box.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { editor.focusEnd() }) {
-        RichEditor(editor, ctx.r, ctx.credentials, ctx.nav.links, placeholder = ADD_DESCRIPTION, onPicture = onPicture)
+    // The tap area is the text, not the "Read all" link under it. A caret in the editor opens a cut description.
+    Box(box) {
+        Clamp(DESCRIPTION_LINES, expandOnFocus = editor.isFocused) {
+            Box(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { editor.focusEnd() }) {
+                RichEditor(editor, ctx.r, ctx.credentials, ctx.nav.links, placeholder = ADD_DESCRIPTION, onPicture = onPicture)
+            }
+        }
     }
 }
 

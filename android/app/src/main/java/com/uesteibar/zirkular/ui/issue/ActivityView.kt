@@ -41,6 +41,8 @@ import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.dueLabel
 import com.uesteibar.zirkular.replica.mediaKind
 import com.uesteibar.zirkular.ui.components.ZkSectionHeader
+import com.uesteibar.zirkular.ui.components.COMMENT_LINES
+import com.uesteibar.zirkular.ui.components.Clamp
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.files.FileMedia
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
@@ -246,7 +248,7 @@ private fun CommentView(
                     }
                 }
             }
-            Markdown(comment.body, ctx.r, ctx.credentials, ctx.nav.links)
+            Clamp(COMMENT_LINES) { Markdown(comment.body, ctx.r, ctx.credentials, ctx.nav.links) }
             files.forEach { file ->
                 if (mediaKind(file) != null) {
                     FileMedia(file, file.name, ctx.credentials, ctx.nav.picture)
