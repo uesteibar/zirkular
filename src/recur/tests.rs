@@ -439,6 +439,15 @@ fn a_rule_that_never_happens_is_refused() {
 }
 
 #[test]
+fn a_text_not_understood_from_its_first_word_is_named_once() {
+    let message = refused("whenever it rains");
+    assert!(
+        message.starts_with("could not understand \"whenever it rains\". "),
+        "{message}"
+    );
+}
+
+#[test]
 fn what_is_not_understood_is_named_with_one_example_of_each_form() {
     for (text, part) in [
         ("every fortnight", "fortnight"),

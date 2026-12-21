@@ -38,6 +38,7 @@ pub(super) fn read(text: &str, tz: &TimeZone, now: i64) -> Result<English> {
         return Ok(english);
     }
     let message = match words.get(reader.stuck..) {
+        Some(rest) if rest.len() == words.len() => format!("could not understand {text:?}"),
         Some(rest) if !rest.is_empty() => {
             format!("could not understand \"{}\" in {text:?}", rest.join(" "))
         }
