@@ -5,7 +5,7 @@ import { createRateLimiter } from "./ratelimit";
 import { importSealKey, seal, unseal } from "./seal";
 import { checkVapid } from "./vapid";
 
-export const MAX_PUSH_BODY_BYTES = 3072;
+export const MAX_PUSH_BODY_BYTES = 3000;
 export const MAX_REGISTER_BODY_BYTES = 4096;
 const DEFAULT_TTL_SECONDS = 86400;
 const MAX_TTL_SECONDS = 2_419_200; // FCM keeps a message at most 4 weeks

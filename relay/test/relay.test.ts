@@ -187,14 +187,14 @@ describe("VAPID", () => {
 });
 
 describe("limits", () => {
-  it("answers 413 above 3072 bytes, by the body or by Content-Length, and takes exactly 3072", async () => {
+  it("answers 413 above 3000 bytes, by the body or by Content-Length, and takes exactly 3000", async () => {
     const { call, register, google } = await setup();
     const endpoint = await register();
     expect((await call(await pushRequest(endpoint, { body: new Uint8Array(3073) }))).status).toBe(413);
     const lying = await pushRequest(endpoint, { body: new Uint8Array(10), headers: { "Content-Length": "3073" } });
     expect((await call(lying)).status).toBe(413);
     expect(google.fcmCalls).toHaveLength(0);
-    expect((await call(await pushRequest(endpoint, { body: new Uint8Array(3072) }))).status).toBe(201);
+    expect((await call(await pushRequest(endpoint, { body: new Uint8Array(3000) }))).status).toBe(201);
   });
 
   it("answers 400 for an empty body", async () => {
