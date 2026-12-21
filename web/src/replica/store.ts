@@ -27,6 +27,8 @@ type ReplicaStore = {
   overlays: Overlay[]
   /** Whether the sync stream is connected. */
   live: boolean
+  /** Whether what the server had on connect is in: until then an unknown id may just not be here yet. */
+  caughtUp: boolean
   error: string | null
 }
 
@@ -36,6 +38,7 @@ export const useReplica = create<ReplicaStore>(() => ({
   view: EMPTY_REPLICA,
   overlays: [],
   live: false,
+  caughtUp: false,
   error: null,
 }))
 
@@ -124,6 +127,7 @@ export async function startReplica(memberId: string, onSessionLost: () => void) 
     seq: () => get().base.seq,
     onEvents: receiveEvents,
     onLive: (live) => set({ live }),
+    onCaughtUp: (caughtUp) => set({ caughtUp }),
     onDropped: () => {
       // The stream carries no status code: ask the API whether the session is still good.
       api.me().catch((e) => {
@@ -137,7 +141,7 @@ export function stopReplica() {
   stopSync?.()
   stopSync = null
   clearTimeout(saveTimer)
-  set({ phase: 'cold', base: EMPTY_REPLICA, view: EMPTY_REPLICA, overlays: [], live: false })
+  set({ phase: 'cold', base: EMPTY_REPLICA, view: EMPTY_REPLICA, overlays: [], live: false, caughtUp: false })
 }
 
 /** Forget everything on this device (sign out). */

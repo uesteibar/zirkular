@@ -27,12 +27,15 @@ export const LineOpen = createContext(false)
  */
 export function AgendaDetail({
   g,
+  linked,
   onAllSent,
   onEdge,
   receipt,
   closing,
 }: {
   g: Group
+  /** The id in the address: a request of the group opens its line, however the others stand. */
+  linked?: string
   /** The last open line was answered, by hand or by "accept all": every answer the visit sent that still stands. */
   onAllSent: (closing: SentAnswer[]) => void
   onEdge: (dir: 1 | -1) => void
@@ -44,7 +47,12 @@ export function AgendaDetail({
   const rs = g.requests
   const ids = rs.map((r) => r.id)
   const { send, undo, undoable, accept, sentInVisit } = useAnswers(rs)
-  const [active, setActive] = useState<string | null>(openOf(rs)[0]?.id ?? null)
+  const linkedId = linked && ids.includes(linked) ? linked : undefined
+  const [active, setActive] = useState<string | null>(linkedId ?? openOf(rs)[0]?.id ?? null)
+  // Only a new link moves the open line: answering goes on from there, under the same address.
+  useEffect(() => {
+    if (linkedId) setActive(linkedId)
+  }, [linkedId])
   const list = useRef<HTMLDivElement>(null)
   const names = useAgentNames(askers(rs))
   const cur = rs.find((r) => r.id === active)

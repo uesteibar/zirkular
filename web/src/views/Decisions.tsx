@@ -51,6 +51,7 @@ export function Decisions() {
   const navigate = useNavigate()
   const me = useSession((s) => s.member!.id)
   const requests = useReplica((s) => s.view.requests)
+  const caughtUp = useReplica((s) => s.caughtUp)
   const { pending, answered } = useMemo(() => groupInbox(Object.values(requests), me), [requests, me])
   const open = useUi((s) => s.answeredOpen)
   const toggleAnswered = useUi((s) => s.toggleAnswered)
@@ -72,6 +73,8 @@ export function Decisions() {
   const shown = gone ? [...pending, gone] : pending
   const selected = id ? entryFor(id, [...pending, ...answered], requests, me) : !isMobile() ? pending[0] : undefined
   const selId = selected?.id
+  /** A link, from a push say, to a request that sync has not delivered yet. */
+  const awaited = !!id && !selected && !caughtUp
   const to = (target?: string) => path.decisions(target)
   const collapse = (entryId: string, then: () => void) => {
     setLeaving(entryId)
@@ -253,7 +256,9 @@ export function Decisions() {
         deliver={answerOne}
       />
     ) : view ? (
-      <AgendaDetail key={view.id} g={view} closing={!!closing} receipt={receipt} onAllSent={(answers) => answerGroup(view, answers)} onEdge={step} />
+      <AgendaDetail key={view.id} g={view} linked={id} closing={!!closing} receipt={receipt} onAllSent={(answers) => answerGroup(view, answers)} onEdge={step} />
+    ) : awaited ? (
+      <div className="ib-detail" aria-busy="true" />
     ) : (
       <div className={'ib-detail' + (receipt ? ' has-receipt' : '')}>
         {receipt}

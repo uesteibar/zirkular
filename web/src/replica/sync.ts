@@ -3,12 +3,16 @@ import type { LogEvent } from './types'
 const SYNC_PATH = '/api/sync'
 const RETRY_MIN_MS = 1_000
 const RETRY_MAX_MS = 15_000
+/** The stream does not say where its replay ends: open and quiet this long, it has caught up. */
+export const SETTLE_MS = 1_000
 
 export type SyncHandlers = {
   /** The seq to resume after. */
   seq: () => number
   onEvents: (events: LogEvent[]) => void
   onLive: (live: boolean) => void
+  /** Whether what the server had on connect has arrived. */
+  onCaughtUp: (caughtUp: boolean) => void
   /** Called after a drop, to find out whether the session is gone. */
   onDropped: () => void
 }
@@ -25,6 +29,16 @@ export function followLog(h: SyncHandlers): () => void {
   let buffer: LogEvent[] = []
   let delay = RETRY_MIN_MS
   let stopped = false
+  let settle: ReturnType<typeof setTimeout> | undefined
+  let caughtUp = false
+
+  const awaitQuiet = () => {
+    clearTimeout(settle)
+    settle = setTimeout(() => {
+      caughtUp = true
+      h.onCaughtUp(true)
+    }, SETTLE_MS)
+  }
 
   const deliver = () => {
     flush = undefined
@@ -39,8 +53,10 @@ export function followLog(h: SyncHandlers): () => void {
     source.onopen = () => {
       delay = RETRY_MIN_MS
       h.onLive(true)
+      awaitQuiet()
     }
     source.onmessage = (m) => {
+      if (!caughtUp) awaitQuiet()
       buffer.push(JSON.parse(m.data) as LogEvent)
       // A replay arrives as a burst: apply it in one go.
       flush ??= setTimeout(deliver, 0)
@@ -49,6 +65,9 @@ export function followLog(h: SyncHandlers): () => void {
       source?.close()
       source = null
       h.onLive(false)
+      clearTimeout(settle)
+      if (caughtUp) h.onCaughtUp(false)
+      caughtUp = false
       h.onDropped()
       timer = setTimeout(connect, delay)
       delay = Math.min(delay * 2, RETRY_MAX_MS)
@@ -61,5 +80,6 @@ export function followLog(h: SyncHandlers): () => void {
     source?.close()
     clearTimeout(timer)
     clearTimeout(flush)
+    clearTimeout(settle)
   }
 }
