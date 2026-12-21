@@ -171,16 +171,20 @@ private val byKey = Comparator<Issue> { a, b ->
     }
 }
 
+/** An upcoming copy's period: two of one project on a day share the empty rank, so the earlier comes first. */
+private val byPeriod = Comparator<Issue> { a, b -> compareValues(a.occurrenceAt, b.occurrenceAt) }
+
 /**
  * Daily's one row order, shared by every list in it: due date, then rank, then the project's place in [projectOrder]
- * (a project it misses last), then the key. Equal ranks are common across projects, so the later keys decide the order.
+ * (a project it misses last), then an upcoming copy's period, then the key. Equal ranks are common across projects,
+ * so the later keys decide the order.
  */
 fun dailyOrder(projectOrder: List<String>): Comparator<Issue> {
     val projectIndex = projectOrder.withIndex().associate { (index, id) -> id to index }
     val byProject = Comparator<Issue> { a, b ->
         (projectIndex[a.projectId] ?: projectOrder.size).compareTo(projectIndex[b.projectId] ?: projectOrder.size)
     }
-    return dueDateFirst.thenComparing(byRank).thenComparing(byProject).thenComparing(byKey)
+    return dueDateFirst.thenComparing(byRank).thenComparing(byProject).thenComparing(byPeriod).thenComparing(byKey)
 }
 
 /** Open issues due strictly before [today], in Daily's row order. Issues without a due date never appear. */
