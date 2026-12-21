@@ -1067,7 +1067,7 @@ class UsageLimitTests(ZkAutoCase):
         self.assertEqual(self.board.calls("DELETE", "/claim"), [])
         comments = self.comments()
         self.assertEqual(len(comments), 1)
-        self.assertRegex(comments[0], r"^Usage limit reached \(resets \d\d:\d\d\)\. "
+        self.assertRegex(comments[0], r"^Usage limit reached \(resets (?:\d{4}-\d\d-\d\d )?\d\d:\d\d\)\. "
                                       r"zk-auto keeps the claim and runs this turn again then\.$")
         limit = self.limit()
         self.assertEqual((limit["attempt"], limit["key"]), (1, "ZIR-1"))
@@ -1154,7 +1154,7 @@ class UsageLimitTests(ZkAutoCase):
         self.settle(self.once(env=limit_env()))
         comments = self.comments("ZIR-4")
         self.assertEqual(len(comments), 1)
-        self.assertRegex(comments[0], r"^Usage limit reached \(resets \d\d:\d\d\)\. zk-auto runs this turn again then\.$")
+        self.assertRegex(comments[0], r"^Usage limit reached \(resets (?:\d{4}-\d\d-\d\d )?\d\d:\d\d\)\. zk-auto runs this turn again then\.$")
         self.assertEqual(self.board.calls("POST", "/claim"), [])
         self.assertEqual(self.board.calls("DELETE", "/claim"), [])
         self.assertEqual(json.loads(self.retry_file("ZIR-4").read_text())["claimed"], False)
@@ -1235,7 +1235,7 @@ class UsageLimitTests(ZkAutoCase):
         before, state = len(mutating()), files()
         run = self.zk("status", "--profile", PROFILE)
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertRegex(run.stdout, r"usage limit: waits until \d\d:\d\d \(attempt 1, hit on ZIR-1\)")
+        self.assertRegex(run.stdout, r"usage limit: waits until (?:\d{4}-\d\d-\d\d )?\d\d:\d\d \(attempt 1, hit on ZIR-1\)")
         self.assertIn("retry ZIR-1: runs its turn (holds the claim) again after the wait", run.stdout)
         self.assertEqual((len(mutating()), files()), (before, state))
         self.end_wait()
