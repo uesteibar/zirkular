@@ -1,6 +1,7 @@
 // Caches the app shell so the app opens offline and fast. It never touches /api:
 // the data comes from the replica in the page, and a stale answer there would be a bug.
-const CACHE = 'zirkular-shell-v1'
+// It also shows the pushes the server sends (law 28): one notification per issue.
+const CACHE = 'zirkular-shell-v2'
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/apple-touch-icon.png']
 const API_PREFIX = '/api/'
 const ASSETS_PREFIX = '/assets/'
@@ -54,5 +55,75 @@ self.addEventListener('fetch', (event) => {
           return res
         }),
     ),
+  )
+})
+
+// Pushes. The browser has already decrypted the body: it is the payload of the push wire contract (ZIR-90 section 4).
+const PUSH_VERSION = 1
+const PUSH_SHOW = 'show'
+const PUSH_CLEAR = 'clear'
+const ICON = '/icons/icon-192.png'
+// Where a notification opens: the routes of web/src/shell/routes.ts (`path.issue`, `path.decisions`).
+const ISSUE_PATH = '/issue/'
+const DECISIONS_PATH = '/decisions/'
+
+/** The notification a `show` makes, or null for anything this worker does not know. */
+function notificationOf(p) {
+  if (!p || p.v !== PUSH_VERSION || p.type !== PUSH_SHOW || !p.issue) return null
+  const newest = p.newest || {}
+  const more = p.count > 1 ? ' \u00b7 ' + p.count + ' new' : ''
+  return {
+    title: p.issue + ' ' + (p.title || ''),
+    options: {
+      tag: p.issue,
+      body: (newest.actor ? newest.actor + ': ' : '') + (newest.text || '') + more,
+      icon: ICON,
+      // A silent update changes the text without a sound; an alert sounds again even though the tag is the same.
+      silent: !p.alert,
+      renotify: !!p.alert,
+      data: { open: p.open || { issue: p.issue } },
+    },
+  }
+}
+
+function readPush(event) {
+  try {
+    return event.data ? event.data.json() : null
+  } catch {
+    return null
+  }
+}
+
+self.addEventListener('push', (event) => {
+  const p = readPush(event)
+  if (!p || p.v !== PUSH_VERSION) return
+  if (p.type === PUSH_CLEAR && p.issue) {
+    event.waitUntil(self.registration.getNotifications({ tag: p.issue }).then((list) => list.forEach((n) => n.close())))
+    return
+  }
+  const n = notificationOf(p)
+  if (n) event.waitUntil(self.registration.showNotification(n.title, n.options))
+})
+
+function targetOf(open) {
+  if (open && open.request) return DECISIONS_PATH + encodeURIComponent(open.request)
+  if (open && open.issue) return ISSUE_PATH + encodeURIComponent(open.issue)
+  return '/'
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const target = targetOf(event.notification.data && event.notification.data.open)
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((tabs) => {
+      const tab = tabs.find((t) => new URL(t.url).origin === self.location.origin)
+      const openNew = () => self.clients.openWindow(target)
+      if (!tab) return openNew()
+      // A tab the worker does not control cannot be navigated: open one instead.
+      return tab
+        .focus()
+        .then((focused) => (focused || tab).navigate(self.location.origin + target))
+        .catch(openNew)
+    }),
   )
 })
