@@ -6,6 +6,10 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
 
+# Workers Logs would record every request path, and the path is the sealed endpoint.
+[observability]
+enabled = false
+
 # Per-endpoint limit: 60 pushes a minute. Without this binding the Worker falls back to an
 # in-memory limit per isolate (RATE_LIMIT_PER_MINUTE).
 [[ratelimits]]
