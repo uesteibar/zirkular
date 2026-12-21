@@ -30,6 +30,7 @@ pub const PROJECTION_TABLES: &[&str] = &[
     "issue_pull_requests",
     "issues",
     "recurrences",
+    "deleted_recurrences",
     "labels",
     "epics",
     "project_agents",
@@ -280,12 +281,25 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         }
         events::RECURRENCE_DELETED => {
             let r: Recurrence = serde_json::from_value(event.payload.clone())?;
+            // Where its count stood stays, for a restore.
+            conn.execute(
+                "INSERT OR REPLACE INTO deleted_recurrences (id, last_at)
+                 SELECT id, last_at FROM recurrences WHERE id = ?1",
+                params![r.id],
+            )?;
             conn.execute("DELETE FROM recurrences WHERE id = ?1", params![r.id])?;
         }
-        // Periods count from the restore: the ones while it was deleted are skipped.
+        // Periods count from the restore: the ones while it was deleted are
+        // skipped, and the ones copied before the delete stay taken.
         events::RECURRENCE_RESTORED => {
             let r: Recurrence = serde_json::from_value(event.payload.clone())?;
             insert_recurrence(conn, &r, event.at)?;
+            conn.execute(
+                "UPDATE recurrences SET last_at = (SELECT last_at FROM deleted_recurrences WHERE id = ?1)
+                 WHERE id = ?1",
+                params![r.id],
+            )?;
+            conn.execute("DELETE FROM deleted_recurrences WHERE id = ?1", params![r.id])?;
         }
         events::LABEL_CREATED => {
             let p: LabelCreated = serde_json::from_value(event.payload.clone())?;
