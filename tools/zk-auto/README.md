@@ -65,7 +65,20 @@ While a session waits on a person it keeps its claim and costs no slot. A commen
 An issue in Done has its session archived once it is quiet.
 If the harness exits non-zero, zk-auto releases the claim and comments on the issue.
 
-State is in `<profile home>/cache/zk-auto/`: `feed.cursor`, and for each issue `prompt.md`, `pending.json`, `zk-auto.log`, `hermes.log`.
+## Usage limit
+
+A model usage limit does not fail a turn.
+When the harness exits non-zero, zk-auto reads the last stream-json `result` record of the turn. It is a limit when `text` or `error` says HTTP 429, "rate limit", "rate-limited", "usage limit" or "spend limit". Other non-zero exits keep the rule above: release the claim and comment.
+- The issue keeps its claim. zk-auto comments once: `Usage limit reached (resets HH:MM). zk-auto keeps the claim and runs this turn again then.` With no reset time known: `... and tries again in 15 min.` A retry that hits the limit again posts nothing.
+- The reset time is `failure_resets_at` (an epoch) if the record has it, else the "(in 1h 01m)" of Hermes's "Limit resets at HH:MM (in 1h 01m)." sentence, else the next HH:MM in local time. That sentence is Hermes's own wording, not a documented contract: if Hermes changes it, zk-auto falls back to the backoff. With no reset time the wait is 15 min, then 30, 60, then 120 min each time.
+- The whole profile waits. Until the wait ends zk-auto starts nothing, wakes nothing and answers no mention, because those turns would hit the same limit. It still reads the feed (events pile up in each issue's `pending.json`), archives Done sessions and renews the claim of every waiting issue on each pass, so a limit that lasts days never lets the 24 h claim lapse.
+- The prompt of the turn is saved as `KEY/retry-prompt.md`, with `KEY/retry.json`. When the wait ends, the first pass runs that turn again before any wake or new start. It takes a slot like a wake, resumes the same session (or starts it, if the first turn never got one) and adds a digest of the events that came in meanwhile. If it hits the limit again, the wait is extended.
+- A turn that only answers a mention (no claim) waits the same way, with no claim and no slot. Its mention is answered after the wait.
+- A paused issue keeps its retry until it is resumed. An issue moved to Done, Canceled or Backlog, or one that no longer holds this session's claim, loses it, with one log line. The profile wait still lasts until its time.
+- `limit.json` in the state dir holds the wait (`until`, `reason`, `attempt`, `key`, who was told). It survives a watcher restart. It goes away once the retried turns ended without a new limit.
+- The log has one line when a wait starts, when it is extended and when it ends. `zk-auto status` shows `usage limit: waits until HH:MM (attempt N, hit on KEY)` and the retries it would run, and changes nothing.
+
+State is in `<profile home>/cache/zk-auto/`: `feed.cursor`, `limit.json` during a usage limit, and for each issue `prompt.md`, `pending.json`, `retry.json`, `retry-prompt.md`, `zk-auto.log`, `hermes.log`.
 To try another board without touching the profile: `--url`, `--token-var NAME`, `--state-dir DIR`, `--title-prefix PREFIX`.
 Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--hermes`.
 Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error. The token is never printed or logged.
