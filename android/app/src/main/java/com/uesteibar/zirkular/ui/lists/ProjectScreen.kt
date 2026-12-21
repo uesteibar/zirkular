@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,7 +28,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -246,8 +254,54 @@ fun ProjectScreen(
     val isReady = (state.ready || (state.connection != ConnectionState.Connecting && state.connection != ConnectionState.Offline)) &&
         (onAll || (project != null && (epicId.isNullOrEmpty() || epic != null)))
 
+    // The board as one item of the large-title list: its columns scroll the title away first (ZIR-129).
+    val board: @Composable (Modifier) -> Unit = { boardModifier ->
+        ProjectBoard(
+            projectId = if (onAll) null else projectId,
+            scope = viewScope,
+            issues = issues,
+            view = view,
+            me = memberId,
+            by = activeGrouping,
+            hideEpic = onEpic,
+            nowMs = nowMs,
+            doneOpen = doneOpen,
+            canceledOpen = canceledOpen,
+            isLaneClosed = { laneId -> uiState.isLaneClosed(viewScope, activeGrouping, laneId) },
+            onToggleDone = { uiState.toggleDone(viewScope) },
+            onToggleCanceled = { uiState.toggleCanceled(viewScope) },
+            onToggleLane = { laneId -> uiState.toggleLane(viewScope, activeGrouping, laneId) },
+            onOpenIssue = onOpenIssue,
+            writeRefusedReason = state.writeRefusedReason,
+            onDrop = { issueKey, drop, collapsedDone ->
+                scope.launch {
+                    when (val result = writes.moveIssue(issueKey, drop)) {
+                        is WriteResult.Ok -> {
+                            if (collapsedDone) {
+                                showToast("$issueKey moved to Done", ZkIcons.Check)
+                            }
+                        }
+                        is WriteResult.Refused -> {
+                            showToast(result.message, ZkIcons.X)
+                        }
+                    }
+                }
+            },
+            onRefused = { message, locked ->
+                showToast(message, if (locked) ZkIcons.Lock else ZkIcons.WifiOff)
+            },
+            initialColumnStatus = uiState.boardColumnFor(filterScope),
+            onColumnChanged = { status -> uiState.selectBoardColumn(filterScope, status) },
+            highlightedIssueKey = highlightedIssueKey,
+            onIssueLongPress = onIssueLongPress,
+            modifier = boardModifier,
+        )
+    }
+    var pinnedControlsPx by remember { mutableIntStateOf(0) }
+    val collapseTitleFirst = remember(listState) { CollapseTitleFirst(listState) }
+
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
-        if (isReady && layout == ProjectLayout.List) {
+        if (isReady && (layout == ProjectLayout.List || issues.isNotEmpty())) {
             val marks = remember(view, memberId) { IssueMarksIndex.build(view, memberId) }
             val listLanes = remember(view, projectId, onAll, issues, activeGrouping, memberId, canceledOpen) {
                 if (activeGrouping == Grouping.None) {
@@ -304,11 +358,33 @@ fun ProjectScreen(
                 onBack = onBack,
                 actions = topActions,
                 topBarOverlay = topBarPopovers,
-                pinnedControls = tabRowAndFilters,
+                pinnedControls = {
+                    Box(Modifier.onSizeChanged { pinnedControlsPx = it.height }) { tabRowAndFilters() }
+                },
                 listState = listState,
-                contentPadding = pillContentPadding(),
+                contentPadding = if (layout == ProjectLayout.Board) PaddingValues(0.dp) else pillContentPadding(),
             ) {
-                if (issues.isEmpty()) {
+                if (layout == ProjectLayout.Board) {
+                    item(key = BOARD_ITEM_KEY, contentType = BOARD_ITEM_TYPE) {
+                        // As tall as the list under the pinned tabs and their hairline, so the list scrolls
+                        // exactly the large title away and the board then fills the rest of the screen.
+                        val viewportPx = listState.layoutInfo.viewportSize.height
+                        val sized = if (viewportPx > 0) {
+                            val boardPx = (viewportPx - pinnedControlsPx - HAIRLINE_PX).coerceAtLeast(0)
+                            Modifier.height(with(LocalDensity.current) { boardPx.toDp() })
+                        } else {
+                            Modifier.fillParentMaxHeight()
+                        }
+                        Column(sized.fillMaxWidth().nestedScroll(collapseTitleFirst)) {
+                            if (state.writeRefusedReason != null) {
+                                Box(Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp)) {
+                                    ZkWriteDisabledNote(state.writeRefusedReason)
+                                }
+                            }
+                            board(Modifier.weight(1f))
+                        }
+                    }
+                } else if (issues.isEmpty()) {
                     val filtered = hasFilters(effectiveFilters, includeEpic = !onEpic && !onAll)
                     item(key = "empty-state", contentType = "empty") {
                         Box(
@@ -434,46 +510,6 @@ fun ProjectScreen(
                                     }
                                     PillClearance()
                                 }
-                            } else {
-                                ProjectBoard(
-                                    projectId = if (onAll) null else projectId,
-                                    scope = viewScope,
-                                    issues = issues,
-                                    view = view,
-                                    me = memberId,
-                                    by = activeGrouping,
-                                    hideEpic = onEpic,
-                                    nowMs = nowMs,
-                                    doneOpen = doneOpen,
-                                    canceledOpen = canceledOpen,
-                                    isLaneClosed = { laneId -> uiState.isLaneClosed(viewScope, activeGrouping, laneId) },
-                                    onToggleDone = { uiState.toggleDone(viewScope) },
-                                    onToggleCanceled = { uiState.toggleCanceled(viewScope) },
-                                    onToggleLane = { laneId -> uiState.toggleLane(viewScope, activeGrouping, laneId) },
-                                    onOpenIssue = onOpenIssue,
-                                    writeRefusedReason = state.writeRefusedReason,
-                                    onDrop = { issueKey, drop, collapsedDone ->
-                                        scope.launch {
-                                            when (val result = writes.moveIssue(issueKey, drop)) {
-                                                is WriteResult.Ok -> {
-                                                    if (collapsedDone) {
-                                                        showToast("$issueKey moved to Done", ZkIcons.Check)
-                                                    }
-                                                }
-                                                is WriteResult.Refused -> {
-                                                    showToast(result.message, ZkIcons.X)
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onRefused = { message, locked ->
-                                        showToast(message, if (locked) ZkIcons.Lock else ZkIcons.WifiOff)
-                                    },
-                                    initialColumnStatus = uiState.boardColumnFor(filterScope),
-                                    onColumnChanged = { status -> uiState.selectBoardColumn(filterScope, status) },
-                                    highlightedIssueKey = highlightedIssueKey,
-                                    onIssueLongPress = onIssueLongPress,
-                                )
                             }
                         }
                     }
@@ -605,3 +641,23 @@ private fun ProjectHeader(
         }
     }
 }
+
+private const val BOARD_ITEM_KEY = "project-board"
+private const val BOARD_ITEM_TYPE = "board"
+
+// The scaffold's hairline under the pinned controls is one pixel tall.
+private const val HAIRLINE_PX = 1
+
+/**
+ * Board columns scroll inside the large-title list. Scrolling a column up takes the large title away
+ * first, as the list does; scrolling down reaches the column's top first and then brings the title
+ * back, because the list takes what the column leaves over.
+ */
+private class CollapseTitleFirst(private val list: LazyListState) : NestedScrollConnection {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (available.y >= 0f) return Offset.Zero
+        val consumed = list.dispatchRawDelta(-available.y)
+        return Offset(0f, -consumed)
+    }
+}
+
