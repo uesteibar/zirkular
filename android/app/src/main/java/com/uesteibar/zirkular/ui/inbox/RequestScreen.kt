@@ -124,11 +124,8 @@ fun RequestScreen(
             value = replica.now()
         }
     }
-    val grouped = remember(r.requests, meId) { groupInbox(r.requests.values.toList(), meId) }
-    val entry = remember(id, grouped, r.requests, meId) {
-        entryFor(id, grouped.pending + grouped.answered, r.requests, meId)
-            ?: r.requests[id]?.let { InboxEntry.One(it.id, it) }
-    }
+    val linked = remember(id, r.requests, meId, state.caughtUp) { linkedRequest(id, r.requests, meId, state.caughtUp) }
+    val entry = (linked as? LinkedRequest.Found)?.entry
 
     LaunchedEffect(entry) {
         when (entry) {
@@ -142,8 +139,11 @@ fun RequestScreen(
         null -> {
             Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
                 ZkTopBar(onBack = onBack)
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    ZkEmptyState(ZkIcons.Inbox, "Request not found", message = "It may have been removed.")
+                // While the request may still be on its way, say nothing about it.
+                if (linked == LinkedRequest.Missing) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        ZkEmptyState(ZkIcons.Inbox, "Request not found", message = "It may have been removed.")
+                    }
                 }
             }
         }

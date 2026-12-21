@@ -402,4 +402,31 @@ class ReplicaStoreTest {
         assertEquals(1, backend.snapshotCalls)
         assertEquals(listOf("reloaded"), store.state.value.view.labels)
     }
+
+    @Test
+    fun caughtUpOnceTheOpenStreamGoesQuietAndNoLongerAfterADrop() = runTest {
+        val items = Channel<StreamItem>(Channel.UNLIMITED)
+        val stream = ScriptedStream { attempt, _, emit ->
+            if (attempt > 1) awaitCancellation()
+            emit(StreamItem.Opened)
+            for (item in items) emit(item)
+        }
+        val store = ReplicaStore(FakeBackend(), stream, MemoryCache(initial = Replica(seq = 10)), backgroundScope)
+
+        store.start(session)
+        runCurrent()
+        assertFalse(store.state.value.caughtUp)
+
+        // A replay still arriving puts it off.
+        advanceTimeBy(SETTLE_MS - 1)
+        items.send(StreamItem.Events(listOf(labelEvent(11, "replayed"))))
+        advanceTimeBy(SETTLE_MS - 1)
+        assertFalse(store.state.value.caughtUp)
+        advanceTimeBy(2)
+        assertTrue(store.state.value.caughtUp)
+
+        items.close()
+        runCurrent()
+        assertFalse(store.state.value.caughtUp)
+    }
 }

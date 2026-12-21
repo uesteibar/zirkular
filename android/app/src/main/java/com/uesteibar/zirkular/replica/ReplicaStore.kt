@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +53,9 @@ const val OFFLINE_WRITE_REASON = "You're offline. Reconnect to make changes."
 
 /** Shown when a write is attempted while still connecting. */
 const val CONNECTING_WRITE_REASON = "Connecting to server…"
+
+/** The stream does not say where its replay ends: open and quiet this long, it has caught up. */
+const val SETTLE_MS = 1_000L
 
 /** Outcome of an optimistic write: accepted by the server or refused (offline or server error). */
 sealed interface WriteResult<out T> {
@@ -119,9 +123,14 @@ data class ReplicaState(
     val lastStartSource: StartSource? = null,
     val lastLoadMs: Long? = null,
     val lastSaveMs: Long? = null,
+    /** The open stream has been quiet for [SETTLE_MS]: its replay is over. */
+    val settled: Boolean = false,
 ) {
     val seq: Long get() = base.seq
     val isOffline: Boolean get() = connection == ConnectionState.Offline
+
+    /** Whether what the server had on connect is in: until then an unknown id may just not be here yet. */
+    val caughtUp: Boolean get() = connection == ConnectionState.Live && settled
 
     /** Why writes are currently disabled, or null when live and ready to write. */
     val writeRefusedReason: String?
@@ -595,20 +604,36 @@ class ReplicaStore(
             var forceSnapshot: ForceSnapshotException? = null
 
             try {
-                stream.follow(creds, after = _state.value.base.seq).collect { item ->
-                    when (item) {
-                        StreamItem.Opened -> {
-                            wasLive = true
-                            firstAttempt = false
-                            backoff = retryMinMs
-                            _state.update { it.copy(connection = ConnectionState.Live, lastError = null) }
+                coroutineScope {
+                    var settle: Job? = null
+                    fun awaitQuiet() {
+                        settle?.cancel()
+                        settle = launch {
+                            delay(SETTLE_MS)
+                            _state.update { it.copy(settled = true) }
                         }
-                        is StreamItem.Events -> {
-                            applyIncomingBatch(item.events)
+                    }
+                    try {
+                        stream.follow(creds, after = _state.value.base.seq).collect { item ->
+                            when (item) {
+                                StreamItem.Opened -> {
+                                    wasLive = true
+                                    firstAttempt = false
+                                    backoff = retryMinMs
+                                    _state.update { it.copy(connection = ConnectionState.Live, lastError = null, settled = false) }
+                                    awaitQuiet()
+                                }
+                                is StreamItem.Events -> {
+                                    if (!_state.value.settled) awaitQuiet()
+                                    applyIncomingBatch(item.events)
+                                }
+                                is StreamItem.Malformed -> {
+                                    throw ForceSnapshotException(failedSeq = null)
+                                }
+                            }
                         }
-                        is StreamItem.Malformed -> {
-                            throw ForceSnapshotException(failedSeq = null)
-                        }
+                    } finally {
+                        settle?.cancel()
                     }
                 }
                 // Stream closed cleanly (EOF) — reconnect after backoff.

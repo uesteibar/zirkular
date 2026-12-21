@@ -322,4 +322,15 @@ class RequestGroupsTest {
         assertEquals(listOf("b", "c"), banners[0].waiting.map { it.id })
         assertEquals("b", banners[0].answer)
     }
+
+    @Test
+    fun aLinkToARequestSyncHasNotDeliveredWaitsForIt() {
+        val here = listOf(req("r1", "ZIR-1"))
+        for (all in listOf(emptyList(), here)) {
+            assertEquals(LinkedRequest.Awaited, linkedRequest("r9", all.associateBy { it.id }, me, caughtUp = false))
+            assertEquals(LinkedRequest.Missing, linkedRequest("r9", all.associateBy { it.id }, me, caughtUp = true))
+        }
+        val found = linkedRequest("r1", here.associateBy { it.id }, me, caughtUp = false)
+        assertEquals(LinkedRequest.Found(InboxEntry.One("r1", here[0])), found)
+    }
 }

@@ -261,3 +261,23 @@ fun entryUnread(e: InboxEntry, seenIds: Set<String>): Boolean = when (e) {
     is InboxEntry.One -> e.request.state == AgentRequest.PENDING && e.request.id !in seenIds
     is InboxEntry.Group -> e.requests.any { it.state == AgentRequest.PENDING && it.id !in seenIds }
 }
+
+/** What a link to a request shows. */
+sealed interface LinkedRequest {
+    data class Found(val entry: InboxEntry) : LinkedRequest
+
+    /** Unknown so far: a push can open the app before sync has delivered its request. */
+    data object Awaited : LinkedRequest
+    data object Missing : LinkedRequest
+}
+
+fun linkedRequest(id: String, all: Map<String, AgentRequest>, me: String, caughtUp: Boolean): LinkedRequest {
+    val grouped = groupInbox(all.values.toList(), me)
+    val entry = entryFor(id, grouped.pending + grouped.answered, all, me)
+        ?: all[id]?.let { InboxEntry.One(it.id, it) }
+    return when {
+        entry != null -> LinkedRequest.Found(entry)
+        caughtUp -> LinkedRequest.Missing
+        else -> LinkedRequest.Awaited
+    }
+}
