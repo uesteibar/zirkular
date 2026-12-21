@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
+import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -325,6 +327,7 @@ fun DailyCalendarHeader(
             Box(
                 Modifier
                     .fillMaxWidth()
+                    .wrapContentHeight(Alignment.Top, unbounded = true)
                     .height(ROW_HEIGHT * grid.rows)
                     .graphicsLayer {
                         translationY = gridTranslateY
@@ -457,5 +460,6 @@ fun DailyCalendarHeader(
                     .background(c.line2),
             )
         }
+        ZkDivider()
     }
 }
