@@ -52,6 +52,12 @@ export function repeatPresets(today: Date): { label: string; text: string }[] {
   ]
 }
 
+const ISO_DAY_LOCALE = 'en-CA'
+
+/** The calendar day (`YYYY-MM-DD`) of a moment in a zone: how the server dates a period. */
+export const dayIn = (at: number, tz: string) =>
+  new Intl.DateTimeFormat(ISO_DAY_LOCALE, { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
+
 export type NextRow = { at: number; weekday: string; day: string; time: string }
 
 /** The next periods as the app writes days and times, read in the rule's zone: the zone the sentence speaks in. */
@@ -135,3 +141,6 @@ export function createPreviewer(read: Read, onChange: (s: PreviewState) => void)
     stop,
   }
 }
+
+/** Every IANA time zone this browser knows, to pick a recurrence's zone from. */
+export const TIME_ZONES: string[] = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []

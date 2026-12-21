@@ -9,7 +9,7 @@ import { path } from '../shell/routes'
 import { Icon } from './icons'
 import { closeMenu, MENU_OPEN_ATTR } from './menu'
 import { boundsFor, popoverLeft } from './place'
-import { canSet, createPreviewer, formOf, nextRows, NO_PREVIEW, repeatPresets, type PreviewState } from './repeat'
+import { canSet, createPreviewer, formOf, nextRows, NO_PREVIEW, repeatPresets, TIME_ZONES, type PreviewState } from './repeat'
 import { isMobile } from './state'
 import { showToast } from './toast'
 
@@ -56,8 +56,6 @@ export function RepeatPickerHost() {
   const open = useRepeatPicker((s) => s.open)
   return open ? <Picker key={open.n} open={open} /> : null
 }
-
-const ZONES: string[] = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
 
 /** Where the field starts: the rule as set, or empty. */
 function useStart(target: RepeatTarget) {
@@ -327,7 +325,7 @@ export function RepeatForm({ state, today, sheet, extras, onText, onFill, onZone
 function ZoneList({ current, sheet, onPick, onBack }: { current: string | null; sheet: boolean; onPick: (tz: string) => void; onBack: () => void }) {
   const [query, setQuery] = useState('')
   const words = query.toLowerCase().replace(/\s+/g, '_')
-  const shown = words ? ZONES.filter((z) => z.toLowerCase().includes(words)) : ZONES
+  const shown = words ? TIME_ZONES.filter((z) => z.toLowerCase().includes(words)) : TIME_ZONES
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'center' })

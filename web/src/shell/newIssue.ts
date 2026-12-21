@@ -1,5 +1,6 @@
 import type { NewRecurrence, RecurrencePreview } from '../api'
 import type { Complexity } from '../replica/types'
+import { dayIn } from '../ui/repeat'
 import type { RepeatDraft } from '../ui/RepeatPicker'
 import { path } from './routes'
 
@@ -24,11 +25,8 @@ export function recurrenceOf(repeat: RepeatDraft, f: Fields): NewRecurrence {
   }
 }
 
-const ISO_DAY = 'en-CA'
-
 /** The day the first copy is due: its period's calendar day in the rule's zone. */
 export function firstDay(preview: RecurrencePreview): string | null {
   const [first] = preview.next
-  if (first === undefined) return null
-  return new Intl.DateTimeFormat(ISO_DAY, { timeZone: preview.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(first)
+  return first === undefined ? null : dayIn(first, preview.tz)
 }
