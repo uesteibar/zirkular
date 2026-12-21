@@ -19,8 +19,9 @@ use super::{Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, IssueCreated, RecurrenceCreated, RecurrenceUpdated};
 use crate::model::{
-    Actor, Command, Complexity, Event, Issue, IssueKey, Member, NewEvent, Project, Recurrence,
-    RecurrenceDraft, RecurrenceId, RecurrencePatch, Status, Template, DEFAULT_TZ,
+    Actor, Command, Complexity, Event, Issue, IssueKey, Member, NewEvent, NotificationSettings,
+    Project, Recurrence, RecurrenceDraft, RecurrenceId, RecurrencePatch, Status, Template,
+    DEFAULT_TZ,
 };
 use crate::recur;
 use crate::store::{IssueFilter, Store, Tx};
@@ -36,10 +37,8 @@ pub(super) fn create_recurrence(
     }
     let project = project_ref(tx, &draft.project_id)?
         .ok_or_else(|| Error::NotFound(format!("project {} not found", draft.project_id)))?;
-    let tz = match &draft.tz {
-        Some(tz) => tz.trim().to_string(),
-        None => maker_zone(tx, who)?,
-    };
+    let settings = tx.notification_settings(&who.id)?;
+    let tz = zone_given_or_default(draft.tz.as_deref(), who.is_agent(), &settings);
     let text = draft.text.trim();
     let plan = recur::plan(text, &tz, draft.starts_at, now)?;
     let source = match &draft.from_issue {
@@ -109,13 +108,18 @@ pub(super) fn create_recurrence(
     })
 }
 
-/// The zone a member's rules read in when they name none: a human's quiet
-/// hours zone, the default for anyone else.
-fn maker_zone(tx: &mut dyn Tx, who: &Who) -> Result<String> {
-    if who.is_agent() {
-        return Ok(DEFAULT_TZ.to_string());
+/// The zone a member's rule reads in: the one given, else a human's quiet
+/// hours zone, else the default.
+pub fn zone_given_or_default(
+    given: Option<&str>,
+    agent: bool,
+    settings: &NotificationSettings,
+) -> String {
+    match given {
+        Some(tz) => tz.trim().to_string(),
+        None if agent => DEFAULT_TZ.to_string(),
+        None => settings.quiet.tz.clone(),
     }
-    Ok(tx.notification_settings(&who.id)?.quiet.tz)
 }
 
 /// The issue a recurrence is made from: in its project, a copy of nothing.

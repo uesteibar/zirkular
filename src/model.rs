@@ -984,7 +984,7 @@ pub struct Template {
 
 /// A recurrence: a rule in a zone and the issue each of its periods makes.
 /// What events carry and the snapshot holds; the read shape adds what is
-/// derived from it (`recur::Derived`).
+/// derived from it (`api::recurrences::View`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recurrence {
     pub id: RecurrenceId,

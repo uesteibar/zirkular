@@ -246,9 +246,19 @@ impl Schedule {
         }
     }
 
+    /// The calendar day of `at` (ms) in the zone.
+    pub fn date(&self, at: i64) -> jiff::civil::Date {
+        civil::local(&self.tz, at).date()
+    }
+
     /// The calendar day of `at` (ms) in the zone, `YYYY-MM-DD`.
     pub fn day(&self, at: i64) -> String {
-        civil::local(&self.tz, at).date().to_string()
+        self.date(at).to_string()
+    }
+
+    /// The first instant of a calendar day in the zone (ms).
+    pub fn start_of(&self, day: jiff::civil::Date) -> i64 {
+        civil::instant(&self.tz, day.to_datetime(jiff::civil::Time::midnight()))
     }
 
     /// The periods at or after `from` (ms), in order.

@@ -132,6 +132,23 @@ impl AppState {
         Ok(())
     }
 
+    /// Create the copy of every recurrence whose period has come and that has
+    /// no open copy (`apply::recurrences`), each in its own transaction.
+    pub(crate) async fn create_due_copies(&self) -> Result<()> {
+        let store = self.store.clone();
+        let (events, failed) = blocking(move || {
+            crate::apply::recurrences::create_due_copies(&*store, crate::now_ms())
+        })
+        .await?;
+        for e in failed {
+            tracing::warn!("creating a recurrence's copy failed: {e}");
+        }
+        if !events.is_empty() {
+            self.hub.wrote();
+        }
+        Ok(())
+    }
+
     /// Send the pushes the log calls for since the last time (`push::notify`):
     /// whether more of the log waits to be read.
     pub async fn send_pushes(&self) -> Result<bool> {
@@ -218,6 +235,11 @@ pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> std::i
         tracing::warn!("applying held actions failed: {e}");
     }
     tokio::spawn(apply_due_actions_forever(state.clone()));
+    // The periods that came while it was down, one copy per recurrence.
+    if let Err(e) = state.create_due_copies().await {
+        tracing::warn!("creating recurrences' copies failed: {e}");
+    }
+    tokio::spawn(create_due_copies_forever(state.clone()));
     tokio::spawn(settle_text_forever(state.clone()));
     tokio::spawn(sweep_attachments_forever(state.clone()));
     tokio::spawn(send_pushes_forever(state.clone()));
@@ -228,6 +250,20 @@ pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> std::i
             hub.close();
         })
         .await
+}
+
+/// How often recurrences are looked at. A copy comes at most this much after
+/// its period, or after the copy before it closed.
+const COPY_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
+async fn create_due_copies_forever(state: AppState) {
+    let mut tick = tokio::time::interval(COPY_TICK);
+    loop {
+        tick.tick().await;
+        if let Err(e) = state.create_due_copies().await {
+            tracing::warn!("creating recurrences' copies failed: {e}");
+        }
+    }
 }
 
 /// How often quiet runs of saves are looked for. A run closes at most this
