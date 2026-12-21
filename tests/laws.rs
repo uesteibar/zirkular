@@ -3110,6 +3110,14 @@ proptest! {
                 prop_assert_eq!(in_feed, mentions.contains(member) || owners.contains(member), "feed of {}", member);
             }
         }
+        for issue in &world.issues {
+            let history = store.issue_history(&issue.key).unwrap();
+            prop_assert!(
+                history.iter().all(|e| e.kind != events::ISSUE_TEXT_SETTLED),
+                "a settled run is in the history of {}",
+                issue.key
+            );
+        }
         let added = added_by_run(&events);
         for event in events.iter().filter(|e| e.kind == events::ISSUE_TEXT_SETTLED && e.payload["field"] == "description") {
             let named: BTreeSet<String> = event.payload["mentions"].as_array().into_iter().flatten().map(|v| v.as_str().unwrap().to_string()).collect();
