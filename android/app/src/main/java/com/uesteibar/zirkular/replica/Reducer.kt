@@ -5,9 +5,11 @@ import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.model.IssueStatus
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 
 /*
@@ -65,6 +67,11 @@ object Kind {
      */
     const val ISSUE_TEXT_SETTLED = "issue.text_settled"
 
+    const val RECURRENCE_CREATED = "recurrence.created"
+    const val RECURRENCE_UPDATED = "recurrence.updated"
+    const val RECURRENCE_DELETED = "recurrence.deleted"
+    const val RECURRENCE_RESTORED = "recurrence.restored"
+
     val KNOWN: Set<String> = setOf(
         MEMBER_JOINED, MEMBER_UPDATED, MEMBER_REVOKED,
         PROJECT_CREATED, PROJECT_UPDATED, PROJECT_DELETED, PROJECT_RESTORED,
@@ -77,6 +84,7 @@ object Kind {
         FILE_ADDED, FILE_REMOVED, FILE_RESTORED,
         REQUEST_CREATED, REQUEST_ANSWERED, REQUEST_RESOLVED, REQUEST_REOPENED,
         INBOX_MARKED, NOTIFICATIONS_UPDATED, ISSUE_TEXT_SETTLED,
+        RECURRENCE_CREATED, RECURRENCE_UPDATED, RECURRENCE_DELETED, RECURRENCE_RESTORED,
     )
 }
 
@@ -95,6 +103,7 @@ fun fromSnapshot(s: Snapshot): Replica = Replica(
     mentions = s.mentions,
     files = s.files.associate { it.id to toFile(it) },
     comments = s.comments.groupBy { it.issueKey }.mapValues { (_, list) -> list.sortedBy { it.at } },
+    recurrences = s.recurrences.associateBy { it.id },
 )
 
 fun applyEvents(state: Replica, events: List<LogEvent>): Replica = events.fold(state, ::applyEvent)
@@ -213,6 +222,13 @@ private fun reduce(s: Replica, e: LogEvent): Replica {
             if (name in s.labels) s else s.copy(labels = s.labels + name)
         }
         Kind.ISSUE_CREATED -> issueCreated(s, e)
+        Kind.RECURRENCE_CREATED -> recurrenceCreated(s, e)
+        Kind.RECURRENCE_UPDATED -> recurrenceUpdated(s, e)
+        Kind.RECURRENCE_DELETED -> s.copy(recurrences = s.recurrences - p.need("id"))
+        Kind.RECURRENCE_RESTORED -> {
+            val r = toRecurrence(p)
+            s.copy(recurrences = s.recurrences + (r.id to r))
+        }
         Kind.ISSUE_RANKED -> {
             val i = s.issues[e.issueKey] ?: return s
             s.copy(issues = s.issues + (i.key to i.copy(rank = p.need("rank"))))
@@ -261,12 +277,47 @@ private fun issueCreated(s: Replica, e: LogEvent): Replica {
         pausedBy = null,
         pausedAt = null,
         claim = null,
+        recurrenceId = p.text("recurrence_id").orNullIfEmpty(),
+        occurrenceAt = (p["occurrence_at"] as? JsonPrimitive)?.longOrNull,
     )
     val project = s.projects[issue.projectId]
     val projects = if (project == null) s.projects else s.projects + (project.id to project.copy(nextNumber = maxOf(project.nextNumber, issue.number + 1)))
     val created = s.copy(projects = projects, issues = s.issues + (key to issue))
     return withHistory(created.copy(mentions = describedMentions(created.mentions, e, key, issue.description)), key, e)
 }
+
+/** The definition of a recurrence: what an event carries besides it (`from_issue`) is not kept. */
+private fun toRecurrence(p: JsonObject): Recurrence = ZkJson.decodeFromJsonElement(Recurrence.serializer(), p)
+
+/** A new recurrence; the issue it was made from, if any, becomes its first copy. */
+private fun recurrenceCreated(s: Replica, e: LogEvent): Replica {
+    val r = toRecurrence(e.fields)
+    val from = e.fields.text("from_issue")?.let { s.issues[it] }
+    val issues = if (from == null) s.issues else s.issues + (from.key to from.copy(recurrenceId = r.id))
+    return s.copy(issues = issues, recurrences = s.recurrences + (r.id to r))
+}
+
+/**
+ * Each field of `recurrence.updated` carries `{from, to}`. The template's fields sit beside the
+ * definition's by their own names, so the event is laid over both as JSON and read back.
+ */
+private fun recurrenceUpdated(s: Replica, e: LogEvent): Replica {
+    val p = e.fields
+    val r = s.recurrences[p.text("id")] ?: return s
+    val current = ZkJson.encodeToJsonElement(Recurrence.serializer(), r).jsonObject
+    val template = current.getValue("template").jsonObject
+    fun JsonObject.changed(fields: List<String>): JsonObject =
+        JsonObject(this + fields.mapNotNull { f -> p.obj(f)?.let { f to (it[TO] ?: JsonNull) } })
+    val next = JsonObject(current.changed(RECURRENCE_FIELDS) + ("template" to template.changed(TEMPLATE_FIELDS)))
+    val updated = toRecurrence(next).copy(updatedAt = e.at)
+    return s.copy(recurrences = s.recurrences + (r.id to updated))
+}
+
+/** The fields of `recurrence.updated` that sit on the definition itself. */
+private val RECURRENCE_FIELDS = listOf("text", "rule", "rule_kind", "sentence", "tz", "starts_at", "paused", "maker_id")
+
+/** The fields of `recurrence.updated` that sit on the template. */
+private val TEMPLATE_FIELDS = listOf("title", "description", "labels", "assignee_id", "epic_id", "complexity")
 
 /** The project goes with its epics, issues, their requests, their comments and their history. */
 private fun projectDeleted(s: Replica, id: String?): Replica {

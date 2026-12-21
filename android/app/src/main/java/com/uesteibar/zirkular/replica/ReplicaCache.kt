@@ -96,7 +96,7 @@ class FileReplicaCache(
 
     companion object {
         /** Bump whenever the Android replica representation or reducer semantics change. */
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
         private const val FILE_NAME = "replica-cache.json"
         private const val TEMP_NAME = "replica-cache.json.tmp"
     }

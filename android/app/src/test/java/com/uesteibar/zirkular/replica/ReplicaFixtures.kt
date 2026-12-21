@@ -63,3 +63,31 @@ fun newIssue(
     pausedBy = pausedBy,
     pausedAt = if (pausedBy != null) 1 else null,
 )
+
+fun newProject(id: String = "p", key: String = "ZIR", name: String = "Zirkular", ownerId: String? = null): Project =
+    Project(id = id, key = key, name = name, nextNumber = 1, createdAt = 1, ownerId = ownerId)
+
+fun newRecurrence(
+    id: String = "rec1",
+    projectId: String = "p",
+    title: String = "Daily report",
+    assigneeId: String? = null,
+    tz: String = "Europe/Madrid",
+    paused: Boolean = false,
+    createdAt: Long = 900,
+    updatedAt: Long = createdAt,
+): Recurrence = Recurrence(
+    id = id,
+    projectId = projectId,
+    text = "every weekday at 9",
+    rule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0",
+    ruleKind = "rrule",
+    sentence = "Every weekday at 09:00",
+    tz = tz,
+    startsAt = 900,
+    template = RecurrenceTemplate(title = title, assigneeId = assigneeId),
+    paused = paused,
+    makerId = "u1",
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+)

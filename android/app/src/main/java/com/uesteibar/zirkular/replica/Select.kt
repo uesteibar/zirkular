@@ -87,6 +87,13 @@ fun projectEpics(r: Replica, projectId: String): List<Epic> = everyEpic(r, proje
 /** The archived epics of a project, in the order they were made. */
 fun archivedEpics(r: Replica, projectId: String): List<Epic> = everyEpic(r, projectId).filter { it.archived }
 
+/** The recurrences anyone may see: those of a deleted project stay in the replica until it comes back or a snapshot. */
+fun visibleRecurrences(r: Replica): List<Recurrence> = r.recurrences.values.filter { it.projectId in r.projects }
+
+/** A project's recurrences, newest first, as the server lists them. */
+fun projectRecurrences(r: Replica, projectId: String): List<Recurrence> =
+    if (projectId !in r.projects) emptyList() else r.recurrences.values.filter { it.projectId == projectId }.sortedByDescending { it.createdAt }
+
 private val FINISHED = setOf(IssueStatus.Done.wire, IssueStatus.Canceled.wire)
 
 /** Finished issues out of all of them; `share` is `done / total`, 0 for none. */

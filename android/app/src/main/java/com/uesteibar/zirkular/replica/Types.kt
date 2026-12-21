@@ -82,6 +82,44 @@ data class Issue(
     @SerialName("paused_by") val pausedBy: String? = null,
     @SerialName("paused_at") val pausedAt: Long? = null,
     val claim: Claim? = null,
+    /** Set on a copy: the recurrence that made it. */
+    @SerialName("recurrence_id") val recurrenceId: String? = null,
+    /** Set on a copy: the period it stands for (ms). */
+    @SerialName("occurrence_at") val occurrenceAt: Long? = null,
+)
+
+/** The fields each copy of a recurrence gets. */
+@Serializable
+data class RecurrenceTemplate(
+    val title: String,
+    /** Markdown. */
+    val description: String = "",
+    val labels: List<String> = emptyList(),
+    @SerialName("assignee_id") val assigneeId: String? = null,
+    @SerialName("epic_id") val epicId: String? = null,
+    val complexity: String? = null,
+)
+
+/** A recurring issue as the replica keeps it: its definition, without what the server computes when it reads. */
+@Serializable
+data class Recurrence(
+    val id: String,
+    @SerialName("project_id") val projectId: String,
+    /** As the member wrote it, kept for editing. */
+    val text: String,
+    val rule: String,
+    /** `rrule` (English is read into one) or `cron`. */
+    @SerialName("rule_kind") val ruleKind: String,
+    /** The rule in plain English, as the server reads it. Clients never build it. */
+    val sentence: String,
+    /** An IANA time zone name. */
+    val tz: String,
+    @SerialName("starts_at") val startsAt: Long,
+    val template: RecurrenceTemplate,
+    val paused: Boolean = false,
+    @SerialName("maker_id") val makerId: String,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
 )
 
 /**
@@ -211,6 +249,8 @@ data class Replica(
     val history: Map<String, List<LogEvent>> = emptyMap(),
     /** Each issue's comments, oldest first. Not in the web replica. */
     val comments: Map<String, List<Comment>> = emptyMap(),
+    /** Recurring issues, by id. Those of a deleted project stay until a snapshot; selectors leave them out. */
+    val recurrences: Map<String, Recurrence> = emptyMap(),
 ) {
     companion object {
         val EMPTY = Replica()
@@ -231,4 +271,6 @@ data class Snapshot(
     val mentions: List<Mention> = emptyList(),
     val files: List<IssueFile> = emptyList(),
     val comments: List<Comment> = emptyList(),
+    /** Absent from a server that predates recurring issues. Read-time fields (`next_at`…) are dropped on decode. */
+    val recurrences: List<Recurrence> = emptyList(),
 )

@@ -107,4 +107,26 @@ class SelectTest {
     fun `an empty epic has no progress to show`() {
         assertEquals(EpicProgress(done = 0, total = 0, share = 0.0), epicProgress(emptyList()))
     }
+
+    // recurrences
+
+    private val withRecurrences = Replica(
+        projects = mapOf("p" to newProject("p")),
+        recurrences = listOf(
+            newRecurrence("a", "p", createdAt = 1),
+            newRecurrence("b", "p", createdAt = 3),
+            newRecurrence("c", "gone", createdAt = 2),
+        ).associateBy { it.id },
+    )
+
+    @Test
+    fun `a project's recurrences are newest first`() {
+        assertEquals(listOf("b", "a"), projectRecurrences(withRecurrences, "p").map { it.id })
+    }
+
+    @Test
+    fun `the recurrences of a deleted project show nowhere until the project comes back`() {
+        assertEquals(listOf("a", "b"), visibleRecurrences(withRecurrences).map { it.id }.sorted())
+        assertEquals(emptyList<Recurrence>(), projectRecurrences(withRecurrences, "gone"))
+    }
 }

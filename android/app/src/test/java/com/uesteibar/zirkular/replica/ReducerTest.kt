@@ -26,6 +26,94 @@ class ReducerTest {
 
     private fun withIssue() = events.withIssue()
 
+    // recurrences
+
+    private fun recurrenceBase() = applyEvents(
+        Replica.EMPTY,
+        listOf(ev("project.created", """{"id":"p1","key":"ZIR","name":"Zirkular"}"""), issueCreated("ZIR-1")),
+    )
+
+    @Test
+    fun `keeps a new recurrence as defined, and the issue it was made from becomes its first copy`() {
+        val r = applyEvent(recurrenceBase(), ev(Kind.RECURRENCE_CREATED, JsonObject(json(DEFINITION) + json("""{"from_issue":"ZIR-1"}""")).toString()))
+        assertEquals(definition(), r.recurrences["rec1"])
+        assertEquals("rec1", r.issue().recurrenceId)
+    }
+
+    @Test
+    fun `changes the rule, a template field and the pause from recurrence updated, and stamps the time`() {
+        var r = applyEvent(recurrenceBase(), ev(Kind.RECURRENCE_CREATED, DEFINITION))
+        r = applyEvent(
+            r,
+            ev(
+                Kind.RECURRENCE_UPDATED,
+                """{"id":"rec1",
+                "text":{"from":"every weekday at 9","to":"every monday"},
+                "rule":{"from":"FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0","to":"FREQ=WEEKLY;BYDAY=MO"},
+                "sentence":{"from":"Every weekday at 09:00","to":"Every Monday at 00:00"},
+                "title":{"from":"Daily report","to":"Weekly report"},
+                "assignee_id":{"from":"u1","to":null},
+                "labels":{"from":[],"to":["ops"]},
+                "paused":{"from":false,"to":true}}""",
+            ),
+        )
+        val rec = r.recurrences.getValue("rec1")
+        assertEquals("every monday", rec.text)
+        assertEquals("FREQ=WEEKLY;BYDAY=MO", rec.rule)
+        assertEquals("Every Monday at 00:00", rec.sentence)
+        assertEquals("Europe/Madrid", rec.tz)
+        assertTrue(rec.paused)
+        assertEquals(RecurrenceTemplate(title = "Weekly report", description = "", labels = listOf("ops"), assigneeId = null), rec.template)
+        assertTrue(rec.updatedAt > 900)
+    }
+
+    @Test
+    fun `a deleted recurrence goes, and comes back as it was`() {
+        var r = applyEvent(recurrenceBase(), ev(Kind.RECURRENCE_CREATED, DEFINITION))
+        r = applyEvent(r, ev(Kind.RECURRENCE_DELETED, DEFINITION))
+        assertEquals(emptyMap<String, Recurrence>(), r.recurrences)
+        r = applyEvent(r, ev(Kind.RECURRENCE_RESTORED, DEFINITION))
+        assertEquals(definition(), r.recurrences["rec1"])
+    }
+
+    @Test
+    fun `a copy carries its recurrence and the period it stands for`() {
+        val r = applyEvent(recurrenceBase(), issueCreated("ZIR-2", """{"number":2,"recurrence_id":"rec1","occurrence_at":1797926400000}"""))
+        assertEquals("rec1", r.issue("ZIR-2").recurrenceId)
+        assertEquals(1_797_926_400_000L, r.issue("ZIR-2").occurrenceAt)
+        assertNull(r.issue().recurrenceId)
+    }
+
+    @Test
+    fun `a snapshot brings the recurrences without what the server computes when it reads`() {
+        val read = JsonObject(json(DEFINITION) + json("""{"open_copy":null,"next_at":1,"queued":0,"ended":false}"""))
+        val snap = ZkJson.decodeFromString(Snapshot.serializer(), """{"seq":5,"recurrences":[$read]}""")
+        assertEquals(mapOf("rec1" to definition()), fromSnapshot(snap).recurrences)
+    }
+
+    @Test
+    fun `knows the four recurrence kinds`() {
+        listOf("recurrence.created", "recurrence.updated", "recurrence.deleted", "recurrence.restored").forEach {
+            assertTrue(it, isKnownKind(it))
+        }
+    }
+
+    private fun definition() = Recurrence(
+        id = "rec1",
+        projectId = "p1",
+        text = "every weekday at 9",
+        rule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0",
+        ruleKind = "rrule",
+        sentence = "Every weekday at 09:00",
+        tz = "Europe/Madrid",
+        startsAt = 900,
+        template = RecurrenceTemplate(title = "Daily report", assigneeId = "u1"),
+        paused = false,
+        makerId = "u1",
+        createdAt = 900,
+        updatedAt = 900,
+    )
+
     // epics
 
     private fun epicBase() = applyEvents(
@@ -965,6 +1053,11 @@ class ReducerTest {
     private companion object {
         const val APPROVAL_REQUEST = """{"id":"r1","to":"u2","title":"OK?","blocks":[{"type":"approval","id":"approval"}]}"""
         const val CHOICE = """{"type":"choice","id":"db","options":[{"id":"1","label":"A","recommended":true},{"id":"2","label":"B"}]}"""
+        const val DEFINITION = """{"id":"rec1","project_id":"p1","text":"every weekday at 9",
+            "rule":"FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0","rule_kind":"rrule",
+            "sentence":"Every weekday at 09:00","tz":"Europe/Madrid","starts_at":900,
+            "template":{"title":"Daily report","description":"","labels":[],"assignee_id":"u1","epic_id":null,"complexity":null},
+            "paused":false,"maker_id":"u1","created_at":900,"updated_at":900}"""
         const val CHOICE_VALUES = """{"db":{"type":"choice","option":"2","label":"B"}}"""
     }
 }
