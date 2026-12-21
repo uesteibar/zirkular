@@ -2952,7 +2952,7 @@ proptest! {
             // A claim touches the claim alone: not who is responsible, the status or the place.
             for event in o.events().iter().filter(|e| e.kind == events::ISSUE_CLAIMED) {
                 let key = event.issue_key.as_deref().unwrap();
-                let (Some(before), Some(after)) = (issue(&o.world_before, key), issue(&world, key)) else {
+                let (Some(before), Some(after)) = (issue(o.world_before, key), issue(&world, key)) else {
                     failure = Some(format!("{key} claimed but missing after {:?}", o.step));
                     return;
                 };
@@ -3045,7 +3045,7 @@ proptest! {
                     continue;
                 };
                 let key = event.issue_key.as_deref().unwrap();
-                let Some(before) = issue(&o.world_before, key) else { continue };
+                let Some(before) = issue(o.world_before, key) else { continue };
                 let owner = before.assignee_id.as_deref().and_then(|id| {
                     o.world_before.members.iter().find(|m| m.id == id && m.kind == Kind::Agent)
                 });
@@ -4075,11 +4075,11 @@ fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
                 let about = |e: &Event| e.issue_key.as_deref() == Some(key);
                 let deleted = last([events::ISSUE_DELETED, events::ISSUE_RESTORED], &about)
                     .ok_or(format!("{key} restored without a delete to undo"))?;
-                if issue(&o.world_before, key).is_some() {
+                if issue(o.world_before, key).is_some() {
                     return Err(format!("{key} restored while it exists"));
                 }
                 came_back_as_it_was(
-                    &o.world_before,
+                    o.world_before,
                     &deleted.payload["slice"],
                     &event.payload,
                     true,
@@ -4125,7 +4125,7 @@ fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
                     ));
                 }
                 for (was, now) in had.iter().zip(&back) {
-                    came_back_as_it_was(&o.world_before, was, now, false)?;
+                    came_back_as_it_was(o.world_before, was, now, false)?;
                     let key = now["issue"]["key"].as_str().unwrap();
                     if issue(&world, key).is_none() {
                         return Err(format!("{key} not back with its project"));
@@ -4167,7 +4167,7 @@ fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
                     .flatten()
                     .filter_map(|k| k.as_str())
                     .filter(|k| {
-                        issue(&o.world_before, k).is_some_and(|i| {
+                        issue(o.world_before, k).is_some_and(|i| {
                             i.epic_id.is_none() && Some(i.project_id.as_str()) == project_id
                         })
                     })
@@ -4783,7 +4783,7 @@ fn order_violation(store: &SqliteStore, o: &Outcome) -> Option<String> {
             (keys.first() != Some(&key)).then(|| format!("new issue not first {context}"))
         }
         Command::UpdateIssue { key, .. } => {
-            let (was, now) = (issue(&o.world_before, key)?, issue(&world, key)?);
+            let (was, now) = (issue(o.world_before, key)?, issue(&world, key)?);
             if was.status == now.status {
                 return None;
             }
@@ -4797,9 +4797,9 @@ fn order_violation(store: &SqliteStore, o: &Outcome) -> Option<String> {
             after,
             ..
         } => {
-            let (was, now) = (issue(&o.world_before, key)?, issue(&world, key)?);
+            let (was, now) = (issue(o.world_before, key)?, issue(&world, key)?);
             let target = status.unwrap_or(was.status);
-            let mut others_before = lane_keys(&o.world_before, &was.project_id, target);
+            let mut others_before = lane_keys(o.world_before, &was.project_id, target);
             others_before.retain(|k| k != key);
             let lane_now = lane_keys(&world, &now.project_id, target);
             let position = lane_now.iter().position(|k| k == key);
