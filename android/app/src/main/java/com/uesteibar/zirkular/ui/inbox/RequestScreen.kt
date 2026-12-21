@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,10 +20,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -84,6 +90,9 @@ import kotlinx.coroutines.launch
 
 private const val CLOCK_TICK_MS = 30_000L
 private const val DIRECT_PICK_HOLD_MS = 160L
+
+// Compose scales this by the system animator duration scale: with animations off the bar goes at once.
+private const val ACTION_BAR_FADE_MS = 120
 
 /**
  * Route `request/{id}`: renders either a single agent request or a bundle (`issue:KEY`) when
@@ -284,6 +293,17 @@ private fun SingleRequestPage(
         if (items.isNotEmpty()) openMedia = OpenMedia(items, idx, request)
     }
 
+    // A decision field being written in owns the space above the keyboard: the action bar steps aside, and
+    // comes back when the keyboard closes (which also ends the writing) or the focus leaves.
+    var writing by remember(request.id) { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var wasImeVisible by remember(request.id) { mutableStateOf(false) }
+    LaunchedEffect(imeVisible) {
+        if (wasImeVisible && !imeVisible && writing) focusManager.clearFocus()
+        wasImeVisible = imeVisible
+    }
+
     Box(Modifier.fillMaxSize().background(c.bg).imePadding()) {
         Column(Modifier.fillMaxSize()) {
             // Top bar with anchored popover menu
@@ -320,6 +340,7 @@ private fun SingleRequestPage(
             Column(
                 Modifier
                     .weight(1f)
+                    .onFocusChanged { writing = it.hasFocus }
                     .verticalScroll(scroll)
                     .padding(horizontal = ZkDimens.page),
             ) {
@@ -441,7 +462,12 @@ private fun SingleRequestPage(
         }
 
         // Floating action bar at bottom when pending for me
-        if (request.state == AgentRequest.PENDING && request.to == meId) {
+        AnimatedVisibility(
+            visible = request.state == AgentRequest.PENDING && request.to == meId && !writing,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(ACTION_BAR_FADE_MS)),
+            exit = fadeOut(tween(ACTION_BAR_FADE_MS)),
+        ) {
             RequestFloatingActionBar(
                 request = request,
                 draft = draft,
@@ -449,7 +475,6 @@ private fun SingleRequestPage(
                 sending = sending,
                 onSend = { deliver(draft) },
                 onDecide = { yes -> deliver(draft, approved = yes) },
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }
