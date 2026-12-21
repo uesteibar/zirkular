@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug only: hands a sealed push body to the same handler Firebase uses. Exported so adb can reach it. -->
+        <receiver
+            android:name=".push.DebugPushReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.uesteibar.zirkular.debug.PUSH_TOKEN" />
+                <action android:name="com.uesteibar.zirkular.debug.PUSH_DELIVER" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

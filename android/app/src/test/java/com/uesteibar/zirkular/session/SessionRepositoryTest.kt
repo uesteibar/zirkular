@@ -5,12 +5,15 @@ import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Member
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -83,6 +86,22 @@ class SessionRepositoryTest {
 
         val signedIn = restarted.awaitState { it is SessionState.SignedIn } as SessionState.SignedIn
         assertEquals("zkd_a", signedIn.session.token)
+    }
+
+    @Test
+    fun `pairing and signing in announce that this phone has just been connected, a restart does not`() = runBlocking {
+        val repo = repository()
+        val announced = scope.async(start = CoroutineStart.UNDISPATCHED) { withTimeout(5_000) { repo.paired.first() } }
+        reply(201, session("zkd_a"))
+
+        repo.pair(base, code = "K7Q2-9XPM")
+
+        announced.await()
+        val restarted = repository()
+        val none = scope.async(start = CoroutineStart.UNDISPATCHED) { withTimeoutOrNull(300) { restarted.paired.first() } }
+        reply(200, member("Ada"))
+        restarted.start()
+        assertNull(none.await())
     }
 
     @Test

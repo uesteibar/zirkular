@@ -1,0 +1,62 @@
+package com.uesteibar.zirkular.push
+
+import android.content.Context
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.uesteibar.zirkular.session.AesGcmBox
+import com.uesteibar.zirkular.session.KeystoreKey
+import com.uesteibar.zirkular.session.SessionRepository
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.preferencesDataStoreFile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import okhttp3.OkHttpClient
+
+/** Push on this phone: its config, keys, registration and notifications, made by hand like the app's other objects. */
+class PushHub(
+    private val context: Context,
+    sessions: SessionRepository,
+    http: OkHttpClient,
+    val config: PushConfig = PushConfig.fromBuild(),
+) {
+    val store: PushStore by lazy {
+        val data = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+            context.preferencesDataStoreFile(PUSH_FILE)
+        }
+        PushStore(data, AesGcmBox { KeystoreKey.getOrCreate(KEY_ALIAS) })
+    }
+
+    val notifier: PushNotifier by lazy { PushNotifier(context) }
+
+    val registrar: PushRegistrar by lazy {
+        PushRegistrar(
+            api = sessions.api,
+            store = store,
+            tokens = FcmTokenSource(context),
+            relay = HttpPushRelay(http, config.relayBase),
+            credentials = { sessions.credentials() },
+        )
+    }
+
+    val handler: PushHandler by lazy { PushHandler(store, notifier) }
+
+    /** Starts Firebase from this build's own values. Nothing is read from a file the app ships with. */
+    fun initFirebase() {
+        if (!config.available || FirebaseApp.getApps(context).isNotEmpty()) return
+        FirebaseApp.initializeApp(
+            context,
+            FirebaseOptions.Builder()
+                .setProjectId(config.projectId)
+                .setApplicationId(config.applicationId)
+                .setApiKey(config.apiKey)
+                .setGcmSenderId(config.senderId)
+                .build(),
+        )
+    }
+
+    private companion object {
+        const val PUSH_FILE = "push"
+        const val KEY_ALIAS = "zirkular.push"
+    }
+}

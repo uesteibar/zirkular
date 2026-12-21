@@ -9,6 +9,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.uesteibar.zirkular.push.PushHub
 import com.uesteibar.zirkular.replica.ApiReplicaBackend
 import com.uesteibar.zirkular.replica.FileReplicaCache
 import com.uesteibar.zirkular.replica.OkHttpSyncStream
@@ -52,6 +53,11 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         }
         SessionRepository(SessionStore(data, AesGcmBox { KeystoreKey.getOrCreate(KEY_ALIAS) }), http, scope)
     }
+
+    val push: PushHub by lazy { PushHub(this, sessions, http) }
+
+    /** Whether the "get notified" card is up: after pairing, once, when this build can push. */
+    val pushCardOpen = MutableStateFlow(false)
 
     val replica: ReplicaStore by lazy {
         ReplicaStore(
@@ -101,23 +107,39 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     val notices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
 
     val todayWidgets: TodayWidgets by lazy { TodayWidgets(this) }
+    /** The id of a request a `zirkular://request/ID` link asks for, until the shell opens it. */
+    val pendingRequest = MutableStateFlow<String?>(null)
 
     override fun onCreate() {
         super.onCreate()
         registerForegroundObserver()
         scope.launch { savedLayouts.value = layoutStore.loadAll() }
         scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
+        push.initFirebase()
         scope.launch { sessions.start() }
         scope.launch {
             sessions.state.collect { state ->
                 when (state) {
                     SessionState.Loading -> Unit
-                    is SessionState.SignedIn -> replica.start(state.session)
-                    is SessionState.SignedOut -> replica.wipe()
+                    is SessionState.SignedIn -> {
+                        replica.start(state.session)
+                        if (push.config.available) runCatching { push.registrar.ensureRegistered() }
+                    }
+                    is SessionState.SignedOut -> {
+                        replica.wipe()
+                        // Sign-out and a 401 both land here: the keys and the notifications go.
+                        runCatching { push.registrar.wipe() }
+                        push.notifier.clearAll()
+                    }
                 }
             }
         }
         scope.launch { todayWidgets.followReplica() }
+        scope.launch {
+            sessions.paired.collect {
+                if (push.config.available && !push.store.cardShown()) pushCardOpen.value = true
+            }
+        }
     }
 
     private fun registerForegroundObserver() {

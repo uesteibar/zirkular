@@ -5,8 +5,11 @@ import com.uesteibar.zirkular.api.DeviceSession
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.connect.thisDeviceName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,6 +42,11 @@ class SessionRepository(
 
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    private val _paired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Emits each time this phone has just been connected (a pairing code, a password, a switch), never on a restart. */
+    val paired: SharedFlow<Unit> = _paired.asSharedFlow()
 
     /** Serialises every change to the stored session, so a late 401 cannot undo a newer sign-in. */
     private val writes = Mutex()
@@ -110,6 +118,7 @@ class SessionRepository(
         val session = StoredSession(device.credentials.server, device.credentials.token, device.member)
         store.save(session)
         _state.value = SessionState.SignedIn(session)
+        _paired.tryEmit(Unit)
     }
 
     private fun expire(failed: Credentials) {

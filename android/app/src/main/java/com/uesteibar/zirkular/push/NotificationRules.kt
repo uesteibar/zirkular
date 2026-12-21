@@ -15,6 +15,8 @@ data class NotificationSpec(
     val title: String,
     val text: String,
     val onlyAlertOnce: Boolean,
+    /** No sound or vibration at all: a silent update that has to post the notification again. */
+    val silent: Boolean,
     val link: String,
 )
 
@@ -40,6 +42,7 @@ object NotificationRules {
             text = "${m.newest.actor}: ${m.newest.text}$more",
             // A silent update to a notification that is up must not sound again; an alert may.
             onlyAlertOnce = !m.alert,
+            silent = !m.alert,
             link = linkFor(m.open),
         )
     }

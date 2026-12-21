@@ -10,6 +10,7 @@ import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.ui.AppRoot
 import com.uesteibar.zirkular.ui.issue.ISSUE_LINK_HOST
 import com.uesteibar.zirkular.ui.shell.ShellLink
+import com.uesteibar.zirkular.ui.issue.REQUEST_LINK_HOST
 import com.uesteibar.zirkular.ui.theme.ZkTheme
 
 class MainActivity : ComponentActivity() {
@@ -34,10 +35,12 @@ class MainActivity : ComponentActivity() {
         val shellLink = ShellLink.ofHost(uri.host)
         if (shellLink != null) {
             app.pendingShellLink.value = shellLink
-        } else if (uri.host == ISSUE_LINK_HOST) {
-            uri.lastPathSegment?.let { app.pendingIssue.value = it }
         } else {
-            intent.dataString?.let { app.pendingLink.value = it }
+            when (uri.host) {
+                ISSUE_LINK_HOST -> uri.lastPathSegment?.let { app.pendingIssue.value = it }
+                REQUEST_LINK_HOST -> uri.lastPathSegment?.let { app.pendingRequest.value = it }
+                else -> intent.dataString?.let { app.pendingLink.value = it }
+            }
         }
     }
 

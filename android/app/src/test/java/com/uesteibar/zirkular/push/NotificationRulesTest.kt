@@ -51,6 +51,8 @@ class NotificationRulesTest {
     fun `a silent show stays silent and an alerting one may sound again`() {
         assertEquals(true, NotificationRules.specFor(show(alert = false)).onlyAlertOnce)
         assertEquals(false, NotificationRules.specFor(show(alert = true)).onlyAlertOnce)
+        assertEquals(true, NotificationRules.specFor(show(alert = false)).silent)
+        assertEquals(false, NotificationRules.specFor(show(alert = true)).silent)
     }
 
     @Test

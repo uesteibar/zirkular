@@ -125,6 +125,8 @@ fun Shell(
     openLink: ShellLink? = null,
     onLinkOpened: () -> Unit = {},
     notices: Flow<String> = emptyFlow(),
+    openRequest: String? = null,
+    onRequestOpened: () -> Unit = {},
 ) {
     val nav = rememberNavController()
     val uri = LocalUriHandler.current
@@ -248,6 +250,13 @@ fun Shell(
     LaunchedEffect(notices, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             notices.collect { toastState.show(it) }
+        }
+    }
+
+    LaunchedEffect(openRequest) {
+        if (openRequest != null) {
+            open("request/${Uri.encode(openRequest)}")
+            onRequestOpened()
         }
     }
 

@@ -145,6 +145,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
     implementation(libs.firebase.messaging)
+    implementation(libs.play.services.base)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

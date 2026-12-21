@@ -56,6 +56,9 @@ object Kind {
     /** A member's own Inbox marks: only their stream carries it, and the replica keeps nothing of it. */
     const val INBOX_MARKED = "inbox.marked"
 
+    /** The person's own notification settings changed: private to their stream, and the replica keeps nothing of it. */
+    const val NOTIFICATIONS_UPDATED = "notifications.updated"
+
     /**
      * A run of text saves has ended: a signal for agents. The stream carries it to people too, and the
      * replica keeps nothing of it: each save already came as `issue.updated`.
@@ -73,7 +76,7 @@ object Kind {
         COMMENT_CREATED,
         FILE_ADDED, FILE_REMOVED, FILE_RESTORED,
         REQUEST_CREATED, REQUEST_ANSWERED, REQUEST_RESOLVED, REQUEST_REOPENED,
-        INBOX_MARKED, ISSUE_TEXT_SETTLED,
+        INBOX_MARKED, NOTIFICATIONS_UPDATED, ISSUE_TEXT_SETTLED,
     )
 }
 
