@@ -92,8 +92,9 @@ What the harness is. Called once when zk-auto starts, and by `install`: fail her
 - `claim_prefix`: claims are `<claim_prefix>:KEY`. Do not change it later, or zk-auto no longer knows its own claims.
 - `home` (optional): the profile's folder. Without it, `~/.config/zk-auto/NAME/` (`$XDG_CONFIG_HOME` counts).
 - `env_file` (optional): the file with `ZIRKULAR_URL` and `ZIRKULAR_TOKEN`. Without it, `.env` in the home.
-- `parallel_safe`: `false` when two sessions would get in each other's way, for example in one shared folder. Then `--max-running` is 1.
+- `parallel_safe`: `false` when two sessions would get in each other's way, for example in one shared folder. Then `--max-running` is 1, and a mention answer waits until no other turn runs.
 - `can_archive`: `false` when sessions cannot be archived. Then `archive` is never called, and the sessions of Done issues stay.
+- `projects` (optional): the Zirkular project keys the harness can run. zk-auto never claims, starts or answers an issue of another project, and logs that once. Without it, every project.
 
 ### `sessions`
 

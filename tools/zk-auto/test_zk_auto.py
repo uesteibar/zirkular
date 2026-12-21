@@ -1847,6 +1847,38 @@ def describe(call):
         self.assertEqual(len(run.pids), 1)
         self.assertEqual(run.stdout.count("Toy runs one session at a time"), 1)
 
+    def test_a_mention_waits_while_a_harness_that_is_not_parallel_safe_runs_a_turn(self):
+        self.adapter("""
+def describe(call):
+    return {"name": "Toy", "claim_prefix": "toy", "parallel_safe": False, "can_archive": True}
+""")
+        self.board.add_issue("ZIR-2", status="in_progress")
+        self.once()  # the first pass only records the end of the feed
+        self.board.add_issue("ZIR-1")
+        self.board.add_event("ZIR-2", "comment.created", id="c_1", body="@m_agent a question", mentions=[ME])
+        self.assertIn("mention ZIR-2 (by", self.zk("status", "--profile", PROFILE).stdout)
+        run = self.once()
+        self.assertEqual(len(run.pids), 1)
+        self.turn_over("ZIR-1")
+        self.assertEqual([c["key"] for c in self.calls("run")], ["ZIR-1"])
+        self.once()
+        self.turn_over("ZIR-2")
+        self.assertEqual([c["key"] for c in self.calls("run")], ["ZIR-1", "ZIR-2"])
+
+    def test_a_harness_that_names_its_projects_never_claims_an_issue_of_another(self):
+        self.adapter("""
+def describe(call):
+    return {"name": "Toy", "claim_prefix": "toy", "parallel_safe": True, "can_archive": True, "projects": ["ZIR"]}
+""")
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("OPS-1")
+        run = self.once()
+        self.turn_over("ZIR-1")
+        self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-1/claim"])
+        self.assertEqual([c["key"] for c in self.calls("run")], ["ZIR-1"])
+        self.assertIn("Toy does not run projects OPS", run.stdout)
+        self.assertEqual(self.board.calls("POST", "/OPS-1/comments"), [])
+
     def test_a_harness_that_cannot_archive_keeps_its_sessions_and_says_so_once(self):
         self.adapter("""
 def describe(call):

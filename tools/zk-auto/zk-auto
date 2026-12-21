@@ -448,6 +448,11 @@ class Harness:
             self._check("describe", isinstance(answer.get(name), (str, type(None))), f"{name} must be a path")
         for name in ("parallel_safe", "can_archive"):
             self._check("describe", isinstance(answer.get(name), bool), f"{name} must be true or false")
+        projects = answer.get("projects")
+        self._check("describe", projects is None or (isinstance(projects, list) and all(isinstance(p, str) for p in projects)),
+                    "projects must be a list of Zirkular project keys, or left out")
+        # None: every project. A list: issues of other projects are never claimed, started or answered.
+        self.projects = None if projects is None else set(projects)
         self.name, self.claim_prefix = answer["name"], answer["claim_prefix"]
         self.parallel_safe, self.can_archive = answer["parallel_safe"], answer["can_archive"]
         self.home = Path(answer.get("home") or config_dir() / "zk-auto" / self.profile).expanduser()
@@ -1061,8 +1066,15 @@ def one_pass(args, board, harness, dry=False):
     claimed = {i["key"]: i for i in board.running(args.project, args.label)
                if (i.get("claim") or {}).get("session") == session_id(args, i["key"])}
     waiting = board.waiting(args.project, args.status)
-    names = board.project_names() if waiting else {}
     pending, mentions = collect_wakes(args, board, set(claimed), save=not dry)
+    if harness.projects is not None:  # the harness runs only these: never claim what it would fail
+        unserved = sorted({project_key(i["key"]) for i in waiting} - harness.projects)
+        waiting = [i for i in waiting if project_key(i["key"]) in harness.projects]
+        mentions = {k: v for k, v in mentions.items() if project_key(k) in harness.projects}
+        if unserved and unserved != getattr(args, "_unserved", None) and not dry:
+            log(f"{harness.name} does not run projects {', '.join(unserved)}: their issues are left alone")
+        args._unserved = unserved
+    names = board.project_names() if waiting else {}
     live = live_runs(args)                          # a zk-auto run follows a turn of this session
     # Read once per pass, and after live_runs: a turn that ended in between has its background work here.
     sessions = harness.sessions(prefix=args.title_prefix, key_re=key_pattern(args))
@@ -1111,6 +1123,8 @@ def one_pass(args, board, harness, dry=False):
     starting = {i["key"] for i in waiting[:free] if i["key"] not in live}
     to_answer = [k for k in sorted(mentions) if k not in live and not asking(k) and k not in starting
                  and k not in retries and not hold]
+    if not harness.parallel_safe:  # one shared folder: a mention answer waits until nothing else runs
+        to_answer = to_answer[:1] if not (live or busy or starting or woken or again) else []
     if dry:
         print(f"board {board.url} · project {args.project or 'all'} · "
               f"busy {len(busy)}/{args.max_running} · zk-auto claims {len(claimed)}")
@@ -1150,7 +1164,9 @@ def one_pass(args, board, harness, dry=False):
             else:
                 print(f"  mention {key} (by {who}) waits: " + (
                     "its saved turn runs first" if key in retries else "the usage limit" if hold
-                    else "its zk-auto turn runs" if key in live else asks if asking(key) else "the issue starts first"))
+                    else "its zk-auto turn runs" if key in live else asks if asking(key)
+                    else "the issue starts first" if key in starting
+                    else f"{harness.name} runs one session at a time"))
         archive_done(args, board, harness, sessions, live, dry=True)
         if not claimed and not waiting and not mentions and not retries:
             print("  nothing waits for this agent")

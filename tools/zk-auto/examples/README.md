@@ -34,7 +34,7 @@ The agent in T3 Code needs the zirkular MCP server, with the same token as `.env
 What to know:
 
 - One session runs at a time, because the threads of a project share its folder. Answers to mentions are outside that limit.
-- A project that is not in `t3.json` cannot run: zk-auto comments the reason on the issue, and tries again on the next pass. Map every project the agent can see.
+- A project that is not in `t3.json` is left alone: the adapter names the mapped projects in `describe`, so zk-auto never claims an issue of another project.
 - A Done issue keeps its thread: `t3` cannot archive one. The prompt asks the agent to settle it.
 - While a thread waits for your input inside T3 Code, zk-auto holds comments and mentions back until you answer there.
 - A usage limit counts as a failed turn: `t3` does not say it in a form the adapter can read.
