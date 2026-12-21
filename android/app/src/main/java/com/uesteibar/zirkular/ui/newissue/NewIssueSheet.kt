@@ -405,7 +405,7 @@ private fun ChipTray(
         val firstDue = repeat?.let { firstDay(it.preview) }
         if (firstDue != null) {
             // Each copy is due on its own period's day: this one shows the first, and cannot change.
-            ZkChip({}, label = "Due ${dayTitle(LocalDate.parse(firstDue), today)}", icon = ZkIcons.Calendar, enabled = false)
+            ZkChip(null, label = "Due ${dayTitle(LocalDate.parse(firstDue), today)}", icon = ZkIcons.Calendar)
         } else if (repeat == null) {
             ZkChip(
                 { open(DraftProperty.Due) },
