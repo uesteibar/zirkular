@@ -82,7 +82,7 @@ function clone(item: HTMLElement) {
 }
 
 /**
- * Why the store refuses this issue the cell (an agent's issue only goes to Backlog; a project's lane takes only its
+ * Why the store refuses this issue the cell (an agent's issue only goes to Backlog, or from Backlog to Todo; a project's lane takes only its
  * own issues, and says nothing about it); null when it accepts.
  */
 function refusal(key: string, cell: HTMLElement): string | null {

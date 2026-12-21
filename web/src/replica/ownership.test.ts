@@ -3,10 +3,10 @@ import { dropRefusal, lockOwner, mayMoveTo, ownedMessage } from './ownership'
 import type { Issue, Member, Replica } from './types'
 
 const member = (id: string, kind: Member['kind'], name: string) => ({ id, kind, name, short: name }) as Member
-const world = (assignee: string | null) =>
+const world = (assignee: string | null, status: Issue['status'] = 'todo') =>
   ({
     members: { h1: member('h1', 'human', 'Unai'), a1: member('a1', 'agent', 'Tenex'), a2: member('a2', 'agent', 'Forge') },
-    issues: { 'ZIR-1': { key: 'ZIR-1', status: 'todo', assignee_id: assignee } },
+    issues: { 'ZIR-1': { key: 'ZIR-1', status, assignee_id: assignee } },
   }) as unknown as Replica
 const issue = (r: Replica) => r.issues['ZIR-1'] as Issue
 
@@ -33,8 +33,23 @@ describe('ownership', () => {
     expect(mayMoveTo(r, issue(r), 'a1', 'waiting')).toBe(true)
   })
 
+  it('lets someone else move a locked issue from Backlog to Todo, and nothing else out of Backlog', () => {
+    const r = world('a1', 'backlog')
+    expect(mayMoveTo(r, issue(r), 'h1', 'todo')).toBe(true)
+    expect(mayMoveTo(r, issue(r), 'a2', 'todo')).toBe(true)
+    expect(mayMoveTo(r, issue(r), 'h1', 'backlog')).toBe(true)
+    expect(mayMoveTo(r, issue(r), 'h1', 'in_progress')).toBe(false)
+    expect(mayMoveTo(r, issue(r), 'h1', 'waiting')).toBe(false)
+    expect(mayMoveTo(r, issue(r), 'h1', 'in_review')).toBe(false)
+  })
+
+  it('does not open Todo to someone else from any other status', () => {
+    const r = world('a1', 'waiting')
+    expect(mayMoveTo(r, issue(r), 'h1', 'todo')).toBe(false)
+  })
+
   it('says what the server says', () => {
-    expect(ownedMessage('Tenex')).toBe('Assigned to Tenex. Only Tenex moves it; you can move it to Backlog.')
+    expect(ownedMessage('Tenex')).toBe('Assigned to Tenex. Only Tenex moves it; you can move it to Backlog, or from Backlog to Todo.')
   })
 
   it('says why a drop is refused, and nothing where it is allowed', () => {
@@ -43,5 +58,12 @@ describe('ownership', () => {
     expect(dropRefusal(r, issue(r), 'h1', 'backlog')).toBeNull()
     expect(dropRefusal(r, issue(r), 'h1', 'todo')).toBeNull()
     expect(dropRefusal(r, issue(r), 'a1', 'in_review')).toBeNull()
+  })
+
+  it('says Todo only when the refused drop is from Backlog', () => {
+    const r = world('a1', 'backlog')
+    expect(dropRefusal(r, issue(r), 'h1', 'in_progress')).toBe('Assigned to Tenex · Todo only')
+    expect(dropRefusal(r, issue(r), 'h1', 'todo')).toBeNull()
+    expect(dropRefusal(r, issue(r), 'h1', 'backlog')).toBeNull()
   })
 })
