@@ -256,6 +256,32 @@ class ZirkularApi(
             signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices").get()),
         ).devices
 
+    // ---- Push and notification settings ----
+
+    /** Registers this phone's push endpoint and keys (`PUT /api/devices/current/push`). */
+    suspend fun putPush(credentials: Credentials, subscription: PushSubscription) {
+        signedIn(
+            credentials,
+            Request.Builder().url("${credentials.server}/api/devices/current/push")
+                .put(json(ZkJson.encodeToString(PushSubscription.serializer(), subscription))),
+        )
+    }
+
+    /** Stops pushes to this phone (`DELETE /api/devices/current/push`). */
+    suspend fun deletePush(credentials: Credentials) {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices/current/push").delete())
+    }
+
+    /** What this person is notified about, the same on all their devices (`GET /api/me/notifications`). */
+    suspend fun notificationSettings(credentials: Credentials): NotificationSettings =
+        ZkJson.decodeFromString(
+            NotificationSettings.serializer(),
+            signedIn(credentials, Request.Builder().url("${credentials.server}/api/me/notifications").get()),
+        )
+
+    suspend fun patchNotificationSettings(credentials: Credentials, patch: NotificationSettingsPatch): NotificationSettings =
+        patchJsonSignedIn(credentials, "/api/me/notifications", patch.toJsonObject(), NotificationSettings.serializer())
+
     suspend fun revokeDevice(credentials: Credentials, id: String) {
         signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices/${pathPart(id)}").delete())
     }

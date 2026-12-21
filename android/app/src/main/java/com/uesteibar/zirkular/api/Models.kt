@@ -40,6 +40,8 @@ data class Device(
     @SerialName("created_at") val createdAt: Long = 0,
     @SerialName("last_used_at") val lastUsedAt: Long? = null,
     val current: Boolean = false,
+    /** Whether this device gets pushes. */
+    val push: Boolean = false,
 )
 
 /** Where a device talks to and the token it shows. The token never prints. */
