@@ -44,6 +44,7 @@ export function RecurrencePage() {
         <span className="crumb-name">{project.name}</span>
       </Link>
       <Sep />
+      <span className="show-m crumb-dot">·</span>
       <Link to={list}>Recurring</Link>
       <span className="hide-m rec-crumb">
         <Sep />
