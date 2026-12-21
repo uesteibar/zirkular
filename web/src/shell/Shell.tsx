@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router'
 import { useReplica } from '../replica/store'
 import { ContextMenuHost } from '../ctxmenu/ContextMenu'
 import { closeDuePicker, DuePickerHost } from '../ui/DueDatePicker'
+import { closeRepeat, RepeatPickerHost } from '../ui/RepeatPicker'
 import { closeMenu, MenuHost } from '../ui/menu'
 import { Tooltips } from '../ui/tooltip'
 import { ToastView } from '../ui/toast-view'
@@ -44,6 +45,7 @@ export function Shell() {
     useUi.getState().setConfirmDelete(null)
     closeMenu()
     closeDuePicker()
+    closeRepeat()
   }, [pathname])
 
   if (phase === 'failed') return <Failed />
@@ -73,6 +75,7 @@ export function Shell() {
       <WaitingHost />
       <MenuHost />
       <DuePickerHost />
+      <RepeatPickerHost />
       <ContextMenuHost />
       <Tooltips />
       <ToastView />
