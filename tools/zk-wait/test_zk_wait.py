@@ -305,6 +305,14 @@ def wait_until(predicate, timeout=WAKE_WAIT):
     return predicate()
 
 
+def cursor_value(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return int(handle.read())
+    except (OSError, ValueError):
+        return None
+
+
 class ZkWaitTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -343,6 +351,12 @@ class ZkWaitTests(unittest.TestCase):
             text=True,
             env=env,
         )
+
+    def assert_read_all_without_waking(self, proc, server, cursor, message):
+        """zk-wait saves its cursor after it read events that do not wake it: once the cursor
+        is the server's seq, it saw every event and went on waiting."""
+        self.assertTrue(wait_until(lambda: cursor_value(cursor) == server.seq), "it never read the events")
+        self.assertIsNone(proc.poll(), message)
 
     def finish(self, proc, timeout=WAKE_WAIT):
         out, err = proc.communicate(timeout=timeout)
@@ -520,15 +534,19 @@ class ZkWaitTests(unittest.TestCase):
             server.claim("ZIR-1", "s1")
             server.claim("ZIR-9", "s1")
             cursor = self.cursor_path()
-            proc = self.spawn(server, cursor=cursor, timeout=0.4)
+            proc = self.spawn(server, cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.comment("ZIR-1", server.me_id, "my own note")
             server.set_status("ZIR-1", "in_progress", server.me_id)
             server.release("ZIR-1", member=server.me_id, actor=server.me_id)
             server.create_issue_assigned("ZIR-9", server.me_id, server.me_id)
+            server.comment("ZIR-1", "u_unai", "now")
             code, out, err = self.finish(proc)
-            self.assertEqual(code, 2, err)
-            self.assertEqual(out, "")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                ['ZIR-1 · Unai commented: "now"', "next: act, then run zk-wait again"],
+            )
 
     def test_text_saved_while_typing_never_wakes_and_the_next_comment_wakes_once(self):
         with FakeZirkular() as server:
@@ -541,8 +559,7 @@ class ZkWaitTests(unittest.TestCase):
                 server.edit_text("ZIR-1", "description", text, text + letter)
                 text += letter
             server.edit_text("ZIR-1", "title", "Old", "New")
-            time.sleep(0.3)
-            self.assertIsNone(proc.poll(), "a save woke it")
+            self.assert_read_all_without_waking(proc, server, cursor, "a save woke it")
             server.comment("ZIR-1", "u_unai", "done typing")
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
@@ -559,8 +576,7 @@ class ZkWaitTests(unittest.TestCase):
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.edit_text("ZIR-9", "description", "", "Hel")
             server.edit_text("ZIR-9", "description", "Hel", "Hello")
-            time.sleep(0.3)
-            self.assertIsNone(proc.poll(), "the saves woke it")
+            self.assert_read_all_without_waking(proc, server, cursor, "the saves woke it")
             server.settled("ZIR-9", "description", owners=[server.me_id])
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
@@ -591,8 +607,7 @@ class ZkWaitTests(unittest.TestCase):
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.settled("ZIR-9", "description", owners=[server.me_id], actor=server.me_id)
             server.settled("ZIR-9", "description", owners=["u_other"], mentions=[server.me_id])
-            time.sleep(0.3)
-            self.assertIsNone(proc.poll(), "it woke when it should not")
+            self.assert_read_all_without_waking(proc, server, cursor, "it woke when it should not")
             server.comment("ZIR-9", "u_unai", "now")
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
@@ -757,8 +772,7 @@ class ZkWaitTests(unittest.TestCase):
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.comment("ZIR-2", "u_unai", "for another session")
             server.release("ZIR-2", actor="u_unai")
-            time.sleep(0.3)
-            self.assertIsNone(proc.poll(), "another session's issue woke it")
+            self.assert_read_all_without_waking(proc, server, cursor, "another session's issue woke it")
             server.comment("ZIR-1", "u_unai", "for this session")
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
@@ -784,8 +798,7 @@ class ZkWaitTests(unittest.TestCase):
             )
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.comment("ZIR-2", "u_unai", "held but not selected")
-            time.sleep(0.3)
-            self.assertIsNone(proc.poll(), "--issue did not narrow the gate")
+            self.assert_read_all_without_waking(proc, server, cursor, "--issue did not narrow the gate")
             server.comment("ZIR-1", "u_unai", "selected")
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
@@ -812,8 +825,7 @@ class ZkWaitTests(unittest.TestCase):
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.comment("ZIR-2", "u_unai", "held but not selected")
             server.comment("ZIR-3", "u_unai", "selected but not held")
-            time.sleep(0.3)
-            self.assertIsNone(proc.poll(), "a non-matching key woke it")
+            self.assert_read_all_without_waking(proc, server, cursor, "a non-matching key woke it")
             server.comment("ZIR-1", "u_unai", "selected and held")
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
@@ -873,14 +885,19 @@ class ZkWaitTests(unittest.TestCase):
 
     def test_unclaimed_assignment_does_not_wake_a_session(self):
         with FakeZirkular() as server:
+            server.claim("ZIR-5", "unclaimed")
             cursor = self.cursor_path("unclaimed")
-            proc = self.spawn(server, session="unclaimed", cursor=cursor, timeout=0.5)
+            proc = self.spawn(server, session="unclaimed", cursor=cursor, timeout=WAKE_WAIT)
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             server.assign("ZIR-1", server.me_id, "u_unai")
             server.create_issue_assigned("ZIR-2", server.me_id, "u_unai")
+            server.comment("ZIR-5", "u_unai", "now")
             code, out, err = self.finish(proc)
-            self.assertEqual(code, 2, err)
-            self.assertEqual(out, "")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(
+                out.strip().splitlines(),
+                ['ZIR-5 · Unai commented: "now"', "next: act, then run zk-wait again"],
+            )
 
     def test_missing_or_corrupt_sidecar_does_not_crash(self):
         cases = [
