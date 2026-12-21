@@ -64,6 +64,8 @@ export const KIND = {
   recurrenceUpdated: 'recurrence.updated',
   recurrenceDeleted: 'recurrence.deleted',
   recurrenceRestored: 'recurrence.restored',
+  /** My push settings, whole: only my stream carries it, and the replica keeps nothing of it (the Notifications section follows it). */
+  notificationsUpdated: 'notifications.updated',
 } as const
 
 /** Events a local (not yet confirmed) change uses. They carry no seq of the log. */

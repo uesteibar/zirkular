@@ -234,6 +234,8 @@ describe('isKnownKind', () => {
     'file.added',
     'file.removed',
     'file.restored',
+    'inbox.marked',
+    'notifications.updated',
   ])('knows %s', (kind) => {
     expect(isKnownKind(kind)).toBe(true)
   })
