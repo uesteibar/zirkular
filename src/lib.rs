@@ -20,6 +20,7 @@ pub mod personal;
 pub mod pull_request;
 pub mod push;
 pub mod rank;
+pub mod recur;
 pub mod relations;
 pub mod seed;
 pub mod store;
