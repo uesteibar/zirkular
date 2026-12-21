@@ -73,9 +73,16 @@ function storedLayout(page: string): Layout {
   return pick(stored(pageKey(LAYOUT_KEY, page), '')) ?? pick(stored(LAYOUT_KEY, '')) ?? (page === MY_PAGE ? 'list' : 'board')
 }
 
+const PROJECT_PAGE_GROUPINGS = DAILY_GROUPINGS.filter((g) => g !== 'project')
+/** A project page (or one of its epic tabs): every issue on it is in that one project. */
+export const isProjectPage = (page: string) => page !== MY_PAGE && page !== ALL_PAGE
+/** The Daily groupings a page offers, the default first. A project page has no Project grouping. */
+export const dailyGroupings = (page: string): readonly DailyGrouping[] =>
+  isProjectPage(page) ? PROJECT_PAGE_GROUPINGS : DAILY_GROUPINGS
+
 function storedDailyGroup(page: string): DailyGrouping {
-  const own = DAILY_GROUPINGS.find((g) => g === stored(pageKey(DAILY_GROUP_KEY, page), ''))
-  return own ?? (page === MY_PAGE || page === ALL_PAGE ? 'project' : 'status')
+  const offered = dailyGroupings(page)
+  return offered.find((g) => g === stored(pageKey(DAILY_GROUP_KEY, page), '')) ?? offered[0]!
 }
 
 function remember(key: string, value: string) {
@@ -169,6 +176,7 @@ export const useUi = create<UiState>((set, get) => ({
   toggleLayout: (page) => get().setLayout(page, layoutOf(page) === 'board' ? 'list' : 'board'),
   dailyGroups: {},
   setDailyGroup(page, by) {
+    if (!dailyGroupings(page).includes(by)) return
     remember(pageKey(DAILY_GROUP_KEY, page), by)
     set((s) => ({ dailyGroups: { ...s.dailyGroups, [page]: by } }))
   },

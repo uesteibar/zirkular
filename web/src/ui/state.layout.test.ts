@@ -86,6 +86,17 @@ describe('the Daily grouping of each page', () => {
     expect(second.dailyGroupOf(PROJECT)).toBe('none')
     expect(second.dailyGroupOf(OTHER)).toBe('status')
   })
+
+  it('never groups a project page by project: every issue there is in it', async () => {
+    memory.set(`zk-daily-group:${PROJECT}`, 'project')
+    const { dailyGroupOf, dailyGroupings, useUi, MY_PAGE, ALL_PAGE } = await reload()
+    expect(dailyGroupOf(PROJECT)).toBe('status')
+    useUi.getState().setDailyGroup(PROJECT, 'project')
+    expect(dailyGroupOf(PROJECT)).toBe('status')
+    expect(dailyGroupings(PROJECT)).toEqual(['status', 'none'])
+    expect(dailyGroupings(MY_PAGE)).toEqual(['project', 'status', 'none'])
+    expect(dailyGroupings(ALL_PAGE)).toEqual(['project', 'status', 'none'])
+  })
 })
 
 describe('a new issue opened while Daily shows a day', () => {

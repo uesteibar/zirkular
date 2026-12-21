@@ -11,7 +11,7 @@ import { isoDay } from '../../ui/dueDate'
 import { Chevron, Icon, StatusIcon } from '../../ui/icons'
 import { useMenu } from '../../ui/menu'
 import { ProjectIcon } from '../../ui/ProjectIcon'
-import { useDailyGroup, useUi } from '../../ui/state'
+import { isProjectPage, useDailyGroup, useUi } from '../../ui/state'
 import { useNow } from '../../ui/time'
 import { showToast } from '../../ui/toast'
 import { doneKey } from '../board/lanes'
@@ -116,7 +116,9 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
         hideEpic={hideEpic}
       />
     ))
-  const byProject = by === 'project'
+  // The project chip says nothing on a project page, or under its own project's header.
+  const oneProject = isProjectPage(page)
+  const byProject = oneProject || by === 'project'
   const nothing = !list.overdue.length && !list.open.length
 
   return (
@@ -131,7 +133,7 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
                 Overdue <span className="n">{list.overdue.length}</span>
               </span>
             </div>
-            <div className="drows">{rows(list.overdue, false)}</div>
+            <div className="drows">{rows(list.overdue, oneProject)}</div>
           </section>
         )}
         {groups.map((g) => (
@@ -150,7 +152,7 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
                 Completed <span className="n">{list.done.length}</span>
               </button>
             </div>
-            {completedOpen && <div className="drows">{rows(list.done, false)}</div>}
+            {completedOpen && <div className="drows">{rows(list.done, oneProject)}</div>}
           </section>
         )}
       </div>

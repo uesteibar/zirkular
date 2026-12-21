@@ -5,10 +5,10 @@ import { Icon } from '../ui/icons'
 import { Av } from '../ui/people'
 import { openMenu, type MenuItem } from '../ui/menu'
 import { PopoverButton } from '../ui/popover'
-import { pageLayouts, useDailyGroup, useLayout, useUi, type Layout } from '../ui/state'
+import { dailyGroupings, pageLayouts, useDailyGroup, useLayout, useUi, type Layout } from '../ui/state'
 import { ALL_GROUPINGS, ALL_SCOPE, GROUPINGS, GROUPING_LABEL, type Grouping } from './board/lanes'
 import { doneKey, canceledKey } from './board/lanes'
-import { DAILY_GROUPINGS, DAILY_GROUPING_LABEL } from './daily/grouping'
+import { DAILY_GROUPING_LABEL } from './daily/grouping'
 import { FILTER_KINDS, hasFilters, NO_FILTERS, NONE, useFilters, type FilterKind } from './filters'
 
 const LAYOUTS: { id: Layout; icon: string; label: string }[] = [
@@ -79,7 +79,7 @@ function DisplayPanel({ scope, page, onEpic, noSubIssues }: DisplayProps) {
         <div className="disp-row">
           <span>Grouping</span>
           <div className="disp-opts" role="radiogroup" aria-label="Grouping">
-            {DAILY_GROUPINGS.map((g) => (
+            {dailyGroupings(page).map((g) => (
               <button
                 key={g}
                 role="radio"
