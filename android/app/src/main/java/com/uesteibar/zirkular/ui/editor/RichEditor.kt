@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -155,7 +156,8 @@ private fun BlockField(
     val focus = remember(block.id) { FocusRequester() }
     val input = remember(block.id, block.kind) { BlockInput(block.id, block.kind, editor) }
     val look = InlineLook(c.wash, c.wash)
-    val output = remember(block.kind, r.members, r.projects, r.issues, c.isDark) { BlockOutput(block.kind, look, r) }
+    val replica = rememberUpdatedState(r)
+    val output = remember(block.kind, c.isDark) { BlockOutput(block.kind, look) { replica.value } }
 
     LaunchedEffect(state) {
         snapshotFlow { state.text to state.selection }.collect { editor.fieldChanged(block.id) }

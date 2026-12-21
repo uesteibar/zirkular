@@ -62,17 +62,20 @@ private class Rewrite(val start: Int, val end: Int, val label: String? = null, v
 /**
  * What is drawn for a block's raw text: the Markdown marks are hidden and what they make is styled, a mention
  * is one chip of its name. The raw text is what is kept; the caret maps through the hidden and replaced parts.
+ * [replicaOf] gives the newest replica: the field keeps one transformation while it lives, because a new one
+ * restarts the keyboard's input session, and that can close the keyboard while the writer types (ZIR-113).
  */
 internal class BlockOutput(
     private val kind: BlockKind,
     private val look: InlineLook,
-    private val replica: Replica,
+    private val replicaOf: () -> Replica,
 ) : OutputTransformation {
     private val chip = SpanStyle(fontWeight = FontWeight.Medium, background = look.chipBackground)
     private val code = SpanStyle(fontFamily = FontFamily.Monospace, background = look.codeBackground)
 
     override fun TextFieldBuffer.transformOutput() {
         if (kind == BlockKind.Code || length == 0) return
+        val replica = replicaOf()
         val text = asCharSequence().toString()
         val base = if (text.startsWith(LEAD)) LEAD.length else 0
         val spans = scanInline(text.substring(base))
@@ -87,7 +90,7 @@ internal class BlockOutput(
                 SpanKind.Link -> style(SpanStyle(textDecoration = TextDecoration.Underline), from + s.open, to - s.close)
                 SpanKind.Url -> style(SpanStyle(textDecoration = TextDecoration.Underline), from, to)
                 SpanKind.Issue -> if (replica.issues.containsKey(s.value)) style(chip, from, to)
-                SpanKind.Mention -> mentionLabel(s.value)?.let { edits += Rewrite(from, to, it, chip = true) }
+                SpanKind.Mention -> mentionLabel(replica, s.value)?.let { edits += Rewrite(from, to, it, chip = true) }
                 SpanKind.File -> edits += Rewrite(from, to, s.value.ifBlank { PICTURE_LABEL }, chip = true)
             }
             if (s.kind in MARKED) {
@@ -110,7 +113,7 @@ internal class BlockOutput(
         if (to > from) addStyle(style, from, to)
     }
 
-    private fun mentionLabel(id: String): String? {
+    private fun mentionLabel(replica: Replica, id: String): String? {
         replica.members[id]?.let { return "$MENTION_PREFIX${it.short}" }
         replica.projects[id]?.let { return it.name }
         return null
