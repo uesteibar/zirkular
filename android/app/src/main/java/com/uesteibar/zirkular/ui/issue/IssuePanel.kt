@@ -68,32 +68,38 @@ fun IssueTitle(
         if (editor == null) {
             ZkText(issue.title, style = Zk.type.title, maxLines = 6)
         } else {
-            val c = Zk.colors
-            BasicTextField(
-                value = editor.text,
-                onValueChange = editor::type,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { editor.focusChanged(it.isFocused) }
-                    .onPreviewKeyEvent { event ->
-                        val native = event.nativeKeyEvent
-                        if (native.keyCode != android.view.KeyEvent.KEYCODE_ENTER && native.keyCode != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                            return@onPreviewKeyEvent false
-                        }
-                        if (native.action == android.view.KeyEvent.ACTION_DOWN && native.repeatCount == 0) onNext()
-                        true
-                    },
-                textStyle = Zk.type.title.copy(color = c.t1),
-                cursorBrush = SolidColor(c.t1),
-                singleLine = false,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Next,
-                ),
-                keyboardActions = KeyboardActions(onNext = { onNext() }),
-            )
+            EditableTitle(editor, onNext)
         }
     }
+}
+
+/** A title edited in place, one line that wraps: Enter moves on with [onNext] instead of breaking the line. */
+@Composable
+fun EditableTitle(editor: TitleEditor, onNext: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Zk.colors
+    BasicTextField(
+        value = editor.text,
+        onValueChange = editor::type,
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { editor.focusChanged(it.isFocused) }
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                if (native.keyCode != android.view.KeyEvent.KEYCODE_ENTER && native.keyCode != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                    return@onPreviewKeyEvent false
+                }
+                if (native.action == android.view.KeyEvent.ACTION_DOWN && native.repeatCount == 0) onNext()
+                true
+            },
+        textStyle = Zk.type.title.copy(color = c.t1),
+        cursorBrush = SolidColor(c.t1),
+        singleLine = false,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+            imeAction = ImeAction.Next,
+        ),
+        keyboardActions = KeyboardActions(onNext = { onNext() }),
+    )
 }
 
 /** The property chips in one quiet tray, a chip for each property whether it has a value or not. */

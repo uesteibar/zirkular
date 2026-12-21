@@ -84,6 +84,7 @@ private const val REMOVE_REPEAT = "Remove repeat"
 private const val OPEN_RECURRING = "Open recurring issue"
 private const val STOP_REPEATING = "Stop repeating"
 private const val NO_ZONE = "No zone matches"
+private const val SEARCH_ZONES = "Search time zones"
 
 /**
  * One opening of the Repeat sheet: what it sets and, for a draft, the rule it holds. Each opening is its own
@@ -125,7 +126,6 @@ fun RepeatSheet(
     val previewer = remember(opening) { RepeatPreviewer(scope, preview) }
     val read by previewer.state.collectAsState()
     var zones by remember(opening) { mutableStateOf(false) }
-    var zoneQuery by remember(opening) { mutableStateOf("") }
     val field = remember { FocusRequester() }
 
     DisposableEffect(opening) {
@@ -214,7 +214,7 @@ fun RepeatSheet(
                 when {
                     read.text.isBlank() -> Presets(LocalDate.now()) { type(it); runCatching { field.requestFocus() } }
                     problem != null -> Problem(problem) { type(it); runCatching { field.requestFocus() } }
-                    shownPreview != null -> Read(read.text, shownPreview, onZones = { zoneQuery = ""; zones = true })
+                    shownPreview != null -> Read(read.text, shownPreview, onZones = { zones = true })
                     else -> ZkText(READING, Modifier.padding(4.dp), style = Zk.type.secondary, color = Zk.colors.t3)
                 }
             }
@@ -225,20 +225,31 @@ fun RepeatSheet(
             Spacer(Modifier.height(16.dp))
         }
     }
-    val current = read.preview?.tz ?: read.tz
-    val matching = remember(zoneQuery) { zonesMatching(zoneQuery) }
-    ZkPickerCard(
+    ZonePickerCard(
         visible = open != null && zones,
-        title = ZONE_TITLE,
+        current = read.preview?.tz ?: read.tz,
+        onPick = { type(read.text, it) },
         onDismiss = { zones = false },
-        query = zoneQuery,
-        onQueryChange = { zoneQuery = it },
-        searchPlaceholder = "Search time zones",
+    )
+}
+
+/** The searchable list of time zones; picking one closes it. */
+@Composable
+fun ZonePickerCard(visible: Boolean, current: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    var query by remember(visible) { mutableStateOf("") }
+    val matching = remember(query) { zonesMatching(query) }
+    ZkPickerCard(
+        visible = visible,
+        title = ZONE_TITLE,
+        onDismiss = onDismiss,
+        query = query,
+        onQueryChange = { query = it },
+        searchPlaceholder = SEARCH_ZONES,
     ) {
         if (matching.isEmpty()) item { ZkText(NO_ZONE, Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = Zk.colors.t3) }
         items(matching.size) { i ->
             val z = matching[i]
-            ZkPickerRow(z.replace('_', ' '), onClick = { zones = false; type(read.text, z) }, selected = z == current)
+            ZkPickerRow(z.replace('_', ' '), onClick = { onDismiss(); onPick(z) }, selected = z == current, icon = ZkIcons.Globe)
         }
     }
 }

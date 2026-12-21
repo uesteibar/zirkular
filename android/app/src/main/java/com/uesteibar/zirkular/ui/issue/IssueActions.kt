@@ -17,8 +17,8 @@ import kotlinx.coroutines.launch
  * What the issue page writes besides the property pickers. Every write is optimistic and goes out at
  * once; a refusal comes back as a toast in the server's words, and an Undo sends the real inverse write.
  */
-private const val SAVE_FAILED = "Could not save. Your text is still here"
-private const val RETRY = "Retry"
+const val SAVE_FAILED = "Could not save. Your text is still here"
+const val RETRY = "Retry"
 
 class IssueActions(
     private val writes: ReplicaWrites,

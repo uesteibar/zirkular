@@ -65,11 +65,21 @@ class TitleEditor(initial: String) {
  * nothing here is waiting to be saved and the caret is elsewhere.
  */
 @Composable
-fun rememberTitleEditor(key: String, title: String?, actions: IssueActions, writeScope: CoroutineScope): TitleEditor {
+fun rememberTitleEditor(key: String, title: String?, actions: IssueActions, writeScope: CoroutineScope): TitleEditor =
+    rememberTitleEditor(key, title, writeScope, write = { actions.writeTitle(key, it) }, onFailure = actions::saveFailed)
+
+/** The same for any title: [write] answers whether it went through, and [onFailure] gets a retry when it did not. */
+@Composable
+fun rememberTitleEditor(
+    key: String,
+    title: String?,
+    writeScope: CoroutineScope,
+    write: suspend (String) -> Boolean,
+    onFailure: (retry: () -> Unit) -> Unit,
+): TitleEditor {
     val editor = remember(key) { TitleEditor(title.orEmpty()) }
     val saver = remember(key) {
-        Autosave<String>(writeScope, write = { actions.writeTitle(key, it) }, onFailure = { retry -> actions.saveFailed(retry) })
-            .also { it.markSaved(title.orEmpty()) }
+        Autosave<String>(writeScope, write = write, onFailure = onFailure).also { it.markSaved(title.orEmpty()) }
     }
     SideEffect {
         editor.onChange = { saver.change(it) }

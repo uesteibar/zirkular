@@ -16,12 +16,22 @@ import kotlinx.coroutines.CoroutineScope
  * only while nothing here is waiting to be saved and the caret is elsewhere.
  */
 @Composable
-fun rememberDescriptionEditor(key: String, description: String?, actions: IssueActions, writeScope: CoroutineScope): EditorState {
+fun rememberDescriptionEditor(key: String, description: String?, actions: IssueActions, writeScope: CoroutineScope): EditorState =
+    rememberDescriptionEditor(key, description, writeScope, write = { actions.writeDescription(key, it) }, onFailure = actions::saveFailed)
+
+/** The same for any description: [write] answers whether it went through, and [onFailure] gets a retry when it did not. */
+@Composable
+fun rememberDescriptionEditor(
+    key: String,
+    description: String?,
+    writeScope: CoroutineScope,
+    write: suspend (String) -> Boolean,
+    onFailure: (retry: () -> Unit) -> Unit,
+): EditorState {
     val uiScope = rememberCoroutineScope()
     val editor = remember(key) { EditorState(description.orEmpty(), uiScope) }
     val saver = remember(key) {
-        Autosave<String>(writeScope, write = { actions.writeDescription(key, it) }, onFailure = { retry -> actions.saveFailed(retry) })
-            .also { it.markSaved(description.orEmpty()) }
+        Autosave<String>(writeScope, write = write, onFailure = onFailure).also { it.markSaved(description.orEmpty()) }
     }
     SideEffect {
         editor.onChange = { saver.change(it) }
