@@ -16,9 +16,13 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
+import com.uesteibar.zirkular.session.LayoutStore
 import com.uesteibar.zirkular.session.SessionRepository
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.session.SessionStore
+import com.uesteibar.zirkular.session.layoutPrefKey
+import com.uesteibar.zirkular.session.sanitizeLayoutForPage
+import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +63,21 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
 
     val writes: ReplicaWrites by lazy { ReplicaWrites(replica, sessions.api) }
 
+    val layoutStore: LayoutStore by lazy {
+        val data = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+            preferencesDataStoreFile(LAYOUT_PREFS_FILE)
+        }
+        LayoutStore(data)
+    }
+
+    val savedLayouts = MutableStateFlow<Map<String, ProjectLayout>>(emptyMap())
+
+    fun persistLayout(pageScope: String, layout: ProjectLayout) {
+        val clean = sanitizeLayoutForPage(layout, pageScope)
+        savedLayouts.value = savedLayouts.value + (layoutPrefKey(pageScope) to clean)
+        scope.launch { layoutStore.save(pageScope, clean) }
+    }
+
     /** The text of a `zirkular://pair` link that opened the app, until Connect takes it. */
     val pendingLink = MutableStateFlow<String?>(null)
 
@@ -68,6 +87,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     override fun onCreate() {
         super.onCreate()
         registerForegroundObserver()
+        scope.launch { savedLayouts.value = layoutStore.loadAll() }
         scope.launch { sessions.start() }
         scope.launch {
             sessions.state.collect { state ->
@@ -115,6 +135,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
 
     private companion object {
         const val SESSION_FILE = "session"
+        const val LAYOUT_PREFS_FILE = "layout_prefs"
         const val KEY_ALIAS = "zirkular.session"
         const val REPLICA_DIR = "replica"
     }

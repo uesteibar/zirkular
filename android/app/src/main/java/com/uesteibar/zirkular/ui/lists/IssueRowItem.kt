@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -44,9 +45,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.WaitingOn
@@ -219,10 +222,16 @@ fun IssueRowItem(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     onLongPress: ((CtxMenuAnchor) -> Unit)? = null,
+    onStatusClick: (() -> Unit)? = null,
+    statusOverride: IssueStatus? = null,
+    statusScale: Float = 1f,
+    dueLabel: String? = null,
+    dueOverdue: Boolean = false,
+    dimmed: Boolean = false,
 ) {
     val c = Zk.colors
     val haptic = LocalHapticFeedback.current
-    val status = issueStatusOf(issue.status)
+    val status = statusOverride ?: issueStatusOf(issue.status)
     val assignee = issue.assigneeId?.let { view.members[it] }
     val hasActiveClaim = activeClaim(issue, nowMs) != null
     val isPaused = !issue.pausedBy.isNullOrEmpty()
@@ -270,6 +279,7 @@ fun IssueRowItem(
         Modifier
     }
 
+    val startPadding = if (onStatusClick != null) 10.dp else ZkDimens.page
     Row(
         modifier
             .fillMaxWidth()
@@ -278,11 +288,32 @@ fun IssueRowItem(
             .then(if (highlighted) Modifier.background(c.sel) else Modifier)
             .then(longPressMod)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = ZkDimens.page, vertical = 7.dp),
+            .padding(start = startPadding, end = ZkDimens.page, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
-            StatusGlyph(status, size = 16.dp)
+        if (onStatusClick != null) {
+            val actionLabel = if (isClosedStatus(issue.status)) "Mark not done" else "Mark done"
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = actionLabel, onClick = onStatusClick)
+                    .semantics { contentDescription = actionLabel },
+                contentAlignment = Alignment.Center,
+            ) {
+                StatusGlyph(
+                    status = status,
+                    size = 18.dp,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = statusScale
+                        scaleY = statusScale
+                    },
+                )
+            }
+        } else {
+            Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
+                StatusGlyph(status, size = 16.dp)
+            }
         }
         Row(
             Modifier.weight(1f),
@@ -296,7 +327,7 @@ fun IssueRowItem(
                 text = issue.title,
                 modifier = Modifier.weight(1f),
                 style = Zk.type.body,
-                color = c.t1,
+                color = if (dimmed) c.t3 else c.t1,
             )
             if (parentTitle != null) {
                 ZkText(
@@ -312,6 +343,13 @@ fun IssueRowItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (dueLabel != null) {
+                ZkText(
+                    text = dueLabel,
+                    style = if (dueOverdue) Zk.type.secondary.copy(fontWeight = FontWeight.Medium) else Zk.type.secondary,
+                    color = if (dueOverdue) c.t1 else c.t3,
+                )
+            }
             if (isPaused) {
                 PausedMark(compact = true)
             }

@@ -36,6 +36,7 @@ import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
 import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.daily.DailyGrouping
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -181,7 +182,7 @@ fun ActiveFilterChipsRow(
     }
 }
 
-/** Display options popover: layout (List/Board), grouping (lanes), Show Done, Show Canceled, Show sub-issues. */
+/** Display options popover: layout (List/Board/Daily), grouping, Show Done, Show Canceled, Show sub-issues. */
 @Composable
 fun DisplayPopoverMenu(
     expanded: Boolean,
@@ -197,6 +198,9 @@ fun DisplayPopoverMenu(
     onToggleCanceled: () -> Unit,
     showSubIssues: Boolean,
     onToggleSubIssues: () -> Unit,
+    dailyGroupings: List<DailyGrouping> = emptyList(),
+    activeDailyGrouping: DailyGrouping = DailyGrouping.Status,
+    onSelectDailyGrouping: (DailyGrouping) -> Unit = {},
 ) {
     ZkPopoverMenu(expanded = expanded, onDismiss = onDismiss, alignEnd = true) {
         PopoverSectionLabel("Layout")
@@ -218,7 +222,37 @@ fun DisplayPopoverMenu(
                 onDismiss()
             },
         )
-        if (groupings.isNotEmpty()) {
+        PopoverCheckItem(
+            label = "Daily",
+            icon = ZkIcons.CalendarCheck,
+            checked = layout == ProjectLayout.Daily,
+            onClick = {
+                onSelectLayout(ProjectLayout.Daily)
+                onDismiss()
+            },
+        )
+        if (layout == ProjectLayout.Daily) {
+            if (dailyGroupings.isNotEmpty()) {
+                ZkPopoverDivider()
+                PopoverSectionLabel("Group by")
+                dailyGroupings.forEach { g ->
+                    val icon = when (g) {
+                        DailyGrouping.Project -> ZkIcons.Box
+                        DailyGrouping.Status -> ZkIcons.CircleDot
+                        DailyGrouping.None -> ZkIcons.List
+                    }
+                    PopoverCheckItem(
+                        label = g.label,
+                        icon = icon,
+                        checked = activeDailyGrouping == g,
+                        onClick = {
+                            onSelectDailyGrouping(g)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        } else if (groupings.isNotEmpty()) {
             ZkPopoverDivider()
             PopoverSectionLabel("Group by")
             groupings.forEach { g ->
@@ -246,12 +280,14 @@ fun DisplayPopoverMenu(
             checked = doneOpen,
             onClick = onToggleDone,
         )
-        PopoverCheckItem(
-            label = "Show canceled issues",
-            icon = null,
-            checked = canceledOpen,
-            onClick = onToggleCanceled,
-        )
+        if (layout != ProjectLayout.Daily) {
+            PopoverCheckItem(
+                label = "Show canceled issues",
+                icon = null,
+                checked = canceledOpen,
+                onClick = onToggleCanceled,
+            )
+        }
         PopoverCheckItem(
             label = "Show sub-issues",
             icon = null,

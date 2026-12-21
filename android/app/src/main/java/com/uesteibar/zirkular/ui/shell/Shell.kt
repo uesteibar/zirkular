@@ -73,6 +73,7 @@ import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.lists.ALL_SCOPE
 import com.uesteibar.zirkular.ui.lists.ListsUiState
 import com.uesteibar.zirkular.ui.lists.MyIssuesScreen
+import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import com.uesteibar.zirkular.ui.newissue.NewIssueOrigin
 import com.uesteibar.zirkular.ui.newissue.NewIssueSheet
 import com.uesteibar.zirkular.ui.lists.ProjectScreen
@@ -92,6 +93,8 @@ import com.uesteibar.zirkular.ui.issue.IssueNavTargets
 import com.uesteibar.zirkular.ui.issue.IssueScreen
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private val ISSUE_TOAST_CLEARANCE = 84.dp
@@ -105,6 +108,8 @@ fun Shell(
     api: ZirkularApi,
     onRefreshSession: () -> Unit,
     onSignOut: () -> Unit,
+    savedLayouts: StateFlow<Map<String, ProjectLayout>> = remember { MutableStateFlow(emptyMap()) },
+    onPersistLayout: (String, ProjectLayout) -> Unit = { _, _ -> },
     openIssue: String? = null,
     onIssueOpened: () -> Unit = {},
 ) {
@@ -128,7 +133,9 @@ fun Shell(
     var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
     val toastState = rememberZkToastState()
     val ctxMenuState = rememberIssueContextMenuState()
-    val listsUi = remember { ListsUiState() }
+    val persistedLayouts by savedLayouts.collectAsStateWithLifecycle()
+    val listsUi = remember { ListsUiState(initialLayouts = persistedLayouts, onPersistLayout = onPersistLayout) }
+    LaunchedEffect(persistedLayouts) { listsUi.hydrateLayouts(persistedLayouts) }
     val recentItems = remember { RecentItemsStore() }
     var searchContext by remember { mutableStateOf(SearchContext()) }
     val inboxUi = remember { InboxUiState() }
@@ -327,10 +334,13 @@ fun Shell(
                                 Place.MyIssues -> MyIssuesScreen(
                                     memberId = session.member.id,
                                     replica = replica,
+                                    writes = writes,
+                                    toastState = toastState,
+                                    writeScope = scope,
                                     uiState = listsUi,
                                     onOpenIssue = { key -> nav.navigate("issue/$key") },
                                     onOpenProject = { id -> nav.navigate("project/$id") },
-                                    onNewIssue = { newIssue = NewIssueOrigin(onMyIssues = true) },
+                                    onNewIssue = { due -> newIssue = NewIssueOrigin(onMyIssues = true, dueDate = due) },
                                     highlightedIssueKey = ctxMenuState.highlightedKey,
                                     onIssueLongPress = { ctxMenuState.open(it) },
                                 )
@@ -468,7 +478,7 @@ fun Shell(
                                 if (nextEpic != null) nav.navigate("project/$id/epic/$nextEpic")
                             },
                             onToast = { message, icon -> toastState.show(message, icon = icon) },
-                            onNewIssue = { newIssue = NewIssueOrigin(project = id) },
+                            onNewIssue = { due -> newIssue = NewIssueOrigin(project = id, dueDate = due) },
                             toastState = toastState,
                             writeScope = scope,
                             onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
@@ -513,7 +523,7 @@ fun Shell(
                                 }
                             },
                             onToast = { message, icon -> toastState.show(message, icon = icon) },
-                            onNewIssue = { newIssue = NewIssueOrigin(project = id, epic = epicId) },
+                            onNewIssue = { due -> newIssue = NewIssueOrigin(project = id, epic = epicId, dueDate = due) },
                             toastState = toastState,
                             writeScope = scope,
                             onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },

@@ -45,6 +45,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.epicProgress
+import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.replica.issuesOf
 import com.uesteibar.zirkular.replica.projectEpics
 import com.uesteibar.zirkular.replica.projectIssues
@@ -62,8 +63,18 @@ import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
+import com.uesteibar.zirkular.ui.daily.DailyActionOverlays
+import com.uesteibar.zirkular.ui.daily.DailyCalendarHeader
+import com.uesteibar.zirkular.ui.daily.availableDailyGroupings
+import com.uesteibar.zirkular.ui.daily.buildDailyDayContent
+import com.uesteibar.zirkular.ui.daily.dailyIssueListItems
+import com.uesteibar.zirkular.ui.daily.openDotDays
+import com.uesteibar.zirkular.ui.daily.rememberDailyActionController
+import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.pickers.Toaster
+import com.uesteibar.zirkular.ui.pickers.asToaster
 import com.uesteibar.zirkular.ui.projects.EpicPageBanner
 import com.uesteibar.zirkular.ui.projects.ProjectActions
 import com.uesteibar.zirkular.ui.projects.ProjectManagementOverlays
@@ -98,7 +109,7 @@ fun ProjectScreen(
     onOpenIssue: (String) -> Unit,
     onSelectEpic: (String?) -> Unit,
     onToast: (String, ImageVector?) -> Unit,
-    onNewIssue: () -> Unit = {},
+    onNewIssue: (dueDate: String?) -> Unit = {},
     toastState: ZkToastState? = null,
     writeScope: CoroutineScope? = null,
     onOpenProjectAgents: (String) -> Unit = {},
@@ -110,6 +121,7 @@ fun ProjectScreen(
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val nowMs = rememberNowMs()
+    val today = rememberToday { prev, curr -> uiState.onTodayRolledOver(prev, curr) }
     val effectiveWriteScope = writeScope ?: scope
     val projectActions = remember(writes, toastState, effectiveWriteScope) {
         toastState?.let { ProjectActions(writes, it, effectiveWriteScope) }
@@ -147,9 +159,13 @@ fun ProjectScreen(
         if (showSubIssues) filtered else withoutSubIssues(filtered, view.links)
     }
 
-    val layout = uiState.layout
+    val layoutScope = if (onAll) ALL_SCOPE else projectId
+    val layout = uiState.layoutFor(layoutScope)
     val groupings = availableGroupings(onAll = onAll, onEpic = onEpic)
     val activeGrouping = uiState.groupingFor(onAll = onAll, onEpic = onEpic)
+    val dailyGroupings = availableDailyGroupings(singleProject = !onAll)
+    val activeDailyGrouping = uiState.dailyGroupingFor(layoutScope, singleProject = !onAll)
+    val selectedDay = uiState.dailySelectedDay(layoutScope, today)
     val doneOpen = uiState.isDoneOpen(viewScope)
     val canceledOpen = uiState.isCanceledOpen(viewScope)
 
@@ -166,7 +182,11 @@ fun ProjectScreen(
     val listState = rememberSaveable(projectId, epicId, saver = LazyListState.Saver) { LazyListState() }
 
     val topActions = buildList {
-        add(ZkAction(ZkIcons.SquarePen, "New issue", onNewIssue))
+        add(
+            ZkAction(ZkIcons.SquarePen, "New issue") {
+                onNewIssue(if (layout == ProjectLayout.Daily) isoDay(selectedDay) else null)
+            },
+        )
         add(ZkAction(ZkIcons.SlidersHorizontal, "Display") { displayOpen = true })
         if (!onAll && project != null && projectActions != null) {
             add(ZkAction(ZkIcons.Ellipsis, if (onEpic) "Epic menu" else "Project menu") { moreMenuOpen = true })
@@ -179,7 +199,7 @@ fun ProjectScreen(
                 expanded = displayOpen,
                 onDismiss = { displayOpen = false },
                 layout = layout,
-                onSelectLayout = { uiState.selectLayout(it) },
+                onSelectLayout = { uiState.selectLayout(layoutScope, it) },
                 groupings = groupings,
                 activeGrouping = activeGrouping,
                 onSelectGrouping = { uiState.selectGrouping(onAll, it) },
@@ -189,6 +209,9 @@ fun ProjectScreen(
                 onToggleCanceled = { uiState.toggleCanceled(viewScope) },
                 showSubIssues = showSubIssues,
                 onToggleSubIssues = { uiState.toggleSubIssues() },
+                dailyGroupings = dailyGroupings,
+                activeDailyGrouping = activeDailyGrouping,
+                onSelectDailyGrouping = { uiState.selectDailyGrouping(layoutScope, it) },
             )
             if (!onAll && project != null && projectActions != null) {
                 ProjectPageMenu(
@@ -304,9 +327,43 @@ fun ProjectScreen(
     var pinnedControlsPx by remember { mutableIntStateOf(0) }
     val collapseTitleFirst = remember(listState) { CollapseTitleFirst(listState) }
 
+    val fallbackToaster = remember(onToast) {
+        object : Toaster {
+            override fun show(message: String, undo: (() -> Unit)?) = onToast(message, null)
+        }
+    }
+    val dailyToaster = toastState?.asToaster() ?: fallbackToaster
+    val dailyActions = rememberDailyActionController(
+        replica = replica,
+        writes = writes,
+        toasts = dailyToaster,
+        uiState = uiState,
+        writeScope = effectiveWriteScope,
+    )
+
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
-        if (isReady && (layout == ProjectLayout.List || issues.isNotEmpty())) {
+        if (isReady && (layout != ProjectLayout.Board || issues.isNotEmpty())) {
             val marks = remember(view, memberId) { IssueMarksIndex.build(view, memberId) }
+            val dotDays = remember(issues, today, layout) {
+                if (layout == ProjectLayout.Daily) openDotDays(issues, today) else emptySet()
+            }
+            val dailyContent = remember(issues, view, memberId, selectedDay, today, activeDailyGrouping, doneOpen, layout) {
+                if (layout == ProjectLayout.Daily) {
+                    buildDailyDayContent(
+                        issues = issues,
+                        view = view,
+                        memberId = memberId,
+                        selectedDay = selectedDay,
+                        today = today,
+                        grouping = activeDailyGrouping,
+                        showDone = doneOpen,
+                    )
+                } else {
+                    null
+                }
+            }
+            val selectedIso = isoDay(selectedDay)
+            val dailyCompletedOpen = uiState.isDailyCompletedOpen(viewScope, selectedIso)
             val listLanes = remember(view, projectId, onAll, issues, activeGrouping, memberId, canceledOpen) {
                 if (activeGrouping == Grouping.None) {
                     null
@@ -363,7 +420,17 @@ fun ProjectScreen(
                 actions = topActions,
                 topBarOverlay = topBarPopovers,
                 pinnedControls = {
-                    Box(Modifier.onSizeChanged { pinnedControlsPx = it.height }) { tabRowAndFilters() }
+                    Column(Modifier.onSizeChanged { pinnedControlsPx = it.height }) {
+                        tabRowAndFilters()
+                        if (layout == ProjectLayout.Daily) {
+                            DailyCalendarHeader(
+                                selectedDay = selectedDay,
+                                today = today,
+                                dotDays = dotDays,
+                                onSelectDay = { uiState.selectDailyDay(layoutScope, it) },
+                            )
+                        }
+                    }
                 },
                 listState = listState,
                 contentPadding = if (layout == ProjectLayout.Board) PaddingValues(0.dp) else pillContentPadding(),
@@ -388,6 +455,31 @@ fun ProjectScreen(
                             board(Modifier.weight(1f))
                         }
                     }
+                } else if (layout == ProjectLayout.Daily && dailyContent != null) {
+                    if (state.writeRefusedReason != null) {
+                        item(key = "daily:offline-note", contentType = "note") {
+                            Box(Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp)) {
+                                ZkWriteDisabledNote(state.writeRefusedReason)
+                            }
+                        }
+                    }
+                    dailyIssueListItems(
+                        content = dailyContent,
+                        selectedDay = selectedDay,
+                        today = today,
+                        grouping = activeDailyGrouping,
+                        singleProject = !onAll,
+                        completedOpen = dailyCompletedOpen,
+                        onToggleCompleted = { uiState.toggleDailyCompleted(viewScope, selectedIso) },
+                        view = view,
+                        me = memberId,
+                        marks = marks,
+                        nowMs = nowMs,
+                        actions = dailyActions,
+                        onOpenIssue = onOpenIssue,
+                        highlightedIssueKey = highlightedIssueKey,
+                        onIssueLongPress = onIssueLongPress,
+                    )
                 } else if (issues.isEmpty()) {
                     val filtered = hasFilters(effectiveFilters, includeEpic = !onEpic && !onAll)
                     item(key = "empty-state", contentType = "empty") {
@@ -519,6 +611,15 @@ fun ProjectScreen(
                     }
                 }
             }
+        }
+
+        if (layout == ProjectLayout.Daily) {
+            DailyActionOverlays(
+                controller = dailyActions,
+                view = view,
+                today = today,
+                writeRefusedReason = state.writeRefusedReason,
+            )
         }
 
         // Filter picker overlay

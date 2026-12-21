@@ -1,0 +1,461 @@
+package com.uesteibar.zirkular.ui.daily
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import com.uesteibar.zirkular.replica.isoDay
+import com.uesteibar.zirkular.ui.components.ZkButtonLook
+import com.uesteibar.zirkular.ui.components.ZkIconButton
+import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkDimens
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+internal val DAILY_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val ROW_HEIGHT = 56.dp
+private val DAY_CIRCLE = 36.dp
+private val DOT_SIZE = 4.dp
+private val DOT_GAP = 2.dp
+private val CIRCLE_TOP_IN_ROW = (ROW_HEIGHT - (DAY_CIRCLE + DOT_GAP + DOT_SIZE)) / 2
+private val WEEKDAY_LETTERS = listOf("M", "T", "W", "T", "F", "S", "S")
+private const val PUCK_SLIDE_MS = 260
+private const val EXPAND_MS = 300
+private const val MONTH_FOLD_DELAY_MS = 170L
+private const val WEEK_SLIDE_MS = 240
+
+/**
+ * Variant D ("Week that opens into the month"):
+ * - Date bar: selected day label + long date (or Month Year when open), Today pill when away, prev/next arrows.
+ * - 7-day Monday-first week strip with sliding selection puck (~260ms), today ring, and open-issue dots.
+ * - Horizontal swipe changes week (or month when open); vertical drag or tap on the grabber expands/folds the month.
+ */
+@Composable
+fun DailyCalendarHeader(
+    selectedDay: LocalDate,
+    today: LocalDate,
+    dotDays: Set<String>,
+    onSelectDay: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Zk.colors
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    var displayedWeek by remember { mutableStateOf(mondayOf(selectedDay)) }
+    var calOpen by remember { mutableStateOf(false) }
+    var foldRowOverride by remember { mutableStateOf<Int?>(null) }
+    var gridWidthPx by remember { mutableIntStateOf(0) }
+
+    val grid = remember(displayedWeek) { monthGridForWeek(displayedWeek) }
+    val rowHeightPx = with(density) { ROW_HEIGHT.toPx() }
+    val circlePx = with(density) { DAY_CIRCLE.toPx() }
+    val circleTopPx = with(density) { CIRCLE_TOP_IN_ROW.toPx() }
+    val swipeThresholdPx = with(density) { 48.dp.toPx() }
+    val slideOffsetPx = with(density) { 36.dp.toPx() }
+
+    val expandProgress = remember { Animatable(0f) }
+    val swipeX = remember { Animatable(0f) }
+
+    // Puck cell coordinates inside the current grid.
+    val initialIdx = grid.indexOf(selectedDay)
+    val puckCol = remember { Animatable(if (initialIdx >= 0) (initialIdx % 7).toFloat() else 0f) }
+    val puckRow = remember { Animatable(if (initialIdx >= 0) (initialIdx / 7).toFloat() else 0f) }
+    val puckAlpha = remember { Animatable(if (initialIdx >= 0) 1f else 0f) }
+    var lastGridMonth by remember { mutableStateOf(grid.yearMonth) }
+
+    // Animate the sliding puck whenever selectedDay or the displayed month grid changes.
+    LaunchedEffect(selectedDay, grid.startMonday, grid.rows) {
+        val idx = grid.indexOf(selectedDay)
+        val sameMonth = grid.yearMonth == lastGridMonth
+        lastGridMonth = grid.yearMonth
+        if (idx < 0) {
+            puckAlpha.animateTo(0f, tween(120))
+        } else {
+            val targetCol = (idx % 7).toFloat()
+            val targetRow = (idx / 7).toFloat()
+            if (!sameMonth || puckAlpha.value < 0.5f) {
+                puckCol.snapTo(targetCol)
+                puckRow.snapTo(targetRow)
+                puckAlpha.animateTo(1f, tween(160))
+            } else {
+                launch { puckCol.animateTo(targetCol, tween(PUCK_SLIDE_MS, easing = DAILY_EASE)) }
+                launch { puckRow.animateTo(targetRow, tween(PUCK_SLIDE_MS, easing = DAILY_EASE)) }
+                if (puckAlpha.value < 1f) launch { puckAlpha.animateTo(1f, tween(120)) }
+            }
+        }
+    }
+
+    fun setOpen(open: Boolean) {
+        calOpen = open
+        scope.launch {
+            expandProgress.animateTo(
+                if (open) 1f else 0f,
+                tween(EXPAND_MS, easing = DAILY_EASE),
+            )
+        }
+    }
+
+    fun navigate(delta: Int) {
+        val nextWeek = if (calOpen) {
+            stepMonthWeek(displayedWeek, delta.toLong())
+        } else {
+            displayedWeek.plusWeeks(delta.toLong())
+        }
+        displayedWeek = nextWeek
+        scope.launch {
+            swipeX.snapTo(delta * slideOffsetPx)
+            swipeX.animateTo(0f, tween(WEEK_SLIDE_MS, easing = DAILY_EASE))
+        }
+    }
+
+    fun jumpToDay(day: LocalDate) {
+        val targetWeek = mondayOf(day)
+        val wasOpen = calOpen
+        onSelectDay(day)
+        if (wasOpen) {
+            val idxInGrid = grid.indexOf(day)
+            val sameMonth = day.year == grid.year && day.monthValue == grid.month
+            if (sameMonth) {
+                displayedWeek = targetWeek
+            } else if (idxInGrid >= 0) {
+                foldRowOverride = idxInGrid / 7
+            }
+            scope.launch {
+                delay(MONTH_FOLD_DELAY_MS)
+                calOpen = false
+                expandProgress.animateTo(0f, tween(EXPAND_MS, easing = DAILY_EASE))
+                foldRowOverride = null
+                if (!sameMonth) {
+                    displayedWeek = targetWeek
+                }
+            }
+        } else if (targetWeek != displayedWeek) {
+            val dir = if (targetWeek.isAfter(displayedWeek)) 1 else -1
+            displayedWeek = targetWeek
+            scope.launch {
+                swipeX.snapTo(dir * slideOffsetPx)
+                swipeX.animateTo(0f, tween(WEEK_SLIDE_MS, easing = DAILY_EASE))
+            }
+        }
+    }
+
+    // Keep displayedWeek synced if selectedDay changes externally (e.g. midnight rollover).
+    LaunchedEffect(selectedDay) {
+        if (!calOpen && grid.indexOf(selectedDay) < 0) {
+            displayedWeek = mondayOf(selectedDay)
+        }
+    }
+
+    val p = expandProgress.value.coerceIn(0f, 1f)
+    val activeWeekRow = foldRowOverride ?: grid.weekIndex
+    val viewportHeight = lerp(ROW_HEIGHT, ROW_HEIGHT * grid.rows, p)
+    val gridTranslateY = -activeWeekRow * rowHeightPx * (1f - p)
+    val todayRingColor = if (c.isDark) c.t4 else Color(0xFFB4B4BB)
+
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(c.bg),
+    ) {
+        // 1. Header bar: title + long date (or Month Year when open), Today pill, prev/next arrows.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(start = ZkDimens.page, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (calOpen) {
+                ZkText(
+                    text = monthHeaderLabel(grid.year, grid.month),
+                    style = Zk.type.heading,
+                    color = c.t1,
+                )
+            } else {
+                ZkText(
+                    text = dailyHeaderTitle(selectedDay, today),
+                    style = Zk.type.heading,
+                    color = c.t1,
+                )
+                val subtitle = dailyHeaderSubtitle(selectedDay, today)
+                if (subtitle != null) {
+                    Spacer(Modifier.width(8.dp))
+                    ZkText(
+                        text = subtitle,
+                        style = Zk.type.secondary,
+                        color = c.t3,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (selectedDay != today) {
+                Box(
+                    Modifier
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(c.surface)
+                        .border(1.dp, c.line2, CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = "Go to today") { jumpToDay(today) }
+                        .padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ZkText(
+                        text = "Today",
+                        style = Zk.type.secondary.copy(fontWeight = FontWeight.Medium),
+                        color = c.t2,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            ZkIconButton(
+                icon = ZkIcons.ChevronLeft,
+                contentDescription = if (calOpen) "Previous month" else "Previous week",
+                onClick = { navigate(-1) },
+                look = ZkButtonLook.Plain,
+                size = 34.dp,
+                iconSize = 18.dp,
+                tint = c.t2,
+            )
+            ZkIconButton(
+                icon = ZkIcons.ChevronRight,
+                contentDescription = if (calOpen) "Next month" else "Next week",
+                onClick = { navigate(1) },
+                look = ZkButtonLook.Plain,
+                size = 34.dp,
+                iconSize = 18.dp,
+                tint = c.t2,
+            )
+        }
+
+        // 2. Weekday letters (Monday first).
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WEEKDAY_LETTERS.forEach { letter ->
+                ZkText(
+                    text = letter,
+                    modifier = Modifier.weight(1f),
+                    style = Zk.type.caption,
+                    color = c.t3,
+                    align = TextAlign.Center,
+                )
+            }
+        }
+
+        // 3. Calendar viewport (1 row when folded, full month rows when open) with horizontal swipe.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .height(viewportHeight)
+                .clipToBounds()
+                .onSizeChanged { gridWidthPx = it.width }
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        scope.launch { swipeX.snapTo(swipeX.value + delta * 0.6f) }
+                    },
+                    onDragStopped = { velocity ->
+                        val offset = swipeX.value
+                        if (abs(offset) > swipeThresholdPx || abs(velocity) > 700f) {
+                            val dir = if (offset < 0f || (abs(offset) <= swipeThresholdPx && velocity < 0f)) 1 else -1
+                            navigate(dir)
+                        } else {
+                            scope.launch { swipeX.animateTo(0f, tween(180, easing = DAILY_EASE)) }
+                        }
+                    },
+                ),
+        ) {
+            val swipeAlpha = (1f - (abs(swipeX.value) / (gridWidthPx.coerceAtLeast(1) * 0.85f))).coerceIn(0.4f, 1f)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(ROW_HEIGHT * grid.rows)
+                    .graphicsLayer {
+                        translationY = gridTranslateY
+                        translationX = swipeX.value
+                        alpha = swipeAlpha
+                    },
+            ) {
+                // Sliding selection puck rendered behind the day numbers.
+                if (gridWidthPx > 0 && puckAlpha.value > 0.01f) {
+                    val cellW = gridWidthPx / 7f
+                    val px = (puckCol.value * cellW + (cellW - circlePx) / 2f).roundToInt()
+                    val py = (puckRow.value * rowHeightPx + circleTopPx).roundToInt()
+                    Box(
+                        Modifier
+                            .offset { IntOffset(px, py) }
+                            .size(DAY_CIRCLE)
+                            .graphicsLayer { alpha = puckAlpha.value }
+                            .clip(CircleShape)
+                            .background(c.ink),
+                    )
+                }
+
+                // Grid of day cells.
+                Column(Modifier.fillMaxWidth()) {
+                    for (r in 0 until grid.rows) {
+                        Row(Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
+                            for (col in 0 until 7) {
+                                val day = grid.days[r * 7 + col]
+                                val isSelected = day == selectedDay
+                                val isToday = day == today
+                                val isPast = day.isBefore(today)
+                                val isOutOfMonth = day.monthValue != grid.month
+                                val hasDot = isoDay(day) in dotDays
+                                val textColor = when {
+                                    isSelected -> c.onInk
+                                    isToday -> c.t1
+                                    isOutOfMonth || isPast -> c.t4
+                                    else -> c.t2
+                                }
+                                val weight = if (isSelected || isToday) FontWeight.Medium else FontWeight.Normal
+
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(ROW_HEIGHT)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = longDayLabel(day),
+                                        ) { jumpToDay(day) }
+                                        .semantics {
+                                            contentDescription = longDayLabel(day)
+                                            selected = isSelected
+                                        },
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(DAY_CIRCLE)
+                                            .clip(CircleShape)
+                                            .then(
+                                                if (isToday && !isSelected) {
+                                                    Modifier.border(1.dp, todayRingColor, CircleShape)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        ZkText(
+                                            text = day.dayOfMonth.toString(),
+                                            style = Zk.type.label.copy(fontWeight = weight),
+                                            color = textColor,
+                                            align = TextAlign.Center,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(DOT_GAP))
+                                    Box(
+                                        Modifier
+                                            .size(DOT_SIZE)
+                                            .clip(CircleShape)
+                                            .background(if (hasDot) c.t3 else Color.Transparent),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Grabber handle: tap or drag down to open the month, drag up to fold to the week.
+        val maxExpandPx = ((grid.rows - 1).coerceAtLeast(1)) * rowHeightPx
+        val grabLabel = if (calOpen) "Fold to the week" else "Open the month"
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .clickable(role = Role.Button, onClickLabel = grabLabel) { setOpen(!calOpen) }
+                .pointerInput(grid.rows, calOpen) {
+                    var totalDy = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { totalDy = 0f },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            totalDy += dragAmount
+                            val next = (expandProgress.value + dragAmount / maxExpandPx).coerceIn(0f, 1f)
+                            scope.launch { expandProgress.snapTo(next) }
+                        },
+                        onDragEnd = {
+                            val shouldOpen = when {
+                                totalDy > 24.dp.toPx() -> true
+                                totalDy < -24.dp.toPx() -> false
+                                !calOpen -> expandProgress.value > 0.25f
+                                else -> expandProgress.value > 0.75f
+                            }
+                            setOpen(shouldOpen)
+                        },
+                        onDragCancel = { setOpen(calOpen) },
+                    )
+                }
+                .semantics { contentDescription = grabLabel },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(c.line2),
+            )
+        }
+    }
+}
