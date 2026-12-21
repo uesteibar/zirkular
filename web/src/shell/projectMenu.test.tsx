@@ -47,11 +47,11 @@ describe('the menu of a shared project', () => {
 
   it('offers Change icon… and Allowed agents between Rename and Delete project… to a human, and not to an agent', () => {
     openProjectMenu('p1', anchor)
-    expect(menu().items.map((i) => i.label)).toEqual(['Rename', 'Change icon…', 'Allowed agents', 'Delete project…'])
+    expect(menu().items.map((i) => i.label)).toEqual(['Rename', 'Change icon…', 'Allowed agents', 'Recurring (0)', 'Delete project…'])
     useMenu.setState({ menu: null, lastClosed: null })
     useSession.setState({ member: { id: 'a1', kind: 'agent' } as Member })
     openProjectMenu('p1', anchor)
-    expect(menu().items.map((i) => i.label)).toEqual(['Rename', 'Change icon…', 'Delete project…'])
+    expect(menu().items.map((i) => i.label)).toEqual(['Rename', 'Change icon…', 'Recurring (0)', 'Delete project…'])
   })
 
   it('opens a picker with All agents first, all ticked; unticking one agent leaves it to the others in one request', async () => {
@@ -90,12 +90,56 @@ describe('the Archived epics item of a project menu', () => {
     setNavigator(go)
     withEpic(false)
     openProjectMenu('p1', anchor)
-    expect(labels()).toEqual(['Rename', 'Change icon…', 'Allowed agents', 'Delete project…'])
+    expect(labels()).toEqual(['Rename', 'Change icon…', 'Allowed agents', 'Recurring (0)', 'Delete project…'])
     closeMenu()
     withEpic(true)
     openProjectMenu('p1', anchor)
     expect(labels()).toContain('Archived epics (1)')
     pickRow(menu().items.find((i) => i.label === 'Archived epics (1)')!.id)
     expect(go).toHaveBeenCalledWith(path.archivedEpics('p1'))
+  })
+})
+
+describe('the Recurring item of a project menu', () => {
+  const labels = () => menu().items.map((i) => i.label)
+  const recurrence = (id: string, projectId: string) =>
+    event('recurrence.created', {
+      id,
+      project_id: projectId,
+      text: 'every weekday at 9',
+      rule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0',
+      rule_kind: 'rrule',
+      sentence: 'Every weekday at 09:00',
+      tz: 'Europe/Madrid',
+      starts_at: 1,
+      template: { title: 'Daily report', description: '', labels: [], assignee_id: null, epic_id: null, complexity: null },
+      paused: false,
+      maker_id: 'u1',
+      created_at: 1,
+      updated_at: 1,
+      from_issue: null,
+    })
+  /** `[recurrence id, project id]` pairs; their events come after the projects', as the log has them. */
+  const withRecurrences = (...made: [string, string][]) => {
+    const base = applyEvents(EMPTY_REPLICA, [
+      joined('u1', 'human'),
+      event('project.created', { id: 'p1', key: 'OPS', name: 'Ops' }),
+      event('project.created', { id: 'p2', key: 'WEB', name: 'Web' }),
+      ...made.map(([id, projectId]) => recurrence(id, projectId)),
+    ])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1', kind: 'human' } as Member })
+    useMenu.setState({ menu: null, lastClosed: null })
+  }
+  afterEach(() => closeMenu())
+
+  it('counts the recurring issues of that project only, shows even at none, and opens the list', () => {
+    const go = vi.fn()
+    setNavigator(go)
+    withRecurrences(['r1', 'p1'], ['r2', 'p1'], ['r3', 'p2'])
+    openProjectMenu('p1', anchor)
+    expect(labels()).toContain('Recurring (2)')
+    pickRow(menu().items.find((i) => i.label === 'Recurring (2)')!.id)
+    expect(go).toHaveBeenCalledWith(path.recurring('p1'))
   })
 })

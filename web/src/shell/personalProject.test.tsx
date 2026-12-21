@@ -70,9 +70,9 @@ describe('the menu of a personal project', () => {
     expect(useIconPicker.getState().open).toBeNull()
   })
 
-  it('offers renaming only, to someone who is not the owner', () => {
+  it('offers renaming and the recurring list only, to someone who is not the owner', () => {
     useSession.setState({ member: { id: 'a1' } as Member })
     openPersonalMenu(useReplica.getState().view.projects.pp!, anchor)
-    expect(useMenu.getState().menu!.items.map((i) => i.id)).toEqual(['rename'])
+    expect(useMenu.getState().menu!.items.map((i) => i.id)).toEqual(['rename', 'recurring'])
   })
 })
