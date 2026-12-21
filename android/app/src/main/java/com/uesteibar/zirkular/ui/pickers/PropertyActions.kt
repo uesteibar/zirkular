@@ -37,7 +37,14 @@ class PropertyActions(
     /** Undo sends the real inverse write, now. */
     private fun inverse(key: String, patch: IssuePatch): () -> Unit = { send({ writes.updateIssue(key, patch) }) }
 
-    fun setStatus(key: String, to: String, note: String? = null, closeSubIssues: Boolean = false, stayNote: String? = null) {
+    fun setStatus(
+        key: String,
+        to: String,
+        note: String? = null,
+        closeSubIssues: Boolean = false,
+        stayNote: String? = null,
+        toast: String? = null,
+    ) {
         val before = issue(key)?.status ?: return
         val subs = if (closeSubIssues) replica.state.value.view.let { r -> com.uesteibar.zirkular.replica.subIssues(r, key).mapNotNull { r.issues[it] } } else emptyList()
         val subsBefore = subs.filter { !com.uesteibar.zirkular.replica.isFinished(it.status) }.associate { it.key to it.status }
@@ -50,6 +57,7 @@ class PropertyActions(
                     subsBefore.forEach { (k, s) -> send({ writes.updateIssue(k, IssuePatch(status = s)) }) }
                 }
                 note != null -> toasts.show("$key moved to ${STATUS_LABEL[to]}", inverse(key, IssuePatch(status = before)))
+                toast != null -> toasts.show(toast, inverse(key, IssuePatch(status = before)))
             }
         }
     }

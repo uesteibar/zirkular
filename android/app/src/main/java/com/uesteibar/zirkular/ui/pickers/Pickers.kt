@@ -338,15 +338,38 @@ private const val MONTHS_IN_YEAR = 12
 
 @Composable
 private fun DuePicker(visible: Boolean, issue: Issue, refused: String?, today: LocalDate, pick: (String?) -> Unit, onDismiss: () -> Unit) {
+    DueDatePickerCard(
+        visible = visible,
+        currentDueDate = issue.dueDate,
+        refused = refused,
+        today = today,
+        onPick = pick,
+        onDismiss = onDismiss,
+    )
+}
+
+/**
+ * Reusable Linear-style due-date picker card shared by [PropertyPickers], the Daily date sheet
+ * ("Pick date…"), and [com.uesteibar.zirkular.ui.newissue.DraftPickers].
+ */
+@Composable
+fun DueDatePickerCard(
+    visible: Boolean,
+    currentDueDate: String?,
+    onPick: (String?) -> Unit,
+    onDismiss: () -> Unit,
+    refused: String? = null,
+    today: LocalDate = LocalDate.now(),
+) {
     var query by remember(visible) { mutableStateOf("") }
-    val start = openOn(issue.dueDate, today)
+    val start = openOn(currentDueDate, today)
     var year by remember(visible) { mutableStateOf(start.first) }
     var month by remember(visible) { mutableStateOf(start.second) }
     val typed = query.trim().takeIf { runCatching { LocalDate.parse(it) }.isSuccess }
     val c = Zk.colors
     ZkPickerCard(visible, "Due date", onDismiss, query, { query = it }, searchPlaceholder = "Type a date, 2026-12-20", autoFocus = false) {
         pickerNotes(refused)
-        if (typed != null) item("typed") { ZkPickerRow("Set to ${dueLabel(typed, today)}", { pick(typed); onDismiss() }, icon = ZkIcons.Calendar) }
+        if (typed != null) item("typed") { ZkPickerRow("Set to ${dueLabel(typed, today)}", { onPick(typed); onDismiss() }, icon = ZkIcons.Calendar) }
         item("month") {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ZkText(monthTitle(year, month), Modifier.weight(1f), style = Zk.type.bodyStrong)
@@ -368,13 +391,13 @@ private fun DuePicker(visible: Boolean, issue: Issue, refused: String?, today: L
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 weeks[w].forEach { day ->
                     Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
-                        if (day != null) DayCell(day, selected = day == issue.dueDate, today = day == isoDay(today)) { pick(day); onDismiss() }
+                        if (day != null) DayCell(day, selected = day == currentDueDate, today = day == isoDay(today)) { onPick(day); onDismiss() }
                     }
                 }
             }
         }
-        if (!issue.dueDate.isNullOrEmpty()) {
-            item("clear") { ZkPickerRow("No due date", { pick(null); onDismiss() }, icon = ZkIcons.X) }
+        if (!currentDueDate.isNullOrEmpty()) {
+            item("clear") { ZkPickerRow("No due date", { onPick(null); onDismiss() }, icon = ZkIcons.X) }
         }
     }
 }

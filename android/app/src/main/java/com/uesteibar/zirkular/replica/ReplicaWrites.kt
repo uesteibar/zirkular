@@ -87,6 +87,7 @@ class ReplicaWrites(
                 put("description", input.description.orEmpty())
                 put("status", status)
                 input.assigneeId?.let { put("assignee_id", it) }
+                input.dueDate?.let { put("due_date", it) }
                 input.complexity?.let { put("complexity", it) }
                 input.labels?.let { list -> put("labels", JsonArray(list.map(::JsonPrimitive))) }
                 put("rank", rank)

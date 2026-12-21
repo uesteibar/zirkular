@@ -98,20 +98,38 @@ class NewIssueDraftTest {
 
     @Test
     fun `the request carries the draft, the trimmed title and only what is set`() {
-        val draft = NewIssueDraft(project = "dock", epic = "e1", status = "waiting", assignee = "bo", complexity = "mid", labels = listOf("x"))
+        val draft = NewIssueDraft(
+            project = "dock",
+            epic = "e1",
+            status = "waiting",
+            assignee = "bo",
+            dueDate = "2026-12-23",
+            complexity = "mid",
+            labels = listOf("x"),
+        )
         val body = draft.toRequest(title = "  Fix it ", description = "text", files = listOf("f1"))
         assertEquals("dock", body.projectId)
         assertEquals("Fix it", body.title)
         assertEquals("waiting", body.status)
         assertEquals("bo", body.assigneeId)
         assertEquals("e1", body.epicId)
+        assertEquals("2026-12-23", body.dueDate)
         assertEquals("mid", body.complexity)
         assertEquals(listOf("x"), body.labels)
         assertEquals(listOf("f1"), body.files)
 
         val bare = NewIssueDraft(project = "dock").toRequest("T", "", emptyList())
         assertNull(bare.assigneeId)
+        assertNull(bare.dueDate)
         assertNull(bare.complexity)
         assertNull(bare.files)
+    }
+
+    @Test
+    fun `startDraft presets dueDate when opened from Daily`() {
+        val fromDaily = startDraft(replica, me = "ana", project = null, onMyIssues = true, dueDate = "2026-12-21")
+        assertEquals("ana-home", fromDaily.project)
+        assertEquals("ana", fromDaily.assignee)
+        assertEquals("2026-12-21", fromDaily.dueDate)
     }
 }

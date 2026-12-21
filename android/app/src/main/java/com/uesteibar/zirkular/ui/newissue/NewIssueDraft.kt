@@ -20,6 +20,7 @@ data class NewIssueDraft(
     val epic: String? = null,
     val status: String = IssueStatus.Todo.wire,
     val assignee: String? = null,
+    val dueDate: String? = null,
     val complexity: String? = null,
     val labels: List<String> = emptyList(),
 ) {
@@ -41,6 +42,7 @@ data class NewIssueDraft(
         status = status,
         assigneeId = assignee,
         epicId = epic,
+        dueDate = dueDate,
         complexity = complexity,
         labels = labels,
         files = files.takeIf { it.isNotEmpty() },
@@ -51,11 +53,23 @@ data class NewIssueDraft(
  * The draft a sheet opens with. The page it opens from names the project; elsewhere the issue goes to the
  * member's personal project, then the oldest one. On My issues it starts assigned to [me].
  */
-fun startDraft(r: Replica, me: String, project: String?, onMyIssues: Boolean, epic: String? = null): NewIssueDraft {
+fun startDraft(
+    r: Replica,
+    me: String,
+    project: String?,
+    onMyIssues: Boolean,
+    epic: String? = null,
+    dueDate: String? = null,
+): NewIssueDraft {
     val fallback = personalProject(r.projects, me)?.id ?: sortedProjects(r).firstOrNull()?.id.orEmpty()
     val chosen = project?.takeIf { it in r.projects } ?: fallback
     val inProject = epic?.takeIf { r.epics[it]?.projectId == chosen }
-    return NewIssueDraft(project = chosen, epic = inProject, assignee = if (onMyIssues) me else null)
+    return NewIssueDraft(
+        project = chosen,
+        epic = inProject,
+        assignee = if (onMyIssues) me else null,
+        dueDate = dueDate,
+    )
 }
 
 fun canCreate(title: String, uploading: Boolean, busy: Boolean): Boolean =

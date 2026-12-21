@@ -29,12 +29,13 @@ import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.pickers.DueDatePickerCard
 import com.uesteibar.zirkular.ui.pickers.newLabelName
 import com.uesteibar.zirkular.ui.theme.Zk
 
 /** The chips of the new-issue sheet that open a picker card. */
 enum class DraftProperty {
-    Project, Status, Assignee, Epic, Complexity, Labels;
+    Project, Status, Assignee, Due, Epic, Complexity, Labels;
 
     /** Whether this picker shows a search field (pickers without one must never take focus). */
     val hasSearchField: Boolean get() = this != Complexity
@@ -60,6 +61,12 @@ fun DraftPickers(
     ProjectCard(open == DraftProperty.Project, draft, r, me, { onDraft(draft.withProject(r, it)) }, onDismiss)
     StatusCard(open == DraftProperty.Status, draft, { onDraft(draft.copy(status = it)) }, onDismiss)
     AssigneeCard(open == DraftProperty.Assignee, draft, r, { onDraft(draft.copy(assignee = it)) }, onDismiss)
+    DueDatePickerCard(
+        visible = open == DraftProperty.Due,
+        currentDueDate = draft.dueDate,
+        onPick = { onDraft(draft.copy(dueDate = it)) },
+        onDismiss = onDismiss,
+    )
     EpicCard(open == DraftProperty.Epic, draft, r, { onDraft(draft.copy(epic = it)) }, onDismiss)
     ComplexityCard(open == DraftProperty.Complexity, draft, { onDraft(draft.copy(complexity = it)) }, onDismiss)
     LabelCard(open == DraftProperty.Labels, draft, labels, { onDraft(draft.withLabelToggled(it)) }, onNewLabel, onDismiss)

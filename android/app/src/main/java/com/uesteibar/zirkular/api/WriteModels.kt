@@ -243,6 +243,7 @@ data class NewIssue(
     val status: String? = null,
     @SerialName("assignee_id") val assigneeId: String? = null,
     @SerialName("epic_id") val epicId: String? = null,
+    @SerialName("due_date") val dueDate: String? = null,
     val complexity: String? = null,
     val labels: List<String>? = null,
     val files: List<String>? = null,

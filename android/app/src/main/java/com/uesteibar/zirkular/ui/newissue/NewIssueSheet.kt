@@ -55,6 +55,7 @@ import com.uesteibar.zirkular.ui.components.ZkSheet
 import com.uesteibar.zirkular.ui.components.ZkSheetHeader
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.daily.newIssueDueChipLabel
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.RichEditor
@@ -74,12 +75,18 @@ import com.uesteibar.zirkular.model.IssueStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 /**
  * Where the sheet was opened from: the page decides the project, the epic and who the issue starts with. Each
  * opening is its own instance, so that what one opening typed is not there in the next.
  */
-class NewIssueOrigin(val project: String? = null, val epic: String? = null, val onMyIssues: Boolean = false)
+class NewIssueOrigin(
+    val project: String? = null,
+    val epic: String? = null,
+    val onMyIssues: Boolean = false,
+    val dueDate: String? = null,
+)
 
 private const val PICTURE_TYPES = "image/*"
 private const val TITLE_PLACEHOLDER = "Issue title"
@@ -115,7 +122,7 @@ fun NewIssueSheet(
     var shown by remember { mutableStateOf(origin) }
     if (origin != null) shown = origin
     val form = shown ?: return
-    var draft by remember(form) { mutableStateOf(startDraft(r, me, form.project, form.onMyIssues, form.epic)) }
+    var draft by remember(form) { mutableStateOf(startDraft(r, me, form.project, form.onMyIssues, form.epic, form.dueDate)) }
     var title by remember(form) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val editor = remember(form) { EditorState("", scope) }
@@ -313,6 +320,7 @@ private fun TitleField(
 private fun ChipTray(draft: NewIssueDraft, r: com.uesteibar.zirkular.replica.Replica, extra: List<String>, open: (DraftProperty) -> Unit) {
     val assignee = draft.assignee?.let { r.members[it] }
     val epic = draft.epic?.let { r.epics[it] }
+    val today = remember { LocalDate.now() }
     ZkChipTray {
         ZkChip(
             { open(DraftProperty.Status) },
@@ -325,6 +333,12 @@ private fun ChipTray(draft: NewIssueDraft, r: com.uesteibar.zirkular.replica.Rep
             icon = ZkIcons.UserRound.takeIf { assignee == null },
             leading = assignee?.let { { ZkAvatar(it, size = 16.dp) } },
             placeholder = assignee == null,
+        )
+        ZkChip(
+            { open(DraftProperty.Due) },
+            label = draft.dueDate?.let { newIssueDueChipLabel(it, today) } ?: "Due date",
+            icon = ZkIcons.Calendar,
+            placeholder = draft.dueDate == null,
         )
         ZkChip({ open(DraftProperty.Epic) }, label = epic?.name ?: "Epic", icon = ZkIcons.Layers, placeholder = epic == null)
         ZkChip(
