@@ -148,6 +148,78 @@ pub struct Project {
     /// it always shows the lock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// The workspace it belongs to. Not part of its JSON: an event says it in
+    /// `Event::workspace_id`, and the REST edge names it by slug.
+    #[serde(skip)]
+    pub workspace_id: WorkspaceId,
+}
+
+pub type WorkspaceId = String;
+
+/// A workspace: it owns projects, labels, memberships and invite and connect codes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Workspace {
+    pub id: WorkspaceId,
+    pub name: String,
+    /// Names the workspace in a URL and in `workspace` fields. Unique on the instance.
+    pub slug: String,
+    pub created_at: i64,
+}
+
+/// What a member may do in a workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceRole {
+    Owner,
+    Member,
+}
+
+impl WorkspaceRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WorkspaceRole::Owner => "owner",
+            WorkspaceRole::Member => "member",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "owner" => Some(WorkspaceRole::Owner),
+            "member" => Some(WorkspaceRole::Member),
+            _ => None,
+        }
+    }
+}
+
+/// A workspace as one of its members sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MyWorkspace {
+    pub id: WorkspaceId,
+    pub slug: String,
+    pub name: String,
+    /// The reader's own role.
+    pub role: WorkspaceRole,
+    /// Everyone else in it is a plain member.
+    pub owners: Vec<MemberId>,
+}
+
+/// An issue label. Its workspace is named by slug.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Label {
+    pub name: String,
+    pub workspace: String,
+    #[serde(skip)]
+    pub workspace_id: WorkspaceId,
+}
+
+/// An account in a workspace, now or before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Membership {
+    pub workspace_id: WorkspaceId,
+    pub member_id: MemberId,
+    pub role: WorkspaceRole,
+    pub joined_at: i64,
+    pub ended_at: Option<i64>,
 }
 
 /// Which agents can use a project. A shared project starts open to all of
@@ -564,6 +636,8 @@ impl CodeKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Code {
     pub kind: CodeKind,
+    /// The workspace an invite or connect code lets in to. A pairing code has none.
+    pub workspace_id: Option<WorkspaceId>,
     /// A member id, or `system` for the operator CLI.
     pub created_by: String,
     pub created_at: i64,
@@ -1452,6 +1526,10 @@ pub struct Event {
     pub kind: String,
     pub issue_key: Option<String>,
     pub payload: Value,
+    /// The workspace, only where no project says it (`workspace.*`,
+    /// `label.created`, `inbox.marked`, `project.created`).
+    #[serde(skip)]
+    pub workspace_id: Option<WorkspaceId>,
 }
 
 /// An event before the log assigns its `seq`.
@@ -1462,4 +1540,13 @@ pub struct NewEvent {
     pub kind: String,
     pub issue_key: Option<String>,
     pub payload: Value,
+    /// See `Event::workspace_id`.
+    pub workspace_id: Option<WorkspaceId>,
+}
+
+impl NewEvent {
+    pub fn in_workspace(mut self, id: &str) -> NewEvent {
+        self.workspace_id = Some(id.to_string());
+        self
+    }
 }

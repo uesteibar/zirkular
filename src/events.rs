@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{
     AgentAccess, Comment, Complexity, Epic, EpicId, InboxMark, Issue, IssueFile, IssueKey,
     IssueLink, Kind, LinkKind, MemberId, Mention, Project, ProjectId, Recurrence, RecurrenceId,
-    ReleaseReason, Request, Status,
+    ReleaseReason, Request, Status, WorkspaceId, WorkspaceRole,
 };
 use crate::recur::RuleKind;
 
@@ -57,6 +57,49 @@ pub const RECURRENCE_RESTORED: &str = "recurrence.restored";
 /// A human changed their push settings. The payload is the whole
 /// `NotificationSettings` after the change; only the actor ever sees it.
 pub const NOTIFICATIONS_UPDATED: &str = "notifications.updated";
+pub const WORKSPACE_CREATED: &str = "workspace.created";
+pub const WORKSPACE_UPDATED: &str = "workspace.updated";
+/// Someone joined a workspace, or came back to it.
+pub const WORKSPACE_MEMBER_ADDED: &str = "workspace.member_added";
+pub const WORKSPACE_ROLE_CHANGED: &str = "workspace.role_changed";
+pub const WORKSPACE_MEMBER_REMOVED: &str = "workspace.member_removed";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceCreated {
+    pub id: WorkspaceId,
+    pub name: String,
+    pub slug: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceUpdated {
+    pub id: WorkspaceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slug: Option<Change>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceMemberAdded {
+    pub id: WorkspaceId,
+    pub member: MemberId,
+    pub role: WorkspaceRole,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRoleChanged {
+    pub id: WorkspaceId,
+    pub member: MemberId,
+    pub from: WorkspaceRole,
+    pub to: WorkspaceRole,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceMemberRemoved {
+    pub id: WorkspaceId,
+    pub member: MemberId,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberJoined {

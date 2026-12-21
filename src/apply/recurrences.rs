@@ -397,6 +397,7 @@ pub(super) fn create_copy(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
     };
     // The copy is the maker's, as if they had made it at the period's time.
     let event = NewEvent {
+        workspace_id: None,
         at: now,
         actor: recurrence.maker_id.clone(),
         kind: events::ISSUE_CREATED.to_string(),

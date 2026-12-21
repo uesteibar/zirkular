@@ -177,6 +177,7 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
             return Err(e);
         }
         decision.events.push(NewEvent {
+            workspace_id: None,
             at: now,
             actor: member.id,
             kind: events::PROJECT_CREATED.into(),

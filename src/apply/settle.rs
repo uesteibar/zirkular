@@ -83,6 +83,7 @@ pub(super) fn settle_text(tx: &mut dyn Tx, who: &Who, now: i64) -> Result<Decisi
         events.push((
             through,
             NewEvent {
+                workspace_id: None,
                 at: now,
                 actor: last.actor.clone(),
                 kind: events::ISSUE_TEXT_SETTLED.to_string(),

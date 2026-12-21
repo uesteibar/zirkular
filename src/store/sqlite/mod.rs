@@ -6,6 +6,7 @@ mod push;
 mod queue;
 mod read;
 mod scope;
+mod workspaces;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -60,12 +61,17 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (26, include_str!("migrations/0026_push.sql")),
     (27, include_str!("migrations/0027_recurrences.sql")),
     (28, include_str!("migrations/0028_deleted_recurrences.sql")),
+    (29, include_str!("migrations/0029_workspaces.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
 /// every event of a project names it in `events.scope`, so the events written
 /// before get theirs from the log once.
 const AGENT_ACCESS: i64 = 13;
+
+/// The migration that made the instance hold several workspaces: what is there
+/// becomes the first one.
+const WORKSPACES: i64 = 29;
 
 /// The migration that made requests decisions: old rows are converted.
 const DECISIONS_VERSION: i64 = 15;
@@ -76,7 +82,7 @@ const MENTION_INDEX_VERSION: i64 = 9;
 
 const MEMBER_COLUMNS: &str =
     "id, kind, name, short, avatar, email, role, created_at, revoked_at, avatar_image";
-const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload";
+const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload, workspace_id";
 const DEVICE_COLUMNS: &str =
     "d.id, d.member_id, d.name, d.platform, d.created_at, d.last_used_at, d.revoked_at,
      EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.device_id = d.id)";
@@ -180,6 +186,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         if *version == DECISIONS_VERSION {
             read::convert_legacy_requests(&tx)?;
         }
+        if *version == WORKSPACES {
+            workspaces::backfill(&tx, crate::now_ms())?;
+        }
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![version, crate::now_ms()],
@@ -232,6 +241,7 @@ fn event_from_row(r: &Row) -> rusqlite::Result<Event> {
         payload: crate::decision::legacy::upcast(&kind, payload),
         kind,
         issue_key: r.get(4)?,
+        workspace_id: r.get(6)?,
     })
 }
 
@@ -249,21 +259,31 @@ fn find_member(conn: &Connection, where_clause: &str, arg: &str) -> Result<Optio
     Ok(conn.query_row(&sql, [arg], member_from_row).optional()?)
 }
 
-/// Write an event to the log, stamped with the personal project it belongs to.
+/// Write an event to the log, stamped with the project it belongs to.
 fn append_event(conn: &Connection, e: NewEvent) -> Result<Event> {
     let scope = scope::scope_of(conn, &e.kind, e.issue_key.as_deref(), &e.payload)?;
-    conn.execute(
-        "INSERT INTO events (at, actor, kind, issue_key, payload, scope)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            e.at,
-            e.actor,
-            e.kind,
-            e.issue_key,
-            serde_json::to_string(&e.payload)?,
-            scope
-        ],
-    )?;
+    let payload = serde_json::to_string(&e.payload)?;
+    match &e.workspace_id {
+        // The backfill of version 8 appends before the column exists.
+        None => conn.execute(
+            "INSERT INTO events (at, actor, kind, issue_key, payload, scope)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![e.at, e.actor, e.kind, e.issue_key, payload, scope],
+        )?,
+        Some(workspace) => conn.execute(
+            "INSERT INTO events (at, actor, kind, issue_key, payload, scope, workspace_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                e.at,
+                e.actor,
+                e.kind,
+                e.issue_key,
+                payload,
+                scope,
+                workspace
+            ],
+        )?,
+    };
     Ok(Event {
         seq: conn.last_insert_rowid(),
         at: e.at,
@@ -271,6 +291,7 @@ fn append_event(conn: &Connection, e: NewEvent) -> Result<Event> {
         kind: e.kind,
         issue_key: e.issue_key,
         payload: e.payload,
+        workspace_id: e.workspace_id,
     })
 }
 
@@ -444,14 +465,16 @@ impl Tx for SqliteTx<'_> {
             }
             Effect::IssueCode { code_hash, code } => {
                 conn.execute(
-                    "INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO codes
+                       (code_hash, kind, created_by, created_at, expires_at, workspace_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         code_hash,
                         code.kind.as_str(),
                         code.created_by,
                         code.created_at,
-                        code.expires_at
+                        code.expires_at,
+                        code.workspace_id
                     ],
                 )?;
             }

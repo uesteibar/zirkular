@@ -124,6 +124,7 @@ mod tests {
 
     fn edit(seq: i64, at: i64, actor: &str, key: &str, field: &str, from: &str, to: &str) -> Event {
         Event {
+            workspace_id: None,
             seq,
             at,
             actor: actor.into(),
@@ -135,6 +136,7 @@ mod tests {
 
     fn comment(seq: i64, at: i64, actor: &str, key: &str) -> Event {
         Event {
+            workspace_id: None,
             seq,
             at,
             actor: actor.into(),

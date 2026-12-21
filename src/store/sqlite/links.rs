@@ -143,6 +143,7 @@ pub fn backfill_mentions(conn: &Connection) -> Result<()> {
                 kind: r.get(3)?,
                 issue_key: r.get(4)?,
                 payload: serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null),
+                workspace_id: None,
             })
         },
     )?;

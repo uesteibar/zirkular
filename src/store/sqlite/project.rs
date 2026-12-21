@@ -10,6 +10,8 @@ use crate::events::{
     MemberRevoked, MemberUpdated, ProjectAgent, ProjectAgentAccess, ProjectCreated, ProjectDeleted,
     ProjectRestored, ProjectUpdated, RecurrenceCreated, RecurrenceUpdated, RequestAnswered,
     RequestCreated, RequestReopened, RequestResolved, ResolveOutcome, TextSettled,
+    WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved, WorkspaceRoleChanged,
+    WorkspaceUpdated,
 };
 use crate::model::{
     AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, Recurrence,
@@ -36,6 +38,8 @@ pub const PROJECTION_TABLES: &[&str] = &[
     "project_agents",
     "deleted_projects",
     "projects",
+    "memberships",
+    "workspaces",
     "members",
 ];
 
@@ -93,13 +97,64 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 params![event.at, p.id],
             )?;
         }
+        events::WORKSPACE_CREATED => {
+            let p: WorkspaceCreated = serde_json::from_value(event.payload.clone())?;
+            conn.execute(
+                "INSERT INTO workspaces (id, name, slug, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![p.id, p.name, p.slug, event.at],
+            )?;
+        }
+        events::WORKSPACE_UPDATED => {
+            let p: WorkspaceUpdated = serde_json::from_value(event.payload.clone())?;
+            for (column, change) in [("name", &p.name), ("slug", &p.slug)] {
+                if let Some(Change { to, .. }) = change {
+                    // `column` comes from the fixed list above, never from input.
+                    conn.execute(
+                        &format!("UPDATE workspaces SET {column} = ?1 WHERE id = ?2"),
+                        params![to, p.id],
+                    )?;
+                }
+            }
+        }
+        events::WORKSPACE_MEMBER_ADDED => {
+            let p: WorkspaceMemberAdded = serde_json::from_value(event.payload.clone())?;
+            conn.execute(
+                "INSERT INTO memberships (workspace_id, member_id, role, joined_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (workspace_id, member_id) DO UPDATE
+                   SET role = excluded.role, joined_at = excluded.joined_at, ended_at = NULL",
+                params![p.id, p.member, p.role.as_str(), event.at],
+            )?;
+        }
+        events::WORKSPACE_ROLE_CHANGED => {
+            let p: WorkspaceRoleChanged = serde_json::from_value(event.payload.clone())?;
+            conn.execute(
+                "UPDATE memberships SET role = ?1 WHERE workspace_id = ?2 AND member_id = ?3",
+                params![p.to.as_str(), p.id, p.member],
+            )?;
+        }
+        events::WORKSPACE_MEMBER_REMOVED => {
+            let p: WorkspaceMemberRemoved = serde_json::from_value(event.payload.clone())?;
+            conn.execute(
+                "UPDATE memberships SET ended_at = ?1 WHERE workspace_id = ?2 AND member_id = ?3",
+                params![event.at, p.id, p.member],
+            )?;
+        }
         events::PROJECT_CREATED => {
             let p: ProjectCreated = serde_json::from_value(event.payload.clone())?;
             // A personal project starts closed to agents, a shared one open to all.
             conn.execute(
-                "INSERT INTO projects (id, key, name, created_at, owner_id, agents_restricted)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5 IS NOT NULL)",
-                params![p.id, p.key, p.name, event.at, p.owner_id],
+                "INSERT INTO projects
+                   (id, key, name, created_at, owner_id, agents_restricted, workspace_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5 IS NOT NULL, ?6)",
+                params![
+                    p.id,
+                    p.key,
+                    p.name,
+                    event.at,
+                    p.owner_id,
+                    event.workspace_id
+                ],
             )?;
         }
         events::PROJECT_AGENT_ACCESS => {
@@ -164,8 +219,9 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             conn.execute("DELETE FROM epics WHERE project_id = ?1", params![p.id])?;
             // Who could see it stays, for its events: `project_agents` keeps its rows.
             conn.execute(
-                "INSERT OR REPLACE INTO deleted_projects (id, owner_id, agents_restricted)
-                 SELECT id, owner_id, agents_restricted FROM projects WHERE id = ?1",
+                "INSERT OR REPLACE INTO deleted_projects
+                   (id, owner_id, agents_restricted, workspace_id)
+                 SELECT id, owner_id, agents_restricted, workspace_id FROM projects WHERE id = ?1",
                 params![p.id],
             )?;
             conn.execute("DELETE FROM projects WHERE id = ?1", params![p.id])?;
@@ -174,8 +230,10 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             let p: ProjectRestored = serde_json::from_value(event.payload.clone())?;
             let project = &p.contents.project;
             conn.execute(
-                "INSERT INTO projects (id, key, name, next_number, created_at, owner_id, agents_restricted, icon)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO projects
+                   (id, key, name, next_number, created_at, owner_id, agents_restricted, icon, workspace_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                         (SELECT workspace_id FROM deleted_projects WHERE id = ?1))",
                 params![
                     project.id,
                     project.key,
@@ -307,8 +365,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         events::LABEL_CREATED => {
             let p: LabelCreated = serde_json::from_value(event.payload.clone())?;
             conn.execute(
-                "INSERT INTO labels (name, created_at) VALUES (?1, ?2)",
-                params![p.name, event.at],
+                "INSERT INTO labels (name, created_at, workspace_id) VALUES (?1, ?2, ?3)",
+                params![p.name, event.at, event.workspace_id],
             )?;
         }
         events::ISSUE_CREATED => {

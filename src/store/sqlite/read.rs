@@ -19,7 +19,8 @@ use crate::store::{AssigneeFilter, IssueFilter, ParentFilter, RequestFilter};
 
 const PROJECT_COLUMNS: &str = "id, key, name, next_number, created_at, owner_id, agents_restricted,
     icon, (SELECT json_group_array(member_id) FROM
-       (SELECT member_id FROM project_agents a WHERE a.project_id = projects.id ORDER BY position))";
+       (SELECT member_id FROM project_agents a WHERE a.project_id = projects.id ORDER BY position)),
+    workspace_id";
 const EPIC_COLUMNS: &str = "id, project_id, name, description, created_at, archived";
 
 fn project_from_row(r: &Row) -> rusqlite::Result<Project> {
@@ -37,6 +38,7 @@ fn project_from_row(r: &Row) -> rusqlite::Result<Project> {
         },
         icon: r.get(7)?,
         agents: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
+        workspace_id: r.get::<_, Option<_>>(9)?.unwrap_or_default(),
     })
 }
 
@@ -651,7 +653,7 @@ pub fn convert_legacy_requests(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-const CODE_COLUMNS: &str = "kind, created_by, created_at, expires_at, used_at";
+const CODE_COLUMNS: &str = "kind, created_by, created_at, expires_at, used_at, workspace_id";
 
 fn code_from_row(r: &Row) -> rusqlite::Result<Code> {
     let kind: String = r.get(0)?;
@@ -661,6 +663,7 @@ fn code_from_row(r: &Row) -> rusqlite::Result<Code> {
         created_at: r.get(2)?,
         expires_at: r.get(3)?,
         used_at: r.get(4)?,
+        workspace_id: r.get(5)?,
     })
 }
 
@@ -675,7 +678,7 @@ pub fn codes(conn: &Connection) -> Result<Vec<(String, Code)>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {CODE_COLUMNS}, code_hash FROM codes ORDER BY rowid"
     ))?;
-    let rows = stmt.query_map([], |r| Ok((r.get(5)?, code_from_row(r)?)))?;
+    let rows = stmt.query_map([], |r| Ok((r.get(6)?, code_from_row(r)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

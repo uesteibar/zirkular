@@ -120,6 +120,7 @@ impl Who {
         payload: &P,
     ) -> Result<NewEvent> {
         Ok(NewEvent {
+            workspace_id: None,
             at: now,
             actor: self.id.clone(),
             kind: kind.to_string(),
@@ -874,6 +875,7 @@ mod tests {
         store
             .transact(&mut |tx| {
                 let event = tx.append(NewEvent {
+                    workspace_id: None,
                     at: 2,
                     actor: other.clone(),
                     kind: MEMBER_UPDATED.into(),
@@ -927,6 +929,7 @@ mod tests {
         store
             .transact(&mut |tx| {
                 let event = tx.append(NewEvent {
+                    workspace_id: None,
                     at: 1,
                     actor: "system".into(),
                     kind: MEMBER_JOINED.into(),

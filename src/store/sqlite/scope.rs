@@ -254,6 +254,7 @@ pub fn backfill_personal_projects(conn: &Connection, now: i64) -> Result<()> {
         append_event(
             conn,
             NewEvent {
+                workspace_id: None,
                 at: now,
                 actor: id.clone(),
                 kind: events::PROJECT_CREATED.into(),

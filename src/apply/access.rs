@@ -20,6 +20,7 @@ pub(super) fn create_code(
         return Err(Error::Invalid("code hash is required".into()));
     }
     let code = Code {
+        workspace_id: None,
         kind,
         created_by: who.id.clone(),
         created_at: now,
