@@ -80,6 +80,7 @@ fun ProjectsScreen(
     onOpenEpic: (projectId: String, epicId: String) -> Unit,
     onOpenProjectAgents: (String) -> Unit,
     onOpenArchivedEpics: (String) -> Unit,
+    onOpenRecurring: (String) -> Unit = {},
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val localScope = rememberCoroutineScope()
@@ -159,6 +160,7 @@ fun ProjectsScreen(
                                 mgmt = mgmt,
                                 onOpenProjectAgents = onOpenProjectAgents,
                                 onOpenArchivedEpics = onOpenArchivedEpics,
+                                onOpenRecurring = onOpenRecurring,
                             )
                         },
                         onEpicAction = { epic, action ->
@@ -207,6 +209,7 @@ fun ProjectsScreen(
                                     mgmt = mgmt,
                                     onOpenProjectAgents = onOpenProjectAgents,
                                     onOpenArchivedEpics = onOpenArchivedEpics,
+                                    onOpenRecurring = onOpenRecurring,
                                 )
                             },
                             onEpicAction = { epic, action ->
@@ -458,12 +461,14 @@ internal fun handleProjectMenuAction(
     mgmt: ProjectManagementState,
     onOpenProjectAgents: (String) -> Unit,
     onOpenArchivedEpics: (String) -> Unit,
+    onOpenRecurring: (String) -> Unit,
 ) {
     when (action) {
         ProjectMenuAction.Rename -> mgmt.renamingProjectId = project.id
         ProjectMenuAction.ChangeIcon -> mgmt.pickingIconProjectId = project.id
         ProjectMenuAction.AgentAccess -> onOpenProjectAgents(project.id)
         ProjectMenuAction.NewEpic -> mgmt.creatingEpicProjectId = project.id
+        ProjectMenuAction.Recurring -> onOpenRecurring(project.id)
         ProjectMenuAction.ArchivedEpics -> onOpenArchivedEpics(project.id)
         ProjectMenuAction.Delete -> mgmt.deletingProjectId = project.id
     }

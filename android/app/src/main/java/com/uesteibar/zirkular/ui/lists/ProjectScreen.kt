@@ -114,6 +114,7 @@ fun ProjectScreen(
     writeScope: CoroutineScope? = null,
     onOpenProjectAgents: (String) -> Unit = {},
     onOpenArchivedEpics: (String) -> Unit = {},
+    onOpenRecurring: (String) -> Unit = {},
     onProjectDeleted: () -> Unit = onBack,
     highlightedIssueKey: String? = null,
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
@@ -226,6 +227,7 @@ fun ProjectScreen(
                     actions = projectActions,
                     onOpenProjectAgents = onOpenProjectAgents,
                     onOpenArchivedEpics = onOpenArchivedEpics,
+                    onOpenRecurring = onOpenRecurring,
                     onLeaveEpic = { onSelectEpic(null) },
                 )
             }

@@ -10,6 +10,7 @@ import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.archivedEpics
+import com.uesteibar.zirkular.replica.projectRecurrences
 import com.uesteibar.zirkular.replica.choosesAgents
 import com.uesteibar.zirkular.replica.isPersonal
 import com.uesteibar.zirkular.replica.projectIssues
@@ -26,6 +27,7 @@ enum class ProjectMenuAction {
     ChangeIcon,
     AgentAccess,
     NewEpic,
+    Recurring,
     ArchivedEpics,
     Delete,
 }
@@ -63,6 +65,8 @@ fun projectMenuEntries(replica: Replica, project: Project, me: Member?): List<Pr
             add(ProjectMenuEntry(ProjectMenuAction.AgentAccess, "Agent access", requiresWrite = false))
         }
         add(ProjectMenuEntry(ProjectMenuAction.NewEpic, "New epic", requiresWrite = true))
+        // Shown at 0 too, so a member finds where recurring issues live.
+        add(ProjectMenuEntry(ProjectMenuAction.Recurring, "Recurring (${projectRecurrences(replica, project.id).size})", requiresWrite = false))
         if (archivedCount > 0) {
             add(ProjectMenuEntry(ProjectMenuAction.ArchivedEpics, "Archived epics ($archivedCount)", requiresWrite = false))
         }

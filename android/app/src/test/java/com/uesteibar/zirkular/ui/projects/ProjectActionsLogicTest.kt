@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.uesteibar.zirkular.replica.newRecurrence
 
 class ProjectActionsLogicTest {
     private val human = Member(
@@ -52,10 +53,10 @@ class ProjectActionsLogicTest {
             projects = mapOf(shared.id to shared),
         )
         val humanLabels = projectMenuEntries(replica, shared, human).map { it.label }
-        assertEquals(listOf("Rename", "Change icon…", "Agent access", "New epic", "Delete project…"), humanLabels)
+        assertEquals(listOf("Rename", "Change icon…", "Agent access", "New epic", "Recurring (0)", "Delete project…"), humanLabels)
 
         val agentLabels = projectMenuEntries(replica, shared, agent).map { it.label }
-        assertEquals(listOf("Rename", "Change icon…", "New epic", "Delete project…"), agentLabels)
+        assertEquals(listOf("Rename", "Change icon…", "New epic", "Recurring (0)", "Delete project…"), agentLabels)
     }
 
     @Test
@@ -65,7 +66,7 @@ class ProjectActionsLogicTest {
             projects = mapOf(personal.id to personal),
         )
         val labels = projectMenuEntries(replica, personal, human).map { it.label }
-        assertEquals(listOf("Rename", "Agent access", "New epic"), labels)
+        assertEquals(listOf("Rename", "Agent access", "New epic", "Recurring (0)"), labels)
         assertFalse("Change icon…" in labels)
         assertFalse("Delete project…" in labels)
     }
@@ -84,6 +85,17 @@ class ProjectActionsLogicTest {
         )
         val item = projectMenuEntries(withArchived, shared, human).first { it.action == ProjectMenuAction.ArchivedEpics }
         assertEquals("Archived epics (1)", item.label)
+    }
+
+    @Test
+    fun projectMenuCountsItsRecurringIssuesEvenAtZero() {
+        val replica = Replica(
+            projects = mapOf(shared.id to shared),
+            recurrences = mapOf("r1" to newRecurrence("r1", shared.id), "r2" to newRecurrence("r2", "elsewhere")),
+        )
+        val item = projectMenuEntries(replica, shared, human).first { it.action == ProjectMenuAction.Recurring }
+        assertEquals("Recurring (1)", item.label)
+        assertFalse(item.requiresWrite)
     }
 
     @Test

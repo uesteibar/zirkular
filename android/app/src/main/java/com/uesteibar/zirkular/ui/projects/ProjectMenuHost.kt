@@ -294,6 +294,7 @@ private fun projectMenuIcon(action: ProjectMenuAction): ImageVector = when (acti
     ProjectMenuAction.ChangeIcon -> ZkIcons.Shapes
     ProjectMenuAction.AgentAccess -> ZkIcons.Plug
     ProjectMenuAction.NewEpic -> ZkIcons.Layers
+    ProjectMenuAction.Recurring -> ZkIcons.Repeat
     ProjectMenuAction.ArchivedEpics -> ZkIcons.Archive
     ProjectMenuAction.Delete -> ZkIcons.Trash2
 }
@@ -321,6 +322,7 @@ fun ProjectPageMenu(
     actions: ProjectActions,
     onOpenProjectAgents: (String) -> Unit,
     onOpenArchivedEpics: (String) -> Unit,
+    onOpenRecurring: (String) -> Unit,
     onLeaveEpic: () -> Unit,
 ) {
     if (epic != null) {
@@ -342,7 +344,7 @@ fun ProjectPageMenu(
             me = me,
             writeRefusedReason = writeRefusedReason,
             onAction = { action ->
-                handleProjectMenuAction(action, project, mgmt, onOpenProjectAgents, onOpenArchivedEpics)
+                handleProjectMenuAction(action, project, mgmt, onOpenProjectAgents, onOpenArchivedEpics, onOpenRecurring)
             },
         )
     }

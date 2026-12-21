@@ -100,6 +100,11 @@ import com.uesteibar.zirkular.ui.issue.IssueScreen
 import com.uesteibar.zirkular.ui.recurring.OPEN_LABEL
 import com.uesteibar.zirkular.ui.recurring.RecurrenceReads
 import com.uesteibar.zirkular.ui.recurring.recurringCreatedMessage
+import com.uesteibar.zirkular.ui.recurring.RECURRING_LIST_ROUTE
+import com.uesteibar.zirkular.ui.recurring.RECURRING_ROUTE
+import com.uesteibar.zirkular.ui.recurring.RecurringListScreen
+import com.uesteibar.zirkular.ui.recurring.RecurringScreen
+import com.uesteibar.zirkular.ui.recurring.recurringListRoute
 import com.uesteibar.zirkular.ui.recurring.recurringRoute
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
@@ -409,6 +414,7 @@ fun Shell(
                                     onOpenEpic = { pid, eid -> nav.navigate("project/$pid/epic/$eid") },
                                     onOpenProjectAgents = { id -> nav.navigate("project/$id/agents") },
                                     onOpenArchivedEpics = { id -> nav.navigate("project/$id/archived") },
+                                    onOpenRecurring = { id -> nav.navigate(recurringListRoute(id)) },
                                 )
                                 Place.Search -> SearchScreen(
                                     meId = session.member.id,
@@ -537,6 +543,7 @@ fun Shell(
                             writeScope = scope,
                             onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
                             onOpenArchivedEpics = { pid -> nav.navigate("project/$pid/archived") },
+                            onOpenRecurring = { pid -> nav.navigate(recurringListRoute(pid)) },
                             onProjectDeleted = {
                                 if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
                                     nav.goTo(Place.Projects)
@@ -582,6 +589,7 @@ fun Shell(
                             writeScope = scope,
                             onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
                             onOpenArchivedEpics = { pid -> nav.navigate("project/$pid/archived") },
+                            onOpenRecurring = { pid -> nav.navigate(recurringListRoute(pid)) },
                             onProjectDeleted = {
                                 if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
                                     nav.goTo(Place.Projects)
@@ -609,6 +617,47 @@ fun Shell(
                                     nav.navigate("project/$pid") { launchSingleTop = true }
                                 }
                             },
+                        )
+                    }
+                    composable(
+                        route = RECURRING_LIST_ROUTE,
+                        arguments = listOf(navArgument("id") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val id = backStackEntry.arguments?.getString("id").orEmpty()
+                        RecurringListScreen(
+                            projectId = id,
+                            replica = replica,
+                            writes = writes,
+                            reads = recurrenceReads,
+                            toaster = toastState.asToaster(),
+                            writeScope = scope,
+                            onBack = { nav.popBackStack() },
+                            onOpenProject = { pid ->
+                                if (!nav.popBackStack("project/$pid", inclusive = false)) {
+                                    nav.navigate("project/$pid") { launchSingleTop = true }
+                                }
+                            },
+                            onOpenRecurring = { pid, rid -> nav.navigate(recurringRoute(pid, rid)) },
+                            onNewRecurring = { pid -> newIssue = NewIssueOrigin(project = pid, repeatFirst = true) },
+                        )
+                    }
+                    composable(
+                        route = RECURRING_ROUTE,
+                        arguments = listOf(
+                            navArgument("id") { type = NavType.StringType },
+                            navArgument("recurrenceId") { type = NavType.StringType },
+                        ),
+                    ) { backStackEntry ->
+                        RecurringScreen(
+                            projectId = backStackEntry.arguments?.getString("id").orEmpty(),
+                            id = backStackEntry.arguments?.getString("recurrenceId").orEmpty(),
+                            replica = replica,
+                            writes = writes,
+                            reads = recurrenceReads,
+                            toaster = toastState.asToaster(),
+                            writeScope = scope,
+                            onBack = { nav.popBackStack() },
+                            onOpenIssue = { key -> nav.navigate("issue/$key") },
                         )
                     }
                     composable(
