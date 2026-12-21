@@ -23,9 +23,11 @@ import com.uesteibar.zirkular.session.SessionStore
 import com.uesteibar.zirkular.session.layoutPrefKey
 import com.uesteibar.zirkular.session.sanitizeLayoutForPage
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
+import com.uesteibar.zirkular.ui.shell.ShellLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -84,6 +86,12 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     /** The key of an issue a `zirkular://issue/KEY` link asks for, until the shell opens it. */
     val pendingIssue = MutableStateFlow<String?>(null)
 
+    /** The screen a widget's `zirkular://daily` or `zirkular://new-issue` link asks for, until the shell opens it. */
+    val pendingShellLink = MutableStateFlow<ShellLink?>(null)
+
+    /** Messages from writes made outside any screen (a widget's check), shown as a toast while the app is in front. */
+    val notices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
+
     override fun onCreate() {
         super.onCreate()
         registerForegroundObserver()
@@ -138,5 +146,6 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         const val LAYOUT_PREFS_FILE = "layout_prefs"
         const val KEY_ALIAS = "zirkular.session"
         const val REPLICA_DIR = "replica"
+        const val NOTICE_BUFFER = 4
     }
 }

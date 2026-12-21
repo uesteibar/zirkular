@@ -26,6 +26,7 @@ fun AppRoot(app: ZirkularApp) {
     val state by app.sessions.state.collectAsStateWithLifecycle()
     val link by app.pendingLink.collectAsStateWithLifecycle()
     val issueLink by app.pendingIssue.collectAsStateWithLifecycle()
+    val shellLink by app.pendingShellLink.collectAsStateWithLifecycle()
     ZkOverlayHost {
         Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
             when (val s = state) {
@@ -58,6 +59,9 @@ fun AppRoot(app: ZirkularApp) {
                             onSignOut = { app.scope.launch { app.sessions.signOut() } },
                             openIssue = issueLink,
                             onIssueOpened = { app.pendingIssue.value = null },
+                            openLink = shellLink,
+                            onLinkOpened = { app.pendingShellLink.value = null },
+                            notices = app.notices,
                         )
                     }
                     PairLinkSheet(links)

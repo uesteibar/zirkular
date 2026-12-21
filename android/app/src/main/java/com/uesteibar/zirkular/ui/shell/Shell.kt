@@ -27,7 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -43,6 +46,7 @@ import com.uesteibar.zirkular.gallery.ComponentsGallery
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
+import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
@@ -67,6 +71,7 @@ import com.uesteibar.zirkular.ui.inbox.previousMark
 import com.uesteibar.zirkular.ui.inbox.unreadMark
 import com.uesteibar.zirkular.ui.ctxmenu.IssueContextMenuHost
 import com.uesteibar.zirkular.ui.ctxmenu.rememberIssueContextMenuState
+import com.uesteibar.zirkular.ui.lists.MY_SCOPE
 import com.uesteibar.zirkular.ui.pickers.asToaster
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -93,8 +98,11 @@ import com.uesteibar.zirkular.ui.issue.IssueNavTargets
 import com.uesteibar.zirkular.ui.issue.IssueScreen
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
+import java.time.LocalDate
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 private val ISSUE_TOAST_CLEARANCE = 84.dp
@@ -112,6 +120,9 @@ fun Shell(
     onPersistLayout: (String, ProjectLayout) -> Unit = { _, _ -> },
     openIssue: String? = null,
     onIssueOpened: () -> Unit = {},
+    openLink: ShellLink? = null,
+    onLinkOpened: () -> Unit = {},
+    notices: Flow<String> = emptyFlow(),
 ) {
     val nav = rememberNavController()
     val uri = LocalUriHandler.current
@@ -211,6 +222,21 @@ fun Shell(
         if (openIssue != null) {
             open(issueRoute(openIssue))
             onIssueOpened()
+        }
+    }
+    LaunchedEffect(openLink) {
+        val link = openLink ?: return@LaunchedEffect
+        val today = LocalDate.now()
+        nav.goTo(Place.MyIssues)
+        listsUi.selectLayout(MY_SCOPE, ProjectLayout.Daily)
+        listsUi.selectDailyDay(MY_SCOPE, today)
+        if (link == ShellLink.NewIssueToday) newIssue = NewIssueOrigin(onMyIssues = true, dueDate = isoDay(today))
+        onLinkOpened()
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(notices, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            notices.collect { toastState.show(it) }
         }
     }
 
