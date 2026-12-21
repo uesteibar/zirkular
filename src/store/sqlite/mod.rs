@@ -23,9 +23,9 @@ use crate::error::Result;
 use crate::events::{self, IssueSlice};
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
-    Kind, LaneEntry, Member, Mention, NewEvent, NewPushSubscription, NotificationSettings,
-    OpenItem, PendingAction, PendingFile, Platform, Project, PushIssue, PushSubscription,
-    Recurrence, Request, Status,
+    Kind, Label, LaneEntry, Member, Membership, Mention, MyWorkspace, NewEvent,
+    NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Platform,
+    Project, PushIssue, PushSubscription, Recurrence, Request, Status, Workspace,
 };
 
 /// The migration after which every member has a personal project.
@@ -310,6 +310,22 @@ impl Tx for SqliteTx<'_> {
         all_members(&self.0)
     }
 
+    fn workspaces(&mut self) -> Result<Vec<Workspace>> {
+        workspaces::workspaces(&self.0)
+    }
+
+    fn workspaces_of(&mut self, member: &str) -> Result<Vec<MyWorkspace>> {
+        workspaces::of_member(&self.0, member)
+    }
+
+    fn memberships(&mut self, workspace_id: &str) -> Result<Vec<Membership>> {
+        workspaces::memberships(&self.0, workspace_id)
+    }
+
+    fn workspace_projects(&mut self, workspace_id: &str) -> Result<Vec<Project>> {
+        read::workspace_projects(&self.0, workspace_id)
+    }
+
     fn project_by_id(&mut self, id: &str) -> Result<Option<Project>> {
         read::project_by_id(&self.0, id)
     }
@@ -346,7 +362,7 @@ impl Tx for SqliteTx<'_> {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    fn label(&mut self, name: &str) -> Result<Option<String>> {
+    fn label(&mut self, name: &str) -> Result<Option<Label>> {
         read::label(&self.0, name)
     }
 
@@ -576,6 +592,18 @@ impl Store for SqliteStore {
         all_members(&self.conn())
     }
 
+    fn workspaces(&self) -> Result<Vec<Workspace>> {
+        workspaces::workspaces(&self.conn())
+    }
+
+    fn workspaces_of(&self, member: &str) -> Result<Vec<MyWorkspace>> {
+        workspaces::of_member(&self.conn(), member)
+    }
+
+    fn memberships(&self, workspace_id: &str) -> Result<Vec<Membership>> {
+        workspaces::memberships(&self.conn(), workspace_id)
+    }
+
     fn projects(&self) -> Result<Vec<Project>> {
         read::projects(&self.conn())
     }
@@ -604,7 +632,7 @@ impl Store for SqliteStore {
         read::recurrences(&self.conn(), project_id)
     }
 
-    fn labels(&self) -> Result<Vec<String>> {
+    fn labels(&self) -> Result<Vec<Label>> {
         read::labels(&self.conn())
     }
 

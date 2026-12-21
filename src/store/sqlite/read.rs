@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::events::{self, IssueSlice, Kept};
 use crate::model::{
     sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Complexity, Epic, Issue,
-    IssueFile, LaneEntry, PendingFile, Project, Recurrence, Request, RequestState, Status,
+    IssueFile, Label, LaneEntry, PendingFile, Project, Recurrence, Request, RequestState, Status,
     Template,
 };
 use crate::recur::RuleKind;
@@ -85,18 +85,40 @@ pub fn epics(conn: &Connection, project_id: Option<&str>) -> Result<Vec<Epic>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The stored spelling of a label, found without regard to case.
-pub fn label(conn: &Connection, name: &str) -> Result<Option<String>> {
+/// The live projects of a workspace, personal ones too.
+pub fn workspace_projects(conn: &Connection, workspace_id: &str) -> Result<Vec<Project>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {PROJECT_COLUMNS} FROM projects WHERE workspace_id = ?1 ORDER BY created_at, id"
+    ))?;
+    let rows = stmt.query_map([workspace_id], project_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+const LABELS: &str =
+    "SELECT l.name, w.slug, w.id FROM labels l JOIN workspaces w ON w.id = l.workspace_id";
+
+fn label_from_row(r: &Row) -> rusqlite::Result<Label> {
+    Ok(Label {
+        name: r.get(0)?,
+        workspace: r.get(1)?,
+        workspace_id: r.get(2)?,
+    })
+}
+
+/// A label in its stored spelling, found without regard to case.
+pub fn label(conn: &Connection, name: &str) -> Result<Option<Label>> {
     Ok(conn
-        .query_row("SELECT name FROM labels WHERE name = ?1", [name], |r| {
-            r.get(0)
-        })
+        .query_row(
+            &format!("{LABELS} WHERE l.name = ?1"),
+            [name],
+            label_from_row,
+        )
         .optional()?)
 }
 
-pub fn labels(conn: &Connection) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT name FROM labels ORDER BY created_at, name")?;
-    let rows = stmt.query_map([], |r| r.get(0))?;
+pub fn labels(conn: &Connection) -> Result<Vec<Label>> {
+    let mut stmt = conn.prepare(&format!("{LABELS} ORDER BY l.created_at, l.name"))?;
+    let rows = stmt.query_map([], label_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

@@ -79,9 +79,16 @@ fn joining_writes_the_personal_project_by_the_new_member_in_the_same_command() {
         )
         .unwrap();
     let kinds: Vec<_> = events.iter().map(|e| e.kind.as_str()).collect();
-    assert_eq!(kinds, [events::MEMBER_JOINED, events::PROJECT_CREATED]);
+    assert_eq!(
+        kinds,
+        [
+            events::MEMBER_JOINED,
+            events::WORKSPACE_MEMBER_ADDED,
+            events::PROJECT_CREATED
+        ]
+    );
     let cy = payload_id(&events[0]);
-    assert_eq!(events[1].actor, cy);
+    assert_eq!(events[2].actor, cy);
     assert_eq!(personal_of(&team, &cy).key, "CY");
 }
 

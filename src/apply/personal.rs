@@ -20,12 +20,13 @@ use crate::attachments::Attachment;
 use crate::error::{Error, Result};
 use crate::events::{
     self, Delta, IssueReleased, IssueSlice, IssueUpdated, MemberJoined, ProjectAgent,
-    ProjectAgentAccess,
+    ProjectAgentAccess, WorkspaceMemberAdded,
 };
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile,
-    IssueLink, Kind, LaneEntry, Member, MemberId, NewEvent, NotificationSettings, PendingAction,
-    PendingFile, Project, Recurrence, ReleaseReason, Request, Status, SYSTEM_ACTOR,
+    IssueLink, Kind, Label, LaneEntry, Member, MemberId, Membership, MyWorkspace, NewEvent,
+    NotificationSettings, PendingAction, PendingFile, Project, Recurrence, ReleaseReason, Request,
+    Status, Workspace, SYSTEM_ACTOR,
 };
 use crate::store::{Hidden, IssueFilter, Tx};
 
@@ -157,17 +158,35 @@ fn check(tx: &mut dyn Tx, decision: &mut Decision) -> Result<()> {
     Ok(())
 }
 
-/// The personal project of each member who joined in this decision.
+/// The personal project of each member who came in to a workspace in this
+/// decision. Someone who comes back finds the one they had.
 fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
-    let joined: Vec<MemberJoined> = decision
-        .events
-        .iter()
-        .filter(|e| e.kind == events::MEMBER_JOINED)
-        .map(|e| serde_json::from_value(e.payload.clone()))
+    let of_kind = |kind: &str| -> Vec<Value> {
+        let found = decision.events.iter().filter(|e| e.kind == kind);
+        found.map(|e| e.payload.clone()).collect()
+    };
+    let new: Vec<MemberJoined> = of_kind(events::MEMBER_JOINED)
+        .into_iter()
+        .map(serde_json::from_value)
         .collect::<std::result::Result<_, _>>()?;
-    for member in joined {
+    let added: Vec<WorkspaceMemberAdded> = of_kind(events::WORKSPACE_MEMBER_ADDED)
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<std::result::Result<_, _>>()?;
+    for WorkspaceMemberAdded { id, member, .. } in added {
+        let has_one = tx
+            .workspace_projects(&id)?
+            .iter()
+            .any(|p| p.owner_id.as_ref() == Some(&member));
+        if has_one {
+            continue;
+        }
+        let short = match new.iter().find(|m| m.id == member) {
+            Some(joined) => joined.short.clone(),
+            None => tx.member(&member)?.map(|m| m.short).unwrap_or_default(),
+        };
         let mut failure = None;
-        let payload = crate::personal::project_created(&member.id, &member.short, |key| {
+        let payload = crate::personal::project_created(&member, &short, |key| {
             tx.project_key_used(key).unwrap_or_else(|e| {
                 failure = Some(e);
                 false
@@ -177,9 +196,9 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
             return Err(e);
         }
         decision.events.push(NewEvent {
-            workspace_id: None,
+            workspace_id: Some(id),
             at: now,
-            actor: member.id,
+            actor: member,
             kind: events::PROJECT_CREATED.into(),
             issue_key: None,
             payload: serde_json::to_value(payload)?,
@@ -455,6 +474,22 @@ impl Tx for Masked<'_> {
     fn members(&mut self) -> Result<Vec<Member>> {
         self.tx.members()
     }
+    fn workspaces(&mut self) -> Result<Vec<Workspace>> {
+        self.tx.workspaces()
+    }
+    fn workspaces_of(&mut self, member: &str) -> Result<Vec<MyWorkspace>> {
+        self.tx.workspaces_of(member)
+    }
+    fn memberships(&mut self, workspace_id: &str) -> Result<Vec<Membership>> {
+        self.tx.memberships(workspace_id)
+    }
+    fn workspace_projects(&mut self, workspace_id: &str) -> Result<Vec<Project>> {
+        let found = self.tx.workspace_projects(workspace_id)?;
+        Ok(found
+            .into_iter()
+            .filter(|p| !self.hidden.project(&p.id))
+            .collect())
+    }
     fn project_by_id(&mut self, id: &str) -> Result<Option<Project>> {
         Ok(self
             .tx
@@ -482,7 +517,7 @@ impl Tx for Masked<'_> {
     fn epic_issue_keys(&mut self, epic_id: &str) -> Result<Vec<String>> {
         self.tx.epic_issue_keys(epic_id)
     }
-    fn label(&mut self, name: &str) -> Result<Option<String>> {
+    fn label(&mut self, name: &str) -> Result<Option<Label>> {
         self.tx.label(name)
     }
     fn issue(&mut self, key: &str) -> Result<Option<Issue>> {

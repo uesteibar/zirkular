@@ -59,7 +59,7 @@ pub(super) fn create_recurrence(
         None => inherited.description,
     };
     let labels = match &draft.labels {
-        Some(labels) => resolve_labels(tx, labels)?,
+        Some(labels) => resolve_labels(tx, labels, &project)?,
         None => inherited.labels,
     };
     let assignee_id = match &draft.assignee_id {
@@ -171,11 +171,13 @@ fn usable_epic(tx: &mut dyn Tx, id: Option<&str>, project: &Project) -> Result<O
 }
 
 /// The labels that still exist, in their stored spelling.
-fn usable_labels(tx: &mut dyn Tx, names: &[String]) -> Result<Vec<String>> {
+fn usable_labels(tx: &mut dyn Tx, names: &[String], project: &Project) -> Result<Vec<String>> {
     let mut labels = vec![];
     for name in names {
         if let Some(label) = tx.label(name)? {
-            labels.push(label);
+            if label.workspace_id == project.workspace_id {
+                labels.push(label.name);
+            }
         }
     }
     Ok(labels)
@@ -217,7 +219,7 @@ pub(super) fn update_recurrence(
         );
     }
     if let Some(labels) = &patch.labels {
-        update.labels = delta(&template.labels, resolve_labels(tx, labels)?);
+        update.labels = delta(&template.labels, resolve_labels(tx, labels, &project)?);
     }
     if let Some(assignee) = &patch.assignee_id {
         let to = match assignee {
@@ -344,7 +346,7 @@ pub(super) fn restore_recurrence(
     let project = find_project(tx, &recurrence.project_id)?;
     let template = &recurrence.template;
     recurrence.template = Template {
-        labels: usable_labels(tx, &template.labels)?,
+        labels: usable_labels(tx, &template.labels, &project)?,
         assignee_id: usable_assignee(tx, template.assignee_id.as_deref(), &project)?,
         epic_id: usable_epic(tx, template.epic_id.as_deref(), &project)?,
         ..template.clone()
@@ -390,7 +392,7 @@ pub(super) fn create_copy(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
         assignee_id: usable_assignee(tx, template.assignee_id.as_deref(), &project)?,
         due_date: Some(schedule.day(at)),
         complexity: template.complexity,
-        labels: usable_labels(tx, &template.labels)?,
+        labels: usable_labels(tx, &template.labels, &project)?,
         rank: first_rank(tx, &project.id, Status::Todo)?,
         recurrence_id: Some(recurrence.id.clone()),
         occurrence_at: Some(at),

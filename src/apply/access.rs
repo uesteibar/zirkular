@@ -6,7 +6,7 @@
 use super::{glyph, join_agent, join_human, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, MemberRevoked};
-use crate::model::{Code, CodeKind, CodeProblem, Effect};
+use crate::model::{Code, CodeKind, CodeProblem, Effect, WorkspaceId};
 use crate::store::Tx;
 
 pub(super) fn create_code(
@@ -19,8 +19,12 @@ pub(super) fn create_code(
     if code_hash.is_empty() {
         return Err(Error::Invalid("code hash is required".into()));
     }
+    let workspace_id = match kind {
+        CodeKind::Invite | CodeKind::Connect => Some(who.place()?.id.clone()),
+        CodeKind::Pair => None,
+    };
     let code = Code {
-        workspace_id: None,
+        workspace_id,
         kind,
         created_by: who.id.clone(),
         created_at: now,
@@ -36,13 +40,16 @@ pub(super) fn create_code(
     })
 }
 
-/// The code exists, was not used and has not expired.
-fn redeemable(tx: &mut dyn Tx, kind: CodeKind, code_hash: &str, now: i64) -> Result<()> {
+/// The workspace a code lets in to: the code exists, was not used and has not
+/// expired.
+fn redeemable(tx: &mut dyn Tx, kind: CodeKind, code_hash: &str, now: i64) -> Result<WorkspaceId> {
     let code = tx
         .code(kind, code_hash)?
         .ok_or_else(|| Error::NotFound(format!("{} code not found", kind.as_str())))?;
     match code.problem(now) {
-        None => Ok(()),
+        None => code
+            .workspace_id
+            .ok_or_else(|| Error::Internal(format!("{} code without a workspace", kind.as_str()))),
         Some(CodeProblem::Used) => Err(Error::Conflict(format!(
             "this {} code was already used",
             kind.as_str()
@@ -63,8 +70,8 @@ pub(super) fn accept_invite(
     email: &str,
     password_hash: &str,
 ) -> Result<Decision> {
-    redeemable(tx, CodeKind::Invite, code_hash, now)?;
-    let mut decision = join_human(tx, who, now, name, email, None, password_hash)?;
+    let workspace = redeemable(tx, CodeKind::Invite, code_hash, now)?;
+    let mut decision = join_human(tx, who, now, &workspace, name, email, None, password_hash)?;
     decision.effects.push(Effect::UseCode {
         code_hash: code_hash.to_string(),
         at: now,
@@ -83,13 +90,13 @@ pub(super) fn connect(
     avatar_image: Option<&str>,
     token_hash: &str,
 ) -> Result<Decision> {
-    redeemable(tx, CodeKind::Connect, code_hash, now)?;
+    let workspace = redeemable(tx, CodeKind::Connect, code_hash, now)?;
     if token_hash.is_empty() {
         return Err(Error::Invalid("token hash is required".into()));
     }
     // Everything about the agent is checked before the code is spent.
     glyph(avatar)?;
-    let (mut decision, id) = join_agent(who, now, name, avatar, avatar_image)?;
+    let (mut decision, id) = join_agent(tx, who, now, &workspace, name, avatar, avatar_image)?;
     decision.effects.push(Effect::Token {
         member_id: id,
         secret_hash: token_hash.to_string(),

@@ -437,14 +437,27 @@ mod tests {
         team
     }
 
-    /// Put the database back as version 12 left it: no agent access mode, no
+    /// The guard of migration 1 that keeps every event there.
+    const NO_DELETE: &str = "CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+         BEGIN SELECT RAISE(ABORT, 'events are append-only'); END";
+
+    /// Put the database back as version 12 left it: no workspaces, no agent access mode, no
     /// record of deleted projects, and no scope on events outside a personal project.
     /// The decisions of migration 15 go too: the team asked nothing, so the old
     /// requests table comes back empty.
     fn back_to_version_12(store: &SqliteStore) {
         store
             .raw_exec_for_tests(&format!(
-                "DROP TABLE deleted_recurrences;
+                "DROP TABLE memberships;
+                 DROP TABLE workspaces;
+                 ALTER TABLE projects DROP COLUMN workspace_id;
+                 ALTER TABLE labels DROP COLUMN workspace_id;
+                 ALTER TABLE codes DROP COLUMN workspace_id;
+                 ALTER TABLE events DROP COLUMN workspace_id;
+                 DROP TRIGGER events_no_delete;
+                 DELETE FROM events WHERE kind LIKE 'workspace.%';
+                 {no_delete};
+                 DROP TABLE deleted_recurrences;
                  DROP TABLE recurrences;
                  DROP INDEX issues_recurrence;
                  ALTER TABLE issues DROP COLUMN recurrence_id;
@@ -487,7 +500,8 @@ mod tests {
                  DROP TABLE pending_actions;
                  DROP INDEX events_kind;
                  DELETE FROM schema_migrations WHERE version > 12;",
-                no_update = super::NO_UPDATE
+                no_update = super::NO_UPDATE,
+                no_delete = NO_DELETE,
             ))
             .unwrap();
     }

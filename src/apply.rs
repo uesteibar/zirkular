@@ -25,6 +25,7 @@ pub mod restore;
 mod settle;
 pub use settle::SETTLE_MS;
 mod tracker;
+mod workspaces;
 
 pub use tracker::is_calendar_day;
 
@@ -34,20 +35,43 @@ use crate::avatar_image;
 use crate::error::{Error, Result};
 use crate::events::{self, Change, ImageChange, MemberJoined, MemberUpdated};
 use crate::model::{
-    Actor, CodeKind, Command, Effect, Event, Kind, Member, MemberId, NewEvent, GLYPHS,
+    Actor, CodeKind, Command, Effect, Event, Kind, Member, MemberId, NewEvent, WorkspaceId,
+    WorkspaceRole, GLYPHS,
 };
 use crate::store::{Store, Tx};
+use crate::workspace;
 
 /// Check `command` and commit its events with their projections, or nothing.
 pub fn apply(store: &dyn Store, actor: &Actor, command: Command) -> Result<Vec<Event>> {
+    apply_to(store, actor, None, command)
+}
+
+/// `apply`, in the workspace the caller named by slug.
+pub fn apply_to(
+    store: &dyn Store,
+    actor: &Actor,
+    workspace: Option<&str>,
+    command: Command,
+) -> Result<Vec<Event>> {
     let now = crate::now_ms();
-    store.transact(&mut |tx| apply_in(tx, actor, &command, now))
+    store.transact(&mut |tx| apply_to_in(tx, actor, workspace, &command, now))
 }
 
 /// The body of `apply`, for callers that own the transaction (and for tests
 /// that need to fail after the events are written).
 pub fn apply_in(tx: &mut dyn Tx, actor: &Actor, command: &Command, now: i64) -> Result<Vec<Event>> {
-    let who = Who::resolve(tx, actor)?;
+    apply_to_in(tx, actor, None, command, now)
+}
+
+/// `apply_in`, in the workspace the caller named by slug.
+pub fn apply_to_in(
+    tx: &mut dyn Tx,
+    actor: &Actor,
+    workspace: Option<&str>,
+    command: &Command,
+    now: i64,
+) -> Result<Vec<Event>> {
+    let who = Who::resolve(tx, actor)?.within(workspace)?;
     let decision = decide(tx, &who, command, now)?;
 
     let mut written = Vec::with_capacity(decision.events.len());
@@ -75,6 +99,21 @@ struct Who {
     id: String,
     /// `None` for the system actor.
     kind: Option<Kind>,
+    /// The workspaces they may act in, the oldest first: every one for the
+    /// system actor.
+    places: Vec<Place>,
+    /// The one of `places` the command names.
+    named: Option<Place>,
+}
+
+/// A workspace, as whoever acts in it.
+#[derive(Clone)]
+struct Place {
+    id: WorkspaceId,
+    slug: String,
+    name: String,
+    /// Whether they may do what its owners may.
+    owner: bool,
 }
 
 impl Who {
@@ -83,14 +122,61 @@ impl Who {
             Actor::System => Ok(Who {
                 id: actor.id().to_string(),
                 kind: None,
+                places: tx
+                    .workspaces()?
+                    .into_iter()
+                    .map(|w| Place {
+                        id: w.id,
+                        slug: w.slug,
+                        name: w.name,
+                        owner: true,
+                    })
+                    .collect(),
+                named: None,
             }),
             Actor::Member(id) => match tx.member(id)? {
                 Some(m) if m.revoked_at.is_none() => Ok(Who {
+                    places: tx
+                        .workspaces_of(&m.id)?
+                        .into_iter()
+                        .map(|w| Place {
+                            id: w.id,
+                            slug: w.slug,
+                            name: w.name,
+                            owner: w.role == WorkspaceRole::Owner,
+                        })
+                        .collect(),
                     id: m.id,
                     kind: Some(m.kind),
+                    named: None,
                 }),
                 _ => Err(Error::Unauthenticated("unknown or revoked member".into())),
             },
+        }
+    }
+
+    /// The same actor, in the workspace the caller named. One they are not in
+    /// is refused like one that does not exist.
+    fn within(mut self, workspace: Option<&str>) -> Result<Who> {
+        if let Some(slug) = workspace {
+            let place = self.places.iter().find(|p| p.slug == slug).cloned();
+            self.named = Some(place.ok_or_else(|| workspace::unknown(slug))?);
+        }
+        Ok(self)
+    }
+
+    /// The workspace a command acts in when nothing else says it: the one it
+    /// names, or the actor's only one. The system actor's is the first.
+    fn place(&self) -> Result<&Place> {
+        if let Some(named) = &self.named {
+            return Ok(named);
+        }
+        match self.places.as_slice() {
+            [only] => Ok(only),
+            [first, ..] if self.kind.is_none() => Ok(first),
+            places => Err(workspace::which(
+                places.iter().map(|p| (p.slug.as_str(), p.name.as_str())),
+            )),
         }
     }
 
@@ -147,7 +233,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             name,
             avatar,
             avatar_image,
-        } => decide_join_agent(who, now, name, avatar, avatar_image.as_deref()),
+        } => decide_join_agent(tx, who, now, name, avatar, avatar_image.as_deref()),
         Command::UpdateMember {
             id,
             name,
@@ -361,14 +447,18 @@ fn decide_join_human(
     password_hash: &str,
 ) -> Result<Decision> {
     who.require_human()?;
-    join_human(tx, who, now, name, email, role, password_hash)
+    let workspace = who.place()?.id.clone();
+    join_human(tx, who, now, &workspace, name, email, role, password_hash)
 }
 
 /// A new human joins. The caller has decided that `who` may do this.
+/// A new human joins a workspace. The caller has decided that `who` may do this.
+#[allow(clippy::too_many_arguments)]
 fn join_human(
     tx: &mut dyn Tx,
     who: &Who,
     now: i64,
+    workspace: &str,
     name: &str,
     email: &str,
     role: Option<&str>,
@@ -399,7 +489,10 @@ fn join_human(
             .map(str::to_string),
     };
     Ok(Decision {
-        events: vec![who.event(now, events::MEMBER_JOINED, &payload)?],
+        events: vec![
+            who.event(now, events::MEMBER_JOINED, &payload)?,
+            workspaces::member_added(tx, who, now, workspace, &id, Kind::Human)?,
+        ],
         effects: vec![Effect::Credential {
             member_id: id,
             password_hash: password_hash.to_string(),
@@ -408,6 +501,7 @@ fn join_human(
 }
 
 fn decide_join_agent(
+    tx: &mut dyn Tx,
     who: &Who,
     now: i64,
     name: &str,
@@ -415,14 +509,17 @@ fn decide_join_agent(
     avatar_image: Option<&str>,
 ) -> Result<Decision> {
     who.require_human()?;
-    join_agent(who, now, name, avatar, avatar_image).map(|(decision, _)| decision)
+    let workspace = who.place()?.id.clone();
+    join_agent(tx, who, now, &workspace, name, avatar, avatar_image).map(|(decision, _)| decision)
 }
 
-/// A new agent joins; also returns its id. The caller has decided that `who`
-/// may do this.
+/// A new agent joins a workspace; also returns its id. The caller has decided
+/// that `who` may do this.
 fn join_agent(
+    tx: &mut dyn Tx,
     who: &Who,
     now: i64,
+    workspace: &str,
     name: &str,
     avatar: &str,
     avatar_image: Option<&str>,
@@ -440,7 +537,10 @@ fn join_agent(
         role: None,
     };
     let decision = Decision {
-        events: vec![who.event(now, events::MEMBER_JOINED, &payload)?],
+        events: vec![
+            who.event(now, events::MEMBER_JOINED, &payload)?,
+            workspaces::member_added(tx, who, now, workspace, &id, Kind::Agent)?,
+        ],
         ..Decision::default()
     };
     Ok((decision, id))
@@ -645,14 +745,18 @@ mod tests {
         let id = join_human(&store, "Unai Esteibar", "Unai@Example.com");
 
         let log = store.events_after(0, 100).unwrap();
-        assert_eq!(log.len(), 2);
+        let written: Vec<_> = log
+            .iter()
+            .map(|e| (e.kind.as_str(), e.actor.as_str()))
+            .collect();
         assert_eq!(
-            (log[0].seq, log[0].kind.as_str(), log[0].actor.as_str()),
-            (1, MEMBER_JOINED, "system")
-        );
-        assert_eq!(
-            (log[1].kind.as_str(), log[1].actor.as_str()),
-            (events::PROJECT_CREATED, id.as_str())
+            written,
+            [
+                (events::WORKSPACE_CREATED, "system"),
+                (MEMBER_JOINED, "system"),
+                (events::WORKSPACE_MEMBER_ADDED, "system"),
+                (events::PROJECT_CREATED, id.as_str())
+            ]
         );
 
         let member = store.member(&id).unwrap().unwrap();
@@ -660,7 +764,7 @@ mod tests {
         assert_eq!(member.short, "Unai");
         assert_eq!(member.avatar, "UE");
         assert_eq!(member.email.as_deref(), Some("unai@example.com"));
-        assert_eq!(member.created_at, log[0].at);
+        assert_eq!(member.created_at, log[1].at);
         assert!(store.login_candidate("unai@example.com").unwrap().is_some());
     }
 
@@ -952,6 +1056,7 @@ mod tests {
     fn an_update_that_changes_nothing_writes_no_event() {
         let store = store();
         let human = join_human(&store, "Unai", "u@example.com");
+        let head = store.head_seq().unwrap();
         let events = apply(
             &store,
             &Actor::Member(human.clone()),
@@ -965,8 +1070,7 @@ mod tests {
         )
         .unwrap();
         assert!(events.is_empty());
-        // The member joining, and their personal project.
-        assert_eq!(store.events_after(0, 10).unwrap().len(), 2);
+        assert_eq!(store.head_seq().unwrap(), head);
     }
 
     #[test]
@@ -998,9 +1102,10 @@ mod tests {
     fn the_database_refuses_to_change_or_delete_events() {
         let store = store();
         join_agent(&store, "Tenex");
+        let log = store.events_after(0, 10).unwrap();
         for sql in ["UPDATE events SET kind = 'x'", "DELETE FROM events"] {
             assert!(store.raw_exec_for_tests(sql).is_err(), "{sql}");
         }
-        assert_eq!(store.events_after(0, 10).unwrap().len(), 2);
+        assert_eq!(store.events_after(0, 10).unwrap(), log);
     }
 }

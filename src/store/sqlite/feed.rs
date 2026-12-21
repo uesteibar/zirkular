@@ -131,12 +131,14 @@ fn members(conn: &Connection) -> Result<Vec<Member>> {
 
 /// Everything read from one connection guard, so `seq` matches the data.
 pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
+    let workspace_labels = read::labels(conn)?;
     Ok(Snapshot {
         seq: head_seq(conn)?,
         members: members(conn)?,
         projects: read::projects(conn)?,
         epics: read::epics(conn, None)?,
-        labels: read::labels(conn)?,
+        labels: workspace_labels.iter().map(|l| l.name.clone()).collect(),
+        workspace_labels,
         issues: read::issues(conn, &IssueFilter::default())?,
         comments: read::comments(conn, None)?,
         requests: read::requests(conn, &RequestFilter::default())?,

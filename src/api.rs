@@ -22,7 +22,8 @@ use crate::coalesce;
 use crate::error::{Error, Result};
 use crate::issue_files::view as file_view;
 use crate::model::{
-    AgentAccess, Command, Event, InboxMark, IssueDraft, IssuePatch, Kind, LinkRef, Member, Status,
+    AgentAccess, Command, Event, InboxMark, IssueDraft, IssuePatch, Kind, Label, LinkRef, Member,
+    Status,
 };
 use crate::relations;
 use crate::server::{blocking, json_body, AppState, Auth};
@@ -423,7 +424,7 @@ fn payload_id(events: &[Event]) -> Result<String> {
 
 // ---- labels ----
 
-async fn labels(_auth: Auth, State(state): State<AppState>) -> Result<Json<Vec<String>>> {
+async fn labels(_auth: Auth, State(state): State<AppState>) -> Result<Json<Vec<Label>>> {
     let store = state.store.clone();
     Ok(Json(blocking(move || store.labels()).await?))
 }
@@ -532,6 +533,7 @@ async fn issues(
                 store
                     .labels()?
                     .into_iter()
+                    .map(|known| known.name)
                     .find(|known| known.eq_ignore_ascii_case(l.trim()))
                     .ok_or_else(|| not_found("label", l))?,
             ),

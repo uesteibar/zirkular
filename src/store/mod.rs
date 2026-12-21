@@ -9,9 +9,9 @@ use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
-    LaneEntry, Member, MemberId, Mention, NewEvent, NewPushSubscription, NotificationSettings,
-    OpenItem, PendingAction, PendingFile, Project, ProjectId, PushIssue, PushSubscription,
-    Recurrence, Request, RequestState, Status,
+    Label, LaneEntry, Member, MemberId, Membership, Mention, MyWorkspace, NewEvent,
+    NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Project,
+    ProjectId, PushIssue, PushSubscription, Recurrence, Request, RequestState, Status, Workspace,
 };
 
 pub use sqlite::SqliteStore;
@@ -22,6 +22,14 @@ pub trait Tx {
     fn member_by_email(&mut self, email: &str) -> Result<Option<Member>>;
     /// Every member, revoked ones included, in the order they joined.
     fn members(&mut self) -> Result<Vec<Member>>;
+    /// Every workspace, the oldest first.
+    fn workspaces(&mut self) -> Result<Vec<Workspace>>;
+    /// The workspaces a member is in now, the oldest first.
+    fn workspaces_of(&mut self, member: &str) -> Result<Vec<MyWorkspace>>;
+    /// Every membership of a workspace, ended ones too, in the order they joined.
+    fn memberships(&mut self, workspace_id: &str) -> Result<Vec<Membership>>;
+    /// Every live project of a workspace, personal ones too.
+    fn workspace_projects(&mut self, workspace_id: &str) -> Result<Vec<Project>>;
     fn project_by_id(&mut self, id: &str) -> Result<Option<Project>>;
     fn project_by_key(&mut self, key: &str) -> Result<Option<Project>>;
     /// Whether a project ever had this key, deleted ones included.
@@ -31,7 +39,7 @@ pub trait Tx {
     /// Keys of the issues in an epic, in creation order.
     fn epic_issue_keys(&mut self, epic_id: &str) -> Result<Vec<String>>;
     /// The stored spelling of a label name, matched without regard to case.
-    fn label(&mut self, name: &str) -> Result<Option<String>>;
+    fn label(&mut self, name: &str) -> Result<Option<Label>>;
     fn issue(&mut self, key: &str) -> Result<Option<Issue>>;
     /// Issues in board order, as `Store::issues`.
     fn issues_where(&mut self, filter: &IssueFilter) -> Result<Vec<Issue>>;
@@ -92,6 +100,12 @@ pub trait Store: Send + Sync + 'static {
 
     fn member(&self, id: &str) -> Result<Option<Member>>;
     fn members(&self) -> Result<Vec<Member>>;
+    /// Every workspace, the oldest first.
+    fn workspaces(&self) -> Result<Vec<Workspace>>;
+    /// The workspaces a member is in now, the oldest first.
+    fn workspaces_of(&self, member: &str) -> Result<Vec<MyWorkspace>>;
+    /// Every membership of a workspace, ended ones too, in the order they joined.
+    fn memberships(&self, workspace_id: &str) -> Result<Vec<Membership>>;
 
     fn projects(&self) -> Result<Vec<Project>>;
     fn project_by_id(&self, id: &str) -> Result<Option<Project>>;
@@ -104,7 +118,7 @@ pub trait Store: Send + Sync + 'static {
     /// The recurrences of one project, or of all, newest first; deleted ones
     /// and those of deleted projects are left out.
     fn recurrences(&self, project_id: Option<&str>) -> Result<Vec<Recurrence>>;
-    fn labels(&self) -> Result<Vec<String>>;
+    fn labels(&self) -> Result<Vec<Label>>;
 
     fn issue(&self, key: &str) -> Result<Option<Issue>>;
     /// The links an issue is in, either way round.
@@ -300,7 +314,9 @@ pub struct Snapshot {
     pub members: Vec<Member>,
     pub projects: Vec<Project>,
     pub epics: Vec<Epic>,
+    /// The names alone, for clients from before workspaces.
     pub labels: Vec<String>,
+    pub workspace_labels: Vec<Label>,
     pub issues: Vec<Issue>,
     pub comments: Vec<Comment>,
     pub requests: Vec<Request>,

@@ -155,6 +155,7 @@ pub(super) fn create_project(
     key: &str,
     name: &str,
 ) -> Result<Decision> {
+    let workspace = who.place()?.id.clone();
     let key = project_key(key)?;
     let name = name_field(name, "name")?;
     if tx.project_key_used(&key)? {
@@ -167,7 +168,9 @@ pub(super) fn create_project(
         owner_id: None,
     };
     Ok(Decision {
-        events: vec![who.event(now, events::PROJECT_CREATED, &payload)?],
+        events: vec![who
+            .event(now, events::PROJECT_CREATED, &payload)?
+            .in_workspace(&workspace)],
         ..Decision::default()
     })
 }
@@ -326,12 +329,15 @@ pub(super) fn delete_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
 }
 
 pub(super) fn create_label(tx: &mut dyn Tx, who: &Who, now: i64, name: &str) -> Result<Decision> {
+    let workspace = &who.place()?.id;
     let name = name_field(name, "name")?;
     if tx.label(&name)?.is_some() {
         return Err(Error::Conflict(format!("label {name} already exists")));
     }
     Ok(Decision {
-        events: vec![who.event(now, events::LABEL_CREATED, &LabelCreated { name })?],
+        events: vec![who
+            .event(now, events::LABEL_CREATED, &LabelCreated { name })?
+            .in_workspace(workspace)],
         ..Decision::default()
     })
 }
@@ -361,7 +367,7 @@ pub(super) fn create_issue(
         .as_deref()
         .map(Complexity::validate)
         .transpose()?;
-    let labels = resolve_labels(tx, &draft.labels)?;
+    let labels = resolve_labels(tx, &draft.labels, &project)?;
     let rank = first_rank(tx, &project.id, status)?;
 
     let key = format!("{}-{}", project.key, project.next_number);
@@ -497,7 +503,8 @@ pub(super) fn update_issue(
         update.complexity = delta(&issue.complexity, complexity);
     }
     if let Some(labels) = &patch.labels {
-        update.labels = delta(&issue.labels, resolve_labels(tx, labels)?);
+        let project = find_project(tx, &issue.project_id)?;
+        update.labels = delta(&issue.labels, resolve_labels(tx, labels, &project)?);
     }
     if !patch.pull_requests_add.is_empty() || !patch.pull_requests_remove.is_empty() {
         let list = pull_request::apply_changes(
@@ -848,14 +855,20 @@ pub(super) fn resolve_epic(tx: &mut dyn Tx, id: &str, project_id: &str) -> Resul
     }
 }
 
-/// The stored spelling of each label, without duplicates, in one stable order.
-pub(super) fn resolve_labels(tx: &mut dyn Tx, names: &[String]) -> Result<Vec<String>> {
+/// The stored spelling of each label of the project's workspace, without
+/// duplicates, in one stable order.
+pub(super) fn resolve_labels(
+    tx: &mut dyn Tx,
+    names: &[String],
+    project: &Project,
+) -> Result<Vec<String>> {
     let mut labels = Vec::with_capacity(names.len());
     for name in names {
         let label = tx
             .label(name.trim())?
+            .filter(|l| l.workspace_id == project.workspace_id)
             .ok_or_else(|| Error::Unprocessable(format!("label {name} does not exist")))?;
-        labels.push(label);
+        labels.push(label.name);
     }
     Ok(sorted_labels(labels))
 }
@@ -932,7 +945,7 @@ mod tests {
             ("ZIR", "Zirkular", 1)
         );
         let events = store.events_after(0, 10).unwrap();
-        assert_eq!(events[1].kind, PROJECT_CREATED);
+        assert_eq!(events.last().unwrap().kind, PROJECT_CREATED);
     }
 
     #[test]
@@ -1290,7 +1303,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(created[0].kind, LABEL_CREATED);
-        assert_eq!(store.labels().unwrap(), vec!["Bug".to_string()]);
+        let names: Vec<String> = store
+            .labels()
+            .unwrap()
+            .into_iter()
+            .map(|l| l.name)
+            .collect();
+        assert_eq!(names, ["Bug"]);
 
         let again = run(&store, &actor, Command::CreateLabel { name: "bug".into() });
         assert_eq!(again.unwrap_err(), "conflict");

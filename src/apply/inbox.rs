@@ -53,7 +53,9 @@ pub(super) fn mark(tx: &mut dyn Tx, who: &Who, now: i64, marks: &[InboxMark]) ->
     }
     let payload = InboxMarked { marks: checked };
     Ok(Decision {
-        events: vec![who.event(now, events::INBOX_MARKED, &payload)?],
+        events: vec![who
+            .event(now, events::INBOX_MARKED, &payload)?
+            .in_workspace(&who.place()?.id)],
         ..Decision::default()
     })
 }
