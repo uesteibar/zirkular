@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""T3 Code adapter for zk-auto: one thread per issue, through the `t3` CLI of a running T3 Code.
+The contract is in ../README.md, "Harness adapters"; the setup is in README.md, next to this file.
+
+By Marcio Barrios (https://github.com/uesteibar/zirkular/pull/71), ported to the adapter contract.
+Written against T3 Code 0.1.18.
+
+The CLI can start, message, list and show threads. It cannot archive one, so a Done issue keeps its
+thread, and a reopened one goes on in it. Its projects are folders, and every thread of a project
+shares that folder, so sessions run one at a time.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+CONTRACT = 1
+CONFIG = "t3.json"  # in ~/.config/zk-auto/<profile>/, next to .env
+NOTE = ("\nThis session is a T3 Code thread. After you move the issue to Done, settle this thread with "
+        "`t3_thread_organize` if you have that tool.\n")
+# Not documented: `t3 thread start` prints this line once the thread exists.
+THREAD_LINE = re.compile(rb"^Thread (\S+)\s*$")
+QUIET = ("idle", "completed", "failed", "cancelled", "interrupted", "rolled_back")
+# The id of the effort option is the provider's own; these two are the ones the CLI documents.
+EFFORT_OPTIONS = (("claude", "effort"), ("codex", "reasoningEffort"))
+
+
+class T3Error(Exception):
+    """T3 Code could not do what the call asked; the message says why."""
+
+
+def say(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def t3_path():
+    """On PATH, or where T3 Code installs it (a service may not have that on PATH)."""
+    home = Path.home()
+    return shutil.which("t3") or next((str(p) for p in (home / ".local/bin/t3", home / ".t3/bin/t3")
+                                       if os.access(p, os.X_OK)), "t3")
+
+
+def t3(*argv):
+    try:
+        run = subprocess.run([t3_path(), *argv], capture_output=True, text=True, timeout=50, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise T3Error(f"cannot run {t3_path()}: {e}") from None
+    if run.returncode != 0:
+        raise T3Error(f"`t3 {' '.join(argv)}` exited {run.returncode}: {run.stderr.strip()[:200]}")
+    return run.stdout
+
+
+def t3_json(*argv):
+    try:
+        return json.loads(t3(*argv, "--json"))
+    except ValueError:
+        raise T3Error(f"`t3 {' '.join(argv)}` printed no JSON") from None
+
+
+def show(thread):
+    return t3_json("thread", "show", "--messages", "0", thread)["thread"]
+
+
+def read_config(call):
+    """{"projects": {"KEY": "/folder"}, "provider"?} from the profile's t3.json."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    path = base / "zk-auto" / call["profile"] / CONFIG
+    try:
+        config = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise T3Error(f"cannot read {path}: {e}") from None
+    projects = config.get("projects") if isinstance(config, dict) else None
+    if not isinstance(projects, dict) or not projects or not all(isinstance(f, str) for f in projects.values()):
+        raise T3Error(f'{path} must map Zirkular project keys to folders: {{"projects": {{"KEY": "/folder"}}}}')
+    return {**config, "projects": {key: str(Path(folder).expanduser()) for key, folder in projects.items()}}
+
+
+def describe(call):
+    read_config(call)
+    t3("--version")
+    return {"name": "T3 Code", "claim_prefix": "t3", "parallel_safe": False, "can_archive": False}
+
+
+def in_background(thread):
+    """It works without a zk-auto turn: a person wrote there, or background tasks run."""
+    return not thread.get("waitingForInput") and (thread["status"] not in QUIET or any(
+        task.get("awaited") is not False for task in thread.get("pendingBackgroundTasks") or []))
+
+
+def sessions(call):
+    titles = call.get("titles")
+    shape = re.compile(re.escape(call.get("prefix") or "") + f"(?:{call.get('key_re') or ''})")
+    return {"sessions": [
+        {"id": t["threadId"], "title": t["title"], "cwd": folder, "background": in_background(t),
+         "started": datetime.fromisoformat(t["createdAt"].replace("Z", "+00:00")).timestamp(),
+         "asking": bool(t.get("waitingForInput"))}
+        for folder in dict.fromkeys(read_config(call)["projects"].values())
+        for t in t3_json("thread", "list", "--project", folder)
+        if (t["title"] in titles if titles is not None else shape.fullmatch(t["title"]))]}
+
+
+def model_flags(call, provider):
+    """The CLI takes a model only with its provider, and an effort only with both."""
+    model, effort = call.get("model"), call.get("reasoning")
+    if not (model and provider):
+        if model or effort:
+            say("T3 Code needs a model and a provider together; using the project's default model")
+        return []
+    flags = ["--provider", provider, "--model", model]
+    option = next((option for name, option in EFFORT_OPTIONS if name in provider.lower()), None)
+    if effort and option:
+        flags += ["--option", f"{option}={effort}"]
+    elif effort:
+        say(f"no known effort option for T3 Code provider {provider}; using its default")
+    return flags
+
+
+def start_command(call):
+    config, key = read_config(call), call["project"]["key"]
+    folder = config["projects"].get(key)
+    if not folder:
+        raise T3Error(f"project {key} is not in {CONFIG}")
+    if not Path(folder).is_dir():
+        raise T3Error(f"the folder of project {key} does not exist: {folder}")
+    flags = model_flags(call, call.get("provider") or config.get("provider"))
+    return ["thread", "start", "--wait", "--title", call["title"], *flags, folder, "-"]
+
+
+def announce(thread):
+    try:
+        url = show(thread).get("link")
+    except T3Error as e:
+        say(f"no link for thread {thread}: {e}")
+        url = None
+    print(json.dumps({"session": thread, "url": url}), flush=True)
+
+
+def outcome(thread, code):
+    """`--wait` also exits non-zero when the thread asks something, or when the connection drops while
+    the thread goes on: then it still has the issue. A quiet thread failed, also after "completed":
+    that may be an older turn, and this message never arrived."""
+    if code == 0:
+        return {"outcome": "ended"}
+    failed = {"outcome": "failed", "reason": f"exit {code}"}
+    if not thread:
+        return failed
+    try:
+        now = show(thread)
+    except T3Error as e:
+        say(e)
+        return failed
+    if now.get("waitingForInput"):
+        return {"outcome": "asking"}
+    return failed if now["status"] in QUIET else {"outcome": "ended"}
+
+
+def run(call):
+    """`--wait` follows the turn and the background work it leaves behind; the prompt comes on stdin."""
+    thread = call.get("session")
+    try:
+        argv = ["thread", "send", "--wait", thread, "-"] if thread else start_command(call)
+    except T3Error as e:
+        return {"outcome": "failed", "reason": str(e)}
+    if thread:
+        announce(thread)
+    with tempfile.TemporaryFile() as prompt:
+        prompt.write((call["prompt"] + NOTE).encode())
+        prompt.seek(0)
+        child = subprocess.Popen([t3_path(), *argv], stdin=prompt, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for line in child.stdout:
+            sys.stderr.buffer.write(line)
+            sys.stderr.buffer.flush()
+            m = None if thread else THREAD_LINE.match(line)
+            if m:
+                thread = m.group(1).decode()
+                announce(thread)
+        return outcome(thread, child.wait())
+
+
+def where(call):
+    key = call["project"]["key"]
+    folder = read_config(call)["projects"].get(key)
+    return {"text": f"T3 Code project {folder}" if folder else f"nowhere: project {key} is not in {CONFIG}"}
+
+
+def main():
+    verb, call = " ".join(sys.argv[1:]), json.load(sys.stdin)
+    verbs = {"describe": describe, "sessions": sessions, "run": run, "where": where}
+    if call.get("contract") != CONTRACT or verb not in verbs:
+        say(f"no verb '{verb}' in contract {call.get('contract')}; this adapter has {', '.join(verbs)} in {CONTRACT}")
+        return 2
+    try:
+        answer = verbs[verb](call)
+    except T3Error as e:
+        say(e)
+        return 1
+    print(json.dumps(answer), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
