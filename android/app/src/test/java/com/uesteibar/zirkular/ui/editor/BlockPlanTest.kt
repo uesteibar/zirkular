@@ -30,45 +30,52 @@ class BlockPlanTest {
     @Test
     fun `marks before a chip shift its visual range`() {
         val plan = planBlock(BlockKind.Paragraph, "**bold** @{m_1}", replica)
+        val slot = ATOM_SLOT.length
         assertEquals(
-            listOf(ChipTarget(ChipTargetKind.Member, "m_1", start = 5, end = 9)),
+            listOf(ChipTarget(ChipTargetKind.Member, "m_1", start = 5, end = 5 + slot + 3)),
             plan.targets,
         )
-        assertEquals("bold @ana", drawn("**bold** @{m_1}", plan))
+        assertEquals("bold ${ATOM_SLOT}ana", drawn("**bold** @{m_1}", plan))
     }
 
     @Test
     fun `a mention label shorter or longer than its raw text still lands on the chip`() {
+        val slot = ATOM_SLOT.length
         val shorter = planBlock(BlockKind.Paragraph, "x @{m_1} y", replica)
-        assertEquals(listOf(ChipTarget(ChipTargetKind.Member, "m_1", start = 2, end = 6)), shorter.targets)
-        assertEquals("x @ana y", drawn("x @{m_1} y", shorter))
+        assertEquals(listOf(ChipTarget(ChipTargetKind.Member, "m_1", start = 2, end = 2 + slot + 3)), shorter.targets)
+        assertEquals("x ${ATOM_SLOT}ana y", drawn("x @{m_1} y", shorter))
 
         val longer = planBlock(BlockKind.Paragraph, "x @{p_1} y", replica)
-        assertEquals(listOf(ChipTarget(ChipTargetKind.Project, "p_1", start = 2, end = 10)), longer.targets)
-        assertEquals("x Zirkular y", drawn("x @{p_1} y", longer))
+        assertEquals(listOf(ChipTarget(ChipTargetKind.Project, "p_1", start = 2, end = 2 + slot + 8)), longer.targets)
+        assertEquals("x ${ATOM_SLOT}Zirkular y", drawn("x @{p_1} y", longer))
     }
 
     @Test
     fun `two chips in a row each keep their own visual range`() {
         val raw = "@{m_1} @{p_1} ZIR-4"
         val plan = planBlock(BlockKind.Paragraph, raw, replica)
+        val slot = ATOM_SLOT.length
+        val memberEnd = slot + 3
+        val projectStart = memberEnd + 1
+        val projectEnd = projectStart + slot + 8
+        val issueStart = projectEnd + 1
         assertEquals(
             listOf(
-                ChipTarget(ChipTargetKind.Member, "m_1", start = 0, end = 4),
-                ChipTarget(ChipTargetKind.Project, "p_1", start = 5, end = 13),
-                ChipTarget(ChipTargetKind.Issue, "ZIR-4", start = 14, end = 19),
+                ChipTarget(ChipTargetKind.Member, "m_1", start = 0, end = memberEnd),
+                ChipTarget(ChipTargetKind.Project, "p_1", start = projectStart, end = projectEnd),
+                ChipTarget(ChipTargetKind.Issue, "ZIR-4", start = issueStart, end = issueStart + 5),
             ),
             plan.targets,
         )
-        assertEquals("@ana Zirkular ZIR-4", drawn(raw, plan))
+        assertEquals("${ATOM_SLOT}ana ${ATOM_SLOT}Zirkular ZIR-4", drawn(raw, plan))
     }
 
     @Test
     fun `a chip inside a mark sits at the start of the drawn text`() {
         val raw = "**@{m_1}**"
         val plan = planBlock(BlockKind.Paragraph, raw, replica)
-        assertEquals(listOf(ChipTarget(ChipTargetKind.Member, "m_1", start = 0, end = 4)), plan.targets)
-        assertEquals("@ana", drawn(raw, plan))
+        assertEquals(listOf(ChipTarget(ChipTargetKind.Member, "m_1", start = 0, end = ATOM_SLOT.length + 3)), plan.targets)
+        assertEquals("${ATOM_SLOT}ana", drawn(raw, plan))
     }
 
     @Test
@@ -78,11 +85,30 @@ class BlockPlanTest {
         assertEquals(
             listOf(
                 ChipTarget(ChipTargetKind.Issue, "ZIR-4", start = 7, end = 12),
-                ChipTarget(ChipTargetKind.Member, "m_1", start = 23, end = 27),
+                ChipTarget(ChipTargetKind.Member, "m_1", start = 23, end = 23 + ATOM_SLOT.length + 3),
             ),
             plan.targets,
         )
-        assertEquals("ZIR-99 ZIR-4 @{nobody} @ana", drawn("ZIR-99 ZIR-4 @{nobody} @{m_1}", plan))
+        assertEquals("ZIR-99 ZIR-4 @{nobody} ${ATOM_SLOT}ana", drawn("ZIR-99 ZIR-4 @{nobody} @{m_1}", plan))
+    }
+
+    @Test
+    fun `the atom slot is part of each mention label and its chip range`() {
+        val member = planBlock(BlockKind.Paragraph, "@{m_1}", replica)
+        assertEquals(ATOM_SLOT + "ana", member.edits.single().label)
+        assertEquals(
+            listOf(ChipTarget(ChipTargetKind.Member, "m_1", start = 0, end = ATOM_SLOT.length + 3)),
+            member.targets,
+        )
+        val project = planBlock(BlockKind.Paragraph, "@{p_1}", replica)
+        assertEquals(ATOM_SLOT + "Zirkular", project.edits.single().label)
+        assertEquals(
+            listOf(ChipTarget(ChipTargetKind.Project, "p_1", start = 0, end = ATOM_SLOT.length + 8)),
+            project.targets,
+        )
+        val issue = planBlock(BlockKind.Paragraph, "ZIR-4", replica)
+        assertEquals(emptyList<BlockEdit>(), issue.edits)
+        assertEquals(listOf(ChipTarget(ChipTargetKind.Issue, "ZIR-4", start = 0, end = 5)), issue.targets)
     }
 
     @Test

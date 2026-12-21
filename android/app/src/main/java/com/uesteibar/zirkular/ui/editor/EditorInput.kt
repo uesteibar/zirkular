@@ -16,7 +16,6 @@ import com.uesteibar.zirkular.replica.Replica
 
 private const val NEWLINE = '\n'
 private const val PICTURE_LABEL = "Picture"
-private const val MENTION_PREFIX = "@"
 
 /**
  * What the keyboard may do to one block's field. Enter and Backspace at the start are not text edits
@@ -59,6 +58,13 @@ internal data class InlineLook(val chipBackground: Color, val codeBackground: Co
 
 internal data class BlockEdit(val start: Int, val end: Int, val label: String? = null, val chip: Boolean = false)
 
+/**
+ * The blank that leads a mention's drawn label, where the editor draws the member's avatar or the
+ * project's icon. Six no-break spaces are 1.5 em (24 sp at the 16 sp body): 4 dp of padding, a
+ * 16 dp avatar and 4 dp before the name, and the slot never breaks away from the name.
+ */
+internal const val ATOM_SLOT = "\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0"
+
 internal enum class ChipTargetKind { Issue, Member, Project }
 
 /** A chip in a block's visual text: [start] and [end] are offsets after the Markdown marks are hidden and mentions replaced. */
@@ -94,8 +100,8 @@ internal fun planBlock(kind: BlockKind, raw: String, replica: Replica): BlockPla
                 val member = replica.members[s.value]
                 val project = replica.projects[s.value]
                 val label = when {
-                    member != null -> "$MENTION_PREFIX${member.short}"
-                    project != null -> project.name
+                    member != null -> ATOM_SLOT + member.short
+                    project != null -> ATOM_SLOT + project.name
                     else -> null
                 }
                 if (label != null) {
