@@ -7,8 +7,10 @@ mod read;
 mod scope;
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
 
+use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 
 use super::{Feed, Hidden, IssueFilter, RequestFilter, Snapshot};
@@ -73,6 +75,11 @@ const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload";
 const DEVICE_COLUMNS: &str =
     "d.id, d.member_id, d.name, d.platform, d.created_at, d.last_used_at, d.revoked_at";
 
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A migrated in-memory database is a few hundred pages: one step copies it.
+const BACKUP_PAGES_PER_STEP: std::os::raw::c_int = 1024;
+
 /// The folder beside the database file that holds attachment bytes.
 const FILES_DIR: &str = "attachments";
 
@@ -91,11 +98,34 @@ impl SqliteStore {
         Self::init(Connection::open_in_memory()?, Files::memory())
     }
 
+    /// For tests that open many stores; same result as `open_in_memory`.
+    /// Migrates one database per process and copies it with SQLite's backup API.
+    pub fn open_in_memory_copy() -> Result<Self> {
+        static MIGRATED: OnceLock<Mutex<Connection>> = OnceLock::new();
+        let template = match MIGRATED.get() {
+            Some(template) => template,
+            None => {
+                let mut conn = Connection::open_in_memory()?;
+                configure(&conn)?;
+                migrate(&mut conn)?;
+                MIGRATED.get_or_init(|| Mutex::new(conn))
+            }
+        };
+        let mut conn = Connection::open_in_memory()?;
+        {
+            let template = template.lock().unwrap_or_else(|e| e.into_inner());
+            let backup = Backup::new(&template, &mut conn)?;
+            backup.run_to_completion(BACKUP_PAGES_PER_STEP, Duration::ZERO, None)?;
+        }
+        configure(&conn)?;
+        Ok(SqliteStore {
+            conn: Mutex::new(conn),
+            files: Files::memory(),
+        })
+    }
+
     fn init(mut conn: Connection, files: Files) -> Result<Self> {
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        configure(&conn)?;
         migrate(&mut conn)?;
         Ok(SqliteStore {
             conn: Mutex::new(conn),
@@ -108,6 +138,15 @@ impl SqliteStore {
         // rolls back the open transaction when it is dropped.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// The settings every connection gets before it is used.
+fn configure(conn: &Connection) -> Result<()> {
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(())
 }
 
 fn migrate(conn: &mut Connection) -> Result<()> {
@@ -1038,5 +1077,68 @@ mod waiting_migration_tests {
             status("paused").is_err(),
             "the CHECK still guards the column"
         );
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use rusqlite::Connection;
+
+    use super::SqliteStore;
+
+    fn schema(conn: &Connection) -> Vec<(String, String, Option<String>)> {
+        let mut stmt = conn
+            .prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    }
+
+    fn migrations(conn: &Connection) -> Vec<i64> {
+        let mut stmt = conn
+            .prepare("SELECT version FROM schema_migrations ORDER BY version")
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    }
+
+    fn foreign_keys(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn member_count(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM members", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_copy_equals_a_freshly_migrated_store() {
+        let fresh = SqliteStore::open_in_memory().unwrap();
+        let copy = SqliteStore::open_in_memory_copy().unwrap();
+        let (fresh, copy) = (fresh.conn(), copy.conn());
+        assert_eq!(schema(&copy), schema(&fresh));
+        assert_eq!(migrations(&copy), migrations(&fresh));
+        assert_eq!(foreign_keys(&copy), 1);
+        assert_eq!(member_count(&copy), member_count(&fresh));
+    }
+
+    #[test]
+    fn two_copies_are_independent() {
+        let first = SqliteStore::open_in_memory_copy().unwrap();
+        let second = SqliteStore::open_in_memory_copy().unwrap();
+        let before = member_count(&second.conn());
+        first
+            .conn()
+            .execute(
+                "INSERT INTO members (id, kind, name, short, avatar, role, created_at)
+                 VALUES ('m_copy', 'human', 'Copy', 'CP', 'blue', 'member', 1)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(member_count(&first.conn()), before + 1);
+        assert_eq!(member_count(&second.conn()), before);
     }
 }

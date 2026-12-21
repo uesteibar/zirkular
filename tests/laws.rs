@@ -1977,7 +1977,7 @@ fn run_reading(
     reads: Reads,
     mut after_each: impl FnMut(&SqliteStore, &Outcome),
 ) -> SqliteStore {
-    let store = SqliteStore::open_in_memory().unwrap();
+    let store = SqliteStore::open_in_memory_copy().unwrap();
     let mut trail = Trail::default();
     let mut uploaded = BTreeSet::new();
     for index in 0..steps.len() {
@@ -2441,7 +2441,7 @@ proptest! {
     /// are written between the pages.
     #[test]
     fn law_4_feed_cursor(steps in steps(), limit in 1..6usize, every in 1..4usize) {
-        let store = SqliteStore::open_in_memory().unwrap();
+        let store = SqliteStore::open_in_memory_copy().unwrap();
         // Per member: the cursor and what its pages returned so far.
         let mut readers: BTreeMap<String, (i64, Vec<i64>)> = BTreeMap::new();
         let mut read_page = |store: &SqliteStore| -> Result<(), TestCaseError> {
@@ -2545,7 +2545,7 @@ proptest! {
     /// human, from the same state.
     #[test]
     fn law_7_parity(steps in steps()) {
-        let store = SqliteStore::open_in_memory().unwrap();
+        let store = SqliteStore::open_in_memory_copy().unwrap();
         let mut trail = Trail::default();
         for index in 0..steps.len() {
             if let Some(difference) = parity_difference(&store, &steps, index, &mut trail) {
