@@ -1851,19 +1851,27 @@ fn extras(store: &SqliteStore) -> Extras {
 }
 
 /// Everything about one executed step.
-struct Outcome {
+struct Outcome<'a> {
     step: Step,
     actor: Actor,
     command: Command,
-    log_before: Vec<Event>,
+    log_before: &'a [Event],
     world_before: Snapshot,
-    extras_before: Extras,
+    /// Read only by the laws that run with `Reads::Everything`.
+    extras_before: Option<Extras>,
     /// The synthetic clock the step ran at.
     now: i64,
     result: Result<Vec<Event>, Error>,
 }
 
-impl Outcome {
+impl Outcome<'_> {
+    /// The extras before the step; only a run with `Reads::Everything` has them.
+    fn extras_before(&self) -> &Extras {
+        self.extras_before
+            .as_ref()
+            .expect("this run did not read the extras; use Reads::Everything")
+    }
+
     fn events(&self) -> &[Event] {
         self.result.as_deref().unwrap_or(&[])
     }
@@ -1889,27 +1897,48 @@ fn clock_after(steps: &[Step]) -> i64 {
     clock(steps, steps.len() - 1) + CLOCK_TICK
 }
 
-/// Execute step number `index` of `steps` on the synthetic clock.
-fn execute(store: &SqliteStore, steps: &[Step], index: usize) -> Outcome {
+/// What the harness reads from the store before each step, beyond what the
+/// commands need to be built. The laws that never look at the rest skip it.
+#[derive(Clone, Copy, PartialEq)]
+enum Reads {
+    /// The snapshot, the log and the codes: what a command is built from.
+    Commands,
+    /// Also the access, Inboxes and held actions of the extras.
+    Everything,
+}
+
+/// Execute step number `index` of `steps` on the synthetic clock. `log` is the
+/// log the harness keeps: only what was appended since the last call is read.
+fn execute<'a>(
+    store: &SqliteStore,
+    steps: &[Step],
+    index: usize,
+    reads: Reads,
+    log: &'a mut Vec<Event>,
+) -> Outcome<'a> {
     let step = &steps[index];
     let world_before = store.snapshot().unwrap();
-    let log_before = log(store);
-    let extras_before = extras(store);
+    let seen = log.last().map_or(0, |e| e.seq);
+    log.extend(store.events_after(seen, ALL).unwrap());
+    let extras_before = match reads {
+        Reads::Commands => None,
+        Reads::Everything => Some(extras(store)),
+    };
+    let codes = match &extras_before {
+        Some(extras) => extras.0.clone(),
+        None => store.codes().unwrap(),
+    };
     let actor = step.actor(&world_before);
-    let command = step.command.resolve(
-        &world_before,
-        &log_before,
-        &extras_before.0,
-        &actor,
-        &format!("step {index}"),
-    );
+    let command =
+        step.command
+            .resolve(&world_before, log, &codes, &actor, &format!("step {index}"));
     let now = clock(steps, index);
     let result = store.transact(&mut |tx| apply_in(tx, &actor, &command, now));
     Outcome {
         step: step.clone(),
         actor,
         command,
-        log_before,
+        log_before: log,
         world_before,
         extras_before,
         now,
@@ -1918,11 +1947,21 @@ fn execute(store: &SqliteStore, steps: &[Step], index: usize) -> Outcome {
 }
 
 /// Run the steps one by one, calling `after_each(store, outcome)`.
-fn run(steps: &[Step], mut after_each: impl FnMut(&SqliteStore, &Outcome)) -> SqliteStore {
+fn run(steps: &[Step], after_each: impl FnMut(&SqliteStore, &Outcome)) -> SqliteStore {
+    run_reading(steps, Reads::Commands, after_each)
+}
+
+fn run_reading(
+    steps: &[Step],
+    reads: Reads,
+    mut after_each: impl FnMut(&SqliteStore, &Outcome),
+) -> SqliteStore {
     let store = SqliteStore::open_in_memory().unwrap();
+    let mut log = Vec::new();
+    let mut uploaded = BTreeSet::new();
     for index in 0..steps.len() {
-        let outcome = execute(&store, steps, index);
-        upload_for_newcomers(&store);
+        let outcome = execute(&store, steps, index, reads, &mut log);
+        upload_for_newcomers(&store, &mut uploaded);
         after_each(&store, &outcome);
     }
     store
@@ -1933,8 +1972,13 @@ fn run(steps: &[Step], mut after_each: impl FnMut(&SqliteStore, &Outcome)) -> Sq
 const PICTURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 const DEMO: &[u8] = b"<!doctype html><script>document.cookie; fetch('/api/me')</script>";
 
-fn upload_for_newcomers(store: &SqliteStore) {
+/// `uploaded` holds the members that have their uploads already: members are
+/// only ever added, so nothing is read for them again.
+fn upload_for_newcomers(store: &SqliteStore, uploaded: &mut BTreeSet<String>) {
     for member in store.members().unwrap() {
+        if !uploaded.insert(member.id.clone()) {
+            continue;
+        }
         for (id, media_type, bytes) in [
             (image_of(&member.id), attachments::PNG, PICTURE),
             (demo_of(&member.id), attachments::HTML, DEMO),
@@ -2332,7 +2376,7 @@ proptest! {
         let mut failure = None;
         run(&steps, |store, o| {
             let now = log(store);
-            let ok = now.starts_with(&o.log_before)
+            let ok = now.starts_with(o.log_before)
                 && now.iter().enumerate().all(|(i, e)| e.seq == i as i64 + 1);
             if !ok && failure.is_none() {
                 failure = Some(format!("after {:?}: {:?} -> {now:?}", o.step, o.log_before));
@@ -2346,9 +2390,9 @@ proptest! {
     #[test]
     fn law_3_atomic_commands(steps in steps()) {
         let mut failure = None;
-        let store = run(&steps, |store, o| {
+        let store = run_reading(&steps, Reads::Everything, |store, o| {
             let unchanged = state(store)
-                == (o.log_before.clone(), o.world_before.clone(), o.extras_before.clone());
+                == (o.log_before.to_vec(), o.world_before.clone(), o.extras_before().clone());
             if o.result.is_err() && !unchanged && failure.is_none() {
                 failure = Some(format!("rejected {:?} changed state", o.step));
             }
@@ -2391,8 +2435,9 @@ proptest! {
             }
             Ok(())
         };
+        let mut kept = Vec::new();
         for index in 0..steps.len() {
-            execute(&store, &steps, index);
+            execute(&store, &steps, index, Reads::Commands, &mut kept);
             if index % every == 0 {
                 read_page(&store)?;
             }
@@ -2480,11 +2525,12 @@ proptest! {
     #[test]
     fn law_7_parity(steps in steps()) {
         let store = SqliteStore::open_in_memory().unwrap();
+        let mut log = Vec::new();
         for index in 0..steps.len() {
             if let Some(difference) = parity_difference(&store, &steps, index) {
                 prop_assert!(false, "{difference}");
             }
-            execute(&store, &steps, index);
+            execute(&store, &steps, index, Reads::Commands, &mut log);
         }
     }
 
@@ -2581,7 +2627,7 @@ proptest! {
     #[test]
     fn law_27_held_actions(steps in steps()) {
         let mut failure: Option<String> = None;
-        run(&steps, |store, o| {
+        run_reading(&steps, Reads::Everything, |store, o| {
             if failure.is_none() {
                 if let Err(why) = held_action_violation(store, o) {
                     failure = Some(format!("{why} after {:?}", o.step));
@@ -3788,7 +3834,7 @@ fn came_back_as_it_was(
 
 /// The first way a step broke law 27, if any.
 fn held_action_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
-    let before = &o.extras_before.3;
+    let before = &o.extras_before().3;
     let held_on = |id: &str| {
         before
             .iter()
@@ -3832,10 +3878,11 @@ fn held_action_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String>
     // feed, and no projection, Inbox, code or access.
     let only_the_queue_changed = || {
         let (log_now, world_now, extras_now) = state(store);
+        let extras_before = o.extras_before();
         log_now == o.log_before
             && world_now == o.world_before
             && (&extras_now.0, &extras_now.1, &extras_now.2)
-                == (&o.extras_before.0, &o.extras_before.1, &o.extras_before.2)
+                == (&extras_before.0, &extras_before.1, &extras_before.2)
     };
     match &o.command {
         Command::HoldAnswer { id, answer } => {
