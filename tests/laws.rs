@@ -1856,7 +1856,7 @@ struct Outcome<'a> {
     actor: Actor,
     command: Command,
     log_before: &'a [Event],
-    world_before: Snapshot,
+    world_before: &'a Snapshot,
     /// Read only by the laws that run with `Reads::Everything`.
     extras_before: Option<Extras>,
     /// The synthetic clock the step ran at.
@@ -1907,19 +1907,40 @@ enum Reads {
     Everything,
 }
 
-/// Execute step number `index` of `steps` on the synthetic clock. `log` is the
-/// log the harness keeps: only what was appended since the last call is read.
+/// What the harness has read from the store so far, so a step reads only what
+/// changed: the events appended since the last step, and the snapshot again
+/// only when there are any (the snapshot is a projection of the log).
+#[derive(Default)]
+struct Trail {
+    log: Vec<Event>,
+    /// The snapshot at the end of `log`.
+    world: Option<Snapshot>,
+}
+
+impl Trail {
+    /// Catch up with the store: append the new events and refresh the snapshot
+    /// if there are some.
+    fn catch_up(&mut self, store: &SqliteStore) {
+        let seen = self.log.last().map_or(0, |e| e.seq);
+        let new = store.events_after(seen, ALL).unwrap();
+        if self.world.is_none() || !new.is_empty() {
+            self.world = Some(store.snapshot().unwrap());
+        }
+        self.log.extend(new);
+    }
+}
+
+/// Execute step number `index` of `steps` on the synthetic clock.
 fn execute<'a>(
     store: &SqliteStore,
     steps: &[Step],
     index: usize,
     reads: Reads,
-    log: &'a mut Vec<Event>,
+    trail: &'a mut Trail,
 ) -> Outcome<'a> {
     let step = &steps[index];
-    let world_before = store.snapshot().unwrap();
-    let seen = log.last().map_or(0, |e| e.seq);
-    log.extend(store.events_after(seen, ALL).unwrap());
+    trail.catch_up(store);
+    let (log, world_before) = (&trail.log, trail.world.as_ref().unwrap());
     let extras_before = match reads {
         Reads::Commands => None,
         Reads::Everything => Some(extras(store)),
@@ -1928,10 +1949,10 @@ fn execute<'a>(
         Some(extras) => extras.0.clone(),
         None => store.codes().unwrap(),
     };
-    let actor = step.actor(&world_before);
-    let command =
-        step.command
-            .resolve(&world_before, log, &codes, &actor, &format!("step {index}"));
+    let actor = step.actor(world_before);
+    let command = step
+        .command
+        .resolve(world_before, log, &codes, &actor, &format!("step {index}"));
     let now = clock(steps, index);
     let result = store.transact(&mut |tx| apply_in(tx, &actor, &command, now));
     Outcome {
@@ -1957,10 +1978,10 @@ fn run_reading(
     mut after_each: impl FnMut(&SqliteStore, &Outcome),
 ) -> SqliteStore {
     let store = SqliteStore::open_in_memory().unwrap();
-    let mut log = Vec::new();
+    let mut trail = Trail::default();
     let mut uploaded = BTreeSet::new();
     for index in 0..steps.len() {
-        let outcome = execute(&store, steps, index, reads, &mut log);
+        let outcome = execute(&store, steps, index, reads, &mut trail);
         upload_for_newcomers(&store, &mut uploaded);
         after_each(&store, &outcome);
     }
@@ -2435,7 +2456,7 @@ proptest! {
             }
             Ok(())
         };
-        let mut kept = Vec::new();
+        let mut kept = Trail::default();
         for index in 0..steps.len() {
             execute(&store, &steps, index, Reads::Commands, &mut kept);
             if index % every == 0 {
@@ -2525,12 +2546,12 @@ proptest! {
     #[test]
     fn law_7_parity(steps in steps()) {
         let store = SqliteStore::open_in_memory().unwrap();
-        let mut log = Vec::new();
+        let mut trail = Trail::default();
         for index in 0..steps.len() {
             if let Some(difference) = parity_difference(&store, &steps, index) {
                 prop_assert!(false, "{difference}");
             }
-            execute(&store, &steps, index, Reads::Commands, &mut log);
+            execute(&store, &steps, index, Reads::Commands, &mut trail);
         }
     }
 
@@ -3880,7 +3901,7 @@ fn held_action_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String>
         let (log_now, world_now, extras_now) = state(store);
         let extras_before = o.extras_before();
         log_now == o.log_before
-            && world_now == o.world_before
+            && world_now == *o.world_before
             && (&extras_now.0, &extras_now.1, &extras_now.2)
                 == (&extras_before.0, &extras_before.1, &extras_before.2)
     };
