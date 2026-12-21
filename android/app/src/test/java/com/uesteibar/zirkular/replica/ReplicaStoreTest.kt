@@ -351,6 +351,25 @@ class ReplicaStoreTest {
     }
 
     @Test
+    fun writeWhileTheStreamIsPausedInTheBackgroundGoesToTheServer() = runTest {
+        val stream = ScriptedStream { _, _, _ -> awaitCancellation() }
+        val store = ReplicaStore(FakeBackend(), stream, MemoryCache(initial = Replica(seq = 5)), backgroundScope, initialForeground = false)
+        store.start(session)
+        runCurrent()
+        assertEquals(ConnectionState.Offline, store.state.value.connection)
+
+        var sent = false
+        val result = store.commit(listOf(labelEvent(0, "from-widget"))) {
+            sent = true
+            WrittenOutcome(Unit, listOf(labelEvent(6, "from-widget")))
+        }
+
+        assertTrue(sent)
+        assertTrue(result is WriteResult.Ok)
+        assertEquals(listOf("from-widget"), store.state.value.view.labels)
+    }
+
+    @Test
     fun simulatedOfflineAndDropCacheWorkAsExpected() = runTest {
         val cache = MemoryCache(initial = Replica(seq = 10, labels = listOf("cached")))
         val backend = FakeBackend(snapshotFn = { Snapshot(seq = 10, labels = listOf("reloaded")) })

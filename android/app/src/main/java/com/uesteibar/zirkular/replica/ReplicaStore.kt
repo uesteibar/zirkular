@@ -374,7 +374,7 @@ class ReplicaStore(
         settle: (suspend () -> Unit)? = null,
         send: suspend (Credentials) -> WrittenOutcome<T>,
     ): WriteResult<T> {
-        val refusal = _state.value.writeRefusedReason
+        val refusal = writeRefusal()
         if (refusal != null) return WriteResult.Refused(refusal, offline = true)
         val creds = activeCredentials() ?: return WriteResult.Refused("Not signed in", offline = false)
 
@@ -436,7 +436,7 @@ class ReplicaStore(
         local: List<LogEvent>,
         send: suspend (Credentials) -> WrittenOutcome<T>,
     ): WriteResult<T> {
-        val refusal = _state.value.writeRefusedReason
+        val refusal = writeRefusal()
         if (refusal != null) return WriteResult.Refused(refusal, offline = true)
         val id = overlayIds.incrementAndGet()
         val staged = Overlay(id, local.map { it.copy(seq = LOCAL_SEQ) }, confirmedSeq = null)
@@ -483,6 +483,16 @@ class ReplicaStore(
             dropStaged()
             WriteResult.Refused(e.message ?: "Something went wrong", offline = false)
         }
+    }
+
+    /**
+     * Why [commit] refuses at once, or null. In the background the stream is paused, not down, so a write
+     * (a home-screen widget's tap) goes to the server and fails there if the network does.
+     */
+    private fun writeRefusal(): String? {
+        val ctrl = control.value
+        if (!ctrl.foreground && !ctrl.simulatedOffline && ctrl.session != null) return null
+        return _state.value.writeRefusedReason
     }
 
     /** Waits until [ReplicaState.base] satisfies [predicate] (used for 204 DELETE responses), bounded by [confirmTimeoutMs]. */
