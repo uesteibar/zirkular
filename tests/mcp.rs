@@ -3401,7 +3401,11 @@ async fn list_issues_filters_on_due_dates_and_teaches_a_bad_one() {
             .collect()
     };
     let today = server
-        .ok(&forge, "list_issues", json!({"due_from": "2026-12-21", "due_to": "2026-12-21"}))
+        .ok(
+            &forge,
+            "list_issues",
+            json!({"due_from": "2026-12-21", "due_to": "2026-12-21"}),
+        )
         .await;
     assert_eq!(titles(today), ["Today"]);
     let week = server
@@ -3409,7 +3413,11 @@ async fn list_issues_filters_on_due_dates_and_teaches_a_bad_one() {
         .await;
     assert_eq!(titles(week), ["Later", "Today"]);
     let overdue = server
-        .ok(&forge, "list_issues", json!({"due_to": "2026-12-20", "status": "todo"}))
+        .ok(
+            &forge,
+            "list_issues",
+            json!({"due_to": "2026-12-20", "status": "todo"}),
+        )
         .await;
     assert!(titles(overdue).is_empty());
 
@@ -3423,7 +3431,14 @@ async fn list_issues_filters_on_due_dates_and_teaches_a_bad_one() {
         .unwrap()
         .contains("due_from must be a real date written YYYY-MM-DD, for example 2026-12-21"));
     let backwards = server
-        .tool(&forge, "list_issues", json!({"due_from": "2026-12-22", "due_to": "2026-12-21"}))
+        .tool(
+            &forge,
+            "list_issues",
+            json!({"due_from": "2026-12-22", "due_to": "2026-12-21"}),
+        )
         .await;
-    assert!(backwards.json["error"]["message"].as_str().unwrap().contains("due_from is after due_to"));
+    assert!(backwards.json["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("due_from is after due_to"));
 }
