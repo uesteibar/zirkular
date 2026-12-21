@@ -81,7 +81,8 @@
 .drow.closed .r-text{color:var(--t3)}
 .ck-pop .st{animation:bump .36s var(--ease)}
 /* no issue key: the status circle leads the row at its left padding, so the row has its own grid */
-.row.daily-row{grid-template-columns:14px minmax(0,1fr) minmax(0,340px) 24px 48px}
+/* the meta track fits its chips up to 340px, so a short or empty meta leaves the title the rest of the row */
+.row.daily-row{grid-template-columns:14px minmax(0,1fr) fit-content(340px) 24px 48px}
 .daily-row .d-line{display:none}
 .daily-row .d-sub{display:none}
 .proj-chip{cursor:default}
