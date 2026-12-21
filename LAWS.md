@@ -217,6 +217,24 @@ Rules that no change may break. Each law has a property test in
     nothing it held. Push settings are a private event (as in law 25). Push
     subscriptions are kept beside the log, never in it.
 
+29. **Recurrences.** A recurrence's copies are made by the server alone, one
+    `issue.created` per period, in its maker's name, and only when none of
+    its copies is open (open: not done, not canceled, not deleted). So the
+    server keeps at most one copy open; only a member who reopens an old one
+    can make two. Each period gets at most one copy, in the order of the
+    periods, never before its time: the copy made when none is open is for
+    the earliest period not made yet whose time has come, so periods that
+    came while a copy was open each get theirs, one after another, as the
+    copies close. A pause, a delete, a change of `text`, `tz` or `starts_at`,
+    and a maker who leaves (revoked, or no longer seeing the project) skip
+    the periods they cover: periods count again from the resume, the change,
+    the restore or the member who takes it over, and no copy is ever made
+    late for one skipped. Making a copy writes no Inbox row and no push.
+    Replay (law 1) rebuilds the same recurrences, with what they made and
+    skipped, from the log alone, without running the scheduler; after a
+    restart the next pass makes the copies that came due while it was down,
+    once.
+
 ## Reads that fold the log
 
 The laws above are about the log and the store, which stay raw. Two reads fold

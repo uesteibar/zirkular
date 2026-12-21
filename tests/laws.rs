@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 use zirkular::apply::apply_in;
 use zirkular::apply::queue::{ANSWERED as HELD_ANSWER, HOLD_MS};
+use zirkular::apply::restore::RESTORE_WINDOW_MS;
 use zirkular::attachments::{self, Attachment};
 use zirkular::auth::hash_secret;
 use zirkular::decision::{self, attachment_uses};
@@ -30,13 +31,13 @@ use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, InboxMark,
     InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, NotificationSettings,
-    NotificationsPatch, PendingAction, PendingFile, Platform, Project, QuietPatch, Relation,
-    Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, DEFAULT_TZ, GLYPHS,
-    MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
+    NotificationsPatch, PendingAction, PendingFile, Platform, Project, QuietPatch, RecurrenceDraft,
+    RecurrencePatch, Relation, Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS,
+    DEFAULT_TZ, GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
 };
 use zirkular::push::payload::Message;
 use zirkular::push::{notify, quiet};
-use zirkular::store::{Snapshot, SqliteStore, Store};
+use zirkular::store::{IssueFilter, Snapshot, SqliteStore, Store};
 use zirkular::Error;
 
 const CASES: u32 = 256;
@@ -5488,4 +5489,506 @@ proptest! {
         store.rebuild_projections().unwrap();
         prop_assert_eq!((state(&store), devices_now(&store)), live);
     }
+}
+
+/// Who acts on recurrences (law 29): Ada, Bot (an agent), and Cy, whom Ada may revoke.
+const REC_MEMBERS: usize = 3;
+const REC_ADA: usize = 0;
+const REC_CY: usize = 2;
+/// How many recurrences an op may pick from; more than a run usually makes,
+/// so some ops name none.
+const REC_PICKS: usize = 4;
+/// Saturday 27 March 2027 at 12:00 UTC: Madrid moves its clocks forward the
+/// next night, so long runs cross a gap.
+const REC_START: i64 = 1_806_148_800_000;
+/// Rules in the three forms, all at least 15 minutes apart. 2:30 does not
+/// exist in Madrid on 28 March 2027.
+const REC_TEXTS: [&str; 6] = [
+    "every 15 minutes",
+    "every hour",
+    "every day at 2:30",
+    "*/30 * * * *",
+    "FREQ=MINUTELY;INTERVAL=20",
+    "every weekday at 9",
+];
+const REC_ZONES: [&str; 3] = ["Europe/Madrid", "UTC", "America/New_York"];
+
+/// How a copy is ended (law 29).
+#[derive(Debug, Clone, Copy)]
+enum Closing {
+    Done,
+    Canceled,
+    Delete,
+}
+
+/// What happens to recurrences and their copies (law 29). `rec` is an index
+/// into the recurrences made so far, deleted ones included.
+#[derive(Debug, Clone)]
+enum RecurrenceOp {
+    Make {
+        by: usize,
+        text: usize,
+        tz: usize,
+        assignee: Option<usize>,
+    },
+    /// The server's copy pass; `twice` runs a second one at the same moment.
+    Pass {
+        twice: bool,
+    },
+    Wait {
+        minutes: i64,
+    },
+    /// Ada, or the copy's assignee, ends the recurrence's open copy.
+    Close {
+        rec: usize,
+        how: Closing,
+    },
+    /// Ada, or the copy's assignee, reopens the recurrence's newest closed copy.
+    Reopen {
+        rec: usize,
+    },
+    Pause {
+        by: usize,
+        rec: usize,
+        paused: bool,
+    },
+    Rule {
+        by: usize,
+        rec: usize,
+        text: usize,
+    },
+    Zone {
+        by: usize,
+        rec: usize,
+        tz: usize,
+    },
+    /// A template change, which counts no period again.
+    Retitle {
+        by: usize,
+        rec: usize,
+    },
+    Delete {
+        by: usize,
+        rec: usize,
+    },
+    Restore {
+        by: usize,
+        rec: usize,
+    },
+    /// Ada revokes Cy.
+    RevokeCy,
+}
+
+fn recurrence_ops() -> impl Strategy<Value = Vec<RecurrenceOp>> {
+    let by = || 0..REC_MEMBERS;
+    let rec = || 0..REC_PICKS;
+    let make = (
+        by(),
+        0..REC_TEXTS.len(),
+        0..REC_ZONES.len(),
+        prop::option::of(0..REC_MEMBERS),
+    )
+        .prop_map(|(by, text, tz, assignee)| RecurrenceOp::Make {
+            by,
+            text,
+            tz,
+            assignee,
+        });
+    let pass = any::<bool>().prop_map(|twice| RecurrenceOp::Pass { twice });
+    // Mostly short waits, so restores fall in their window, and some long
+    // ones, so periods queue behind an open copy.
+    let wait = prop_oneof![3 => 1..20i64, 1 => 60..600i64]
+        .prop_map(|minutes| RecurrenceOp::Wait { minutes });
+    let how = prop_oneof![
+        Just(Closing::Done),
+        Just(Closing::Canceled),
+        Just(Closing::Delete)
+    ];
+    let close = (rec(), how).prop_map(|(rec, how)| RecurrenceOp::Close { rec, how });
+    let reopen = rec().prop_map(|rec| RecurrenceOp::Reopen { rec });
+    let pause = (by(), rec(), any::<bool>()).prop_map(|(by, rec, paused)| RecurrenceOp::Pause {
+        by,
+        rec,
+        paused,
+    });
+    let rule = (by(), rec(), 0..REC_TEXTS.len()).prop_map(|(by, rec, text)| RecurrenceOp::Rule {
+        by,
+        rec,
+        text,
+    });
+    let zone = (by(), rec(), 0..REC_ZONES.len()).prop_map(|(by, rec, tz)| RecurrenceOp::Zone {
+        by,
+        rec,
+        tz,
+    });
+    let retitle = (by(), rec()).prop_map(|(by, rec)| RecurrenceOp::Retitle { by, rec });
+    let delete = (by(), rec()).prop_map(|(by, rec)| RecurrenceOp::Delete { by, rec });
+    let restore = (by(), rec()).prop_map(|(by, rec)| RecurrenceOp::Restore { by, rec });
+    prop::collection::vec(
+        prop_oneof![
+            2 => make,
+            6 => pass,
+            5 => wait,
+            3 => close,
+            1 => reopen,
+            2 => pause,
+            1 => rule,
+            1 => zone,
+            1 => retitle,
+            1 => delete,
+            2 => restore,
+            1 => Just(RecurrenceOp::RevokeCy),
+        ],
+        1..40,
+    )
+}
+
+/// What law 29 expects of one recurrence, kept apart from the store.
+struct ExpectedRecurrence {
+    id: String,
+    maker: usize,
+    text: &'static str,
+    tz: &'static str,
+    starts_at: i64,
+    /// No period before it counts: set when the recurrence is made, resumed,
+    /// given a new rule, restored or taken over.
+    counts_from: i64,
+    last_at: Option<i64>,
+    paused: bool,
+    deleted_at: Option<i64>,
+    title: String,
+    assignee: Option<usize>,
+    /// Ada reopened one of its copies, so two may be open.
+    reopened: bool,
+}
+
+impl ExpectedRecurrence {
+    /// The period its next copy stands for, once its time has come.
+    fn due(&self, now: i64) -> Option<i64> {
+        let plan = zirkular::recur::plan(self.text, self.tz, Some(self.starts_at), now).unwrap();
+        let after_last = self.last_at.map_or(i64::MIN, |at| at + 1);
+        let floor = self.starts_at.max(self.counts_from).max(after_last);
+        let next = plan.schedule.periods_from(floor).next();
+        next.filter(|at| *at <= now)
+    }
+
+    fn day(&self, at: i64) -> String {
+        let plan = zirkular::recur::plan(self.text, self.tz, Some(self.starts_at), at).unwrap();
+        plan.schedule.day(at)
+    }
+}
+
+fn copies_of(store: &SqliteStore, recurrence: &str) -> Vec<Issue> {
+    let mut copies = store
+        .issues(&IssueFilter {
+            recurrence: Some(recurrence.into()),
+            ..IssueFilter::default()
+        })
+        .unwrap();
+    copies.sort_by_key(|issue| issue.number);
+    copies
+}
+
+fn act_as(
+    store: &SqliteStore,
+    member: &str,
+    command: &Command,
+    now: i64,
+) -> zirkular::Result<Vec<Event>> {
+    let actor = Actor::Member(member.into());
+    store.transact(&mut |tx| apply_in(tx, &actor, command, now))
+}
+
+/// Move a copy: its assignee does, as only they may, else `member`. A revoked
+/// assignee no longer acts, and anyone may move what they hold.
+fn set_status(store: &SqliteStore, member: &str, copy: &Issue, status: Status, now: i64) {
+    let command = Command::UpdateIssue {
+        key: copy.key.clone(),
+        patch: IssuePatch {
+            status: Some(status),
+            ..IssuePatch::default()
+        },
+    };
+    let mover = copy
+        .assignee_id
+        .as_deref()
+        .filter(|id| {
+            store
+                .member(id)
+                .unwrap()
+                .is_some_and(|m| m.revoked_at.is_none())
+        })
+        .unwrap_or(member);
+    act_as(store, mover, &command, now).unwrap();
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    /// Law 29. The server makes a copy only when no copy of the recurrence is
+    /// open; each period gets at most one copy, in order, never before its
+    /// time, in its maker's name and with no Inbox row; a pause, a delete, a
+    /// rule change and a maker who leaves skip periods and no copy is made
+    /// late for them. Replay rebuilds the same recurrences without the
+    /// scheduler.
+    #[test]
+    fn law_29_recurrences(ops in recurrence_ops()) {
+        let store = run(&setup(), |_, _| {});
+        let mut now = REC_START;
+        let cy = Command::JoinHuman {
+            name: "Cy".into(),
+            email: "cy@x.io".into(),
+            role: None,
+            password_hash: "hash".into(),
+        };
+        store.transact(&mut |tx| apply_in(tx, &Actor::System, &cy, now)).unwrap();
+        let world = store.snapshot().unwrap();
+        let id_of = |name: &str| world.members.iter().find(|m| m.name == name).unwrap().id.clone();
+        let members = [id_of("Ada"), id_of("Bot"), id_of("Cy")];
+        let project = world.projects.iter().find(|p| p.key == "ZIR").unwrap().id.clone();
+        let inboxes = |store: &SqliteStore| -> Vec<Vec<InboxRow>> {
+            members.iter().map(|m| store.inbox(m).unwrap()).collect()
+        };
+        let mut cy_revoked = false;
+        let mut recs: Vec<ExpectedRecurrence> = Vec::new();
+
+        for (n, op) in ops.iter().enumerate() {
+            let active = |by: usize| by != REC_CY || !cy_revoked;
+            let maker_left = |r: &ExpectedRecurrence| !active(r.maker);
+            let before = state(&store).0.len();
+            // What the op did and whether the model expected it to work;
+            // None when the op found nothing to act on.
+            let outcome: Option<(zirkular::Result<Vec<Event>>, bool)> = match op {
+                RecurrenceOp::Make { by, text, tz, assignee } => {
+                    let draft = RecurrenceDraft {
+                        project_id: project.clone(),
+                        text: REC_TEXTS[*text].into(),
+                        tz: Some(REC_ZONES[*tz].into()),
+                        title: Some(format!("Copy {n}")),
+                        assignee_id: assignee.map(|a| members[a].clone()),
+                        ..RecurrenceDraft::default()
+                    };
+                    let made = act_as(&store, &members[*by], &Command::CreateRecurrence(draft), now);
+                    if let Ok(events) = &made {
+                        recs.push(ExpectedRecurrence {
+                            id: events[0].payload["id"].as_str().unwrap().to_string(),
+                            maker: *by,
+                            text: REC_TEXTS[*text],
+                            tz: REC_ZONES[*tz],
+                            starts_at: now,
+                            counts_from: now,
+                            last_at: None,
+                            paused: false,
+                            deleted_at: None,
+                            title: format!("Copy {n}"),
+                            assignee: *assignee,
+                            reopened: false,
+                        });
+                    }
+                    Some((made, active(*by) && assignee.is_none_or(active)))
+                }
+                RecurrenceOp::Pass { twice } => {
+                    let inboxes_before = inboxes(&store);
+                    let expected: BTreeMap<String, i64> = recs
+                        .iter()
+                        .filter(|r| r.deleted_at.is_none() && !r.paused && !maker_left(r))
+                        .filter(|r| !copies_of(&store, &r.id).iter().any(|c| zirkular::relations::is_open(c.status)))
+                        .filter_map(|r| r.due(now).map(|at| (r.id.clone(), at)))
+                        .collect();
+                    let (written, failed) = zirkular::apply::recurrences::create_due_copies(&store, now).unwrap();
+                    prop_assert!(failed.is_empty(), "{:?}", failed);
+                    let made: BTreeMap<String, i64> = written
+                        .iter()
+                        .map(|e| {
+                            prop_assert_eq!(&e.kind, events::ISSUE_CREATED);
+                            let id = e.payload["recurrence_id"].as_str().unwrap().to_string();
+                            Ok((id, e.payload["occurrence_at"].as_i64().unwrap()))
+                        })
+                        .collect::<Result<_, TestCaseError>>()?;
+                    prop_assert_eq!(&made, &expected, "the copies made at {}", now);
+                    for event in &written {
+                        let id = event.payload["recurrence_id"].as_str().unwrap();
+                        let r = recs.iter_mut().find(|r| r.id == id).unwrap();
+                        let at = made[id];
+                        prop_assert!(at <= event.at, "a copy for {} made at {}", at, event.at);
+                        prop_assert!(r.last_at.is_none_or(|last| at > last), "{} after {:?}", at, r.last_at);
+                        prop_assert_eq!(&event.actor, &members[r.maker]);
+                        let key = event.issue_key.as_deref().unwrap();
+                        let copy = store.issue(key).unwrap().unwrap();
+                        prop_assert_eq!(copy.status, Status::Todo);
+                        prop_assert_eq!(&copy.title, &r.title);
+                        prop_assert_eq!(copy.due_date, Some(r.day(at)));
+                        let assignee = r.assignee.filter(|a| active(*a)).map(|a| members[a].clone());
+                        prop_assert_eq!(copy.assignee_id, assignee);
+                        r.last_at = Some(at);
+                    }
+                    prop_assert_eq!(inboxes(&store), inboxes_before, "a copy reached an Inbox");
+                    if *twice {
+                        let (again, _) = zirkular::apply::recurrences::create_due_copies(&store, now).unwrap();
+                        prop_assert!(again.is_empty(), "a second pass wrote {:?}", again);
+                    }
+                    None
+                }
+                RecurrenceOp::Wait { minutes } => {
+                    now += minutes * MINUTE;
+                    None
+                }
+                RecurrenceOp::Close { rec, how } => {
+                    let open = nth(&recs, *rec).and_then(|r| {
+                        copies_of(&store, &r.id).into_iter().find(|c| zirkular::relations::is_open(c.status))
+                    });
+                    if let Some(copy) = open {
+                        match how {
+                            Closing::Done => set_status(&store, &members[REC_ADA], &copy, Status::Done, now),
+                            Closing::Canceled => set_status(&store, &members[REC_ADA], &copy, Status::Canceled, now),
+                            Closing::Delete => {
+                                let delete = Command::DeleteIssue { key: copy.key.clone() };
+                                act_as(&store, &members[REC_ADA], &delete, now).unwrap();
+                            }
+                        }
+                    }
+                    None
+                }
+                RecurrenceOp::Reopen { rec } => {
+                    let index = *rec % recs.len().max(1);
+                    if let Some(r) = recs.get_mut(index) {
+                        let closed = copies_of(&store, &r.id)
+                            .into_iter()
+                            .rfind(|c| !zirkular::relations::is_open(c.status));
+                        if let Some(copy) = closed {
+                            set_status(&store, &members[REC_ADA], &copy, Status::Todo, now);
+                            r.reopened = true;
+                        }
+                    }
+                    None
+                }
+                RecurrenceOp::Pause { by, rec, paused } => {
+                    let patch = RecurrencePatch { paused: Some(*paused), ..RecurrencePatch::default() };
+                    update(&store, &members, &mut recs, *by, *rec, patch, now, active, |r| {
+                        let resumed = r.paused && !*paused;
+                        r.paused = *paused;
+                        resumed
+                    })
+                }
+                RecurrenceOp::Rule { by, rec, text } => {
+                    let patch = RecurrencePatch { text: Some(REC_TEXTS[*text].into()), ..RecurrencePatch::default() };
+                    update(&store, &members, &mut recs, *by, *rec, patch, now, active, |r| {
+                        let changed = r.text != REC_TEXTS[*text];
+                        r.text = REC_TEXTS[*text];
+                        changed
+                    })
+                }
+                RecurrenceOp::Zone { by, rec, tz } => {
+                    let patch = RecurrencePatch { tz: Some(REC_ZONES[*tz].into()), ..RecurrencePatch::default() };
+                    update(&store, &members, &mut recs, *by, *rec, patch, now, active, |r| {
+                        let changed = r.tz != REC_ZONES[*tz];
+                        r.tz = REC_ZONES[*tz];
+                        changed
+                    })
+                }
+                RecurrenceOp::Retitle { by, rec } => {
+                    let title = format!("Copy {n}");
+                    let patch = RecurrencePatch { title: Some(title.clone()), ..RecurrencePatch::default() };
+                    update(&store, &members, &mut recs, *by, *rec, patch, now, active, |r| {
+                        r.title = title.clone();
+                        false
+                    })
+                }
+                RecurrenceOp::Delete { by, rec } => {
+                    let index = *rec % recs.len().max(1);
+                    recs.get_mut(index).map(|r| {
+                        let deleted = act_as(&store, &members[*by], &Command::DeleteRecurrence { id: r.id.clone() }, now);
+                        let expected = active(*by) && r.deleted_at.is_none();
+                        if deleted.is_ok() {
+                            r.deleted_at = Some(now);
+                        }
+                        (deleted, expected)
+                    })
+                }
+                RecurrenceOp::Restore { by, rec } => {
+                    let index = *rec % recs.len().max(1);
+                    let maker_gone = recs.get(index).is_some_and(maker_left);
+                    let assignee_gone = recs.get(index).is_some_and(|r| r.assignee.is_some_and(|a| !active(a)));
+                    recs.get_mut(index).map(|r| {
+                        let restored = act_as(&store, &members[*by], &Command::RestoreRecurrence { id: r.id.clone() }, now);
+                        let elapsed = r.deleted_at.map(|at| now - at);
+                        // At the window's last millisecond either answer is fair.
+                        let expected = match elapsed {
+                            Some(e) if e == RESTORE_WINDOW_MS => restored.is_ok(),
+                            Some(e) => active(*by) && e < RESTORE_WINDOW_MS,
+                            None => false,
+                        };
+                        if restored.is_ok() {
+                            r.deleted_at = None;
+                            r.counts_from = now;
+                            if maker_gone {
+                                r.maker = *by;
+                            }
+                            if assignee_gone {
+                                r.assignee = None;
+                            }
+                        }
+                        (restored, expected)
+                    })
+                }
+                RecurrenceOp::RevokeCy => {
+                    if !cy_revoked {
+                        let revoke = Command::RevokeMember { id: members[REC_CY].clone() };
+                        act_as(&store, &members[REC_ADA], &revoke, now).unwrap();
+                        cy_revoked = true;
+                    }
+                    None
+                }
+            };
+            if let Some((result, expected)) = outcome {
+                prop_assert_eq!(result.is_ok(), expected, "{:?} gave {:?}", op, result);
+                if result.is_err() {
+                    prop_assert_eq!(state(&store).0.len(), before, "a refused {:?} wrote", op);
+                }
+            }
+            for r in recs.iter().filter(|r| !r.reopened) {
+                let open = copies_of(&store, &r.id).into_iter().filter(|c| zirkular::relations::is_open(c.status)).count();
+                prop_assert!(open <= 1, "{} has {} open copies", r.id, open);
+            }
+        }
+
+        let live = (state(&store), store.recurrences(None).unwrap());
+        store.rebuild_projections().unwrap();
+        prop_assert_eq!((state(&store), store.recurrences(None).unwrap()), live);
+    }
+}
+
+/// `by` patches the n-th recurrence, and the model follows: `change` applies
+/// the patch to it and says whether periods count again from now. A member
+/// who edits a recurrence whose maker left takes it over, from now.
+#[allow(clippy::too_many_arguments)]
+fn update(
+    store: &SqliteStore,
+    members: &[String; REC_MEMBERS],
+    recs: &mut [ExpectedRecurrence],
+    by: usize,
+    rec: usize,
+    patch: RecurrencePatch,
+    now: i64,
+    active: impl Fn(usize) -> bool,
+    change: impl FnOnce(&mut ExpectedRecurrence) -> bool,
+) -> Option<(zirkular::Result<Vec<Event>>, bool)> {
+    let index = rec % recs.len().max(1);
+    let r = recs.get_mut(index)?;
+    let command = Command::UpdateRecurrence {
+        id: r.id.clone(),
+        patch,
+    };
+    let updated = act_as(store, &members[by], &command, now);
+    let expected = active(by) && r.deleted_at.is_none();
+    if updated.is_ok() {
+        let maker_left = !active(r.maker);
+        if change(r) || maker_left {
+            r.counts_from = now;
+        }
+        if maker_left {
+            r.maker = by;
+        }
+    }
+    Some((updated, expected))
 }
