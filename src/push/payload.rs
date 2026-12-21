@@ -1,0 +1,294 @@
+//! What a push says (wire contract §4): the JSON a device decrypts, kept
+//! small enough for the relay.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::model::IssueKey;
+
+/// The wire version clients check; they ignore any other.
+pub const VERSION: u8 = 1;
+/// The plaintext stays under this, so the encrypted body stays under the
+/// relay's 3000 bytes.
+pub const MAX_PLAINTEXT: usize = 2800;
+/// `newest.text` is one line of at most this many characters.
+pub const MAX_TEXT_CHARS: usize = 140;
+const ELLIPSIS: char = '…';
+const MENTION_OPEN: &str = "@{";
+const MENTION_CLOSE: char = '}';
+const SHOW: &str = "show";
+const CLEAR: &str = "clear";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Request,
+    /// A comment that mentions them, or a description that newly does.
+    Mention,
+    Reply,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Newest {
+    pub kind: Kind,
+    /// The name of who asked, mentioned or answered.
+    pub actor: String,
+    pub text: String,
+}
+
+/// Where tapping the notification goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Open {
+    Issue(IssueKey),
+    Request(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Show {
+    pub issue: IssueKey,
+    pub title: String,
+    pub count: usize,
+    pub alert: bool,
+    pub newest: Newest,
+    pub open: Open,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Message {
+    /// Put up or replace the issue's notification.
+    Show(Show),
+    /// Take the issue's notification down.
+    Clear(IssueKey),
+}
+
+impl Message {
+    pub fn issue(&self) -> &str {
+        match self {
+            Message::Show(show) => &show.issue,
+            Message::Clear(issue) => issue,
+        }
+    }
+
+    pub fn json(&self) -> Value {
+        match self {
+            Message::Show(show) => json!({
+                "v": VERSION,
+                "type": SHOW,
+                "issue": show.issue,
+                "title": show.title,
+                "count": show.count,
+                "alert": show.alert,
+                "newest": {
+                    "kind": show.newest.kind,
+                    "actor": show.newest.actor,
+                    "text": show.newest.text,
+                },
+                "open": match &show.open {
+                    Open::Issue(key) => json!({ "issue": key }),
+                    Open::Request(id) => json!({ "request": id }),
+                },
+            }),
+            Message::Clear(issue) => json!({ "v": VERSION, "type": CLEAR, "issue": issue }),
+        }
+    }
+
+    /// The JSON as sent, at most [`MAX_PLAINTEXT`] bytes: a long text is
+    /// shortened first, then the title.
+    pub fn plaintext(&self) -> Vec<u8> {
+        let Message::Show(show) = self else {
+            return self.json().to_string().into_bytes();
+        };
+        let mut show = show.clone();
+        loop {
+            let bytes = Message::Show(show.clone()).json().to_string().into_bytes();
+            let Some(excess) = bytes.len().checked_sub(MAX_PLAINTEXT).filter(|&n| n > 0) else {
+                return bytes;
+            };
+            if !show.newest.text.is_empty() {
+                show.newest.text = without_bytes(&show.newest.text, excess);
+            } else if !show.title.is_empty() {
+                show.title = without_bytes(&show.title, excess);
+            } else {
+                return bytes;
+            }
+        }
+    }
+}
+
+/// `text` with at least `excess` bytes of its JSON taken off the end, and an
+/// ellipsis in their place; empty when that leaves nothing.
+fn without_bytes(text: &str, excess: usize) -> String {
+    let escaped = |c: char| serde_json::to_string(&c).map_or(6, |s| s.len() - 2);
+    let mut to_drop = excess + ELLIPSIS.len_utf8();
+    let mut kept = text.chars().collect::<Vec<_>>();
+    while to_drop > 0 {
+        match kept.pop() {
+            Some(c) => to_drop = to_drop.saturating_sub(escaped(c)),
+            None => return String::new(),
+        }
+    }
+    kept.push(ELLIPSIS);
+    kept.into_iter().collect()
+}
+
+fn is_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The ids of the `@{id}` mentions in `text`, in order.
+pub fn mentioned(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices(MENTION_OPEN).filter_map(|(at, _)| {
+        let rest = &text[at + MENTION_OPEN.len()..];
+        let id = &rest[..rest.find(MENTION_CLOSE)?];
+        is_id(id).then_some(id)
+    })
+}
+
+/// `text` as one line of at most [`MAX_TEXT_CHARS`] characters, with
+/// `@{id}` mentions written as `@Name`.
+pub fn one_line(text: &str, name: impl Fn(&str) -> Option<String>) -> String {
+    let mut named = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(MENTION_OPEN) {
+        named.push_str(&rest[..at]);
+        let after = &rest[at + MENTION_OPEN.len()..];
+        match after.find(MENTION_CLOSE).map(|end| (&after[..end], end)) {
+            Some((id, end)) if is_id(id) => {
+                named.push('@');
+                named.push_str(&name(id).unwrap_or_else(|| id.to_string()));
+                rest = &after[end + MENTION_CLOSE.len_utf8()..];
+            }
+            _ => {
+                named.push_str(MENTION_OPEN);
+                rest = after;
+            }
+        }
+    }
+    named.push_str(rest);
+    let line = named.split_whitespace().collect::<Vec<_>>().join(" ");
+    shortened(&line, MAX_TEXT_CHARS)
+}
+
+fn shortened(text: &str, chars: usize) -> String {
+    if text.chars().count() <= chars {
+        return text.to_string();
+    }
+    let mut short: String = text.chars().take(chars - 1).collect();
+    short.push(ELLIPSIS);
+    short
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::push::crypto::{encrypted_len, Receiver};
+
+    fn show(title: &str, text: &str) -> Message {
+        Message::Show(Show {
+            issue: "ZIR-12".into(),
+            title: title.into(),
+            count: 3,
+            alert: true,
+            newest: Newest {
+                kind: Kind::Reply,
+                actor: "Tenex".into(),
+                text: text.into(),
+            },
+            open: Open::Issue("ZIR-12".into()),
+        })
+    }
+
+    fn parsed(message: &Message) -> Value {
+        serde_json::from_slice(&message.plaintext()).unwrap()
+    }
+
+    #[test]
+    fn a_show_and_a_clear_have_the_wire_shape() {
+        let request = Message::Show(Show {
+            open: Open::Request("r_abc".into()),
+            newest: Newest {
+                kind: Kind::Request,
+                actor: "Forge".into(),
+                text: "Pick a name".into(),
+            },
+            count: 1,
+            ..match show("Push", "") {
+                Message::Show(s) => s,
+                Message::Clear(_) => unreachable!(),
+            }
+        });
+
+        assert_eq!(
+            parsed(&request),
+            json!({"v": 1, "type": "show", "issue": "ZIR-12", "title": "Push", "count": 1,
+                   "alert": true, "newest": {"kind": "request", "actor": "Forge",
+                   "text": "Pick a name"}, "open": {"request": "r_abc"}})
+        );
+        assert_eq!(
+            parsed(&show("Push", "Looks good")),
+            json!({"v": 1, "type": "show", "issue": "ZIR-12", "title": "Push", "count": 3,
+                   "alert": true, "newest": {"kind": "reply", "actor": "Tenex",
+                   "text": "Looks good"}, "open": {"issue": "ZIR-12"}})
+        );
+        assert_eq!(
+            parsed(&Message::Clear("ZIR-12".into())),
+            json!({"v": 1, "type": "clear", "issue": "ZIR-12"})
+        );
+    }
+
+    #[test]
+    fn the_text_is_one_line_with_names_for_mentions() {
+        let names = |id: &str| (id == "m_ada").then(|| "Ada".to_string());
+
+        let line = one_line("@{m_ada} can you\n\n  check   this? @{m_gone}", names);
+
+        assert_eq!(line, "@Ada can you check this? @m_gone");
+    }
+
+    #[test]
+    fn a_long_text_ends_in_an_ellipsis_at_the_limit() {
+        let line = one_line(&"word ".repeat(100), |_| None);
+
+        assert_eq!(line.chars().count(), MAX_TEXT_CHARS);
+        assert!(line.ends_with(ELLIPSIS), "{line}");
+    }
+
+    #[test]
+    fn an_oversized_push_gives_up_its_text_first_then_its_title() {
+        // Control characters cost six bytes each once escaped in JSON.
+        let text: String = "\u{1}".repeat(MAX_TEXT_CHARS);
+        let fits_without_text = show(&"\u{1}".repeat(440), &text);
+        let too_long_even_so = show(&"\u{1}".repeat(600), &text);
+
+        let first = parsed(&fits_without_text);
+        let second = parsed(&too_long_even_so);
+
+        assert!(fits_without_text.plaintext().len() <= MAX_PLAINTEXT);
+        assert_eq!(first["title"].as_str().unwrap().chars().count(), 440);
+        assert!(first["newest"]["text"].as_str().unwrap().chars().count() < MAX_TEXT_CHARS);
+        assert!(too_long_even_so.plaintext().len() <= MAX_PLAINTEXT);
+        assert_eq!(second["newest"]["text"], "");
+        assert!(second["title"].as_str().unwrap().ends_with(ELLIPSIS));
+    }
+
+    #[test]
+    fn the_largest_push_stays_under_the_relays_limit_once_encrypted() {
+        const RELAY_MAX_BODY: usize = 3000;
+        let largest = show(&"\u{1}".repeat(5000), &"\u{1}".repeat(5000));
+        let receiver = Receiver::generate();
+
+        let body = crate::push::crypto::encrypt(
+            &receiver.public_key(),
+            &receiver.auth,
+            &largest.plaintext(),
+        )
+        .unwrap();
+
+        assert!(body.len() <= RELAY_MAX_BODY, "{} bytes", body.len());
+        assert_eq!(body.len(), encrypted_len(largest.plaintext().len()));
+        assert!(receiver.decrypt(&body).is_ok());
+    }
+}
