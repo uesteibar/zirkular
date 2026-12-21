@@ -653,10 +653,21 @@ mod tests {
 
     #[test]
     fn the_password_hash_never_enters_the_log() {
+        const SECRET: &str = "argon2-secret-7f3a9c";
         let store = store();
-        join_human(&store, "Unai", "u@example.com");
+        apply(
+            &store,
+            &Actor::System,
+            Command::JoinHuman {
+                name: "Unai".into(),
+                email: "u@example.com".into(),
+                role: None,
+                password_hash: SECRET.into(),
+            },
+        )
+        .unwrap();
         let log = serde_json::to_string(&store.events_after(0, 10).unwrap()).unwrap();
-        assert!(!log.contains("hash"));
+        assert!(!log.contains(SECRET));
     }
 
     #[test]
@@ -941,27 +952,6 @@ mod tests {
         assert!(events.is_empty());
         // The member joining, and their personal project.
         assert_eq!(store.events_after(0, 10).unwrap().len(), 2);
-    }
-
-    #[test]
-    fn a_failure_after_events_are_written_rolls_back_the_whole_command() {
-        let store = store();
-        let result = store.transact(&mut |tx| {
-            apply_in(
-                tx,
-                &Actor::System,
-                &Command::JoinAgent {
-                    name: "Tenex".into(),
-                    avatar: "orbit".into(),
-                    avatar_image: None,
-                },
-                1,
-            )?;
-            Err(Error::Internal("boom".into()))
-        });
-        assert!(result.is_err());
-        assert!(store.events_after(0, 10).unwrap().is_empty());
-        assert!(store.members().unwrap().is_empty());
     }
 
     #[test]

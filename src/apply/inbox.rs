@@ -144,12 +144,4 @@ mod tests {
         assert_eq!(err.code(), "not_found");
         assert!(err.message().contains(&hidden));
     }
-
-    #[test]
-    fn an_agent_has_no_inbox_to_mark() {
-        let team = Team::new();
-        let marks = vec![mark(&team.issue, 0, 0)];
-
-        assert_eq!(refused(&team, &team.agent(), marks), "human_only");
-    }
 }

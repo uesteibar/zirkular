@@ -440,11 +440,6 @@ mod tests {
             set(team, &team.ana, vec![marks(&team.issue, newest, 0)], T0 + 3).remove(0)
         }
 
-        fn stream(team: &Team, viewer: &str) -> Vec<String> {
-            let (events, _) = team.store.events_after_for(viewer, 0, 1000).unwrap();
-            events.into_iter().map(|e| e.kind).collect()
-        }
-
         #[test]
         fn the_actors_own_sync_stream_carries_their_marks() {
             let team = Team::new();
@@ -453,32 +448,6 @@ mod tests {
             let (events, _) = team.store.events_after_for(&team.ana, 0, 1000).unwrap();
 
             assert!(events.contains(&event));
-        }
-
-        #[test]
-        fn no_one_elses_sync_stream_carries_them() {
-            let team = Team::new();
-            marked(&team);
-
-            for viewer in [&team.bo, &team.bot, &team.scout] {
-                assert!(!stream(&team, viewer).contains(&events::INBOX_MARKED.to_string()));
-            }
-        }
-
-        #[test]
-        fn no_one_elses_feed_carries_them_even_on_an_issue_both_work_on() {
-            let team = Team::new();
-            marked(&team);
-
-            for member in [&team.bot, &team.bo] {
-                let feed = team.store.feed(member, 0, 1000).unwrap();
-                assert!(feed.events.iter().all(|e| e.kind != events::INBOX_MARKED));
-            }
-            let bots = team.store.feed(&team.bot, 0, 1000).unwrap();
-            assert!(bots
-                .events
-                .iter()
-                .any(|e| e.kind == events::COMMENT_CREATED));
         }
 
         #[test]

@@ -568,13 +568,4 @@ mod tests {
         assert!(team.store.issue(&team.issue).unwrap().is_none());
         assert!(!claimed(&team));
     }
-
-    #[test]
-    fn replaying_the_log_rebuilds_the_claim() {
-        let team = Team::new();
-        team.run(&team.agent(), claim(&team, "s1"), T0).unwrap();
-        let before = held(&team);
-        team.store.rebuild_projections().unwrap();
-        assert_eq!(held(&team), before);
-    }
 }

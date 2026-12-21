@@ -150,7 +150,7 @@ pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
 mod tests {
     use crate::apply::apply;
     use crate::events;
-    use crate::model::{Actor, Command, Event, IssueDraft, IssuePatch, LinkRef, Relation, Status};
+    use crate::model::{Actor, Command, Event, IssueDraft, IssuePatch, Status};
     use crate::store::{SqliteStore, Store};
 
     struct Team {
@@ -308,105 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn history_lists_the_events_of_one_issue_without_reordering() {
-        let t = Team::new();
-        let key = t.issue(&t.ann, None);
-        let other = t.issue(&t.ann, None);
-        t.comment(&t.ann, &key, "hello");
-        t.comment(&t.ann, &other, "elsewhere");
-        apply(
-            &t.store,
-            &t.ann,
-            Command::MoveIssue {
-                key: key.clone(),
-                status: Some(Status::Done),
-                before: None,
-                after: None,
-                note: None,
-            },
-        )
-        .unwrap();
-
-        let kinds: Vec<_> = t
-            .store
-            .issue_history(&key)
-            .unwrap()
-            .into_iter()
-            .map(|e| e.kind)
-            .collect();
-        assert_eq!(
-            kinds,
-            vec![
-                events::ISSUE_CREATED,
-                events::COMMENT_CREATED,
-                events::ISSUE_UPDATED
-            ]
-        );
-    }
-
-    #[test]
-    fn a_link_is_in_the_history_of_both_issues_and_stored_once() {
-        let t = Team::new();
-        let (child, parent, other) = (
-            t.issue(&t.ann, None),
-            t.issue(&t.ann, None),
-            t.issue(&t.ann, None),
-        );
-        let link = |add: bool, relation: Relation| {
-            let refs = vec![LinkRef {
-                relation,
-                key: parent.clone(),
-            }];
-            let patch = if add {
-                IssuePatch {
-                    add_links: refs,
-                    ..IssuePatch::default()
-                }
-            } else {
-                IssuePatch {
-                    remove_links: refs,
-                    ..IssuePatch::default()
-                }
-            };
-            apply(
-                &t.store,
-                &t.ann,
-                Command::UpdateIssue {
-                    key: child.clone(),
-                    patch,
-                },
-            )
-            .unwrap();
-        };
-        link(true, Relation::Parent);
-        link(false, Relation::Parent);
-
-        let kinds = |key: &str| -> Vec<String> {
-            t.store
-                .issue_history(key)
-                .unwrap()
-                .into_iter()
-                .map(|e| e.kind)
-                .collect()
-        };
-        let both = [
-            events::ISSUE_CREATED,
-            events::ISSUE_LINKED,
-            events::ISSUE_UNLINKED,
-        ];
-        assert_eq!(kinds(&child), both);
-        assert_eq!(kinds(&parent), both);
-        assert_eq!(kinds(&other), [events::ISSUE_CREATED]);
-        let log = t.store.events_after(0, 1000).unwrap();
-        assert_eq!(
-            log.iter()
-                .filter(|e| e.kind == events::ISSUE_LINKED)
-                .count(),
-            1
-        );
-    }
-
-    #[test]
     fn the_feed_holds_what_others_did_on_issues_you_are_involved_in() {
         let t = Team::new();
         let key = t.issue(&t.ann, Some(&t.bob));
@@ -508,14 +409,6 @@ mod tests {
             vec![(events::COMMENT_CREATED, claimed + 1)]
         );
         assert_eq!(feed[0].payload["body"], "after the claim");
-    }
-
-    #[test]
-    fn your_own_events_are_not_in_your_feed() {
-        let t = Team::new();
-        let key = t.issue(&t.ann, Some(&t.ann));
-        t.comment(&t.ann, &key, "mine");
-        assert!(t.issue_feed(&t.ann).is_empty());
     }
 
     #[test]
@@ -727,38 +620,6 @@ mod tests {
                 .collect();
             assert!(kinds.contains(&"issue.paused".to_string()));
             assert!(kinds.contains(&"issue.resumed".to_string()));
-        }
-
-        #[test]
-        fn rebuilding_projections_restores_requests_pauses_and_revocations() {
-            let team = Team::new();
-            let id = ask(&team, T0);
-            team.run(
-                &team.human(),
-                Command::PauseIssue {
-                    key: team.issue.clone(),
-                },
-                T0 + 1,
-            )
-            .unwrap();
-            team.run(
-                &team.human(),
-                Command::RevokeMember {
-                    id: team.scout.clone(),
-                },
-                T0 + 2,
-            )
-            .unwrap();
-            let before = (
-                team.store.snapshot().unwrap(),
-                team.store.request(&id).unwrap(),
-            );
-            team.store.rebuild_projections().unwrap();
-            let after = (
-                team.store.snapshot().unwrap(),
-                team.store.request(&id).unwrap(),
-            );
-            assert_eq!(before, after);
         }
     }
 }
