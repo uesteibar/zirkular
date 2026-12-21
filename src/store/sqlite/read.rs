@@ -13,7 +13,7 @@ use crate::model::{
     sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Complexity, Epic, Issue,
     IssueFile, LaneEntry, PendingFile, Project, Request, RequestState, Status,
 };
-use crate::store::{AssigneeFilter, IssueFilter, RequestFilter};
+use crate::store::{AssigneeFilter, IssueFilter, ParentFilter, RequestFilter};
 
 const PROJECT_COLUMNS: &str = "id, key, name, next_number, created_at, owner_id, agents_restricted,
     icon, (SELECT json_group_array(member_id) FROM
@@ -216,6 +216,9 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
            AND (?10 IS NULL OR EXISTS
                 (SELECT 1 FROM issue_links k
                  WHERE k.kind = 'parent' AND k.to_key = ?10 AND k.from_key = i.key))
+           AND (?11 IS NULL OR NOT EXISTS
+                (SELECT 1 FROM issue_links k
+                 WHERE k.kind = 'parent' AND k.from_key = i.key))
          ORDER BY p.created_at, p.id,
            CASE i.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2
              WHEN 'waiting' THEN 3 WHEN 'in_review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END,
@@ -233,7 +236,11 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
             filter.claimed,
             crate::now_ms(),
             filter.blocked,
-            filter.parent
+            match &filter.parent {
+                Some(ParentFilter::Of(key)) => Some(key.as_str()),
+                _ => None,
+            },
+            (filter.parent == Some(ParentFilter::TopLevel)).then_some(1)
         ],
         issue_from_row,
     )?;

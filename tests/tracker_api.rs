@@ -1372,7 +1372,10 @@ async fn the_list_filters_on_blocked_and_on_parent() {
     };
     assert_eq!(list("blocked=true".into()).await, vec![b.clone()]);
     assert!(!list("blocked=false".into()).await.contains(&b));
-    assert_eq!(list(format!("parent={a}")).await, vec![sub]);
+    assert_eq!(list(format!("parent={a}")).await, vec![sub.clone()]);
+    let top_level = list("parent=none".into()).await;
+    assert!(top_level.contains(&a) && top_level.contains(&b) && top_level.contains(&loose));
+    assert!(!top_level.contains(&sub), "a sub-issue is not top-level");
 
     c.patch(&format!("/api/issues/{a}"), json!({"status": "canceled"}))
         .await;

@@ -260,8 +260,15 @@ pub struct IssueFilter {
     pub claimed: Option<bool>,
     /// `Some(true)`: some blocker is still open. `Some(false)`: none is.
     pub blocked: Option<bool>,
+    pub parent: Option<ParentFilter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParentFilter {
     /// The sub-issues of this issue key.
-    pub parent: Option<String>,
+    Of(String),
+    /// Only issues that are no one's sub-issue.
+    TopLevel,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

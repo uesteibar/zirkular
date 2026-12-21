@@ -73,7 +73,7 @@ Every event has `seq`, `at`, `actor`, `kind`, `issue_key` and `payload`. Kinds: 
     line(
         &["update_issue"],
         "Link issues with `update_issue`, which answers with the issue and its links: `add_links` and `remove_links` take `{relation, key}` (blocks, blocked_by, relates, duplicate_of, parent, sub_issue) inside one project, with one level of sub-issues and no cycles; `create_issue` takes `parent` to make a sub-issue in one call. \
-`duplicate_of` cancels the issue. Closing a parent with `close_sub_issues: true` closes its open sub-issues too, but not an agent's. `list_issues` takes `blocked` and `parent`: the issues you may start are `{status: \"todo\", blocked: false}`.",
+`duplicate_of` cancels the issue. Closing a parent with `close_sub_issues: true` closes its open sub-issues too, but not an agent's. `list_issues` takes `blocked` and `parent` (a key for its sub-issues, `none` for top-level issues only): the issues you may start are `{status: \"todo\", blocked: false}`.",
     ),
     line(
         &["get_issue"],

@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::relations;
 use crate::server::{blocking, json_body, AppState, Auth};
-use crate::store::{AssigneeFilter, Feed, IssueFilter, Snapshot};
+use crate::store::{AssigneeFilter, Feed, IssueFilter, ParentFilter, Snapshot};
 
 const DEFAULT_FEED_LIMIT: usize = 100;
 const MAX_FEED_LIMIT: usize = 500;
@@ -459,7 +459,8 @@ struct IssueQuery {
     claimed: Option<bool>,
     /// `true`: some blocker is open. `false`: none is.
     blocked: Option<bool>,
-    /// The key of a parent: only its sub-issues.
+    /// The key of a parent: only its sub-issues. `none`: only top-level issues, those that are
+    /// no one's sub-issue.
     parent: Option<String>,
 }
 
@@ -518,14 +519,15 @@ async fn issues(
             label,
             claimed: q.claimed,
             blocked: q.blocked,
-            parent: match &q.parent {
-                Some(p) => Some(
+            parent: match q.parent.as_deref() {
+                Some(FILTER_NONE) => Some(ParentFilter::TopLevel),
+                Some(p) => Some(ParentFilter::Of(
                     store
                         .issue(&normalized_key(p))?
                         .filter(|i| !hidden.issue(&i.key))
                         .ok_or_else(|| not_found("issue", p))?
                         .key,
-                ),
+                )),
                 None => None,
             },
         })?;

@@ -2447,6 +2447,18 @@ async fn create_issue_takes_a_parent_the_same_through_the_tool_and_rest() {
     let got = server.ok(&forge, "get_issue", json!({"key": parent})).await;
     assert_eq!(got["sub_issues"].as_array().unwrap().len(), 2, "{got}");
 
+    // `parent: "none"` lists only the top-level issues.
+    let top = server
+        .ok(&forge, "list_issues", json!({"parent": "none"}))
+        .await;
+    let keys: Vec<_> = top["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["key"].clone())
+        .collect();
+    assert_eq!(keys, vec![json!(parent)], "{top}");
+
     // A parent that cannot take the link refuses the whole creation.
     let other = server.project(&forge, "OTH").await;
     let before = server

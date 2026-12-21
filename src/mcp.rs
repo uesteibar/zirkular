@@ -139,7 +139,7 @@ struct ListIssuesArgs {
     /// `true`: some blocker is still open. `false`: none is. Done and canceled issues count as not blocked: add `status` for open work.
     #[serde(skip_serializing_if = "Option::is_none")]
     blocked: Option<bool>,
-    /// An issue key: only its sub-issues.
+    /// An issue key: only its sub-issues. `none`: only top-level issues (no one's sub-issue); use it to list issues without their sub-issues.
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
     /// Most issues to return, 1 to 500 (default 100). `total` says how many match.
