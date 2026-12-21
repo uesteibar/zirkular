@@ -18,6 +18,16 @@ OUT = ANDROID / "app/src/main/java/com/uesteibar/zirkular/ui/icons/ZkIcons.kt"
 
 # Lucide icons (ISC license) the web does not use yet.
 EXTRA = {
+    "calendar-check": '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/>'
+    '<path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
+    "calendar-days": '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/>'
+    '<path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/>'
+    '<path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/>',
+    "calendar-search": '<path d="M8 2v4"/><path d="M16 2v4"/>'
+    '<path d="M21 11.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"/>'
+    '<path d="M3 10h18"/><circle cx="18" cy="18" r="3"/><path d="m22 22-1.9-1.9"/>',
+    "calendar-x": '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/>'
+    '<path d="M3 10h18"/><path d="m14 14-4 4"/><path d="m10 14 4 4"/>',
     "chevrons-up-down": '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
     "scan-line": '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/>'
     '<path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',

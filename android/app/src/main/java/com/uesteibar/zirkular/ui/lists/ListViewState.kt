@@ -4,23 +4,31 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.uesteibar.zirkular.session.layoutPrefKey
+import com.uesteibar.zirkular.session.sanitizeLayoutForPage
+import com.uesteibar.zirkular.ui.daily.DailyGrouping
+import com.uesteibar.zirkular.ui.daily.availableDailyGroupings
+import com.uesteibar.zirkular.ui.daily.defaultDailyGrouping
+import java.time.LocalDate
 
-/** Layout of a project or all-projects page. */
-enum class ProjectLayout(val label: String) {
-    List("List"),
-    Board("Board"),
+/** Layout of a list-capable page (My issues offers List & Daily; project/all-projects offer List, Board & Daily). */
+enum class ProjectLayout(val wire: String, val label: String) {
+    List("list", "List"),
+    Board("board", "Board"),
+    Daily("daily", "Daily"),
 }
 
 /**
- * Shared UI state for lists and boards within a session (layout, grouping, done/canceled toggles,
- * collapsed lanes, and per-project filters). Matches `web/src/ui/state.ts` and `filters.ts`.
+ * Shared UI state for lists, boards, and Daily views within a session (per-page layout backed by
+ * [com.uesteibar.zirkular.session.LayoutStore], grouping, done/canceled toggles, collapsed lanes,
+ * Daily day selection & grouping, and per-project filters).
  */
 @Stable
 class ListsUiState(
-    initialLayout: ProjectLayout = ProjectLayout.List,
+    initialLayouts: Map<String, ProjectLayout> = emptyMap(),
+    private val onPersistLayout: (pageScope: String, layout: ProjectLayout) -> Unit = { _, _ -> },
 ) {
-    var layout by mutableStateOf(initialLayout)
-        private set
+    private var layoutByKey by mutableStateOf(initialLayouts)
 
     var groupBy by mutableStateOf(Grouping.None)
         private set
@@ -40,13 +48,72 @@ class ListsUiState(
     private var laneClosed by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var filtersByProject by mutableStateOf<Map<String, IssueFilters>>(emptyMap())
     private var boardColumnByScope by mutableStateOf<Map<String, String>>(emptyMap())
+    private var dailyGroupingByKey by mutableStateOf<Map<String, DailyGrouping>>(emptyMap())
+    private var dailyDayByKey by mutableStateOf<Map<String, LocalDate>>(emptyMap())
+    private var dailyCompletedOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    private var previousStatusByIssue by mutableStateOf<Map<String, String>>(emptyMap())
 
-    fun selectLayout(next: ProjectLayout) {
-        layout = next
+    fun hydrateLayouts(saved: Map<String, ProjectLayout>) {
+        if (saved.isEmpty()) return
+        // Any in-session edits take precedence over initial load.
+        layoutByKey = saved + layoutByKey
     }
 
-    fun toggleLayout() {
-        layout = if (layout == ProjectLayout.List) ProjectLayout.Board else ProjectLayout.List
+    /** Persisted layout for [pageScope] (`my`, `all`, or a `projectId`), defaulting to [ProjectLayout.List]. */
+    fun layoutFor(pageScope: String): ProjectLayout {
+        val raw = layoutByKey[layoutPrefKey(pageScope)] ?: ProjectLayout.List
+        return sanitizeLayoutForPage(raw, pageScope)
+    }
+
+    fun selectLayout(pageScope: String, next: ProjectLayout) {
+        val clean = sanitizeLayoutForPage(next, pageScope)
+        val key = layoutPrefKey(pageScope)
+        if (layoutByKey[key] != clean) {
+            layoutByKey = layoutByKey + (key to clean)
+            onPersistLayout(pageScope, clean)
+        }
+    }
+
+    fun dailyGroupingFor(pageScope: String, singleProject: Boolean): DailyGrouping {
+        val allowed = availableDailyGroupings(singleProject)
+        val saved = dailyGroupingByKey[layoutPrefKey(pageScope)]
+        return if (saved != null && saved in allowed) saved else defaultDailyGrouping(singleProject)
+    }
+
+    fun selectDailyGrouping(pageScope: String, next: DailyGrouping) {
+        dailyGroupingByKey = dailyGroupingByKey + (layoutPrefKey(pageScope) to next)
+    }
+
+    fun dailySelectedDay(pageScope: String, today: LocalDate): LocalDate =
+        dailyDayByKey[layoutPrefKey(pageScope)] ?: today
+
+    fun selectDailyDay(pageScope: String, day: LocalDate) {
+        dailyDayByKey = dailyDayByKey + (layoutPrefKey(pageScope) to day)
+    }
+
+    /** Advances any screen sitting on [previousToday] when local midnight rolls over to [newToday]. */
+    fun onTodayRolledOver(previousToday: LocalDate, newToday: LocalDate) {
+        if (previousToday == newToday) return
+        val updated = dailyDayByKey.mapValues { (_, day) -> if (day == previousToday) newToday else day }
+        if (updated != dailyDayByKey) dailyDayByKey = updated
+    }
+
+    fun isDailyCompletedOpen(scope: String, dayIso: String): Boolean =
+        dailyCompletedOpen["$scope:$dayIso"] == true
+
+    fun toggleDailyCompleted(scope: String, dayIso: String) {
+        val k = "$scope:$dayIso"
+        dailyCompletedOpen = dailyCompletedOpen + (k to !(dailyCompletedOpen[k] == true))
+    }
+
+    fun rememberStatusBeforeDone(issueKey: String, status: String) {
+        previousStatusByIssue = previousStatusByIssue + (issueKey to status)
+    }
+
+    fun previousStatusBeforeDone(issueKey: String): String? = previousStatusByIssue[issueKey]
+
+    fun clearPreviousStatus(issueKey: String) {
+        previousStatusByIssue = previousStatusByIssue - issueKey
     }
 
     fun toggleSubIssues() {

@@ -24,6 +24,10 @@ object ZkIcons {
     val Briefcase: ImageVector by lazy { icon("briefcase", P("M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"), P("M4,6h16a2,2 0 0 1 2,2v10a2,2 0 0 1 -2,2h-16a2,2 0 0 1 -2,-2v-10a2,2 0 0 1 2,-2z")) }
     val Building2: ImageVector by lazy { icon("building-2", P("M10 12h4"), P("M10 8h4"), P("M14 21v-3a2 2 0 0 0-4 0v3"), P("M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"), P("M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16")) }
     val Calendar: ImageVector by lazy { icon("calendar", P("M8 2v4"), P("M16 2v4"), P("M5,4h14a2,2 0 0 1 2,2v14a2,2 0 0 1 -2,2h-14a2,2 0 0 1 -2,-2v-14a2,2 0 0 1 2,-2z"), P("M3 10h18")) }
+    val CalendarCheck: ImageVector by lazy { icon("calendar-check", P("M8 2v4"), P("M16 2v4"), P("M5,4h14a2,2 0 0 1 2,2v14a2,2 0 0 1 -2,2h-14a2,2 0 0 1 -2,-2v-14a2,2 0 0 1 2,-2z"), P("M3 10h18"), P("m9 16 2 2 4-4")) }
+    val CalendarDays: ImageVector by lazy { icon("calendar-days", P("M8 2v4"), P("M16 2v4"), P("M5,4h14a2,2 0 0 1 2,2v14a2,2 0 0 1 -2,2h-14a2,2 0 0 1 -2,-2v-14a2,2 0 0 1 2,-2z"), P("M3 10h18"), P("M8 14h.01"), P("M12 14h.01"), P("M16 14h.01"), P("M8 18h.01"), P("M12 18h.01"), P("M16 18h.01")) }
+    val CalendarSearch: ImageVector by lazy { icon("calendar-search", P("M8 2v4"), P("M16 2v4"), P("M21 11.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"), P("M3 10h18"), P("M15,18a3,3 0 1,0 6,0a3,3 0 1,0 -6,0"), P("m22 22-1.9-1.9")) }
+    val CalendarX: ImageVector by lazy { icon("calendar-x", P("M8 2v4"), P("M16 2v4"), P("M5,4h14a2,2 0 0 1 2,2v14a2,2 0 0 1 -2,2h-14a2,2 0 0 1 -2,-2v-14a2,2 0 0 1 2,-2z"), P("M3 10h18"), P("m14 14-4 4"), P("m10 14 4 4")) }
     val Camera: ImageVector by lazy { icon("camera", P("M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"), P("M9,13a3,3 0 1,0 6,0a3,3 0 1,0 -6,0")) }
     val Car: ImageVector by lazy { icon("car", P("M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"), P("M5,17a2,2 0 1,0 4,0a2,2 0 1,0 -4,0"), P("M9 17h6"), P("M15,17a2,2 0 1,0 4,0a2,2 0 1,0 -4,0")) }
     val Check: ImageVector by lazy { icon("check", P("M20 6 9 17l-5-5")) }
@@ -165,6 +169,10 @@ object ZkIcons {
             "briefcase" to Briefcase,
             "building-2" to Building2,
             "calendar" to Calendar,
+            "calendar-check" to CalendarCheck,
+            "calendar-days" to CalendarDays,
+            "calendar-search" to CalendarSearch,
+            "calendar-x" to CalendarX,
             "camera" to Camera,
             "car" to Car,
             "check" to Check,

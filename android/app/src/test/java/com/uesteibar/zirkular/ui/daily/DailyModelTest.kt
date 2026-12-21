@@ -1,0 +1,228 @@
+package com.uesteibar.zirkular.ui.daily
+
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.Project
+import com.uesteibar.zirkular.replica.Replica
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.LocalDate
+
+class DailyModelTest {
+    private val today = LocalDate.of(2026, 12, 21) // Monday
+    private val me = Member(id = "m-me", kind = "human", name = "Ada", short = "Ada", avatar = "AD", createdAt = 1)
+    private val personal = Project(id = "p-me", key = "ME", name = "Personal", nextNumber = 10, createdAt = 300, ownerId = me.id)
+    private val home = Project(id = "p-home", key = "HOME", name = "Home", nextNumber = 10, createdAt = 100)
+    private val zir = Project(id = "p-zir", key = "ZIR", name = "Zirkular", nextNumber = 10, createdAt = 200)
+
+    private fun issue(
+        key: String,
+        projectId: String = personal.id,
+        status: IssueStatus = IssueStatus.Todo,
+        dueDate: String? = null,
+        rank: String = "M",
+    ) = Issue(
+        key = key,
+        projectId = projectId,
+        number = key.substringAfter('-').toLong(),
+        title = "Title $key",
+        status = status.wire,
+        dueDate = dueDate,
+        rank = rank,
+        creatorId = me.id,
+        createdAt = 1000,
+        updatedAt = 1000,
+    )
+
+    private val replica = Replica(
+        members = mapOf(me.id to me),
+        projects = listOf(personal, home, zir).associateBy { it.id },
+    )
+
+    @Test
+    fun `mondayOf and weekDays always start on Monday and span 7 consecutive days`() {
+        val wed = LocalDate.of(2026, 12, 23)
+        val sun = LocalDate.of(2026, 12, 27)
+        val mon = LocalDate.of(2026, 12, 21)
+        assertEquals(mon, mondayOf(mon))
+        assertEquals(mon, mondayOf(wed))
+        assertEquals(mon, mondayOf(sun))
+
+        val days = weekDays(mon)
+        assertEquals(7, days.size)
+        assertEquals(DayOfWeek.MONDAY, days.first().dayOfWeek)
+        assertEquals(DayOfWeek.SUNDAY, days.last().dayOfWeek)
+        assertEquals(sun, days.last())
+        assertEquals(LocalDate.of(2026, 12, 28), nextMondayAfter(today))
+    }
+
+    @Test
+    fun `monthGridForWeek produces full Monday-first rows for 4, 5, and 6 row months`() {
+        // February 2021 starts on Monday and has 28 days -> exactly 4 rows
+        val feb2021 = monthGridForWeek(LocalDate.of(2021, 2, 1))
+        assertEquals(2021, feb2021.year)
+        assertEquals(2, feb2021.month)
+        assertEquals(4, feb2021.rows)
+        assertEquals(28, feb2021.days.size)
+        assertEquals(0, feb2021.weekIndex)
+
+        // December 2026: Dec 1 is Tuesday, Dec 31 is Thursday -> 5 rows (Nov 30..Jan 3)
+        val dec2026 = monthGridForWeek(LocalDate.of(2026, 12, 21))
+        assertEquals(2026, dec2026.year)
+        assertEquals(12, dec2026.month)
+        assertEquals(5, dec2026.rows)
+        assertEquals(35, dec2026.days.size)
+        assertEquals(LocalDate.of(2026, 11, 30), dec2026.startMonday)
+        assertEquals(3, dec2026.weekIndex)
+        assertEquals(21, dec2026.indexOf(LocalDate.of(2026, 12, 21)))
+        assertEquals(-1, dec2026.indexOf(LocalDate.of(2027, 2, 1)))
+
+        // November 2026: Nov 1 is Sunday, Nov 30 is Monday -> 6 rows (Oct 26..Dec 6)
+        val nov2026 = monthGridForWeek(LocalDate.of(2026, 11, 9))
+        assertEquals(2026, nov2026.year)
+        assertEquals(11, nov2026.month)
+        assertEquals(6, nov2026.rows)
+        assertEquals(42, nov2026.days.size)
+        assertEquals(LocalDate.of(2026, 10, 26), nov2026.startMonday)
+        assertEquals(2, nov2026.weekIndex)
+    }
+
+    @Test
+    fun `stepMonthWeek lands inside the adjacent month for every month of the year`() {
+        var week = LocalDate.of(2026, 1, 5)
+        for (expectedMonth in 2..12) {
+            week = stepMonthWeek(week, 1)
+            val g = monthGridForWeek(week)
+            assertEquals(2026, g.year)
+            assertEquals(expectedMonth, g.month)
+            assertEquals(DayOfWeek.MONDAY, week.dayOfWeek)
+        }
+        val jan2027 = stepMonthWeek(week, 1)
+        assertEquals(2027, monthGridForWeek(jan2027).year)
+        assertEquals(1, monthGridForWeek(jan2027).month)
+
+        val backToDec = stepMonthWeek(jan2027, -1)
+        assertEquals(2026, monthGridForWeek(backToDec).year)
+        assertEquals(12, monthGridForWeek(backToDec).month)
+    }
+
+    @Test
+    fun `day membership shows Overdue on today only, excludes undated and canceled, and isolates Completed`() {
+        val overdue1 = issue("ME-1", status = IssueStatus.Todo, dueDate = "2026-12-19", rank = "b")
+        val overdue2 = issue("ME-2", status = IssueStatus.InProgress, dueDate = "2026-12-20", rank = "a")
+        val overdueDone = issue("ME-3", status = IssueStatus.Done, dueDate = "2026-12-19")
+        val overdueCanceled = issue("ME-4", status = IssueStatus.Canceled, dueDate = "2026-12-19")
+        val todayOpen = issue("HOME-1", projectId = home.id, status = IssueStatus.Todo, dueDate = "2026-12-21", rank = "b")
+        val todayPersonal = issue("ME-5", projectId = personal.id, status = IssueStatus.InProgress, dueDate = "2026-12-21", rank = "a")
+        val todayDone = issue("HOME-2", projectId = home.id, status = IssueStatus.Done, dueDate = "2026-12-21")
+        val todayCanceled = issue("ZIR-1", projectId = zir.id, status = IssueStatus.Canceled, dueDate = "2026-12-21")
+        val tomorrowOpen = issue("ZIR-2", projectId = zir.id, status = IssueStatus.Todo, dueDate = "2026-12-22")
+        val undated = issue("ME-6", status = IssueStatus.Todo, dueDate = null)
+        val all = listOf(
+            overdue1, overdue2, overdueDone, overdueCanceled,
+            todayOpen, todayPersonal, todayDone, todayCanceled,
+            tomorrowOpen, undated,
+        )
+
+        // Today with showDone = true, grouped by Project (personal first, then createdAt)
+        val onToday = buildDailyDayContent(all, replica, me.id, today, today, DailyGrouping.Project, showDone = true)
+        assertEquals(listOf("ME-2", "ME-1"), onToday.overdue.map { it.key })
+        assertEquals(listOf("Personal", "Home"), onToday.groups.map { it.label })
+        assertEquals(listOf("ME-5"), onToday.groups[0].issues.map { it.key })
+        assertEquals(listOf("HOME-1"), onToday.groups[1].issues.map { it.key })
+        assertEquals(listOf("HOME-2"), onToday.completed.map { it.key })
+        assertFalse(onToday.isEmptyOpen)
+
+        // Today with showDone = false hides Completed
+        val onTodayNoDone = buildDailyDayContent(all, replica, me.id, today, today, DailyGrouping.Project, showDone = false)
+        assertTrue(onTodayNoDone.completed.isEmpty())
+
+        // Tomorrow never shows Overdue
+        val tomorrow = today.plusDays(1)
+        val onTomorrow = buildDailyDayContent(all, replica, me.id, tomorrow, today, DailyGrouping.Project, showDone = true)
+        assertTrue(onTomorrow.overdue.isEmpty())
+        assertEquals(listOf("ZIR-2"), onTomorrow.groups.flatMap { it.issues }.map { it.key })
+        assertTrue(onTomorrow.completed.isEmpty())
+
+        // Past day shows its own Done (when showDone=true) and its own open issues, never Overdue header
+        val dec19 = LocalDate.of(2026, 12, 19)
+        val onDec19 = buildDailyDayContent(all, replica, me.id, dec19, today, DailyGrouping.None, showDone = true)
+        assertTrue(onDec19.overdue.isEmpty())
+        assertEquals(listOf("ME-1"), onDec19.groups.single().issues.map { it.key })
+        assertEquals(listOf("ME-3"), onDec19.completed.map { it.key })
+
+        // Empty future day has no groups and isEmptyOpen = true
+        val emptyDay = LocalDate.of(2026, 12, 25)
+        val onEmpty = buildDailyDayContent(all, replica, me.id, emptyDay, today, DailyGrouping.Project, showDone = true)
+        assertTrue(onEmpty.isEmptyOpen)
+        assertTrue(onEmpty.groups.isEmpty())
+
+        // Dots: days with open issues + today (when overdue exists); never done/canceled/undated
+        val dots = openDotDays(all, today)
+        assertTrue("2026-12-19" in dots)
+        assertTrue("2026-12-20" in dots)
+        assertTrue("2026-12-21" in dots)
+        assertTrue("2026-12-22" in dots)
+        assertFalse("2026-12-25" in dots)
+
+        // Overdue alone still places a dot on today
+        val dotsOnlyOverdue = openDotDays(listOf(overdue1, todayDone, undated), today)
+        assertEquals(setOf("2026-12-19", "2026-12-21"), dotsOnlyOverdue)
+    }
+
+    @Test
+    fun `grouping by Status follows LIST_ORDER and preserves manual rank inside each group`() {
+        val iBacklog = issue("ME-1", status = IssueStatus.Backlog, dueDate = "2026-12-21", rank = "a")
+        val iTodoB = issue("ME-2", status = IssueStatus.Todo, dueDate = "2026-12-21", rank = "b")
+        val iTodoA = issue("ME-3", status = IssueStatus.Todo, dueDate = "2026-12-21", rank = "a")
+        val iReview = issue("ME-4", status = IssueStatus.InReview, dueDate = "2026-12-21", rank = "z")
+        val content = buildDailyDayContent(
+            listOf(iBacklog, iTodoB, iTodoA, iReview),
+            replica,
+            me.id,
+            today,
+            today,
+            DailyGrouping.Status,
+            showDone = false,
+        )
+        assertEquals(listOf("In review", "Todo", "Backlog"), content.groups.map { it.label })
+        assertEquals(listOf("ME-3", "ME-2"), content.groups[1].issues.map { it.key })
+    }
+
+    @Test
+    fun `grouping None adds a day header only when Overdue is also shown`() {
+        val overdue = issue("ME-1", dueDate = "2026-12-19")
+        val onDay = issue("ME-2", dueDate = "2026-12-21")
+        val withOd = buildDailyDayContent(listOf(overdue, onDay), replica, me.id, today, today, DailyGrouping.None, false)
+        assertEquals("Today", withOd.groups.single().label)
+
+        val withoutOd = buildDailyDayContent(listOf(onDay), replica, me.id, today, today, DailyGrouping.None, false)
+        assertNull(withoutOd.groups.single().label)
+    }
+
+    @Test
+    fun `header labels, defaults, and reopen status follow the contract`() {
+        assertEquals("Today", dailyHeaderTitle(today, today))
+        assertEquals("Mon 21 Dec", dailyHeaderSubtitle(today, today))
+        assertEquals("Tomorrow", dailyHeaderTitle(today.plusDays(1), today))
+        assertEquals("Yesterday", dailyHeaderTitle(today.minusDays(1), today))
+        assertEquals("Wed 23 Dec", dailyHeaderTitle(LocalDate.of(2026, 12, 23), today))
+        assertNull(dailyHeaderSubtitle(LocalDate.of(2026, 12, 23), today))
+        assertEquals("2027", dailyHeaderSubtitle(LocalDate.of(2027, 1, 4), today))
+
+        assertEquals(DailyGrouping.Project, defaultDailyGrouping(singleProject = false))
+        assertEquals(DailyGrouping.Status, defaultDailyGrouping(singleProject = true))
+        assertEquals(listOf(DailyGrouping.Project, DailyGrouping.Status, DailyGrouping.None), availableDailyGroupings(false))
+        assertEquals(listOf(DailyGrouping.Status, DailyGrouping.None), availableDailyGroupings(true))
+
+        assertEquals("in_progress", reopenStatusFor("in_progress"))
+        assertEquals("todo", reopenStatusFor(null))
+        assertEquals("todo", reopenStatusFor("done"))
+        assertEquals("todo", reopenStatusFor("canceled"))
+    }
+}
