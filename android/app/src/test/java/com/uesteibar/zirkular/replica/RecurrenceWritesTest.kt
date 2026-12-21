@@ -160,7 +160,7 @@ class RecurrenceWritesTest {
         val deleting = writes.deleteRecurrence(backgroundScope, "rec1")!!
         runCurrent()
         assertNull(store.state.value.view.recurrences["rec1"])
-        assertEquals("Deleted “Water the plants” · its copies stay", deleting.message)
+        assertEquals("Recurring issue deleted", deleting.message)
 
         events.send(StreamItem.Events(listOf(LogEvent(11, 2000, "u1", Kind.RECURRENCE_DELETED, null, Json.parseToJsonElement(read("every weekday at 9", "Every weekday at 09:00")).jsonObject))))
         runCurrent()

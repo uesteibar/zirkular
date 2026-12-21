@@ -668,7 +668,7 @@ class ReplicaWrites(
             }
         }
         return UndoableWrite(
-            message = recurrenceDeletedMessage(r.template.title),
+            message = RECURRENCE_DELETED,
             sent = sent,
             onUndo = { prior ->
                 val local = listOf(localEvent(actorId(), Kind.RECURRENCE_RESTORED, null, definition, store.now()))
@@ -752,12 +752,12 @@ class ReplicaWrites(
         )
 }
 
-/** A write already in flight, paired with its toast message and a real inverse Undo write. */
-/** What the Undo toast of a deleted recurring issue says. */
-fun recurrenceDeletedMessage(title: String): String = "Deleted “$title” · its copies stay"
+/** What the Undo toast of a deleted recurring issue says, as the web's does. */
+private const val RECURRENCE_DELETED = "Recurring issue deleted"
 
 private const val RECURRENCE_GONE = "This recurring issue is gone"
 
+/** A write already in flight, paired with its toast message and a real inverse Undo write. */
 class UndoableWrite<T>(
     val message: String,
     private val sent: Deferred<WriteResult<T>>,
