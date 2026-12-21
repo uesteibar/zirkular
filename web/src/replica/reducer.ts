@@ -13,6 +13,8 @@ import {
   type LogEvent,
   type Mention,
   type Project,
+  type Recurrence,
+  type RecurrenceTemplate,
   type Replica,
   type ServerRequest,
   type Snapshot,
@@ -58,6 +60,10 @@ export const KIND = {
   requestReopened: 'request.reopened',
   /** A member's own Inbox marks: only their stream carries it, and the replica keeps nothing of it. */
   inboxMarked: 'inbox.marked',
+  recurrenceCreated: 'recurrence.created',
+  recurrenceUpdated: 'recurrence.updated',
+  recurrenceDeleted: 'recurrence.deleted',
+  recurrenceRestored: 'recurrence.restored',
 } as const
 
 /** Events a local (not yet confirmed) change uses. They carry no seq of the log. */
@@ -91,7 +97,57 @@ export function fromSnapshot(s: Snapshot): Replica {
     links: s.links ?? [],
     mentions: s.mentions ?? [],
     files: Object.fromEntries((s.files ?? []).map((f) => [f.id, toFile(f)])),
+    recurrences: Object.fromEntries((s.recurrences ?? []).map((r) => [r.id, toRecurrence(r)])),
   }
+}
+
+/** The definition of a recurrence: what an event or a read carries besides it (`from_issue`, `next_at`…) is not kept. */
+export const toRecurrence = (r: Recurrence): Recurrence => ({
+  id: r.id,
+  project_id: r.project_id,
+  text: r.text,
+  rule: r.rule,
+  rule_kind: r.rule_kind,
+  sentence: r.sentence,
+  tz: r.tz,
+  starts_at: r.starts_at,
+  template: {
+    title: r.template.title,
+    description: r.template.description ?? '',
+    labels: r.template.labels ?? [],
+    assignee_id: r.template.assignee_id ?? null,
+    epic_id: r.template.epic_id ?? null,
+    complexity: r.template.complexity ?? null,
+  },
+  paused: r.paused,
+  maker_id: r.maker_id,
+  created_at: r.created_at,
+  updated_at: r.updated_at,
+})
+
+/** The fields of `recurrence.updated` that sit on the definition itself; the template's fields sit beside them by their own names. */
+const RECURRENCE_FIELDS = ['text', 'rule', 'rule_kind', 'sentence', 'tz', 'starts_at', 'paused', 'maker_id'] as const
+const TEMPLATE_FIELDS = ['title', 'description', 'labels', 'assignee_id', 'epic_id', 'complexity'] as const
+
+type Delta = { from: unknown; to: unknown } | undefined
+
+function recurrenceUpdated(s: Replica, e: LogEvent): Replica {
+  const p = e.payload as Record<string, Delta> & { id: string }
+  const r = s.recurrences[p.id]
+  if (!r) return s
+  const changed = <K extends string>(fields: readonly K[]) =>
+    Object.fromEntries(fields.filter((f) => p[f] !== undefined).map((f) => [f, p[f]!.to]))
+  const template: RecurrenceTemplate = { ...r.template, ...changed(TEMPLATE_FIELDS) }
+  const next: Recurrence = { ...r, ...changed(RECURRENCE_FIELDS), template, updated_at: e.at }
+  return { ...s, recurrences: { ...s.recurrences, [r.id]: next } }
+}
+
+/** A new recurrence; the issue it was made from, if any, becomes its first copy. */
+function recurrenceCreated(s: Replica, e: LogEvent): Replica {
+  const r = toRecurrence(e.payload)
+  const from: Issue | undefined = e.payload.from_issue ? s.issues[e.payload.from_issue] : undefined
+  const issues = from ? { ...s.issues, [from.key]: { ...from, recurrence_id: r.id } } : s.issues
+  return { ...s, issues, recurrences: { ...s.recurrences, [r.id]: r } }
 }
 
 export function applyEvents(state: Replica, events: LogEvent[]): Replica {
@@ -197,6 +253,16 @@ function reduce(s: Replica, e: LogEvent): Replica {
       const epic: Epic = { id: p.id, project_id: p.project_id, name: p.name, description: p.description ?? '', created_at: p.created_at, archived: p.archived ?? false }
       return { ...s, epics: { ...s.epics, [epic.id]: epic } }
     }
+    case KIND.recurrenceCreated:
+      return recurrenceCreated(s, e)
+    case KIND.recurrenceUpdated:
+      return recurrenceUpdated(s, e)
+    case KIND.recurrenceDeleted: {
+      const { [p.id]: _gone, ...recurrences } = s.recurrences
+      return { ...s, recurrences }
+    }
+    case KIND.recurrenceRestored:
+      return { ...s, recurrences: { ...s.recurrences, [p.id]: toRecurrence(p) } }
     case KIND.labelCreated:
       return s.labels.includes(p.name) ? s : { ...s, labels: [...s.labels, p.name] }
     case KIND.issueCreated:
@@ -257,6 +323,8 @@ function issueCreated(s: Replica, e: LogEvent): Replica {
     paused_by: null,
     paused_at: null,
     claim: null,
+    ...(p.recurrence_id ? { recurrence_id: p.recurrence_id } : {}),
+    ...(p.occurrence_at != null ? { occurrence_at: p.occurrence_at } : {}),
   }
   const project = s.projects[issue.project_id]
   const projects = project ? { ...s.projects, [project.id]: { ...project, next_number: Math.max(project.next_number, issue.number + 1) } } : s.projects

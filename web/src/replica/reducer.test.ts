@@ -742,3 +742,77 @@ describe('files on issues', () => {
     expect(Object.keys(r.files).sort()).toEqual(['a_1', 'a_2'])
   })
 })
+
+describe('recurrences', () => {
+  const definition = {
+    id: 'rec1',
+    project_id: 'p1',
+    text: 'every weekday at 9',
+    rule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0',
+    rule_kind: 'rrule',
+    sentence: 'Every weekday at 09:00',
+    tz: 'Europe/Madrid',
+    starts_at: 900,
+    template: { title: 'Daily report', description: '', labels: [], assignee_id: 'u1', epic_id: null, complexity: null },
+    paused: false,
+    maker_id: 'u1',
+    created_at: 900,
+    updated_at: 900,
+  }
+  const base = () => applyEvents(EMPTY_REPLICA, [ev('project.created', { id: 'p1', key: 'ZIR', name: 'Zirkular' }), issueCreated('ZIR-1')])
+
+  it('keeps a new recurrence as defined, and the issue it was made from becomes its first copy', () => {
+    const r = applyEvent(base(), ev('recurrence.created', { ...definition, from_issue: 'ZIR-1' }))
+    expect(r.recurrences.rec1).toEqual(definition)
+    expect(issue(r).recurrence_id).toBe('rec1')
+  })
+
+  it('changes the rule, a template field and the pause from recurrence.updated, and stamps the time', () => {
+    let r = applyEvent(base(), ev('recurrence.created', definition))
+    r = applyEvent(
+      r,
+      ev('recurrence.updated', {
+        id: 'rec1',
+        text: { from: 'every weekday at 9', to: 'every monday' },
+        rule: { from: definition.rule, to: 'FREQ=WEEKLY;BYDAY=MO' },
+        sentence: { from: definition.sentence, to: 'Every Monday at 00:00' },
+        title: { from: 'Daily report', to: 'Weekly report' },
+        assignee_id: { from: 'u1', to: null },
+        labels: { from: [], to: ['ops'] },
+        paused: { from: false, to: true },
+      }),
+    )
+    expect(r.recurrences.rec1).toMatchObject({
+      text: 'every monday',
+      rule: 'FREQ=WEEKLY;BYDAY=MO',
+      sentence: 'Every Monday at 00:00',
+      tz: 'Europe/Madrid',
+      paused: true,
+      template: { title: 'Weekly report', assignee_id: null, labels: ['ops'], description: '' },
+    })
+    expect(r.recurrences.rec1!.updated_at).toBeGreaterThan(900)
+  })
+
+  it('a deleted recurrence goes, and comes back as it was', () => {
+    let r = applyEvent(base(), ev('recurrence.created', definition))
+    r = applyEvent(r, ev('recurrence.deleted', definition))
+    expect(r.recurrences).toEqual({})
+    r = applyEvent(r, ev('recurrence.restored', definition))
+    expect(r.recurrences.rec1).toEqual(definition)
+  })
+
+  it('a copy carries its recurrence and the period it stands for', () => {
+    const r = applyEvent(base(), issueCreated('ZIR-2', { number: 2, recurrence_id: 'rec1', occurrence_at: 1_797_926_400_000 }))
+    expect(issue(r, 'ZIR-2')).toMatchObject({ recurrence_id: 'rec1', occurrence_at: 1_797_926_400_000 })
+    expect(issue(r).recurrence_id).toBeUndefined()
+  })
+
+  it('a snapshot brings the recurrences without what the server computes when it reads', () => {
+    const snap = { seq: 5, members: [], projects: [], epics: [], labels: [], issues: [], recurrences: [{ ...definition, open_copy: null, next_at: 1, queued: 0, ended: false }] } as unknown as Snapshot
+    expect(fromSnapshot(snap).recurrences).toEqual({ rec1: definition })
+  })
+
+  it.each(['recurrence.created', 'recurrence.updated', 'recurrence.deleted', 'recurrence.restored'])('knows %s', (kind) => {
+    expect(isKnownKind(kind)).toBe(true)
+  })
+})

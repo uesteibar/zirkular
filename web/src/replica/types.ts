@@ -85,6 +85,55 @@ export type Issue = {
   paused_by: string | null
   paused_at: number | null
   claim: Claim | null
+  /** Set on a copy: the recurrence that made it. */
+  recurrence_id?: string
+  /** Set on a copy: the period it stands for (ms). */
+  occurrence_at?: number
+}
+
+/** How the server stores a rule: English is read into an RRULE; cron stays cron. */
+export type RuleKind = 'rrule' | 'cron'
+
+/** The fields each copy of a recurrence gets. */
+export type RecurrenceTemplate = {
+  title: string
+  /** Markdown. */
+  description: string
+  labels: string[]
+  assignee_id: string | null
+  epic_id: string | null
+  complexity: Complexity | null
+}
+
+/** A recurring issue as the replica keeps it: its definition, without what the server computes when it reads. */
+export type Recurrence = {
+  id: string
+  project_id: string
+  /** As the member wrote it, kept for editing. */
+  text: string
+  rule: string
+  rule_kind: RuleKind
+  /** The rule in plain English, as the server reads it. Clients never build it. */
+  sentence: string
+  /** An IANA time zone name. */
+  tz: string
+  starts_at: number
+  template: RecurrenceTemplate
+  paused: boolean
+  maker_id: string
+  created_at: number
+  updated_at: number
+}
+
+/** A recurrence as REST answers it: the definition plus what the server computes at read time. */
+export type RecurrenceRead = Recurrence & {
+  /** The copy that is not Done or Canceled. */
+  open_copy: string | null
+  /** The earliest period not created yet; in the past while periods are queued; null once the rule has ended. */
+  next_at: number | null
+  /** Periods due and not created yet. */
+  queued: number
+  ended: boolean
 }
 
 /** The external app a request is about; its icon is fetched once per domain. */
@@ -221,6 +270,8 @@ export type Replica = {
   files: Record<string, IssueFile>
   /** What happened to each issue, oldest first, reorders left out. Filled as issues are opened and as events arrive. */
   history: Record<string, LogEvent[]>
+  /** Recurring issues, by id. Those of a deleted project stay until a snapshot; selectors leave them out. */
+  recurrences: Record<string, Recurrence>
 }
 
 /** What `GET /api/snapshot` answers. */
@@ -236,6 +287,8 @@ export type Snapshot = {
   mentions?: Mention[]
   /** The files on issues. Their `url` and `markdown` are not kept: the replica builds links from the id. */
   files?: IssueFile[]
+  /** Absent from a server that predates recurring issues. */
+  recurrences?: (Recurrence & Partial<RecurrenceRead>)[]
 }
 
 /** A request as the server reads it. */
@@ -253,4 +306,5 @@ export const EMPTY_REPLICA: Replica = {
   mentions: [],
   files: {},
   history: {},
+  recurrences: {},
 }
