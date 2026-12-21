@@ -227,10 +227,14 @@ impl Vapid {
     pub fn authorization(&self, endpoint: &str, now_ms: i64) -> Result<String> {
         let url = reqwest::Url::parse(endpoint)
             .map_err(|_| Error::Invalid(format!("endpoint {endpoint} is not a URL")))?;
-        let claims = serde_json::json!({
+        let mut claims = serde_json::json!({
             "aud": url.origin().ascii_serialization(),
             "exp": now_ms / 1000 + VAPID_LIFETIME_S,
         });
+        if let Some(sub) = vapid_subject(std::env::var(crate::api::PUBLIC_URL_ENV).ok().as_deref())
+        {
+            claims["sub"] = serde_json::Value::String(sub);
+        }
         let signed = format!(
             "{}.{}",
             URL_SAFE_NO_PAD.encode(JWT_HEADER),
@@ -243,6 +247,14 @@ impl Vapid {
             self.public_b64
         ))
     }
+}
+
+/// The VAPID `sub` (RFC 8292 §2.1): a contact for the push service. Apple's
+/// service wants one. The instance's own https URL serves; without one the
+/// claim is left out, which the other services accept.
+fn vapid_subject(public_url: Option<&str>) -> Option<String> {
+    let url = reqwest::Url::parse(public_url?.trim()).ok()?;
+    (url.scheme() == "https").then(|| url.origin().ascii_serialization())
 }
 
 #[cfg(test)]
@@ -328,5 +340,16 @@ mod tests {
         let again = Vapid::from_secret_b64(&vapid.secret_b64()).unwrap();
 
         assert_eq!(again.public_key_b64(), vapid.public_key_b64());
+    }
+
+    #[test]
+    fn the_vapid_subject_is_the_instance_https_origin_or_nothing() {
+        assert_eq!(
+            vapid_subject(Some("https://zk.example.test/some/path")),
+            Some("https://zk.example.test".to_string())
+        );
+        assert_eq!(vapid_subject(Some("http://zk.example.test")), None);
+        assert_eq!(vapid_subject(Some("not a url")), None);
+        assert_eq!(vapid_subject(None), None);
     }
 }

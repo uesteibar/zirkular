@@ -137,6 +137,10 @@ backup_file_dirs() {
     cp -al "$src" "$dest" 2>/dev/null || { rm -rf "$dest"; cp -a "$src" "$dest"; }
     find "$dest" -name '.tmp-*' -type f -delete
   done
+  # The VAPID key: without it every phone and browser must subscribe again after a restore.
+  if [ -f "$1/push-vapid.key" ]; then
+    cp -p "$1/push-vapid.key" "$2.push-vapid.key"
+  fi
 }
 
 # Keeps the newest $2 database backups in $1 and removes the older ones with their files.
@@ -145,5 +149,6 @@ prune_backups() {
   ls -1t "$dir"/*.db | tail -n +"$((keep + 1))" | while read -r old; do
     rm -rf -- "$old"
     for files in "${FILE_DIRS[@]}"; do rm -rf -- "${old%.db}.$files"; done
+    rm -f -- "${old%.db}.push-vapid.key"
   done
 }

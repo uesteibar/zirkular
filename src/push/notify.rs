@@ -213,7 +213,7 @@ enum Sent {
 ///
 /// Something new from someone else is due: it shows now, or when quiet hours
 /// end if it is still open then. Without anything new, a notification already
-/// up is kept true, and a request they took back comes back, both silently.
+/// up is kept true (a count that falls updates it too), and a request they took back comes back, both silently.
 /// Nothing left clears whatever is up, quiet hours or not.
 fn settle(
     prev: &PushIssue,
@@ -232,7 +232,7 @@ fn settle(
     };
     let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
     let grew = count > prev.count || newest.seq > prev.newest_seq;
-    let changed = grew || newest.seq != prev.newest_seq;
+    let changed = grew || newest.seq != prev.newest_seq || count != prev.count;
     row.count = count;
     row.newest_seq = newest.seq;
     let unseen = items.iter().any(|item| item.seq > prev.shown_seq);
@@ -609,6 +609,20 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].count, 2);
         assert_eq!(out[0].open, Open::Issue(team.issue.clone()));
+    }
+
+    #[test]
+    fn a_count_that_falls_updates_the_notification_silently() {
+        let team = Team::new();
+        let first = ask(&team, &team.ana, "Which name?", T0);
+        ask(&team, &team.ana, "And the colour?", T0);
+        sent(&team, T0);
+        answer(&team, &team.ana, &first, LATER);
+
+        let out = shows(&team, LATER);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].count, out[0].alert), (1, false));
     }
 
     #[test]
