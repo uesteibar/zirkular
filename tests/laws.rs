@@ -29,11 +29,13 @@ use zirkular::decision::{self, attachment_uses};
 use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, InboxMark,
-    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, NotificationsPatch,
-    PendingAction, PendingFile, Platform, Project, QuietPatch, Relation, Request, RequestState,
-    Resolution, Status, DEFAULT_CLAIM_TTL_SECS, GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS,
-    MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
+    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, NotificationSettings,
+    NotificationsPatch, PendingAction, PendingFile, Platform, Project, QuietPatch, Relation,
+    Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS, DEFAULT_TZ, GLYPHS,
+    MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
 };
+use zirkular::push::payload::Message;
+use zirkular::push::{notify, quiet};
 use zirkular::store::{Snapshot, SqliteStore, Store};
 use zirkular::Error;
 
@@ -3470,6 +3472,34 @@ proptest! {
         }
     }
 
+    /// Law 28. Pushes: a push reaches a human only for what their Inbox or
+    /// Needs you shows, one per issue; quiet hours hold it and never drop it;
+    /// once nothing is open on the issue, the last push there is a clear.
+    #[test]
+    fn law_28_pushes(steps in steps()) {
+        let mut pushes = Pushes::default();
+        let mut failure: Option<String> = None;
+        let store = run(&steps, |store, o| {
+            if failure.is_none() {
+                if let Err(why) = pushes.pass(store, o.now) {
+                    failure = Some(format!("{why} after {:?}", o.step));
+                }
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
+        // At noon on a weekday no quiet hours hold: whatever they held and is
+        // still open shows now.
+        let noon = jiff::civil::date(1970, 1, 1)
+            .at(12, 0, 0, 0)
+            .in_tz(DEFAULT_TZ)
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        prop_assert!(clock_after(&steps) < noon);
+        let released = pushes.pass(&store, noon);
+        prop_assert!(released.is_ok(), "{} at noon", released.unwrap_err());
+    }
+
     /// Law 22. Waiting: a move into Waiting carries its note as a comment by the
     /// mover, in the same decision; no other move carries a comment; a refused
     /// move leaves none.
@@ -4306,6 +4336,200 @@ fn inbox_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The setting that lets a kind of open item push.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Toggle {
+    Requests,
+    Mentions,
+    Replies,
+}
+
+impl Toggle {
+    fn on(self, settings: &NotificationSettings) -> bool {
+        match self {
+            Toggle::Requests => settings.requests,
+            Toggle::Mentions => settings.mentions,
+            Toggle::Replies => settings.replies,
+        }
+    }
+}
+
+/// Something a human has open on an issue: the event that opened it, who
+/// did, and the setting that lets it push.
+#[derive(Debug, Clone, PartialEq)]
+struct Opened {
+    seq: i64,
+    by: String,
+    toggle: Toggle,
+}
+
+/// What a human has open on each issue they may see, by law 28: the requests
+/// to them still pending, which Needs you shows, and the notifications their
+/// Inbox shows unread (newer than both its marks), oldest first.
+fn open_model(world: &Snapshot, log: &[Event], member: &str) -> BTreeMap<String, Vec<Opened>> {
+    let mut marks: BTreeMap<&str, i64> = BTreeMap::new();
+    for e in log
+        .iter()
+        .filter(|e| e.kind == events::INBOX_MARKED && e.actor == member)
+    {
+        for m in e.payload["marks"].as_array().unwrap() {
+            let seq = |field: &str| m[field].as_i64().unwrap();
+            marks.insert(
+                m["issue_key"].as_str().unwrap(),
+                seq("read_through").max(seq("archived_through")),
+            );
+        }
+    }
+    let mut open: BTreeMap<String, Vec<Opened>> = BTreeMap::new();
+    for e in log.iter() {
+        let opened = if notifies(e, member) {
+            let key = e.issue_key.clone().unwrap();
+            let toggle = if e.payload["reply_to_author"] == member {
+                Toggle::Replies
+            } else {
+                Toggle::Mentions
+            };
+            (e.seq > marks.get(key.as_str()).copied().unwrap_or(0))
+                .then(|| (key, e.actor.clone(), toggle))
+        } else if e.kind == events::REQUEST_CREATED {
+            world
+                .requests
+                .iter()
+                .find(|r| e.payload["id"] == r.id.as_str())
+                .filter(|r| r.to == member && r.state == RequestState::Pending)
+                .map(|r| (r.issue_key.clone(), r.from.clone(), Toggle::Requests))
+        } else {
+            None
+        };
+        if let Some((key, by, toggle)) = opened {
+            if may_see_issue(world, member, &key) {
+                open.entry(key).or_default().push(Opened {
+                    seq: e.seq,
+                    by,
+                    toggle,
+                });
+            }
+        }
+    }
+    open
+}
+
+/// Law 28, followed pass by pass: the notifier read after every step, as the
+/// server reads it, and what it sent held against what is open.
+#[derive(Default)]
+struct Pushes {
+    /// The last event the passes have read.
+    through: i64,
+    /// Per human and issue, what came from someone else, is still open and
+    /// wanted, and has not shown yet.
+    due: BTreeMap<(String, String), BTreeSet<i64>>,
+    /// The last message per human and issue.
+    last: BTreeMap<(String, String), Message>,
+}
+
+impl Pushes {
+    fn pass(&mut self, store: &SqliteStore, now: i64) -> Result<(), String> {
+        let head = store.head_seq().unwrap();
+        let mut sent = vec![];
+        loop {
+            sent.extend(notify::step(store, now).unwrap());
+            if store.push_cursor().unwrap() == head {
+                break;
+            }
+        }
+        let log = log(store);
+        let world = store.snapshot().unwrap();
+        let humans: BTreeMap<&str, NotificationSettings> = world
+            .members
+            .iter()
+            .filter(|m| m.kind == Kind::Human && m.revoked_at.is_none())
+            .map(|m| (m.id.as_str(), store.notification_settings(&m.id).unwrap()))
+            .collect();
+        let open: BTreeMap<&str, BTreeMap<String, Vec<Opened>>> = humans
+            .keys()
+            .map(|id| (*id, open_model(&world, &log, id)))
+            .collect();
+        let wanted = |member: &str, issue: &str| -> Vec<Opened> {
+            open[member]
+                .get(issue)
+                .into_iter()
+                .flatten()
+                .filter(|item| item.toggle.on(&humans[member]))
+                .cloned()
+                .collect()
+        };
+
+        for (member, issues) in &open {
+            for issue in issues.keys() {
+                let new = wanted(member, issue)
+                    .into_iter()
+                    .filter(|item| item.seq > self.through && item.by != *member);
+                let pair = (member.to_string(), issue.clone());
+                self.due.entry(pair).or_default().extend(new.map(|i| i.seq));
+            }
+        }
+        for ((member, issue), seqs) in &mut self.due {
+            let still: Vec<i64> = match humans.contains_key(member.as_str()) {
+                true => wanted(member, issue).iter().map(|i| i.seq).collect(),
+                false => vec![],
+            };
+            seqs.retain(|seq| still.contains(seq));
+        }
+
+        for out in &sent {
+            let member = out.member.as_str();
+            let Some(settings) = humans.get(member) else {
+                return Err(format!(
+                    "pushed {:?} to {member}, who gets none",
+                    out.message
+                ));
+            };
+            let issue = out.message.issue();
+            let items = wanted(member, issue);
+            match &out.message {
+                Message::Show(show) => {
+                    if quiet::holds(&settings.quiet, now) {
+                        return Err(format!("showed {issue} to {member} in their quiet hours"));
+                    }
+                    if show.count != items.len() || items.is_empty() {
+                        return Err(format!(
+                            "showed {issue} to {member} counting {}, with {items:?} open",
+                            show.count
+                        ));
+                    }
+                    if items.iter().all(|i| i.by == member) {
+                        return Err(format!("showed {member} their own doing on {issue}"));
+                    }
+                    self.due.remove(&(member.to_string(), issue.to_string()));
+                }
+                Message::Clear(_) if !items.is_empty() => {
+                    return Err(format!("cleared {issue} for {member} with {items:?} open"));
+                }
+                Message::Clear(_) => {}
+            }
+            self.last
+                .insert((member.to_string(), issue.to_string()), out.message.clone());
+        }
+
+        for ((member, issue), seqs) in self.due.iter().filter(|(_, s)| !s.is_empty()) {
+            if !quiet::holds(&humans[member.as_str()].quiet, now) {
+                return Err(format!("never showed {seqs:?} on {issue} to {member}"));
+            }
+        }
+        for ((member, issue), message) in &self.last {
+            let up = matches!(message, Message::Show(_));
+            let gone = open
+                .get(member.as_str())
+                .is_some_and(|o| !o.contains_key(issue));
+            if up && gone {
+                return Err(format!("left {issue} up for {member} with nothing open"));
+            }
+        }
+        self.through = head;
+        Ok(())
+    }
 }
 
 /// The commands only humans (or the operator) may give.

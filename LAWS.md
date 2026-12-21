@@ -204,6 +204,19 @@ Rules that no change may break. Each law has a property test in
     back. While an answer is held, its human cannot answer the request again,
     held or not.
 
+28. **Pushes.** A push reaches a human only for what their Inbox (law 25) or
+    Needs you shows: the unread notifications on an issue and the requests to
+    them still pending there. They get one push per issue, replaced in place,
+    and it counts exactly those items, less any kind the human switched off.
+    Something new from someone else shows. Their own actions never do, and
+    agents get no pushes. Quiet hours hold a push and never drop it: when the
+    window ends, every issue that still has something new open shows once.
+    Once nothing is open on an issue, because it was read, answered or
+    archived anywhere, the last push there is a `clear`, quiet hours or not.
+    The notifier reads the log after its own cursor, so a restart loses
+    nothing it held. Push settings are a private event (as in law 25). Push
+    subscriptions are kept beside the log, never in it.
+
 ## Reads that fold the log
 
 The laws above are about the log and the store, which stay raw. Two reads fold
