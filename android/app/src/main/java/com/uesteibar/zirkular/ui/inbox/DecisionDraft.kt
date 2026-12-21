@@ -238,6 +238,37 @@ fun snapDouble(n: Double, step: Double, from: Double): Double {
     return round(snapped * scale) / scale
 }
 
+/** A number typed into a field, or null while the text is not one yet (empty, "-", "1e"). */
+fun parseTypedNumber(raw: String): Double? = raw.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() }
+
+/** What a typed [n] commits to: snapped to the step from [min], then inside the bounds. */
+fun commitNumber(n: Double, min: Double, max: Double, step: Double): Double =
+    clampDouble(snapDouble(n, step, min), min, max)
+
+/** The range [a]..[z] commits to: both ends snapped and inside the bounds, [a] never past [z]. */
+fun commitRange(a: Double, z: Double, min: Double, max: Double, step: Double): Pair<Double, Double> {
+    val lo = clampDouble(snapDouble(a, step, min), min, z)
+    val hi = clampDouble(snapDouble(z, step, min), lo, max)
+    return lo to hi
+}
+
+/**
+ * The text a focused field shows: what the user [typed] while it still stands for the field's [value]
+ * (it commits to it, or it commits nothing and the value has not moved since [typedAt]); otherwise
+ * [fallback], because a slider, stepper or other field changed the value under it.
+ */
+fun typedTextToShow(
+    typed: String,
+    typedAt: Double,
+    value: Double,
+    fallback: String,
+    commitOf: (Double) -> Double,
+): String {
+    val n = parseTypedNumber(typed)
+    val stands = if (n == null) value == typedAt else commitOf(n) == value
+    return if (stands) typed else fallback
+}
+
 /** The value under a finger at [x] on a slider track [width] wide with [pad] of padding at each end. */
 fun sliderValueAt(x: Float, width: Float, pad: Float, min: Double, max: Double): Double {
     val usable = (width - pad * 2).coerceAtLeast(1f)

@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -649,12 +650,14 @@ private fun NumberControl(
 ) {
     val c = Zk.colors
     val step = block.step ?: 1.0
-    var text by remember(block.id, value) { mutableStateOf(rawNumberString(value)) }
+    // What the user typed and the value it was typed against; kept only while the field has focus.
+    var typed by remember(block.id) { mutableStateOf<TypedText?>(null) }
+    val commitOf = { n: Double -> commitNumber(n, block.min, block.max, step) }
+    val text = typed?.let { typedTextToShow(it.text, it.at, value, rawNumberString(value), commitOf) }
+        ?: rawNumberString(value)
 
     fun setClamped(n: Double) {
-        val next = clampDouble(snapDouble(n, step, block.min), block.min, block.max)
-        text = rawNumberString(next)
-        onChange(next)
+        onChange(commitOf(n))
     }
 
     val pillWidth = stepperPillWidth(block)
@@ -701,17 +704,15 @@ private fun NumberControl(
                     BasicTextField(
                         value = text,
                         onValueChange = { raw ->
-                            text = raw
-                            raw.replace(",", "").toDoubleOrNull()?.let { n ->
-                                onChange(clampDouble(n, block.min, block.max))
-                            }
+                            typed = TypedText(raw, value)
+                            parseTypedNumber(raw)?.let { n -> onChange(commitOf(n)) }
                         },
                         enabled = enabled,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         textStyle = Zk.type.headline.copy(color = c.t1, textAlign = TextAlign.Center),
                         cursorBrush = SolidColor(c.ink),
-                        modifier = Modifier.width(fieldWidth),
+                        modifier = Modifier.width(fieldWidth).onFocusChanged { if (!it.isFocused) typed = null },
                     )
                     if (!block.unit.isNullOrEmpty() && !isPrefixUnit(block.unit)) {
                         ZkText(block.unit, style = Zk.type.secondary, color = c.t3)
@@ -864,15 +865,19 @@ private fun RangeControl(
 ) {
     val c = Zk.colors
     val step = block.step ?: 1.0
-    var loText by remember(block.id, lo) { mutableStateOf(rawNumberString(lo)) }
-    var hiText by remember(block.id, hi) { mutableStateOf(rawNumberString(hi)) }
+    // What the user typed and the value it was typed against; kept only while that field has focus.
+    var loTyped by remember(block.id) { mutableStateOf<TypedText?>(null) }
+    var hiTyped by remember(block.id) { mutableStateOf<TypedText?>(null) }
+    val loText = loTyped?.let {
+        typedTextToShow(it.text, it.at, lo, rawNumberString(lo)) { n -> commitRange(n, hi, block.min, block.max, step).first }
+    } ?: rawNumberString(lo)
+    val hiText = hiTyped?.let {
+        typedTextToShow(it.text, it.at, hi, rawNumberString(hi)) { n -> commitRange(lo, n, block.min, block.max, step).second }
+    } ?: rawNumberString(hi)
     val sug = block.suggested
 
     fun put(a: Double, z: Double) {
-        val nextLo = clampDouble(snapDouble(a, step, block.min), block.min, z)
-        val nextHi = clampDouble(snapDouble(z, step, block.min), nextLo, block.max)
-        loText = rawNumberString(nextLo)
-        hiText = rawNumberString(nextHi)
+        val (nextLo, nextHi) = commitRange(a, z, block.min, block.max, step)
         onChange(nextLo, nextHi)
     }
 
@@ -888,9 +893,10 @@ private fun RangeControl(
                 unit = block.unit,
                 enabled = enabled,
                 onValueChange = { raw ->
-                    loText = raw
-                    raw.replace(",", "").toDoubleOrNull()?.let { n -> put(minOf(n, hi), hi) }
+                    loTyped = TypedText(raw, lo)
+                    parseTypedNumber(raw)?.let { n -> put(n, hi) }
                 },
+                onFocusLost = { loTyped = null },
                 modifier = Modifier.weight(1f),
             )
             ZkText("–", style = Zk.type.body, color = c.t4)
@@ -900,9 +906,10 @@ private fun RangeControl(
                 unit = block.unit,
                 enabled = enabled,
                 onValueChange = { raw ->
-                    hiText = raw
-                    raw.replace(",", "").toDoubleOrNull()?.let { n -> put(lo, maxOf(n, lo)) }
+                    hiTyped = TypedText(raw, hi)
+                    parseTypedNumber(raw)?.let { n -> put(lo, n) }
                 },
+                onFocusLost = { hiTyped = null },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -943,6 +950,7 @@ private fun RangeBoxField(
     unit: String?,
     enabled: Boolean,
     onValueChange: (String) -> Unit,
+    onFocusLost: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = Zk.colors
@@ -967,7 +975,7 @@ private fun RangeBoxField(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             textStyle = Zk.type.heading.copy(color = c.t1),
             cursorBrush = SolidColor(c.ink),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).onFocusChanged { if (!it.isFocused) onFocusLost() },
         )
         if (!unit.isNullOrEmpty() && !isPrefixUnit(unit)) {
             ZkText(unit, style = Zk.type.secondary, color = c.t3)
@@ -1891,6 +1899,9 @@ fun WithdrawnRequestView(request: AgentRequest, now: Long, modifier: Modifier = 
         }
     }
 }
+
+/** Text typed into a number field, and the field's value when it was typed. */
+private data class TypedText(val text: String, val at: Double)
 
 private fun rawNumberString(v: Double): String =
     if (v.isFinite() && kotlin.math.floor(v) == v) v.toLong().toString() else v.toString()
