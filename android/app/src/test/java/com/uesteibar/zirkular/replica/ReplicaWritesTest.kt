@@ -268,6 +268,35 @@ class ReplicaWritesTest {
     }
 
     @Test
+    fun issueUpdateAfterAnotherShowsAtOnceAndIsSentOnlyOnceThatOneLands() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+        val writes = ReplicaWrites(store, ZirkularApi(OkHttpClient()))
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .addHeader("Content-Type", "application/json")
+                .body("""{"events":[]}""")
+                .build(),
+        )
+
+        val prior = CompletableDeferred<WriteResult<Unit>>()
+        val reopen = async {
+            writes.updateIssue("ZIR-1", IssuePatch(status = IssueStatus.InProgress.wire), after = { prior.await() })
+        }
+        runCurrent()
+
+        assertEquals(IssueStatus.InProgress.wire, store.state.value.view.issues["ZIR-1"]?.status)
+        assertEquals(0, server.requestCount)
+
+        prior.complete(WriteResult.Ok(Unit, emptyList()))
+        assertTrue(reopen.await() is WriteResult.Ok)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun settledRequestReturnsNullWhileWriteIsInFlight() = runTest {
         val req = AgentRequest(id = "r_1", issueKey = "ZIR-1", from = bot.id, to = ada.id, title = "Pick", state = AgentRequest.PENDING, createdAt = 100)
         val events = Channel<StreamItem>(Channel.UNLIMITED)

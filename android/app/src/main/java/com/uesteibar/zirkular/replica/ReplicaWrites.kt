@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.replica
 
 import com.uesteibar.zirkular.api.AnswerDraft
 import com.uesteibar.zirkular.api.ApiException
+import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.EpicPatch
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.api.LinkArg
@@ -103,8 +104,11 @@ class ReplicaWrites(
         }
     }
 
-    /** Patches an issue optimistically (`title`, `description`, `status`, `assignee`, `epic`, `due_date`, `complexity`, `labels`, `pull_requests`, links). */
-    suspend fun updateIssue(key: String, patch: IssuePatch): WriteResult<Unit> {
+    /**
+     * Patches an issue optimistically (`title`, `description`, `status`, `assignee`, `epic`, `due_date`, `complexity`, `labels`, `pull_requests`, links).
+     * With [after], the change shows at once but is sent only once that earlier write lands, and is dropped if it was refused.
+     */
+    suspend fun updateIssue(key: String, patch: IssuePatch, after: (suspend () -> WriteResult<*>)? = null): WriteResult<Unit> {
         val issue = view().issues[key]
         val local = mutableListOf<LogEvent>()
         val actor = actorId()
@@ -121,10 +125,10 @@ class ReplicaWrites(
                 local += linkEvent(actor, Kind.ISSUE_UNLINKED, toIssueLink(key, arg), now)
             }
         }
-        return store.commit(local) { creds ->
-            val written = api.updateIssue(creds, key, patch)
-            WrittenOutcome(Unit, written.events)
+        val send: suspend (Credentials) -> WrittenOutcome<Unit> = { creds ->
+            WrittenOutcome(Unit, api.updateIssue(creds, key, patch).events)
         }
+        return if (after == null) store.commit(local, send = send) else store.commitAfter(after, local, send)
     }
 
     /**
