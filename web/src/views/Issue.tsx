@@ -23,6 +23,7 @@ import { orderedActivity } from './activityOrder'
 import { showToast } from '../ui/toast'
 import { ClaimLine } from './Claim'
 import { MenuButton } from './IssueRow'
+import { RepeatButton } from './RepeatButton'
 import { NotFound } from './NotFound'
 import { Composer } from './Composer'
 import { flashCard } from './flash'
@@ -611,6 +612,7 @@ export function IssueBody({ issue, pane = false, forYou = null, flash = 0 }: { i
                 <Icon name="calendar" />
                 <span>{issue.due_date ? `Due ${dueLabel(issue.due_date)}` : 'Due date'}</span>
               </button>
+              <RepeatButton issue={issue} place="chips" />
               <MenuButton kind="complexity" issueKey={issue.key} className="chip">
                 <Icon name="gauge" />
                 <span>{issue.complexity ? COMPLEXITY_LABEL[issue.complexity] : 'Complexity'}</span>

@@ -6,6 +6,7 @@ import { assignablePeople } from '../replica/agentAccess'
 import { personalProject, projectsPersonalFirst } from '../replica/personal'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { createIssue } from '../replica/actions'
+import { createRecurrence } from '../replica/recurrenceActions'
 import { discardPending, keepPending, pendingOf, uploadPending, useUploads } from '../replica/fileActions'
 import { sortPending } from '../replica/files'
 import { COMPLEXITY_LABEL, sortedProjects, STATUS_LABEL } from '../replica/select'
@@ -17,13 +18,14 @@ import { pickFiles } from '../ui/pickFiles'
 import { openMenu, useMenu, type MenuConfig } from '../ui/menu'
 import { Av } from '../ui/people'
 import { openDayPicker } from '../ui/DueDatePicker'
+import { openRepeat, type RepeatDraft } from '../ui/RepeatPicker'
 import { isoDay } from '../ui/dueDate'
 import { useNow } from '../ui/time'
 import { dayTitle } from '../views/daily/days'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
-import { defaultAssignee } from './newIssue'
+import { defaultAssignee, firstDay, recurrenceOf } from './newIssue'
 import { NewIssueFiles } from './NewIssueFiles'
 import { path } from './routes'
 
@@ -31,10 +33,11 @@ import { path } from './routes'
 const MODAL_STATUS_COUNT = 5
 const DEFAULT_STATUS: Status = 'todo'
 const WAITING_FOR_UPLOADS = 'Waiting for uploads to finish'
+const EACH_PERIOD = 'Each period makes a copy in Todo, due that day.'
 
 let dialogs = 0
 
-type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; complexity: Complexity | null; labels: string[]; due: string | null }
+type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; complexity: Complexity | null; labels: string[]; due: string | null; repeat: RepeatDraft | null }
 
 type ModalMenu = 'status' | 'assignee' | 'project' | 'epic' | 'labels' | 'complexity'
 
@@ -54,11 +57,14 @@ function useOrigin() {
 
 export function NewIssue() {
   const opener = useUi((s) => s.newIssue)
-  return opener ? <Dialog status={opener.status ?? DEFAULT_STATUS} project={opener.project} due={opener.due} /> : null
+  return opener ? <Dialog status={opener.status ?? DEFAULT_STATUS} project={opener.project} due={opener.due} repeatFirst={!!opener.repeat} /> : null
 }
 
-/** `due` comes from Daily: the day it showed. Only then does the dialog offer a due date. */
-function Dialog({ status, project: asked, due: preset }: { status: Status; project?: string; due?: string }) {
+/**
+ * `due` comes from Daily: the day it showed. Only then does the dialog offer a due date, or once it repeats.
+ * `repeatFirst` opens the Repeat picker at once: a new recurring issue.
+ */
+function Dialog({ status, project: asked, due: preset, repeatFirst }: { status: Status; project?: string; due?: string; repeatFirst: boolean }) {
   const found = useOrigin()
   // A project lane asks for its own project; the epic of the page it opened from belongs to another one.
   const origin = asked ? { project: asked, epic: null } : found
@@ -66,11 +72,12 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
   const { pathname } = useLocation()
   const me = useSession((s) => s.member?.id)
   const view = useReplica((s) => s.view)
-  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: preset ?? null }))
+  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: preset ?? null, repeat: null }))
   const today = isoDay(new Date(useNow()))
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
   const title = useRef<HTMLInputElement>(null)
+  const repeatChip = useRef<HTMLButtonElement>(null)
   // The files this dialog uploads wait for its issue under this name. Closing it, any way, deletes what was not taken.
   const [scope] = useState(() => `new-issue-${++dialogs}`)
   const uploading = useUploads((s) => s.items.some((u) => u.issue_key === scope))
@@ -89,7 +96,12 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
   const now = useRef(draft)
   now.current = draft
 
-  useEffect(() => title.current?.focus(), [])
+  useEffect(() => {
+    title.current?.focus()
+    if (repeatFirst && repeatChip.current) openRepeatPicker(repeatChip.current)
+    // Opens once, with the dialog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   useEffect(() => () => discardPending(scope), [scope])
 
   const close = () => useUi.getState().closeNewIssue()
@@ -104,6 +116,15 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
     const d = now.current
     const description = editorNow.current ? markdownOf(editorNow.current) : ''
     // The issue takes the pictures the text still shows and the files attached; the rest were taken back.
+    if (d.repeat) {
+      const fields = { title: typed, description, assignee: d.assignee, epic: d.epic, complexity: d.complexity, labels: d.labels }
+      const made = await createRecurrence(d.project, recurrenceOf(d.repeat, fields))
+      if (!made) return setBusy(false)
+      close()
+      const first = firstDay(d.repeat.preview)
+      showToast(`Recurring issue created${first ? ` · first copy ${dayTitle(first, today)}` : ''}`, 'repeat', () => void navigate(path.recurrence(d.project, made.id)), 'Open')
+      return
+    }
     const { link } = sortPending(pendingOf(scope), description)
     const key = await createIssue({
       project_id: d.project,
@@ -142,6 +163,8 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
   }, [])
 
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
+  const openRepeatPicker = (anchor: Element) =>
+    openRepeat(anchor, { kind: 'draft', value: now.current.repeat, onChoose: (repeat) => (set({ repeat }), title.current?.focus()) })
   const live = () => useReplica.getState().view
   const open = (kind: ModalMenu, anchor: Element) => {
     const base = { sig: 'ni-' + kind, kind: 'pick' as const, onClose: () => title.current?.focus() }
@@ -216,6 +239,7 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
   const project = view.projects[draft.project]
   const epic = draft.epic ? view.epics[draft.epic] : undefined
   const assignee = draft.assignee ? view.members[draft.assignee] : undefined
+  const repeatDue = draft.repeat ? firstDay(draft.repeat.preview) : null
   const chip = (kind: ModalMenu, className = '') => ({
     className: 'chip' + className,
     'data-menu': 'ni-' + kind,
@@ -232,7 +256,7 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
             <Icon name="chevron-down" size="sm" />
           </button>
           <Chevron open={false} small />
-          <span>New issue</span>
+          <span>{draft.repeat ? 'New recurring issue' : 'New issue'}</span>
         </div>
         <input
           className="title-in"
@@ -246,10 +270,12 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
         <EditorContent editor={editor} id="ni-desc" className="desc ed-desc" />
         <NewIssueFiles scope={scope} />
         <div className="modal-chips">
-          <button {...chip('status')}>
-            <StatusIcon status={draft.status} />
-            {STATUS_LABEL[draft.status]}
-          </button>
+          {!draft.repeat && (
+            <button {...chip('status')}>
+              <StatusIcon status={draft.status} />
+              {STATUS_LABEL[draft.status]}
+            </button>
+          )}
           <button {...chip('assignee')}>
             <Av member={assignee} size="s16" />
             {assignee ? assignee.short : 'Assignee'}
@@ -272,7 +298,12 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
             <Icon name="plus" />
             {draft.labels.length ? '' : 'Label'}
           </button>
-          {preset && (
+          {repeatDue ? (
+            <span className="chip" title="The first copy is due this day">
+              <Icon name="calendar" />
+              Due {dayTitle(repeatDue, today)}
+            </span>
+          ) : preset && (
             <button
               className={'chip' + (draft.due ? '' : ' muted')}
               data-menu="ni-due"
@@ -282,19 +313,25 @@ function Dialog({ status, project: asked, due: preset }: { status: Status; proje
               {draft.due ? `Due ${dayTitle(draft.due, today)}` : 'Due date'}
             </button>
           )}
+          <button ref={repeatChip} className={'chip' + (draft.repeat ? '' : ' muted')} data-menu="ni-repeat" title="Repeat" onClick={(e) => openRepeatPicker(e.currentTarget)}>
+            <Icon name="repeat" />
+            {draft.repeat ? draft.repeat.preview.sentence : 'Repeat'}
+          </button>
         </div>
         <div className="modal-f">
-          <button type="button" className="attach" onClick={() => void attach()} aria-label="Attach file" data-tip="Attach file">
-            <Icon name="paperclip" />
-          </button>
+          {!draft.repeat && (
+            <button type="button" className="attach" onClick={() => void attach()} aria-label="Attach file" data-tip="Attach file">
+              <Icon name="paperclip" />
+            </button>
+          )}
           <span className="hint" id="ni-hint" role="status">
-            {uploading ? WAITING_FOR_UPLOADS : assignee?.kind === 'agent' ? `${assignee.short} sees it in its next feed read.` : ''}
+            {uploading ? WAITING_FOR_UPLOADS : draft.repeat ? EACH_PERIOD : assignee?.kind === 'agent' ? `${assignee.short} sees it in its next feed read.` : ''}
           </span>
           <button className="btn" onClick={close}>
             Cancel
           </button>
           <button className="btn primary" onClick={() => void create()} disabled={busy || uploading || !text.trim()} title={uploading ? WAITING_FOR_UPLOADS : undefined}>
-            {uploading ? 'Uploading…' : <>Create issue <kbd className="key-hint">⌘↵</kbd></>}
+            {uploading ? 'Uploading…' : <>{draft.repeat ? 'Create recurring issue' : 'Create issue'} <kbd className="key-hint">⌘↵</kbd></>}
           </button>
         </div>
       </div>

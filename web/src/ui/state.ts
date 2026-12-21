@@ -123,8 +123,10 @@ type UiState = {
   laneClosed: Record<string, boolean>
   toggleLane: (key: string) => void
   /** The new-issue dialog, with the status the opener asked for, and the day Daily showed. */
-  newIssue: { status?: Status; project?: string; due?: string } | null
+  /** `repeat` opens the dialog with its Repeat picker open: a new recurring issue. */
+  newIssue: { status?: Status; project?: string; due?: string; repeat?: boolean } | null
   openNewIssue: (status?: Status, project?: string) => void
+  openNewRecurring: (project: string) => void
   closeNewIssue: () => void
   /** The new-project dialog. */
   newProject: boolean
@@ -206,6 +208,7 @@ export const useUi = create<UiState>((set, get) => ({
   toggleLane: (key) => set((s) => ({ laneClosed: { ...s.laneClosed, [key]: !s.laneClosed[key] } })),
   newIssue: null,
   openNewIssue: (status, project) => set({ newIssue: { status, project, due: get().dailyDay ?? undefined }, palette: false }),
+  openNewRecurring: (project) => set({ newIssue: { project, repeat: true }, palette: false }),
   closeNewIssue: () => set({ newIssue: null }),
   newProject: false,
   setNewProject: (newProject) => set({ newProject, palette: false }),

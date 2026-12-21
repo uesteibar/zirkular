@@ -13,6 +13,7 @@ import { AvById, useMember } from '../../ui/people'
 import { useNow } from '../../ui/time'
 import { ClaimLine } from '../Claim'
 import { MenuButton } from '../IssueRow'
+import { RepeatButton } from '../RepeatButton'
 
 const PAUSE_TIP = 'Agents get issue.paused in their feed and stop working on it.'
 const RESUME_TIP = 'Agents get issue.resumed in their feed when you resume.'
@@ -77,6 +78,7 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
           <Icon name="calendar" size="sm" />
           <span>{issue.due_date ? `Due ${dueLabel(issue.due_date, now)}` : 'No due date'}</span>
         </button>
+        <RepeatButton issue={issue} place="rail" />
         <MenuButton kind="complexity" issueKey={issue.key} className={'pick' + (issue.complexity ? '' : ' muted')} title="Change complexity">
           <Icon name="gauge" size="sm" />
           <span>{issue.complexity ? COMPLEXITY_LABEL[issue.complexity] : 'No complexity'}</span>
