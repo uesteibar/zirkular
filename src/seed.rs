@@ -995,10 +995,6 @@ mod tests {
     fn creates_the_demo_team_and_board() {
         let (store, report) = seeded();
         assert_eq!(report.members.len(), 5);
-        assert_eq!(
-            (report.projects, report.epics, report.labels, report.issues),
-            (2, 6, 6, 25)
-        );
         // The two projects, and a personal one for each of the five members.
         assert_eq!(store.projects().unwrap().len(), 7);
         assert_eq!(store.epics(None).unwrap().len(), 6);

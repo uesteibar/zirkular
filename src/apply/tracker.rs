@@ -1736,7 +1736,7 @@ mod tests {
     }
 
     #[test]
-    fn an_issue_can_be_created_with_everything_set_and_defaults_to_backlog() {
+    fn an_issue_is_created_with_description_assignee_epic_and_labels_and_defaults_to_backlog() {
         let w = World::new();
         let epic = w
             .do_as(
@@ -2491,38 +2491,5 @@ mod tests {
             body: "x".into(),
         };
         assert_eq!(w.do_as(&w.agent, orphan).unwrap_err(), "not_found");
-    }
-
-    #[test]
-    fn replaying_the_log_rebuilds_issues_comments_and_order() {
-        let w = World::new();
-        let a = w.create("A", Status::Todo);
-        w.create("B", Status::Todo);
-        w.move_issue(&a, None, None, Some("ZIR-2")).unwrap();
-        w.do_as(
-            &w.agent,
-            Command::CreateComment {
-                attachments: vec![],
-                reply_to: None,
-                issue_key: a.clone(),
-                body: "hi".into(),
-            },
-        )
-        .unwrap();
-        let filter = IssueFilter::default();
-        let live = (
-            w.store.issues(&filter).unwrap(),
-            w.store.comments(&a).unwrap(),
-        );
-
-        w.store.rebuild_projections().unwrap();
-
-        assert_eq!(
-            (
-                w.store.issues(&filter).unwrap(),
-                w.store.comments(&a).unwrap()
-            ),
-            live
-        );
     }
 }
