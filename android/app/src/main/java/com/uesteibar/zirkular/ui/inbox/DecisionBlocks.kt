@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -659,6 +658,13 @@ private fun NumberControl(
     }
 
     val pillWidth = stepperPillWidth(block)
+    // The field is as wide as what it holds, so the unit sits right beside the value, centered with it.
+    val measurer = rememberTextMeasurer()
+    val valueStyle = Zk.type.headline
+    val density = LocalDensity.current
+    val fieldWidth = remember(text, valueStyle, density) {
+        with(density) { measurer.measure(text, valueStyle).size.width.toDp() } + STEPPER_CARET_SLACK
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -705,7 +711,7 @@ private fun NumberControl(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         textStyle = Zk.type.headline.copy(color = c.t1, textAlign = TextAlign.Center),
                         cursorBrush = SolidColor(c.ink),
-                        modifier = Modifier.widthIn(min = STEPPER_MIN_VALUE_WIDTH),
+                        modifier = Modifier.width(fieldWidth),
                     )
                     if (!block.unit.isNullOrEmpty() && !isPrefixUnit(block.unit)) {
                         ZkText(block.unit, style = Zk.type.secondary, color = c.t3)
@@ -756,7 +762,10 @@ private fun NumberControl(
 private val STEPPER_HEIGHT = 48.dp
 private val STEPPER_VALUE_PAD = 4.dp
 private val STEPPER_UNIT_GAP = 4.dp
-private val STEPPER_MIN_VALUE_WIDTH = 12.dp
+private val STEPPER_CARET_SLACK = 4.dp
+
+// Measured widths round to whole pixels; without this margin the unit can be clipped by a pixel or two.
+private val STEPPER_FIT_SLACK = 4.dp
 
 /** Wide enough for the widest value the block can hold with its unit, between the two buttons. */
 @Composable
@@ -773,8 +782,7 @@ private fun stepperPillWidth(block: DecisionBlock.Number): Dp {
         val unitWidth = block.unit?.takeIf { it.isNotEmpty() }?.let { measurer.measure(it, unitStyle).size.width } ?: 0
         with(density) {
             val unitPart = if (unitWidth > 0) unitWidth.toDp() + STEPPER_UNIT_GAP else 0.dp
-            // A caret's width of slack, so the value does not wrap while it is edited.
-            STEPPER_HEIGHT * 2 + STEPPER_VALUE_PAD * 2 + widestValue.toDp() + unitPart + STEPPER_UNIT_GAP * 2
+            STEPPER_HEIGHT * 2 + STEPPER_VALUE_PAD * 2 + widestValue.toDp() + STEPPER_CARET_SLACK + unitPart + STEPPER_FIT_SLACK
         }
     }
 }
