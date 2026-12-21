@@ -18,8 +18,38 @@ export interface FcmMessage {
   ttlSeconds: number;
 }
 
+/** Why a send failed, safe to show the caller: a stage, an HTTP status and two short codes, never FCM's free text. */
+export interface FcmFailure {
+  stage: "send" | "oauth" | "network";
+  status?: number;
+  code?: string;
+  detail?: string;
+}
+
 /** `sent`; `gone` when the token will never work again (FCM said UNREGISTERED or the token invalid); `failed` otherwise. */
-export type SendResult = "sent" | "gone" | "failed";
+export type SendResult = "sent" | "gone" | { kind: "failed"; fcm: FcmFailure };
+
+const SAFE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** The value when it is a short code of plain characters, else undefined. */
+function safeCode(value: unknown): string | undefined {
+  return typeof value === "string" && SAFE_CODE.test(value) ? value : undefined;
+}
+
+function withCodes(failure: FcmFailure, code: unknown, detail?: unknown): FcmFailure {
+  const safeStatus = safeCode(code);
+  const safeDetail = safeCode(detail);
+  if (safeStatus) failure.code = safeStatus;
+  if (safeDetail) failure.detail = safeDetail;
+  return failure;
+}
+
+function sendFailure(status: number, body: unknown): FcmFailure {
+  const error = (body as { error?: { status?: unknown; details?: unknown } } | null)?.error;
+  const details = Array.isArray(error?.details) ? (error.details as Array<Record<string, unknown>>) : [];
+  const detail = details.map((d) => safeCode(d?.errorCode)).find((c) => c !== undefined);
+  return withCodes({ stage: "send", status }, error?.status, detail);
+}
 
 interface ServiceAccount {
   projectId: string;
@@ -56,7 +86,7 @@ function isDeadToken(status: number, body: unknown): boolean {
 export function createFcm(deps: { fetch: Fetch; now: () => number }) {
   let account: { json: string; loaded: Promise<ServiceAccount> } | undefined;
   let access: { token: string; expiresAt: number } | undefined;
-  let refreshing: Promise<string | null> | undefined;
+  let refreshing: Promise<string | FcmFailure> | undefined;
 
   function serviceAccount(env: Env): Promise<ServiceAccount> {
     if (!account || account.json !== env.FCM_SERVICE_ACCOUNT) {
@@ -67,7 +97,7 @@ export function createFcm(deps: { fetch: Fetch; now: () => number }) {
     return account.loaded;
   }
 
-  async function exchange(env: Env, sa: ServiceAccount): Promise<string | null> {
+  async function exchange(env: Env, sa: ServiceAccount): Promise<string | FcmFailure> {
     const url = env.OAUTH_TOKEN_URL ?? OAUTH_TOKEN_URL;
     const issuedAt = Math.floor(deps.now() / 1000);
     const encode = (value: object) => toBase64Url(new TextEncoder().encode(JSON.stringify(value)));
@@ -87,15 +117,15 @@ export function createFcm(deps: { fetch: Fetch; now: () => number }) {
         assertion: `${unsigned}.${toBase64Url(new Uint8Array(signature))}`,
       }),
     });
-    if (!response.ok) return null;
-    const body = (await response.json()) as { access_token?: string; expires_in?: number };
-    if (!body.access_token || typeof body.expires_in !== "number") return null;
+    const body = (await response.json().catch(() => null)) as { access_token?: string; expires_in?: number; error?: unknown } | null;
+    if (!response.ok) return withCodes({ stage: "oauth", status: response.status }, body?.error);
+    if (!body?.access_token || typeof body.expires_in !== "number") return { stage: "oauth", status: response.status };
     access = { token: body.access_token, expiresAt: deps.now() + body.expires_in * 1000 - EXPIRY_MARGIN_MS };
     return body.access_token;
   }
 
   /** The cached access token, or a fresh one. Requests that arrive together share one exchange. */
-  async function accessToken(env: Env, sa: ServiceAccount): Promise<string | null> {
+  async function accessToken(env: Env, sa: ServiceAccount): Promise<string | FcmFailure> {
     if (access && deps.now() < access.expiresAt) return access.token;
     refreshing ??= exchange(env, sa).finally(() => (refreshing = undefined));
     return refreshing;
@@ -105,7 +135,7 @@ export function createFcm(deps: { fetch: Fetch; now: () => number }) {
     const sa = await serviceAccount(env);
     try {
       const token = await accessToken(env, sa);
-      if (!token) return "failed";
+      if (typeof token !== "string") return { kind: "failed", fcm: token };
       const android: Record<string, string> = { priority: message.high ? "HIGH" : "NORMAL" };
       if (message.collapseKey) android.collapse_key = message.collapseKey;
       android.ttl = `${message.ttlSeconds}s`;
@@ -117,9 +147,9 @@ export function createFcm(deps: { fetch: Fetch; now: () => number }) {
       if (response.ok) return "sent";
       if (response.status === 401) access = undefined;
       const body: unknown = await response.json().catch(() => null);
-      return isDeadToken(response.status, body) ? "gone" : "failed";
+      return isDeadToken(response.status, body) ? "gone" : { kind: "failed", fcm: sendFailure(response.status, body) };
     } catch {
-      return "failed";
+      return { kind: "failed", fcm: { stage: "network" } };
     }
   }
 

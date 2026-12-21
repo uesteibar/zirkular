@@ -7,7 +7,7 @@ A small Cloudflare Worker that makes an Android phone look like any Web Push end
 - The phone sends its FCM registration token to `POST /register` and gets back `{"endpoint":"<relay origin>/p/<sealed>"}`. The token is sealed inside that URL.
 - A Zirkular server treats the URL as a Web Push endpoint. It sends a normal RFC 8291 (`aes128gcm`) message with RFC 8292 VAPID headers to `POST /p/<sealed>`.
 - The Worker unseals the token, checks the request and forwards the encrypted body to FCM (HTTP v1) as `data.p`, base64url. The app decrypts it with its own keys.
-- Answers: `201` sent, `400` malformed VAPID, `404` unknown or tampered endpoint, `413` body over 3000 bytes, `429` rate limited, `410` the device is gone (FCM `UNREGISTERED` or invalid token, so the server deletes the subscription), `502` any other FCM failure.
+- Answers: `201` sent, `400` malformed VAPID, `404` unknown or tampered endpoint, `413` body over 3000 bytes, `429` rate limited, `410` the device is gone (FCM `UNREGISTERED` or invalid token, so the server deletes the subscription), `502` any other FCM failure (the server retries it). The `502` body is `{"error":{"code":"upstream","message":...,"fcm":{"stage":"send"|"oauth"|"network","status":<HTTP status>,"code":"PERMISSION_DENIED","detail":"SENDER_ID_MISMATCH"}}}`: `status`, `code` and `detail` appear only when FCM or Google gave them, and never the token, the payload or FCM's own message text.
 - `GET /` answers one line of plain text. Every other route answers `404`.
 
 ## Trust model

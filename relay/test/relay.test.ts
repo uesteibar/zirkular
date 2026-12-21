@@ -238,21 +238,74 @@ describe("limits", () => {
 
 describe("FCM answers", () => {
   it.each([
-    ["UNREGISTERED", 404, fcmError(404, "UNREGISTERED"), 410],
-    ["INVALID_ARGUMENT on the token", 400, fcmError(400, "INVALID_ARGUMENT", ["message.token"]), 410],
-    ["INVALID_ARGUMENT saying the registration token is invalid", 400, fcmError(400, "INVALID_ARGUMENT", undefined, "The registration token is not a valid FCM registration token"), 410],
-    ["INVALID_ARGUMENT on something else", 400, fcmError(400, "INVALID_ARGUMENT", ["message.data"]), 502],
-    ["an internal error", 500, fcmError(500, "INTERNAL"), 502],
-    ["a quota error", 429, fcmError(429, "QUOTA_EXCEEDED"), 502],
-    ["a reply that is not JSON", 502, () => new Response("<html>", { status: 502 }), 502],
-  ])("maps %s to %i", async (_name, _fcmStatus, reply, expected) => {
+    ["UNREGISTERED", fcmError(404, "UNREGISTERED"), 410],
+    ["INVALID_ARGUMENT on the token", fcmError(400, "INVALID_ARGUMENT", ["message.token"]), 410],
+    ["INVALID_ARGUMENT saying the registration token is invalid", fcmError(400, "INVALID_ARGUMENT", undefined, "The registration token is not a valid FCM registration token"), 410],
+    ["INVALID_ARGUMENT on something else", fcmError(400, "INVALID_ARGUMENT", ["message.data"]), 502],
+    ["an internal error", fcmError(500, "INTERNAL"), 502],
+    ["a quota error", fcmError(429, "QUOTA_EXCEEDED"), 502],
+    ["a reply that is not JSON", () => new Response("<html>", { status: 502 }), 502],
+  ])("maps %s to %i", async (_name, reply, expected) => {
     const { call, register, google } = await setup();
     google.fcmReply = reply;
     const endpoint = await register();
     expect((await call(await pushRequest(endpoint))).status).toBe(expected);
   });
 
+  it.each([
+    ["a missing role", fcmError(403, "PERMISSION_DENIED", undefined, "Caller lacks cloudmessaging.messages.create", "SENDER_ID_MISMATCH"), { stage: "send", status: 403, code: "PERMISSION_DENIED", detail: "SENDER_ID_MISMATCH" }],
+    ["a quota error", fcmError(429, "RESOURCE_EXHAUSTED", undefined, "x", "QUOTA_EXCEEDED"), { stage: "send", status: 429, code: "RESOURCE_EXHAUSTED", detail: "QUOTA_EXCEEDED" }],
+    ["an internal error", fcmError(500, "INTERNAL"), { stage: "send", status: 500, code: "INTERNAL", detail: "INTERNAL" }],
+    ["a reply that is not JSON", () => new Response("<html>", { status: 502 }), { stage: "send", status: 502 }],
+    ["codes with odd characters", fcmError(403, "PERMISSION DENIED\n<b>", undefined, "x", "x".repeat(65)), { stage: "send", status: 403 }],
+  ])("tells the server why FCM refused: %s", async (_name, reply, fcm) => {
+    const { call, register, google } = await setup();
+    google.fcmReply = reply;
+    const response = await call(await pushRequest(await register()));
+    const text = await response.text();
+    expect(response.status).toBe(502);
+    expect(JSON.parse(text).error).toMatchObject({ code: "upstream", fcm });
+    expect(JSON.parse(text).error.fcm).toEqual(fcm);
+    expect(text).not.toContain(FCM_TOKEN);
+    expect(text).not.toContain("Caller lacks");
+  });
+
+  it("says in the message which refusal it was", async () => {
+    const { call, register, google } = await setup();
+    google.fcmReply = fcmError(403, "PERMISSION_DENIED");
+    const body = await (await call(await pushRequest(await register()))).json();
+    expect(body.error.message).toBe("FCM did not accept the message (403 PERMISSION_DENIED). Retry later.");
+  });
+
+  it("names the network stage when the fetch to FCM throws", async () => {
+    const { call, register, google } = await setup();
+    google.fcmReply = () => {
+      throw new Error("connection reset by 10.0.0.1");
+    };
+    const response = await call(await pushRequest(await register()));
+    const text = await response.text();
+    expect(response.status).toBe(502);
+    expect(JSON.parse(text).error.fcm).toEqual({ stage: "network" });
+    expect(text).not.toContain("10.0.0.1");
+  });
+
   it("answers 502 when Google refuses the service account, and asks again next time", async () => {
+    const { call, register, google } = await setup();
+    const endpoint = await register();
+    google.oauthReply = () =>
+      new Response(JSON.stringify({ error: "invalid_grant", error_description: "Invalid JWT Signature for key abc" }), { status: 400 });
+    const refused = await call(await pushRequest(endpoint));
+    const text = await refused.text();
+    expect(refused.status).toBe(502);
+    expect(JSON.parse(text).error.fcm).toEqual({ stage: "oauth", status: 400, code: "invalid_grant" });
+    expect(text).not.toContain("Invalid JWT");
+    google.oauthReply = undefined;
+    expect((await call(await pushRequest(endpoint))).status).toBe(201);
+    expect(google.oauthCalls).toHaveLength(1);
+    expect(google.fcmCalls).toHaveLength(1);
+  });
+
+  it("forgets the access token when FCM answers 401, and asks again next time", async () => {
     const { call, register, google } = await setup();
     const endpoint = await register();
     google.fcmReply = () => new Response("{}", { status: 401 });

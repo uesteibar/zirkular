@@ -89,6 +89,8 @@ export class FakeGoogle {
   oauthCalls: OauthCall[] = [];
   fcmCalls: FcmCall[] = [];
   fcmReply: FcmReply = () => new Response(JSON.stringify({ name: "projects/p/messages/1" }), { status: 200 });
+  /** Set to make the OAuth token endpoint refuse. */
+  oauthReply?: FcmReply;
   expiresIn = 3600;
 
   constructor(private readonly publicKey: CryptoKey) {}
@@ -111,6 +113,7 @@ export class FakeGoogle {
   };
 
   private async oauth(init: RequestInit): Promise<Response> {
+    if (this.oauthReply) return this.oauthReply();
     const form = new URLSearchParams(String(init.body));
     if (form.get("grant_type") !== "urn:ietf:params:oauth:grant-type:jwt-bearer") {
       return new Response("bad grant", { status: 400 });
@@ -129,8 +132,8 @@ export class FakeGoogle {
   }
 }
 
-export function fcmError(status: number, errorCode: string, fieldViolations?: string[], message = "x"): FcmReply {
-  const details: object[] = [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode }];
+export function fcmError(status: number, errorCode: string, fieldViolations?: string[], message = "x", detailCode = errorCode): FcmReply {
+  const details: object[] = [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: detailCode }];
   if (fieldViolations) {
     details.push({
       "@type": "type.googleapis.com/google.rpc.BadRequest",

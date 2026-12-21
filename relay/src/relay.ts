@@ -18,8 +18,8 @@ export interface RelayDeps {
   now?: () => number;
 }
 
-function reply(status: number, code: string, message: string, headers: Record<string, string> = {}): Response {
-  return Response.json({ error: { code, message } }, { status, headers });
+function reply(status: number, code: string, message: string, headers: Record<string, string> = {}, extra: object = {}): Response {
+  return Response.json({ error: { code, message, ...extra } }, { status, headers });
 }
 
 const notFound = () => reply(404, "not_found", "No such route.");
@@ -125,7 +125,9 @@ export function createRelay(deps: RelayDeps = {}) {
     });
     if (result === "sent") return new Response(null, { status: 201 });
     if (result === "gone") return reply(410, "gone", "The device behind this endpoint is no longer registered. Delete the subscription.");
-    return reply(502, "upstream", "FCM did not accept the message. Retry later.");
+    const { fcm: why } = result;
+    const cause = why.status === undefined ? "" : ` (${why.status}${why.code ? ` ${why.code}` : ""})`;
+    return reply(502, "upstream", `FCM did not accept the message${cause}. Retry later.`, {}, { fcm: why });
   }
 
   return async function handle(request: Request, env: Env): Promise<Response> {
