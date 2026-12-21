@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -54,9 +56,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.uesteibar.zirkular.api.Credentials
@@ -654,16 +658,15 @@ private fun NumberControl(
         onChange(next)
     }
 
+    val pillWidth = stepperPillWidth(block)
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Stepper pill
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            // Stepper pill: one width for every value of the block, so it does not jump as the value grows.
             Row(
                 Modifier
-                    .height(48.dp)
+                    .width(pillWidth)
+                    .height(STEPPER_HEIGHT)
                     .clip(CircleShape)
                     .background(c.wash)
                     .border(1.dp, c.line, CircleShape),
@@ -682,9 +685,9 @@ private fun NumberControl(
                     ZkIcon(ZkIcons.Minus, tint = if (enabled && value > block.min) c.t1 else c.t4, size = 18.dp)
                 }
                 Row(
-                    Modifier.padding(horizontal = 4.dp),
+                    Modifier.weight(1f).padding(horizontal = STEPPER_VALUE_PAD),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(STEPPER_UNIT_GAP, Alignment.CenterHorizontally),
                 ) {
                     if (isPrefixUnit(block.unit)) {
                         ZkText(block.unit!!, style = Zk.type.secondary, color = c.t3)
@@ -700,9 +703,9 @@ private fun NumberControl(
                         enabled = enabled,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        textStyle = Zk.type.headline.copy(color = c.t1, textAlign = TextAlign.End),
+                        textStyle = Zk.type.headline.copy(color = c.t1, textAlign = TextAlign.Center),
                         cursorBrush = SolidColor(c.ink),
-                        modifier = Modifier.width(68.dp),
+                        modifier = Modifier.widthIn(min = STEPPER_MIN_VALUE_WIDTH),
                     )
                     if (!block.unit.isNullOrEmpty() && !isPrefixUnit(block.unit)) {
                         ZkText(block.unit, style = Zk.type.secondary, color = c.t3)
@@ -720,9 +723,6 @@ private fun NumberControl(
                 ) {
                     ZkIcon(ZkIcons.Plus, tint = if (enabled && value < block.max) c.t1 else c.t4, size = 18.dp)
                 }
-            }
-            if (block.suggested != null && value != block.suggested) {
-                UnderlinedLink("Use suggested", enabled = enabled) { setClamped(block.suggested) }
             }
         }
 
@@ -746,6 +746,35 @@ private fun NumberControl(
                 )
             }
             ZkText(formatValue(block.max, block.unit), style = Zk.type.caption, color = c.t4)
+        }
+        if (block.suggested != null && value != block.suggested) {
+            UnderlinedLink("Use suggested", enabled = enabled) { setClamped(block.suggested) }
+        }
+    }
+}
+
+private val STEPPER_HEIGHT = 48.dp
+private val STEPPER_VALUE_PAD = 4.dp
+private val STEPPER_UNIT_GAP = 4.dp
+private val STEPPER_MIN_VALUE_WIDTH = 12.dp
+
+/** Wide enough for the widest value the block can hold with its unit, between the two buttons. */
+@Composable
+private fun stepperPillWidth(block: DecisionBlock.Number): Dp {
+    val measurer = rememberTextMeasurer()
+    val valueStyle = Zk.type.headline
+    val unitStyle = Zk.type.secondary
+    val density = LocalDensity.current
+    return remember(block.min, block.max, block.step, block.unit, valueStyle, unitStyle, density) {
+        val step = block.step ?: 1.0
+        val samples = listOf(block.min, block.max, block.min + step, block.max - step)
+            .map { rawNumberString(clampDouble(snapDouble(it, step, block.min), block.min, block.max)) }
+        val widestValue = samples.maxOf { measurer.measure(it, valueStyle).size.width }
+        val unitWidth = block.unit?.takeIf { it.isNotEmpty() }?.let { measurer.measure(it, unitStyle).size.width } ?: 0
+        with(density) {
+            val unitPart = if (unitWidth > 0) unitWidth.toDp() + STEPPER_UNIT_GAP else 0.dp
+            // A caret's width of slack, so the value does not wrap while it is edited.
+            STEPPER_HEIGHT * 2 + STEPPER_VALUE_PAD * 2 + widestValue.toDp() + unitPart + STEPPER_UNIT_GAP * 2
         }
     }
 }
