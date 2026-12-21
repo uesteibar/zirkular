@@ -214,13 +214,6 @@ async fn an_agent_authenticates_with_its_bearer_token() {
 }
 
 #[tokio::test]
-async fn tokens_are_only_minted_for_agents() {
-    let app = App::new();
-    let human = app.store.members().unwrap()[0].id.clone();
-    assert!(auth::mint_token(&*app.store, &human, 1).is_err());
-}
-
-#[tokio::test]
 async fn the_root_and_app_routes_serve_the_web_shell_but_unknown_api_paths_404_as_json() {
     let app = App::new();
     for path in ["/", "/projects/zir"] {

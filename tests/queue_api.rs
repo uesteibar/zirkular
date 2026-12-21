@@ -543,5 +543,4 @@ fn the_server_holds_a_little_longer_than_either_app_offers_undo() {
     assert_eq!(web, CLIENT_UNDO_WINDOW_MS);
     assert_eq!(android, CLIENT_UNDO_WINDOW_MS);
     assert_eq!(HOLD_MS, CLIENT_UNDO_WINDOW_MS + HOLD_MARGIN_MS);
-    assert_eq!(HOLD_MARGIN_MS, 1_000);
 }

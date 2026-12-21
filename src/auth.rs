@@ -128,3 +128,30 @@ pub fn member_for_token(store: &dyn Store, token: &str) -> Result<Option<Member>
 pub fn end_session(store: &dyn Store, secret: &str) -> Result<()> {
     store.delete_session(&hash_secret(secret))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apply::apply;
+    use crate::model::{Actor, Command};
+    use crate::store::SqliteStore;
+
+    #[test]
+    fn tokens_are_only_minted_for_agents() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let events = apply(
+            &store,
+            &Actor::System,
+            Command::JoinHuman {
+                name: "Ana".into(),
+                email: "ana@example.test".into(),
+                role: None,
+                password_hash: "x".into(),
+            },
+        )
+        .unwrap();
+        let human = events[0].payload["id"].as_str().unwrap();
+
+        assert!(mint_token(&store, human, 1).is_err());
+    }
+}
