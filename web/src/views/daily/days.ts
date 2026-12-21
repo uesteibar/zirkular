@@ -1,0 +1,121 @@
+import { KIND } from '../../replica/reducer'
+import { byRank, LIST_ORDER } from '../../replica/select'
+import type { Issue, LogEvent, Status } from '../../replica/types'
+import { isClosed, isoDay } from '../../ui/dueDate'
+import type { DailyGrouping } from './grouping'
+
+/** Daily works on local calendar days, `YYYY-MM-DD`, the same as due dates. */
+const DAYS_IN_WEEK = 7
+const THURSDAY = 3
+const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const BACK_FROM_DONE: Status = 'todo'
+
+export const ALL_GROUP = 'all'
+
+const toDate = (day: string) => new Date(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)))
+
+export function addDays(day: string, n: number): string {
+  const d = toDate(day)
+  d.setDate(d.getDate() + n)
+  return isoDay(d)
+}
+
+const daysBetween = (from: string, to: string) => Math.round((toDate(to).getTime() - toDate(from).getTime()) / 86_400_000)
+
+export const mondayOf = (day: string) => addDays(day, -((toDate(day).getDay() + 6) % DAYS_IN_WEEK))
+
+export const weekOf = (day: string) => Array.from({ length: DAYS_IN_WEEK }, (_, k) => addDays(mondayOf(day), k))
+
+export const nextMonday = (today: string) => addDays(mondayOf(today), DAYS_IN_WEEK)
+
+/**
+ * The month the week strip opens into: the month of the week's Thursday, in full weeks from the Monday
+ * on or before its 1st. `row` is the week's row in it. `month` counts from 0.
+ */
+export type MonthView = { year: number; month: number; start: string; rows: number; row: number }
+
+export function monthOfWeek(weekStart: string): MonthView {
+  const thursday = toDate(addDays(mondayOf(weekStart), THURSDAY))
+  const year = thursday.getFullYear()
+  const month = thursday.getMonth()
+  const start = mondayOf(isoDay(new Date(year, month, 1)))
+  const last = isoDay(new Date(year, month + 1, 0))
+  return {
+    year,
+    month,
+    start,
+    rows: daysBetween(start, mondayOf(last)) / DAYS_IN_WEEK + 1,
+    row: daysBetween(start, mondayOf(weekStart)) / DAYS_IN_WEEK,
+  }
+}
+
+/** The week a month arrow goes to: the one holding the 8th of the month `by` months away, always inside that month. */
+export function shiftMonth(weekStart: string, by: number): string {
+  const { year, month } = monthOfWeek(weekStart)
+  return mondayOf(isoDay(new Date(year, month + by, 8)))
+}
+
+/** "Wed 23 Dec", with the year when it is not today's. */
+export function shortDay(day: string, today: string): string {
+  const d = toDate(day)
+  const text = `${WEEKDAY[d.getDay()]} ${d.getDate()} ${MONTH[d.getMonth()]}`
+  return day.slice(0, 4) === today.slice(0, 4) ? text : `${text} ${d.getFullYear()}`
+}
+
+/** The header's name for a day: Today, Tomorrow, Yesterday, else its date. */
+export function dayTitle(day: string, today: string): string {
+  if (day === today) return 'Today'
+  if (day === addDays(today, 1)) return 'Tomorrow'
+  if (day === addDays(today, -1)) return 'Yesterday'
+  return shortDay(day, today)
+}
+
+const isOpen = (i: Issue) => !isClosed(i.status)
+const oldestFirst = (a: Issue, b: Issue) => (a.due_date! < b.due_date! ? -1 : a.due_date! > b.due_date! ? 1 : byRank(a, b))
+
+export type DayIssues = { overdue: Issue[]; open: Issue[]; done: Issue[] }
+
+/** What a day lists: its own open and done issues, and on today also the open ones whose day has passed. Canceled never. */
+export function dayIssues(issues: Issue[], day: string, today: string): DayIssues {
+  const own = issues.filter((i) => i.due_date === day)
+  return {
+    overdue: day === today ? issues.filter((i) => isOpen(i) && !!i.due_date && i.due_date < today).sort(oldestFirst) : [],
+    open: own.filter(isOpen).sort(byRank),
+    done: own.filter((i) => i.status === 'done').sort(byRank),
+  }
+}
+
+/** The days the strip marks with a dot: those with open issues, and today while anything open is overdue. */
+export function openDays(issues: Issue[], today: string): Set<string> {
+  const days = new Set<string>()
+  for (const i of issues) {
+    if (!i.due_date || !isOpen(i)) continue
+    days.add(i.due_date)
+    if (i.due_date < today) days.add(today)
+  }
+  return days
+}
+
+export type DailyGroup = { id: string; issues: Issue[] }
+
+/** The groups of a day's open issues, each in manual order. Projects follow `projectOrder`; any it misses come last. */
+export function groupDaily(issues: Issue[], by: DailyGrouping, projectOrder: string[]): DailyGroup[] {
+  const sorted = [...issues].sort(byRank)
+  if (by === 'none') return [{ id: ALL_GROUP, issues: sorted }]
+  const ids =
+    by === 'status'
+      ? LIST_ORDER.filter((s) => !isClosed(s))
+      : [...projectOrder, ...new Set(sorted.map((i) => i.project_id).filter((p) => !projectOrder.includes(p)))]
+  const of = (i: Issue): string => (by === 'status' ? i.status : i.project_id)
+  return ids.map((id) => ({ id, issues: sorted.filter((i) => of(i) === id) })).filter((g) => g.issues.length > 0)
+}
+
+/** The status a click on a done issue's circle restores: the one it had before it was last marked done, else Todo. */
+export function statusBeforeDone(history: LogEvent[] | undefined): Status {
+  for (const e of [...(history ?? [])].reverse()) {
+    const change = e.kind === KIND.issueUpdated ? (e.payload?.status as { from: Status; to: Status } | undefined) : undefined
+    if (change?.to === 'done') return isClosed(change.from) ? BACK_FROM_DONE : change.from
+  }
+  return BACK_FROM_DONE
+}
