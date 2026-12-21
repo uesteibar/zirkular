@@ -73,6 +73,13 @@ import com.uesteibar.zirkular.ui.components.ZkSheet
 import com.uesteibar.zirkular.ui.components.ZkSheetBody
 import com.uesteibar.zirkular.ui.components.ZkSheetHeader
 import com.uesteibar.zirkular.ui.components.ZkSpinner
+import com.uesteibar.zirkular.ui.components.ZkSwitchRow
+import com.uesteibar.zirkular.ui.push.NotificationsContent
+import com.uesteibar.zirkular.ui.push.PushCardSheet
+import com.uesteibar.zirkular.api.NotificationSettings
+import com.uesteibar.zirkular.api.QuietHours
+import com.uesteibar.zirkular.push.NotificationsUi
+import com.uesteibar.zirkular.push.PushSection
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkTextField
 import com.uesteibar.zirkular.ui.components.ZkTopBar
@@ -135,6 +142,8 @@ private fun Sections() {
     Section("Bottom pill and search") { Pill() }
     Section("Popover, picker, sheet and confirm") { Overlays() }
     Section("Empty and offline") { States() }
+    Section("Push: card and switch") { PushCardAndSwitch() }
+    Section("Notifications section") { NotificationStates() }
 }
 
 @Composable
@@ -467,4 +476,56 @@ private fun States() {
         ZkOfflineBanner(connection = ConnectionState.Offline, onRetry = {}, includeStatusBar = false)
     }
     ZkWriteDisabledNote(OFFLINE_WRITE_REASON)
+}
+
+@Composable
+private fun PushCardAndSwitch() {
+    var card by rememberSaveable { mutableStateOf(false) }
+    var on by rememberSaveable { mutableStateOf(true) }
+    Specimen("Switch") {
+        Column {
+            ZkSwitchRow("On", checked = on, onCheckedChange = { on = it })
+            ZkSwitchRow("Off", checked = !on, onCheckedChange = { on = !it })
+            ZkSwitchRow("Disabled, on", checked = true, onCheckedChange = {}, enabled = false)
+            ZkSwitchRow("With a line", checked = on, onCheckedChange = { on = it }, subtitle = "Pushes in quiet hours wait until they end")
+        }
+    }
+    Specimen("Permission card") {
+        ZkButton("Show the card", onClick = { card = true }, kind = ZkButtonKind.Secondary)
+    }
+    PushCardSheet(visible = card, onTurnOn = { card = false }, onNotNow = { card = false })
+}
+
+private val SampleSettings = NotificationSettings(
+    requests = true,
+    mentions = true,
+    replies = false,
+    quiet = QuietHours(enabled = true, from = "22:00", to = "08:00", weekend = true, tz = "Europe/Madrid"),
+)
+
+@Composable
+private fun NotificationStates() {
+    val loaded = NotificationsUi(settings = SampleSettings)
+    val quietOff = NotificationsUi(settings = SampleSettings.copy(quiet = SampleSettings.quiet.copy(enabled = false)))
+    listOf(
+        Triple("On", PushSection.On, loaded),
+        Triple("Off, quiet hours off", PushSection.Off, quietOff),
+        Triple("Permission denied", PushSection.Denied, loaded),
+        Triple("No Google Play services", PushSection.NoPlayServices, quietOff),
+        Triple("Push not in this build", PushSection.Unavailable, quietOff),
+        Triple("Settings did not load", PushSection.Off, NotificationsUi(problem = "Could not load your notification settings")),
+    ).forEach { (label, section, ui) ->
+        Specimen(label) {
+            NotificationsContent(
+                section = section,
+                phoneBusy = false,
+                ui = ui,
+                zone = "Europe/Madrid",
+                onPhone = {},
+                onOpenSystemSettings = {},
+                onRetry = {},
+                onChange = {},
+            )
+        }
+    }
 }

@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -49,7 +48,6 @@ import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.Device
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.ZirkularApi
-import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.Issue
@@ -57,6 +55,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.components.ZkAction
+import com.uesteibar.zirkular.ui.push.NotificationsSection
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
@@ -70,7 +69,6 @@ import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
-import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -236,7 +234,6 @@ fun MemberScreen(
                 val view = state.view
                 val claims = claimsByMember(view, member.id, now)
                 val waiting = if (!isRevoked) waitingRequestsForMember(view, member) else emptyList()
-                val assigned = assignedIssuesOf(view, member.id)
 
                 LazyColumn(
                     state = listState,
@@ -292,28 +289,12 @@ fun MemberScreen(
                         }
                     }
 
-                    // Assigned issues
-                    item(key = "sec-assigned") {
-                        if (claims.isEmpty() && waiting.isEmpty()) Spacer(Modifier.height(10.dp))
-                        ZkSectionHeader("Assigned", count = assigned.size)
-                    }
-                    if (assigned.isEmpty()) {
-                        item(key = "empty-assigned") {
-                            ZkText(
-                                text = "No issues assigned.",
-                                modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 14.dp),
-                                style = Zk.type.body,
-                                color = Zk.colors.t3,
-                            )
-                        }
-                    } else {
-                        items(assigned, key = { "issue-${it.key}" }) { issue ->
-                            AssignedIssueRow(issue = issue, onClick = { onOpenIssue(issue.key) })
-                        }
-                    }
-
-                    // Self: Devices + Account sign out
+                    // Self: Notifications, Devices
                     if (isMe) {
+                        item(key = "sec-notifications") {
+                            if (claims.isEmpty() && waiting.isEmpty()) Spacer(Modifier.height(10.dp))
+                            NotificationsSection(api = api, credentials = credentials, onToast = { onToast(it, null) })
+                        }
                         item(key = "div-devices") {
                             Spacer(Modifier.height(8.dp))
                             ZkDivider()
@@ -685,30 +666,6 @@ private fun WaitingRequestRow(request: AgentRequest, now: Long, onClick: () -> U
         },
         onClick = onClick,
     )
-}
-
-@Composable
-private fun AssignedIssueRow(issue: Issue, onClick: () -> Unit) {
-    val status = IssueStatus.entries.firstOrNull { it.wire == issue.status } ?: IssueStatus.Todo
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = ZkDimens.row)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = ZkDimens.page, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        StatusGlyph(status = status, size = 18.dp)
-        Spacer(Modifier.width(12.dp))
-        ZkText(
-            text = issue.key,
-            modifier = Modifier.widthIn(min = 56.dp),
-            style = Zk.type.secondary,
-            color = Zk.colors.t3,
-        )
-        Spacer(Modifier.width(8.dp))
-        ZkText(issue.title, Modifier.weight(1f))
-    }
 }
 
 @Composable

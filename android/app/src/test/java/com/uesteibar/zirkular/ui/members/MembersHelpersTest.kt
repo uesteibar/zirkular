@@ -108,7 +108,6 @@ class MembersHelpersTest {
         assertEquals(listOf("ZIR-2", "ZIR-3"), claimsByMember(r, tenex.id, now).map { it.key })
         assertFalse(isClaimStale(active.claim!!, now))
         assertTrue(isClaimStale(stale.claim!!, now))
-        assertEquals(listOf("ZIR-2", "ZIR-1"), assignedIssuesOf(r, tenex.id).map { it.key })
         assertEquals(listOf("r_1"), waitingRequestsForMember(r, tenex).map { it.id })
         assertEquals(listOf("r_1"), waitingRequestsForMember(r, ada).map { it.id })
     }

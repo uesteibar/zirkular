@@ -1,11 +1,9 @@
 package com.uesteibar.zirkular.ui.members
 
 import com.uesteibar.zirkular.api.Member
-import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Claim
 import com.uesteibar.zirkular.replica.Issue
-import com.uesteibar.zirkular.replica.LIST_ORDER
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.openCount
 import kotlinx.serialization.json.JsonObject
@@ -84,18 +82,6 @@ fun waitingRequestsForMember(r: Replica, member: Member): List<AgentRequest> =
                 (if (member.isAgent) req.from else req.to) == member.id
         }
         .sortedBy { it.createdAt }
-
-/** Issues assigned to [memberId] (excluding canceled), active statuses first. */
-fun assignedIssuesOf(r: Replica, memberId: String): List<Issue> =
-    r.issues.values
-        .filter { it.assigneeId == memberId && it.status != IssueStatus.Canceled.wire }
-        .sortedWith(
-            compareBy<Issue>(
-                { LIST_ORDER.indexOf(it.status).let { idx -> if (idx < 0) LIST_ORDER.size else idx } },
-                { -it.updatedAt },
-                { it.key },
-            ),
-        )
 
 /** One-line subtitle for a row in the Members list, matching the approved design demo. */
 fun memberRowSubtitle(r: Replica, member: Member, meId: String, now: Long): String {

@@ -50,6 +50,7 @@ import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
+import com.uesteibar.zirkular.ui.push.PushCard
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
 import com.uesteibar.zirkular.ui.components.ZkNavBar
@@ -733,6 +734,7 @@ fun Shell(
             },
             onDismiss = { signOutConfirmOpen = false },
         )
+        PushCard(onToast = { showToast(it) })
     }
 }
 
