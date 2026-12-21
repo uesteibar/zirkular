@@ -77,7 +77,7 @@ export function Daily({ issues, scope, page, hideEpic }: Props) {
   }, [step])
 
   const shown = useMemo(() => (Object.keys(leaving).length ? issues.map((i) => leaving[i.key]?.was ?? i) : issues), [issues, leaving])
-  const list = useMemo(() => dayIssues(shown, day, today), [shown, day, today])
+  const list = useMemo(() => dayIssues(shown, day, today, projectOrder), [shown, day, today, projectOrder])
   const work = useMemo(() => openWork(issues, today), [issues, today])
   const groups = useMemo(() => groupDaily(list.open, by, projectOrder), [list.open, by, projectOrder])
 

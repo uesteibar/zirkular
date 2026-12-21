@@ -1,5 +1,5 @@
 import { KIND } from '../../replica/reducer'
-import { byRank, LIST_ORDER } from '../../replica/select'
+import { byRank, issueNumberKey, LIST_ORDER } from '../../replica/select'
 import type { Issue, LogEvent, Status } from '../../replica/types'
 import { isClosed, isoDay } from '../../ui/dueDate'
 import type { DailyGrouping } from './grouping'
@@ -81,17 +81,47 @@ export function dayTitle(day: string, today: string): string {
 }
 
 const isOpen = (i: Issue) => !isClosed(i.status)
-const oldestFirst = (a: Issue, b: Issue) => (a.due_date! < b.due_date! ? -1 : a.due_date! > b.due_date! ? 1 : byRank(a, b))
+/** Due date ascending, an issue with none last. */
+const dueFirst = (a: Issue, b: Issue) => {
+  if (a.due_date === b.due_date) return 0
+  if (!a.due_date) return 1
+  if (!b.due_date) return -1
+  return a.due_date < b.due_date ? -1 : 1
+}
+
+/** The key's prefix, then its number ascending, a key with no number last: ZIR-9 before ZIR-12. */
+const byKey = (a: string, b: string) => {
+  const prefixA = a.split('-')[0]
+  const prefixB = b.split('-')[0]
+  if (prefixA !== prefixB) return prefixA < prefixB ? -1 : 1
+  const numberA = issueNumberKey(a)
+  const numberB = issueNumberKey(b)
+  if (Number.isNaN(numberA) || Number.isNaN(numberB)) return Number(Number.isNaN(numberA)) - Number(Number.isNaN(numberB))
+  return numberA - numberB
+}
+
+/**
+ * Daily's one row order, shared by every list in it: due date, then rank, then the project's place in `projectOrder`
+ * (a project it misses last), then the key. Equal ranks are common across projects, so the later keys decide the order.
+ */
+export function dailyOrder(projectOrder: string[]): (a: Issue, b: Issue) => number {
+  const projectIndex = (i: Issue) => {
+    const at = projectOrder.indexOf(i.project_id)
+    return at === -1 ? projectOrder.length : at
+  }
+  return (a, b) => dueFirst(a, b) || byRank(a, b) || projectIndex(a) - projectIndex(b) || byKey(a.key, b.key)
+}
 
 export type DayIssues = { overdue: Issue[]; open: Issue[]; done: Issue[] }
 
 /** What a day lists: its own open and done issues, and on today also the open ones whose day has passed. Canceled never. */
-export function dayIssues(issues: Issue[], day: string, today: string): DayIssues {
+export function dayIssues(issues: Issue[], day: string, today: string, projectOrder: string[]): DayIssues {
   const own = issues.filter((i) => i.due_date === day)
+  const order = dailyOrder(projectOrder)
   return {
-    overdue: day === today ? issues.filter((i) => isOpen(i) && !!i.due_date && i.due_date < today).sort(oldestFirst) : [],
-    open: own.filter(isOpen).sort(byRank),
-    done: own.filter((i) => i.status === 'done').sort(byRank),
+    overdue: day === today ? issues.filter((i) => isOpen(i) && !!i.due_date && i.due_date < today).sort(order) : [],
+    open: own.filter(isOpen).sort(order),
+    done: own.filter((i) => i.status === 'done').sort(order),
   }
 }
 
@@ -114,9 +144,9 @@ export const glassLevel = (open: number) => Math.min(open, GLASS_FULL) / GLASS_F
 
 export type DailyGroup = { id: string; issues: Issue[] }
 
-/** The groups of a day's open issues, each in manual order. Projects follow `projectOrder`; any it misses come last. */
+/** The groups of a day's open issues, each in Daily's row order. Projects follow `projectOrder`; any it misses come last. */
 export function groupDaily(issues: Issue[], by: DailyGrouping, projectOrder: string[]): DailyGroup[] {
-  const sorted = [...issues].sort(byRank)
+  const sorted = [...issues].sort(dailyOrder(projectOrder))
   if (by === 'none') return [{ id: ALL_GROUP, issues: sorted }]
   const ids =
     by === 'status'

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Issue, LogEvent, Status } from '../../replica/types'
 import { dayIssues, dayTitle, glassLevel, groupDaily, monthOfWeek, nextMonday, openWork, shiftMonth, statusBeforeDone, weekOf } from './days'
 
+const PROJECTS = ['p1']
+
 const TODAY = '2026-12-21' // a Monday
 
 let n = 0
@@ -41,19 +43,19 @@ describe('the issues a day shows', () => {
   const all = [late, lateDone, today, todayDone, todayCanceled, tomorrow, undated]
 
   it('today lists its own open issues, the open overdue ones apart, and its done ones as completed', () => {
-    const day = dayIssues(all, TODAY, TODAY)
+    const day = dayIssues(all, TODAY, TODAY, PROJECTS)
     expect(keys(day.overdue)).toEqual([late.key])
     expect(keys(day.open)).toEqual([today.key])
     expect(keys(day.done)).toEqual([todayDone.key])
   })
 
   it('another day lists only its own issues, with no overdue group', () => {
-    expect(dayIssues(all, '2026-12-22', TODAY)).toEqual({ overdue: [], open: [tomorrow], done: [] })
-    expect(dayIssues(all, '2026-12-18', TODAY)).toEqual({ overdue: [], open: [late], done: [lateDone] })
+    expect(dayIssues(all, '2026-12-22', TODAY, PROJECTS)).toEqual({ overdue: [], open: [tomorrow], done: [] })
+    expect(dayIssues(all, '2026-12-18', TODAY, PROJECTS)).toEqual({ overdue: [], open: [late], done: [lateDone] })
   })
 
   it('never lists a canceled issue or one with no due date', () => {
-    const day = dayIssues(all, TODAY, TODAY)
+    const day = dayIssues(all, TODAY, TODAY, PROJECTS)
     const shown = [...day.overdue, ...day.open, ...day.done]
     expect(shown).not.toContain(todayCanceled)
     expect(shown).not.toContain(undated)
@@ -63,7 +65,7 @@ describe('the issues a day shows', () => {
     const older = issue('2026-12-01', 'todo', { rank: 'z' })
     const sameDayFirst = issue('2026-12-10', 'todo', { rank: 'a' })
     const sameDaySecond = issue('2026-12-10', 'todo', { rank: 'b' })
-    expect(keys(dayIssues([sameDaySecond, sameDayFirst, older], TODAY, TODAY).overdue)).toEqual([
+    expect(keys(dayIssues([sameDaySecond, sameDayFirst, older], TODAY, TODAY, PROJECTS).overdue)).toEqual([
       older.key,
       sameDayFirst.key,
       sameDaySecond.key,
@@ -124,6 +126,41 @@ describe('grouping in Daily', () => {
   it('puts the issues of a project missing from the order last', () => {
     const stray = issue(TODAY, 'todo', { project_id: 'gone' })
     expect(groupDaily([stray, a], 'project', ['b-proj']).map((g) => g.id)).toEqual(['b-proj', 'gone'])
+  })
+})
+
+describe('the order of rows that share a rank', () => {
+  const FIRST_PROJECT = 'first-proj'
+  const SECOND_PROJECT = 'second-proj'
+  const projectOrder = [FIRST_PROJECT, SECOND_PROJECT]
+  const OVERDUE_DAY = '2026-12-18'
+  const second = issue(TODAY, 'todo', { key: 'SB-1', project_id: SECOND_PROJECT, rank: 'm' })
+  const first = issue(TODAY, 'todo', { key: 'FI-7', project_id: FIRST_PROJECT, rank: 'm' })
+  const inputOrders = [
+    [second, first],
+    [first, second],
+  ]
+
+  it('rows of two projects with one rank follow the project order, whatever the input order', () => {
+    for (const input of inputOrders) {
+      expect(keys(groupDaily(input, 'none', projectOrder)[0].issues)).toEqual([first.key, second.key])
+    }
+  })
+
+  it('overdue rows of two projects with one rank and one due date follow the project order', () => {
+    const overdueSecond = issue(OVERDUE_DAY, 'todo', { key: 'SB-1', project_id: SECOND_PROJECT, rank: 'm' })
+    const overdueFirst = issue(OVERDUE_DAY, 'todo', { key: 'FI-7', project_id: FIRST_PROJECT, rank: 'm' })
+    for (const input of [[overdueSecond, overdueFirst], [overdueFirst, overdueSecond]]) {
+      expect(keys(dayIssues(input, TODAY, TODAY, projectOrder).overdue)).toEqual([overdueFirst.key, overdueSecond.key])
+    }
+  })
+
+  it('rows of one project with one rank in two statuses follow the key number, not its text', () => {
+    const ten = issue(TODAY, 'in_review', { key: 'ZK-10', rank: 'm' })
+    const two = issue(TODAY, 'todo', { key: 'ZK-2', rank: 'm' })
+    for (const input of [[ten, two], [two, ten]]) {
+      expect(keys(groupDaily(input, 'none', ['p1'])[0].issues)).toEqual(['ZK-2', 'ZK-10'])
+    }
   })
 })
 
