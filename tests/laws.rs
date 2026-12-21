@@ -2548,7 +2548,7 @@ proptest! {
         let store = SqliteStore::open_in_memory().unwrap();
         let mut trail = Trail::default();
         for index in 0..steps.len() {
-            if let Some(difference) = parity_difference(&store, &steps, index) {
+            if let Some(difference) = parity_difference(&store, &steps, index, &mut trail) {
                 prop_assert!(false, "{difference}");
             }
             execute(&store, &steps, index, Reads::Commands, &mut trail);
@@ -4671,10 +4671,15 @@ fn in_a_closed_project(world: &Snapshot, past: &[Event], command: &Command) -> b
         })
 }
 
-fn parity_difference(store: &SqliteStore, steps: &[Step], index: usize) -> Option<String> {
+fn parity_difference(
+    store: &SqliteStore,
+    steps: &[Step],
+    index: usize,
+    trail: &mut Trail,
+) -> Option<String> {
     let step = &steps[index];
-    let world = store.snapshot().unwrap();
-    let past = log(store);
+    trail.catch_up(store);
+    let (world, past) = (trail.world.as_ref().unwrap(), &trail.log);
     let codes = store.codes().unwrap();
     let live = |kind: Kind| {
         world
@@ -4704,8 +4709,8 @@ fn parity_difference(store: &SqliteStore, steps: &[Step], index: usize) -> Optio
     // the agent stay open when a human closes the parent.
     let about_the_assignee = {
         let command = step.command.resolve(
-            &world,
-            &past,
+            world,
+            past,
             &codes,
             &Actor::Member(human.id.clone()),
             "parity",
@@ -4720,7 +4725,7 @@ fn parity_difference(store: &SqliteStore, steps: &[Step], index: usize) -> Optio
         );
         takes_sub_issues
             || key
-                .and_then(|key| issue(&world, key))
+                .and_then(|key| issue(world, key))
                 .and_then(|issue| issue.assignee_id.as_deref())
                 .is_some_and(|id| id == human.id || id == agent.id)
     };
@@ -4728,14 +4733,14 @@ fn parity_difference(store: &SqliteStore, steps: &[Step], index: usize) -> Optio
     let mut shapes = vec![];
     for who in [human, agent] {
         let actor = Actor::Member(who.id.clone());
-        let command =
-            step.command
-                .resolve(&world, &past, &codes, &actor, &format!("parity {index}"));
+        let command = step
+            .command
+            .resolve(world, past, &codes, &actor, &format!("parity {index}"));
         if human_only(&command)
             || about_a_member
             || about_a_holder
             || about_the_assignee
-            || in_a_closed_project(&world, &past, &command)
+            || in_a_closed_project(world, past, &command)
         {
             return None;
         }
