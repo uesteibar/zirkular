@@ -20,8 +20,9 @@ export function setUnauthenticatedHandler(fn: (() => void) | null) {
   onUnauthenticated = fn
 }
 
-async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean }): Promise<T> {
-  const { json, quiet401, ...rest } = init ?? {}
+/** `unread`: a write whose answer this client does not read, so a 200 with no body is as good as a 204. */
+async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean; unread?: boolean }): Promise<T> {
+  const { json, quiet401, unread, ...rest } = init ?? {}
   const res = await fetch(path, {
     ...rest,
     headers: { 'Content-Type': 'application/json' },
@@ -32,9 +33,7 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown; q
     if (res.status === 401 && !quiet401) onUnauthenticated?.()
     throw new ApiError(res.status, body?.error?.code ?? 'unknown', body?.error?.message ?? res.statusText)
   }
-  // A 204, or a 200 with nothing in it (a delete), answers nothing.
-  const text = res.status === 204 ? '' : await res.text()
-  return (text ? JSON.parse(text) : undefined) as T
+  return res.status === 204 || unread ? (undefined as T) : ((await res.json()) as T)
 }
 
 const post = <T>(path: string, json?: unknown) => request<T>(path, { method: 'POST', json: json ?? {} })
@@ -222,7 +221,8 @@ export const api = {
   /** `keepalive` lets a typed title or description finish saving while the page is closing. */
   updateRecurrence: (id: string, body: RecurrencePatch, opts?: { keepalive?: boolean }) =>
     request<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'PATCH', json: body, keepalive: opts?.keepalive }).then(withEvents),
-  deleteRecurrence: (id: string) => request<void>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Answers a bare 200: everyone learns of it from the log. */
+  deleteRecurrence: (id: string) => request<void>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'DELETE', unread: true }),
   restoreRecurrence: (id: string) => post<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}/restore`).then(withEvents),
   /** The periods not created yet between two days, inclusive, at most 62 days apart. */
   occurrences: (from: string, to: string, projectId?: string) =>
