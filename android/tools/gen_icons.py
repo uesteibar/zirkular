@@ -28,6 +28,11 @@ EXTRA = {
     '<path d="M3 10h18"/><circle cx="18" cy="18" r="3"/><path d="m22 22-1.9-1.9"/>',
     "calendar-x": '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/>'
     '<path d="M3 10h18"/><path d="m14 14-4 4"/><path d="m10 14 4 4"/>',
+    # Recurring issues; the web adds them with ZIR-173, and the same paths then come from there.
+    "repeat": '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/>'
+    '<path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+    "circle-alert": '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/>'
+    '<line x1="12" x2="12.01" y1="16" y2="16"/>',
     "chevrons-up-down": '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
     "scan-line": '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/>'
     '<path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',

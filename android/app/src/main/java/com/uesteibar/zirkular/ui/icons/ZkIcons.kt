@@ -37,6 +37,7 @@ object ZkIcons {
     val ChevronRight: ImageVector by lazy { icon("chevron-right", P("m9 18 6-6-6-6")) }
     val ChevronUp: ImageVector by lazy { icon("chevron-up", P("m18 15-6-6-6 6")) }
     val ChevronsUpDown: ImageVector by lazy { icon("chevrons-up-down", P("m7 15 5 5 5-5"), P("m7 9 5-5 5 5")) }
+    val CircleAlert: ImageVector by lazy { icon("circle-alert", P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0"), P("M12,8L12,12"), P("M12,16L12.01,16")) }
     val CircleDot: ImageVector by lazy { icon("circle-dot", P("M11,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0"), P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0")) }
     val CircleUnread: ImageVector by lazy { icon("circle-unread", P("M22 12a10 10 0 1 1-10-10"), P("M16,5a3,3 0 1,0 6,0a3,3 0 1,0 -6,0", stroke = 0f, fill = true)) }
     val Cloud: ImageVector by lazy { icon("cloud", P("M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9")) }
@@ -107,6 +108,7 @@ object ZkIcons {
     val Pointer: ImageVector by lazy { icon("pointer", P("M22 14a8 8 0 0 1-8 8"), P("M18 11v-1a2 2 0 0 0-2-2a2 2 0 0 0-2 2"), P("M14 10V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1"), P("M10 9.5V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v10"), P("M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15")) }
     val Puzzle: ImageVector by lazy { icon("puzzle", P("M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z")) }
     val Quote: ImageVector by lazy { icon("quote", P("M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"), P("M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z")) }
+    val Repeat: ImageVector by lazy { icon("repeat", P("m17 2 4 4-4 4"), P("M3 11v-1a4 4 0 0 1 4-4h14"), P("m7 22-4-4 4-4"), P("M21 13v1a4 4 0 0 1-4 4H3")) }
     val Reply: ImageVector by lazy { icon("reply", P("M9,17L4,12L9,7"), P("M20 18v-2a4 4 0 0 0-4-4H4")) }
     val Rocket: ImageVector by lazy { icon("rocket", P("M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"), P("M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09"), P("M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z"), P("M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05")) }
     val RotateCcw: ImageVector by lazy { icon("rotate-ccw", P("M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"), P("M3 3v5h5")) }
@@ -182,6 +184,7 @@ object ZkIcons {
             "chevron-right" to ChevronRight,
             "chevron-up" to ChevronUp,
             "chevrons-up-down" to ChevronsUpDown,
+            "circle-alert" to CircleAlert,
             "circle-dot" to CircleDot,
             "circle-unread" to CircleUnread,
             "cloud" to Cloud,
@@ -252,6 +255,7 @@ object ZkIcons {
             "pointer" to Pointer,
             "puzzle" to Puzzle,
             "quote" to Quote,
+            "repeat" to Repeat,
             "reply" to Reply,
             "rocket" to Rocket,
             "rotate-ccw" to RotateCcw,
