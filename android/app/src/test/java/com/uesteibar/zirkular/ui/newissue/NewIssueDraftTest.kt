@@ -1,5 +1,8 @@
 package com.uesteibar.zirkular.ui.newissue
 
+import com.uesteibar.zirkular.api.NewRecurrence
+import com.uesteibar.zirkular.api.RecurrencePreview
+import com.uesteibar.zirkular.api.RuleKind
 import com.uesteibar.zirkular.replica.AGENT
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.HUMAN
@@ -11,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.uesteibar.zirkular.ui.repeat.RepeatDraft
 
 class NewIssueDraftTest {
     private fun project(id: String, createdAt: Long, owner: String? = null, agents: List<String>? = null) =
@@ -131,5 +135,20 @@ class NewIssueDraftTest {
         assertEquals("ana-home", fromDaily.project)
         assertEquals("ana", fromDaily.assignee)
         assertEquals("2026-12-21", fromDaily.dueDate)
+    }
+
+    @Test
+    fun `a draft that repeats makes a recurrence of the sheet's fields, sending only those set`() {
+        val preview = RecurrencePreview("FREQ=DAILY", RuleKind.RRULE, "Every day", "Asia/Tokyo", listOf(1L))
+        val draft = NewIssueDraft(project = "dock", assignee = "bo", complexity = "low", labels = listOf("ops"), repeat = RepeatDraft("every day", "Asia/Tokyo", preview))
+        assertEquals(
+            NewRecurrence(text = "every day", tz = "Asia/Tokyo", title = "Water the plants", assigneeId = "bo", complexity = "low", labels = listOf("ops")),
+            draft.toRecurrence(" Water the plants ", description = ""),
+        )
+        val bare = NewIssueDraft(project = "dock", epic = "e1", repeat = RepeatDraft("every day", null, preview))
+        assertEquals(
+            NewRecurrence(text = "every day", title = "Plants", description = "With **care**", epicId = "e1"),
+            bare.toRecurrence("Plants", description = "With **care**"),
+        )
     }
 }

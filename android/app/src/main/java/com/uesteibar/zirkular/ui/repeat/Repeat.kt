@@ -4,6 +4,8 @@ import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.RecurrencePreview
 import com.uesteibar.zirkular.api.RecurrencePreviewBody
 import com.uesteibar.zirkular.api.RuleKind
+import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.Recurrence
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -133,3 +135,31 @@ internal fun teachingOf(e: Throwable): Teaching =
 
 /** The body a preview asks with: the zone only once one is chosen. */
 internal fun previewBody(text: String, tz: String?) = RecurrencePreviewBody(text = text.trim(), tz = tz)
+
+/** The rule a new issue's sheet holds until Create, and what the server read of it. */
+data class RepeatDraft(val text: String, val tz: String?, val preview: RecurrencePreview)
+
+/** The day the first copy is due: its period's calendar day in the rule's zone. */
+fun firstDay(preview: RecurrencePreview): String? = preview.next.firstOrNull()?.let { dayIn(it, preview.tz) }
+
+/** What a Repeat sheet sets. */
+sealed interface RepeatTarget {
+    /** The New issue sheet's rule, until Create. */
+    data object OfDraft : RepeatTarget
+
+    /** An issue that becomes the first copy of a new recurrence. */
+    data class OfIssue(val key: String) : RepeatTarget
+
+    /** A recurrence; [copy] names the copy whose screen opened the sheet. */
+    data class OfRecurrence(val id: String, val copy: String? = null) : RepeatTarget
+}
+
+/**
+ * What an issue's Repeat sets: the recurrence that made it, or the issue itself, which then becomes the first
+ * copy of a new recurrence. Null for a copy whose recurrence was deleted: the server keeps it a copy of that
+ * one, so it cannot start another.
+ */
+fun repeatOf(issue: Issue, recurrences: Map<String, Recurrence>): RepeatTarget? {
+    val id = issue.recurrenceId ?: return RepeatTarget.OfIssue(issue.key)
+    return if (id in recurrences) RepeatTarget.OfRecurrence(id, copy = issue.key) else null
+}

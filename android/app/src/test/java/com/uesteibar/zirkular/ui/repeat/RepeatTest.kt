@@ -94,6 +94,23 @@ class RepeatTest {
         assertFalse(canSet(read.copy(problem = Teaching("Bad", emptyList()))))
     }
 
+    @Test
+    fun `the first copy is due on its period's day in the rule's zone`() {
+        val lateMonday = ZonedDateTime.of(2026, 12, 21, 23, 30, 0, 0, ZoneOffset.UTC).toInstant().toEpochMilli()
+        assertEquals("2026-12-22", firstDay(PREVIEW.copy(next = listOf(lateMonday), tz = "Europe/Madrid")))
+        assertEquals("2026-12-21", firstDay(PREVIEW.copy(next = listOf(lateMonday), tz = "UTC")))
+        assertEquals(null, firstDay(PREVIEW.copy(next = emptyList())))
+    }
+
+    @Test
+    fun `an issue's Repeat sets the recurrence that made it, or makes the issue its first copy, and nothing once that recurrence is gone`() {
+        val recurrences = mapOf("rec1" to com.uesteibar.zirkular.replica.newRecurrence("rec1"))
+        val plain = com.uesteibar.zirkular.replica.newIssue("ZIR-1")
+        assertEquals(RepeatTarget.OfIssue("ZIR-1"), repeatOf(plain, recurrences))
+        assertEquals(RepeatTarget.OfRecurrence("rec1", copy = "ZIR-2"), repeatOf(plain.copy(key = "ZIR-2", recurrenceId = "rec1"), recurrences))
+        assertEquals(null, repeatOf(plain.copy(key = "ZIR-3", recurrenceId = "rec_gone"), recurrences))
+    }
+
     companion object {
         const val EXAMPLES =
             "Write it in English, such as \"every weekday at 9\"; as cron, such as \"0 9 * * 1-5\"; or as an RRULE, such as \"FREQ=WEEKLY;BYDAY=MO;BYHOUR=9\"."

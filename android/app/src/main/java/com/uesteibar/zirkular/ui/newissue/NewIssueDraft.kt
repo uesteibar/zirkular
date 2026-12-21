@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.newissue
 
 import com.uesteibar.zirkular.api.NewIssue
+import com.uesteibar.zirkular.api.NewRecurrence
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.STATUS_FLOW
@@ -8,6 +9,7 @@ import com.uesteibar.zirkular.replica.assignablePeople
 import com.uesteibar.zirkular.replica.personalProject
 import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.replica.sortedProjects
+import com.uesteibar.zirkular.ui.repeat.RepeatDraft
 
 /** The sheet offers the open statuses; canceled and done are for existing issues. */
 private const val OFFERED_STATUSES = 5
@@ -23,6 +25,8 @@ data class NewIssueDraft(
     val dueDate: String? = null,
     val complexity: String? = null,
     val labels: List<String> = emptyList(),
+    /** Set, Create makes a recurring issue of the sheet's fields instead of an issue. */
+    val repeat: RepeatDraft? = null,
 ) {
     /** An epic belongs to one project, so a new project clears it; so does an assignee who cannot take issues there. */
     fun withProject(r: Replica, id: String): NewIssueDraft {
@@ -47,6 +51,21 @@ data class NewIssueDraft(
         labels = labels,
         files = files.takeIf { it.isNotEmpty() },
     )
+
+    /** The recurrence [repeat] makes: the sheet's fields are its template, and only those set are sent. */
+    fun toRecurrence(title: String, description: String): NewRecurrence {
+        val rule = requireNotNull(repeat) { "only a draft that repeats makes a recurrence" }
+        return NewRecurrence(
+            text = rule.text,
+            tz = rule.tz,
+            title = title.trim(),
+            description = description.ifEmpty { null },
+            assigneeId = assignee,
+            epicId = epic,
+            complexity = complexity,
+            labels = labels.ifEmpty { null },
+        )
+    }
 }
 
 /**
