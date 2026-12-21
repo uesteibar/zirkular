@@ -3,6 +3,9 @@
 `systemctl` (executables that record their argv). Nothing here touches a real board, a real
 Hermes home or the real systemd user directory: every run gets its own HOME."""
 
+import contextlib
+import datetime
+import io
 import json
 import os
 import pathlib
@@ -112,7 +115,7 @@ elif argv[:1] == ["chat"]:
                     (sid, int(time.time()), os.getcwd()))
         con.commit()
         print(f"Session: {sid}")
-    print('{"type": "result"}')
+    print(os.environ.get("FAKE_HERMES_CHAT_RESULT", '{"type": "result"}'))
     sys.exit(int(os.environ.get("FAKE_HERMES_CHAT_EXIT", "0")))
 elif argv[:2] == ["sessions", "rename"]:
     con = db()
@@ -365,6 +368,23 @@ class ZkAutoCase(unittest.TestCase):
                               str(self.state_dir), "_run", key])
         self.sleepers.append(p)
         return p
+
+
+# The result record of a turn that a usage limit ended: the wording of Hermes's own copy, nothing else.
+LIMIT_TEXT = ("Provider rate-limited every one of 3 attempts. Send /retry after that, or switch models with /model.\n\n"
+              "Provider said: HTTP 429: upstream said: You've hit your spend limit \u00b7 your 5-hour limit resets 7:10pm.\n\n"
+              "{reset}Your request was not processed. Send it again if you still want me to carry it out.")
+
+
+def limit_record(reset="Limit resets at 19:10 (in 1h 01m).\n\n", **more):
+    return {"type": "result", "session_id": "sess-x", "exit_code": 1, "text": LIMIT_TEXT.format(reset=reset),
+            "tokens": {"input": 10, "output": 1}, "duration_ms": 5,
+            "error": "HTTP 429: upstream said: You've hit your spend limit", **more}
+
+
+def limit_env(reset="Limit resets at 19:10 (in 1h 01m).\n\n", **more):
+    """The environment that makes the fake `hermes chat` fail on a usage limit."""
+    return {"FAKE_HERMES_CHAT_EXIT": "1", "FAKE_HERMES_CHAT_RESULT": json.dumps(limit_record(reset, **more))}
 
 
 class StartTests(ZkAutoCase):
@@ -986,6 +1006,306 @@ class ArchiveTests(ZkAutoCase):
         self.assertTrue(self.archived("sess-7"))
         archive = [c for c in self.hermes_calls() if c.get("argv", [])[:2] == ["sessions", "archive"]]
         self.assertIn(str(self.home), archive[-1]["argv"])
+
+
+
+def run_ended(pid):
+    """True once a detached `_run` has exited (a zombie nobody reaped counts as exited)."""
+    try:
+        return pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except OSError:
+        return True
+
+
+class UsageLimitTests(ZkAutoCase):
+    """A turn that a usage limit ended keeps its claim; the profile waits, then the turn runs again.
+    Time is not slept: a test ends the wait by moving `until` in limit.json into the past."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+
+    def settle(self, run):
+        for pid in run.pids:
+            self.assertTrue(wait_for(lambda: run_ended(pid)), f"run {pid} did not end")
+        return run
+
+    def hit(self, key="ZIR-1", *extra, env=None, **issue):
+        """Start ``key`` (a new issue unless it exists) on a turn that hits the usage limit."""
+        if key not in self.board.issues:
+            self.board.add_issue(key, **issue)
+        return self.settle(self.once(*extra, env=env or limit_env()))
+
+    def limit(self):
+        return json.loads((self.state_dir / "limit.json").read_text())
+
+    def end_wait(self):
+        limit = self.limit()
+        limit["until"] = time.time() - 1
+        (self.state_dir / "limit.json").write_text(json.dumps(limit))
+
+    def retry_file(self, key="ZIR-1"):
+        return self.state_dir / key / "retry.json"
+
+    def comments(self, key="ZIR-1"):
+        return [c["body"]["body"] for c in self.board.calls("POST", "/comments") if c["path"] == f"/api/issues/{key}/comments"]
+
+    def renewals(self, key="ZIR-1"):
+        return [c for c in self.board.calls("POST", "/claim") if c["path"] == f"/api/issues/{key}/claim"]
+
+    def log_text(self, key="ZIR-1"):
+        return (self.state_dir / key / "zk-auto.log").read_text()
+
+    def test_a_limit_keeps_the_claim_and_comments_once(self):
+        started = time.time()
+        self.hit()
+        self.assertEqual(self.board.issues["ZIR-1"]["claim"]["session"], "hermes:ZIR-1")
+        self.assertEqual(self.board.calls("DELETE", "/claim"), [])
+        comments = self.comments()
+        self.assertEqual(len(comments), 1)
+        self.assertRegex(comments[0], r"^Usage limit reached \(resets \d\d:\d\d\)\. "
+                                      r"zk-auto keeps the claim and runs this turn again then\.$")
+        limit = self.limit()
+        self.assertEqual((limit["attempt"], limit["key"]), (1, "ZIR-1"))
+        self.assertAlmostEqual(limit["until"], started + 3660, delta=120)  # "in 1h 01m"
+        self.assertEqual(json.loads(self.retry_file().read_text()), {"prompt": "retry-prompt.md", "claimed": True})
+        self.assertEqual((self.state_dir / "ZIR-1" / "retry-prompt.md").read_text(),
+                         (self.state_dir / "ZIR-1" / "prompt.md").read_text())
+        self.assertIn("usage limit reached", self.log_text())
+
+    def test_nothing_starts_wakes_or_answers_during_the_wait_and_events_pile_up(self):
+        self.hit()
+        self.board.add_issue("ZIR-2")
+        self.board.add_issue("ZIR-3", status="in_progress")
+        self.board.add_event("ZIR-1", "comment.created", body="Use the second quote")
+        self.board.add_event("ZIR-3", "comment.created", id="c_1", body="@m_agent look", mentions=[ME])
+        run = self.once()
+        self.assertEqual(run.pids, [])
+        self.assertEqual(len(self.chats()), 1)
+        self.assertEqual(self.renewals("ZIR-2"), [])  # ZIR-2 was not claimed
+        self.assertIn("Use the second quote", (self.state_dir / "ZIR-1" / "pending.json").read_text())
+        self.assertIn("look", (self.state_dir / "ZIR-3" / "pending.json").read_text())
+        self.assertNotIn("waiting for a free slot", run.stdout)
+
+    def test_the_claim_is_renewed_on_every_pass_of_the_wait(self):
+        self.hit()
+        before = len(self.renewals())
+        self.once()
+        self.once()
+        renewals = self.renewals()[before:]
+        self.assertEqual([r["body"] for r in renewals],
+                         [{"session": "hermes:ZIR-1", "label": "zk-auto", "ttl_secs": 24 * 3600}] * 2)
+        self.assertEqual(self.board.calls("DELETE", "/claim"), [])
+
+    def test_the_turn_runs_again_after_the_wait_first_and_with_the_events_that_came_in(self):
+        self.hit()
+        self.board.add_issue("ZIR-2")
+        self.board.add_event("ZIR-1", "comment.created", body="Use the second quote")
+        self.once("--max-running", "1")
+        self.end_wait()
+        run = self.once("--max-running", "1")
+        self.assertIn("usage limit wait is over", run.stdout)
+        self.assertEqual(len(run.pids), 1)  # the slot went to the saved turn: ZIR-2 does not start yet
+        again = self.wait_chats(2)[1]
+        self.assertTrue(again["resume"])
+        self.assertEqual(again["title"], "ZIR-1")
+        first = self.chats()[0]["prompt"]
+        self.assertTrue(again["prompt"].startswith(first))
+        self.assertIn("zk-auto runs this turn again", again["prompt"])
+        self.assertIn('- Alex commented: "Use the second quote"', again["prompt"])
+        self.assertFalse(self.retry_file().exists())
+        self.assertFalse((self.state_dir / "ZIR-1" / "pending.json").exists())
+        self.assertEqual(self.renewals("ZIR-2"), [])
+        self.settle(run)
+        self.once("--max-running", "1")  # the saved turn ended well: the wait is closed, ZIR-2 starts
+        self.assertFalse((self.state_dir / "limit.json").exists())
+        self.assertEqual(len(self.renewals("ZIR-2")), 1)
+        self.assertEqual(len(self.comments()), 1)
+
+    def test_a_second_limit_extends_the_wait_and_says_nothing_new(self):
+        started = time.time()
+        self.hit(env=limit_env(""))
+        self.assertEqual(self.comments()[0], "Usage limit reached. zk-auto keeps the claim and tries again in 15 min.")
+        self.assertAlmostEqual(self.limit()["until"], started + 900, delta=120)
+        self.end_wait()
+        self.settle(self.once(env=limit_env("")))
+        limit = self.limit()
+        self.assertEqual(limit["attempt"], 2)
+        self.assertAlmostEqual(limit["until"], time.time() + 1800, delta=120)
+        self.assertEqual(len(self.comments()), 1)
+        self.assertEqual(len(self.chats()), 2)
+        self.assertTrue(self.chats()[1]["resume"])
+        self.assertTrue(self.retry_file().exists())
+        self.assertIn("usage limit reached again", self.log_text())
+        self.assertEqual(self.board.calls("DELETE", "/claim"), [])
+        self.assertEqual(self.once().pids, [])  # waiting again
+
+    def test_a_mention_turn_waits_instead_of_posting_could_not_answer(self):
+        self.board.add_issue("ZIR-4", status="in_progress")
+        self.once()  # the first pass only records the end of the feed
+        self.board.add_event("ZIR-4", "comment.created", id="c_1", body="@m_agent can you check?", mentions=[ME])
+        self.settle(self.once(env=limit_env()))
+        comments = self.comments("ZIR-4")
+        self.assertEqual(len(comments), 1)
+        self.assertRegex(comments[0], r"^Usage limit reached \(resets \d\d:\d\d\)\. zk-auto runs this turn again then\.$")
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        self.assertEqual(self.board.calls("DELETE", "/claim"), [])
+        self.assertEqual(json.loads(self.retry_file("ZIR-4").read_text())["claimed"], False)
+        self.board.add_event("ZIR-4", "comment.created", id="c_2", body="@m_agent and this?", mentions=[ME])
+        self.assertEqual(self.once().pids, [])
+        self.end_wait()
+        self.once()
+        again = self.wait_chats(2)[1]
+        self.assertIn("comment c_1", again["prompt"])
+        self.assertIn("comment c_2", again["prompt"])
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        self.assertEqual(len(self.comments("ZIR-4")), 1)
+
+    def test_a_saved_turn_is_dropped_when_the_issue_leaves_the_work_or_the_claim_is_gone(self):
+        keys = ["ZIR-1", "ZIR-2", "ZIR-3", "ZIR-4"]
+        for key in keys:
+            self.board.add_issue(key)
+        self.settle(self.once("--max-running", "4", env=limit_env()))
+        self.assertEqual(sorted(self.limit()["notified"]), keys)  # four turns hit it at once: one comment each
+        self.assertEqual([len(self.comments(k)) for k in keys], [1, 1, 1, 1])
+        self.assertEqual(self.limit()["attempt"], 1)
+        self.board.issues["ZIR-1"]["status"] = "done"
+        self.board.issues["ZIR-2"]["status"] = "canceled"
+        self.board.issues["ZIR-3"]["status"] = "backlog"
+        self.board.issues["ZIR-4"]["claim"]["session"] = "chat:someone-else"
+        run = self.once("--max-running", "4")  # the wait is still on: the drops happen anyway
+        for key, why in (("ZIR-1", "the issue is in Done"), ("ZIR-2", "the issue is in Canceled"),
+                         ("ZIR-3", "the issue is in Backlog"), ("ZIR-4", "this session no longer holds the claim")):
+            self.assertIn(f"{key}: not running the turn again after the usage limit: {why}", run.stdout)
+            self.assertFalse(self.retry_file(key).exists())
+        self.assertTrue((self.state_dir / "limit.json").exists())
+        self.end_wait()
+        run = self.once("--max-running", "4")
+        self.assertEqual(run.pids, [])
+        self.assertEqual(len(self.chats()), 4)
+        self.assertFalse((self.state_dir / "limit.json").exists())
+
+    def test_a_paused_issue_keeps_its_saved_turn_until_it_is_resumed(self):
+        self.hit()
+        self.end_wait()
+        self.board.issues["ZIR-1"]["paused_at"] = 1
+        before = len(self.renewals())
+        self.assertEqual(self.once().pids, [])
+        self.assertEqual(len(self.chats()), 1)
+        self.assertTrue(self.retry_file().exists())
+        self.assertEqual(len(self.renewals()), before + 1)
+        self.board.issues["ZIR-1"]["paused_at"] = None
+        self.once()
+        self.assertTrue(self.wait_chats(2)[1]["resume"])
+        self.assertFalse(self.retry_file().exists())
+
+    def test_a_failure_that_is_not_a_limit_still_releases_the_claim_and_comments(self):
+        self.board.add_issue("ZIR-1")
+        record = {"type": "result", "exit_code": 1, "text": "The tool crashed.", "error": "tool crashed"}
+        self.once(env={"FAKE_HERMES_CHAT_EXIT": "1", "FAKE_HERMES_CHAT_RESULT": json.dumps(record)})
+        self.assertTrue(wait_for(lambda: self.board.calls("DELETE", "/claim") and self.comments()))
+        self.assertIsNone(self.board.issues["ZIR-1"]["claim"])
+        self.assertIn("exit 1", self.comments()[0])
+        self.assertFalse((self.state_dir / "limit.json").exists())
+        self.assertFalse(self.retry_file().exists())
+
+    def test_words_about_a_limit_in_a_turn_that_succeeded_start_no_wait(self):
+        self.board.add_issue("ZIR-1")
+        record = {"type": "result", "exit_code": 0, "text": "Done. The API has a rate limit of 100 per minute (HTTP 429)."}
+        self.once(env={"FAKE_HERMES_CHAT_RESULT": json.dumps(record)})
+        self.wait_chats(1)
+        self.assertTrue(wait_for(lambda: "exited 0" in self.log_text()))
+        self.assertFalse((self.state_dir / "limit.json").exists())
+        self.assertEqual(self.comments(), [])
+
+    def test_status_shows_the_wait_and_the_saved_turns_and_changes_nothing(self):
+        self.hit()
+        self.board.add_event("ZIR-1", "comment.created", body="More")
+        self.once()
+        mutating = lambda: [r for r in self.board.requests if r["method"] != "GET"]
+        files = lambda: {str(p): p.read_text() for p in self.state_dir.rglob("*") if p.is_file()}
+        before, state = len(mutating()), files()
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertRegex(run.stdout, r"usage limit: waits until \d\d:\d\d \(attempt 1, hit on ZIR-1\)")
+        self.assertIn("retry ZIR-1: runs its turn (holds the claim) again after the wait", run.stdout)
+        self.assertEqual((len(mutating()), files()), (before, state))
+        self.end_wait()
+        state = files()
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertIn("retry ZIR-1: would run its turn (holds the claim) again", run.stdout)
+        self.assertNotIn("usage limit: waits", run.stdout)
+        self.assertEqual((len(mutating()), files()), (before, state))
+        self.assertEqual(len(self.chats()), 1)
+
+    def test_done_sessions_are_still_archived_during_the_wait(self):
+        self.hit()
+        self.board.add_issue("ZIR-9", status="done")
+        self.seed_session("sess-9", "ZIR-9", cwd=self.folder)
+        self.once()
+        self.assertTrue(self.archived("sess-9"))
+
+    def test_a_hit_during_a_wait_keeps_its_attempt_and_an_unknown_reset_does_not_move_the_end(self):
+        zk = mod_for_unit_tests()
+        args = type("A", (), {"state_dir": self.state_dir})()
+        self.state_dir.mkdir(parents=True)
+        now = 1_000_000.0
+        with contextlib.redirect_stdout(io.StringIO()):
+            limit, first, known = zk.extend_limit(args, "ZIR-1", now + 7200, "429", now)
+            self.assertEqual((limit["attempt"], limit["until"], first, known), (1, now + 7200, True, True))
+            limit, first, known = zk.extend_limit(args, "ZIR-2", None, "429", now + 60)
+            self.assertEqual((limit["attempt"], limit["until"], first, known), (1, now + 7200, True, False))
+            limit, first, _ = zk.extend_limit(args, "ZIR-2", None, "429", now + 90)
+            self.assertEqual((limit["attempt"], first, limit["notified"]), (1, False, ["ZIR-1", "ZIR-2"]))
+
+    def test_without_a_reset_time_the_wait_backs_off_15_30_60_then_every_120_minutes(self):
+        zk = mod_for_unit_tests()
+        args = type("A", (), {"state_dir": self.state_dir})()
+        self.state_dir.mkdir(parents=True)
+        now, waits = 1_000_000.0, []
+        with contextlib.redirect_stdout(io.StringIO()):
+            for _ in range(5):
+                limit, _, known = zk.extend_limit(args, "ZIR-1", None, "429", now)
+                self.assertFalse(known)
+                waits.append((limit["until"] - now) / 60)
+                now = limit["until"] + 1  # the wait ended and the retry hit again
+        self.assertEqual(waits, [15, 30, 60, 120, 120])
+
+
+class UsageLimitDetectionTests(unittest.TestCase):
+    NOW = datetime.datetime(2026, 12, 21, 18, 9).timestamp()
+
+    def limit(self, record):
+        return mod_for_unit_tests().HermesHarness("p", "hermes").usage_limit(record, self.NOW)
+
+    def at(self, hour, minute, days=0):
+        return (datetime.datetime(2026, 12, 21, hour, minute) + datetime.timedelta(days=days)).timestamp()
+
+    def test_the_relative_part_of_the_reset_sentence_gives_the_reset_time(self):
+        self.assertEqual(self.limit(limit_record()), (True, self.NOW + 3660))
+        self.assertEqual(self.limit(limit_record("Limit resets at 20:09 (in 2h).\n\n")), (True, self.NOW + 7200))
+        self.assertEqual(self.limit(limit_record("Limit resets at 18:39 (in 30m).\n\n")), (True, self.NOW + 1800))
+        self.assertEqual(self.limit(limit_record("Limit resets at 18:09 (in 2d 3h 1m).\n\n")),
+                         (True, self.NOW + 2 * 86400 + 3 * 3600 + 60))
+
+    def test_without_the_relative_part_the_next_clock_time_is_used(self):
+        self.assertEqual(self.limit(limit_record("Limit resets at 19:10.\n\n")), (True, self.at(19, 10)))
+        self.assertEqual(self.limit(limit_record("Limit resets at 17:00.\n\n")), (True, self.at(17, 0, days=1)))
+
+    def test_a_structured_epoch_wins_and_may_be_in_milliseconds(self):
+        self.assertEqual(self.limit(limit_record(failure_resets_at=1_798_000_000)), (True, 1_798_000_000))
+        self.assertEqual(self.limit(limit_record(failure_resets_at=1_798_000_000_000)), (True, 1_798_000_000))
+
+    def test_a_limit_without_a_reset_time_has_none(self):
+        self.assertEqual(self.limit(limit_record("")), (True, None))
+
+    def test_a_failure_that_is_not_a_limit_is_none(self):
+        self.assertEqual(self.limit({"type": "result", "text": "The tool crashed.", "error": "HTTP 500 upstream"}),
+                         (False, None))
+        self.assertEqual(self.limit({"type": "result"}), (False, None))
+
+    def test_a_harness_that_does_not_say_has_no_limit(self):
+        self.assertEqual(mod_for_unit_tests().Harness("p", "x").usage_limit(limit_record()), (False, None))
 
 
 def mod_for_unit_tests():

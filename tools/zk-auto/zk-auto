@@ -39,6 +39,17 @@ alone. These turns run outside --max-running, never beside a live turn of the sa
 notifying background process; a session idle while it waits on a person costs
 nothing.
 
+Usage limit: when a turn exits non-zero and its last result record shows the model provider's rate
+or usage limit (HTTP 429, "rate limit", "usage limit", "spend limit"), zk-auto does not fail the turn.
+The issue keeps its claim, zk-auto comments once, saves the prompt of the turn, and the whole profile
+waits: no start, wake or mention answer until the limit resets (the time the harness gives, else 15, 30,
+60, then every 120 minutes). Events still pile up in each issue's pending.json, claims are renewed on every
+pass, and Done sessions are still archived. Then the turn runs again, first, with the events that came in.
+A mention turn waits the same way, without a claim. An issue that is Done, Canceled or in Backlog, or no
+longer holds this session's claim, drops its retry; a paused one keeps it until it is resumed. State:
+limit.json in the state dir, retry.json and retry-prompt.md in the issue folder. Any other non-zero exit
+releases the claim and comments.
+
 Done: each pass archives the session of every issue in Done once it is quiet (no
 zk-auto turn, no notifying background process, no wake pending). Polled, because
 the feed leaves out this agent's own moves and the session usually moves its issue
@@ -84,6 +95,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import namedtuple
+from datetime import datetime, timedelta
 from pathlib import Path
 
 URL_VAR = "ZIRKULAR_URL"
@@ -97,6 +109,10 @@ ROUTER_DROPIN = "router.conf"
 SERVICE_CMD_TIMEOUT = 60
 ROUTER_TIMEOUT = 10
 ROUTER_REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+LIMIT_FILE, LIMIT_LOCK = "limit.json", "limit.lock"  # in the state dir: the wait of the whole profile
+RETRY_FILE, RETRY_PROMPT = "retry.json", "retry-prompt.md"  # in an issue folder: the turn that hit the limit
+LIMIT_BACKOFF = (15 * 60, 30 * 60, 60 * 60, 120 * 60)  # seconds, when the harness gives no reset time; the last repeats
+RETRY_DROP_STATUSES = ("done", "canceled", "backlog")
 PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project zk-auto creates
 
 DEFAULT_PROMPT = """\
@@ -140,6 +156,13 @@ zk-auto started this turn because a comment on Zirkular issue {key} is addressed
 
 Read the issue and its comments first, and the Zirkular skill served by the zirkular MCP server. Answer with `add_comment` on {key} and `reply_to` set to the id of the comment that addressed you (named above), even if the answer is "not now". Without `add_comment`, use REST: `POST {board}/api/issues/{key}/comments` with `{{"body": "...", "reply_to": "<comment id>"}}`.
 The comment may ask for work. You may do it as after a normal start. Claim {key} only if you take it on; if the claim is refused (409), someone else holds it: still answer the comment and leave the work to them. A decision only a human can take goes to that human's Zirkular inbox as a request on {key}. When you must wait on a person, keep your claim (if any) and end your turn.
+"""
+
+RETRY_NEWS = """
+
+zk-auto runs this turn again: it stopped on a usage limit. Since then, on {key}:
+
+{digest}
 """
 
 # Event kinds that wake an idle session (same set as zk-wait, filtered per issue).
@@ -365,6 +388,8 @@ class Harness:
     session_url(id)                  the link a human opens to reach that session, or None
     background_owners()              ids of sessions that own a live notifying background process
     archive(session, title)          archive that one session; True when done
+    usage_limit(result, now)         (True, reset epoch or None) when the result record of a failed turn
+                                     says a usage limit ended it; (False, None) otherwise
     """
     label = "harness"
 
@@ -373,6 +398,9 @@ class Harness:
 
     def session_url(self, sid):
         return None
+
+    def usage_limit(self, result, now=None):
+        return False, None
 
 
 def slugify(name):
@@ -384,6 +412,12 @@ class HermesHarness(Harness):
     PROJECT_ROW = re.compile(r"^[* ] (\S+)\s+(.+?)\s+\[\d+ folder\(s\)\]\s*$")
     SESSION_ANNOUNCE = re.compile(rb"^Session: (\S+)")
     ARCHIVE_ROW = re.compile(r"^\s+(\S+)\s+\d{4}-\d\d-\d\d \d\d:\d\d\s", re.M)
+    # Hermes words a usage limit in free text (agent/turn_failure_copy.py); stream-json carries no
+    # structured reason yet. This copy is not a documented contract: if it changes, update these.
+    LIMIT_WORDS = re.compile(r"\b429\b|rate[- ]?limit|usage limit|spend limit", re.I)
+    LIMIT_RESETS = re.compile(r"Limit resets at (\d{1,2}):(\d\d)(?: \(in ([^)]*)\))?")
+    DURATION = re.compile(r"(\d+)\s*([dhm])")
+    DURATION_SECS = {"d": 86400, "h": 3600, "m": 60}
 
     def __init__(self, profile, exe):
         super().__init__(profile, exe)
@@ -545,6 +579,31 @@ class HermesHarness(Harness):
             if state != "Z":
                 owners.update({p.get("parent_session_id"), p.get("owner_task_id")})
         return owners
+
+    def usage_limit(self, result, now=None):
+        """Whether the result record of a failed turn shows a rate or usage limit, and when it resets.
+
+        The reset is, in order: `failure_resets_at` (an epoch; Hermes has it but stream-json drops it
+        today), the relative "(in 1h 01m)" of "Limit resets at HH:MM (in 1h 01m).", the next HH:MM
+        in local time. None when the record gives none."""
+        now = time.time() if now is None else now
+        said = f"{result.get('text') or ''}\n{result.get('error') or ''}"
+        if not self.LIMIT_WORDS.search(said):
+            return False, None
+        epoch = result.get("failure_resets_at")
+        if isinstance(epoch, (int, float)) and not isinstance(epoch, bool) and epoch > 0:
+            return True, epoch / 1000 if epoch > 1e11 else epoch  # seconds, or milliseconds
+        m = self.LIMIT_RESETS.search(said)
+        if not m:
+            return True, None
+        secs = sum(int(n) * self.DURATION_SECS[unit] for n, unit in self.DURATION.findall(m.group(3) or ""))
+        if secs:
+            return True, now + secs
+        try:
+            at = datetime.fromtimestamp(now).replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+        except ValueError:
+            return True, None
+        return True, (at if at.timestamp() > now else at + timedelta(days=1)).timestamp()
 
     def archive(self, session, title):
         """Archive ``session`` through ``hermes sessions archive``.
@@ -904,6 +963,149 @@ def release_failed_claim(args, board, key, why, log_path):
         log(f"{key}: cleanup failed: {e}")
 
 
+def result_record(line):
+    """The stream-json `{"type": "result", ...}` record on ``line`` (bytes), or None."""
+    if b'"result"' not in line:
+        return None
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) and record.get("type") == "result" else None
+
+
+def clock(epoch, now):
+    """HH:MM of ``epoch`` in local time, with the date when it is not today."""
+    day = "%F"
+    fmt = "%H:%M" if time.strftime(day, time.localtime(epoch)) == time.strftime(day, time.localtime(now)) else "%F %H:%M"
+    return time.strftime(fmt, time.localtime(epoch))
+
+
+def read_limit(args):
+    """limit.json: the wait of the whole profile, or None."""
+    limit = read_json(args.state_dir / LIMIT_FILE, None)
+    return limit if isinstance(limit, dict) and isinstance(limit.get("until"), (int, float)) else None
+
+
+def extend_limit(args, key, resets_at, reason, now):
+    """Record that the turn of ``key`` hit the usage limit. Returns (limit, first, known): ``first``
+    is True when ``key`` has not been told about this wait yet, ``known`` when the end is a reset
+    time the harness gave and not a backoff.
+
+    A hit during a wait keeps its attempt number (a second turn that was already running); a hit after
+    it ended, from a retry, is the next attempt. Two turns may hit at once: the file is locked."""
+    with open(args.state_dir / LIMIT_LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = read_limit(args)
+        waiting = bool(old and old["until"] > now)
+        attempt = 1 if not old else int(old.get("attempt") or 1) + (0 if waiting else 1)
+        known = bool(resets_at and resets_at > now)
+        if known:
+            until = resets_at
+        elif waiting:
+            until = old["until"]
+        else:
+            until = now + LIMIT_BACKOFF[min(attempt, len(LIMIT_BACKOFF)) - 1]
+        if waiting:
+            until = max(until, old["until"])
+        told = list((old or {}).get("notified") or [])
+        first = key not in told
+        limit = {"until": until, "reason": reason, "attempt": attempt, "key": key, "notified": told + [key] * first}
+        write_json(args.state_dir / LIMIT_FILE, limit)
+    if not old:
+        log(f"{key}: usage limit reached ({reason}); the profile waits until {clock(until, now)} (attempt {attempt})")
+    elif (until, attempt) != (old["until"], old.get("attempt")):
+        log(f"{key}: usage limit reached again; the wait now ends {clock(until, now)} (attempt {attempt})")
+    return limit, first, known
+
+
+def hold_for_limit(args, board, key, resets_at, result, run_dir):
+    """A turn that hit the usage limit keeps its claim (if it holds one). Save its prompt to run
+    again, extend the wait of the profile, and say so once on the issue."""
+    now = time.time()
+    claimed = False
+    try:
+        claim = ((board.call("GET", f"/api/issues/{key}") or {}).get("issue") or {}).get("claim") or {}
+        claimed = claim.get("session") == session_id(args, key) and not claim.get("stale")
+    except ApiError as e:
+        log(f"{key}: could not read the issue after the usage limit: {e}")
+    shutil.copyfile(run_dir / "prompt.md", run_dir / RETRY_PROMPT)
+    write_json(run_dir / RETRY_FILE, {"prompt": RETRY_PROMPT, "claimed": claimed})
+    limit, first, known = extend_limit(args, key, resets_at, excerpt(result.get("error") or result.get("text"), 120), now)
+    if not first:
+        return
+    when = f" (resets {clock(limit['until'], now)})" if known else ""
+    again = ("runs this turn again then" if known
+             else f"tries again in {max(1, round((limit['until'] - now) / 60))} min")
+    try:
+        board.call("POST", f"/api/issues/{key}/comments", {"body": (
+            f"Usage limit reached{when}. zk-auto {'keeps the claim and ' if claimed else ''}{again}.")})
+    except ApiError as e:
+        log(f"{key}: could not comment on the usage limit: {e}")
+
+
+def retry_state(args, board, key, retry):
+    """("ready" | "paused" | "drop", why) for the saved turn of ``key``. A paused issue keeps its
+    retry; one a person moved out of the work, or whose claim this session lost, does not."""
+    if not (args.state_dir / key / str(retry.get("prompt") or RETRY_PROMPT)).is_file():
+        return "drop", "its saved prompt is gone"
+    try:
+        issue = (board.call("GET", f"/api/issues/{key}") or {}).get("issue") or {}
+    except ApiError as e:
+        if e.status == 404:
+            return "drop", "the issue is gone"
+        raise
+    if issue.get("status") in RETRY_DROP_STATUSES:
+        return "drop", f"the issue is in {STATUS_LABELS[issue['status']]}"
+    claim = issue.get("claim") or {}
+    if retry.get("claimed") and (claim.get("session") != session_id(args, key) or claim.get("stale")):
+        return "drop", "this session no longer holds the claim"
+    return ("paused", None) if issue.get("paused_at") else ("ready", None)
+
+
+def settle_retries(args, board, dry):
+    """Drop the saved turns that no longer apply and renew the claim of the others that keep one
+    (a long wait must not let it lapse). Changes nothing when ``dry``.
+    Returns ({key: (retry, state)}, {key: why dropped})."""
+    kept, dropped = {}, {}
+    if not args.state_dir.is_dir():
+        return kept, dropped
+    for d in sorted(args.state_dir.iterdir()):
+        retry = read_json(d / RETRY_FILE, None) if d.is_dir() else None
+        if not isinstance(retry, dict):
+            continue
+        key = d.name
+        state, why = retry_state(args, board, key, retry)
+        if state == "drop":
+            dropped[key] = why
+            if not dry:
+                (d / RETRY_FILE).unlink(missing_ok=True)
+                log(f"{key}: not running the turn again after the usage limit: {why}")
+            continue
+        kept[key] = (retry, state)
+        if retry.get("claimed") and not dry:
+            try:
+                board.call("POST", f"/api/issues/{key}/claim",
+                           {"session": session_id(args, key), "label": args.label, "ttl_secs": CLAIM_TTL})
+            except ApiError as e:
+                log(f"{key}: could not renew the claim while the usage limit lasts: {e}")
+    return kept, dropped
+
+
+def run_again(args, board, key, lines):
+    """Run the turn that hit the usage limit again, with the events that came in meanwhile."""
+    run_dir = args.state_dir / key
+    retry = read_json(run_dir / RETRY_FILE, {})
+    prompt = (run_dir / str(retry.get("prompt") or RETRY_PROMPT)).read_text()
+    if lines:
+        prompt += RETRY_NEWS.format(key=key, digest="\n".join(lines))
+    pid = spawn(args, key, prompt)
+    for name in (RETRY_FILE, "pending.json"):
+        (run_dir / name).unlink(missing_ok=True)
+    log(f"{key}: running the turn again after the usage limit, {len(lines)} event(s) since (pid {pid})")
+    return True
+
+
 def plan_session(args, board, harness, key, resume):
     """Where the turn runs. A resume goes back to the folder the session was started in. A new
     session goes to its project's folder (the project is created, without one, when it is missing),
@@ -954,10 +1156,11 @@ def run_one(args, board, harness):
         out.flush()
         child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, cwd=str(workdir))
-        named = bool(resume)
+        named, result = bool(resume), None
         for line in child.stdout:
             out.write(line)
             out.flush()
+            result = result_record(line) or result
             new = None if named else harness.new_session_id(line)
             if new:
                 named, sid = True, new
@@ -969,7 +1172,11 @@ def run_one(args, board, harness):
     if sid:
         link_claim(args, board, harness, key, sid)  # a claim the session made itself has no link yet
     if code != 0:
-        release_failed_claim(args, board, key, f"exit {code}", run_dir / "hermes.log")
+        limited, resets_at = harness.usage_limit(result, time.time()) if result else (False, None)
+        if limited:
+            hold_for_limit(args, board, key, resets_at, result, run_dir)
+        else:
+            release_failed_claim(args, board, key, f"exit {code}", run_dir / "hermes.log")
     return code
 
 
@@ -993,9 +1200,11 @@ def link_claim(args, board, harness, key, sid):
 
 
 def one_pass(args, board, harness, dry=False):
-    """Wake idle sessions that got events, then start new issues, within --max-running
-    live sessions. Wake-ups go first: a person is waiting on those."""
+    """Run again the turns that hit a usage limit, wake idle sessions that got events, then start new
+    issues, within --max-running live sessions. Wake-ups go first: a person is waiting on those.
+    While the profile waits on a usage limit, none of that happens."""
     reap()
+    now = time.time()
     claimed = {i["key"]: i for i in board.running(args.project, args.label)
                if (i.get("claim") or {}).get("session") == session_id(args, i["key"])}
     waiting = board.waiting(args.project, args.status)
@@ -1004,13 +1213,31 @@ def one_pass(args, board, harness, dry=False):
     live = live_runs(args)                          # a zk-auto run follows a turn of this session
     watch = watching(args, harness, set(claimed))   # the session waits on its own background work
     busy = (live & set(claimed)) | watch            # a turn that only answers a mention takes no slot
-    free = max(0, args.max_running - len(busy))
+    limit = read_limit(args)
+    hold = bool(limit and limit["until"] > now)     # the usage limit: nothing starts, wakes or answers
+    retries, dropped = settle_retries(args, board, dry)
+    waiting = [i for i in waiting if i["key"] not in retries]  # its saved turn runs first
+    free = 0 if hold else max(0, args.max_running - len(busy))
+    # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
+    again, queued_again = [], []
+    for key in sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live):
+        if hold:
+            continue
+        if not retries[key][0].get("claimed") or key in busy:
+            again.append(key)
+        elif free > 0:
+            again.append(key)
+            free -= 1
+        else:
+            queued_again.append(key)
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
-    to_wake = [k for k in sorted(claimed) if k in pending and k not in live]
+    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and k not in retries]
     woken, queued_wakes = [], []
     for key in to_wake:
-        if key in busy:
+        if hold:
+            queued_wakes.append(key)
+        elif key in busy:
             woken.append(key)
         elif free > 0:
             woken.append(key)
@@ -1020,10 +1247,21 @@ def one_pass(args, board, harness, dry=False):
     # A mention is answered outside the slot limit, but never beside a live turn of that issue, and
     # never on an issue that starts now (its pending mention then goes out as a wake).
     starting = {i["key"] for i in waiting[:free] if i["key"] not in live}
-    to_answer = [k for k in sorted(mentions) if k not in live and k not in starting]
+    to_answer = [k for k in sorted(mentions) if k not in live and k not in starting and k not in retries and not hold]
     if dry:
         print(f"board {board.url} · project {args.project or 'all'} · "
               f"busy {len(busy)}/{args.max_running} · zk-auto claims {len(claimed)}")
+        if hold:
+            print(f"usage limit: waits until {clock(limit['until'], now)} "
+                  f"(attempt {limit.get('attempt')}, hit on {limit.get('key')})")
+        for key, (retry, state) in sorted(retries.items()):
+            what = "its turn" + (" (holds the claim)" if retry.get("claimed") else " (answers a mention)")
+            print(f"  retry {key}: " + ("waits: the issue is paused" if state == "paused"
+                                       else f"runs {what} again after the wait" if hold
+                                       else f"would run {what} again" if key in again
+                                       else "queued (limit)" if key in queued_again else "waits: its zk-auto turn runs"))
+        for key, why in sorted(dropped.items()):
+            print(f"  would drop retry {key}: {why}")
         for key in sorted(claimed):
             i = claimed[key]
             state = "working" if key in live else "watching its workers" if key in watch else "idle (waits)"
@@ -1031,13 +1269,13 @@ def one_pass(args, board, harness, dry=False):
                 state += f", {len(pending[key])} event(s) pending"
             print(f"  {state:<40} {key}  {i['status']:<12} {i['title'][:60]}")
         for n, i in enumerate(waiting):
-            verdict = "would start" if n < free else "queued (limit)"
+            verdict = "would start" if n < free else "held (usage limit)" if hold else "queued (limit)"
             print(f"  {verdict:<40} {i['key']}  {i['status']:<12} {i['title'][:60]}")
             print(f"  {'':<40} {describe_target(harness, names.get(project_key(i['key']), project_key(i['key'])))}")
             if args.router:
                 print(f"  {'':<40} {route_text(i, *route_issue(args, i, names.get(project_key(i['key']), project_key(i['key']))))}")
         for key in to_wake:
-            print(f"  {'would wake' if key in woken else 'queued wake'} {key}:")
+            print(f"  {'would wake' if key in woken else 'held wake (usage limit)' if hold else 'queued wake'} {key}:")
             for line in pending[key]:
                 print(f"    {line}")
         for key in sorted(mentions):
@@ -1045,25 +1283,47 @@ def one_pass(args, board, harness, dry=False):
             if key in to_answer:
                 print(f"  would answer mention {key} (by {who})")
             else:
-                print(f"  mention {key} (by {who}) waits: " + ("its zk-auto turn runs" if key in live else "the issue starts first"))
+                print(f"  mention {key} (by {who}) waits: " + (
+                    "its saved turn runs first" if key in retries else "the usage limit" if hold
+                    else "its zk-auto turn runs" if key in live else "the issue starts first"))
         archive_done(args, board, harness, live, dry=True)
-        if not claimed and not waiting and not mentions:
+        if not claimed and not waiting and not mentions and not retries:
             print("  nothing waits for this agent")
         return
+    for key in again:
+        run_again(args, board, key, pending.get(key, []) + [e["line"] for e in mentions.get(key, [])])
+    end_limit_wait(args, limit, hold, again, queued_again, live)
     for key in woken:
         wake(args, board, key, pending[key])
-    started = len(woken)
+    started = len(woken) + len(again)
     for issue in waiting[:free]:
         if issue["key"] not in live:  # a turn that answers a mention still runs there
             started += start(args, board, issue, names)
     for key in to_answer:
         started += answer_mention(args, board, key, mentions[key])
     archive_done(args, board, harness, live)
-    queued = sorted([f"wake {k}" for k in queued_wakes] + [i["key"] for i in waiting[free:]])
+    queued = [] if hold else sorted([f"wake {k}" for k in queued_wakes] + [f"retry {k}" for k in queued_again]
+                                    + [i["key"] for i in waiting[free:]])
     if queued and queued != getattr(args, "_queued", None):
         log(f"waiting for a free slot (limit {args.max_running}): {', '.join(queued)}")
     args._queued = queued
     return started
+
+
+def end_limit_wait(args, limit, hold, again, queued_again, live):
+    """Once the wait is over, remember the turns run again (limit.json keeps ``retrying``), and remove
+    the file when none is left to run or live: a hit of a later turn then starts a new wait."""
+    if not limit or hold:
+        return
+    retrying = limit.get("retrying")
+    if retrying is None:
+        log(f"usage limit wait is over (attempt {limit.get('attempt')}); running {len(again) + len(queued_again)} "
+            f"saved turn(s) again")
+    retrying = sorted(set(retrying or []) | set(again))
+    if again or queued_again or live & set(retrying):
+        write_json(args.state_dir / LIMIT_FILE, {**limit, "retrying": retrying})
+    else:
+        (args.state_dir / LIMIT_FILE).unlink(missing_ok=True)
 
 
 def describe_target(harness, project_name):
