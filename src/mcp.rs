@@ -142,6 +142,12 @@ struct ListIssuesArgs {
     /// An issue key: only its sub-issues. `none`: only top-level issues (no one's sub-issue); use it to list issues without their sub-issues.
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
+    /// `YYYY-MM-DD`, inclusive: issues due on or after this day. Issues with no due date never match. Due on one day: set `due_from` and `due_to` to that day. Next week: `due_from` is its first day, `due_to` its last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due_from: Option<String>,
+    /// `YYYY-MM-DD`, inclusive: issues due on or before this day. Issues with no due date never match. Overdue: `due_to` is yesterday, with `status` for open work (todo, in_progress), as done issues match too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due_to: Option<String>,
     /// Most issues to return, 1 to 500 (default 100). `total` says how many match.
     #[serde(skip_serializing)]
     limit: Option<usize>,

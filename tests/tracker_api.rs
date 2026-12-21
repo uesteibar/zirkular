@@ -1458,3 +1458,52 @@ async fn a_complexity_is_set_on_create_changed_cleared_and_a_wrong_one_is_taught
     let (_, body) = c.get("/api/issues/ZIR-1").await;
     assert_eq!(body["issue"]["complexity"], Value::Null);
 }
+
+#[tokio::test]
+async fn the_list_filters_on_due_from_and_due_to_inclusively() {
+    let c = Client::app();
+    let zir = c.project("ZIR").await;
+    let mut keys = Vec::new();
+    for (title, due, status) in [
+        ("Yesterday", Some("2026-12-20"), "done"),
+        ("Today", Some("2026-12-21"), "todo"),
+        ("Later", Some("2026-12-24"), "todo"),
+        ("Never", None, "todo"),
+    ] {
+        let (code, body) = c
+            .post(
+                "/api/issues",
+                json!({"project_id": zir, "title": title, "status": status, "due_date": due}),
+            )
+            .await;
+        assert_eq!(code, StatusCode::CREATED, "{body}");
+        keys.push(body["issue"]["key"].as_str().unwrap().to_string());
+    }
+    let titles = |body: Value| -> Vec<String> {
+        body.as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect()
+    };
+    let list = |query: &'static str| {
+        let c = &c;
+        async move { titles(c.get(&format!("/api/issues?{query}")).await.1) }
+    };
+    assert_eq!(list("due_from=2026-12-21&due_to=2026-12-21").await, ["Today"]);
+    assert_eq!(list("due_to=2026-12-20").await, ["Yesterday"]);
+    assert_eq!(list("due_from=2026-12-21").await, ["Later", "Today"]);
+    assert_eq!(list("due_from=2026-12-21&due_to=2026-12-24").await, ["Later", "Today"]);
+    assert_eq!(list("due_to=2026-12-21&status=todo").await, ["Today"]);
+    assert_eq!(list("due_from=2026-12-25").await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_bad_due_bound_or_a_range_backwards_answers_400_with_an_example() {
+    let c = Client::app();
+    for (query, expected) in [
+        ("due_from=soon", "due_from must be a real date written YYYY-MM-DD, for example 2026-12-21"),
+        ("due_to=2026-02-30", "due_to must be a real date written YYYY-MM-DD, for example 2026-12-21"),
+        ("due_from=2026-12-22&due_to=2026-12-21", "due_from is after due_to"),
+    ] {
+        let (status, body) = c.get(&format!("/api/issues?{query}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+        assert!(body["error"]["message"].as_str().unwrap().contains(expected), "{body}");
+    }
+}

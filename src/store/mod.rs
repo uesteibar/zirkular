@@ -269,6 +269,9 @@ pub struct IssueFilter {
     /// `Some(true)`: some blocker is still open. `Some(false)`: none is.
     pub blocked: Option<bool>,
     pub parent: Option<ParentFilter>,
+    /// Inclusive `YYYY-MM-DD` bounds on the due date; an issue with none never matches.
+    pub due_from: Option<String>,
+    pub due_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

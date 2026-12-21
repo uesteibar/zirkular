@@ -462,6 +462,21 @@ struct IssueQuery {
     /// The key of a parent: only its sub-issues. `none`: only top-level issues, those that are
     /// no one's sub-issue.
     parent: Option<String>,
+    /// `YYYY-MM-DD`, inclusive: issues due on or after this day.
+    due_from: Option<String>,
+    /// `YYYY-MM-DD`, inclusive: issues due on or before this day.
+    due_to: Option<String>,
+}
+
+/// A due date bound of the list: a real day, or a 400 that shows how to write one.
+fn due_bound(field: &str, value: Option<&str>) -> Result<Option<String>> {
+    match value {
+        None => Ok(None),
+        Some(v) if crate::apply::is_calendar_day(v) => Ok(Some(v.to_string())),
+        Some(v) => Err(Error::Invalid(format!(
+            "{field} must be a real date written YYYY-MM-DD, for example 2026-12-21, not {v:?}"
+        ))),
+    }
 }
 
 async fn issues(
@@ -470,6 +485,11 @@ async fn issues(
     params: Params<IssueQuery>,
 ) -> Result<Json<Value>> {
     let q = query(params)?;
+    let due_from = due_bound("due_from", q.due_from.as_deref())?;
+    let due_to = due_bound("due_to", q.due_to.as_deref())?;
+    if matches!((&due_from, &due_to), (Some(from), Some(to)) if from > to) {
+        return Err(Error::Invalid("due_from is after due_to".into()));
+    }
     let store = state.store.clone();
     let issues = blocking(move || {
         let hidden = store.hidden_from(&me.id)?;
@@ -530,6 +550,8 @@ async fn issues(
                 )),
                 None => None,
             },
+            due_from,
+            due_to,
         })?;
         Ok(found
             .into_iter()

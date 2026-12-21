@@ -3372,3 +3372,58 @@ async fn a_personal_project_refuses_an_icon_over_mcp_with_a_reason() {
         refused.json
     );
 }
+
+#[tokio::test]
+async fn list_issues_filters_on_due_dates_and_teaches_a_bad_one() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+    for (title, due, status) in [
+        ("Yesterday", Some("2026-12-20"), "done"),
+        ("Today", Some("2026-12-21"), "todo"),
+        ("Later", Some("2026-12-24"), "todo"),
+        ("Never", None, "todo"),
+    ] {
+        server
+            .ok(
+                &forge,
+                "create_issue",
+                json!({"project": project, "title": title, "status": status, "due_date": due}),
+            )
+            .await;
+    }
+    let titles = |list: Value| -> Vec<String> {
+        list["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let today = server
+        .ok(&forge, "list_issues", json!({"due_from": "2026-12-21", "due_to": "2026-12-21"}))
+        .await;
+    assert_eq!(titles(today), ["Today"]);
+    let week = server
+        .ok(&forge, "list_issues", json!({"due_from": "2026-12-21"}))
+        .await;
+    assert_eq!(titles(week), ["Later", "Today"]);
+    let overdue = server
+        .ok(&forge, "list_issues", json!({"due_to": "2026-12-20", "status": "todo"}))
+        .await;
+    assert!(titles(overdue).is_empty());
+
+    let bad = server
+        .tool(&forge, "list_issues", json!({"due_from": "tomorrow"}))
+        .await;
+    assert!(bad.is_error);
+    assert_eq!(bad.code(), "invalid");
+    assert!(bad.json["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("due_from must be a real date written YYYY-MM-DD, for example 2026-12-21"));
+    let backwards = server
+        .tool(&forge, "list_issues", json!({"due_from": "2026-12-22", "due_to": "2026-12-21"}))
+        .await;
+    assert!(backwards.json["error"]["message"].as_str().unwrap().contains("due_from is after due_to"));
+}

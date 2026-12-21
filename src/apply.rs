@@ -24,6 +24,8 @@ mod settle;
 pub use settle::SETTLE_MS;
 mod tracker;
 
+pub use tracker::is_calendar_day;
+
 use serde::Serialize;
 
 use crate::avatar_image;

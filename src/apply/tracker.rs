@@ -74,8 +74,8 @@ fn epic_description(value: &str) -> Result<String> {
     Ok(value.to_string())
 }
 
-/// A due date: a real calendar day written `YYYY-MM-DD`, nothing else.
-fn due_date(value: &str) -> Result<String> {
+/// Whether `value` is a real calendar day written `YYYY-MM-DD`, nothing else.
+pub fn is_calendar_day(value: &str) -> bool {
     let bytes = value.as_bytes();
     let shaped = bytes.len() == 10
         && bytes[4] == b'-'
@@ -84,19 +84,25 @@ fn due_date(value: &str) -> Result<String> {
             .iter()
             .enumerate()
             .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
-    if shaped {
-        let number = |range: std::ops::Range<usize>| value[range].parse::<u32>().unwrap_or(0);
-        let (year, month, day) = (number(0..4), number(5..7), number(8..10));
-        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-        let days = match month {
-            2 if leap => 29,
-            2 => 28,
-            4 | 6 | 9 | 11 => 30,
-            _ => 31,
-        };
-        if year >= 1 && (1..=12).contains(&month) && (1..=days).contains(&day) {
-            return Ok(value.to_string());
-        }
+    if !shaped {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| value[range].parse::<u32>().unwrap_or(0);
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    year >= 1 && (1..=12).contains(&month) && (1..=days).contains(&day)
+}
+
+/// A due date: a real calendar day written `YYYY-MM-DD`, nothing else.
+fn due_date(value: &str) -> Result<String> {
+    if is_calendar_day(value) {
+        return Ok(value.to_string());
     }
     Err(Error::Unprocessable(format!(
         "due_date must be a real date written YYYY-MM-DD, not {value:?}"

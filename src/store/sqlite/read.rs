@@ -219,6 +219,8 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
            AND (?11 IS NULL OR NOT EXISTS
                 (SELECT 1 FROM issue_links k
                  WHERE k.kind = 'parent' AND k.from_key = i.key))
+           AND (?12 IS NULL OR i.due_date >= ?12)
+           AND (?13 IS NULL OR i.due_date <= ?13)
          ORDER BY p.created_at, p.id,
            CASE i.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in_progress' THEN 2
              WHEN 'waiting' THEN 3 WHEN 'in_review' THEN 4 WHEN 'done' THEN 5 ELSE 6 END,
@@ -240,7 +242,9 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
                 Some(ParentFilter::Of(key)) => Some(key.as_str()),
                 _ => None,
             },
-            (filter.parent == Some(ParentFilter::TopLevel)).then_some(1)
+            (filter.parent == Some(ParentFilter::TopLevel)).then_some(1),
+            filter.due_from,
+            filter.due_to
         ],
         issue_from_row,
     )?;
