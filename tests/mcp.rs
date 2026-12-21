@@ -1793,11 +1793,7 @@ async fn an_issue_assigned_to_an_agent_is_moved_only_by_that_agent() {
         .await;
     assert_eq!(refused.code(), "owned");
     let moved = server
-        .ok(
-            &forge,
-            "move_issue",
-            json!({"key": key, "status": "todo"}),
-        )
+        .ok(&forge, "move_issue", json!({"key": key, "status": "todo"}))
         .await;
     assert_eq!(moved["issue"]["status"], "todo");
     let moved = server

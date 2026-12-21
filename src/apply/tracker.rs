@@ -1423,7 +1423,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_assigned_agent_moves_its_issue_others_can_send_it_to_backlog_or_from_backlog_to_todo() {
+    fn only_the_assigned_agent_moves_its_issue_others_can_send_it_to_backlog_or_from_backlog_to_todo(
+    ) {
         let w = World::new();
         let key = agent_issue(&w, Status::Todo);
         let move_as = |actor: &Actor, status| {
@@ -1461,7 +1462,10 @@ mod tests {
             Status::Backlog
         );
         assert_eq!(move_as(&w.human, Status::InProgress).unwrap_err(), "owned");
-        assert_eq!(w.store.issue(&key).unwrap().unwrap().status, Status::Backlog);
+        assert_eq!(
+            w.store.issue(&key).unwrap().unwrap().status,
+            Status::Backlog
+        );
 
         move_as(&w.human, Status::Todo).unwrap();
         assert_eq!(w.store.issue(&key).unwrap().unwrap().status, Status::Todo);
