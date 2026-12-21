@@ -26,6 +26,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -53,6 +55,7 @@ import java.time.LocalDate
 
 private const val MAX_LABELS_SHOWN = 2
 private const val REPEAT_LABEL = "Repeat"
+private const val RECURRENCE_DELETED = "Its recurring issue was deleted"
 
 /** The key over the title, as in Linear: grey, then big and bold. With an editor the title is edited in place. */
 @Composable
@@ -145,6 +148,7 @@ fun PropertyPanel(
                 { repeat?.let(onRepeat) },
                 label = rec?.sentence ?: REPEAT_LABEL,
                 placeholder = rec == null,
+                modifier = if (repeat == null) Modifier.semantics { stateDescription = RECURRENCE_DELETED } else Modifier,
                 icon = ZkIcons.Repeat,
                 enabled = repeat != null,
             )

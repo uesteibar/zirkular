@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -26,6 +27,8 @@ import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.ui.theme.zkFloating
+
+private const val DISABLED_ALPHA = 0.4f
 
 /** How a chip sits. */
 enum class ZkChipLook {
@@ -38,7 +41,7 @@ enum class ZkChipLook {
 /**
  * A property chip: icon and label in a stadium. [placeholder] greys the label for a property
  * that has no value yet ("Status", "Assignee"). With no label the chip is a round icon button. A chip not
- * [enabled] only shows its value.
+ * [enabled] is dimmed and only shows its value.
  */
 @Composable
 fun ZkChip(
@@ -64,6 +67,7 @@ fun ZkChip(
             .then(if (round) Modifier.width(ZkDimens.chip) else Modifier)
             .then(surface)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .padding(horizontal = if (round) 0.dp else 11.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
