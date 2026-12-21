@@ -54,7 +54,7 @@ def save_projects(items):
 
 
 def db():
-    con = sqlite3.connect(os.path.join(HOME, "state.db"), timeout=10)
+    con = sqlite3.connect(os.path.join(HOME, "state.db"), timeout=60)
     con.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT, started_at REAL, "
                 "cwd TEXT, archived INTEGER DEFAULT 0)")
     return con
@@ -337,7 +337,7 @@ class ZkAutoCase(unittest.TestCase):
         return json.loads((self.home / "projects.json").read_text())
 
     def seed_session(self, sid, title, cwd=None, started=None, archived=0):
-        con = sqlite3.connect(self.home / "state.db")
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
         con.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT, started_at REAL, "
                     "cwd TEXT, archived INTEGER DEFAULT 0)")
         con.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
@@ -346,7 +346,7 @@ class ZkAutoCase(unittest.TestCase):
         con.close()
 
     def archived(self, sid):
-        con = sqlite3.connect(self.home / "state.db")
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
         try:
             return bool(con.execute("SELECT archived FROM sessions WHERE id = ?", (sid,)).fetchone()[0])
         finally:
@@ -439,7 +439,7 @@ class StartTests(ZkAutoCase):
         self.board.add_issue("ZIR-1")
         self.once()
         self.wait_chats(1)
-        con = sqlite3.connect(self.home / "state.db")
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
         self.assertTrue(wait_for(lambda: con.execute("SELECT title FROM sessions").fetchall() == [("ZIR-1",)]))
         con.close()
         self.assertEqual(self.chats()[0]["source"], "cli")
@@ -776,7 +776,7 @@ class MentionTests(ZkAutoCase):
         log = self.state_dir / key / "zk-auto.log"
         n = len(self.chats())
         self.assertTrue(wait_for(lambda: log.exists() and log.read_text().count("exited 0") >= n))
-        con = sqlite3.connect(self.home / "state.db")
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
         self.assertTrue(wait_for(lambda: ("ZIR-4",) in con.execute("SELECT title FROM sessions").fetchall()))
         con.close()
 
