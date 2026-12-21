@@ -19,3 +19,7 @@ node_modules/
 
 __pycache__/
 *.pyc
+
+# Push relay (relay/)
+.wrangler/
+/relay/.dev.vars

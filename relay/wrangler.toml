@@ -1,0 +1,14 @@
+# The relay's deploy settings. No hostname lives here: deploy/relay-deploy.sh adds the
+# custom domain and RELAY_ORIGIN from the operator's own files. For `wrangler dev`, pass
+# --var RELAY_ORIGIN:http://127.0.0.1:<port>.
+name = "zirkular-push-relay"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Per-endpoint limit: 60 pushes a minute. Without this binding the Worker falls back to an
+# in-memory limit per isolate (RATE_LIMIT_PER_MINUTE).
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "162001"
+simple = { limit = 60, period = 60 }
