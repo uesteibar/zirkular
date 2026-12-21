@@ -57,11 +57,84 @@ internal class BlockInput(
 /** Colours the inline forms need, taken from the theme by the caller. */
 internal data class InlineLook(val chipBackground: Color, val codeBackground: Color)
 
-private class Rewrite(val start: Int, val end: Int, val label: String? = null, val chip: Boolean = false)
+internal data class BlockEdit(val start: Int, val end: Int, val label: String? = null, val chip: Boolean = false)
+
+internal enum class ChipTargetKind { Issue, Member, Project }
+
+/** A chip in a block's visual text: [start] and [end] are offsets after the Markdown marks are hidden and mentions replaced. */
+internal data class ChipTarget(val kind: ChipTargetKind, val value: String, val start: Int, val end: Int)
+
+internal data class BlockPlan(
+    val spans: List<InlineSpan>,
+    val edits: List<BlockEdit>,
+    val targets: List<ChipTarget>,
+) {
+    companion object {
+        val EMPTY = BlockPlan(emptyList(), emptyList(), emptyList())
+    }
+}
+
+private data class PendingTarget(val kind: ChipTargetKind, val value: String, val start: Int, val length: Int)
+
+private val MARKED = setOf(SpanKind.Strong, SpanKind.Em, SpanKind.Code, SpanKind.Link)
+
+/**
+ * What drawing a block's raw text (without the field's invisible lead) does: the hidden marks and replaced
+ * mentions, and the chips a tap may follow, at their positions in the drawn text. Unknown issue keys and
+ * mention ids stay plain text and are not chips.
+ */
+internal fun planBlock(kind: BlockKind, raw: String, replica: Replica): BlockPlan {
+    if (kind == BlockKind.Code) return BlockPlan.EMPTY
+    val spans = scanInline(raw)
+    val edits = mutableListOf<BlockEdit>()
+    val pending = mutableListOf<PendingTarget>()
+    for (s in spans) {
+        when (s.kind) {
+            SpanKind.Mention -> {
+                val member = replica.members[s.value]
+                val project = replica.projects[s.value]
+                val label = when {
+                    member != null -> "$MENTION_PREFIX${member.short}"
+                    project != null -> project.name
+                    else -> null
+                }
+                if (label != null) {
+                    edits += BlockEdit(s.start, s.end, label, chip = true)
+                    val target = if (member != null) ChipTargetKind.Member else ChipTargetKind.Project
+                    pending += PendingTarget(target, s.value, s.start, label.length)
+                }
+            }
+            SpanKind.File -> edits += BlockEdit(s.start, s.end, s.value.ifBlank { PICTURE_LABEL }, chip = true)
+            SpanKind.Issue -> if (replica.issues.containsKey(s.value)) {
+                pending += PendingTarget(ChipTargetKind.Issue, s.value, s.start, s.end - s.start)
+            }
+            else -> Unit
+        }
+        if (s.kind in MARKED) {
+            edits += BlockEdit(s.start, s.start + s.open)
+            edits += BlockEdit(s.end - s.close, s.end)
+        }
+    }
+    val ordered = edits.sortedBy { it.end }
+    fun visual(p: Int): Int {
+        var delta = 0
+        for (e in ordered) {
+            if (e.end > p) break
+            delta += (e.end - e.start) - (e.label?.length ?: 0)
+        }
+        return p - delta
+    }
+    val targets = pending.map { t ->
+        val start = visual(t.start)
+        ChipTarget(t.kind, t.value, start, start + t.length)
+    }
+    return BlockPlan(spans, edits, targets)
+}
 
 /**
  * What is drawn for a block's raw text: the Markdown marks are hidden and what they make is styled, a mention
  * is one chip of its name. The raw text is what is kept; the caret maps through the hidden and replaced parts.
+ * [targets] are the chips in the drawn text, refreshed with every transformation.
  * [replicaOf] gives the newest replica: the field keeps one transformation while it lives, because a new one
  * restarts the keyboard's input session, and that can close the keyboard while the writer types (ZIR-113).
  */
@@ -73,14 +146,18 @@ internal class BlockOutput(
     private val chip = SpanStyle(fontWeight = FontWeight.Medium, background = look.chipBackground)
     private val code = SpanStyle(fontFamily = FontFamily.Monospace, background = look.codeBackground)
 
+    /** Chips in the drawn field text, including the invisible lead. A plain field read by the tap gesture. */
+    var targets: List<ChipTarget> = emptyList()
+
     override fun TextFieldBuffer.transformOutput() {
+        targets = emptyList()
         if (kind == BlockKind.Code || length == 0) return
         val replica = replicaOf()
         val text = asCharSequence().toString()
         val base = if (text.startsWith(LEAD)) LEAD.length else 0
-        val spans = scanInline(text.substring(base))
-        val edits = mutableListOf<Rewrite>()
-        for (s in spans) {
+        val plan = planBlock(kind, text.substring(base), replica)
+        targets = plan.targets.map { it.copy(start = it.start + base, end = it.end + base) }
+        for (s in plan.spans) {
             val from = base + s.start
             val to = base + s.end
             when (s.kind) {
@@ -90,36 +167,23 @@ internal class BlockOutput(
                 SpanKind.Link -> style(SpanStyle(textDecoration = TextDecoration.Underline), from + s.open, to - s.close)
                 SpanKind.Url -> style(SpanStyle(textDecoration = TextDecoration.Underline), from, to)
                 SpanKind.Issue -> if (replica.issues.containsKey(s.value)) style(chip, from, to)
-                SpanKind.Mention -> mentionLabel(replica, s.value)?.let { edits += Rewrite(from, to, it, chip = true) }
-                SpanKind.File -> edits += Rewrite(from, to, s.value.ifBlank { PICTURE_LABEL }, chip = true)
-            }
-            if (s.kind in MARKED) {
-                edits += Rewrite(from, from + s.open)
-                edits += Rewrite(to - s.close, to)
+                SpanKind.Mention, SpanKind.File -> Unit
             }
         }
         // Back to front, so that the places still to come are the places they were.
-        for (e in edits.sortedByDescending { it.start }) {
+        for (e in plan.edits.sortedByDescending { it.start }) {
+            val from = base + e.start
+            val to = base + e.end
             if (e.label == null) {
-                replace(e.start, e.end, "")
+                replace(from, to, "")
             } else {
-                replace(e.start, e.end, e.label)
-                addStyle(chip, e.start, e.start + e.label.length)
+                replace(from, to, e.label)
+                addStyle(chip, from, from + e.label.length)
             }
         }
     }
 
     private fun TextFieldBuffer.style(style: SpanStyle, from: Int, to: Int) {
         if (to > from) addStyle(style, from, to)
-    }
-
-    private fun mentionLabel(replica: Replica, id: String): String? {
-        replica.members[id]?.let { return "$MENTION_PREFIX${it.short}" }
-        replica.projects[id]?.let { return it.name }
-        return null
-    }
-
-    private companion object {
-        val MARKED = setOf(SpanKind.Strong, SpanKind.Em, SpanKind.Code, SpanKind.Link)
     }
 }
