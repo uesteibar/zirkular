@@ -78,6 +78,7 @@ fun DailyUpcomingRow(
     view: Replica,
     today: LocalDate,
     showProjectIcon: Boolean,
+    showAssignee: Boolean = true,
     onOpenRecurring: (projectId: String, id: String) -> Unit,
 ) {
     val c = Zk.colors
@@ -110,12 +111,14 @@ fun DailyUpcomingRow(
             }
             if (note != null) ZkText(note, style = Zk.type.caption, color = c.t3)
         }
-        Spacer(Modifier.width(10.dp))
-        IssueAvatarWithClaim(
-            member = issue.assigneeId?.let { view.members[it] },
-            hasActiveClaim = false,
-            cutoutColor = c.bg,
-            size = 22.dp,
-        )
+        if (showAssignee) {
+            Spacer(Modifier.width(10.dp))
+            IssueAvatarWithClaim(
+                member = issue.assigneeId?.let { view.members[it] },
+                hasActiveClaim = false,
+                cutoutColor = c.bg,
+                size = 22.dp,
+            )
+        }
     }
 }

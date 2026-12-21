@@ -59,6 +59,7 @@ fun LazyListScope.dailyIssueListItems(
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
     upcoming: Map<String, UpcomingIssue> = emptyMap(),
     onOpenRecurring: (projectId: String, id: String) -> Unit = { _, _ -> },
+    showAssignee: Boolean = true,
 ) {
     var hasEmittedSection = false
 
@@ -92,6 +93,7 @@ fun LazyListScope.dailyIssueListItems(
                 onLongPress = onIssueLongPress,
                 onToggleDone = { actions.toggleDone(issue, view, me) },
                 onOpenDateSheet = { actions.openDateSheet(issue.key) },
+                showAssignee = showAssignee,
             )
         }
     }
@@ -128,7 +130,7 @@ fun LazyListScope.dailyIssueListItems(
         ) { issue ->
             val row = upcoming[issue.key]
             if (row != null) {
-                DailyUpcomingRow(row, view, today, showProjectIconOnOpen, onOpenRecurring)
+                DailyUpcomingRow(row, view, today, showProjectIconOnOpen, showAssignee, onOpenRecurring)
                 return@items
             }
             DailySwipeRow(
@@ -143,6 +145,7 @@ fun LazyListScope.dailyIssueListItems(
                 highlighted = issue.key == highlightedIssueKey,
                 completingTarget = actions.completing[issue.key],
                 folding = issue.key in actions.folding,
+                showAssignee = showAssignee,
                 onClick = { onOpenIssue(issue.key) },
                 onLongPress = onIssueLongPress,
                 onToggleDone = { actions.toggleDone(issue, view, me) },
@@ -205,6 +208,7 @@ fun LazyListScope.dailyIssueListItems(
                     highlighted = issue.key == highlightedIssueKey,
                     completingTarget = actions.completing[issue.key],
                     folding = issue.key in actions.folding,
+                    showAssignee = showAssignee,
                     onClick = { onOpenIssue(issue.key) },
                     onLongPress = onIssueLongPress,
                     onToggleDone = { actions.toggleDone(issue, view, me) },

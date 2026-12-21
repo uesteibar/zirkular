@@ -228,6 +228,8 @@ fun IssueRowItem(
     dueLabel: String? = null,
     dueOverdue: Boolean = false,
     dimmed: Boolean = false,
+    showRecurring: Boolean = false,
+    showAssignee: Boolean = true,
 ) {
     val c = Zk.colors
     val haptic = LocalHapticFeedback.current
@@ -323,12 +325,21 @@ fun IssueRowItem(
             if (showProjectIcon) {
                 ZkProjectIcon(project = project, size = 12.dp, tint = c.t3)
             }
-            ZkText(
-                text = issue.title,
-                modifier = Modifier.weight(1f),
-                style = Zk.type.body,
-                color = if (dimmed) c.t3 else c.t1,
-            )
+            Row(
+                Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ZkText(
+                    text = issue.title,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = Zk.type.body,
+                    color = if (dimmed) c.t3 else c.t1,
+                )
+                if (showRecurring) {
+                    ZkIcon(ZkIcons.Repeat, tint = c.t3, size = 13.dp, contentDescription = "Recurring")
+                }
+            }
             if (parentTitle != null) {
                 ZkText(
                     text = "› $parentTitle",
@@ -356,12 +367,14 @@ fun IssueRowItem(
             if (waiting != null) {
                 WaitingMark(waiting, view.members[waiting.who]?.short, compact = true)
             }
-            IssueAvatarWithClaim(
-                member = assignee,
-                hasActiveClaim = hasActiveClaim,
-                cutoutColor = c.bg,
-                size = 22.dp,
-            )
+            if (showAssignee) {
+                IssueAvatarWithClaim(
+                    member = assignee,
+                    hasActiveClaim = hasActiveClaim,
+                    cutoutColor = c.bg,
+                    size = 22.dp,
+                )
+            }
         }
     }
 }

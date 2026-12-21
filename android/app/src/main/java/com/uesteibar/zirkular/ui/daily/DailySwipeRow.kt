@@ -72,6 +72,7 @@ fun DailySwipeRow(
     highlighted: Boolean,
     completingTarget: String?,
     folding: Boolean,
+    showAssignee: Boolean = true,
     onClick: () -> Unit,
     onLongPress: ((CtxMenuAnchor) -> Unit)?,
     onToggleDone: () -> Unit,
@@ -192,6 +193,8 @@ fun DailySwipeRow(
                     dueLabel = dueLabel,
                     dueOverdue = dueOverdue,
                     dimmed = dimmed,
+                    showRecurring = issue.recurrenceId != null,
+                    showAssignee = showAssignee,
                 )
             }
         }

@@ -247,6 +247,7 @@ fun MyIssuesScreen(
                     onIssueLongPress = onIssueLongPress,
                     upcoming = upcomingByKey,
                     onOpenRecurring = onOpenRecurring,
+                    showAssignee = false,
                 )
             }
             DailyActionOverlays(
