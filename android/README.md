@@ -41,6 +41,28 @@ goes unused.
 Cleartext HTTP is allowed for any host, because Zirkular servers usually run on a private network over
 plain HTTP.
 
+## Push
+
+A push says an agent needs you. FCM carries it, sealed for this phone (RFC 8291, `aes128gcm`), so Google sees
+nothing readable and opening it needs no network. The server sends through its relay; the phone registers there
+and then tells the server the relay endpoint and its public key (`PUT /api/devices/current/push`).
+
+- **Build values.** The public repository holds no Firebase file. Gradle fills `BuildConfig` from
+  `~/.config/zirkular/google-services.json` (or the file named by `ZIRKULAR_GOOGLE_SERVICES_JSON`), and each
+  `ZIRKULAR_FIREBASE_PROJECT_ID`, `_APPLICATION_ID`, `_API_KEY`, `_SENDER_ID` variable wins over the file.
+  `ZIRKULAR_PUSH_RELAY_URL` (an environment variable or a Gradle property) is the relay. A build without all five
+  has push off, and the Notifications section says "Push is not available in this build". There is no
+  google-services Gradle plugin: `PushHub.initFirebase()` starts Firebase from those values.
+- **Keys.** The P-256 key pair and the 16-byte auth secret are made on the phone. The private key is sealed with
+  an Android Keystore AES key (`zirkular.push`). Sign-out and a 401 delete them.
+- **Registration** runs on turning push on, on `onNewToken`, on app start when the endpoint is missing, and after
+  a new pairing.
+- **Showing.** One notification per issue (tag = the issue key), under one summary. `clear` cancels it. A tap opens
+  `zirkular://issue/<KEY>` or `zirkular://request/<id>`.
+- **Debug builds** have a receiver for trying all this without FCM: `PUSH_TOKEN` sets the token the phone
+  registers, `PUSH_DELIVER` takes the sealed `data.p` of a push:
+  `adb shell am broadcast -a com.uesteibar.zirkular.debug.PUSH_DELIVER -n com.uesteibar.zirkular.debug/com.uesteibar.zirkular.push.DebugPushReceiver --es p <base64url>`.
+
 ## Theme and components
 
 `ui/theme` holds the tokens and `ui/components` the shared pieces. Screens use these and do not draw
