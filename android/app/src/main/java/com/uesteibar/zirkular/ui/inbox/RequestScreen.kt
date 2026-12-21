@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,7 +45,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -547,7 +551,7 @@ private fun BundleRequestPage(
     val sessionSent = remember(group.id) { mutableStateMapOf<String, Deferred<WriteResult<AgentRequest>>>() }
     // When each was sent: the receipt offers Undo only while every one of them can still be taken back.
     val sessionSentAt = remember(group.id) { mutableStateMapOf<String, Long>() }
-    var activeId by remember(group.id) {
+    var activeId by remember(group.id, requestedId) {
         mutableStateOf(
             if (rs.any { it.id == requestedId }) requestedId else openOf(rs).firstOrNull()?.id,
         )
@@ -680,6 +684,16 @@ private fun BundleRequestPage(
         }
 
         val scroll = rememberScrollState()
+        // The linked line can sit below the fold: bring it into view once, then leave the scroll to the reader.
+        val linkedLine = remember { BringIntoViewRequester() }
+        var revealed by rememberSaveable(requestedId) { mutableStateOf(false) }
+        LaunchedEffect(requestedId) {
+            if (!revealed) {
+                withFrameNanos {} // the lines have to be laid out before one can be scrolled to
+                linkedLine.bringIntoView()
+                revealed = true
+            }
+        }
         Column(
             Modifier
                 .weight(1f)
@@ -773,39 +787,41 @@ private fun BundleRequestPage(
             rs.forEach { lineReq ->
                 val expanded = activeId == lineReq.id
                 val lineDraft = uiState.drafts[lineReq.id] ?: remember(lineReq.id, lineReq.blocks) { initialDraft(lineReq) }
-                BundleLineRow(
-                    request = lineReq,
-                    expanded = expanded,
-                    draft = lineDraft,
-                    replica = r,
-                    meId = meId,
-                    now = now,
-                    canWrite = canWrite,
-                    sending = sendingId == lineReq.id,
-                    credentials = creds,
-                    api = api,
-                    ticketCache = ticketCache,
-                    mdLinks = mdLinks,
-                    onToggle = { activeId = if (expanded) null else lineReq.id },
-                    onDraftChange = { uiState.drafts[lineReq.id] = it },
-                    onDirectPickChoice = { blockId, optId ->
-                        val next = lineDraft.copy(values = lineDraft.values + (blockId to BlockValue.Choice(optId)))
-                        answerLineRequest(lineReq, toApiAnswerDraft(lineReq, next))
-                    },
-                    onSend = { answerLineRequest(lineReq, toApiAnswerDraft(lineReq, lineDraft)) },
-                    onDecide = { yes -> answerLineRequest(lineReq, toApiAnswerDraft(lineReq, lineDraft, approved = yes)) },
-                    onReopen = { reopenLine(lineReq) },
-                    onOpenMedia = { key, swipe ->
-                        val raw = mediaOf(lineReq)
-                        val items = if (swipe) {
-                            raw.map { m -> if (m is MediaItem.Compare && m.key == key) m.copy(initialSwipe = true) else m }
-                        } else {
-                            raw
-                        }
-                        val idx = items.indexOfFirst { it.key == key }.coerceAtLeast(0)
-                        if (items.isNotEmpty()) openMedia = OpenMedia(items, idx, lineReq)
-                    },
-                )
+                Box(if (lineReq.id == requestedId) Modifier.bringIntoViewRequester(linkedLine) else Modifier) {
+                    BundleLineRow(
+                        request = lineReq,
+                        expanded = expanded,
+                        draft = lineDraft,
+                        replica = r,
+                        meId = meId,
+                        now = now,
+                        canWrite = canWrite,
+                        sending = sendingId == lineReq.id,
+                        credentials = creds,
+                        api = api,
+                        ticketCache = ticketCache,
+                        mdLinks = mdLinks,
+                        onToggle = { activeId = if (expanded) null else lineReq.id },
+                        onDraftChange = { uiState.drafts[lineReq.id] = it },
+                        onDirectPickChoice = { blockId, optId ->
+                            val next = lineDraft.copy(values = lineDraft.values + (blockId to BlockValue.Choice(optId)))
+                            answerLineRequest(lineReq, toApiAnswerDraft(lineReq, next))
+                        },
+                        onSend = { answerLineRequest(lineReq, toApiAnswerDraft(lineReq, lineDraft)) },
+                        onDecide = { yes -> answerLineRequest(lineReq, toApiAnswerDraft(lineReq, lineDraft, approved = yes)) },
+                        onReopen = { reopenLine(lineReq) },
+                        onOpenMedia = { key, swipe ->
+                            val raw = mediaOf(lineReq)
+                            val items = if (swipe) {
+                                raw.map { m -> if (m is MediaItem.Compare && m.key == key) m.copy(initialSwipe = true) else m }
+                            } else {
+                                raw
+                            }
+                            val idx = items.indexOfFirst { it.key == key }.coerceAtLeast(0)
+                            if (items.isNotEmpty()) openMedia = OpenMedia(items, idx, lineReq)
+                        },
+                    )
+                }
                 ZkDivider()
             }
 
