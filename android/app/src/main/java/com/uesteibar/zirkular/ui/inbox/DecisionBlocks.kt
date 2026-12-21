@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,9 +79,11 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlin.math.abs
 
 private val PRETTY_JSON = Json { prettyPrint = true; explicitNulls = false }
+
+/** Room at each end of a slider track, so a thumb at either end is drawn whole. */
+private val SLIDER_PAD = 14.dp
 
 /** View blocks of a request (`text`, `image`, `compare`, `demo`), in order. */
 @Composable
@@ -872,6 +875,7 @@ private fun RangeControl(
             hi = hi,
             min = block.min,
             max = block.max,
+            step = step,
             suggested = sug,
             enabled = enabled,
             onRangeChange = { a, z -> put(a, z) },
@@ -940,6 +944,7 @@ private fun DualSlider(
     hi: Double,
     min: Double,
     max: Double,
+    step: Double,
     suggested: Pair<Double, Double>?,
     enabled: Boolean,
     onRangeChange: (Double, Double) -> Unit,
@@ -951,34 +956,53 @@ private fun DualSlider(
     val sugF = suggested?.let {
         ((it.first - min) / span).toFloat().coerceIn(0f, 1f) to ((it.second - min) / span).toFloat().coerceIn(0f, 1f)
     }
-    var draggingLo by remember { mutableStateOf(true) }
+    // The gesture outlives each value it sets: keyed on the values, it would restart after the first step.
+    val range by rememberUpdatedState(lo to hi)
+    val onRange by rememberUpdatedState(onRangeChange)
+    var handle by remember { mutableStateOf(RangeHandle.Lo) }
+
+    fun moveTo(x: Float, width: Float, pad: Float, pick: Boolean) {
+        val v = sliderValueAt(x, width, pad, min, max)
+        val (a, z) = range
+        if (pick) handle = nearestHandle(v, a, z)
+        val (nextLo, nextHi) = moveHandle(handle, v, a, z, min, max, step)
+        if (nextLo != a || nextHi != z) onRange(nextLo, nextHi)
+    }
 
     Box(
         Modifier
             .fillMaxWidth()
             .height(36.dp)
-            .pointerInput(lo, hi, min, max, enabled) {
+            .pointerInput(min, max, step, enabled) {
                 if (!enabled) return@pointerInput
+                detectTapGestures { offset ->
+                    moveTo(offset.x, size.width.toFloat(), SLIDER_PAD.toPx(), pick = true)
+                }
+            }
+            .pointerInput(min, max, step, enabled) {
+                if (!enabled) return@pointerInput
+                // Stacked handles give up the one the finger first moves toward; after that a drag keeps
+                // its handle, which stops at the other one instead of handing the finger over.
+                var stacked = false
                 detectHorizontalDragGestures(
                     onDragStart = { start ->
-                        val pad = 14.dp.toPx()
-                        val usable = (size.width - pad * 2).coerceAtLeast(1f)
-                        val f = ((start.x - pad) / usable).coerceIn(0f, 1f)
-                        draggingLo = abs(f - loF) <= abs(f - hiF)
+                        val v = sliderValueAt(start.x, size.width.toFloat(), SLIDER_PAD.toPx(), min, max)
+                        stacked = range.first == range.second
+                        handle = nearestHandle(v, range.first, range.second)
                     },
-                    onHorizontalDrag = { change, _ ->
+                    onHorizontalDrag = { change, dx ->
                         change.consume()
-                        val pad = 14.dp.toPx()
-                        val usable = (size.width - pad * 2).coerceAtLeast(1f)
-                        val f = ((change.position.x - pad) / usable).coerceIn(0f, 1f)
-                        val v = min + f * span
-                        if (draggingLo) onRangeChange(minOf(v, hi), hi) else onRangeChange(lo, maxOf(v, lo))
+                        if (stacked && dx != 0f) {
+                            handle = if (dx > 0f) RangeHandle.Hi else RangeHandle.Lo
+                            stacked = false
+                        }
+                        moveTo(change.position.x, size.width.toFloat(), SLIDER_PAD.toPx(), pick = false)
                     },
                 )
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val pad = 14.dp.toPx()
+            val pad = SLIDER_PAD.toPx()
             val cy = size.height / 2f
             val trackW = (size.width - pad * 2).coerceAtLeast(1f)
             val trackH = 4.dp.toPx()

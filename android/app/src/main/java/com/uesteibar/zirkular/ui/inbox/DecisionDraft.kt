@@ -8,6 +8,7 @@ import com.uesteibar.zirkular.ui.icons.ZkIcons
 import kotlinx.serialization.json.JsonObject
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.round
 
@@ -235,6 +236,44 @@ fun snapDouble(n: Double, step: Double, from: Double): Double {
     // Avoid IEEE-754 trailing dust like 0.30000000000000004.
     val scale = 1e9
     return round(snapped * scale) / scale
+}
+
+/** The value under a finger at [x] on a slider track [width] wide with [pad] of padding at each end. */
+fun sliderValueAt(x: Float, width: Float, pad: Float, min: Double, max: Double): Double {
+    val usable = (width - pad * 2).coerceAtLeast(1f)
+    val f = ((x - pad) / usable).coerceIn(0f, 1f)
+    return min + f * (max - min)
+}
+
+enum class RangeHandle { Lo, Hi }
+
+/** The handle a touch at [v] takes: the nearer one; stacked handles go the way the finger is from them. */
+fun nearestHandle(v: Double, lo: Double, hi: Double): RangeHandle {
+    val toLo = abs(v - lo)
+    val toHi = abs(v - hi)
+    return when {
+        toLo < toHi -> RangeHandle.Lo
+        toHi < toLo -> RangeHandle.Hi
+        v > hi -> RangeHandle.Hi
+        else -> RangeHandle.Lo
+    }
+}
+
+/** The range after [handle] moves to [v]: snapped to the step, inside the bounds, never past the other handle. */
+fun moveHandle(
+    handle: RangeHandle,
+    v: Double,
+    lo: Double,
+    hi: Double,
+    min: Double,
+    max: Double,
+    step: Double,
+): Pair<Double, Double> {
+    val snapped = clampDouble(snapDouble(v, step, min), min, max)
+    return when (handle) {
+        RangeHandle.Lo -> minOf(snapped, hi) to hi
+        RangeHandle.Hi -> lo to maxOf(snapped, lo)
+    }
 }
 
 data class RequestKind(val label: String, val icon: ImageVector)
