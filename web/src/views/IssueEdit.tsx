@@ -4,6 +4,7 @@ import { useTextAutosave } from '../editor/useTextAutosave'
 import type { Issue } from '../replica/types'
 import { useAutoGrow } from '../ui/autogrow'
 import { Rich } from '../ui/rich'
+import { Clamp, DESCRIPTION_LINES } from '../ui/Clamp'
 import { DESCRIPTION_PLACEHOLDER } from '../editor/placeholder'
 
 const KEY_ENTER = 'Enter'
@@ -103,8 +104,10 @@ export function DescriptionEdit({ issue }: { issue: Issue }) {
     return () => cancel(id)
   }, [])
   return (
-    <Suspense fallback={<StaticDescription issue={issue} />}>
-      <LazyDescriptionEdit issue={issue} />
-    </Suspense>
+    <Clamp lines={DESCRIPTION_LINES} className="clamp-desc">
+      <Suspense fallback={<StaticDescription issue={issue} />}>
+        <LazyDescriptionEdit issue={issue} />
+      </Suspense>
+    </Clamp>
   )
 }

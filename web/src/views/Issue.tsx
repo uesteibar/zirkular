@@ -8,6 +8,7 @@ import type { CommentPayload, Issue as IssueT, LinkKind, LogEvent } from '../rep
 import { Sep, Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
 import { copyText } from '../ui/clipboard'
+import { Clamp, COMMENT_LINES } from '../ui/Clamp'
 import { Icon, StatusIcon } from '../ui/icons'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { openMenu } from '../ui/menu'
@@ -292,8 +293,13 @@ function ForYouTag() {
 function jumpToComment(id: string) {
   const el = document.getElementById(COMMENT_ID_PREFIX + id)
   if (!el) return
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  scrollToCard(el, 'smooth')
   flashCard(el)
+}
+
+/** Centres a card, or shows its top when it is taller than most of the screen. It never opens a cut comment. */
+function scrollToCard(el: HTMLElement, behavior: ScrollBehavior) {
+  el.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.7 ? 'start' : 'center', behavior })
 }
 
 /** One line on a reply: who it answers and the start of that comment. A comment the replica lacks shows no link. */
@@ -349,7 +355,9 @@ function CommentCard({ ev }: { ev: LogEvent }) {
         </div>
         <div className="card-b">
           {p.reply_to && <ReplyQuote replyTo={p.reply_to} author={original?.actor ?? p.reply_to_author ?? ''} original={original} />}
-          <Rich text={p.body} />
+          <Clamp lines={COMMENT_LINES}>
+            <Rich text={p.body} />
+          </Clamp>
           <CommentFiles comment={p.id} body={p.body} />
         </div>
       </div>
@@ -539,7 +547,7 @@ function useForYouFlash(forYou: ForYou | null, flash: number, history: LogEvent[
       const newest = at(forYou.newest)
       if (!newest) return
       done.current = flash
-      newest.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' })
+      scrollToCard(newest, reducedMotion() ? 'auto' : 'smooth')
       const hits = [...forYou.comments].map(at)
       if (forYou.description) hits.push(at(null))
       for (const el of hits) if (el) flashCard(el)

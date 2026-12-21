@@ -129,3 +129,16 @@ button.quote:focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-r
 @media (prefers-reduced-motion:reduce){.composer-box,.send{transition:none}}
 .crumb-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:760px){.crumb .crumb-proj{max-width:42vw}.issue-ref-title{max-width:18ch}}
+
+/* ── Read all: a long description or comment is cut at a line limit (ui/Clamp.tsx) ── */
+.clamp{--clamp-surface:var(--bg)}
+.clamp-desc{font-size:var(--fs-lg);line-height:1.65}
+.clamp-box{position:relative;overflow:hidden}
+.clamp-box.moving{transition:max-height .22s var(--ease)}
+.clamp-fade{position:absolute;left:0;right:0;bottom:0;height:3.2em;background:linear-gradient(rgba(255,255,255,0),var(--clamp-surface) 85%);pointer-events:none;transition:opacity .22s var(--ease)}
+.clamp-fade.off{opacity:0}
+.clamp-ctl{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:2px 0;color:var(--t2);font-size:var(--fs-md);font-weight:500;line-height:20px;cursor:pointer}
+.clamp-ctl:hover{color:var(--t1);text-decoration:underline;text-underline-offset:2px}
+.clamp-ctl:focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-radius:2px}
+.clamp-ctl .i{width:12px;height:12px}
+@media (prefers-reduced-motion:reduce){.clamp-box.moving,.clamp-fade{transition:none}}
