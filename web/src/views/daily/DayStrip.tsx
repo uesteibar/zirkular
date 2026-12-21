@@ -1,0 +1,256 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { dueLong } from '../../ui/dueDate'
+import { Icon } from '../../ui/icons'
+import { reducedMotion } from '../../ui/state'
+import { addDays, dayTitle, mondayOf, monthOfWeek, shiftMonth, shortDay, type MonthView } from './days'
+
+const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const EASE = 'cubic-bezier(.22,1,.36,1)'
+/** A new week or month comes in from the side it lies on. */
+const SLIDE_PX = 36
+const SLIDE_MS = 240
+/** A day picked in the open month: the puck reaches it, then the month folds to its week. */
+const FOLD_AFTER_MS = 170
+/** How far the handle must be dragged to open or fold the month. */
+const GRAB_PX = 24
+/** How far the week must be swiped to change it; below this it springs back. */
+const SWIPE_PX = 50
+/** A press that moves less than this is still a click. */
+const CLICK_SLOP_PX = 6
+/** While swiping, the week follows the finger at this rate and fades. */
+const SWIPE_FOLLOW = 0.6
+const SWIPE_FADE_PX = 300
+const SWIPE_MIN_OPACITY = 0.4
+
+type Shown = { week: string; grid: MonthView; slide: number; dir: number }
+
+const show = (week: string, slide: number, dir: number): Shown => ({ week, grid: monthOfWeek(week), slide, dir })
+const indexIn = (grid: MonthView, day: string) => Math.round((Date.parse(day) - Date.parse(grid.start)) / 86_400_000)
+const inGrid = (grid: MonthView, day: string) => {
+  const k = indexIn(grid, day)
+  return k >= 0 && k < grid.rows * 7
+}
+const sign = (n: number) => (n > 0 ? 1 : n < 0 ? -1 : 0)
+
+type Props = {
+  day: string
+  today: string
+  /** Days with an open issue due, and today when something is overdue: they carry a dot. */
+  marked: Set<string>
+  onPick: (day: string) => void
+}
+
+/**
+ * The Daily header: the day's name, a week strip Monday first, and the month it opens into.
+ * The selected day is a black puck that slides between cells; the arrows page weeks, or months when open.
+ */
+export function DayStrip({ day, today, marked, onPick }: Props) {
+  const [shown, setShown] = useState<Shown>(() => show(mondayOf(day), 0, 0))
+  const [open, setOpen] = useState(false)
+  const [seen, setSeen] = useState(day)
+  const grid = useRef<HTMLDivElement>(null)
+  const foldTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const swipe = useRef<{ x: number; dx: number; id: number } | null>(null)
+  const swiped = useRef(false)
+  const grab = useRef<{ y: number; moved: boolean } | null>(null)
+
+  // The day moved by itself (keys, Today, midnight, a pick): bring its week or month into view.
+  if (seen !== day) {
+    setSeen(day)
+    const visible = open ? inGrid(shown.grid, day) : mondayOf(day) === shown.week
+    if (!visible) setShown(show(mondayOf(day), shown.slide + 1, sign(Date.parse(day) - Date.parse(seen))))
+  }
+
+  useLayoutEffect(() => {
+    if (!shown.dir || !grid.current || reducedMotion()) return
+    grid.current.animate(
+      [
+        { opacity: 0, translate: `${shown.dir * SLIDE_PX}px 0` },
+        { opacity: 1, translate: '0 0' },
+      ],
+      { duration: SLIDE_MS, easing: EASE },
+    )
+  }, [shown.slide, shown.dir])
+  useLayoutEffect(() => () => clearTimeout(foldTimer.current), [])
+
+  const page = (by: number) => {
+    clearTimeout(foldTimer.current)
+    const week = open ? shiftMonth(shown.week, by) : addDays(shown.week, 7 * by)
+    setShown(show(week, shown.slide + 1, by))
+  }
+  const fold = (to: boolean) => {
+    clearTimeout(foldTimer.current)
+    setOpen(to)
+  }
+  const pick = (d: string) => {
+    if (swiped.current) return
+    onPick(d)
+    if (!open) return
+    // The puck slides to the day first; then the month folds to that week, which is in this same grid.
+    foldTimer.current = setTimeout(() => {
+      setShown((s) => ({ ...s, week: mondayOf(d) }))
+      setOpen(false)
+    }, FOLD_AFTER_MS)
+  }
+
+  const { grid: g } = shown
+  const row = Math.round(indexIn(g, shown.week) / 7)
+  const k = indexIn(g, day)
+  const puckIn = inGrid(g, day)
+  const puck: CSSProperties = {
+    left: `calc(${puckIn ? k % 7 : 0} * 100% / 7)`,
+    top: `calc(var(--rh) * ${puckIn ? Math.floor(k / 7) : 0})`,
+    opacity: puckIn ? 1 : 0,
+  }
+
+  const onSwipeDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (open || e.button !== 0) return
+    swipe.current = { x: e.clientX, dx: 0, id: e.pointerId }
+    swiped.current = false
+  }
+  const onSwipeMove = (e: PointerEvent<HTMLDivElement>) => {
+    const s = swipe.current
+    const el = grid.current
+    if (!s || !el || s.id !== e.pointerId) return
+    s.dx = e.clientX - s.x
+    if (Math.abs(s.dx) <= CLICK_SLOP_PX) return
+    if (!swiped.current) e.currentTarget.setPointerCapture(e.pointerId)
+    swiped.current = true
+    el.style.transition = 'none'
+    el.style.translate = `${s.dx * SWIPE_FOLLOW}px 0`
+    el.style.opacity = String(Math.max(SWIPE_MIN_OPACITY, 1 - Math.abs(s.dx) / SWIPE_FADE_PX))
+  }
+  const onSwipeEnd = () => {
+    const s = swipe.current
+    swipe.current = null
+    const el = grid.current
+    if (!s || !el) return
+    el.style.transition = ''
+    el.style.translate = ''
+    el.style.opacity = ''
+    if (Math.abs(s.dx) > SWIPE_PX) page(s.dx < 0 ? 1 : -1)
+    // The click that ends a swipe must not pick the day under the pointer.
+    setTimeout(() => (swiped.current = false))
+  }
+
+  const onGrabDown = (e: PointerEvent<HTMLButtonElement>) => {
+    grab.current = { y: e.clientY, moved: false }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onGrabMove = (e: PointerEvent<HTMLButtonElement>) => {
+    const d = grab.current
+    if (!d) return
+    const dy = e.clientY - d.y
+    if (Math.abs(dy) > CLICK_SLOP_PX) d.moved = true
+    if (dy > GRAB_PX && !open) fold(true)
+    if (dy < -GRAB_PX && open) fold(false)
+  }
+  const onGrabUp = () => {
+    const d = grab.current
+    grab.current = null
+    if (d && !d.moved) fold(!open)
+  }
+
+  const away = day !== today
+  const title = dayTitle(day, today)
+  // Today, Tomorrow and Yesterday carry their date beside them; any other day is its date already.
+  const date = shortDay(day, today)
+  return (
+    <div className="calwrap">
+      <div className="cal-top">
+        {open ? (
+          <span className="ttl">
+            {MONTHS[g.month]} {g.year}
+          </span>
+        ) : (
+          <>
+            <span className="ttl">{title}</span>
+            {title !== date && <span className="sub">{date}</span>}
+          </>
+        )}
+        <span className="grow" />
+        {away && (
+          <button className="btn cal-today" onClick={() => onPick(today)}>
+            Today
+          </button>
+        )}
+        <button className="icon-btn cal-nav" onClick={() => page(-1)} aria-label={open ? 'Previous month' : 'Previous week'} data-tip={open ? 'Previous month' : 'Previous week'}>
+          <Icon name="chevron-left" />
+        </button>
+        <button className="icon-btn cal-nav" onClick={() => page(1)} aria-label={open ? 'Next month' : 'Next week'} data-tip={open ? 'Next month' : 'Next week'}>
+          <Icon name="chevron-right" />
+        </button>
+      </div>
+      <div className="cal-body">
+        <div className="cal-wd" aria-hidden>
+          {WEEKDAYS.map((w, i) => (
+            <span key={i}>{w}</span>
+          ))}
+        </div>
+        <div
+          className="cal-vp"
+          style={{ height: `calc(var(--rh) * ${open ? g.rows : 1})` }}
+          onPointerDown={onSwipeDown}
+          onPointerMove={onSwipeMove}
+          onPointerUp={onSwipeEnd}
+          onPointerCancel={onSwipeEnd}
+        >
+          <div
+            key={shown.slide}
+            ref={grid}
+            className="cal-grid"
+            role="grid"
+            aria-label={`${MONTHS[g.month]} ${g.year}`}
+            style={{ transform: `translateY(calc(var(--rh) * ${open ? 0 : -row}))` }}
+          >
+            <span className="puck" style={puck} aria-hidden>
+              <i />
+            </span>
+            {Array.from({ length: g.rows * 7 }, (_, i) => {
+              const d = addDays(g.start, i)
+              const cls = [
+                'cday',
+                d === day && 'on',
+                d === today && 'today',
+                d < today && 'past',
+                Number(d.slice(5, 7)) - 1 !== g.month && 'out',
+                marked.has(d) && 'has',
+              ]
+              return (
+                <button
+                  key={d}
+                  className={cls.filter(Boolean).join(' ')}
+                  data-day={d}
+                  aria-label={dueLong(d)}
+                  aria-pressed={d === day}
+                  tabIndex={open || Math.floor(i / 7) === row ? 0 : -1}
+                  onClick={() => pick(d)}
+                >
+                  <span className="dn">{Number(d.slice(8))}</span>
+                  <span className="dot" />
+                </button>
+              )
+            })}
+          </div>
+        </div>
+        <button
+          className="grab"
+          aria-label={open ? 'Fold to the week' : 'Open the month'}
+          aria-expanded={open}
+          data-tip={open ? 'Fold to the week' : 'Open the month'}
+          onPointerDown={onGrabDown}
+          onPointerMove={onGrabMove}
+          onPointerUp={onGrabUp}
+          onPointerCancel={() => (grab.current = null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              fold(!open)
+            }
+          }}
+        />
+      </div>
+    </div>
+  )
+}

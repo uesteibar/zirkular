@@ -5,32 +5,46 @@ import { Icon } from '../ui/icons'
 import { Av } from '../ui/people'
 import { openMenu, type MenuItem } from '../ui/menu'
 import { PopoverButton } from '../ui/popover'
-import { useUi, type Layout } from '../ui/state'
+import { pageLayouts, useDailyGroup, useLayout, useUi, type Layout } from '../ui/state'
 import { ALL_GROUPINGS, ALL_SCOPE, GROUPINGS, GROUPING_LABEL, type Grouping } from './board/lanes'
 import { doneKey, canceledKey } from './board/lanes'
+import { DAILY_GROUPINGS, DAILY_GROUPING_LABEL } from './daily/grouping'
 import { FILTER_KINDS, hasFilters, NO_FILTERS, NONE, useFilters, type FilterKind } from './filters'
 
 const LAYOUTS: { id: Layout; icon: string; label: string }[] = [
   { id: 'list', icon: 'list', label: 'List' },
   { id: 'board', icon: 'kanban', label: 'Board' },
+  { id: 'daily', icon: 'calendar-check', label: 'Daily' },
 ]
 
 const FILTER_MENU_SIG = 'filter'
 const KIND_SEPARATOR = ':'
 const KIND_GROUP: Record<FilterKind, string> = { epic: 'Epic', assignee: 'Assignee', label: 'Label' }
 
-/** The Display button: layout, board rows and the Done and Canceled settings, the things that exist. */
-export function DisplayButton({ scope, onEpic }: { scope: string; onEpic: boolean }) {
+type DisplayProps = {
+  /** Where the Done, Canceled and lane state live: a project (with its epic), `all` or `my`. */
+  scope: string
+  /** Whose layout it sets: a project's id (its epic tabs share it), `all` or `my`. */
+  page: string
+  onEpic: boolean
+  /** My issues lists every issue of mine, so the sub-issue switch has nothing to do there. */
+  noSubIssues?: boolean
+}
+
+/** The Display button: layout, board rows or Daily grouping, and the Done and Canceled settings, the things that exist. */
+export function DisplayButton(props: DisplayProps) {
   return (
     <PopoverButton icon="sliders-horizontal" label="Display" title="Display">
-      {() => <DisplayPanel scope={scope} onEpic={onEpic} />}
+      {() => <DisplayPanel {...props} />}
     </PopoverButton>
   )
 }
 
-function DisplayPanel({ scope, onEpic }: { scope: string; onEpic: boolean }) {
-  const layout = useUi((s) => s.layout)
+function DisplayPanel({ scope, page, onEpic, noSubIssues }: DisplayProps) {
+  const layout = useLayout(page)
   const setLayout = useUi((s) => s.setLayout)
+  const dailyGroup = useDailyGroup(page)
+  const offered = LAYOUTS.filter((l) => pageLayouts(page).includes(l.id))
   const onAll = scope === ALL_SCOPE
   const groupBy = useUi((s) => (onAll ? s.groupByAll : s.groupBy))
   const setGroupBy = useUi((s) => (onAll ? s.setGroupByAll : s.setGroupBy))
@@ -42,8 +56,8 @@ function DisplayPanel({ scope, onEpic }: { scope: string; onEpic: boolean }) {
   return (
     <div className="disp">
       <div className="disp-layout" role="radiogroup" aria-label="Layout">
-        {LAYOUTS.map((l) => (
-          <button key={l.id} role="radio" aria-checked={layout === l.id} className={layout === l.id ? 'on' : ''} onClick={() => setLayout(l.id)}>
+        {offered.map((l) => (
+          <button key={l.id} role="radio" aria-checked={layout === l.id} className={layout === l.id ? 'on' : ''} onClick={() => setLayout(page, l.id)}>
             <Icon name={l.icon} />
             {l.label}
           </button>
@@ -61,10 +75,31 @@ function DisplayPanel({ scope, onEpic }: { scope: string; onEpic: boolean }) {
           </div>
         </div>
       )}
+      {layout === 'daily' && (
+        <div className="disp-row">
+          <span>Grouping</span>
+          <div className="disp-opts" role="radiogroup" aria-label="Grouping">
+            {DAILY_GROUPINGS.map((g) => (
+              <button
+                key={g}
+                role="radio"
+                aria-checked={dailyGroup === g}
+                className={dailyGroup === g ? 'on' : ''}
+                onClick={() => useUi.getState().setDailyGroup(page, g)}
+              >
+                {DAILY_GROUPING_LABEL[g]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="disp-sep" />
       <Switch label="Show done issues" on={done} onChange={() => useUi.getState().toggleDone(doneKey(scope))} />
-      <Switch label="Show canceled issues" on={canceled} onChange={() => useUi.getState().toggleCanceled(canceledKey(scope))} />
-      <Switch label="Show sub-issues" on={subs} onChange={() => useUi.getState().toggleSubIssues()} />
+      {/* Daily never lists canceled issues. */}
+      {layout !== 'daily' && (
+        <Switch label="Show canceled issues" on={canceled} onChange={() => useUi.getState().toggleCanceled(canceledKey(scope))} />
+      )}
+      {!noSubIssues && <Switch label="Show sub-issues" on={subs} onChange={() => useUi.getState().toggleSubIssues()} />}
     </div>
   )
 }

@@ -3,8 +3,9 @@ import { issuesOf } from '../replica/select'
 import { useReplica } from '../replica/store'
 import { useSession } from '../session'
 import { NewIssueButton, Topbar } from '../shell/Topbar'
-import { useUi } from '../ui/state'
+import { ALL_PAGE, useLayout, useUi } from '../ui/state'
 import { Board } from './board/Board'
+import { Daily } from './daily/Daily'
 import { ALL_SCOPE, laneDefs } from './board/lanes'
 import { applyFilters, NO_FILTERS, useFilters, usePageSubIssues } from './filters'
 import { useFlash } from './flash'
@@ -14,7 +15,7 @@ import { DisplayButton, FilterButton, FilterChips } from './ViewControls'
 /** Every project in one board or list, the projects as lanes (board) or groups (list). */
 export function AllProjects() {
   const me = useSession((s) => s.member!.id)
-  const layout = useUi((s) => s.layout)
+  const layout = useLayout(ALL_PAGE)
   const by = useUi((s) => s.groupByAll)
   const view = useReplica((s) => s.view)
   const everyIssue = useReplica(useShallow((s) => issuesOf(s.view)))
@@ -27,7 +28,7 @@ export function AllProjects() {
       <div className="view-head">
         <div className="view-ctl">
           <FilterButton scope={ALL_SCOPE} noEpics />
-          <DisplayButton scope={ALL_SCOPE} onEpic />
+          <DisplayButton scope={ALL_SCOPE} page={ALL_PAGE} onEpic />
         </div>
       </div>
       <FilterChips scope={ALL_SCOPE} noEpics />
@@ -41,6 +42,16 @@ export function AllProjects() {
         <div className="content boardc">
           {viewHead}
           {issues.length ? <Board scope={ALL_SCOPE} issues={issues} by={by} hideEpic={false} /> : <EmptyList />}
+        </div>
+      </>
+    )
+  if (layout === 'daily')
+    return (
+      <>
+        {topbar}
+        <div className="content dailyc">
+          {viewHead}
+          <Daily issues={issues} scope={ALL_SCOPE} page={ALL_PAGE} />
         </div>
       </>
     )

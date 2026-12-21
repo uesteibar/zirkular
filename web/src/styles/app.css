@@ -896,7 +896,7 @@ a.pick{text-decoration:none}
   .due-day{font-size:var(--fs-md)}
   .due-foot button{height:44px}
 }
-.disp-layout{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.disp-layout{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-bottom:8px}
 .disp-layout button{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:7px;height:32px;border:1px solid var(--line2);border-radius:16px;cursor:pointer;color:var(--t3);font-size:var(--fs-sm);font-weight:500;transition:background .15s var(--ease),border-color .15s var(--ease)}
 .disp-layout button:hover{background:var(--wash)}
 .disp-layout button.on{background:var(--hover);border-color:#b4b4bb;color:var(--t1)}

@@ -13,6 +13,7 @@ import './styles/backlog.css'
 import './styles/inboxGroup.css'
 import './styles/bundle.css'
 import './styles/requests.css'
+import './views/daily/daily.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

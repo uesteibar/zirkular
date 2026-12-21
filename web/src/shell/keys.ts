@@ -52,9 +52,10 @@ export function useGlobalKeys() {
         return
       }
       if (ui.palette || ui.connect || ui.newIssue || useMenu.getState().menu) return
-      if (mod && e.key.toLowerCase() === 'b' && here.current.startsWith('/project/')) {
+      const project = matchPath({ path: '/project/:id', end: false }, here.current)
+      if (mod && e.key.toLowerCase() === 'b' && project) {
         e.preventDefault()
-        ui.toggleLayout()
+        ui.toggleLayout(project.params.id!)
         return
       }
       const t = e.target as HTMLElement

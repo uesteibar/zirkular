@@ -1,0 +1,202 @@
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { updateIssue } from '../../replica/actions'
+import { projectsPersonalFirst } from '../../replica/personal'
+import { STATUS_LABEL } from '../../replica/select'
+import { useReplica } from '../../replica/store'
+import type { Issue, Status } from '../../replica/types'
+import { useSession } from '../../session'
+import { useDuePicker } from '../../ui/DueDatePicker'
+import { isoDay } from '../../ui/dueDate'
+import { Chevron, Icon, StatusIcon } from '../../ui/icons'
+import { useMenu } from '../../ui/menu'
+import { ProjectIcon } from '../../ui/ProjectIcon'
+import { useDailyGroup, useUi } from '../../ui/state'
+import { useNow } from '../../ui/time'
+import { showToast } from '../../ui/toast'
+import { doneKey } from '../board/lanes'
+import { pageKeysBlocked } from '../keyGuard'
+import { DailyRow } from './DailyRow'
+import { DayStrip } from './DayStrip'
+import { addDays, ALL_GROUP, dayIssues, dayTitle, groupDaily, openDays, statusBeforeDone, type DailyGroup } from './days'
+
+const KEY_PREV = 'ArrowLeft'
+const KEY_NEXT = 'ArrowRight'
+const KEY_TODAY = 't'
+const OVERDUE = 'overdue'
+
+type Props = {
+  issues: Issue[]
+  /** The list's scope: its filters and its "Show done issues" switch. */
+  scope: string
+  /** The page whose layout and grouping this is. */
+  page: string
+  hideEpic?: boolean
+}
+
+/**
+ * The Daily layout: one day's issues under a week strip that opens into the month. Today also lists what is
+ * overdue; the day's done issues fold into Completed when done issues are shown. Undated issues never show.
+ */
+export function Daily({ issues, scope, page, hideEpic }: Props) {
+  const now = useNow()
+  const today = isoDay(new Date(now))
+  // No pick follows today, so an open page rolls over at midnight.
+  const [picked, setPicked] = useState<string | null>(null)
+  const day = picked ?? today
+  const by = useDailyGroup(page)
+  const showDone = useUi((s) => !!s.doneOpen[doneKey(scope)])
+  const [completedOpen, setCompletedOpen] = useState(false)
+  // Rows on their way out keep their place, as they were, until they have folded.
+  const [leaving, setLeaving] = useState<Record<string, { was: Issue; to: Status }>>({})
+  const me = useSession((s) => s.member!.id)
+  const projectOrder = useReplica(useShallow((s) => projectsPersonalFirst(s.view, me).map((p) => p.id)))
+
+  const pick = useCallback((d: string) => setPicked(d === isoDay(new Date()) ? null : d), [])
+  const step = useCallback((n: number) => setPicked((p) => addDays(p ?? isoDay(new Date()), n)), [])
+
+  useEffect(() => {
+    useUi.getState().setDailyDay(day)
+  }, [day])
+  useEffect(() => () => useUi.getState().setDailyDay(null), [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return
+      if (e.key !== KEY_PREV && e.key !== KEY_NEXT && e.key !== KEY_TODAY) return
+      const ui = useUi.getState()
+      const menuOpen = !!useMenu.getState().menu || !!useDuePicker.getState().open
+      const dialogOpen = !!(ui.newIssue || ui.palette || ui.connect)
+      if (pageKeysBlocked(e.target as HTMLElement | null, { menuOpen, dialogOpen })) return
+      e.preventDefault()
+      if (e.key === KEY_TODAY) setPicked(null)
+      else step(e.key === KEY_NEXT ? 1 : -1)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [step])
+
+  const shown = useMemo(() => (Object.keys(leaving).length ? issues.map((i) => leaving[i.key]?.was ?? i) : issues), [issues, leaving])
+  const list = useMemo(() => dayIssues(shown, day, today), [shown, day, today])
+  const marked = useMemo(() => openDays(issues, today), [issues, today])
+  const groups = useMemo(() => groupDaily(list.open, by, projectOrder), [list.open, by, projectOrder])
+
+  const toggle = useCallback((issue: Issue) => {
+    const key = issue.key
+    const from = issue.status
+    const to: Status = from === 'done' ? statusBeforeDone(useReplica.getState().view.history[key] ?? []) : 'done'
+    void updateIssue(key, { status: to })
+    // A write shows at once. A move that did not show was refused (an agent's issue) or taken over to ask first
+    // (a parent with open sub-issues, a note for Waiting): the row stays where it is.
+    if (useReplica.getState().view.issues[key]?.status !== to) return
+    setLeaving((l) => ({ ...l, [key]: { was: issue, to } }))
+    showToast(to === 'done' ? `Done · ${key}` : `${STATUS_LABEL[to]} · ${key}`, 'check', () => void updateIssue(key, { status: from }))
+  }, [])
+  const gone = useCallback((key: string) => {
+    setLeaving((l) => {
+      const { [key]: _, ...rest } = l
+      return rest
+    })
+  }, [])
+
+  const keyColumn = useMemo(
+    () => ({ '--keyw': `calc(${Math.max(4, ...shown.map((i) => i.key.length))}ch + 2px)` }) as CSSProperties,
+    [shown],
+  )
+  const rows = (items: Issue[], hideProject: boolean) =>
+    items.map((i) => (
+      <DailyRow
+        key={i.key}
+        issue={i}
+        today={today}
+        leaving={leaving[i.key]?.to ?? null}
+        onToggle={toggle}
+        onGone={gone}
+        hideProject={hideProject}
+        hideEpic={hideEpic}
+      />
+    ))
+  const byProject = by === 'project'
+  const nothing = !list.overdue.length && !list.open.length
+
+  return (
+    <>
+      <DayStrip day={day} today={today} marked={marked} onPick={pick} />
+      <div className="daily-list" id="list" style={keyColumn}>
+        {list.overdue.length > 0 && (
+          <section className="dgroup" data-group={OVERDUE}>
+            <div className="group-h">
+              <span className="group-fold">
+                <Icon name="calendar-x" size="sm" />
+                Overdue <span className="n">{list.overdue.length}</span>
+              </span>
+            </div>
+            <div className="drows">{rows(list.overdue, false)}</div>
+          </section>
+        )}
+        {groups.map((g) => (
+          <section className="dgroup" key={g.id} data-group={g.id}>
+            <GroupHeader group={g} by={by} dayName={dayTitle(day, today)} afterOverdue={list.overdue.length > 0} />
+            <div className="drows">{rows(g.issues, byProject)}</div>
+          </section>
+        ))}
+        {nothing && <NothingDue day={day} today={today} />}
+        {showDone && list.done.length > 0 && (
+          <section className="dgroup" data-group="completed">
+            <div className="group-h">
+              <button className="group-fold" aria-expanded={completedOpen} onClick={() => setCompletedOpen((o) => !o)}>
+                <Chevron open={completedOpen} small />
+                <StatusIcon status="done" />
+                Completed <span className="n">{list.done.length}</span>
+              </button>
+            </div>
+            {completedOpen && <div className="drows">{rows(list.done, false)}</div>}
+          </section>
+        )}
+      </div>
+    </>
+  )
+}
+
+function GroupHeader({ group, by, dayName, afterOverdue }: { group: DailyGroup; by: string; dayName: string; afterOverdue: boolean }) {
+  const project = useReplica((s) => (by === 'project' ? s.view.projects[group.id] : undefined))
+  // Ungrouped, the day's own issues need a name only when Overdue sits above them.
+  if (group.id === ALL_GROUP && !afterOverdue) return null
+  const n = <span className="n">{group.issues.length}</span>
+  return (
+    <div className="group-h">
+      <span className="group-fold">
+        {group.id === ALL_GROUP ? (
+          <>
+            <Icon name="calendar" size="sm" />
+            {dayName} {n}
+          </>
+        ) : project ? (
+          <>
+            <ProjectIcon id={project.id} size="sm" />
+            {project.name} {n}
+          </>
+        ) : (
+          <>
+            <StatusIcon status={group.id as Status} />
+            {STATUS_LABEL[group.id as Status]} {n}
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
+
+function NothingDue({ day, today }: { day: string; today: string }) {
+  const name = dayTitle(day, today)
+  const relative = [addDays(today, -1), today, addDays(today, 1)].includes(day)
+  return (
+    <div className="empty daily-empty">
+      <div>
+        <Icon name="calendar-check" />
+        <h2>{relative ? `Nothing due ${name.toLowerCase()}` : `Nothing due on ${name}`}</h2>
+        <p>Issues with this due date show here. New issue sets it for you.</p>
+      </div>
+    </div>
+  )
+}

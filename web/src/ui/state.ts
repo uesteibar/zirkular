@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { Status } from '../replica/types'
 import { ALL_GROUPINGS, GROUPINGS, type Grouping } from '../views/board/lanes'
 import { parseSidebarWidth, SIDEBAR_DEFAULT_WIDTH, type SidebarShape } from '../shell/sidebarWidth'
+import { DAILY_GROUPINGS, type DailyGrouping } from '../views/daily/grouping'
 
 export const MOBILE_MAX_WIDTH = 760
 export const isMobile = () => window.innerWidth <= MOBILE_MAX_WIDTH
@@ -22,13 +23,21 @@ export const usePhone = () => useSyncExternalStore(subscribePhone, isMobile)
 export const TL_ORDER_KEY = 'zk-tl'
 export type TimelineOrder = 'newest' | 'oldest'
 
+/** The layout each page shows is kept under `zk-layout:<page>`. The bare key held one layout for every page: it is now the default of a page with none of its own. */
 export const LAYOUT_KEY = 'zk-layout'
+/** How Daily groups a day, per page like the layout. */
+export const DAILY_GROUP_KEY = 'zk-daily-group'
+/** The pages that keep a layout: My issues, All projects, and each project by its id (its epic tabs share it). */
+export const MY_PAGE = 'my'
+export const ALL_PAGE = 'all'
 /** Whether project, epic and all-projects pages list sub-issues: one setting for every page. */
 export const SUBS_KEY = 'zk-subs'
 const SUBS_OFF = '0'
 export const GROUP_KEY = 'zk-group'
 export const GROUP_ALL_KEY = 'zk-group-all'
-export type Layout = 'list' | 'board'
+export type Layout = 'list' | 'board' | 'daily'
+const EVERY_LAYOUT: Layout[] = ['list', 'board', 'daily']
+const MY_LAYOUTS: Layout[] = ['list', 'daily']
 
 /** The sidebar's last expanded width, and whether it is folded to the icon rail. */
 export const SIDEBAR_WIDTH_KEY = 'zk-side-w'
@@ -53,6 +62,22 @@ function stored(key: string, fallback: string) {
     return fallback
   }
 }
+/** The layouts a page offers: My issues has no Board. */
+export const pageLayouts = (page: string) => (page === MY_PAGE ? MY_LAYOUTS : EVERY_LAYOUT)
+
+const pageKey = (key: string, page: string) => `${key}:${page}`
+
+function storedLayout(page: string): Layout {
+  const offered = pageLayouts(page)
+  const pick = (v: string) => offered.find((l) => l === v)
+  return pick(stored(pageKey(LAYOUT_KEY, page), '')) ?? pick(stored(LAYOUT_KEY, '')) ?? (page === MY_PAGE ? 'list' : 'board')
+}
+
+function storedDailyGroup(page: string): DailyGrouping {
+  const own = DAILY_GROUPINGS.find((g) => g === stored(pageKey(DAILY_GROUP_KEY, page), ''))
+  return own ?? (page === MY_PAGE || page === ALL_PAGE ? 'project' : 'status')
+}
+
 function remember(key: string, value: string) {
   try {
     localStorage.setItem(key, value)
@@ -62,10 +87,17 @@ function remember(key: string, value: string) {
 }
 
 type UiState = {
-  /** The project page shows a board or a list. */
-  layout: Layout
-  setLayout: (layout: Layout) => void
-  toggleLayout: () => void
+  /** Layouts chosen in this visit, by page; a page not here reads its stored value (`layoutOf`). */
+  layouts: Record<string, Layout>
+  setLayout: (page: string, layout: Layout) => void
+  /** Board and List swap; Daily goes to Board. */
+  toggleLayout: (page: string) => void
+  /** Daily groupings chosen in this visit, by page, read through `dailyGroupOf`. */
+  dailyGroups: Record<string, DailyGrouping>
+  setDailyGroup: (page: string, by: DailyGrouping) => void
+  /** The day Daily shows while it is on screen: a new issue is due that day. */
+  dailyDay: string | null
+  setDailyDay: (day: string | null) => void
   /** How the board is split into lanes. */
   groupBy: Grouping
   setGroupBy: (by: Grouping) => void
@@ -83,8 +115,8 @@ type UiState = {
   toggleCanceled: (key: string) => void
   laneClosed: Record<string, boolean>
   toggleLane: (key: string) => void
-  /** The new-issue dialog, with the status the opener asked for. */
-  newIssue: { status?: Status; project?: string } | null
+  /** The new-issue dialog, with the status the opener asked for, and the day Daily showed. */
+  newIssue: { status?: Status; project?: string; due?: string } | null
   openNewIssue: (status?: Status, project?: string) => void
   closeNewIssue: () => void
   /** The new-project dialog. */
@@ -128,12 +160,20 @@ type UiState = {
 }
 
 export const useUi = create<UiState>((set, get) => ({
-  layout: stored(LAYOUT_KEY, 'board') === 'list' ? 'list' : 'board',
-  setLayout(layout) {
-    remember(LAYOUT_KEY, layout)
-    set({ layout })
+  layouts: {},
+  setLayout(page, layout) {
+    if (!pageLayouts(page).includes(layout)) return
+    remember(pageKey(LAYOUT_KEY, page), layout)
+    set((s) => ({ layouts: { ...s.layouts, [page]: layout } }))
   },
-  toggleLayout: () => get().setLayout(get().layout === 'board' ? 'list' : 'board'),
+  toggleLayout: (page) => get().setLayout(page, layoutOf(page) === 'board' ? 'list' : 'board'),
+  dailyGroups: {},
+  setDailyGroup(page, by) {
+    remember(pageKey(DAILY_GROUP_KEY, page), by)
+    set((s) => ({ dailyGroups: { ...s.dailyGroups, [page]: by } }))
+  },
+  dailyDay: null,
+  setDailyDay: (dailyDay) => set({ dailyDay }),
   groupBy: ((g) => (GROUPINGS.find((x) => x === g) ?? 'none'))(stored(GROUP_KEY, 'none')),
   setGroupBy(groupBy) {
     remember(GROUP_KEY, groupBy)
@@ -157,7 +197,7 @@ export const useUi = create<UiState>((set, get) => ({
   laneClosed: {},
   toggleLane: (key) => set((s) => ({ laneClosed: { ...s.laneClosed, [key]: !s.laneClosed[key] } })),
   newIssue: null,
-  openNewIssue: (status, project) => set({ newIssue: { status, project }, palette: false }),
+  openNewIssue: (status, project) => set({ newIssue: { status, project, due: get().dailyDay ?? undefined }, palette: false }),
   closeNewIssue: () => set({ newIssue: null }),
   newProject: false,
   setNewProject: (newProject) => set({ newProject, palette: false }),
@@ -204,3 +244,11 @@ export const useUi = create<UiState>((set, get) => ({
   invite: false,
   setInvite: (invite) => set({ invite }),
 }))
+
+/** The layout a page shows: chosen in this visit, else stored for it, else the old shared value, else its default. */
+export const layoutOf = (page: string) => useUi.getState().layouts[page] ?? storedLayout(page)
+export const useLayout = (page: string) => useUi((s) => s.layouts[page] ?? storedLayout(page))
+
+/** How Daily groups a page: chosen, else stored, else Project on My issues and All projects and Status on a project. */
+export const dailyGroupOf = (page: string) => useUi.getState().dailyGroups[page] ?? storedDailyGroup(page)
+export const useDailyGroup = (page: string) => useUi((s) => s.dailyGroups[page] ?? storedDailyGroup(page))

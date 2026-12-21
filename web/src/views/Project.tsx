@@ -8,10 +8,11 @@ import { AllowedAgentsHeader } from '../shell/allowedAgents'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { ProjectIconButton } from '../shell/IconPicker'
 import { Icon } from '../ui/icons'
-import { useUi } from '../ui/state'
+import { useLayout, useUi } from '../ui/state'
 import { openNewEpic } from '../shell/epics'
 import { EpicHeader, EpicProgress, EpicTabRename, openEpicMenu, useRenamingTab } from '../shell/EpicUi'
 import { Board } from './board/Board'
+import { Daily } from './daily/Daily'
 import { effectiveGrouping } from './board/lanes'
 import { applyFilters, NO_FILTERS, useFilters, usePageSubIssues } from './filters'
 import { DisplayButton, FilterButton, FilterChips } from './ViewControls'
@@ -24,7 +25,8 @@ import { NotFound } from './NotFound'
 export function Project() {
   const { id = '', epicId } = useParams()
   const navigate = useNavigate()
-  const layout = useUi((s) => s.layout)
+  // Epic tabs share their project's layout.
+  const layout = useLayout(id)
   const groupBy = useUi((s) => s.groupBy)
   const project = useReplica((s) => s.view.projects[id])
   const epic = useReplica((s) => (epicId ? s.view.epics[epicId] : undefined))
@@ -90,7 +92,7 @@ export function Project() {
         <div className="view-ctl">
           {epic && <EpicProgress issues={everyIssue} className="desktop-only" />}
           <FilterButton scope={project.id} noEpics={!!epic} />
-          <DisplayButton scope={scope} onEpic={!!epic} />
+          <DisplayButton scope={scope} page={project.id} onEpic={!!epic} />
         </div>
       </div>
       <FilterChips scope={project.id} noEpics={!!epic} />
@@ -107,6 +109,17 @@ export function Project() {
           {viewHead}
           {header}
           {issues.length ? <Board projectId={project.id} scope={scope} issues={issues} by={by} hideEpic={!!epic} /> : <EmptyList />}
+        </div>
+      </>
+    )
+  if (layout === 'daily')
+    return (
+      <>
+        <Topbar crumbs={crumbs} right={right} back={back} />
+        <div className="content dailyc">
+          {viewHead}
+          {header}
+          <Daily issues={issues} scope={scope} page={project.id} hideEpic={!!epic} />
         </div>
       </>
     )
