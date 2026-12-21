@@ -1,0 +1,37 @@
+name: Relay
+
+# The push relay (relay/) is a Cloudflare Worker with its own toolchain; `just verify` does not need it.
+on:
+  push:
+    paths:
+      - "relay/**"
+      - "deploy/relay-*.sh"
+      - "deploy/test_relay_scripts.sh"
+      - ".github/workflows/relay.yml"
+  pull_request:
+    paths:
+      - "relay/**"
+      - "deploy/relay-*.sh"
+      - "deploy/test_relay_scripts.sh"
+      - ".github/workflows/relay.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm ci
+        working-directory: relay
+      - run: npm run typecheck
+        working-directory: relay
+      - run: npm test
+        working-directory: relay
+      - run: deploy/test_relay_scripts.sh

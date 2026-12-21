@@ -1,11 +1,11 @@
 name: CI
 
-# Android has its own workflow (android.yml); nothing here checks android/.
+# Android and the push relay have their own workflows (android.yml, relay.yml); nothing here checks android/ or relay/.
 on:
   push:
-    paths-ignore: ["android/**"]
+    paths-ignore: ["android/**", "relay/**"]
   pull_request:
-    paths-ignore: ["android/**"]
+    paths-ignore: ["android/**", "relay/**"]
 
 jobs:
   verify:

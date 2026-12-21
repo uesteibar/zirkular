@@ -100,3 +100,16 @@ android-shot name:
     mkdir -p android/captures
     adb -s emulator-5580 exec-out screencap -p > "android/captures/{{name}}.png"
     @echo "android/captures/{{name}}.png"
+
+# Push relay (relay/): typecheck, unit tests and the deploy-script tests. Run `npm ci` in relay/ first; not part of verify.
+relay-test:
+    cd relay && npm run typecheck && npm test
+    deploy/test_relay_scripts.sh
+
+# Deploy the push relay to Cloudflare Workers on the host in ZIRKULAR_PUSH_RELAY_HOST (deploy.env), then check GET /.
+relay-deploy:
+    deploy/relay-deploy.sh
+
+# Put SEAL_KEY (generated once) and FCM_SERVICE_ACCOUNT on the relay Worker. Run after relay-deploy.
+relay-secrets:
+    deploy/relay-secrets.sh
