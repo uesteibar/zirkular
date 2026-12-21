@@ -25,10 +25,10 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (someone else holds the claim; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 26] = [
+const GUIDE: [Line; 27] = [
     line(
         &[],
-        "How to work an issue (claim, report, ask a human, pause, hand back) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
+        "How to work an issue (claim, report, ask a human, pause, hand over) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
     ),
     line(
         &["get_workspace"],
@@ -81,11 +81,16 @@ Every event has `seq`, `at`, `actor`, `kind`, `issue_key` and `payload`. Kinds: 
     ),
     line(
         &["move_issue"],
-        "When you start an issue, move it to `in_progress` with `move_issue`; move it to `in_review` when you have something for a human to check, and to `done` when the work is done and nothing is left to check, or when a human tells you to. \
+        "When you start an issue, move it to `in_progress` with `move_issue`; move it to `in_review` when a human must check your result or decide the next step, and to `done` when the work is done and nothing is left to check, or when a human tells you to. \
 Statuses: backlog, todo, in_progress, waiting, in_review, done, canceled. \
 `waiting` means you are blocked by something that is not you (another PR, a third party, a deploy, a date, a quota): move to it with a `note` saying what you wait for and from whom, which is posted as a comment (`move_issue` or `update_issue`; no note, or a note with any other status, is refused). \
-It is not `in_review`: `in_review` with `ask_human` is for a human to decide or check. Nothing leaves `waiting` by itself when the blocker closes: you move it back. A waiting issue is not ready to start. `before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \
+It is not `in_review`, which is for a human to decide or check. Nothing leaves `waiting` by itself when the blocker closes: you move it back. A waiting issue is not ready to start. `before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \
 An issue assigned to an agent changes status only by that agent; anyone else can only move it to `backlog`, or from `backlog` to `todo` (error `owned`).",
+    ),
+    line(
+        &["move_issue", "ask_human"],
+        "An issue never stops on a person without something they can answer: a move to `in_review` goes with an `ask_human` request to whoever must check or decide (an `approval` to check a result, a `choice` for a decision). \
+A comment or a status move alone reaches nobody's Decisions, so the issue would sit still unseen. Only where a request does not fit, comment and mention them (`@{member_id}`).",
     ),
     line(
         &["add_comment"],
@@ -111,8 +116,8 @@ A file over 5 MB cannot go through a tool call: send the raw bytes with `POST /a
         &["claim_issue", "release_issue"],
         "Claims (`claim_issue`, `release_issue`): your session id names the context doing the work, `<harness>:<id>`, for example `hermes:20261218_0130_ab12` or `pi:lark-1`. Reuse it while that context lives. \
 Claim only issues assigned to you, unless a human asks you to take one. \
-Keep the claim while you wait for a human; renew it on your next cycle. \
-Release it when you hand the issue back (Done and Canceled release it for you).",
+Keep the claim until Done or Canceled release it for you, also while the issue waits in `in_review` or `waiting`; renew it on your next cycle. Answers and moves on an issue you hold reach you, and tools that wake agents follow the claim. \
+Release it only for a reason you can name: the work goes to someone else, you were unassigned, or you stop for good (then comment why and mention whoever gave you the work).",
     ),
     line(
         &["ask_human"],

@@ -1187,7 +1187,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Release your claim when you hand the issue back. Only the holder or a human can release it.",
+        description = "Release your claim only when the work leaves you: handed to someone else, unassigned, or stopped for good (say why). Keep it while a human reviews; Done and Canceled release it. Only the holder or a human can release it.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

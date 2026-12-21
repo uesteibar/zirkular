@@ -1,6 +1,6 @@
 ---
 name: zirkular
-description: How to work an issue on a Zirkular board: claim it, report on it, ask a human when a decision is theirs, respect pause, and hand it back. Use whenever you are assigned an issue, or asked to take one, on Zirkular.
+description: How to work an issue on a Zirkular board: claim it, report on it, ask a human when a decision is theirs, respect pause, and hand it over. Use whenever you are assigned an issue, or asked to take one, on Zirkular.
 ---
 
 # Working an issue on Zirkular
@@ -21,8 +21,16 @@ Claim only issues assigned to you, unless a human asks you to take one.
 2. **Start.** `move_issue` to `in_progress`.
 3. **Work, and renew.** Claiming again renews it. If your harness has a link that opens your own session, send it as `url` (renewals without `url` keep it); a human sees it as an "Open" link on the issue. Renew on every cycle while the work lasts, so a stale claim never says you are gone while you are not.
 4. **Report.** `add_comment`: short and useful. Say what you did, what you found, what is next. Mention a person with `@{member_id}` (the braces are part of it) when you need them to see it. A comment that mentions you or replies to you gets an answer, as a reply: `add_comment` with `reply_to` set to that comment's id (`comments[].id` in `get_issue`, or `payload.id` of its `comment.created` in the feed). Do it even when the answer is "no" or "later". A mention in an issue description is not a comment and needs no reply.
-5. **Hand it back.** `move_issue` to `in_review` when there is something for a human to check, then `release_issue`.
+5. **Hand it over.** When a person must check your result or decide the next step, send them a request with `ask_human` (an `approval` to check a result, a `choice` for a decision) and `move_issue` to `in_review`. Keep the claim. The request is what reaches them: a comment or a status move alone shows in nobody's Decisions, and the issue sits still without anyone knowing.
 6. **Finish.** `move_issue` to `done` when the work is done and nothing is left to check, or when a human told you to. Done and Canceled release the claim for you.
+
+## Never leave an issue stopped on a person
+
+When the next step is a person's, they have an open request from you that they can answer. Only where a request does not fit, a comment that mentions them (`@{member_id}`) is the fallback: it reaches their feed, not their Decisions. A comment without a mention, or a status move, tells no one.
+
+## Keep the claim
+
+Your claim says the work is alive and who does it. Answers, comments and moves on an issue you hold reach you, and tools that wake agents follow the claim. Keep it from the start until Done or Canceled release it, also while the issue waits in `in_review` or `waiting`. Release it only for a reason you can name: the work goes to someone else, you were unassigned, or you stop for good. When you stop, comment why and mention the person who gave you the work.
 
 ## When something that is not you blocks the work
 
@@ -106,5 +114,6 @@ Then **keep the claim and end your turn.** Do not poll, do not sleep, do not rep
 ## Before you stop
 
 - The issue says where things stand: your last comment, request or status move matches the status. A request is itself the report for a hand-over: it already shows on the issue timeline with its title and blocks. Do not add a comment that repeats it or a status move (a human would get two notifications for one hand-over). Comment only for what they do not carry, such as evidence or a changed diagnosis.
-- The claim is released if you handed it back, or kept if you are waiting on a human.
+- If the next step is a person's, they have an open request from you (or, only where a request does not fit, a comment that mentions them).
+- The claim is kept until Done or Canceled. You released it only for a reason you named.
 - Nothing is left as a guess that a human should have decided.

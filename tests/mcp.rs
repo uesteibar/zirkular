@@ -445,6 +445,14 @@ async fn read_only_and_toolsets_narrow_what_a_connection_sees_and_can_call() {
     assert_eq!(names(&tools), ["claim_issue", "get_feed", "release_issue"]);
     assert!(!instructions.contains("`move_issue`"), "{instructions}");
     assert!(instructions.contains("Claim only issues"), "{instructions}");
+    assert!(
+        instructions.contains("Keep the claim until Done or Canceled"),
+        "{instructions}"
+    );
+
+    // Without the requests toolset, the hand-over rule does not name `ask_human`.
+    let (_, instructions) = catalogue(&server, "/mcp?toolsets=issues", &forge).await;
+    assert!(!instructions.contains("`ask_human`"), "{instructions}");
 
     let (tools, _) = catalogue(&server, "/mcp?toolsets=issues&read_only=true", &forge).await;
     assert_eq!(names(&tools), ["get_issue", "list_issues"]);
