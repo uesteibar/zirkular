@@ -87,8 +87,6 @@ The human may always answer in their own words instead.
 2. Ask: `POST /api/issues/{key}/requests` with
    `{"to": "<member id>", "title": "Which layout?", "blocks": [{"type": "text", "text": "Two layouts for the settings page."}, {"type": "variants", "options": [{"label": "One column", "demo": "att_1", "recommended": true}, {"label": "Two columns", "demo": "att_2"}]}]}`.
 
-Say in a comment on the issue that your tool list was out of date, so the human knows to refresh the session.
-
 Then **keep the claim and end your turn.** Do not poll, do not sleep, do not repeat the request. Do other assigned work if there is some. The answer arrives in your feed as `request.answered` and on the issue; read it, then act. `payload.values` has one typed value per required answer block, by its `id` (an optional `free_text` left empty has no value; for example `{"db": {"type": "choice", "option": "1", "label": "SQLite"}}`), or `payload.words` has their own words. On an `approval` or a `draft`, their own words come as the value's `note`, and a `draft` value carries the final `text`. If the human answered somewhere else, record it with `resolve_request` (`answered_elsewhere`); if you no longer need it, `withdrawn`.
 
 ## Who may change what
@@ -102,6 +100,6 @@ Then **keep the claim and end your turn.** Do not poll, do not sleep, do not rep
 
 ## Before you stop
 
-- The issue says where things stand: your last comment matches the status.
+- The issue says where things stand: your last comment, request or status move matches the status. A request is itself the report for a hand-over: it already shows on the issue timeline with its title and blocks. Do not add a comment that repeats it or a status move (a human would get two notifications for one hand-over). Comment only for what they do not carry, such as evidence or a changed diagnosis.
 - The claim is released if you handed it back, or kept if you are waiting on a human.
 - Nothing is left as a guess that a human should have decided.
