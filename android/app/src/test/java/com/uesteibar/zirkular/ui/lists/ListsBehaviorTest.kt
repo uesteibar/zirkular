@@ -5,6 +5,8 @@ import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Claim
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.IssueLink
+import com.uesteibar.zirkular.replica.LinkKind
 import com.uesteibar.zirkular.replica.LanePatch
 import com.uesteibar.zirkular.replica.Placement
 import com.uesteibar.zirkular.replica.Project
@@ -70,6 +72,27 @@ class ListsBehaviorTest {
         labels = listOf("android", "bug", "ux"),
         issues = issues.associateBy { it.key },
     )
+
+    @Test
+    fun withoutSubIssuesDropsIssuesWithAParentLinkEvenWhenAFilterSelectsThem() {
+        val parent = issue("ZIR-1")
+        val sub = issue("ZIR-2", assigneeId = ada.id)
+        val plain = issue("ZIR-3", assigneeId = ada.id)
+        val replica = sampleReplica(parent, sub, plain).copy(
+            links = listOf(IssueLink(kind = LinkKind.PARENT, from = sub.key, to = parent.key)),
+        )
+        assertEquals(listOf("ZIR-1", "ZIR-3"), withoutSubIssues(listOf(parent, sub, plain), replica.links).map { it.key })
+        val filtered = applyFilters(listOf(parent, sub, plain), IssueFilters(assignee = listOf(ada.id)))
+        assertEquals(listOf("ZIR-3"), withoutSubIssues(filtered, replica.links).map { it.key })
+    }
+
+    @Test
+    fun showSubIssuesIsOnUntilToggled() {
+        val state = ListsUiState()
+        assertTrue(state.showSubIssues)
+        state.toggleSubIssues()
+        assertFalse(state.showSubIssues)
+    }
 
     @Test
     fun filtersOrWithinKindAndAcrossKinds() {

@@ -181,7 +181,7 @@ fun ActiveFilterChipsRow(
     }
 }
 
-/** Display options popover: layout (List/Board), grouping (lanes), Show Done, Show Canceled. */
+/** Display options popover: layout (List/Board), grouping (lanes), Show Done, Show Canceled, Show sub-issues. */
 @Composable
 fun DisplayPopoverMenu(
     expanded: Boolean,
@@ -195,6 +195,8 @@ fun DisplayPopoverMenu(
     onToggleDone: () -> Unit,
     canceledOpen: Boolean,
     onToggleCanceled: () -> Unit,
+    showSubIssues: Boolean,
+    onToggleSubIssues: () -> Unit,
 ) {
     ZkPopoverMenu(expanded = expanded, onDismiss = onDismiss, alignEnd = true) {
         PopoverSectionLabel("Layout")
@@ -249,6 +251,12 @@ fun DisplayPopoverMenu(
             icon = null,
             checked = canceledOpen,
             onClick = onToggleCanceled,
+        )
+        PopoverCheckItem(
+            label = "Show sub-issues",
+            icon = null,
+            checked = showSubIssues,
+            onClick = onToggleSubIssues,
         )
     }
 }

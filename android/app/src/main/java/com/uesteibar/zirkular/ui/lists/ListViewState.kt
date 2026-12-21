@@ -31,6 +31,10 @@ class ListsUiState(
     var timelineNewestFirst by mutableStateOf(true)
         private set
 
+    /** Project, epic and all-projects pages list sub-issues; one setting for every page, for this session. */
+    var showSubIssues by mutableStateOf(true)
+        private set
+
     private var doneOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var canceledOpen by mutableStateOf<Map<String, Boolean>>(emptyMap())
     private var laneClosed by mutableStateOf<Map<String, Boolean>>(emptyMap())
@@ -43,6 +47,10 @@ class ListsUiState(
 
     fun toggleLayout() {
         layout = if (layout == ProjectLayout.List) ProjectLayout.Board else ProjectLayout.List
+    }
+
+    fun toggleSubIssues() {
+        showSubIssues = !showSubIssues
     }
 
     fun toggleTimelineOrder() {

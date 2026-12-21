@@ -1,6 +1,8 @@
 package com.uesteibar.zirkular.ui.lists
 
 import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.IssueLink
+import com.uesteibar.zirkular.replica.LinkKind
 
 /*
  * Issue filtering, matching `web/src/views/filters.ts`.
@@ -52,6 +54,12 @@ fun matchesFilter(issue: Issue, filters: IssueFilters): Boolean {
 
 fun applyFilters(issues: List<Issue>, filters: IssueFilters): List<Issue> =
     if (filters.isEmpty()) issues else issues.filter { matchesFilter(it, filters) }
+
+/** The issues that are no one's sub-issue. Filters never bring a sub-issue back. */
+fun withoutSubIssues(issues: List<Issue>, links: List<IssueLink>): List<Issue> {
+    val subs = links.filter { it.kind == LinkKind.PARENT }.mapTo(HashSet()) { it.from }
+    return if (subs.isEmpty()) issues else issues.filter { it.key !in subs }
+}
 
 fun toggleFilter(filters: IssueFilters, kind: FilterKind, value: String): IssueFilters {
     fun List<String>.toggle(): List<String> = if (value in this) filterNot { it == value } else this + value

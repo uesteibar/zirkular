@@ -141,8 +141,10 @@ fun ProjectScreen(
     val viewScope = if (onAll) ALL_SCOPE else projectId + (epicId.orEmpty())
     val rawFilters = uiState.filtersFor(filterScope)
     val effectiveFilters = if (onEpic) rawFilters.withoutEpic() else rawFilters
-    val issues = remember(everyIssue, effectiveFilters) {
-        applyFilters(everyIssue, effectiveFilters)
+    val showSubIssues = uiState.showSubIssues
+    val issues = remember(everyIssue, effectiveFilters, showSubIssues, view.links) {
+        val filtered = applyFilters(everyIssue, effectiveFilters)
+        if (showSubIssues) filtered else withoutSubIssues(filtered, view.links)
     }
 
     val layout = uiState.layout
@@ -185,6 +187,8 @@ fun ProjectScreen(
                 onToggleDone = { uiState.toggleDone(viewScope) },
                 canceledOpen = canceledOpen,
                 onToggleCanceled = { uiState.toggleCanceled(viewScope) },
+                showSubIssues = showSubIssues,
+                onToggleSubIssues = { uiState.toggleSubIssues() },
             )
             if (!onAll && project != null && projectActions != null) {
                 ProjectPageMenu(
