@@ -36,6 +36,7 @@ function DisplayPanel({ scope, onEpic }: { scope: string; onEpic: boolean }) {
   const setGroupBy = useUi((s) => (onAll ? s.setGroupByAll : s.setGroupBy))
   const done = useUi((s) => !!s.doneOpen[doneKey(scope)])
   const canceled = useUi((s) => !!s.canceledOpen[canceledKey(scope)])
+  const subs = useUi((s) => s.showSubIssues)
   const groupings: readonly Grouping[] = onAll ? ALL_GROUPINGS : GROUPINGS.filter((g) => !(g === 'epic' && onEpic))
   const active: Grouping = groupings.includes(groupBy) ? groupBy : groupings[0]!
   return (
@@ -63,6 +64,7 @@ function DisplayPanel({ scope, onEpic }: { scope: string; onEpic: boolean }) {
       <div className="disp-sep" />
       <Switch label="Show done issues" on={done} onChange={() => useUi.getState().toggleDone(doneKey(scope))} />
       <Switch label="Show canceled issues" on={canceled} onChange={() => useUi.getState().toggleCanceled(canceledKey(scope))} />
+      <Switch label="Show sub-issues" on={subs} onChange={() => useUi.getState().toggleSubIssues()} />
     </div>
   )
 }

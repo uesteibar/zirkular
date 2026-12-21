@@ -1,5 +1,8 @@
 import { create } from 'zustand'
-import type { Issue } from '../replica/types'
+import { useReplica } from '../replica/store'
+import { useUi } from '../ui/state'
+import type { Issue, IssueLink } from '../replica/types'
+import { LINK } from '../replica/relations'
 
 /** The value that selects issues with no assignee, or with no epic. */
 export const NONE = 'none'
@@ -21,6 +24,19 @@ export function matches(issue: Issue, f: IssueFilters): boolean {
 }
 
 export const applyFilters = (issues: Issue[], f: IssueFilters) => (hasFilters(f) ? issues.filter((i) => matches(i, f)) : issues)
+
+/** The issues that are no one's sub-issue. Filters never bring a sub-issue back. */
+export function withoutSubIssues(issues: Issue[], links: IssueLink[]): Issue[] {
+  const subs = new Set(links.filter((l) => l.kind === LINK.parent).map((l) => l.from))
+  return subs.size ? issues.filter((i) => !subs.has(i.key)) : issues
+}
+
+/** Applies the Display setting "Show sub-issues" to the issues of a project, epic or all-projects page. */
+export function usePageSubIssues(): (issues: Issue[]) => Issue[] {
+  const show = useUi((s) => s.showSubIssues)
+  const links = useReplica((s) => s.view.links)
+  return (issues) => (show ? issues : withoutSubIssues(issues, links))
+}
 
 export const toggled = (f: IssueFilters, kind: FilterKind, value: string): IssueFilters => ({
   ...f,

@@ -13,7 +13,7 @@ import { openNewEpic } from '../shell/epics'
 import { EpicHeader, EpicProgress, EpicTabRename, openEpicMenu, useRenamingTab } from '../shell/EpicUi'
 import { Board } from './board/Board'
 import { effectiveGrouping } from './board/lanes'
-import { applyFilters, NO_FILTERS, useFilters } from './filters'
+import { applyFilters, NO_FILTERS, useFilters, usePageSubIssues } from './filters'
 import { DisplayButton, FilterButton, FilterChips } from './ViewControls'
 import { openProjectMenu } from '../shell/projectMenu'
 import { useFlash } from './flash'
@@ -32,10 +32,11 @@ export function Project() {
   const everyIssue = useReplica(useShallow((s) => projectIssues(s.view, id, epicId)))
   const renamingTab = useRenamingTab(epicId)
   const selected = useFilters((s) => s.byProject[id] ?? NO_FILTERS)
+  const pageSubIssues = usePageSubIssues()
   useFlash()
   if (!project || (epicId && !epic)) return <NotFound />
   // Every issue on an epic page has that epic, so a project-wide epic filter does not apply there.
-  const issues = applyFilters(everyIssue, epic ? { ...selected, epic: [] } : selected)
+  const issues = pageSubIssues(applyFilters(everyIssue, epic ? { ...selected, epic: [] } : selected))
   const menuButton = (label: string, open: (anchor: Element) => void) => (
     <button className="icon-btn ghost crumb-more" onClick={(e) => open(e.currentTarget)} data-tip="More" aria-label={label} aria-haspopup="menu">
       <Icon name="ellipsis" />

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Issue } from '../replica/types'
-import { applyFilters, hasFilters, NONE, NO_FILTERS, toggled, useFilters } from './filters'
+import type { IssueLink } from '../replica/types'
+import { applyFilters, hasFilters, NONE, NO_FILTERS, toggled, useFilters, withoutSubIssues } from './filters'
 
 const issue = (key: string, over: Partial<Issue>): Issue => ({ key, assignee_id: null, epic_id: null, labels: [], ...over }) as Issue
 
@@ -51,5 +52,16 @@ describe('the selection of the all-projects page', () => {
     clear('all')
     expect(useFilters.getState().byProject.all).toEqual(NO_FILTERS)
     expect(useFilters.getState().byProject.p1!.label).toEqual(['design'])
+  })
+})
+
+describe('withoutSubIssues', () => {
+  const links = [{ kind: 'parent', from: 'Z-2', to: 'Z-1' }, { kind: 'blocks', from: 'Z-3', to: 'Z-4' }] as IssueLink[]
+  it('drops the issues that have a parent link, and keeps the rest', () => {
+    expect(withoutSubIssues(issues, links).map((i) => i.key)).toEqual(['Z-1', 'Z-3', 'Z-4'])
+  })
+  it('keeps a sub-issue out even when a filter selects it', () => {
+    const shown = withoutSubIssues(applyFilters(issues, { ...NO_FILTERS, assignee: ['m_tenex'] }), links)
+    expect(shown).toEqual([])
   })
 })

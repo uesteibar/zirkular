@@ -6,7 +6,7 @@ import { NewIssueButton, Topbar } from '../shell/Topbar'
 import { useUi } from '../ui/state'
 import { Board } from './board/Board'
 import { ALL_SCOPE, laneDefs } from './board/lanes'
-import { applyFilters, NO_FILTERS, useFilters } from './filters'
+import { applyFilters, NO_FILTERS, useFilters, usePageSubIssues } from './filters'
 import { useFlash } from './flash'
 import { EmptyList, GroupedIssues } from './IssueRow'
 import { DisplayButton, FilterButton, FilterChips } from './ViewControls'
@@ -19,8 +19,9 @@ export function AllProjects() {
   const view = useReplica((s) => s.view)
   const everyIssue = useReplica(useShallow((s) => issuesOf(s.view)))
   const selected = useFilters((s) => s.byProject[ALL_SCOPE] ?? NO_FILTERS)
+  const pageSubIssues = usePageSubIssues()
   useFlash()
-  const issues = applyFilters(everyIssue, selected)
+  const issues = pageSubIssues(applyFilters(everyIssue, selected))
   const viewHead = (
     <>
       <div className="view-head">

@@ -23,6 +23,9 @@ export const TL_ORDER_KEY = 'zk-tl'
 export type TimelineOrder = 'newest' | 'oldest'
 
 export const LAYOUT_KEY = 'zk-layout'
+/** Whether project, epic and all-projects pages list sub-issues: one setting for every page. */
+export const SUBS_KEY = 'zk-subs'
+const SUBS_OFF = '0'
 export const GROUP_KEY = 'zk-group'
 export const GROUP_ALL_KEY = 'zk-group-all'
 export type Layout = 'list' | 'board'
@@ -69,6 +72,9 @@ type UiState = {
   /** The same for the all-projects page, where the rows start as projects. */
   groupByAll: Grouping
   setGroupByAll: (by: Grouping) => void
+  /** Project, epic and all-projects pages list sub-issues as their own rows and cards. */
+  showSubIssues: boolean
+  toggleSubIssues: () => void
   /** Done starts collapsed; these are the scopes where it was opened. */
   doneOpen: Record<string, boolean>
   toggleDone: (key: string) => void
@@ -137,6 +143,12 @@ export const useUi = create<UiState>((set, get) => ({
   setGroupByAll(groupByAll) {
     remember(GROUP_ALL_KEY, groupByAll)
     set({ groupByAll })
+  },
+  showSubIssues: stored(SUBS_KEY, '') !== SUBS_OFF,
+  toggleSubIssues() {
+    const showSubIssues = !get().showSubIssues
+    remember(SUBS_KEY, showSubIssues ? '1' : SUBS_OFF)
+    set({ showSubIssues })
   },
   doneOpen: {},
   toggleDone: (key) => set((s) => ({ doneOpen: { ...s.doneOpen, [key]: !s.doneOpen[key] } })),
