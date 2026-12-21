@@ -59,6 +59,7 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 ## Links
 - `create_issue` (REST `POST /api/issues`) takes an optional `parent` key from the same project, so a sub-issue is one call. `add_links` reads from the issue you update: `blocked_by` means it waits for `key`.
 - Link issues of one project with `update_issue` (REST `PATCH /api/issues/{key}`): `add_links` and `remove_links` take `{relation, key}`, and the answer has the same link fields as `get_issue`. An issue with `blocked: true` has an open blocker: do not start it. `get_issue` shows the links and `mentioned_in`; `list_issues` takes `blocked` and `parent`; done and canceled issues count as not blocked, so ask for work you can start with `status=todo&blocked=false`.
+- `list_issues` (REST `GET /api/issues`) also takes `due_from` and `due_to`, inclusive days written `YYYY-MM-DD`; issues with no due date never match. Due today: both set to today. Overdue: `due_to` is yesterday, with `status` for open work.
 
 ## How to ask the human
 - `ask_human` (REST `POST /api/issues/{key}/requests`) sends one decision, which shows in the human's Decisions: `blocks` to read (`text`, `image`, `compare`, `demo`), then up to 4 to answer (`choice`, `multi`, `number`, `range`, `variants`, `free_text`, or `approval` or `draft` alone). The human may always answer in their own words instead. A `free_text` with `"optional": true` may be left empty (no value in the answer): say `(optional)` in its label. A request needs at least one required answer block.
