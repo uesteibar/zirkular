@@ -82,14 +82,14 @@ describe('what to notify', () => {
 describe('quiet hours', () => {
   it('shows only the switch while they are off', () => {
     const html = render()
-    expect(switchOf(html, 'Quiet hours').on).toBe(false)
+    expect(switchOf(html, 'Hold notifications during quiet hours').on).toBe(false)
     expect(html).not.toContain('type="time"')
     expect(text(html)).not.toContain('Whole weekend')
   })
 
   it('shows From, To, the weekend and the zone once they are on', () => {
     const html = render({ settings: { ...SETTINGS, quiet: { ...SETTINGS.quiet, enabled: true, from: '23:30', weekend: true } } })
-    expect(switchOf(html, 'Quiet hours').on).toBe(true)
+    expect(switchOf(html, 'Hold notifications during quiet hours').on).toBe(true)
     expect(html).toMatch(/aria-label="From"[^>]*value="23:30"|value="23:30"[^>]*aria-label="From"/)
     expect(html).toMatch(/aria-label="To"[^>]*value="08:00"|value="08:00"[^>]*aria-label="To"/)
     expect(html.match(/type="time"/g)).toHaveLength(2)

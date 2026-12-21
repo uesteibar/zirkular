@@ -86,7 +86,7 @@ export function NotificationsView(p: NotificationsViewProps) {
           <Switch className={ROW} label="Mentions" on={settings.mentions} onChange={() => p.onChange({ mentions: !settings.mentions })} />
           <Switch className={ROW} label="Replies" on={settings.replies} onChange={() => p.onChange({ replies: !settings.replies })} />
           <div className="nf-sub">Quiet hours</div>
-          <Switch className={ROW} label="Quiet hours" on={quiet.enabled} onChange={() => p.onChange({ quiet: { enabled: !quiet.enabled } })} />
+          <Switch className={ROW} label="Hold notifications during quiet hours" on={quiet.enabled} onChange={() => p.onChange({ quiet: { enabled: !quiet.enabled } })} />
           {quiet.enabled && (
             <>
               <TimeField label="From" value={quiet.from} onChange={(from) => p.onChange({ quiet: { from } })} />
