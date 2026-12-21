@@ -909,6 +909,61 @@ button.rep-row:hover,button.rep-row:focus-visible{background:var(--hover)}
 .pop-sheet.rep-pop .rep-d{height:30px;font-size:14px}
 .pop-sheet.rep-pop .rep-f{padding:10px 12px}
 .pop-sheet.rep-pop .rep-f .btn{height:40px;padding:0 14px}
+/* A project's recurring issues: one row each, title and rule, then what comes next. */
+.rec-lead{max-width:72ch;font-size:var(--fs-sm);line-height:1.55}
+.rec-empty{padding:40px 0;text-align:center}
+.rec-row{display:flex;align-items:center;gap:4px;padding-right:10px;border-bottom:1px solid var(--line);transition:background .12s}
+.rec-row:last-child{border-bottom:0}
+.rec-row:hover{background:var(--wash)}
+.rec-link{flex:1;min-width:0;display:flex;align-items:center;gap:12px;height:50px;padding:0 6px 0 16px;color:inherit;text-decoration:none}
+.rec-link>.i{color:var(--t3);flex:none}
+.rec-t{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px;overflow:hidden;white-space:nowrap}
+.rec-name{font-weight:500;flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis}
+.rec-sen{color:var(--t3);font-size:var(--fs-sm);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rec-row.paused .rec-name{color:var(--t3)}
+.rec-state{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-sm);color:var(--t2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.rec-state .i{color:var(--t3)}
+.rec-state.queued{color:var(--t1);font-weight:500}
+.rec-state.queued .i{color:var(--t1)}
+.rec-state.paused,.rec-state.ended{color:var(--t3)}
+.rec-more{width:26px;height:26px;border:0;border-radius:6px;background:none;color:var(--t3);display:grid;place-items:center;cursor:pointer;flex:none}
+.rec-more:hover,.rec-more[data-menu-open]{background:var(--sel);color:var(--t1)}
+@media (max-width:760px){
+  .rec-link{height:auto;min-height:58px;padding:8px 4px 8px 14px}
+  .rec-t{flex-direction:column;align-items:flex-start;gap:2px}
+  .rec-name{max-width:100%;font-size:15px}
+  .rec-more{width:40px;height:40px}
+}
+/* A recurring issue's page: a kicker over the title, the rule in the rail, then Upcoming and Copies under the description. */
+.rec-crumb{display:inline-flex;align-items:center;gap:inherit;min-width:0}
+.rec-kicker{display:flex;align-items:center;gap:6px;font-size:var(--fs-sm);color:var(--t3);margin-bottom:8px}
+.pick.rec-rule{height:auto;min-height:30px;padding-top:6px;padding-bottom:6px;align-items:flex-start}
+.pick.rec-rule .i{margin-top:2px;flex:none}
+.pick.rec-rule span{white-space:normal;line-height:1.4}
+.rec-note{margin:4px 8px 0;font-size:var(--fs-sm);color:var(--t3);line-height:1.45}
+.rec-sec{margin-top:30px;padding-top:20px;border-top:1px solid var(--line)}
+.rec-sec-h{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}
+.rec-sec-h h2{font-size:var(--fs-md);font-weight:600;margin:0}
+.rec-sec-h .n{color:var(--t4);font-size:var(--fs-sm)}
+.rec-sec-note{font-size:var(--fs-sm);color:var(--t3);margin:0 0 8px;line-height:1.5}
+.rec-up,.rec-cp{display:flex;align-items:center;gap:10px;height:36px;padding:0 6px;border-radius:7px}
+.rec-up+.rec-up,.rec-cp+.rec-cp{box-shadow:0 -1px 0 var(--line)}
+.rec-up-t,.rec-cp-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rec-up-t{color:var(--t2)}
+.rec-up-d,.rec-cp-d,.rec-cp-k{font-size:var(--fs-sm);color:var(--t3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.rec-up-tag{min-width:64px;text-align:right;font-size:var(--fs-sm);color:var(--t1);font-weight:500;white-space:nowrap}
+.rec-up.q .rec-up-d{color:var(--t2)}
+.rec-cp{color:inherit;text-decoration:none;cursor:pointer}
+.rec-cp:hover{background:var(--wash);box-shadow:none}
+.rec-cp:hover+.rec-cp{box-shadow:none}
+.rec-cp-k{width:66px;flex:none}
+.rec-cp.closed .rec-cp-t{color:var(--t3)}
+.rec-none{display:flex;align-items:center;gap:8px;color:var(--t3);font-size:var(--fs-sm);padding:6px}
+@media (max-width:760px){
+  .rec-up,.rec-cp{height:44px}
+  .rec-up-tag{min-width:0}
+  .rec-cp-k{width:auto}
+}
 /* A due date: a chip on cards and rows, a month grid in a popover. Overdue is the strong text colour; a closed issue is muted. */
 .chip.due-chip{flex:none}
 .chip.due-chip.overdue{color:var(--t1);font-weight:500}
