@@ -25,17 +25,7 @@ dev:
 
 # Everything CI checks, except the Android app (android-build, android-test; they need the Android SDK).
 verify:
-    cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
-    cargo test
-    cd web && npm run typecheck
-    cd web && npm test
-    cd web && npm run build
-    PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-wait/test_zk_wait.py
-    PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-auto/test_zk_auto.py
-    deploy/test_pre_reset.sh
-    deploy/test_preview.sh
-    deploy/test_backup.sh
+    deploy/verify.sh
 
 # A git worktree under worktrees/<name> on a new branch, with web dependencies.
 worktree name:
