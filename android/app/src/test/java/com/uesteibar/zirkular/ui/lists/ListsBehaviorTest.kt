@@ -205,9 +205,18 @@ class ListsBehaviorTest {
         assertNull("Backlog allowed", dropRefusal(r, agentIssue, ada.id, IssueStatus.Backlog.wire))
         assertEquals("Assigned to Tenex · Backlog only", dropRefusal(r, agentIssue, ada.id, IssueStatus.InReview.wire))
         assertEquals(
-            "Assigned to Tenex. Only Tenex moves it; you can move it to Backlog.",
+            "Assigned to Tenex. Only Tenex moves it; you can move it to Backlog, or from Backlog to Todo.",
             ownedMessage(bot.name),
         )
+    }
+
+    @Test
+    fun ownershipRuleOpensTodoFromBacklogOnly() {
+        val agentIssue = issue("ZIR-9", status = IssueStatus.Backlog, assigneeId = bot.id)
+        val r = sampleReplica(agentIssue)
+
+        assertNull("Todo allowed from Backlog", dropRefusal(r, agentIssue, ada.id, IssueStatus.Todo.wire))
+        assertEquals("Assigned to Tenex · Todo only", dropRefusal(r, agentIssue, ada.id, IssueStatus.InProgress.wire))
     }
 
     @Test

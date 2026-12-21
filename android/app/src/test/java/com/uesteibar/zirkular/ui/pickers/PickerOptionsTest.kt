@@ -36,7 +36,19 @@ class PickerOptionsTest {
         assertEquals(listOf("todo", "waiting", "in_review", "done", "canceled"), refused)
         assertEquals("Assigned to Tenex", options.first { it.status == "done" }.refusal)
         assertNull(options.first { it.status == "backlog" }.refusal)
-        assertEquals("Assigned to Tenex. Only Tenex moves it; you can move it to Backlog.", ownershipNote(replica(issue), issue, me))
+        assertEquals(
+            "Assigned to Tenex. Only Tenex moves it; you can move it to Backlog, or from Backlog to Todo.",
+            ownershipNote(replica(issue), issue, me),
+        )
+    }
+
+    @Test
+    fun `an agent's Backlog issue can also be moved to Todo by someone else`() {
+        val issue = newIssue("ZIR-1", status = "backlog", assigneeId = "tenex")
+        val options = statusOptions(replica(issue), issue, me)
+        val refused = options.filter { it.refusal != null }.map { it.status }
+        assertEquals(listOf("in_progress", "waiting", "in_review", "done", "canceled"), refused)
+        assertNull(options.first { it.status == "todo" }.refusal)
     }
 
     @Test

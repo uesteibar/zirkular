@@ -37,7 +37,7 @@ fun statusOptions(r: Replica, issue: Issue, me: String): List<StatusOption> {
     }
 }
 
-/** The line that says why only Backlog is open to this person, in the server's words; null when nothing is locked. */
+/** The line that says why only Backlog, or Todo from Backlog, is open to this person, in the server's words; null when nothing is locked. */
 fun ownershipNote(r: Replica, issue: Issue, me: String): String? = lockOwner(r, issue, me)?.let { ownedMessage(it.name) }
 
 /** What a pick of a status leads to before anything is sent. */

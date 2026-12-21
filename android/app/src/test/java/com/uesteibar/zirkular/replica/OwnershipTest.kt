@@ -9,17 +9,18 @@ import org.junit.Test
 
 /** The cases of web/src/replica/ownership.test.ts, with the same fixtures under invented names. */
 class OwnershipTest {
-    private fun world(assignee: String?) = Replica(
+    private fun world(assignee: String?, status: String = IssueStatus.Todo.wire) = Replica(
         members = mapOf(
             "h1" to newMember("h1", HUMAN, "Ada"),
             "a1" to newMember("a1", AGENT, "Atlas"),
             "a2" to newMember("a2", AGENT, "Forge"),
         ),
-        issues = mapOf("ZIR-1" to newIssue(assigneeId = assignee)),
+        issues = mapOf("ZIR-1" to newIssue(status = status, assigneeId = assignee)),
     )
 
     private val todo = IssueStatus.Todo.wire
     private val backlog = IssueStatus.Backlog.wire
+    private val inProgress = IssueStatus.InProgress.wire
     private val inReview = IssueStatus.InReview.wire
     private val waiting = IssueStatus.Waiting.wire
 
@@ -49,8 +50,28 @@ class OwnershipTest {
     }
 
     @Test
+    fun `lets someone else move a locked issue from Backlog to Todo, and nothing else out of Backlog`() {
+        val r = world("a1", backlog)
+        assertTrue(mayMoveTo(r, r.issue(), "h1", todo))
+        assertTrue(mayMoveTo(r, r.issue(), "a2", todo))
+        assertTrue(mayMoveTo(r, r.issue(), "h1", backlog))
+        assertFalse(mayMoveTo(r, r.issue(), "h1", inProgress))
+        assertFalse(mayMoveTo(r, r.issue(), "h1", waiting))
+        assertFalse(mayMoveTo(r, r.issue(), "h1", inReview))
+    }
+
+    @Test
+    fun `does not open Todo to someone else from any other status`() {
+        val r = world("a1", waiting)
+        assertFalse(mayMoveTo(r, r.issue(), "h1", todo))
+    }
+
+    @Test
     fun `says what the server says`() {
-        assertEquals("Assigned to Atlas. Only Atlas moves it; you can move it to Backlog.", ownedMessage("Atlas"))
+        assertEquals(
+            "Assigned to Atlas. Only Atlas moves it; you can move it to Backlog, or from Backlog to Todo.",
+            ownedMessage("Atlas"),
+        )
     }
 
     @Test
@@ -60,5 +81,13 @@ class OwnershipTest {
         assertNull(dropRefusal(r, r.issue(), "h1", backlog))
         assertNull(dropRefusal(r, r.issue(), "h1", todo))
         assertNull(dropRefusal(r, r.issue(), "a1", inReview))
+    }
+
+    @Test
+    fun `says Todo only when the refused drop is from Backlog`() {
+        val r = world("a1", backlog)
+        assertEquals("Assigned to Atlas · Todo only", dropRefusal(r, r.issue(), "h1", inProgress))
+        assertNull(dropRefusal(r, r.issue(), "h1", todo))
+        assertNull(dropRefusal(r, r.issue(), "h1", backlog))
     }
 }
