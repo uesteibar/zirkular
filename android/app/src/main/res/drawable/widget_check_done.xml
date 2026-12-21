@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A checked row's round check in the Today widget: filled, with the check mark. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <size android:width="18dp" android:height="18dp" />
+            <solid android:color="@color/widget_ink" />
+        </shape>
+    </item>
+    <item android:drawable="@drawable/widget_icon_check" android:gravity="center" android:width="12dp" android:height="12dp" />
+</layer-list>

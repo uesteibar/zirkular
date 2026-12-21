@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the widget picker shows for Today: the real look with sample rows. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@android:id/background"
+    style="@style/TodayWidgetCard"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    tools:ignore="HardcodedText">
+
+    <LinearLayout style="@style/TodayWidgetHeader">
+
+        <TextView
+            style="@style/TodayWidgetTitle"
+            android:text="@string/widget_today_title" />
+
+        <TextView style="@style/TodayWidgetDate" />
+
+        <ImageView style="@style/TodayWidgetPlus" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/TodayWidgetHead">
+
+        <TextView
+            style="@style/TodayWidgetHeadLabelStrong"
+            android:text="@string/widget_preview_overdue" />
+
+        <TextView
+            style="@style/TodayWidgetHeadCount"
+            android:text="1" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/TodayWidgetRow">
+
+        <ImageView style="@style/TodayWidgetCheck" />
+
+        <TextView
+            style="@style/TodayWidgetRowTitle"
+            android:text="@string/widget_preview_row_1" />
+        <TextView
+            style="@style/TodayWidgetRowDue"
+            android:text="@string/widget_preview_row_1_due" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/TodayWidgetHead">
+
+        <ImageView
+            style="@style/TodayWidgetHeadIcon"
+            android:src="@drawable/widget_icon_lock" />
+
+        <TextView
+            style="@style/TodayWidgetHeadLabel"
+            android:text="@string/widget_preview_personal" />
+
+        <TextView
+            style="@style/TodayWidgetHeadCount"
+            android:text="1" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/TodayWidgetRow">
+
+        <ImageView style="@style/TodayWidgetCheck" />
+
+        <TextView
+            style="@style/TodayWidgetRowTitle"
+            android:text="@string/widget_preview_row_2" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/TodayWidgetHead">
+
+        <ImageView
+            style="@style/TodayWidgetHeadIcon"
+            android:src="@drawable/widget_icon_box" />
+
+        <TextView
+            style="@style/TodayWidgetHeadLabel"
+            android:text="@string/widget_preview_project" />
+
+        <TextView
+            style="@style/TodayWidgetHeadCount"
+            android:text="2" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/TodayWidgetRow">
+
+        <ImageView style="@style/TodayWidgetCheck" />
+
+        <TextView
+            style="@style/TodayWidgetRowTitle"
+            android:text="@string/widget_preview_row_3" />
+    </LinearLayout>
+
+    <LinearLayout style="@style/TodayWidgetRow">
+
+        <ImageView style="@style/TodayWidgetCheck" />
+
+        <TextView
+            style="@style/TodayWidgetRowTitle"
+            android:text="@string/widget_preview_row_4" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Today widget (ZIR-168): header, then the rows, or the empty or signed-out message. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/TodayWidgetCard"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:id="@+id/widget_header"
+        style="@style/TodayWidgetHeader">
+
+        <TextView
+            style="@style/TodayWidgetTitle"
+            android:text="@string/widget_today_title" />
+
+        <TextView
+            android:id="@+id/widget_date"
+            style="@style/TodayWidgetDate" />
+
+        <ImageView
+            android:id="@+id/widget_new_issue"
+            style="@style/TodayWidgetPlus" />
+    </LinearLayout>
+
+    <!-- The list wraps its rows, so a tap below the last one lands here and opens the app. -->
+    <FrameLayout
+        android:id="@+id/widget_body"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <ListView
+            android:id="@+id/widget_list"
+            style="@style/TodayWidgetList" />
+
+        <LinearLayout
+            android:id="@+id/widget_message"
+            style="@style/TodayWidgetEmpty"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/widget_message_icon"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/widget_icon_calendar_check" />
+
+            <TextView
+                android:id="@+id/widget_message_title"
+                style="@style/TodayWidgetEmptyTitle"
+                android:text="@string/widget_empty_title" />
+
+            <TextView
+                android:id="@+id/widget_message_hint"
+                style="@style/TodayWidgetEmptyHint"
+                android:text="@string/widget_empty_hint" />
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>

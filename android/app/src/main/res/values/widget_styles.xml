@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Today widget's text and rows, from variant A (docs/design/zir-168). A widget cannot load the
+     app's Geist, so text uses the system sans at the sketch's sizes and weights. -->
+<resources>
+    <style name="TodayWidgetCard">
+        <item name="android:background">@drawable/widget_background</item>
+        <item name="android:clipToOutline">true</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="TodayWidgetHeader">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingTop">13dp</item>
+        <item name="android:paddingEnd">9dp</item>
+        <item name="android:paddingBottom">5dp</item>
+    </style>
+
+    <style name="TodayWidgetTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">19sp</item>
+        <item name="android:textColor">@color/widget_t1</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">-0.01</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <style name="TodayWidgetDate">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">10dp</item>
+        <item name="android:layout_marginTop">1dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/widget_t3</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="TodayWidgetPlus">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:scaleType">center</item>
+        <item name="android:src">@drawable/widget_icon_plus</item>
+        <item name="android:background">@drawable/widget_press_round</item>
+        <item name="android:contentDescription">@string/widget_new_issue</item>
+    </style>
+
+    <style name="TodayWidgetList">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:divider">@null</item>
+        <item name="android:dividerHeight">0dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:clipToPadding">false</item>
+        <item name="android:scrollbars">none</item>
+        <item name="android:listSelector">@android:color/transparent</item>
+    </style>
+
+    <!-- A group head: the project's icon, its name and the count; Overdue's is strong. -->
+    <style name="TodayWidgetHead">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+
+    <style name="TodayWidgetHeadIcon">
+        <item name="android:layout_width">13dp</item>
+        <item name="android:layout_height">13dp</item>
+        <item name="android:layout_marginEnd">7dp</item>
+        <item name="android:tint">@color/widget_t3</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <style name="TodayWidgetHeadLabel">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:textColor">@color/widget_t3</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="TodayWidgetHeadLabelStrong" parent="TodayWidgetHeadLabel">
+        <item name="android:textColor">@color/widget_t1</item>
+        <item name="android:textFontWeight">500</item>
+    </style>
+
+    <style name="TodayWidgetHeadCount">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:textColor">@color/widget_t4</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <!-- A row: the check's 40 dp target sits where the sketch's 34 px one does, its circle at the same spot. -->
+    <style name="TodayWidgetRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">42dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">5dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:background">@drawable/widget_press</item>
+    </style>
+
+    <style name="TodayWidgetCheck">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:scaleType">center</item>
+        <item name="android:src">@drawable/widget_check_open</item>
+        <item name="android:background">@drawable/widget_press_round</item>
+        <item name="android:contentDescription">@string/widget_mark_done</item>
+    </style>
+
+    <style name="TodayWidgetRowTitle">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">1dp</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/widget_t1</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <style name="TodayWidgetRowDue">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">12dp</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:textColor">@color/widget_t1</item>
+        <item name="android:textFontWeight">500</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <style name="TodayWidgetEmpty">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingBottom">30dp</item>
+    </style>
+
+    <style name="TodayWidgetEmptyTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/widget_t3</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="TodayWidgetEmptyHint">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:textColor">@color/widget_t4</item>
+        <item name="android:gravity">center</item>
+    </style>
+</resources>

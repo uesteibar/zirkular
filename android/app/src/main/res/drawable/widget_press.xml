@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Today widget's pressed rows and buttons: the hover token, as the sketch's :active. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/widget_hover">
+    <item android:id="@android:id/mask">
+        <color android:color="@android:color/white" />
+    </item>
+</ripple>

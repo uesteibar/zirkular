@@ -2,4 +2,14 @@
 <resources>
     <color name="zk_bg">#0E0E10</color>
     <color name="zk_t1">#EDEDEF</color>
+    <!-- The Today widget: the app's tokens (ui/theme/Color.kt), since a widget cannot read them. -->
+    <color name="widget_surface">#1B1B1E</color>
+    <color name="widget_hover">#1F1F23</color>
+    <color name="widget_sel">#29292E</color>
+    <color name="widget_t1">#EDEDEF</color>
+    <color name="widget_t2">#C6C6CC</color>
+    <color name="widget_t3">#8E8E98</color>
+    <color name="widget_t4">#5E5E67</color>
+    <color name="widget_ink">#E4E4E7</color>
+    <color name="widget_on_ink">#18181B</color>
 </resources>

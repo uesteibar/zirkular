@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One issue in the Today widget: the round check, the title, and an overdue row's due label. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/row"
+    style="@style/TodayWidgetRow">
+
+    <ImageView
+        android:id="@+id/row_check"
+        style="@style/TodayWidgetCheck" />
+
+    <TextView
+        android:id="@+id/row_title"
+        style="@style/TodayWidgetRowTitle" />
+
+    <TextView
+        android:id="@+id/row_due"
+        style="@style/TodayWidgetRowDue"
+        android:visibility="gone" />
+</LinearLayout>

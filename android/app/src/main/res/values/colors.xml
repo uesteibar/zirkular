@@ -3,4 +3,14 @@
     <color name="zk_bg">#FFFFFF</color>
     <color name="zk_t1">#18181B</color>
     <color name="zk_icon_bg">#18181B</color>
+    <!-- The Today widget: the app's tokens (ui/theme/Color.kt), since a widget cannot read them. -->
+    <color name="widget_surface">#FFFFFF</color>
+    <color name="widget_hover">#F2F2F4</color>
+    <color name="widget_sel">#EAEAED</color>
+    <color name="widget_t1">#18181B</color>
+    <color name="widget_t2">#3F3F46</color>
+    <color name="widget_t3">#6B6B74</color>
+    <color name="widget_t4">#A1A1AA</color>
+    <color name="widget_ink">#27272A</color>
+    <color name="widget_on_ink">#FFFFFF</color>
 </resources>

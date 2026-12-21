@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An open row's round check in the Today widget. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <size android:width="18dp" android:height="18dp" />
+    <stroke android:width="1.5dp" android:color="@color/widget_t4" />
+</shape>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A project's group head in the Today widget: icon, name, count. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/head"
+    style="@style/TodayWidgetHead">
+
+    <ImageView
+        android:id="@+id/head_icon"
+        android:importantForAccessibility="no"
+        style="@style/TodayWidgetHeadIcon" />
+
+    <TextView
+        android:id="@+id/head_label"
+        style="@style/TodayWidgetHeadLabel" />
+
+    <TextView
+        android:id="@+id/head_count"
+        style="@style/TodayWidgetHeadCount" />
+</LinearLayout>

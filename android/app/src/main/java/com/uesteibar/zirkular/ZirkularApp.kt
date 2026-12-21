@@ -24,6 +24,7 @@ import com.uesteibar.zirkular.session.layoutPrefKey
 import com.uesteibar.zirkular.session.sanitizeLayoutForPage
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import com.uesteibar.zirkular.ui.shell.ShellLink
+import com.uesteibar.zirkular.widget.TodayWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -92,6 +93,8 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     /** Messages from writes made outside any screen (a widget's check), shown as a toast while the app is in front. */
     val notices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
 
+    val todayWidgets: TodayWidgets by lazy { TodayWidgets(this) }
+
     override fun onCreate() {
         super.onCreate()
         registerForegroundObserver()
@@ -106,6 +109,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
                 }
             }
         }
+        scope.launch { todayWidgets.followReplica() }
     }
 
     private fun registerForegroundObserver() {

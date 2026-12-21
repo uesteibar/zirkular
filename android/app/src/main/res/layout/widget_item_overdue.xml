@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Today widget's Overdue head: strong, no icon. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/head"
+    style="@style/TodayWidgetHead">
+
+    <TextView
+        android:id="@+id/head_label"
+        style="@style/TodayWidgetHeadLabelStrong" />
+
+    <TextView
+        android:id="@+id/head_count"
+        style="@style/TodayWidgetHeadCount" />
+</LinearLayout>

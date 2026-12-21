@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Zirkular</string>
+    <string name="widget_today_label">Today</string>
+    <string name="widget_today_description">Your issues due today and overdue. Tap a circle to mark one Done.</string>
+    <string name="widget_today_title">Today</string>
+    <string name="widget_new_issue">New issue due today</string>
+    <string name="widget_empty_title">Nothing due today</string>
+    <string name="widget_empty_hint">Tap + to add an issue for today</string>
+    <string name="widget_signed_out">Sign in to Zirkular</string>
+    <string name="widget_syncing">Open Zirkular to load your issues</string>
+    <string name="widget_mark_done">Mark done</string>
+    <string name="widget_reopen">Reopen</string>
+    <string name="widget_preview_overdue">Overdue</string>
+    <string name="widget_preview_personal">Personal</string>
+    <string name="widget_preview_project">Zirkular</string>
+    <string name="widget_preview_row_1">Renew passport</string>
+    <string name="widget_preview_row_1_due">Yesterday</string>
+    <string name="widget_preview_row_2">Call the plumber</string>
+    <string name="widget_preview_row_3">Review the release notes</string>
+    <string name="widget_preview_row_4">Fix the sync banner</string>
 </resources>
