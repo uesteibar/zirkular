@@ -45,3 +45,13 @@ http-body-util = "0.1.5"
 proptest = "1.12.0"
 tempfile = "3.27.0"
 tower = "0.5.3"
+
+# Tests spend most of their time in SQLite and password hashing; debug builds of them are very slow.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
