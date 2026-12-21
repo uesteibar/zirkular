@@ -23,12 +23,6 @@ const WRITE = process.env.ZK_PARITY_WRITE === '1'
 /** Fields of a snapshot row the server computes at read time and neither replica keeps. */
 const READ_TIME_ONLY = new Set(['stale'])
 
-/**
- * What only the web keeps so far: the phone's reducer gains recurrences in ZIR-174, which drops this and writes
- * `expected.json` again. The recorded log has no recurrence event, so this leaves out an empty map and nothing else.
- */
-const WEB_ONLY = 'recurrences'
-
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 /** The state as both sides can write it: no null or absent member, keys in order. Lists keep their order. */
@@ -60,9 +54,7 @@ function canonical(v: Json): string {
     .join(',')}}`
 }
 
-const shared = ({ [WEB_ONLY]: _webOnly, ...rest }: Replica) => rest
-
-const digest = (r: Replica) => createHash('sha256').update(canonical(normal(shared(r)))).digest('hex')
+const digest = (r: Replica) => createHash('sha256').update(canonical(normal(r))).digest('hex')
 
 function withoutReadTimeFields(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutReadTimeFields)
@@ -86,7 +78,7 @@ function result() {
     steps.push(digest(state))
   }
   const snapshot = fromSnapshot(withoutReadTimeFields(read<Snapshot>('recorded-snapshot.json')) as Snapshot)
-  return { final: normal(shared(state)), snapshot: normal(shared(snapshot)), steps }
+  return { final: normal(state), snapshot: normal(snapshot), steps }
 }
 
 describe('parity with the phone', () => {

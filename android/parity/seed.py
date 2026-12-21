@@ -40,6 +40,9 @@ PASSWORD = "parity-fixture"
 SETTLE_WAIT_S = int(os.environ.get("ZK_SETTLE_WAIT_S", "70"))
 READY_TIMEOUT_S = 20
 STREAM_IDLE_S = 2.0
+# A copy comes within a second of its period; the story's rule has its first period within this many seconds.
+COPY_LEAD_S = 5
+COPY_WAIT_S = 90
 
 ADA = {"name": "Ada Stone", "email": "ada@example.test"}
 BO = {"name": "Bo Reyes", "email": "bo@example.test"}
@@ -144,6 +147,26 @@ def ask(agent: Client, key: str, to: str, title: str, blocks: list, app: dict | 
     if app:
         body["app"] = app
     return agent.post(f"/api/issues/{key}/requests", body)["request"]["id"]
+
+
+def next_minute_cron() -> str:
+    """A daily cron rule, in UTC, whose first period is the next whole minute at least COPY_LEAD_S away."""
+    at = (int(time.time()) // 60 + 1) * 60
+    if at - time.time() < COPY_LEAD_S:
+        at += 60
+    t = time.gmtime(at)
+    return f"{t.tm_min} {t.tm_hour} * * *"
+
+
+def first_copy(who: Client, recurrence: str) -> str:
+    """The key of the recurrence's first copy, once the server has made it."""
+    deadline = time.time() + COPY_WAIT_S
+    while time.time() < deadline:
+        copies = who.get(f"/api/recurrences/{recurrence}")["copies"]
+        if copies:
+            return copies[0]["key"]
+        time.sleep(0.2)
+    sys.exit(f"no copy of {recurrence} came in {COPY_WAIT_S} s")
 
 
 def options(*labels: str) -> list:
@@ -298,6 +321,28 @@ def story(base: str, ada: Client) -> None:
     if rows:
         seq = max(r.get("seq", 0) for r in rows)
         ada.post("/api/me/inbox/marks", {"marks": [{"issue_key": rows[0]["issue_key"], "read_through": seq, "archived_through": 0}]})
+
+    # Recurring issues: every field of one changes, and it pauses and resumes. An agent makes one from an existing
+    # issue, which is deleted and restored. A third is deleted for good. The last one's first period is the next
+    # minute, so the server makes its first copy within a minute, with recurrence_id and occurrence_at, and the
+    # copy closes. Its next period is a day away, long after the recording ends.
+    rounds = ada.post(f"/api/projects/{orbit}/recurrences", {
+        "text": "every weekday at 9", "tz": "Europe/Madrid", "title": "Walk the hull", "description": "Look for dents.",
+        "labels": ["safety"], "assignee_id": bo.id, "epic_id": hull, "complexity": "trivial",
+    })["recurrence"]["id"]
+    ada.patch(f"/api/recurrences/{rounds}", {"title": "Walk the outer hull", "labels": ["safety", "bug"], "complexity": "mid"})
+    ada.patch(f"/api/recurrences/{rounds}", {"description": "", "assignee_id": None, "epic_id": None, "complexity": None})
+    ada.patch(f"/api/recurrences/{rounds}", {"text": "30 8 * * 1,4", "tz": "Atlantic/Canary"})
+    ada.patch(f"/api/recurrences/{rounds}", {"paused": True})
+    ada.patch(f"/api/recurrences/{rounds}", {"paused": False})
+    bins = issue(ada, orbit, "Empty the bins", status="todo", assignee_id=forge.id)
+    weekly = forge.post(f"/api/projects/{orbit}/recurrences", {"text": "every friday at 18:00", "from_issue": bins})["recurrence"]["id"]
+    ada.delete(f"/api/recurrences/{weekly}")
+    ada.post(f"/api/recurrences/{weekly}/restore")
+    spares = ada.post(f"/api/projects/{orbit}/recurrences", {"text": "every month on the 1st", "title": "Count the spares"})["recurrence"]["id"]
+    ada.delete(f"/api/recurrences/{spares}")
+    logbook = ada.post(f"/api/projects/{orbit}/recurrences", {"text": next_minute_cron(), "tz": "UTC", "title": "Read the logbook", "assignee_id": ada.id})["recurrence"]["id"]
+    ada.patch(f"/api/issues/{first_copy(ada, logbook)}", {"status": "done"})
 
     # Deletes and restores: an issue with everything on it, and a whole project.
     ada.delete(f"/api/issues/{airlock}")

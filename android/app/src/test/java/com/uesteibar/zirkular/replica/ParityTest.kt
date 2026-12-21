@@ -24,10 +24,6 @@ import org.junit.Test
  *
  * Not compared with the web: [Replica.comments], which only the phone keeps. The last test holds it to the
  * server's own snapshot instead.
- *
- * Not compared yet: [Replica.recurrences]. The recorded log predates recurring issues, and the web test on
- * main writes `expected.json` without them; ReducerTest covers the four kinds. Once both reducers keep them,
- * re-record the log against a server with recurrences and drop [NOT_RECORDED] and [NOT_RECORDED_KINDS].
  */
 class ParityTest {
     private val dir = File("../parity")
@@ -40,7 +36,7 @@ class ParityTest {
     @Test
     fun `the recorded log has every kind this build knows`() {
         // notifications.updated reduces to nothing, and the log was recorded before the web knew it (ZIR-163).
-        assertEquals(Kind.KNOWN - Kind.NOTIFICATIONS_UPDATED - NOT_RECORDED_KINDS, events.map { it.kind }.toSet())
+        assertEquals(Kind.KNOWN - Kind.NOTIFICATIONS_UPDATED, events.map { it.kind }.toSet())
     }
 
     @Test
@@ -87,13 +83,11 @@ class ParityTest {
     private companion object {
         /** What only the phone keeps. */
         const val PHONE_ONLY = "comments"
-        const val NOT_RECORDED = "recurrences"
-        val NOT_RECORDED_KINDS = setOf(Kind.RECURRENCE_CREATED, Kind.RECURRENCE_UPDATED, Kind.RECURRENCE_DELETED, Kind.RECURRENCE_RESTORED)
 
         val AllFields = Json { encodeDefaults = true; explicitNulls = false }
 
         fun normal(r: Replica): JsonElement =
-            normal(JsonObject(AllFields.encodeToJsonElement(Replica.serializer(), r).jsonObject - PHONE_ONLY - NOT_RECORDED))
+            normal(JsonObject(AllFields.encodeToJsonElement(Replica.serializer(), r).jsonObject - PHONE_ONLY))
 
         fun normal(v: JsonElement): JsonElement = when (v) {
             is JsonArray -> JsonArray(v.map(::normal))

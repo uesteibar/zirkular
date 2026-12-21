@@ -146,8 +146,8 @@ follows `reducer.ts` case by case. Two things differ on purpose: the phone keeps
 - `seed.py record --bin target/debug/zirkular --out android/parity` starts a server with an empty home
   in a temporary folder on a free port, plays a story with every event kind (invented people only),
   and writes `recorded-log.json` and `recorded-snapshot.json`: what one member's phone gets from
-  `/api/sync?after=0` and `/api/snapshot`. It takes about 75 s: the server closes a run of text saves
-  after a minute. `seed.py serve --port <port> --events 2000` leaves such a server up, to try the app on.
+  `/api/sync?after=0` and `/api/snapshot`. It takes about two minutes: a recurring issue's first copy
+  comes at the next whole minute, and the server closes a run of text saves after a minute. `seed.py serve --port <port> --events 2000` leaves such a server up, to try the app on.
 - `expected.json` is what the web's reducer makes of them: the state after the whole log, the state
   loaded from the snapshot, and a digest of the state after each event. The web's
   `src/replica/parity.test.ts` wrote it and is held to it; the phone's `ParityTest` compares its own
