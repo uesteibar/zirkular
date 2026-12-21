@@ -41,7 +41,7 @@
 .daily-row{position:relative;background:var(--bg);user-select:none;-webkit-user-select:none;touch-action:pan-y}
 .daily-row:hover{background:var(--wash)}
 .drow.closed .r-text{color:var(--t3)}
-.ck.pop .st{animation:bump .36s var(--ease)}
+.ck-pop .st{animation:bump .36s var(--ease)}
 .daily-row .d-sub{display:none}
 .proj-chip{cursor:default}
 .calbtn{all:unset;box-sizing:border-box;justify-self:end;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--t3);cursor:pointer;opacity:0;transition:opacity .12s}

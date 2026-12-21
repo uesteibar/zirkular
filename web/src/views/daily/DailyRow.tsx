@@ -135,8 +135,10 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
     el.style.transition = ''
     el.style.transform = ''
   }
+  // A swipe may start on the row's buttons: a left swipe starts at the right edge, where they sit.
+  // Once it moves, the row captures the pointer, so the button's click goes to the row and is dropped.
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (leaving || e.button !== 0 || (e.target as Element).closest('button, a') || !matchMedia(TOUCH_QUERY).matches) return
+    if (leaving || e.button !== 0 || (e.target as Element).closest('.ck, a') || !matchMedia(TOUCH_QUERY).matches) return
     drag.current = { x: e.clientX, dx: 0, id: e.pointerId }
     swiped.current = false
   }
@@ -195,7 +197,7 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
           {overdue && <span className="d-sub od">{dueLabel(issue.due_date!, new Date())}</span>}
         </span>
         <button
-          className={'hit st-btn ck' + (leaving ? ' pop' : '')}
+          className={'hit st-btn ck' + (leaving ? ' ck-pop' : '')}
           data-menu="status"
           title={label}
           aria-label={`${STATUS_LABEL[shown]}. ${label}`}
