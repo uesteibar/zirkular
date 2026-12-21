@@ -845,7 +845,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Delete a recurrence: no more copies, and queued periods are dropped; the copies made stay. Restore it within ten minutes with `POST /api/recurrences/{id}/restore`; it then counts from the restore.",
+        description = "Delete a recurrence: no more copies, and queued periods are dropped; the copies made stay. `restore_recurrence` brings it back within ten minutes; it then counts from the restore.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -860,6 +860,24 @@ impl Zirkular {
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/recurrences/{}", segment(&args.recurrence));
         self.rest(&ctx, Method::DELETE, path, None).await
+    }
+
+    #[tool(
+        description = "Bring back a recurrence deleted in the last ten minutes. Its periods count from the restore: none is made late for the time it was deleted. Use it to undo your own `delete_recurrence`.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn restore_recurrence(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<RecurrenceArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = format!("/api/recurrences/{}/restore", segment(&args.recurrence));
+        self.rest(&ctx, Method::POST, path, None).await
     }
 
     #[tool(

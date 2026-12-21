@@ -17,7 +17,7 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 24] = [
+const MEMBER_TOOLS: [(&str, &str); 25] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
@@ -27,6 +27,7 @@ const MEMBER_TOOLS: [(&str, &str); 24] = [
     ("update_recurrence", "workspace"),
     ("list_recurrences", "workspace"),
     ("delete_recurrence", "workspace"),
+    ("restore_recurrence", "workspace"),
     ("list_issues", "issues"),
     ("get_issue", "issues"),
     ("create_issue", "issues"),
@@ -626,6 +627,12 @@ async fn the_tour_calls_every_tool_the_server_lists() {
     tour.ok(
         &forge,
         "delete_recurrence",
+        json!({"recurrence": recurrence_id}),
+    )
+    .await;
+    tour.ok(
+        &forge,
+        "restore_recurrence",
         json!({"recurrence": recurrence_id}),
     )
     .await;
@@ -3515,7 +3522,7 @@ const RULE_FORMS: [&str; 3] = [
 const MINUTE_MS: i64 = 60_000;
 
 #[tokio::test]
-async fn an_agent_previews_makes_changes_and_deletes_a_recurrence_through_the_tools() {
+async fn an_agent_previews_makes_changes_deletes_and_restores_a_recurrence_through_the_tools() {
     let server = Server::new();
     let forge = server.agent("Forge");
     server.project(&forge, "OPS").await;
@@ -3677,4 +3684,22 @@ async fn an_agent_previews_makes_changes_and_deletes_a_recurrence_through_the_to
         .ok(&forge, "get_issue", json!({"key": copy["key"]}))
         .await;
     assert_eq!(kept["issue"]["recurrence_id"], id.as_str());
+
+    // Restored within ten minutes, it is back as it was, and only once.
+    let restored = server
+        .ok(&forge, "restore_recurrence", json!({"recurrence": id}))
+        .await;
+    assert_eq!(restored["recurrence"]["id"], id.as_str());
+    assert_eq!(
+        restored["recurrence"]["template"]["title"],
+        "Rotate the keys"
+    );
+    let listed = server
+        .ok(&forge, "list_recurrences", json!({"project": "OPS"}))
+        .await;
+    assert_eq!(listed["recurrences"].as_array().unwrap().len(), 1);
+    let again = server
+        .tool(&forge, "restore_recurrence", json!({"recurrence": id}))
+        .await;
+    assert_eq!(again.code(), "conflict");
 }
