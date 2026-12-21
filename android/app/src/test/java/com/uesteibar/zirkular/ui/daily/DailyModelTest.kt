@@ -131,7 +131,7 @@ class DailyModelTest {
 
         // Today with showDone = true, grouped by Project (personal first, then createdAt)
         val onToday = buildDailyDayContent(all, replica, me.id, today, today, DailyGrouping.Project, showDone = true)
-        assertEquals(listOf("ME-2", "ME-1"), onToday.overdue.map { it.key })
+        assertEquals(listOf("ME-1", "ME-2"), onToday.overdue.map { it.key })
         assertEquals(listOf("Personal", "Home"), onToday.groups.map { it.label })
         assertEquals(listOf("ME-5"), onToday.groups[0].issues.map { it.key })
         assertEquals(listOf("HOME-1"), onToday.groups[1].issues.map { it.key })
@@ -209,6 +209,48 @@ class DailyModelTest {
         assertEquals(listOf("In review", "Todo", "Backlog"), content.groups.map { it.label })
         assertEquals(listOf("ME-3", "ME-2"), content.groups[1].issues.map { it.key })
     }
+
+    @Test
+    fun `rows of different projects that share a rank and a due date follow the project order, whatever the input order`() {
+        val personalRow = issue("ME-1", projectId = personal.id, dueDate = "2026-12-21", rank = "m")
+        val homeRow = issue("HOME-1", projectId = home.id, dueDate = "2026-12-21", rank = "m")
+        val zirRow = issue("ZIR-1", projectId = zir.id, dueDate = "2026-12-21", rank = "m")
+        val expected = listOf("ME-1", "HOME-1", "ZIR-1")
+        for (input in shuffledProjects(personalRow, homeRow, zirRow)) {
+            val none = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.None, showDone = false)
+            assertEquals(expected, none.groups.single().issues.map { it.key })
+            val byStatus = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.Status, showDone = false)
+            assertEquals(expected, byStatus.groups.single().issues.map { it.key })
+        }
+    }
+
+    @Test
+    fun `overdue rows of different projects that share a rank and a due date follow the project order, whatever the input order`() {
+        val personalRow = issue("ME-1", projectId = personal.id, dueDate = "2026-12-19", rank = "m")
+        val homeRow = issue("HOME-1", projectId = home.id, dueDate = "2026-12-19", rank = "m")
+        val zirRow = issue("ZIR-1", projectId = zir.id, dueDate = "2026-12-19", rank = "m")
+        val expected = listOf("ME-1", "HOME-1", "ZIR-1")
+        for (input in shuffledProjects(personalRow, homeRow, zirRow)) {
+            val onToday = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.Project, showDone = false)
+            assertEquals(expected, onToday.overdue.map { it.key })
+        }
+    }
+
+    @Test
+    fun `rows of one project that share a rank follow the key number, not its text`() {
+        val ten = issue("ME-10", status = IssueStatus.Todo, dueDate = "2026-12-21", rank = "m")
+        val two = issue("ME-2", status = IssueStatus.Todo, dueDate = "2026-12-21", rank = "m")
+        for (input in listOf(listOf(ten, two), listOf(two, ten))) {
+            val content = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.None, showDone = false)
+            assertEquals(listOf("ME-2", "ME-10"), content.groups.single().issues.map { it.key })
+        }
+    }
+
+    private fun shuffledProjects(personalRow: Issue, homeRow: Issue, zirRow: Issue) = listOf(
+        listOf(zirRow, personalRow, homeRow),
+        listOf(homeRow, zirRow, personalRow),
+        listOf(personalRow, homeRow, zirRow),
+    )
 
     @Test
     fun `grouping None adds a day header only when Overdue is also shown`() {
