@@ -1042,6 +1042,8 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 .mi-l{text-box:trim-both cap alphabetic;padding-block:5px;margin-block:-5px}
 /* A long epic name or label ends in an ellipsis in its chip instead of being cut. */
 .chip > span:not(.dot,.av){min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* ZIR-157: a card's meta row caps a chip at the row's width so it never spills past the card. */
+.k-meta .chip{max-width:100%;min-width:0;overflow:hidden}
 
 /* While its menu is open a control stays pressed, and the row or card a context menu came from stays lit. */
 button.chip[data-menu-open]{background:var(--hover);border-color:#cfcfd5}
