@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,9 +31,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,20 +47,29 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.ui.components.ZkProjectIcon
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.files.FileMedia
+import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.markdown.Checkbox
 import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
 import com.uesteibar.zirkular.ui.theme.Zk
+import kotlin.math.roundToInt
 
 private val BLOCK_GAP = 10.dp
 private val LIST_INDENT = 22.dp
@@ -152,9 +165,9 @@ internal fun numberOf(blocks: List<EditorBlock>, i: Int): Int {
     return n
 }
 
-/** The layout of the drawn text, kept off snapshot state: a new layout only has to be readable by the tap gesture. */
+/** The layout of the drawn text, read by the tap gesture and observed by the mention atoms. */
 private class TextLayoutHolder {
-    var layout: TextLayoutResult? = null
+    var layout: TextLayoutResult? by mutableStateOf(null)
 }
 
 @Composable
@@ -177,6 +190,9 @@ private fun BlockField(
     val replica = rememberUpdatedState(r)
     val currentLinks = rememberUpdatedState(links)
     val output = remember(block.kind, c.isDark) { BlockOutput(block.kind, look) { replica.value } }
+    val text = state.text.toString()
+    val base = if (text.startsWith(LEAD)) LEAD.length else 0
+    val plan = planBlock(block.kind, text.substring(base), r)
     val layout = remember(block.id) { TextLayoutHolder() }
     val tap = if (followLinks) {
         Modifier.pointerInput(block.id) {
@@ -233,9 +249,85 @@ private fun BlockField(
                     ZkText(placeholder, style = style, color = c.t4)
                 }
                 inner()
+                MentionAtoms(plan, r, layout.layout, base)
             }
         },
     )
+}
+
+private val MEMBER_ATOM_SIZE = 16.dp
+private val PROJECT_ATOM_SIZE = 14.dp
+
+private sealed interface MentionAtom {
+    val label: String
+    val size: Dp
+
+    data class MemberAtom(val member: Member) : MentionAtom {
+        override val label: String get() = ATOM_SLOT + member.short
+        override val size: Dp get() = MEMBER_ATOM_SIZE
+    }
+
+    data class ProjectAtom(val project: Project) : MentionAtom {
+        override val label: String get() = ATOM_SLOT + project.name
+        override val size: Dp get() = PROJECT_ATOM_SIZE
+    }
+}
+
+/**
+ * Draws each mention's atom (a member's avatar or a project's icon) over the blank that leads its chip,
+ * above the chip background. The atoms take no input, so the chip's tap and the caret still belong to
+ * the field. Positions come from the current layout and are checked against the drawn text so a stale
+ * layout while typing or syncing just skips an atom for a frame.
+ */
+@Composable
+private fun MentionAtoms(plan: BlockPlan, replica: Replica, layout: TextLayoutResult?, base: Int) {
+    if (layout == null) return
+    val density = LocalDensity.current
+    for (target in plan.targets) {
+        val atom = when (target.kind) {
+            ChipTargetKind.Member -> replica.members[target.value]?.let { MentionAtom.MemberAtom(it) }
+            ChipTargetKind.Project -> replica.projects[target.value]?.let { MentionAtom.ProjectAtom(it) }
+            ChipTargetKind.Issue -> null
+        } ?: continue
+        val sizePx = with(density) { atom.size.toPx() }
+        val at = atomOffset(layout, base + target.start, base + target.end, atom.label, sizePx) ?: continue
+        Box(Modifier.offset { at }.clearAndSetSemantics {}) {
+            when (atom) {
+                is MentionAtom.MemberAtom -> ZkAvatar(atom.member, size = atom.size)
+                is MentionAtom.ProjectAtom -> ZkProjectIcon(atom.project, tint = Zk.colors.t2, size = atom.size)
+            }
+        }
+    }
+}
+
+/** Where an atom of [sizePx] goes, centred in the leading slot of a chip whose drawn label is [label]. */
+private fun atomOffset(layout: TextLayoutResult, start: Int, end: Int, label: String, sizePx: Float): IntOffset? {
+    val text = layout.layoutInput.text
+    if (start < 0 || end > text.length || end - start != label.length) return null
+    if (!matchesAt(text, start, label)) return null
+    val slotEnd = minOf(start + ATOM_SLOT.length, end)
+    if (start >= slotEnd) return null
+    val line = layout.getLineForOffset(start)
+    var left = Float.MAX_VALUE
+    var right = Float.MIN_VALUE
+    for (i in start until slotEnd) {
+        if (layout.getLineForOffset(i) != line) break
+        val box = layout.getBoundingBox(i)
+        left = minOf(left, box.left)
+        right = maxOf(right, box.right)
+    }
+    if (left >= right) return null
+    val top = layout.getLineTop(line)
+    val bottom = layout.getLineBottom(line)
+    val x = left + (right - left - sizePx) / 2f
+    val y = top + (bottom - top - sizePx) / 2f
+    return IntOffset(x.roundToInt(), y.roundToInt())
+}
+
+private fun matchesAt(text: CharSequence, start: Int, expected: String): Boolean {
+    if (start + expected.length > text.length) return false
+    for (i in expected.indices) if (text[start + i] != expected[i]) return false
+    return true
 }
 
 /** The target a tap at [at] hits, testing each drawn character's box so empty space after a chip is not a hit. */
