@@ -402,6 +402,31 @@ fn a_delete_stops_copies_and_a_restore_counts_from_the_restore() {
 }
 
 #[test]
+fn a_restore_does_not_copy_a_period_that_was_copied_before_the_delete() {
+    let team = Team::new();
+    let id = daily(&team);
+    let period = at("2027-01-04T09:00");
+    pass(&team, period);
+    let copy = copies(&team, &id)[0].key.clone();
+    team.run(
+        &team.agent(),
+        Command::DeleteRecurrence { id: id.clone() },
+        period,
+    )
+    .unwrap();
+    close(&team, &copy, period);
+    team.run(
+        &team.agent(),
+        Command::RestoreRecurrence { id: id.clone() },
+        period,
+    )
+    .unwrap();
+
+    assert!(pass(&team, period).is_empty());
+    assert_eq!(periods(&team, &id), vec![period]);
+}
+
+#[test]
 fn a_restore_comes_once_and_within_the_window() {
     let team = Team::new();
     let id = daily(&team);
