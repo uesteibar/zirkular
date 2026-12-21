@@ -265,7 +265,7 @@ async fn an_upload_returns_an_id_and_reads_back_as_the_same_bytes() {
         .header("content-security-policy")
         .starts_with("sandbox"));
 
-    // The same bytes again are a new attachment over one stored copy.
+    // The same bytes again are a new attachment.
     let again = forge.upload("image/png", PNG).await;
     assert_ne!(again, id);
 }
@@ -593,7 +593,7 @@ fn redirect(to: &'static str) -> impl IntoResponse {
 }
 
 #[tokio::test]
-async fn a_url_is_fetched_once_without_credentials_and_within_limits() {
+async fn a_url_is_fetched_without_credentials_and_within_limits() {
     use axum::routing::get;
     let routes = axum::Router::new()
         .route(

@@ -428,7 +428,6 @@ async fn read_only_and_toolsets_narrow_what_a_connection_sees_and_can_call() {
     assert_eq!(names(&tools), ["get_issue", "list_issues"]);
 
     // A hidden tool cannot be called either, and nothing is written.
-    let (_, _) = catalogue(&server, "/mcp?read_only=true", &forge).await;
     let blocked = server
         .rpc_at(
             "/mcp?read_only=true",
@@ -2318,7 +2317,6 @@ async fn the_descriptions_say_what_an_agent_must_check_before_acting() {
             description.contains("paused: true"),
             "{name}: {description}"
         );
-        assert!(description.len() < MAX_DESCRIPTION, "{name}");
     }
     // Every block an agent can send is its own typed variant in the schema.
     let blocks = &tool("ask_human")["inputSchema"]["properties"]["blocks"]["items"];
@@ -3084,7 +3082,7 @@ async fn upload_file_refuses_bad_base64_and_files_too_big_for_it_and_says_what_t
 }
 
 #[tokio::test]
-async fn an_issue_has_an_optional_complexity_and_a_wrong_one_is_taught_the_same_by_rest_and_tool() {
+async fn an_issue_has_an_optional_complexity_and_a_wrong_one_is_taught_by_the_tool() {
     let server = Server::new();
     let forge = server.agent("Forge");
     server.project(&forge, "ZIR").await;

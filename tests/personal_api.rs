@@ -717,6 +717,16 @@ async fn an_update_answers_with_its_links_and_its_pull_requests() {
         1,
         "{body}"
     );
+    // The other end of the link answers with it too, flagged as blocked.
+    let (_, body) =
+        m.w.ana
+            .patch(
+                &format!("/api/issues/{}", m.other),
+                json!({"title": "Other"}),
+            )
+            .await;
+    assert_eq!(body["blocked"], true, "{body}");
+    assert_eq!(body["blocked_by"][0]["key"], m.shared.as_str(), "{body}");
 }
 
 /// A shared project with one issue assigned to Cy; Ana and Bo are humans.

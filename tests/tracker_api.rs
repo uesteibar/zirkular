@@ -160,7 +160,7 @@ async fn tracker_endpoints_need_a_signed_in_member() {
 }
 
 #[tokio::test]
-async fn members_lists_everyone_without_credentials() {
+async fn members_lists_everyone_and_never_their_password_hash() {
     let c = Client::app();
     c.another("Forge");
     let (status, body) = c.get("/api/members").await;
@@ -297,7 +297,7 @@ async fn an_epic_of_another_project_is_rejected() {
 }
 
 #[tokio::test]
-async fn the_assignee_must_be_an_active_member() {
+async fn an_issue_takes_a_member_as_assignee_and_refuses_an_unknown_one() {
     let c = Client::app();
     let other = c.another("Forge");
     let project = c.project("ZIR").await;
@@ -682,6 +682,7 @@ async fn the_feed_of_a_mentioned_agent_can_be_read_page_by_page() {
     }
 
     let mut bodies = vec![];
+    let mut read = 0;
     let mut after = 0;
     loop {
         let (status, page) = reader
@@ -689,6 +690,7 @@ async fn the_feed_of_a_mentioned_agent_can_be_read_page_by_page() {
             .await;
         assert_eq!(status, StatusCode::OK, "{page}");
         let events = page["events"].as_array().unwrap();
+        read += events.len();
         bodies.extend(
             events
                 .iter()
@@ -701,9 +703,10 @@ async fn the_feed_of_a_mentioned_agent_can_be_read_page_by_page() {
         assert!(next > after);
         after = next;
     }
-    assert_eq!(bodies.len(), 4);
+    // Nothing of the issue before the mention: every event read is one of the four comments.
+    assert_eq!((read, bodies.len()), (4, 4));
     assert!(bodies[0].starts_with("hi "));
-    // Nothing of the issue before the mention, and none of the reader's own.
+    // The author's own feed holds none of the author's own events.
     let (_, own) = c.get("/api/me/events?limit=1000").await;
     assert!(own["events"]
         .as_array()
@@ -1220,7 +1223,7 @@ async fn patch_accepts_assignee_as_an_alias_of_assignee_id() {
 }
 
 #[tokio::test]
-async fn a_move_result_leaves_out_the_reorder_event_but_the_log_keeps_it() {
+async fn a_move_result_leaves_out_the_reorder_event() {
     let c = Client::app();
     let project = c.project("ZIR").await;
     c.post(
@@ -1320,28 +1323,6 @@ async fn links_are_named_through_update_and_read_back_on_both_issues() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-}
-
-#[tokio::test]
-async fn an_update_answers_with_the_links_it_leaves() {
-    let c = Client::app();
-    let zir = c.project("ZIR").await;
-    let (a, b) = (
-        c.issue(&zir, "A", "todo").await,
-        c.issue(&zir, "B", "todo").await,
-    );
-    let (_, body) = c
-        .patch(
-            &format!("/api/issues/{b}"),
-            json!({"add_links": [{"relation": "blocked_by", "key": a}]}),
-        )
-        .await;
-    assert_eq!(body["blocked"], true, "{body}");
-    assert_eq!(body["blocked_by"][0]["key"], a.as_str(), "{body}");
-    let (_, plain) = c
-        .patch(&format!("/api/issues/{a}"), json!({"title": "A2"}))
-        .await;
-    assert_eq!(plain["blocks"][0]["key"], b.as_str(), "{plain}");
 }
 
 #[tokio::test]
