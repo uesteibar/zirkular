@@ -216,6 +216,52 @@ class ZirkularApi(
     suspend fun restoreEpic(credentials: Credentials, id: String): Written =
         postEmptySignedIn(credentials, "/api/epics/${pathPart(id)}/restore", Written.serializer())
 
+    // ---- Recurrences ----
+
+    /** Reads a rule without storing it; a rule it cannot read answers 400 with what works. */
+    suspend fun previewRecurrence(credentials: Credentials, body: RecurrencePreviewBody): RecurrencePreview =
+        postSignedIn(credentials, "/api/recurrences/preview", body, RecurrencePreviewBody.serializer(), RecurrencePreview.serializer())
+
+    /** A project's recurrences, newest first. */
+    suspend fun recurrences(credentials: Credentials, projectId: String): List<RecurrenceRead> =
+        ZkJson.decodeFromString(
+            RecurrencesBody.serializer(),
+            signedIn(credentials, Request.Builder().url("${credentials.server}/api/projects/${pathPart(projectId)}/recurrences").get()),
+        ).recurrences
+
+    suspend fun recurrence(credentials: Credentials, id: String): RecurrenceDetail =
+        ZkJson.decodeFromString(
+            RecurrenceDetail.serializer(),
+            signedIn(credentials, Request.Builder().url("${credentials.server}/api/recurrences/${pathPart(id)}").get()),
+        )
+
+    suspend fun createRecurrence(credentials: Credentials, projectId: String, body: NewRecurrence): RecurrenceWritten =
+        postSignedIn(
+            credentials,
+            "/api/projects/${pathPart(projectId)}/recurrences",
+            body,
+            NewRecurrence.serializer(),
+            RecurrenceWritten.serializer(),
+        )
+
+    suspend fun updateRecurrence(credentials: Credentials, id: String, patch: RecurrencePatch): RecurrenceWritten =
+        patchJsonSignedIn(credentials, "/api/recurrences/${pathPart(id)}", patch.toJsonObject(), RecurrenceWritten.serializer())
+
+    /** Answers a bare 200: everyone learns of it from the log. */
+    suspend fun deleteRecurrence(credentials: Credentials, id: String) {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/recurrences/${pathPart(id)}").delete())
+    }
+
+    suspend fun restoreRecurrence(credentials: Credentials, id: String): RecurrenceWritten =
+        postEmptySignedIn(credentials, "/api/recurrences/${pathPart(id)}/restore", RecurrenceWritten.serializer())
+
+    /** The periods not created yet between two days, inclusive, at most 62 days apart; every project's without [projectId]. */
+    suspend fun occurrences(credentials: Credentials, from: String, to: String, projectId: String? = null): List<Occurrence> {
+        val project = projectId?.let { "&project=${queryPart(it)}" }.orEmpty()
+        val url = "${credentials.server}/api/occurrences?from=${queryPart(from)}&to=${queryPart(to)}$project"
+        return ZkJson.decodeFromString(OccurrencesBody.serializer(), signedIn(credentials, Request.Builder().url(url).get())).occurrences
+    }
+
     // ---- Labels ----
 
     suspend fun createLabel(credentials: Credentials, name: String): Written =
