@@ -65,6 +65,65 @@ While a session waits on a person it keeps its claim and costs no slot. A commen
 An issue in Done has its session archived once it is quiet.
 If the harness exits non-zero, zk-auto releases the claim and comments on the issue.
 
+## Harness adapters
+
+A template:
+
+```python
+#!/usr/bin/env python3
+"""A harness adapter for zk-auto. This toy keeps its sessions in a JSON file and runs no agent."""
+import json, re, sys, time
+from pathlib import Path
+
+STORE = Path.home() / ".toy-harness.json"
+
+
+def load():
+    return json.loads(STORE.read_text()) if STORE.exists() else []
+
+
+def describe(call):
+    return {"name": "Toy", "claim_prefix": "toy", "parallel_safe": True, "can_archive": True}
+
+
+def sessions(call):
+    key = re.compile(re.escape(call.get("prefix", "")) + f"(?:{call.get('key_re', '')})")
+    return {"sessions": [s for s in load() if s["title"] in call.get("titles", []) or key.fullmatch(s["title"])]}
+
+
+def turn(call, sid):
+    """Run one turn and wait until it ends. Log on stderr: stdout is for the records."""
+    print(f"{sid} would work on: {call['prompt']}", file=sys.stderr)
+    return {"outcome": "ended"}
+
+
+def run(call):
+    sid = call["session"] or f"toy-{time.time_ns()}"
+    if not call["session"]:
+        STORE.write_text(json.dumps(load() + [{"id": sid, "title": call["title"], "started": time.time(),
+                                               "background": False, "asking": False}]))
+    print(json.dumps({"session": sid, "url": f"https://toy.example/{sid}"}), flush=True)
+    return turn(call, sid)
+
+
+def archive(call):
+    STORE.write_text(json.dumps([s for s in load() if s["id"] != call["session"]["id"]]))
+    return {"archived": True}
+
+
+def where(call):
+    return {"text": f"a new toy session for {call['project']['name']}"}
+
+
+if __name__ == "__main__":
+    verb, call = sys.argv[1], json.load(sys.stdin)
+    verbs = {"describe": describe, "sessions": sessions, "run": run, "archive": archive, "where": where}
+    if call["contract"] != 1 or verb not in verbs:
+        print(f"this adapter has no verb {verb!r} in contract {call['contract']}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(verbs[verb](call)))
+```
+
 ## Usage limit
 
 A model usage limit does not fail a turn.

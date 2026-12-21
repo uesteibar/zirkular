@@ -8,20 +8,12 @@ claims the issue first (so two runs never start the same issue), then runs one
 harness turn for it in a detached process: a new session titled with the issue
 key, or, if a session with that title exists, a resume of it.
 
-Projects: one harness project per Zirkular project, matched by name (case and
-punctuation do not matter; "Building Admin" matches `building-admin`). If the
-harness has none yet, zk-auto creates it on the first issue, with its own empty
-folder <profile home>/zk-projects/<slug>, because Hermes attaches a session to a
-project through its folder. A project runs its sessions in its primary folder. A
-project somebody made without one runs them in the profile home, and the session
-shows under Home. An archived project is not matched: a new one is created.
-Nothing here assumes code: a project
-may be a freelance admin or a building's administration.
-
-Harness: `HermesHarness` is the only one. With the Hermes gateway running,
-`hermes chat` hands the turn to it: the gateway owns the session and its
-background processes, so a notifying background process still opens a new turn
-after this one-shot client has exited.
+Harness: zk-auto knows none. It talks to an adapter, an executable called as `CMD <verb>` with JSON
+on stdin and stdout: describe, sessions, run, archive, where (README.md, "Harness adapters"). The
+default is adapters/hermes, next to this file; `--harness-cmd CMD` or $ZK_AUTO_HARNESS_CMD names
+another one, and `install --harness-cmd` writes it for that profile only. How a session maps to a
+project or a folder is the adapter's business. Nothing here assumes code: a project may be a freelance
+admin or a building's administration.
 
 Wake-ups: when a turn has ended but the issue still carries the zk-auto claim
 (the session waits on a person), each pass reads the agent's event feed. A
@@ -30,7 +22,7 @@ on that issue resumes the session with a digest of what happened. Events that
 arrive while zk-auto follows a turn of that session wait until it ends.
 
 Mentions: a comment by someone else that mentions this agent or replies to one of its
-comments, on an issue it holds no `hermes:KEY` claim on, starts the issue's session (or
+comments, on an issue it holds no zk-auto claim on, starts the issue's session (or
 resumes the one titled KEY) to answer it with `reply_to`. No claim is made: the session
 claims only if it takes on the work. A claim of this member for another session is left
 alone. These turns run outside --max-running, never beside a live turn of the same issue
@@ -39,8 +31,11 @@ alone. These turns run outside --max-running, never beside a live turn of the sa
 notifying background process; a session idle while it waits on a person costs
 nothing.
 
-Usage limit: when a turn exits non-zero and its last result record shows the model provider's rate
-or usage limit (HTTP 429, "rate limit", "usage limit", "spend limit"), zk-auto does not fail the turn.
+Asking: when the harness says a session waits on a person inside the harness itself, the claim stays,
+and wakes, mention answers and a start wait until it no longer does.
+
+Usage limit: when the adapter says a turn stopped on the model provider's rate or usage limit
+(outcome `usage_limit`), zk-auto does not fail the turn.
 The issue keeps its claim, zk-auto comments once, saves the prompt of the turn, and the whole profile
 waits: no start, wake or mention answer until the limit resets (the time the harness gives plus a minute,
 else 15, 30, 60, then every 120 minutes). Events still pile up in each issue's pending.json, claims are
@@ -48,10 +43,10 @@ renewed once they are half way to expiring, and Done sessions are still archived
 again, first, with the events that came in.
 A mention turn waits the same way, without a claim. An issue that is Done, Canceled or in Backlog, or no
 longer holds this session's claim, drops its retry; a paused one keeps it until it is resumed. State:
-limit.json in the state dir, retry.json and retry-prompt.md in the issue folder. Any other non-zero exit
-releases the claim and comments.
+limit.json in the state dir, retry.json and retry-prompt.md in the issue folder. A failed turn releases
+the claim and comments.
 
-Done: each pass archives the session of every issue in Done once it is quiet (no
+Done: if the harness can archive, each pass archives the session of every issue in Done once it is quiet (no
 zk-auto turn, no notifying background process, no wake pending). Polled, because
 the feed leaves out this agent's own moves and the session usually moves its issue
 to Done itself.
@@ -72,8 +67,8 @@ Commands:
   zk-auto uninstall --profile P  stop and remove it
 
 Board and token come from the profile's environment: ZIRKULAR_URL and
-ZIRKULAR_TOKEN, read from the process environment first, then from the profile's
-.env file. The token is never printed. To point one run at another board
+ZIRKULAR_TOKEN, read from the process environment first, then from the env file
+the adapter names (default: .env in the profile's home). The token is never printed. To point one run at another board
 without changing the profile, use --url, --token-var NAME, --state-dir and
 --title-prefix.
 
@@ -88,15 +83,14 @@ import re
 import shlex
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections import namedtuple
-from datetime import datetime, timedelta
 from pathlib import Path
 
 URL_VAR = "ZIRKULAR_URL"
@@ -107,6 +101,15 @@ EXIT_LOCAL, EXIT_TOKEN, EXIT_API = 1, 3, 4
 SERVICE_TEMPLATE = "zk-auto@.service"
 ROUTER_ENV = "ZK_AUTO_ROUTER"
 ROUTER_DROPIN = "router.conf"
+CONTRACT = 1  # the version of the adapter contract, sent on every call
+HARNESS_ENV = "ZK_AUTO_HARNESS_CMD"
+HARNESS_DROPIN = "harness.conf"
+DEFAULT_ADAPTER = Path(__file__).resolve().parent / "adapters" / "hermes"
+HERMES_ENV = "ZK_AUTO_HERMES"  # what the old --hermes option sets, for the default adapter
+VERB_TIMEOUT = {"describe": 60, "sessions": 60, "where": 60, "archive": 120}  # seconds; `run` has none
+EXIT_UNSUPPORTED = 2  # an adapter that does not know the verb or the contract version
+ENDED, ASKING, USAGE_LIMIT, FAILED = OUTCOMES = ("ended", "asking", "usage_limit", "failed")
+HARNESS_LOG = "harness.log"  # in an issue folder: what the adapter printed during its turns
 SERVICE_CMD_TIMEOUT = 60
 ROUTER_TIMEOUT = 10
 ROUTER_REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -115,7 +118,6 @@ RETRY_FILE, RETRY_PROMPT = "retry.json", "retry-prompt.md"  # in an issue folder
 LIMIT_BACKOFF = (15 * 60, 30 * 60, 60 * 60, 120 * 60)  # seconds, when the harness gives no reset time; the last repeats
 LIMIT_MARGIN = 60  # seconds added to a reset time the harness gave: the provider may lag by a few
 RETRY_DROP_STATUSES = ("done", "canceled", "backlog")
-PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project zk-auto creates
 
 DEFAULT_PROMPT = """\
 Zirkular issue {key} is assigned to you and nobody had claimed it, so zk-auto started this session.
@@ -186,15 +188,18 @@ class HarnessError(Exception):
     """The harness could not do what zk-auto asked; the message says why."""
 
 
+class HarnessUnsupported(HarnessError):
+    """The adapter does not know the verb, or this contract version."""
+
+
 def log(msg):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
 
 
-def read_setting(name, home):
-    """``name`` from the process environment, else from ``<home>/.env``; None when unset."""
+def read_setting(name, env):
+    """``name`` from the process environment, else from the file ``env``; None when unset."""
     if os.environ.get(name):
         return os.environ[name].strip()
-    env = Path(home) / ".env"
     if env.exists():
         for line in env.read_text().splitlines():
             m = re.match(rf"^\s*(?:export\s+)?{re.escape(name)}=(.*)$", line)
@@ -372,267 +377,137 @@ def describe(event, names, me_id=None):
 
 # ---- harness ---------------------------------------------------------------
 
-Session = namedtuple("Session", "id started cwd")
-HarnessProject = namedtuple("HarnessProject", "slug name folder")
+Session = namedtuple("Session", "id title started cwd background asking")
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def command_words(flag, command):
+    try:
+        words = shlex.split(command)
+    except ValueError as e:
+        raise HarnessError(f"{flag} is not a command: {e}") from None
+    if not words:
+        raise HarnessError(f"{flag} is not a command: it is empty")
+    return words
 
 
 class Harness:
-    """What zk-auto needs from an agent harness. Subclass it for another one.
+    """The agent harness, behind its adapter: `CMD <verb>`, JSON on stdin, JSON on stdout.
+    README.md, "Harness adapters", is the contract."""
 
-    check()                          raise HarnessError unless the executable runs
-    home()                           the profile's home folder (state, .env)
-    find_session(title)              the live Session with that title, or None
-    issue_sessions(prefix, key_re)   {issue key: Session} of live sessions titled <prefix><key>
-    find_project(name)               the HarnessProject matching a Zirkular project name, or None
-    ensure_project(name)             find it, or create it with its own folder in the profile home
-    workdir(project)                 where a new session for that project runs
-    command(...)                     argv of the turn: a resume, or a new session
-    new_session_id(line)             the id a new session announces on an output line, or None
-    name_session(id, title)          give a new session its title; True on success
-    session_url(id)                  the link a human opens to reach that session, or None
-    background_owners()              ids of sessions that own a live notifying background process
-    archive(session, title)          archive that one session; True when done
-    usage_limit(result, now)         (True, reset epoch or None) when the result record of a failed turn
-                                     says a usage limit ended it; (False, None) otherwise
-    """
-    label = "harness"
+    def __init__(self, profile, command=None):
+        self.profile = profile
+        self.command = command or str(DEFAULT_ADAPTER)
+        # The bundled adapter runs on this same Python: a service's PATH may have no python3.
+        self.argv = command_words("--harness-cmd", command) if command else [sys.executable, str(DEFAULT_ADAPTER)]
 
-    def __init__(self, profile, exe):
-        self.profile, self.exe = profile, exe
+    def _request(self, **fields):
+        return json.dumps({"contract": CONTRACT, "profile": self.profile, **fields})
 
-    def session_url(self, sid):
-        return None
-
-    def usage_limit(self, result, now=None):
-        return False, None
-
-
-def slugify(name):
-    return re.sub(r"[^a-z0-9]+", "-", str(name or "").strip().lower()).strip("-_")
-
-
-class HermesHarness(Harness):
-    label = "Hermes"
-    PROJECT_ROW = re.compile(r"^[* ] (\S+)\s+(.+?)\s+\[\d+ folder\(s\)\]\s*$")
-    SESSION_ANNOUNCE = re.compile(rb"^Session: (\S+)")
-    ARCHIVE_ROW = re.compile(r"^\s+(\S+)\s+\d{4}-\d\d-\d\d \d\d:\d\d\s", re.M)
-    # Hermes words a usage limit in free text (agent/turn_failure_copy.py); stream-json carries no
-    # structured reason yet. This copy is not a documented contract: if it changes, update these.
-    LIMIT_WORDS = re.compile(r"\b429\b|rate[- ]?limit|usage limit|spend limit", re.I)
-    LIMIT_RESETS = re.compile(r"Limit resets at (\d{1,2}):(\d\d)(?: \(in ([^)]*)\))?")
-    DURATION = re.compile(r"(\d+)\s*([dhm])")
-    DURATION_SECS = {"d": 86400, "h": 3600, "m": 60}
-
-    def __init__(self, profile, exe):
-        super().__init__(profile, exe)
-        self._home = None
-
-    def _hermes(self, *argv, timeout=120):
+    def _call(self, verb, **fields):
+        """One short verb. Its stderr goes to the log; its last line explains a failure."""
         try:
-            return subprocess.run([self.exe, "-p", self.profile, *argv], capture_output=True, text=True,
-                                  timeout=timeout, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise HarnessError(f"cannot run {self.exe}: {e}") from None
-
-    def check(self):
+            proc = subprocess.Popen([*self.argv, verb], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, encoding="utf-8", errors="replace", start_new_session=True)
+        except OSError as e:
+            raise HarnessError(f"cannot run the harness adapter {self.command}: {e}") from None
         try:
-            run = subprocess.run([self.exe, "--version"], capture_output=True, text=True, timeout=60,
-                                 stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise HarnessError(f"cannot run {self.exe}: {e}") from None
-        if run.returncode != 0:
-            raise HarnessError(f"`{self.exe} --version` exited {run.returncode}")
-
-    def home(self):
-        """The profile's folder, as `hermes profile show` prints it (it fails when the profile is missing)."""
-        if self._home is None:
-            try:
-                run = subprocess.run([self.exe, "profile", "show", self.profile], capture_output=True, text=True,
-                                     timeout=60, stdin=subprocess.DEVNULL)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                raise HarnessError(f"cannot run {self.exe}: {e}") from None
-            m = re.search(r"^Path:\s+(.+?)\s*$", run.stdout, re.M)
-            if run.returncode != 0 or not m:
-                raise HarnessError(f"no Hermes profile '{self.profile}' (`{self.exe} profile show "
-                                   f"{self.profile}` exited {run.returncode})")
-            self._home = Path(m.group(1))
-        return self._home
-
-    def _state_db(self):
-        con = sqlite3.connect(f"file:{self.home() / 'state.db'}?mode=ro", uri=True, timeout=10)
-        return con
-
-    def find_session(self, title):
+            out, err = proc.communicate(self._request(**fields), timeout=VERB_TIMEOUT[verb])
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            raise HarnessError(f"harness adapter {self.command}: '{verb}' took longer than {VERB_TIMEOUT[verb]} s") from None
+        said = err.strip().splitlines()
+        why = f": {said[-1][:300]}" if said else ""
+        if proc.returncode == EXIT_UNSUPPORTED:
+            raise HarnessUnsupported(f"harness adapter {self.command} does not know '{verb}' (contract {CONTRACT}){why}")
+        if proc.returncode != 0:
+            raise HarnessError(f"harness adapter {self.command}: '{verb}' exited {proc.returncode}{why}")
+        for line in said:
+            log(line)
         try:
-            con = self._state_db()
-            try:
-                row = con.execute("SELECT id, started_at, cwd FROM sessions WHERE title = ? "
-                                  "AND COALESCE(archived, 0) = 0 ORDER BY started_at DESC LIMIT 1",
-                                  (title,)).fetchone()
-            finally:
-                con.close()
-            return Session(*row) if row else None
-        except sqlite3.Error:
-            return None
+            answer = json.loads(out)
+        except ValueError:
+            answer = None
+        self._check(verb, isinstance(answer, dict), "it is not one JSON object")
+        return answer
 
-    def issue_sessions(self, prefix, key_re):
-        pat = re.compile(re.escape(prefix) + f"({key_re})")
-        try:
-            con = self._state_db()
-            try:
-                rows = con.execute("SELECT id, title, started_at, cwd FROM sessions WHERE COALESCE(archived, 0) = 0 "
-                                   "AND title LIKE ? ORDER BY started_at", (f"{prefix}%-%",)).fetchall()
-            finally:
-                con.close()
-        except sqlite3.Error:
-            return {}
+    def _check(self, verb, ok, why):
+        if not ok:
+            raise HarnessError(f"harness adapter {self.command}: '{verb}' gave a bad answer: {why}")
+
+    def describe(self):
+        """Ask the adapter what it is. Everything else needs this first."""
+        answer = self._call("describe")
+        for name in ("name", "claim_prefix"):
+            self._check("describe", isinstance(answer.get(name), str) and answer[name], f"{name} must be text")
+        for name in ("home", "env_file"):
+            self._check("describe", isinstance(answer.get(name), (str, type(None))), f"{name} must be a path")
+        for name in ("parallel_safe", "can_archive"):
+            self._check("describe", isinstance(answer.get(name), bool), f"{name} must be true or false")
+        self.name, self.claim_prefix = answer["name"], answer["claim_prefix"]
+        self.parallel_safe, self.can_archive = answer["parallel_safe"], answer["can_archive"]
+        self.home = Path(answer.get("home") or config_dir() / "zk-auto" / self.profile).expanduser()
+        self.env_file = Path(answer.get("env_file") or self.home / ".env").expanduser()
+
+    def sessions(self, **which):
+        """{title: Session} of the live sessions ``which`` asks for; the newest one of each title."""
+        rows = self._call("sessions", **which).get("sessions")
+        self._check("sessions", isinstance(rows, list), "sessions must be a list")
         found = {}
-        for sid, name, started, cwd in rows:
-            m = pat.fullmatch(name or "")
-            if m:
-                found[m.group(1)] = Session(sid, started, cwd)  # rows come oldest first: the newest wins
+        for row in rows:
+            self._check("sessions", isinstance(row, dict) and isinstance(row.get("id"), str)
+                        and isinstance(row.get("title"), str) and is_number(row.get("started")),
+                        "a session needs id, title and started")
+            session = Session(row["id"], row["title"], row["started"], row.get("cwd"),
+                              bool(row.get("background")), bool(row.get("asking")))
+            if session.title not in found or session.started > found[session.title].started:
+                found[session.title] = session
         return found
 
-    def _projects(self):
-        run = self._hermes("project", "list")
-        if run.returncode != 0:
-            raise HarnessError(f"`hermes project list` exited {run.returncode}: {run.stderr.strip()[:200]}")
-        rows = (self.PROJECT_ROW.match(line) for line in run.stdout.splitlines())
-        return [(m.group(1), m.group(2)) for m in rows if m]
-
-    def _folder(self, slug):
-        run = self._hermes("project", "show", slug)
-        if run.returncode != 0:
-            raise HarnessError(f"`hermes project show {slug}` exited {run.returncode}: {run.stderr.strip()[:200]}")
-        m = re.search(r"^\s*primary:\s+(.+?)\s*$", run.stdout, re.M)
-        if m:
-            return m.group(1)
-        m = re.search(r"^\s+\*\s+(/.+?)(?: \(.*\))?\s*$", run.stdout, re.M)  # the folder marked primary
-        return m.group(1) if m else None
-
-    def find_project(self, name):
-        want, want_slug = name.strip().lower(), slugify(name)
-        for slug, hname in self._projects():
-            if hname.strip().lower() == want or slug == want_slug or slugify(hname) == want_slug:
-                return HarnessProject(slug, hname, self._folder(slug))
-        return None
-
-    def ensure_project(self, name):
-        project = self.find_project(name)
-        if project:
-            return project
-        folder = self.home() / PROJECT_FOLDERS / slugify(name)
-        folder.mkdir(parents=True, exist_ok=True)
-        run = self._hermes("project", "create", "--", name, str(folder))
-        if run.returncode != 0:
-            raise HarnessError(f"`hermes project create` exited {run.returncode}: {run.stderr.strip()[:200]}")
-        project = self.find_project(name)
-        if not project:
-            raise HarnessError(f"created Hermes project '{name}' but it is not in `hermes project list`")
-        log(f"created Hermes project '{project.name}' ({project.slug}) with its own folder {folder}")
-        return project
-
-    def workdir(self, project):
-        if project and project.folder and Path(project.folder).is_dir():
-            return Path(project.folder)
-        return self.home()
-
-    def command(self, title, resume, prompt_file, workdir, model, provider=None, reasoning=None):
-        """Resume the session titled ``title``, or start a new one, in ``workdir``.
-
-        A new session must not use ``-c <title> --create-if-missing``: that path writes the row
-        without a folder, and the desktop app then shows the session under no project. ``--in``
-        also scopes the ``-c`` lookup, so a resume must name the folder the session was started in.
-        The model, provider and reasoning effort are fixed when a session starts: a resume passes none."""
-        cmd = [self.exe, "-p", self.profile, "chat", "--in", str(workdir)]
-        cmd += ["-c", title] if resume else ["--source", "cli"]
-        cmd += ["--format", "stream-json", "--query-file", str(prompt_file)]
-        if not resume:
-            for flag, value in (("-m", model), ("--provider", provider), ("--reasoning", reasoning)):
-                if value:
-                    cmd += [flag, value]
-        return cmd
-
-    def new_session_id(self, line):
-        m = self.SESSION_ANNOUNCE.match(line)
-        return m.group(1).decode() if m else None
-
-    def session_url(self, sid):
-        """The Hermes Desktop route to a session: `hermes://open/<id>?profile=<profile>`."""
-        return f"hermes://open/{urllib.parse.quote(sid, safe='')}?profile={urllib.parse.quote(self.profile, safe='')}"
-
-    def name_session(self, sid, title):
-        return subprocess.call([self.exe, "-p", self.profile, "sessions", "rename", sid, title],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
-
-    def background_owners(self):
-        """Ids of sessions that own a live background process that will notify them (a worker, a
-        wait): the gateway opens a turn there when it ends. Read from processes.json and /proc."""
-        try:
-            procs = json.loads((self.home() / "processes.json").read_text())
-        except (OSError, ValueError):
-            return set()
-        owners = set()
-        for p in procs if isinstance(procs, list) else []:
-            if str(p.get("notify_on_complete")).lower() != "true":
-                continue
+    def run(self, request, log_path, on_session):
+        """One turn, until it ends. Calls ``on_session(id, url)`` for each record that names the
+        session. Returns (exit code, the last record); that record is a failure of our own wording
+        when the adapter gave no outcome. What the adapter prints goes to ``log_path``."""
+        with tempfile.TemporaryFile() as stdin, open(log_path, "ab") as out:
+            stdin.write(self._request(**request).encode())
+            stdin.seek(0)
+            out.write(f"\n=== {time.strftime('%F %T')} zk-auto start {request['key']}\n".encode())
+            out.flush()
             try:
-                state = Path(f"/proc/{int(p.get('pid'))}/stat").read_text().rsplit(")", 1)[1].split()[0]
-            except (OSError, ValueError, TypeError, IndexError):
-                continue
-            if state != "Z":
-                owners.update({p.get("parent_session_id"), p.get("owner_task_id")})
-        return owners
+                child = subprocess.Popen([*self.argv, "run"], stdin=stdin, stdout=subprocess.PIPE, stderr=out)
+            except OSError as e:
+                return None, {"outcome": FAILED, "reason": f"cannot run the harness adapter {self.command}: {e}"}
+            record = None
+            for line in child.stdout:
+                out.write(line)
+                out.flush()
+                if not line.strip():
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    record = None
+                if isinstance(record, dict) and isinstance(record.get("session"), str):
+                    on_session(record["session"], record.get("url"))
+            code = child.wait()
+        if not isinstance(record, dict) or record.get("outcome") not in OUTCOMES:
+            record = {"outcome": FAILED, "reason": f"the harness adapter exited {code} without an outcome"}
+        return code, record
 
-    def usage_limit(self, result, now=None):
-        """Whether the result record of a failed turn shows a rate or usage limit, and when it resets.
+    def archive(self, session):
+        """Archive that one session; True when done."""
+        fields = {name: getattr(session, name) for name in ("id", "title", "started", "cwd")}
+        return self._call("archive", session=fields, title=session.title).get("archived") is True
 
-        The reset is, in order: `failure_resets_at` (an epoch; Hermes has it but stream-json drops it
-        today), the relative "(in 1h 01m)" of "Limit resets at HH:MM (in 1h 01m).", the next HH:MM
-        in local time. None when the record gives none."""
-        now = time.time() if now is None else now
-        said = f"{result.get('text') or ''}\n{result.get('error') or ''}"
-        if not self.LIMIT_WORDS.search(said):
-            return False, None
-        epoch = result.get("failure_resets_at")
-        if isinstance(epoch, (int, float)) and not isinstance(epoch, bool) and epoch > 0:
-            return True, epoch / 1000 if epoch > 1e11 else epoch  # seconds, or milliseconds
-        m = self.LIMIT_RESETS.search(said)
-        if not m:
-            return True, None
-        secs = sum(int(n) * self.DURATION_SECS[unit] for n, unit in self.DURATION.findall(m.group(3) or ""))
-        if secs:
-            return True, now + secs
-        try:
-            at = datetime.fromtimestamp(now).replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
-        except ValueError:
-            return True, None
-        return True, (at if at.timestamp() > now else at + timedelta(days=1)).timestamp()
-
-    def archive(self, session, title):
-        """Archive ``session`` through ``hermes sessions archive``.
-
-        That command matches the title as a substring (ZIR-3 also matches ZIR-35), so the match is
-        narrowed to the session's start second and its own folder, and checked with a dry run: it
-        must list exactly this id."""
-        fmt = "%Y-%m-%dT%H:%M:%S"
-        after = time.strftime(fmt, time.localtime(int(session.started)))
-        before = time.strftime(fmt, time.localtime(int(session.started) + 1))
-        cmd = ["sessions", "archive", "--title", title, "--after", after, "--before", before, "--include-open"]
-        if session.cwd:
-            cmd += ["--cwd", str(session.cwd)]
-        dry = self._hermes(*cmd, "--dry-run")
-        ids = self.ARCHIVE_ROW.findall(dry.stdout)
-        if dry.returncode != 0 or ids != [session.id]:
-            log(f"{title}: not archiving session {session.id}: the dry run matched {ids or 'nothing'} "
-                f"(exit {dry.returncode})")
-            return False
-        run = self._hermes(*cmd, "--yes")
-        if run.returncode != 0:
-            log(f"{title}: archiving session {session.id} failed (exit {run.returncode}): {run.stderr.strip()[:200]}")
-            return False
-        log(f"{title}: issue is Done; archived session ({session.id})")
-        return True
+    def where(self, project):
+        """Where a new session for ``project`` would run, in words."""
+        text = self._call("where", project=project).get("text")
+        self._check("where", isinstance(text, str), "text must be text")
+        return text
 
 
 # ---- passes ----------------------------------------------------------------
@@ -664,46 +539,38 @@ def title(args, key):
 
 
 def session_id(args, key):
-    return f"hermes:{title(args, key)}"
+    return f"{args.claim_prefix}:{title(args, key)}"
 
 
 def key_pattern(args):
     return re.escape(args.project) + r"-\d+" if args.project else r"[A-Za-z0-9]+-\d+"
 
 
-def watching(args, harness, keys):
-    """Keys whose session owns a live background process that will notify it: the harness opens a
-    turn there when it ends, so the session still takes a slot."""
-    owners = harness.background_owners()
-    found = set()
-    for key in keys:
-        session = harness.find_session(title(args, key))
-        if session and session.id in owners:
-            found.add(key)
-    return found
-
-
-def archive_done(args, board, harness, live, dry=False):
+def archive_done(args, board, harness, sessions, live, dry=False):
     """Archive the session of every Done issue once it is quiet: no zk-auto turn, no notifying
-    background process (the session may still be cleaning up after it moved the issue), no wake
-    waiting to be delivered. Polled, not read from the feed: the feed leaves out this agent's
-    own events, and the session usually moves its issue to Done itself."""
-    sessions = harness.issue_sessions(args.title_prefix, key_pattern(args))
+    background process (the session may still be cleaning up after it moved the issue), no question
+    open inside the harness, no wake waiting to be delivered. Polled, not read from the feed: the feed
+    leaves out this agent's own events, and the session usually moves its issue to Done itself."""
+    if not harness.can_archive:
+        if not getattr(args, "_told_no_archive", False):
+            log(f"{harness.name} cannot archive sessions: those of Done issues stay")
+        args._told_no_archive = True
+        return
     if not sessions:
         return
     q = {"status": "done"}
     if args.project:
         q["project"] = args.project
     done = {i["key"] for i in board.call("GET", "/api/issues?" + urllib.parse.urlencode(q)) or []}
-    candidates = sorted(set(sessions) & done)
-    busy = watching(args, harness, set(candidates))
-    for key in candidates:
-        wait = ("its zk-auto turn runs" if key in live else "it watches background work" if key in busy
+    for key in sorted(k for k in done if title(args, k) in sessions):
+        session = sessions[title(args, key)]
+        wait = ("its zk-auto turn runs" if key in live else "it watches background work" if session.background
+                else f"asking inside {harness.name}" if session.asking
                 else "a wake is pending" if (args.state_dir / key / "pending.json").exists() else None)
         if dry:
             print(f"  {'archive waits (' + wait + ')' if wait else 'would archive':<40} {key}  done")
-        elif wait is None:
-            harness.archive(sessions[key], title(args, key))
+        elif wait is None and harness.archive(session):
+            log(f"{session.title}: issue is Done; archived session ({session.id})")
 
 
 def reap():
@@ -838,7 +705,7 @@ def start(args, board, issue, names):
         raise
     pid = spawn(args, key, render_prompt(args, issue, names.get(project_key(key), project_key(key)), board.url))
     log(f"{key}: claimed as {session_id(args, key)}; session '{title(args, key)}' starting (pid {pid}, "
-        f"log {args.state_dir / key / 'hermes.log'})")
+        f"log {args.state_dir / key / HARNESS_LOG})")
     return True
 
 
@@ -940,10 +807,11 @@ def answer_mention(args, board, key, entries):
 
 def passthrough(args):
     """The options a detached ``_run`` needs to act like this process."""
-    out = ["--profile", args.profile, "--label", args.label, "--hermes", args.hermes,
+    out = ["--profile", args.profile, "--label", args.label,
            "--state-dir", str(args.state_dir), "--token-var", args.token_var]
     for flag, value in (("--url", args.url), ("--model", args.model), ("--project", args.project),
-                        ("--title-prefix", args.title_prefix), ("--router", args.router)):
+                        ("--title-prefix", args.title_prefix), ("--router", args.router),
+                        ("--harness-cmd", args.harness_cmd)):
         if value:
             out += [flag, value]
     return out
@@ -965,17 +833,6 @@ def release_failed_claim(args, board, key, why, log_path):
                 f"Log on the agent host: `{log_path}`.")})
     except ApiError as e:
         log(f"{key}: cleanup failed: {e}")
-
-
-def result_record(line):
-    """The stream-json `{"type": "result", ...}` record on ``line`` (bytes), or None."""
-    if b'"result"' not in line:
-        return None
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return None
-    return record if isinstance(record, dict) and record.get("type") == "result" else None
 
 
 def clock(epoch, now):
@@ -1017,13 +874,13 @@ def extend_limit(args, key, resets_at, reason, now):
         limit = {"until": until, "reason": reason, "attempt": attempt, "key": key, "notified": told + [key] * first}
         write_json(args.state_dir / LIMIT_FILE, limit)
     if not old:
-        log(f"{key}: usage limit reached ({reason}); the profile waits until {clock(until, now)} (attempt {attempt})")
+        log(f"{key}: usage limit reached{f' ({reason})' if reason else ''}; the profile waits until {clock(until, now)} (attempt {attempt})")
     elif (until, attempt) != (old["until"], old.get("attempt")):
         log(f"{key}: usage limit reached again; the wait now ends {clock(until, now)} (attempt {attempt})")
     return limit, first, known
 
 
-def hold_for_limit(args, board, key, resets_at, result, run_dir):
+def hold_for_limit(args, board, key, resets_at, reason, run_dir):
     """A turn that hit the usage limit keeps its claim (if it holds one). Save its prompt to run
     again, extend the wait of the profile, and say so once on the issue."""
     now = time.time()
@@ -1035,7 +892,7 @@ def hold_for_limit(args, board, key, resets_at, result, run_dir):
         log(f"{key}: could not read the issue after the usage limit: {e}")
     shutil.copyfile(run_dir / "prompt.md", run_dir / RETRY_PROMPT)
     write_json(run_dir / RETRY_FILE, {"prompt": RETRY_PROMPT, "claimed": claimed})
-    limit, first, known = extend_limit(args, key, resets_at, excerpt(result.get("error") or result.get("text"), 120), now)
+    limit, first, known = extend_limit(args, key, resets_at, excerpt(reason, 120), now)
     if not first:
         return
     when = f" (resets {clock(limit['until'] - LIMIT_MARGIN, now)})" if known else ""
@@ -1118,86 +975,70 @@ def run_again(args, board, key, lines):
     return True
 
 
-def plan_session(args, board, harness, key, resume):
-    """Where the turn runs. A resume goes back to the folder the session was started in. A new
-    session goes to its project's folder (the project is created, without one, when it is missing),
-    or to the profile home when the project has none."""
+def turn_request(args, board, key, resume, prompt):
+    """What the adapter gets for one turn. The model, provider and effort are for a new session only."""
+    project = {"key": project_key(key), "name": project_key(key)}
+    try:
+        project["name"] = board.project_names().get(project["key"], project["key"])
+    except ApiError as e:
+        if not resume:  # a new session may need the name to find its place
+            raise
+        log(f"{key}: could not read the project's name: {e}")
+    request = {"key": key, "title": title(args, key), "session": resume.id if resume else None,
+               "project": project, "prompt": prompt}
     if resume:
-        if resume.cwd and Path(resume.cwd).is_dir():
-            return Path(resume.cwd)
-        return harness.workdir(None)
-    name = board.project_names().get(project_key(key), project_key(key))
-    with open(args.state_dir / "projects.lock", "w") as lock:  # two new issues must not both create it
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        project = harness.ensure_project(name)
-    if not project.folder:
-        log(f"{key}: Hermes project '{project.name}' has no folder; the session runs in {harness.home()} "
-            f"and will show under Home, not under the project")
-    return harness.workdir(project)
+        return request
+    route, route_note = {}, None
+    if args.router:
+        try:
+            issue = (board.call("GET", f"/api/issues/{key}") or {}).get("issue") or {"key": key}
+            route, route_note = route_issue(args, issue, project["name"])
+        except ApiError as e:
+            issue, route_note = {"key": key}, f"could not read the issue for the router: {e}"
+        log(route_text(issue, route, route_note))
+    choice = {"model": args.model, **route}
+    return {**request, **{name: value for name, value in choice.items() if value}}
 
 
 def run_one(args, board, harness):
     """Detached child: run the harness for one issue; on failure, free the issue and say why."""
     key = args.key
-    name = title(args, key)
     run_dir = args.state_dir / key
-    resume = harness.find_session(name)
     try:
-        workdir = plan_session(args, board, harness, key, resume)
+        resume = harness.sessions(titles=[title(args, key)]).get(title(args, key))
+        request = turn_request(args, board, key, resume, (run_dir / "prompt.md").read_text())
     except (HarnessError, ApiError) as e:
         log(f"{key}: cannot prepare the session: {e}")
         release_failed_claim(args, board, key, f"cannot prepare it: {e}"[:200], run_dir / "zk-auto.log")
         return 1
-    route, route_note = {}, None
-    if not resume and args.router:
-        try:
-            issue = (board.call("GET", f"/api/issues/{key}") or {}).get("issue") or {"key": key}
-            project = board.project_names().get(project_key(key), project_key(key))
-            route, route_note = route_issue(args, issue, project)
-        except ApiError as e:
-            issue, route_note = {"key": key}, f"could not read the issue for the router: {e}"
-        log(route_text(issue, route, route_note))
-    cmd = harness.command(name, bool(resume), run_dir / "prompt.md", workdir,
-                          route.get("model") or args.model, route.get("provider"), route.get("reasoning"))
-    log(f"{key}: {'resuming session ' + resume.id if resume else 'new session'}: {' '.join(cmd)}")
-    if resume:
-        link_claim(args, board, harness, key, resume.id)
-    sid = resume.id if resume else None
-    with open(run_dir / "hermes.log", "ab") as out:
-        out.write(f"\n=== {time.strftime('%F %T')} zk-auto start {key}\n".encode())
-        out.flush()
-        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, cwd=str(workdir))
-        named, result = bool(resume), None
-        for line in child.stdout:
-            out.write(line)
-            out.flush()
-            result = result_record(line) or result
-            new = None if named else harness.new_session_id(line)
-            if new:
-                named, sid = True, new
-                link_claim(args, board, harness, key, sid)
-                log(f"{key}: session {sid} titled '{name}'" if harness.name_session(sid, name)
-                    else f"{key}: could not title session {sid}")
-        code = child.wait()
-    log(f"{key}: {harness.label} exited {code}")
-    if sid:
-        link_claim(args, board, harness, key, sid)  # a claim the session made itself has no link yet
-    if code != 0:
-        limited, resets_at = harness.usage_limit(result, time.time()) if result else (False, None)
-        if limited:
-            hold_for_limit(args, board, key, resets_at, result, run_dir)
-        else:
-            release_failed_claim(args, board, key, f"exit {code}", run_dir / "hermes.log")
-    return code
+    log(f"{key}: {'resuming session ' + resume.id if resume else 'new session'} on {harness.name}")
+    seen = {}
+
+    def on_session(sid, url):
+        if sid not in seen:
+            log(f"{key}: session {sid}")
+        seen[sid] = url
+        link_claim(args, board, key, sid, url)
+
+    code, record = harness.run(request, run_dir / HARNESS_LOG, on_session)
+    outcome = record["outcome"]
+    log(f"{key}: the {harness.name} adapter exited {code}, outcome {outcome}")
+    for sid, url in seen.items():
+        link_claim(args, board, key, sid, url)  # a claim the session made itself has no link yet
+    if outcome == USAGE_LIMIT:
+        resets_at = record.get("resets_at") if is_number(record.get("resets_at")) else None
+        hold_for_limit(args, board, key, resets_at, record.get("reason"), run_dir)
+    elif outcome == FAILED:
+        why = excerpt(record.get("reason") or "the harness gave no reason", 200)
+        release_failed_claim(args, board, key, why, run_dir / HARNESS_LOG)
+    return 0 if outcome in (ENDED, ASKING) else 1
 
 
-def link_claim(args, board, harness, key, sid):
+def link_claim(args, board, key, sid, url):
     """Once the session id is known, renew the claim with the link to that session. The server
     keeps the link on later renewals that omit it, so this is the only call that sends it.
     Only a claim this agent holds for this session gets it: a session that answered a mention
     without taking on the work holds none, and one must not be made for it."""
-    url = harness.session_url(sid)
     if not url:
         return
     try:
@@ -1223,16 +1064,25 @@ def one_pass(args, board, harness, dry=False):
     names = board.project_names() if waiting else {}
     pending, mentions = collect_wakes(args, board, set(claimed), save=not dry)
     live = live_runs(args)                          # a zk-auto run follows a turn of this session
-    watch = watching(args, harness, set(claimed))   # the session waits on its own background work
+    # Read once per pass, and after live_runs: a turn that ended in between has its background work here.
+    sessions = harness.sessions(prefix=args.title_prefix, key_re=key_pattern(args))
+    watch = {k for k in claimed if title(args, k) in sessions and sessions[title(args, k)].background}
     busy = (live & set(claimed)) | watch            # a turn that only answers a mention takes no slot
+
+    def asking(key):
+        """Its session waits on a person inside the harness, which may take any message as the answer."""
+        session = sessions.get(title(args, key))
+        return bool(session and session.asking) and key not in live
+
     limit = read_limit(args)
     hold = bool(limit and limit["until"] > now)     # the usage limit: nothing starts, wakes or answers
     retries, dropped = settle_retries(args, board, dry, now)
     waiting = [i for i in waiting if i["key"] not in retries]  # its saved turn runs first
+    waiting.sort(key=lambda i: asking(i["key"]))  # one that cannot start leaves its slot to the next
     free = 0 if hold else max(0, args.max_running - len(busy))
     # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
     again, queued_again = [], []
-    for key in sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live):
+    for key in sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k)):
         if hold:
             continue
         if not retries[key][0].get("claimed") or key in busy:
@@ -1244,7 +1094,7 @@ def one_pass(args, board, harness, dry=False):
             queued_again.append(key)
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
-    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and k not in retries]
+    to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries]
     woken, queued_wakes = [], []
     for key in to_wake:
         if hold:
@@ -1259,10 +1109,12 @@ def one_pass(args, board, harness, dry=False):
     # A mention is answered outside the slot limit, but never beside a live turn of that issue, and
     # never on an issue that starts now (its pending mention then goes out as a wake).
     starting = {i["key"] for i in waiting[:free] if i["key"] not in live}
-    to_answer = [k for k in sorted(mentions) if k not in live and k not in starting and k not in retries and not hold]
+    to_answer = [k for k in sorted(mentions) if k not in live and not asking(k) and k not in starting
+                 and k not in retries and not hold]
     if dry:
         print(f"board {board.url} · project {args.project or 'all'} · "
               f"busy {len(busy)}/{args.max_running} · zk-auto claims {len(claimed)}")
+        asks = f"asking inside {harness.name}"
         if hold:
             print(f"usage limit: waits until {clock(limit['until'], now)} "
                   f"(attempt {limit.get('attempt')}, hit on {limit.get('key')})")
@@ -1271,19 +1123,20 @@ def one_pass(args, board, harness, dry=False):
             print(f"  retry {key}: " + ("waits: the issue is paused" if state == "paused"
                                        else f"runs {what} again after the wait" if hold
                                        else f"would run {what} again" if key in again
-                                       else "queued (limit)" if key in queued_again else "waits: its zk-auto turn runs"))
+                                       else "queued (limit)" if key in queued_again
+                                       else f"waits: {asks}" if asking(key) else "waits: its zk-auto turn runs"))
         for key, why in sorted(dropped.items()):
             print(f"  would drop retry {key}: {why}")
         for key in sorted(claimed):
             i = claimed[key]
-            state = "working" if key in live else "watching its workers" if key in watch else "idle (waits)"
+            state = "working" if key in live else f"waits: {asks}" if asking(key) else "watching its workers" if key in watch else "idle (waits)"
             if key in pending:
                 state += f", {len(pending[key])} event(s) pending"
             print(f"  {state:<40} {key}  {i['status']:<12} {i['title'][:60]}")
         for n, i in enumerate(waiting):
-            verdict = "would start" if n < free else "held (usage limit)" if hold else "queued (limit)"
+            verdict = f"waits: {asks}" if asking(i["key"]) else "would start" if n < free else "held (usage limit)" if hold else "queued (limit)"
             print(f"  {verdict:<40} {i['key']}  {i['status']:<12} {i['title'][:60]}")
-            print(f"  {'':<40} {describe_target(harness, names.get(project_key(i['key']), project_key(i['key'])))}")
+            print(f"  {'':<40} {describe_target(harness, project_key(i['key']), names)}")
             if args.router:
                 print(f"  {'':<40} {route_text(i, *route_issue(args, i, names.get(project_key(i['key']), project_key(i['key']))))}")
         for key in to_wake:
@@ -1297,8 +1150,8 @@ def one_pass(args, board, harness, dry=False):
             else:
                 print(f"  mention {key} (by {who}) waits: " + (
                     "its saved turn runs first" if key in retries else "the usage limit" if hold
-                    else "its zk-auto turn runs" if key in live else "the issue starts first"))
-        archive_done(args, board, harness, live, dry=True)
+                    else "its zk-auto turn runs" if key in live else asks if asking(key) else "the issue starts first"))
+        archive_done(args, board, harness, sessions, live, dry=True)
         if not claimed and not waiting and not mentions and not retries:
             print("  nothing waits for this agent")
         return
@@ -1309,13 +1162,13 @@ def one_pass(args, board, harness, dry=False):
         wake(args, board, key, pending[key])
     started = len(woken) + len(again)
     for issue in waiting[:free]:
-        if issue["key"] not in live:  # a turn that answers a mention still runs there
+        if issue["key"] not in live and not asking(issue["key"]):  # a turn that answers a mention still runs there
             started += start(args, board, issue, names)
     for key in to_answer:
         started += answer_mention(args, board, key, mentions[key])
-    archive_done(args, board, harness, live)
+    archive_done(args, board, harness, sessions, live)
     queued = [] if hold else sorted([f"wake {k}" for k in queued_wakes] + [f"retry {k}" for k in queued_again]
-                                    + [i["key"] for i in waiting[free:]])
+                                    + [i["key"] for i in waiting[free:] if not asking(i["key"])])
     if queued and queued != getattr(args, "_queued", None):
         log(f"waiting for a free slot (limit {args.max_running}): {', '.join(queued)}")
     args._queued = queued
@@ -1347,23 +1200,25 @@ def end_limit_wait(args, limit, hold, again, queued_again, live, now):
             (args.state_dir / LIMIT_FILE).unlink(missing_ok=True)
 
 
-def describe_target(harness, project_name):
-    """`status` line: which harness project a new session for ``project_name`` would land in."""
+def describe_target(harness, key, names):
+    """`status` line: where a new session for the project ``key`` would run."""
+    name = names.get(key, key)
     try:
-        project = harness.find_project(project_name)
+        return f"-> {harness.where({'key': key, 'name': name})}"
+    except HarnessUnsupported:  # `where` is optional
+        return f"-> {name}"
     except HarnessError as e:
-        return f"-> {harness.label} project '{project_name}': cannot look it up ({e})"
-    if not project:
-        return (f"-> new {harness.label} project '{project_name}', folder "
-                f"{harness.home() / PROJECT_FOLDERS / slugify(project_name)}")
-    where = project.folder or f"no folder; runs in {harness.home()}"
-    return f"-> {harness.label} project '{project.name}' ({where})"
+        return f"-> {name}: cannot look it up ({e})"
 
 
 # ---- install ---------------------------------------------------------------
 
+def config_dir():
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+
+
 def systemd_unit_dir():
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
+    return config_dir() / "systemd" / "user"
 
 
 def systemctl(*argv):
@@ -1442,24 +1297,25 @@ WantedBy=default.target
 
 
 def foreground_hint(args):
-    router = f" --router {shlex.quote(installed_router(args.router))}" if args.router else ""
-    return f"{os.path.abspath(__file__)} watch --profile {args.profile}{router}"
+    extra = "".join(f" {flag} {shlex.quote(command)}" for flag, command in (
+        ("--harness-cmd", args.harness_cmd), ("--router", args.router)) if command)
+    return f"{os.path.abspath(__file__)} watch --profile {args.profile}{extra}"
 
 
-def router_dropin(profile):
-    """The drop-in that gives one instance of the template its router. The template stays router-free."""
-    return systemd_unit_dir() / f"zk-auto@{profile}.service.d" / ROUTER_DROPIN
+def dropin_path(profile, name):
+    """A drop-in gives one instance of the template its router or its harness. The template has neither."""
+    return systemd_unit_dir() / f"zk-auto@{profile}.service.d" / name
 
 
-def router_dropin_text(router):
+def dropin_text(variable, command):
     # Environment= takes C-style escapes inside double quotes; systemd expands % there, not $.
-    value = f"{ROUTER_ENV}={router}".replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    value = f"{variable}={command}".replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
     return f'[Service]\nEnvironment="{value}"\n'
 
 
-def remove_router_dropin(profile):
+def remove_dropin(profile, name):
     """Returns True when there was one. The folder goes with it when nothing else is in it."""
-    dropin = router_dropin(profile)
+    dropin = dropin_path(profile, name)
     if not dropin.exists():
         return False
     dropin.unlink()
@@ -1470,41 +1326,50 @@ def remove_router_dropin(profile):
     return True
 
 
-def installed_router(router):
-    """The router command as the unit must carry it: the program by absolute path, and executable."""
-    if not router:
+def set_dropin(profile, name, variable, command, what, without):
+    """Write the drop-in for ``command``, or remove the one of an earlier install."""
+    if command:
+        dropin = dropin_path(profile, name)
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text(dropin_text(variable, command))
+        print(f"wrote {dropin}: the {what} of this profile only")
+    elif remove_dropin(profile, name):
+        print(f"removed the {what} of profile {profile}: {without}")
+
+
+def installed_command(flag, command):
+    """The command as the unit must carry it: the program by absolute path, and executable."""
+    if not command:
         return None
-    try:
-        words = shlex.split(router)
-    except ValueError as e:
-        raise HarnessError(f"--router is not a command: {e}") from None
+    words = command_words(flag, command)
     program = os.path.abspath(words[0]) if "/" in words[0] else shutil.which(words[0])
     if not program or not os.path.isfile(program) or not os.access(program, os.X_OK):
-        raise HarnessError(f"--router: {words[0]} is not an executable file")
+        raise HarnessError(f"{flag}: {words[0]} is not an executable file")
     return shlex.join([program, *words[1:]])
 
 
-def install(args, harness):
+def install(args):
     for flag, value in (("--url", args.url), ("--state-dir", args.state_dir),
                         ("--title-prefix", args.title_prefix), ("--project", args.project),
                         ("--token-var", None if args.token_var == TOKEN_VAR else args.token_var)):
         if value:
             raise HarnessError(f"install sets up the profile's own board and token; drop {flag}")
-    harness.check()
-    router = installed_router(args.router)
-    home = harness.home()
-    url, token = read_setting(URL_VAR, home), read_setting(TOKEN_VAR, home)
+    args.harness_cmd = installed_command("--harness-cmd", args.harness_cmd)
+    args.router = installed_command("--router", args.router)
+    harness = Harness(args.profile, args.harness_cmd)
+    harness.describe()
+    url, token = read_setting(URL_VAR, harness.env_file), read_setting(TOKEN_VAR, harness.env_file)
     if not url:
-        raise HarnessError(f"{URL_VAR} is not set: put it in the environment or in {home / '.env'}")
+        raise HarnessError(f"{URL_VAR} is not set: put it in the environment or in {harness.env_file}")
     if not token:
-        raise HarnessError(f"{TOKEN_VAR} is not set: put it in the environment or in {home / '.env'}")
+        raise HarnessError(f"{TOKEN_VAR} is not set: put it in the environment or in {harness.env_file}")
     try:
         me = Board(url, token).me() or {}
     except ApiError as e:
         if e.status == 401:
             raise HarnessError(f"the board at {url} rejected the token {TOKEN_VAR} (401)") from None
         raise HarnessError(f"could not check the token against {url}: {e}") from None
-    print(f"profile {args.profile}: {home}")
+    print(f"profile {args.profile}: {harness.name}, {harness.home}")
     print(f"board {url}: token accepted as {me.get('name') or me.get('id') or 'this agent'}")
     if not systemd_user_available():
         print("This host has no `systemctl --user`. Run the watcher in the foreground instead:")
@@ -1514,13 +1379,10 @@ def install(args, harness):
     unit_dir.mkdir(parents=True, exist_ok=True)
     (unit_dir / SERVICE_TEMPLATE).write_text(service_unit())
     print(f"wrote {unit_dir / SERVICE_TEMPLATE}")
-    if router:
-        dropin = router_dropin(args.profile)
-        dropin.parent.mkdir(parents=True, exist_ok=True)
-        dropin.write_text(router_dropin_text(router))
-        print(f"wrote {dropin}: the router of this profile only")
-    elif remove_router_dropin(args.profile):
-        print(f"removed the router of profile {args.profile}: new sessions use the profile's model")
+    set_dropin(args.profile, HARNESS_DROPIN, HARNESS_ENV, args.harness_cmd, "harness adapter",
+               "it runs on the default one")
+    set_dropin(args.profile, ROUTER_DROPIN, ROUTER_ENV, args.router, "router",
+               "new sessions use the profile's model")
     unit = f"zk-auto@{args.profile}.service"
     for step in (("daemon-reload",), ("enable", "--now", unit)):
         run = systemctl(*step)
@@ -1532,7 +1394,7 @@ def install(args, harness):
     return 0
 
 
-def uninstall(args, harness):
+def uninstall(args):
     if not systemd_user_available():
         print("This host has no `systemctl --user`: nothing installed here. "
               "Stop the foreground watcher yourself.")
@@ -1543,9 +1405,10 @@ def uninstall(args, harness):
         raise HarnessError(f"`systemctl --user disable --now {unit}` exited {run.returncode}: {run.stderr.strip()[:200]}")
     print(f"stopped and disabled {unit}; sessions it started keep running")
     unit_dir = systemd_unit_dir()
-    if remove_router_dropin(args.profile):
-        systemctl("daemon-reload")
-        print(f"removed the router of profile {args.profile}")
+    for name, what in ((HARNESS_DROPIN, "harness adapter"), (ROUTER_DROPIN, "router")):
+        if remove_dropin(args.profile, name):
+            systemctl("daemon-reload")
+            print(f"removed the {what} of profile {args.profile}")
     others = list(unit_dir.glob("*.target.wants/zk-auto@*.service"))
     if not others and (unit_dir / SERVICE_TEMPLATE).exists():
         (unit_dir / SERVICE_TEMPLATE).unlink()
@@ -1582,7 +1445,10 @@ def parse(argv):
                                            "install: a drop-in for this profile only)")
         add("--prompt-file", default=None, help="prompt template with {key} {title} {project} {link} {board} "
                                                 "{session} {label}")
-        add("--hermes", default=shutil.which("hermes") or "hermes", help="hermes executable")
+        add("--harness-cmd", default=None, help=f"adapter of the agent harness: CMD <verb>, JSON in and out (default: "
+                                                f"${HARNESS_ENV}, else the bundled one, {DEFAULT_ADAPTER.name}; "
+                                                "install: a drop-in for this profile only)")
+        add("--hermes", default=None, help=argparse.SUPPRESS)  # old name of $ZK_AUTO_HERMES, for one release
         add("--state-dir", type=Path, default=None, help="prompts, logs, cursor (default <profile home>/cache/zk-auto)")
         add("--title-prefix", default="", help="prefix of session titles; use one for a test board")
 
@@ -1594,8 +1460,9 @@ def parse(argv):
     run.add_argument("key")
     args = p.parse_args(argv)
     args.status = args.status or ["todo"]
-    if args.command not in ("install", "uninstall"):  # install takes the flag alone: a shell variable must not leak into a unit
+    if args.command not in ("install", "uninstall"):  # install takes the flags alone: a shell variable must not leak into a unit
         args.router = args.router or os.environ.get(ROUTER_ENV) or None
+        args.harness_cmd = args.harness_cmd or os.environ.get(HARNESS_ENV) or None
     return args
 
 
@@ -1604,22 +1471,28 @@ def main(argv=None):
     if not args.profile:
         print("zk-auto: --profile is required (the harness profile of the agent)", file=sys.stderr)
         return EXIT_LOCAL
-    harness = HermesHarness(args.profile, args.hermes)
+    if args.hermes:
+        os.environ[HERMES_ENV] = args.hermes
     try:
         if args.command == "install":
-            return install(args, harness)
+            return install(args)
         if args.command == "uninstall":
-            return uninstall(args, harness)
-        home = harness.home()
-        url = args.url or read_setting(URL_VAR, home)
-        token = read_setting(args.token_var, home)
+            return uninstall(args)
+        harness = Harness(args.profile, args.harness_cmd)
+        harness.describe()
+        args.claim_prefix = harness.claim_prefix
+        if not harness.parallel_safe and args.max_running > 1 and args.command != "_run":
+            log(f"{harness.name} runs one session at a time: --max-running {args.max_running} becomes 1")
+            args.max_running = 1
+        url = args.url or read_setting(URL_VAR, harness.env_file)
+        token = read_setting(args.token_var, harness.env_file)
         if not url:
-            print(f"zk-auto: set {URL_VAR} or pass --url (the environment, or {home / '.env'})", file=sys.stderr)
+            print(f"zk-auto: set {URL_VAR} or pass --url (the environment, or {harness.env_file})", file=sys.stderr)
             return EXIT_LOCAL
         if not token:
-            print(f"zk-auto: set {args.token_var} (the environment, or {home / '.env'})", file=sys.stderr)
+            print(f"zk-auto: set {args.token_var} (the environment, or {harness.env_file})", file=sys.stderr)
             return EXIT_LOCAL
-        args.state_dir = (args.state_dir or home / "cache" / "zk-auto").expanduser().resolve()
+        args.state_dir = (args.state_dir or harness.home / "cache" / "zk-auto").expanduser().resolve()
         args.state_dir.mkdir(parents=True, exist_ok=True)
         board = Board(url, token)
         if args.command == "_run":

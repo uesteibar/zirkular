@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""The Hermes adapter of zk-auto, which is also its default: `hermes <verb>`, JSON in, JSON out.
+The contract is in ../README.md, "Harness adapters". This file holds all that zk-auto knows about Hermes.
+
+Sessions: titled by zk-auto, read from the profile's state.db (the CLI has no such list). With the
+Hermes gateway running, `hermes chat` hands the turn to it: the gateway owns the session and its
+background processes, so a notifying background process still opens a new turn after this one-shot
+client has exited.
+
+Projects: one Hermes project per Zirkular project, matched by name (case and punctuation do not
+matter; "Building Admin" matches `building-admin`). A missing one is created on the first issue, with
+its own empty folder <profile home>/zk-projects/<slug>, because Hermes attaches a session to a project
+through its folder. A project runs its sessions in its primary folder. A project somebody made without
+one runs them in the profile home, and the session shows under Home. An archived project is not
+matched: a new one is created.
+
+The executable is $ZK_AUTO_HERMES, else `hermes` on PATH, else ~/.local/bin/hermes.
+Exit codes: 0 answered, 1 Hermes could not do it, 2 unknown verb or contract version.
+"""
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+from collections import namedtuple
+from datetime import datetime, timedelta
+from pathlib import Path
+
+CONTRACT = 1
+VERBS = ("describe", "sessions", "run", "archive", "where")
+EXIT_FAILED, EXIT_UNSUPPORTED = 1, 2
+EXE_VAR = "ZK_AUTO_HERMES"
+PROJECT_FOLDERS = "zk-projects"  # in the profile home: one empty folder per project created here
+PROJECT_LOCK = Path("cache", "zk-auto", "projects.lock")  # in the profile home: the projects are the profile's
+
+# Hermes words a usage limit in free text (agent/turn_failure_copy.py); stream-json carries no
+# structured reason yet. This copy is not a documented contract: if it changes, update these.
+LIMIT_WORDS = re.compile(r"\b429\b|rate[- ]?limit|usage limit|spend limit", re.I)
+LIMIT_RESETS = re.compile(r"Limit resets at (\d{1,2}):(\d\d)(?: \(in ([^)]*)\))?")
+DURATION = re.compile(r"(\d+)\s*([dhm])")
+DURATION_SECS = {"d": 86400, "h": 3600, "m": 60}
+
+Project = namedtuple("Project", "slug name folder")
+
+
+class HermesError(Exception):
+    """Hermes could not do what the call asked; the message says why."""
+
+
+def say(text):
+    """stdout is for the answer; this goes to zk-auto's log, or to harness.log during a turn."""
+    print(text, file=sys.stderr, flush=True)
+
+
+def slugify(name):
+    return re.sub(r"[^a-z0-9]+", "-", str(name or "").strip().lower()).strip("-_")
+
+
+def result_record(line):
+    """The stream-json `{"type": "result", ...}` record on ``line`` (bytes), or None."""
+    if b'"result"' not in line:
+        return None
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) and record.get("type") == "result" else None
+
+
+def usage_limit(result, now=None):
+    """Whether the result record of a failed turn shows a rate or usage limit, and when it resets.
+
+    The reset is, in order: `failure_resets_at` (an epoch; Hermes has it but stream-json drops it
+    today), the relative "(in 1h 01m)" of "Limit resets at HH:MM (in 1h 01m).", the next HH:MM
+    in local time. None when the record gives none."""
+    now = time.time() if now is None else now
+    said = f"{result.get('text') or ''}\n{result.get('error') or ''}"
+    if not LIMIT_WORDS.search(said):
+        return False, None
+    epoch = result.get("failure_resets_at")
+    if isinstance(epoch, (int, float)) and not isinstance(epoch, bool) and epoch > 0:
+        return True, epoch / 1000 if epoch > 1e11 else epoch  # seconds, or milliseconds
+    m = LIMIT_RESETS.search(said)
+    if not m:
+        return True, None
+    secs = sum(int(n) * DURATION_SECS[unit] for n, unit in DURATION.findall(m.group(3) or ""))
+    if secs:
+        return True, now + secs
+    try:
+        at = datetime.fromtimestamp(now).replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+    except ValueError:
+        return True, None
+    return True, (at if at.timestamp() > now else at + timedelta(days=1)).timestamp()
+
+
+class Hermes:
+    PROJECT_ROW = re.compile(r"^[* ] (\S+)\s+(.+?)\s+\[\d+ folder\(s\)\]\s*$")
+    SESSION_ANNOUNCE = re.compile(rb"^Session: (\S+)")
+    ARCHIVE_ROW = re.compile(r"^\s+(\S+)\s+\d{4}-\d\d-\d\d \d\d:\d\d\s", re.M)
+
+    def __init__(self, profile):
+        self.profile = profile
+        self.exe = os.environ.get(EXE_VAR) or shutil.which("hermes") or str(Path.home() / ".local/bin/hermes")
+        self._home = None
+
+    # -- verbs --
+    def describe(self, call):
+        return {"name": "Hermes", "claim_prefix": "hermes", "home": str(self.home()),
+                "parallel_safe": True, "can_archive": True}
+
+    def sessions(self, call):
+        titles = call.get("titles")
+        shape = re.compile(re.escape(call.get("prefix") or "") + f"(?:{call.get('key_re') or ''})")
+        owners = self._background_owners()
+        return {"sessions": [
+            {"id": sid, "title": title, "started": started or 0, "cwd": cwd, "background": sid in owners, "asking": False}
+            for sid, title, started, cwd in self._rows("COALESCE(archived, 0) = 0 AND title IS NOT NULL")
+            if (title in titles if titles is not None else shape.fullmatch(title))]}
+
+    def run(self, call):
+        """One `hermes chat` turn. Its raw stream goes to stderr, so to harness.log."""
+        key, title, sid = call["key"], call["title"], call.get("session")
+        resume = bool(sid)
+        if resume:
+            self._announce(sid)
+        try:
+            workdir = self._session_folder(sid) if resume else self._project_folder(key, call["project"]["name"])
+        except HermesError as e:
+            return {"outcome": "failed", "reason": f"cannot prepare it: {e}"}
+        result = None
+        with tempfile.NamedTemporaryFile("w", prefix="zk-auto-", suffix=".md", encoding="utf-8") as prompt:
+            prompt.write(call["prompt"])
+            prompt.flush()
+            cmd = self._chat(title, resume, prompt.name, workdir, call)
+            say(f"{key}: {' '.join(cmd)}")
+            child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, cwd=str(workdir))
+            for line in child.stdout:
+                sys.stderr.buffer.write(line)
+                sys.stderr.buffer.flush()
+                result = result_record(line) or result
+                m = None if sid else self.SESSION_ANNOUNCE.match(line)
+                if m:
+                    sid = m.group(1).decode()
+                    self._announce(sid)
+                    try:
+                        titled = self._hermes("sessions", "rename", sid, title).returncode == 0
+                    except HermesError:  # the turn goes on, titled or not
+                        titled = False
+                    if not titled:
+                        say(f"{key}: could not title session {sid} '{title}'")
+            code = child.wait()
+        if code == 0:
+            return {"outcome": "ended"}
+        limited, resets_at = usage_limit(result) if result else (False, None)
+        if limited:
+            return {"outcome": "usage_limit", "resets_at": resets_at, "reason": result.get("error") or result.get("text")}
+        return {"outcome": "failed", "reason": f"exit {code}"}
+
+    def archive(self, call):
+        """Archive one session through ``hermes sessions archive``.
+
+        That command matches the title as a substring (ZIR-3 also matches ZIR-35), so the match is
+        narrowed to the session's start second and its own folder, and checked with a dry run: it
+        must list exactly this id."""
+        session, title = call["session"], call["title"]
+        fmt = "%Y-%m-%dT%H:%M:%S"
+        after = time.strftime(fmt, time.localtime(int(session["started"])))
+        before = time.strftime(fmt, time.localtime(int(session["started"]) + 1))
+        cmd = ["sessions", "archive", "--title", title, "--after", after, "--before", before, "--include-open"]
+        if session.get("cwd"):
+            cmd += ["--cwd", str(session["cwd"])]
+        dry = self._hermes(*cmd, "--dry-run")
+        ids = self.ARCHIVE_ROW.findall(dry.stdout)
+        if dry.returncode != 0 or ids != [session["id"]]:
+            say(f"{title}: not archiving session {session['id']}: the dry run matched {ids or 'nothing'} "
+                f"(exit {dry.returncode})")
+            return {"archived": False}
+        run = self._hermes(*cmd, "--yes")
+        if run.returncode != 0:
+            say(f"{title}: archiving session {session['id']} failed (exit {run.returncode}): {run.stderr.strip()[:200]}")
+        return {"archived": run.returncode == 0}
+
+    def where(self, call):
+        name = call["project"]["name"]
+        project = self._find_project(name)
+        if not project:
+            return {"text": f"new Hermes project '{name}', folder {self.home() / PROJECT_FOLDERS / slugify(name)}"}
+        return {"text": f"Hermes project '{project.name}' ({project.folder or f'no folder; runs in {self.home()}'})"}
+
+    # -- Hermes --
+    def _exec(self, *argv, timeout=60):
+        try:
+            return subprocess.run([self.exe, *argv], capture_output=True, text=True, timeout=timeout,
+                                  stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HermesError(f"cannot run {self.exe}: {e}") from None
+
+    def _hermes(self, *argv):
+        return self._exec("-p", self.profile, *argv)
+
+    def home(self):
+        """The profile's folder, as `hermes profile show` prints it (it fails when the profile is missing)."""
+        if self._home is None:
+            run = self._exec("profile", "show", self.profile)
+            m = re.search(r"^Path:\s+(.+?)\s*$", run.stdout, re.M)
+            if run.returncode != 0 or not m:
+                raise HermesError(f"no Hermes profile '{self.profile}' (`{self.exe} profile show "
+                                  f"{self.profile}` exited {run.returncode})")
+            self._home = Path(m.group(1))
+        return self._home
+
+    def _rows(self, where, *values):
+        """(id, title, started_at, cwd) of the sessions in state.db; none while it cannot be read."""
+        try:
+            con = sqlite3.connect(f"file:{self.home() / 'state.db'}?mode=ro", uri=True, timeout=10)
+            try:
+                return con.execute(f"SELECT id, title, started_at, cwd FROM sessions WHERE {where}", values).fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return []
+
+    def _background_owners(self):
+        """Ids of sessions that own a live background process that will notify them (a worker, a
+        wait): the gateway opens a turn there when it ends. Read from processes.json and /proc."""
+        try:
+            procs = json.loads((self.home() / "processes.json").read_text())
+        except (OSError, ValueError):
+            return set()
+        owners = set()
+        for p in procs if isinstance(procs, list) else []:
+            if str(p.get("notify_on_complete")).lower() != "true":
+                continue
+            try:
+                state = Path(f"/proc/{int(p.get('pid'))}/stat").read_text().rsplit(")", 1)[1].split()[0]
+            except (OSError, ValueError, TypeError, IndexError):
+                continue
+            if state != "Z":
+                owners.update({p.get("parent_session_id"), p.get("owner_task_id")})
+        return owners
+
+    def _announce(self, sid):
+        """The first record of a turn, with the Hermes Desktop route to the session."""
+        url = f"hermes://open/{urllib.parse.quote(sid, safe='')}?profile={urllib.parse.quote(self.profile, safe='')}"
+        print(json.dumps({"session": sid, "url": url}), flush=True)
+
+    def _chat(self, title, resume, prompt_file, workdir, call):
+        """Resume the session titled ``title``, or start a new one, in ``workdir``.
+
+        A new session must not use ``-c <title> --create-if-missing``: that path writes the row
+        without a folder, and the desktop app then shows the session under no project. ``--in``
+        also scopes the ``-c`` lookup, so a resume must name the folder the session was started in.
+        The model, provider and reasoning effort are fixed when a session starts: a resume passes none."""
+        cmd = [self.exe, "-p", self.profile, "chat", "--in", str(workdir)]
+        cmd += ["-c", title] if resume else ["--source", "cli"]
+        cmd += ["--format", "stream-json", "--query-file", prompt_file]
+        for flag, name in (("-m", "model"), ("--provider", "provider"), ("--reasoning", "reasoning")):
+            if call.get(name) and not resume:
+                cmd += [flag, call[name]]
+        return cmd
+
+    def _session_folder(self, sid):
+        """The folder the session was started in, or the profile home when that is gone."""
+        folder = next((cwd for _, _, _, cwd in self._rows("id = ?", sid)), None)
+        return Path(folder) if folder and Path(folder).is_dir() else self.home()
+
+    def _project_folder(self, key, name):
+        """The folder of the project (created, with its own folder, when it is missing), or the
+        profile home when somebody made the project without one."""
+        lock_file = self.home() / PROJECT_LOCK
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_file, "w") as lock:  # two new issues must not both create it
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            project = self._ensure_project(name)
+        if project.folder and Path(project.folder).is_dir():
+            return Path(project.folder)
+        if not project.folder:
+            say(f"{key}: Hermes project '{project.name}' has no folder; the session runs in {self.home()} "
+                f"and will show under Home, not under the project")
+        return self.home()
+
+    def _projects(self):
+        run = self._hermes("project", "list")
+        if run.returncode != 0:
+            raise HermesError(f"`hermes project list` exited {run.returncode}: {run.stderr.strip()[:200]}")
+        rows = (self.PROJECT_ROW.match(line) for line in run.stdout.splitlines())
+        return [(m.group(1), m.group(2)) for m in rows if m]
+
+    def _folder(self, slug):
+        run = self._hermes("project", "show", slug)
+        if run.returncode != 0:
+            raise HermesError(f"`hermes project show {slug}` exited {run.returncode}: {run.stderr.strip()[:200]}")
+        m = re.search(r"^\s*primary:\s+(.+?)\s*$", run.stdout, re.M)
+        if m:
+            return m.group(1)
+        m = re.search(r"^\s+\*\s+(/.+?)(?: \(.*\))?\s*$", run.stdout, re.M)  # the folder marked primary
+        return m.group(1) if m else None
+
+    def _find_project(self, name):
+        want, want_slug = name.strip().lower(), slugify(name)
+        for slug, hname in self._projects():
+            if hname.strip().lower() == want or slug == want_slug or slugify(hname) == want_slug:
+                return Project(slug, hname, self._folder(slug))
+        return None
+
+    def _ensure_project(self, name):
+        project = self._find_project(name)
+        if project:
+            return project
+        folder = self.home() / PROJECT_FOLDERS / slugify(name)
+        folder.mkdir(parents=True, exist_ok=True)
+        run = self._hermes("project", "create", "--", name, str(folder))
+        if run.returncode != 0:
+            raise HermesError(f"`hermes project create` exited {run.returncode}: {run.stderr.strip()[:200]}")
+        project = self._find_project(name)
+        if not project:
+            raise HermesError(f"created Hermes project '{name}' but it is not in `hermes project list`")
+        say(f"created Hermes project '{project.name}' ({project.slug}) with its own folder {folder}")
+        return project
+
+
+def main():
+    verb, call = " ".join(sys.argv[1:]), json.load(sys.stdin)
+    if call.get("contract") != CONTRACT:
+        say(f"contract {call.get('contract')} is unknown; this adapter speaks {CONTRACT}")
+        return EXIT_UNSUPPORTED
+    if verb not in VERBS:
+        say(f"unknown verb '{verb}'; this adapter has {', '.join(VERBS)}")
+        return EXIT_UNSUPPORTED
+    try:
+        answer = getattr(Hermes(call["profile"]), verb)(call)
+    except HermesError as e:
+        say(e)
+        return EXIT_FAILED
+    print(json.dumps(answer), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

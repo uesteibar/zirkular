@@ -3,6 +3,7 @@
 `systemctl` (executables that record their argv). Nothing here touches a real board, a real
 Hermes home or the real systemd user directory: every run gets its own HOME."""
 
+import argparse
 import contextlib
 import datetime
 import io
@@ -19,10 +20,13 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ZK_AUTO = pathlib.Path(__file__).resolve().with_name("zk-auto")
+README = ZK_AUTO.with_name("README.md")
+HERMES_ADAPTER = ZK_AUTO.parent / "adapters" / "hermes"
 PROFILE = "agent-a"
 TOKEN = "zkt_test_secret_token"
 ME = "m_agent"
@@ -291,7 +295,7 @@ class ZkAutoCase(unittest.TestCase):
         self.sleepers = []
         self.spawned = []
         self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith(("ZIRKULAR", "HERMES", "XDG_")) and k != "PATH"}
+                    if not k.startswith(("ZIRKULAR", "HERMES", "XDG_", "ZK_AUTO")) and k != "PATH"}
         self.env.update({"HOME": str(self.fake_user_home), "PATH": str(self.bin), "FAKE_HERMES_ROOT": str(self.root),
                          "FAKE_HERMES_PROFILE": PROFILE, "ZIRKULAR_URL": self.board.url, "ZIRKULAR_TOKEN": TOKEN})
 
@@ -444,7 +448,7 @@ class StartTests(ZkAutoCase):
         self.once()
         self.assertEqual(self.wait_chats(1)[0]["workdir"], str(self.home))
         self.assertFalse((self.home / "zk-projects").exists())
-        log = self.state_dir / "BLD-1" / "zk-auto.log"
+        log = self.state_dir / "BLD-1" / "harness.log"
         self.assertTrue(wait_for(lambda: log.exists() and "will show under Home" in log.read_text()))
 
     def test_hermes_project_is_matched_by_name_ignoring_case_and_punctuation(self):
@@ -814,7 +818,7 @@ class MentionTests(ZkAutoCase):
         self.once(env={"FAKE_HERMES_CHAT_EXIT": "3"})
         self.assertTrue(wait_for(lambda: self.board.calls("POST", "/comments")))
         body = self.board.calls("POST", "/comments")[0]["body"]["body"]
-        for text in ("could not answer", "`ZIR-4`", "exit 3", "hermes.log"):
+        for text in ("could not answer", "`ZIR-4`", "exit 3", "harness.log"):
             self.assertIn(text, body)
         self.assertEqual(self.board.calls("DELETE", "/claim"), [])
         self.assertEqual(self.board.calls("POST", "/claim"), [])
@@ -1308,7 +1312,7 @@ class UsageLimitDetectionTests(unittest.TestCase):
     NOW = datetime.datetime(2026, 12, 21, 18, 9).timestamp()
 
     def limit(self, record):
-        return mod_for_unit_tests().HermesHarness("p", "hermes").usage_limit(record, self.NOW)
+        return mod_for_unit_tests(HERMES_ADAPTER).usage_limit(record, self.NOW)
 
     def at(self, hour, minute, days=0):
         return (datetime.datetime(2026, 12, 21, hour, minute) + datetime.timedelta(days=days)).timestamp()
@@ -1336,22 +1340,19 @@ class UsageLimitDetectionTests(unittest.TestCase):
                          (False, None))
         self.assertEqual(self.limit({"type": "result"}), (False, None))
 
-    def test_a_harness_that_does_not_say_has_no_limit(self):
-        self.assertEqual(mod_for_unit_tests().Harness("p", "x").usage_limit(limit_record()), (False, None))
 
-
-def mod_for_unit_tests():
-    """The zk-auto script as a module, for tests that call its functions in-process."""
+def mod_for_unit_tests(path=ZK_AUTO):
+    """The zk-auto script (or its Hermes adapter) as a module, for tests that call its functions in-process."""
     import importlib.util
     from importlib.machinery import SourceFileLoader
-    mod = sys.modules.get("zk_auto_under_test")
+    name = f"{path.name.replace('-', '_')}_under_test"
+    mod = sys.modules.get(name)
     if mod is None:
-        spec = importlib.util.spec_from_loader(
-            "zk_auto_under_test", SourceFileLoader("zk_auto_under_test", str(ZK_AUTO)))
+        spec = importlib.util.spec_from_loader(name, SourceFileLoader(name, str(path)))
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        sys.modules["zk_auto_under_test"] = mod
+        sys.modules[name] = mod
     return mod
 
 
@@ -1370,7 +1371,6 @@ class InstallTests(ZkAutoCase):
         try:
             sys.base_prefix = str(fake_base)          # differs from sys.prefix: a venv
             sys._base_executable = str(fake_base / "bin" / "python3")
-            import unittest.mock
             with unittest.mock.patch.object(mod_for_unit_tests(), "_python_ok",
                                             lambda p: p != "/usr/bin/python3"):
                 # The system python fails the check: the venv's base interpreter.
@@ -1513,6 +1513,487 @@ class InstallTests(ZkAutoCase):
         self.assertIn("no `systemctl --user`", run.stdout)
         self.assertIn(f"{ZK_AUTO} watch --profile {PROFILE}", run.stdout)
         self.assertFalse(self.unit_dir().exists())
+
+
+class HermesAdapterTests(ZkAutoCase):
+    """What the bundled adapter answers when it is called on its own."""
+
+    def ask(self, verb, **call):
+        return subprocess.run([sys.executable, str(HERMES_ADAPTER), verb], capture_output=True, text=True, timeout=60,
+                              env=self.env, input=json.dumps({"contract": 1, "profile": PROFILE, **call}))
+
+    def answer(self, verb, **call):
+        run = self.ask(verb, **call)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
+
+    def test_an_unknown_verb_or_contract_exits_2_with_one_line(self):
+        for run in (self.ask("dance"), self.ask("describe", contract=2)):
+            self.assertEqual((run.returncode, run.stdout, len(run.stderr.splitlines())), (2, "", 1), run.stderr)
+
+    def test_sessions_are_the_live_titled_ones_that_the_call_asks_for(self):
+        self.seed_session("s-1", "ZIR-1", started=1000)
+        self.seed_session("s-2", "test ZIR-2", started=1000)
+        self.seed_session("s-3", "ZIR-3", archived=1)
+        self.seed_session("s-4", None)
+        self.seed_session("s-5", "ZIR-5 notes")
+        (self.home / "processes.json").write_text(json.dumps([
+            {"pid": os.getpid(), "notify_on_complete": True, "parent_session_id": "s-2"}]))
+        ids = lambda **call: [s["id"] for s in self.answer("sessions", **call)["sessions"]]
+        self.assertEqual(ids(prefix="", key_re=r"[A-Z]+-\d+"), ["s-1"])
+        self.assertEqual(ids(titles=["ZIR-1", "ZIR-3", "ZIR-9"]), ["s-1"])
+        self.assertEqual(self.answer("sessions", prefix="test ", key_re=r"[A-Z]+-\d+")["sessions"], [
+            {"id": "s-2", "title": "test ZIR-2", "started": 1000, "cwd": str(self.folder),
+             "background": True, "asking": False}])
+
+    def test_a_profile_that_never_ran_has_no_sessions(self):
+        self.assertEqual(self.answer("sessions", titles=["ZIR-1"]), {"sessions": []})
+
+    def test_hermes_is_the_variable_then_path_then_the_home_folder(self):
+        spare = self.fake_user_home / ".local" / "bin" / "hermes"
+        spare.parent.mkdir(parents=True)
+        shutil.copy2(self.bin / "hermes", spare)
+        self.env["ZK_AUTO_HERMES"] = str(self.root / "missing")
+        self.assertIn(f"cannot run {self.root / 'missing'}", self.ask("describe").stderr)
+        del self.env["ZK_AUTO_HERMES"]
+        self.assertEqual(self.answer("describe")["home"], str(self.home))
+        (self.bin / "hermes").unlink()
+        self.assertEqual(self.answer("describe")["home"], str(self.home))
+
+    def test_the_old_hermes_option_still_reaches_the_detached_turn(self):
+        moved = self.root / "elsewhere"
+        (self.bin / "hermes").rename(moved)
+        self.board.add_issue("ZIR-1")
+        self.once("--hermes", str(moved))
+        self.wait_chats(1)
+
+    def test_a_resume_whose_folder_is_gone_runs_in_the_profile_home(self):
+        self.seed_session("s-1", "ZIR-1", cwd=self.root / "gone")
+        run = self.ask("run", key="ZIR-1", title="ZIR-1", session="s-1", prompt="Go on",
+                       project={"key": "ZIR", "name": "Zirkular"})
+        self.assertEqual([json.loads(line) for line in run.stdout.splitlines()], [
+            {"session": "s-1", "url": f"hermes://open/s-1?profile={PROFILE}"}, {"outcome": "ended"}])
+        chat = self.chats()[0]
+        self.assertEqual((chat["title"], chat["workdir"], chat["prompt"]), ("ZIR-1", str(self.home), "Go on"))
+
+
+# Put in front of the template's main: every call it gets goes to toy-calls.jsonl.
+RECORD_CALLS = """
+def _record(stream, read=json.load):
+    call = read(stream)
+    with open(STORE.with_name("toy-calls.jsonl"), "a") as f:
+        f.write(json.dumps({"verb": sys.argv[1], **call}) + "\\n")
+    return call
+
+
+json.load = _record
+"""
+
+
+def template_adapter():
+    """The adapter the README gives as a template: these tests run it, so it stays true."""
+    return re.search(r'```python\n(#![^\n]*\n"""A harness adapter.*?)```', README.read_text(), re.S).group(1)
+
+
+class AdapterCase(ZkAutoCase):
+    """zk-auto on an adapter that is not Hermes: the README's template, with the functions a test changes."""
+
+    def setUp(self):
+        super().setUp()
+        (self.bin / "hermes").unlink()
+        self.home = self.fake_user_home / ".config" / "zk-auto" / PROFILE
+        self.state_dir = self.home / "cache" / "zk-auto"
+        self.store = self.fake_user_home / ".toy-harness.json"
+        self.cmd = self.root / "toy-adapter"
+        self.env["ZK_AUTO_HARNESS_CMD"] = str(self.cmd)
+        self.adapter()
+
+    def adapter(self, code=""):
+        """Write the template; ``code`` replaces some of its functions."""
+        head, main = template_adapter().split('if __name__ == "__main__":')
+        self.cmd.write_text(head.replace("/usr/bin/env python3", sys.executable, 1) + RECORD_CALLS + code
+                            + '\n\nif __name__ == "__main__":' + main)
+        self.cmd.chmod(0o755)
+
+    def calls(self, verb):
+        path = self.store.with_name("toy-calls.jsonl")
+        calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [c for c in calls if c["verb"] == verb]
+
+    def toy_session(self, title, **more):
+        rows = json.loads(self.store.read_text()) if self.store.exists() else []
+        session = {"id": f"toy-{title}", "title": title, "started": 1000 + len(rows), "background": False,
+                   "asking": False, **more}
+        self.store.write_text(json.dumps([r for r in rows if r["id"] != session["id"]] + [session]))
+        return session["id"]
+
+    def held_issue(self, key, **session):
+        """An issue in progress that this agent holds, and its session."""
+        self.toy_session(key, **session)
+        self.board.add_issue(key, status="in_progress", claim={
+            "member": ME, "session": f"toy:{key}", "label": "zk-auto", "stale": False})
+
+    def turn_over(self, key, n=1):
+        """Wait for ``n`` turns of ``key`` to end; returns the log of its detached runs."""
+        log = self.state_dir / key / "zk-auto.log"
+        here = argparse.Namespace(state_dir=self.state_dir)
+        self.assertTrue(wait_for(lambda: log.exists() and log.read_text().count(", outcome ") >= n
+                                 and key not in mod_for_unit_tests().live_runs(here)), f"no end of {key}")
+        return log.read_text()
+
+    def comments(self, key):
+        return [c["body"]["body"] for c in self.board.calls("POST", f"/{key}/comments")]
+
+
+class AdapterContractTests(AdapterCase):
+    """What an adapter is asked, and what zk-auto does with each answer."""
+
+    def test_a_start_a_wake_and_a_done_issue_go_through_the_verbs(self):
+        del self.env["ZK_AUTO_HARNESS_CMD"]
+        cmd = ("--harness-cmd", f"{self.cmd} 'an argument'")  # the detached run must get it too
+        self.adapter("sys.argv = [sys.argv[0], *sys.argv[2:]]  # drops the argument in front of the verb")
+        common = {"contract": 1, "profile": PROFILE}
+        self.board.add_issue("ZIR-1", title="Order the tiles")
+        self.assertIn("-> a new toy session for Zirkular",
+                      self.zk("status", "--profile", PROFILE, *cmd).stdout)
+        self.assertEqual(self.calls("where"), [
+            {"verb": "where", **common, "project": {"key": "ZIR", "name": "Zirkular"}}])
+        self.once(*cmd)
+        self.turn_over("ZIR-1")
+        self.assertEqual(self.first_claims()[0]["body"]["session"], "toy:ZIR-1")
+        self.assertIn({"verb": "sessions", **common, "titles": ["ZIR-1"]}, self.calls("sessions"))
+        start = self.calls("run")[0]
+        self.assertIn("Order the tiles", start["prompt"])
+        self.assertIn("session `toy:ZIR-1`", start["prompt"])
+        self.assertEqual({k: v for k, v in start.items() if k != "prompt"}, {
+            "verb": "run", **common, "key": "ZIR-1", "title": "ZIR-1", "session": None,
+            "project": {"key": "ZIR", "name": "Zirkular"}})
+        session = json.loads(self.store.read_text())[0]
+        self.assertIn(f"{session['id']} would work on:", (self.state_dir / "ZIR-1" / "harness.log").read_text())
+
+        self.board.add_event("ZIR-1", "comment.created", body="The grey ones")
+        self.once(*cmd)
+        self.turn_over("ZIR-1", 2)
+        self.assertEqual(self.calls("run")[1]["session"], session["id"])
+        self.assertIn("The grey ones", self.calls("run")[1]["prompt"])
+
+        self.board.issues["ZIR-1"].update(status="done", claim=None)
+        self.assertIn("issue is Done; archived session", self.once(*cmd).stdout)
+        self.assertEqual(self.calls("archive"), [{"verb": "archive", **common, "title": "ZIR-1", "session": {
+            "id": session["id"], "title": "ZIR-1", "started": session["started"], "cwd": None}}])
+
+    def test_the_claim_gets_the_link_while_the_turn_still_runs(self):
+        go = self.root / "go"
+        self.adapter(f"""
+def turn(call, sid):
+    while not Path({str(go)!r}).exists():
+        time.sleep(0.05)
+    return {{"outcome": "ended"}}
+""")
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.assertTrue(wait_for(lambda: (self.board.issues["ZIR-1"]["claim"] or {}).get("url")))
+        self.assertRegex(self.board.issues["ZIR-1"]["claim"]["url"], r"^https://toy\.example/toy-\d+$")
+        self.assertNotIn(", outcome ", (self.state_dir / "ZIR-1" / "zk-auto.log").read_text())
+        go.touch()
+        self.turn_over("ZIR-1")
+
+    def test_a_turn_that_ended_keeps_the_claim_whatever_else_the_adapter_printed_before(self):
+        self.adapter("""
+def turn(call, sid):
+    print("not a record")
+    print(json.dumps({"progress": 0.5}))
+    print(json.dumps(["ended"]))
+    return {"outcome": "ended"}
+""")
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.assertIn("outcome ended", self.turn_over("ZIR-1"))
+        self.assertIsNotNone(self.board.issues["ZIR-1"]["claim"])
+        self.assertEqual(self.comments("ZIR-1"), [])
+
+    def test_the_outcome_counts_and_not_the_exit_code(self):
+        self.adapter("""
+def turn(call, sid):
+    print(json.dumps({"outcome": "ended"}), flush=True)
+    sys.exit(3)
+""")
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.assertIn("exited 3, outcome ended", self.turn_over("ZIR-1"))
+        self.assertIsNotNone(self.board.issues["ZIR-1"]["claim"])
+
+    def test_a_failed_turn_releases_the_claim_and_says_why(self):
+        ways = {
+            "ZIR-1": ('return {"outcome": "failed", "reason": "the workspace is locked"}', "the workspace is locked"),
+            "ZIR-2": ("os.kill(os.getpid(), 9)", "exited -9 without an outcome"),
+            "ZIR-3": ("sys.exit(0)", "exited 0 without an outcome"),
+            "ZIR-4": ('print("{\\"outcome\\": \\"en"); sys.exit(0)', "exited 0 without an outcome"),
+            "ZIR-5": ('return {"outcome": "perhaps"}', "exited 0 without an outcome"),
+            "ZIR-6": ('return {"outcome": "failed"}', "the harness gave no reason"),
+        }
+        self.adapter("import os\n\n\ndef run(call):\n    print(json.dumps({'session': 's'}), flush=True)\n" + "".join(
+            f"    if call['key'] == {key!r}:\n        {code}\n" for key, (code, _) in ways.items()))
+        for key in ways:
+            self.board.add_issue(key)
+        self.once("--max-running", str(len(ways)))
+        for key, (_, why) in ways.items():
+            with self.subTest(key=key):
+                self.assertTrue(wait_for(lambda: self.comments(key)))
+                self.assertIn(why, self.comments(key)[0])
+                self.assertIn(str(self.state_dir / key / "harness.log"), self.comments(key)[0])
+                self.assertIsNone(self.board.issues[key]["claim"])
+
+    def test_a_usage_limit_makes_the_profile_wait(self):
+        reset = int(time.time()) + 7200
+        for key, answer, until, says in (
+                ("ZIR-1", {"resets_at": None}, time.time() + 900, "tries again in 15 min"),
+                ("ZIR-2", {"resets_at": reset}, reset + 60, "runs this turn again then")):
+            with self.subTest(answer=answer):
+                (self.state_dir / "limit.json").unlink(missing_ok=True)
+                self.adapter(f"""
+def turn(call, sid):
+    return {{"outcome": "usage_limit", "reason": "the plan's\\n5-hour limit", **{answer!r}}}
+""")
+                self.board.add_issue(key)
+                self.once("--max-running", "9")
+                self.assertTrue(wait_for(lambda: self.comments(key)))
+                self.assertIn(says, self.comments(key)[0])
+                limit = json.loads((self.state_dir / "limit.json").read_text())
+                self.assertAlmostEqual(limit["until"], until, delta=60)
+                self.assertEqual(limit["reason"], "the plan's 5-hour limit")
+                self.assertIsNotNone(self.board.issues[key]["claim"])
+                self.board.issues[key].update(status="done", claim=None)
+
+    def test_events_wait_while_the_session_asks_something_inside_the_harness(self):
+        self.adapter("""
+def turn(call, sid):
+    STORE.write_text(json.dumps([{**s, "asking": True} for s in load()]))
+    return {"outcome": "asking"}
+""")
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.turn_over("ZIR-1")
+        self.assertIsNotNone(self.board.issues["ZIR-1"]["claim"])
+        self.assertEqual(self.comments("ZIR-1"), [])
+        self.toy_session("ZIR-4", asking=True)
+        self.board.add_issue("ZIR-4", status="in_progress")
+        self.toy_session("ZIR-5", asking=True)
+        self.board.add_issue("ZIR-5")
+        self.board.add_event("ZIR-1", "comment.created", body="The grey ones")
+        self.board.add_event("ZIR-4", "comment.created", id="c_1", body="@m_agent and here?", mentions=[ME])
+        self.assertEqual(self.once().pids, [])
+        self.assertEqual(self.once().pids, [])  # they outlive the pass that read them
+        status = self.zk("status", "--profile", PROFILE).stdout
+        self.assertRegex(status, r"waits: asking inside Toy, 1 event\(s\) pending +ZIR-1")
+        self.assertIn("mention ZIR-4 (by Alex) waits: asking inside Toy", status)
+        self.assertRegex(status, r"waits: asking inside Toy +ZIR-5")
+        self.store.write_text(self.store.read_text().replace('"asking": true', '"asking": false'))
+        self.assertEqual(len(self.once().pids), 3)
+        self.turn_over("ZIR-1", 2)
+        self.turn_over("ZIR-4")
+        self.turn_over("ZIR-5")
+        prompts = {c["key"]: c["prompt"] for c in self.calls("run")[1:]}
+        self.assertIn("The grey ones", prompts["ZIR-1"])
+        self.assertIn("comment c_1", prompts["ZIR-4"])
+
+    def test_an_issue_that_waits_for_an_answer_inside_the_harness_leaves_the_slot_to_the_next_one(self):
+        self.toy_session("ZIR-1", asking=True)
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("ZIR-2")
+        out = self.once("--max-running", "1").stdout
+        self.assertEqual([c["path"].split("/")[3] for c in self.first_claims()], ["ZIR-2"])
+        self.assertNotIn("waiting for a free slot", out)
+
+    def test_a_session_with_background_work_takes_a_slot_and_a_pass_reads_the_sessions_once(self):
+        self.held_issue("ZIR-1", background=True)
+        self.held_issue("ZIR-2")
+        self.board.add_issue("ZIR-3")
+        self.assertIn("waiting for a free slot (limit 1): ZIR-3", self.once("--max-running", "1").stdout)
+        self.assertEqual([{k: c[k] for k in ("prefix", "key_re")} for c in self.calls("sessions")],
+                         [{"prefix": "", "key_re": r"[A-Za-z0-9]+-\d+"}])
+
+    def test_the_newest_session_of_a_title_is_the_one_resumed(self):
+        self.held_issue("ZIR-1", started=2000)
+        self.toy_session("ZIR-1", id="toy-older", started=1000)
+        self.once()
+        self.board.add_event("ZIR-1", "comment.created", body="Hi")
+        self.once()
+        self.turn_over("ZIR-1")
+        self.assertEqual(self.calls("run")[0]["session"], "toy-ZIR-1")
+
+    def test_the_model_provider_and_effort_go_to_a_new_session_only(self):
+        router = self.root / "router"
+        router.write_text("""#!/bin/sh\necho '{"model": "big", "provider": "acme", "reasoning": "high"}'\n""")
+        router.chmod(0o755)
+        self.held_issue("ZIR-2")
+        self.once()
+        self.board.add_issue("ZIR-1")
+        self.board.add_event("ZIR-2", "comment.created", body="Hi")
+        self.once("--router", str(router), "--model", "small")
+        for key in ("ZIR-1", "ZIR-2"):
+            self.turn_over(key)
+        given = {c["key"]: {k: c[k] for k in ("model", "provider", "reasoning") if k in c} for c in self.calls("run")}
+        self.assertEqual(given, {"ZIR-1": {"model": "big", "provider": "acme", "reasoning": "high"}, "ZIR-2": {}})
+
+    def test_a_harness_that_is_not_parallel_safe_runs_one_session_at_a_time(self):
+        self.adapter("""
+def describe(call):
+    return {"name": "Toy", "claim_prefix": "toy", "parallel_safe": False, "can_archive": True}
+""")
+        self.board.add_issue("ZIR-1")
+        self.board.add_issue("ZIR-2")
+        run = self.once("--max-running", "3")
+        self.assertEqual(len(run.pids), 1)
+        self.assertEqual(run.stdout.count("Toy runs one session at a time"), 1)
+
+    def test_a_harness_that_cannot_archive_keeps_its_sessions_and_says_so_once(self):
+        self.adapter("""
+def describe(call):
+    return {"name": "Toy", "claim_prefix": "toy", "parallel_safe": True, "can_archive": False}
+""")
+        self.toy_session("ZIR-1")
+        self.board.add_issue("ZIR-1", status="done")
+        with open(self.root / "watch.log", "w") as out:
+            watch = subprocess.Popen([sys.executable, str(ZK_AUTO), "watch", "--profile", PROFILE, "--interval", "0"],
+                                     env=self.env, stdout=out, stderr=out)
+            self.sleepers.append(watch)
+            self.assertTrue(wait_for(lambda: len(self.calls("sessions")) >= 4))
+        self.assertEqual((self.root / "watch.log").read_text().count("Toy cannot archive"), 1)
+        self.assertEqual(self.calls("archive"), [])
+        self.assertEqual(len(self.calls("describe")), 1)
+
+    def test_an_adapter_without_where_leaves_the_project_name_in_status(self):
+        self.adapter("""
+def where(call):
+    print("no verb where", file=sys.stderr)
+    sys.exit(2)
+""")
+        self.board.add_issue("ZIR-1")
+        run = self.zk("status", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^ +-> Zirkular$")
+
+    def test_a_verb_that_fails_names_the_verb_and_the_adapter_and_claims_nothing(self):
+        self.toy_session("ZIR-9")
+        self.board.add_issue("ZIR-9", status="done")
+        for verb, code, why in (
+                ("archive", 'print("no verb archive", file=sys.stderr); sys.exit(2)', "does not know 'archive' (contract 1): no verb archive"),
+                ("sessions", 'print("the server is down", file=sys.stderr); sys.exit(1)', "'sessions' exited 1: the server is down"),
+                ("sessions", 'print("[]"); sys.exit(0)', "'sessions' gave a bad answer"),
+                ("sessions", 'return {"sessions": [{"id": "s"}]}', "'sessions' gave a bad answer"),
+                ("describe", 'return {"name": "Toy"}', "'describe' gave a bad answer"),
+                ("describe", 'print("contract 1 is too old", file=sys.stderr); sys.exit(2)', "does not know 'describe' (contract 1): contract 1 is too old")):
+            with self.subTest(verb=verb, code=code):
+                self.adapter(f"\ndef {verb}(call):\n    {code}\n")
+                if verb != "archive":  # the last step of a pass: the starts are over by then
+                    self.board.add_issue("ZIR-1")
+                run = self.zk("once", "--profile", PROFILE)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(why, run.stderr)
+                self.assertIn(str(self.cmd), run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertEqual(self.board.calls("POST", "/claim"), [])
+
+    def test_a_describe_that_hangs_is_stopped_with_all_it_started(self):
+        pid_file = self.root / "pid"
+        self.adapter(f"""
+def describe(call):
+    import subprocess
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    Path({str(pid_file)!r}).write_text(str(child.pid))
+    child.wait()
+""")
+        zk = mod_for_unit_tests()
+        with unittest.mock.patch.dict(os.environ, self.env, clear=True), \
+                unittest.mock.patch.dict(zk.VERB_TIMEOUT, {"describe": 3}):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(zk.main(["once", "--profile", PROFILE]), 1)
+        self.assertIn("'describe' took longer than 3 s", err.getvalue())
+        child = pathlib.Path(f"/proc/{pid_file.read_text()}/stat")
+        gone = lambda: not child.exists() or child.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+        self.assertTrue(wait_for(gone, timeout=5))
+
+    def test_the_home_and_the_env_file_of_describe_hold_the_state_and_the_token(self):
+        home, env_file = self.root / "toy-home", self.root / "toy.env"
+        for given, token_in in (({"home": str(home)}, home / ".env"),
+                                ({"home": str(home), "env_file": str(env_file)}, env_file)):
+            with self.subTest(given=given):
+                shutil.rmtree(home, ignore_errors=True)
+                home.mkdir()
+                self.adapter(f"""
+def describe(call):
+    return {{"name": "Toy", "claim_prefix": "toy", "parallel_safe": True, "can_archive": True, **{given!r}}}
+""")
+                self.env.pop("ZIRKULAR_TOKEN", None)
+                self.assertIn(str(token_in), self.zk("once", "--profile", PROFILE).stderr)
+                token_in.write_text(f"ZIRKULAR_TOKEN={TOKEN}\n")
+                self.once()
+                self.assertTrue((home / "cache" / "zk-auto" / "feed.cursor").exists())
+
+    def test_without_a_home_config_and_state_are_under_the_users_config_folder(self):
+        del self.env["ZIRKULAR_TOKEN"]
+        for env, config in (({}, self.fake_user_home / ".config"),
+                            ({"XDG_CONFIG_HOME": str(self.root / "xdg")}, self.root / "xdg")):
+            with self.subTest(env=env):
+                home = config / "zk-auto" / PROFILE
+                home.mkdir(parents=True)
+                (home / ".env").write_text(f"ZIRKULAR_TOKEN={TOKEN}\n")
+                self.once(env=env)
+                self.assertTrue((home / "cache" / "zk-auto" / "feed.cursor").exists())
+
+
+class AdapterInstallTests(AdapterCase):
+    """`install --harness-cmd`: the adapter of one profile, in a drop-in of its own."""
+
+    def setUp(self):
+        super().setUp()
+        del self.env["ZK_AUTO_HARNESS_CMD"]
+        (self.bin / "hermes").write_text(FAKE_HERMES.replace("__PYTHON__", sys.executable))
+        (self.bin / "hermes").chmod(0o755)
+        (self.root / "home").mkdir(exist_ok=True)
+        self.dropin = (self.fake_user_home / ".config/systemd/user" / f"zk-auto@{PROFILE}.service.d" / "harness.conf")
+
+    def install(self, *extra, env=None):
+        run = self.zk("install", "--profile", PROFILE, *extra, env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run
+
+    def test_it_is_a_drop_in_of_that_profile_and_the_template_has_none(self):
+        self.adapter("sys.argv = [sys.argv[0], sys.argv[-1]]  # drops the arguments in front of the verb")
+        self.install("--harness-cmd", f"{self.cmd} --folder '100% mine'")
+        self.assertEqual(self.dropin.read_text(),
+                         f'[Service]\nEnvironment="ZK_AUTO_HARNESS_CMD={self.cmd} --folder \'100%% mine\'"\n')
+        self.assertNotIn("HARNESS", (self.dropin.parents[1] / "zk-auto@.service").read_text())
+
+    def test_installing_without_it_goes_back_to_the_default_and_ignores_the_shell_variable(self):
+        router = self.root / "router"
+        router.write_text("#!/bin/sh\necho '{}'\n")
+        router.chmod(0o755)
+        self.install("--harness-cmd", str(self.cmd), "--router", str(router))
+        self.install("--router", str(router), env={"ZK_AUTO_HARNESS_CMD": str(self.cmd)})
+        self.assertFalse(self.dropin.exists())
+        self.assertTrue(self.dropin.with_name("router.conf").exists())
+
+    def test_uninstall_removes_it_with_its_folder(self):
+        self.install("--harness-cmd", str(self.cmd))
+        self.assertEqual(self.zk("uninstall", "--profile", PROFILE).returncode, 0)
+        self.assertFalse(self.dropin.parent.exists())
+
+    def test_it_must_be_an_executable_file(self):
+        self.cmd.chmod(0o644)
+        run = self.zk("install", "--profile", PROFILE, "--harness-cmd", str(self.cmd))
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("--harness-cmd: ", run.stderr)
+        self.assertIn("not an executable file", run.stderr)
+        self.assertFalse(self.dropin.exists())
+
+    def test_without_systemctl_the_foreground_command_carries_it(self):
+        (self.bin / "systemctl").unlink()
+        self.assertIn(f"watch --profile {PROFILE} --harness-cmd {self.cmd}",
+                      self.install("--harness-cmd", str(self.cmd)).stdout)
 
 
 if __name__ == "__main__":
