@@ -20,6 +20,57 @@ fun versionCodeOf(version: String): Int {
 // Without it a release build is left unsigned; debug builds never need it.
 val keystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
 
+// Push (ZIR-164). The repo is public, so no Firebase config is committed. The four values come from
+// ZIRKULAR_FIREBASE_* env vars (CI secrets) or from the google-services.json at
+// ~/.config/zirkular/google-services.json (or ZIRKULAR_GOOGLE_SERVICES_JSON), and the relay URL from
+// ZIRKULAR_PUSH_RELAY_URL (env or Gradle property). Whatever is missing is an empty string, and the app
+// then says push is not available in this build. No google-services plugin, no JSON in the tree.
+fun env(name: String): String? = providers.environmentVariable(name).orNull?.trim()?.takeIf { it.isNotEmpty() }
+
+val googleServicesFile: File = File(
+    env("ZIRKULAR_GOOGLE_SERVICES_JSON") ?: "${System.getProperty("user.home")}/.config/zirkular/google-services.json",
+)
+
+/** The four Firebase values a google-services.json holds, for the client of [appId] when it has one. */
+fun firebaseFromJson(file: File, appId: String): Map<String, String> {
+    if (!file.isFile) return emptyMap()
+    val root = groovy.json.JsonSlurper().parse(file) as? Map<*, *> ?: return emptyMap()
+    val info = root["project_info"] as? Map<*, *>
+    val clients = (root["client"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+    fun packageOf(client: Map<*, *>) = ((client["client_info"] as? Map<*, *>)?.get("android_client_info") as? Map<*, *>)?.get("package_name")
+    val client = clients.firstOrNull { packageOf(it) == appId }
+        ?: clients.firstOrNull { packageOf(it) == "com.uesteibar.zirkular" }
+        ?: clients.firstOrNull()
+    val clientInfo = client?.get("client_info") as? Map<*, *>
+    val key = ((client?.get("api_key") as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("current_key")
+    return mapOf(
+        "PROJECT_ID" to info?.get("project_id"),
+        "SENDER_ID" to info?.get("project_number"),
+        "APPLICATION_ID" to clientInfo?.get("mobilesdk_app_id"),
+        "API_KEY" to key,
+    ).mapNotNull { (k, v) -> (v as? String)?.takeIf { it.isNotBlank() }?.let { k to it } }.toMap()
+}
+
+fun firebaseValue(fromFile: Map<String, String>, name: String): String =
+    env("ZIRKULAR_FIREBASE_$name") ?: fromFile[name].orEmpty()
+
+val pushRelayUrl: String =
+    (env("ZIRKULAR_PUSH_RELAY_URL") ?: providers.gradleProperty("ZIRKULAR_PUSH_RELAY_URL").orNull?.trim()).orEmpty()
+
+fun javaString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+/** The push BuildConfig fields of one build type; empty strings mean "not configured". */
+fun com.android.build.api.dsl.BuildType.pushFields(appId: String) {
+    val file = firebaseFromJson(googleServicesFile, appId)
+    mapOf(
+        "ZK_FIREBASE_PROJECT_ID" to firebaseValue(file, "PROJECT_ID"),
+        "ZK_FIREBASE_APPLICATION_ID" to firebaseValue(file, "APPLICATION_ID"),
+        "ZK_FIREBASE_API_KEY" to firebaseValue(file, "API_KEY"),
+        "ZK_FIREBASE_SENDER_ID" to firebaseValue(file, "SENDER_ID"),
+        "ZK_PUSH_RELAY_URL" to pushRelayUrl,
+    ).forEach { (name, value) -> buildConfigField("String", name, javaString(value)) }
+}
+
 android {
     namespace = "com.uesteibar.zirkular"
     compileSdk = 37
@@ -46,8 +97,10 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            pushFields("com.uesteibar.zirkular.debug")
         }
         release {
+            pushFields("com.uesteibar.zirkular")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -91,6 +144,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
+    implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
