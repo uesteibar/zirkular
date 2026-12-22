@@ -322,6 +322,7 @@ class ReplicaWritesTest {
     private fun Issue.due() = listOf(dueDate, dueTime, dueTz, dueAt)
 
     private val madrid = ZoneId.of("Europe/Madrid")
+    private val unknownZone = "Mars/Olympus"
     private val timed = issue.copy(dueDate = "2026-12-24", dueTime = "15:00", dueTz = madrid.id, dueAt = localMoment("2026-12-24", "15:00", madrid))
 
     @Test
@@ -344,6 +345,23 @@ class ReplicaWritesTest {
         val (none, sentNone) = inFlight(timed) { updateIssue("ZIR-1", dueWrite(null, hadTime = true, madrid)) }
         assertEquals(listOf(null, null, null, null), none.issues.getValue("ZIR-1").due())
         assertEquals(Json.parseToJsonElement("""{"due_date":null}"""), sentNone)
+    }
+
+    @Test
+    fun `an issue due in a zone this device does not know keeps its due time through another change`() = runTest {
+        val abroad = timed.copy(dueTz = unknownZone)
+        val (shown, sent) = inFlight(abroad) { updateIssue("ZIR-1", IssuePatch(title = "Call the bank")) }
+        assertEquals("Call the bank", shown.issues.getValue("ZIR-1").title)
+        assertEquals(abroad.due(), shown.issues.getValue("ZIR-1").due())
+        assertEquals(Json.parseToJsonElement("""{"title":"Call the bank"}"""), sent)
+    }
+
+    @Test
+    fun `a due time put back in a zone this device does not know shows its day until the server tells the moment`() = runTest {
+        val abroad = timed.copy(dueTime = "09:00", dueTz = unknownZone)
+        val (shown, sent) = inFlight(timed) { updateIssue("ZIR-1", dueRestore(abroad, hasTime = true)) }
+        assertEquals(Due("2026-12-24"), dueOf(shown.issues.getValue("ZIR-1"), madrid))
+        assertEquals(Json.parseToJsonElement("""{"due_date":"2026-12-24","due_time":"09:00","due_tz":"$unknownZone"}"""), sent)
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.uesteibar.zirkular.replica.Kind
 import com.uesteibar.zirkular.replica.LogEvent
 import com.uesteibar.zirkular.replica.Mention
 import com.uesteibar.zirkular.replica.dueAt
+import com.uesteibar.zirkular.replica.zoneOrNull
 import com.uesteibar.zirkular.ui.inbox.bundlesOf
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -89,11 +90,12 @@ private fun dueChange(p: JsonObject, zone: ZoneId): Change? {
         return Change.DueDate(p.side("due_date", FROM)?.let { Due(it) }, p.side("due_date", TO)?.let { Due(it) })
     }
     fun momentOf(side: String): Long? = (moment[side] as? JsonPrimitive)?.longOrNull
-    // The time came or went on a day that stayed, which the event leaves out.
+    // The time came or went on a day that stayed, which the event leaves out. In a zone this device does not know it is
+    // the reader's day, which can be one off.
     fun keptDay(): String? {
         val at = momentOf(FROM) ?: momentOf(TO) ?: return null
         val writtenIn = p.side("due_tz", FROM) ?: p.side("due_tz", TO) ?: return null
-        return dueAt(at, ZoneId.of(writtenIn)).day
+        return dueAt(at, zoneOrNull(writtenIn) ?: zone).day
     }
     fun side(which: String): Due? = momentOf(which)?.let { dueAt(it, zone) }
         ?: (if (p.pair("due_date") != null) p.side("due_date", which) else keptDay())?.let { Due(it) }

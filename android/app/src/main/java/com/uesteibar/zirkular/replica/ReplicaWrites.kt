@@ -46,7 +46,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -773,15 +772,19 @@ class ReplicaWrites(
         val day = if (patch.dueDate != null) patch.dueDate.value else issue.dueDate
         val time = (if (patch.dueTime != null) patch.dueTime.value else issue.dueTime).takeIf { day != null }
         val zone = (if (patch.dueTz != null) patch.dueTz.value else issue.dueTz).takeIf { time != null }
-        val at = dueMoment(day, time, zone)
+        val same = day == issue.dueDate && time == issue.dueTime && zone == issue.dueTz
+        val at = if (same) issue.dueAt else dueMoment(day, time, zone)
         if (day != issue.dueDate) put("due_date", change(issue.dueDate, day))
         if (time != issue.dueTime) put("due_time", change(issue.dueTime, time))
         if (zone != issue.dueTz) put("due_tz", change(issue.dueTz, zone))
         if (at != issue.dueAt) put("due_at", change(issue.dueAt, at))
     }
 
-    private fun dueMoment(day: String?, time: String?, zone: String?): Long? =
-        if (day != null && time != null && zone != null) localMoment(day, time, ZoneId.of(zone)) else null
+    /** Null too in a zone this device does not know: the day shows alone until the server's event tells the moment. */
+    private fun dueMoment(day: String?, time: String?, zone: String?): Long? {
+        val known = zone?.let(::zoneOrNull)
+        return if (day != null && time != null && known != null) localMoment(day, time, known) else null
+    }
 
     private fun change(from: String?, to: String?): JsonObject = change(JsonPrimitive(from), JsonPrimitive(to))
 

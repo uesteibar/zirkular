@@ -26,8 +26,20 @@ export function dueAt(at: number): Due {
   return { day: isoDay(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}` }
 }
 
-/** The calendar day of a moment in some zone. */
+const knowsZone = (zone: string) => {
+  try {
+    return !!new Intl.DateTimeFormat(LOCALE, { timeZone: zone })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The calendar day of a moment in some zone. The server's list of zones can be newer than the browser's: in a zone it
+ * does not know this is the reader's day, which can be one off.
+ */
 export function dayIn(at: number, zone: string): string {
+  if (!knowsZone(zone)) return dueAt(at).day
   const parts = new Intl.DateTimeFormat(LOCALE, { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(at)
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)!.value
   return `${part('year')}-${part('month')}-${part('day')}`

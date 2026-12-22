@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.replica
 
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.model.IssueStatus
+import java.time.DateTimeException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -37,6 +38,16 @@ fun dueAt(at: Long, zone: ZoneId): Due {
  */
 fun dueOf(issue: Issue, zone: ZoneId): Due? =
     issue.dueAt?.let { dueAt(it, zone) } ?: issue.dueDate?.takeIf { it.isNotEmpty() }?.let { Due(it) }
+
+/**
+ * The zone a due time was set in, or null when this device does not know it: the server's list of zones can be newer
+ * than the one of the phone.
+ */
+fun zoneOrNull(name: String): ZoneId? = try {
+    ZoneId.of(name)
+} catch (_: DateTimeException) {
+    null
+}
 
 /** The moment of a local day and time (ms). A time the clock skips moves forward by the gap, a repeated one is the first. */
 fun localMoment(day: String, time: String, zone: ZoneId): Long =

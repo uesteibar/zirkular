@@ -76,6 +76,15 @@ class ActivityTest {
     }
 
     @Test
+    fun `a day kept in a zone this device does not know is told as the reader's day`() {
+        val at = Instant.parse("2026-12-24T01:30:00Z").toEpochMilli()
+        assertEquals(
+            listOf(Change.DueDate(Due("2026-12-23"), Due("2026-12-23", "20:30"))),
+            lines(listOf(updated("""{"due_time":{"from":null,"to":"02:30"},"due_tz":{"from":null,"to":"Mars/Olympus"},"due_at":{"from":null,"to":$at}}"""))),
+        )
+    }
+
+    @Test
     fun `saves of one text field by one member within ten minutes read as one edit`() {
         val a = updated("""{"description":{"from":"a","to":"b"}}""", at = 1_000)
         val b = updated("""{"description":{"from":"b","to":"c"}}""", at = 1_000 + 9 * 60_000)

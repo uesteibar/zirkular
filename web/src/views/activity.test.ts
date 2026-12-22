@@ -67,6 +67,11 @@ describe('activityItems', () => {
       expect(changes({ due_time: { from: '02:30', to: null }, due_tz: { from: MADRID, to: null }, due_at: { from: AT, to: null } })).toEqual([{ t: 'due', from: HERE, to: day }])
     })
 
+    it('put on a day in a zone this browser does not know names the day of the reader', () => {
+      const day = { day: '2026-12-23', time: null }
+      expect(changes({ due_time: { from: null, to: '02:30' }, due_tz: { from: null, to: 'Mars/Olympus' }, due_at: { from: null, to: AT } })).toEqual([{ t: 'due', from: day, to: HERE }])
+    })
+
     it('written again for the same moment in another zone says nothing', () => {
       expect(changes({ due_date: { from: '2026-12-24', to: '2026-12-23' }, due_time: { from: '02:30', to: '20:30' }, due_tz: { from: MADRID, to: 'America/New_York' } })).toEqual([])
     })
