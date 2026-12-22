@@ -23,6 +23,9 @@ use zirkular::push::Push;
 use zirkular::server::{router_with, AppState, SESSION_COOKIE};
 use zirkular::store::{SqliteStore, Store};
 
+#[path = "push_api/stream.rs"]
+mod stream;
+
 const PASSWORD: &str = "correct horse";
 const ADA: &str = "ada@example.com";
 const BO: &str = "bo@example.com";

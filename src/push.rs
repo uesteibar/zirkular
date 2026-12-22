@@ -5,6 +5,7 @@ pub mod notify;
 pub mod payload;
 pub mod quiet;
 pub mod send;
+pub mod stream;
 pub mod subscription;
 
 use std::path::Path;

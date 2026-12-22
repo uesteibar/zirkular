@@ -19,6 +19,7 @@ use crate::hub::Hub;
 use crate::issue_files::{self, IssueFiles};
 use crate::model::{Actor, Command, Event, Member, MyWorkspace};
 use crate::placed::Places;
+use crate::push::notify::Outgoing;
 use crate::reader::{Named, Reader};
 use crate::store::Store;
 
@@ -164,14 +165,28 @@ impl AppState {
     /// Send the pushes the log calls for since the last time (`push::notify`):
     /// whether more of the log waits to be read.
     pub async fn send_pushes(&self) -> Result<bool> {
+        let (outgoing, behind) = self.notify().await?;
+        self.deliver_pushes(outgoing).await?;
+        Ok(behind)
+    }
+
+    /// One turn of the notifier, for the open notification streams and for
+    /// the push services: what it sends, and whether it is behind the log.
+    async fn notify(&self) -> Result<(Vec<Outgoing>, bool)> {
+        let (store, hub) = (self.store.clone(), self.hub.clone());
+        blocking(move || {
+            let outgoing = hub.turn(crate::now_ms(), |now| {
+                crate::push::notify::step(&*store, now)
+            })?;
+            Ok((outgoing, store.push_cursor()? < store.head_seq()?))
+        })
+        .await
+    }
+
+    async fn deliver_pushes(&self, outgoing: Vec<Outgoing>) -> Result<()> {
         let store = self.store.clone();
         let now = crate::now_ms();
-        let (jobs, behind) = blocking(move || {
-            let outgoing = crate::push::notify::step(&*store, now)?;
-            let jobs = crate::push::send::jobs(&*store, outgoing, now)?;
-            Ok((jobs, store.push_cursor()? < store.head_seq()?))
-        })
-        .await?;
+        let jobs = blocking(move || crate::push::send::jobs(&*store, outgoing, now)).await?;
         let gone = crate::push::send::deliver(&self.push, &self.fetch, jobs, now).await;
         if !gone.is_empty() {
             let store = self.store.clone();
@@ -181,7 +196,7 @@ impl AppState {
             })
             .await?;
         }
-        Ok(behind)
+        Ok(())
     }
 
     /// Run a command as `me`, in the workspace the request names.

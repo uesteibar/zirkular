@@ -3,7 +3,9 @@
 //! pushes; they read their feed.
 
 use axum::extract::State;
+use axum::http::request::Parts;
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -12,7 +14,7 @@ use serde_json::{json, Value};
 use super::Body;
 use crate::error::{Error, Result};
 use crate::model::{Command, Kind, NotificationSettings, NotificationsPatch};
-use crate::push::{subscription, BROWSER_PUSH_ID_PREFIX};
+use crate::push::{stream, subscription, BROWSER_PUSH_ID_PREFIX};
 use crate::server::{blocking, json_body, AppState, Caller};
 
 pub const DEVICE_PUSH_PATH: &str = "/api/devices/current/push";
@@ -29,6 +31,7 @@ pub fn routes() -> Router<AppState> {
             "/api/me/notifications",
             get(notifications).patch(update_notifications),
         )
+        .route(stream::PATH, get(notification_stream))
 }
 
 /// The caller, refused unless a human.
@@ -37,6 +40,15 @@ pub(crate) fn human(caller: Caller) -> Result<Caller> {
         return Err(Error::Forbidden(AGENTS_GET_NO_PUSHES.into()));
     }
     Ok(caller)
+}
+
+async fn notification_stream(
+    caller: Caller,
+    State(state): State<AppState>,
+    parts: Parts,
+) -> Result<impl IntoResponse> {
+    let member = human(caller)?.member.id;
+    stream::open(state, member, parts).await
 }
 
 #[derive(Deserialize)]

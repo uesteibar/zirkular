@@ -23,8 +23,8 @@ const REPLAY_CHUNK: usize = 500;
 /// How often to look at the log when nothing in this process wrote to it, for
 /// writers in other processes (the seed command).
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
-const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
-const KEEP_ALIVE_TEXT: &str = "keep-alive";
+pub(crate) const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
+pub(crate) const KEEP_ALIVE_TEXT: &str = "keep-alive";
 const LAST_EVENT_ID: &str = "last-event-id";
 
 #[derive(Deserialize)]
