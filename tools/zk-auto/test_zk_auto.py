@@ -3,7 +3,6 @@
 `systemctl` (executables that record their argv). Nothing here touches a real board, a real
 Hermes home or the real systemd user directory: every run gets its own HOME."""
 
-import argparse
 import contextlib
 import datetime
 import io
@@ -318,6 +317,14 @@ def wait_for(condition, timeout=SESSION_PROMPT_WAIT):
             return True
         time.sleep(0.05)
     return False
+
+
+def ended(pid):
+    """Whether process ``pid`` is over: gone, or a zombie that nothing reaped yet."""
+    try:
+        return pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except (FileNotFoundError, ProcessLookupError):  # reaped before the open, or before the read
+        return True
 
 
 class ZkAutoCase(unittest.TestCase):
@@ -1850,14 +1857,14 @@ class AdapterCase(ZkAutoCase):
             "member": ME, "session": f"toy:{key}", "label": "zk-auto", "stale": False})
 
     def turn_over(self, key, n=1):
-        """Wait for ``n`` turns of the session ``key`` to end; returns the log of its detached runs.
+        """Wait until every detached run that ``once`` started has ended, then expect the end of ``n`` turns in
+        the log of the session ``key``; returns the log.
         ``key`` is the session's name: bare for one from before workspaces."""
         log = self.state_dir / key / "zk-auto.log"
-        ref = key if "/" in key else named(key)
-        here = argparse.Namespace(state_dir=self.state_dir)
-        self.assertTrue(wait_for(lambda: log.exists() and log.read_text().count(", outcome ") >= n
-                                 and ref not in mod_for_unit_tests().live_runs(here)), f"no end of {key}")
-        return log.read_text()
+        read = lambda: log.read_text() if log.exists() else ""
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))), f"a turn still runs:\n{read()}")
+        self.assertGreaterEqual(read().count(", outcome "), n, f"no end of {key}:\n{read()}")
+        return read()
 
     def comments(self, key):
         return [c["body"]["body"] for c in self.board.calls("POST", f"/{key}/comments")]
@@ -2008,9 +2015,8 @@ def turn(call, sid):
         self.assertRegex(status, r"waits: asking inside Toy +zirkular/ZIR-5")
         self.store.write_text(self.store.read_text().replace('"asking": true', '"asking": false'))
         self.assertEqual(len(self.once().pids), 3)
-        self.turn_over(named("ZIR-1"), 2)
-        self.turn_over("ZIR-4")
-        self.turn_over("ZIR-5")
+        logs = self.turn_over(named("ZIR-1"), 2) + self.turn_over("ZIR-4") + self.turn_over("ZIR-5")
+        self.assertEqual(re.findall(r", outcome (\w+)", logs), ["asking"] * 4, logs)  # no turn crashed
         prompts = {c["key"]: c["prompt"] for c in self.calls("run")[1:]}
         self.assertIn("The grey ones", prompts["ZIR-1"])
         self.assertIn("comment c_1", prompts["ZIR-4"])
@@ -2164,9 +2170,7 @@ def describe(call):
             with contextlib.redirect_stderr(err):
                 self.assertEqual(zk.main(["once", "--profile", PROFILE]), 1)
         self.assertIn("'describe' took longer than 3 s", err.getvalue())
-        child = pathlib.Path(f"/proc/{pid_file.read_text()}/stat")
-        gone = lambda: not child.exists() or child.read_text().rsplit(")", 1)[1].split()[0] == "Z"
-        self.assertTrue(wait_for(gone, timeout=5))
+        self.assertTrue(wait_for(lambda: ended(pid_file.read_text()), timeout=5))
 
     def test_the_home_and_the_env_file_of_describe_hold_the_state_and_the_token(self):
         home, env_file = self.root / "toy-home", self.root / "toy.env"
