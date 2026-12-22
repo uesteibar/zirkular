@@ -130,7 +130,13 @@ fun ZkSheet(
 fun ZkSheetHeader(onClose: () -> Unit, center: @Composable () -> Unit = {}, action: @Composable () -> Unit = {}) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
         ZkIconButton(ZkIcons.X, "Close", onClose, Modifier.align(Alignment.CenterStart), size = 40.dp, iconSize = 18.dp)
-        Box(Modifier.align(Alignment.Center)) { center() }
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .padding(horizontal = 52.dp),
+            contentAlignment = Alignment.Center,
+        ) { center() }
         Box(Modifier.align(Alignment.CenterEnd)) { action() }
     }
 }
