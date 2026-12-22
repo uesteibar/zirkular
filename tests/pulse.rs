@@ -304,6 +304,7 @@ async fn pulse_tells_nobody_about_a_project_they_cannot_see() {
     let mine = w.ana.pulse("").await;
     assert!(mine.to_string().contains("Secret"), "{mine}");
     assert_eq!(mine["blocked"].as_array().unwrap().len(), 1);
+    assert_eq!(mine["choices"]["everyone"], 2);
 
     let cy = w.tenex.another("Cy");
     for reader in [&w.tenex, &cy] {
@@ -313,6 +314,10 @@ async fn pulse_tells_nobody_about_a_project_they_cannot_see() {
             assert!(!said.contains(hidden), "{hidden} in {said}");
         }
         assert_eq!(theirs["blocked"], json!([]));
+        assert_eq!(theirs["quiet"], json!([]));
+        let headline = text(&theirs["headline"]["text"]);
+        assert!(headline.contains("finished 1 issue "), "{headline}");
+        assert_eq!(theirs["choices"]["everyone"], 1);
     }
     // Nothing Ana did where Cy can see it, but making the shared issue.
     let theirs = cy.pulse("").await;
