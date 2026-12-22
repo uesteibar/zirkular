@@ -1,5 +1,6 @@
 import { currentWorkspace } from './shell/workspace'
 import type { InboxMark, InboxRow } from './views/inbox/rows'
+import type { PulseAnswer } from './views/pulse/pulse'
 import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, IssueLink, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status } from './replica/types'
 
 export type { Member }
@@ -289,6 +290,7 @@ export const api = {
   /** The periods not created yet between two days, inclusive, at most 62 days apart. */
   occurrences: (from: string, to: string, projectId?: string) =>
     request<{ occurrences: Occurrence[] }>(here(`/api/occurrences?${new URLSearchParams({ from, to, ...(projectId ? { project: projectId } : {}) })}`)),
+  pulse: (query: Record<string, string>) => request<PulseAnswer>(here(`/api/pulse?${new URLSearchParams(query)}`)),
   /** `keepalive` lets the write finish while the page is closing. */
   updateIssue: (key: string, changes: IssuePatch, opts?: { keepalive?: boolean }) =>
     request<Written>(issuePath(key), { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),

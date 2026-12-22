@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useSession } from './session'
+import { sessionLost, useSession } from './session'
+import { usePulse } from './views/pulse/store'
 
 const unai = { id: 'm_1', kind: 'human', name: 'Unai Esteibar', short: 'Unai', avatar: 'UE' }
 
@@ -45,5 +46,14 @@ describe('session store', () => {
 
     await useSession.getState().logout()
     expect(useSession.getState()).toMatchObject({ status: 'signed-out', member: null })
+  })
+  it.each([
+    ['signing out', () => useSession.getState().logout()],
+    ['losing the session', () => sessionLost()],
+  ])('leaves nothing of the Pulse after %s', async (_, leave) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(204)))
+    usePulse.setState({ owner: 'm_1', workspace: 'w_1', answer: {} as never })
+    await leave()
+    expect(usePulse.getState()).toMatchObject({ owner: '', workspace: '', answer: null })
   })
 })

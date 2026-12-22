@@ -3,6 +3,7 @@ import { api, ApiError, setUnauthenticatedHandler, type Me, type Member } from '
 import { wipeReplica } from './replica/store'
 import { forgetDeleted } from './shell/deletedWorkspace'
 import { forgetWorkspaces, setWorkspaces } from './shell/workspaces'
+import { forgetPulse } from './views/pulse/store'
 
 type Session = {
   /** `loading` until the first `/api/me` answers. */
@@ -52,10 +53,16 @@ export const useSession = create<Session>((set, get) => ({
 
   async logout() {
     await api.logout().catch(() => undefined)
-    await wipeReplica()
+    await wipe()
     signedOut()
   },
 }))
+
+/** Clears what this device keeps of my workspaces. The Pulse stops first, so no late answer is saved after the clearing. */
+function wipe() {
+  forgetPulse()
+  return wipeReplica()
+}
 
 function signedOut() {
   forgetWorkspaces()
@@ -65,7 +72,7 @@ function signedOut() {
 
 /** The server no longer knows this session. */
 export function sessionLost() {
-  void wipeReplica()
+  void wipe()
   signedOut()
 }
 
