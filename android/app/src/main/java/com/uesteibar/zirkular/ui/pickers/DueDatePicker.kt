@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -134,6 +136,11 @@ fun DueDatePickerCard(
     SideEffect { if (visible) pick.saved = due }
 
     var shown by remember(opening) { mutableStateOf(openOn(due?.day, today)) }
+    // An open keyboard belongs to a field behind the card: take it, or the typed time lands there.
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val takesKeyboard = remember(opening) { ime.getBottom(density) > 0 }
+
     val size = if (windowHeight() < FULL_FROM) CalendarSize.Low else CalendarSize.Full
     val list = rememberLazyListState()
     // The row for a typed day comes above what is in view when the keyboard leaves little room.
@@ -146,7 +153,7 @@ fun DueDatePickerCard(
         query = pick.text,
         onQueryChange = pick::type,
         searchPlaceholder = if (pick.timed) TYPE_A_TIME else TYPE_A_DAY,
-        autoFocus = false,
+        autoFocus = takesKeyboard,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
         onSubmit = pick::submit,
         onScrimTap = pick::leave,
