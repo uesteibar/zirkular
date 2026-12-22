@@ -68,50 +68,87 @@ private fun linkVerb(kind: String, removed: Boolean): String {
     return if (removed) pair.second else pair.first
 }
 
-private fun incomingLink(kind: String, removed: Boolean, other: String): String = when (kind) {
-    LinkKind.BLOCKS -> "${if (removed) "marked it as no longer blocked by" else "marked it as blocked by"} $other"
-    LinkKind.RELATES -> "${if (removed) "unrelated it from" else "related it to"} $other"
-    LinkKind.DUPLICATE_OF -> if (removed) "removed the duplicate mark from $other" else "marked $other as a duplicate of this"
-    else -> "${if (removed) "removed sub-issue" else "added sub-issue"} $other"
+private fun incomingLink(kind: String, removed: Boolean, other: String): List<Part> = when (kind) {
+    LinkKind.BLOCKS -> listOf(Part.Quiet(if (removed) "marked it as no longer blocked by " else "marked it as blocked by "), Part.Issue(other))
+    LinkKind.RELATES -> listOf(Part.Quiet(if (removed) "unrelated it from " else "related it to "), Part.Issue(other))
+    LinkKind.DUPLICATE_OF ->
+        if (removed) listOf(Part.Quiet("removed the duplicate mark from "), Part.Issue(other))
+        else listOf(Part.Quiet("marked "), Part.Issue(other), Part.Quiet(" as a duplicate of this"))
+    else -> listOf(Part.Quiet(if (removed) "removed sub-issue " else "added sub-issue "), Part.Issue(other))
 }
 
 private fun statusName(wire: String) = STATUS_LABEL[wire] ?: wire
 private fun complexityName(wire: String) = COMPLEXITY_LABEL[wire] ?: wire
 
-/** What a line of Activity says after the name of who did it, in the web's words. */
-fun changeSentence(change: Change, actor: String, names: ChangeNames): String = when (change) {
-    Change.Created -> "created the issue"
-    is Change.Assign -> when {
-        change.to == null -> "removed the assignee"
-        change.to == actor -> "assigned it to themself"
-        else -> "assigned it to ${names.member(change.to)}"
+/** A piece of a line of Activity. The pieces' [text] in a row is the whole sentence; their kind is how each looks and what it opens. */
+sealed interface Part {
+    val text: String
+
+    data class Quiet(override val text: String) : Part
+
+    /** The new value, which stands out. */
+    data class Value(override val text: String) : Part
+
+    /** What a thing is or was called. */
+    data class Name(override val text: String) : Part
+    data class Status(val wire: String, val isNew: Boolean) : Part {
+        override val text get() = statusName(wire)
     }
-    is Change.Status -> "moved it from ${statusName(change.from)} to ${statusName(change.to)}"
-    is Change.Epic -> change.to?.let { "set the epic to ${names.epic(it).orEmpty()}" } ?: "removed the epic"
+    data class Person(val id: String, override val text: String) : Part
+    data class Label(override val text: String) : Part
+    data class Url(val url: String, override val text: String) : Part
+    data class Issue(val key: String) : Part {
+        override val text get() = key
+    }
+
+    /** Opens and closes what the edit changed. */
+    data class Edit(override val text: String) : Part
+}
+
+private fun quiet(text: String): List<Part> = listOf(Part.Quiet(text))
+
+/** What a line of Activity says after the name of who did it, in the web's words. */
+fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> = when (change) {
+    Change.Created -> quiet("created the issue")
+    is Change.Assign -> when {
+        change.to == null -> quiet("removed the assignee")
+        change.to == actor -> quiet("assigned it to themself")
+        else -> quiet("assigned it to ") + Part.Person(change.to, names.member(change.to))
+    }
+    is Change.Status ->
+        quiet("moved it from ") + Part.Status(change.from, isNew = false) + Part.Quiet(" to ") + Part.Status(change.to, isNew = true)
+    is Change.Epic -> change.to?.let { quiet("set the epic to ") + Part.Value(names.epic(it).orEmpty()) } ?: quiet("removed the epic")
     is Change.Due -> when {
-        change.to == null -> "removed the due date"
-        change.from != null -> "changed the due date from ${names.due(change.from)} to ${names.due(change.to)}"
-        else -> "set the due date to ${names.due(change.to)}"
+        change.to == null -> quiet("removed the due date")
+        change.from != null -> quiet("changed the due date from ${names.due(change.from)} to ") + Part.Value(names.due(change.to))
+        else -> quiet("set the due date to ") + Part.Value(names.due(change.to))
     }
     is Change.Complexity -> when {
-        change.to == null -> "removed complexity"
-        change.from != null -> "changed complexity from ${complexityName(change.from)} to ${complexityName(change.to)}"
-        else -> "set complexity to ${complexityName(change.to)}"
+        change.to == null -> quiet("removed complexity")
+        change.from != null -> quiet("changed complexity from ${complexityName(change.from)} to ") + Part.Value(complexityName(change.to))
+        else -> quiet("set complexity to ") + Part.Value(complexityName(change.to))
     }
-    is Change.Label -> "${if (change.removed) "removed" else "added"} the label ${change.label}"
-    is Change.Pr -> "${if (change.removed) "unlinked" else "linked"} PR ${describePullRequest(change.url).label}"
-    is Change.Link -> if (change.incoming) incomingLink(change.kind, change.removed, change.to) else "${linkVerb(change.kind, change.removed)} ${change.to}"
-    is Change.Title -> "renamed it from “${change.from}”"
-    is Change.Description -> "edited the description"
-    Change.Paused -> "paused the issue"
-    Change.Resumed -> "resumed the issue"
-    is Change.Claimed -> "claimed this${change.label?.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()}"
-    Change.Released -> "released the claim"
-    Change.Restored -> "restored the issue after deleting it"
-    is Change.Reopened -> "took back the answer${names.request(change.requestId)?.let { " to “$it”" }.orEmpty()}"
-    is Change.File -> "${when (change.how) {
-        FileHow.Added -> "attached"
-        FileHow.Removed -> "removed"
-        FileHow.Restored -> "restored"
-    }} ${change.name}"
+    is Change.Label -> quiet("${if (change.removed) "removed" else "added"} the label ") + Part.Label(change.label)
+    is Change.Pr -> quiet("${if (change.removed) "unlinked" else "linked"} PR ") + Part.Url(change.url, describePullRequest(change.url).label)
+    is Change.Link ->
+        if (change.incoming) incomingLink(change.kind, change.removed, change.to)
+        else quiet("${linkVerb(change.kind, change.removed)} ") + Part.Issue(change.to)
+    is Change.Title -> quiet("renamed it from ") + Part.Name("“${change.from}”")
+    is Change.Description -> quiet("edited the ") + Part.Edit("description")
+    Change.Paused -> quiet("paused the issue")
+    Change.Resumed -> quiet("resumed the issue")
+    is Change.Claimed -> quiet("claimed this${change.label?.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()}")
+    Change.Released -> quiet("released the claim")
+    Change.Restored -> quiet("restored the issue after deleting it")
+    is Change.Reopened -> names.request(change.requestId)?.let { quiet("took back the answer to ") + Part.Name("“$it”") } ?: quiet("took back the answer")
+    is Change.File -> quiet(
+        when (change.how) {
+            FileHow.Added -> "attached "
+            FileHow.Removed -> "removed "
+            FileHow.Restored -> "restored "
+        },
+    ) + Part.Name(change.name)
 }
+
+fun changeSentence(change: Change, actor: String, names: ChangeNames): String =
+    changeParts(change, actor, names).joinToString("") { it.text }

@@ -81,4 +81,30 @@ class IssueTextTest {
         assertEquals("made it a sub-issue of ZIR-2", say("parent", removed = false, incoming = false))
         assertEquals("added sub-issue ZIR-2", say("parent", removed = false, incoming = true))
     }
+
+    @Test
+    fun theNewValueOfAChangeStandsOutAndWhatCanBeOpenedIsMarked() {
+        fun parts(change: Change, actor: String = "u1") = changeParts(change, actor, NAMES)
+        assertEquals(
+            listOf(Part.Quiet("moved it from "), Part.Status("todo", isNew = false), Part.Quiet(" to "), Part.Status("in_progress", isNew = true)),
+            parts(Change.Status("todo", "in_progress")),
+        )
+        assertEquals(listOf(Part.Quiet("assigned it to "), Part.Person("u2", "Member u2")), parts(Change.Assign("u2")))
+        assertEquals(listOf(Part.Quiet("set the epic to "), Part.Value("Onboarding")), parts(Change.Epic("e1")))
+        assertEquals(
+            listOf(Part.Quiet("changed the due date from due:2026-12-01 to "), Part.Value("due:2026-12-20")),
+            parts(Change.Due("2026-12-01", "2026-12-20")),
+        )
+        assertEquals(listOf(Part.Quiet("changed complexity from Mid to "), Part.Value("Deep")), parts(Change.Complexity("mid", "deep")))
+        assertEquals(listOf(Part.Quiet("removed the label "), Part.Label("Bug")), parts(Change.Label("Bug", removed = true)))
+        assertEquals(
+            listOf(Part.Quiet("linked PR "), Part.Url("https://github.com/o/r/pull/1", "o/r #1")),
+            parts(Change.Pr("https://github.com/o/r/pull/1", removed = false)),
+        )
+        assertEquals(listOf(Part.Quiet("edited the "), Part.Edit("description")), parts(Change.Description("a", "b")))
+        assertEquals(
+            listOf(Part.Quiet("marked "), Part.Issue("ZIR-2"), Part.Quiet(" as a duplicate of this")),
+            parts(Change.Link("duplicate_of", "ZIR-2", removed = false, incoming = true)),
+        )
+    }
 }
