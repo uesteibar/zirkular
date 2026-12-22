@@ -11,6 +11,9 @@ import { isMobile, reducedMotion, usePhone } from '../../ui/state'
 import { abs, rel, useNow } from '../../ui/time'
 import { showToast } from '../../ui/toast'
 import { IssueBody } from '../Issue'
+import { HiddenNote, ScopeSwitcher } from '../scope/Scope'
+import { hiddenNote, untouched } from '../scope/scope'
+import { useNarrowed } from '../scope/store'
 import {
   archiveMark,
   bulkTargets,
@@ -36,6 +39,8 @@ const ARCHIVE_READ: BulkAction = 'archive-read'
 const ARCHIVE_ALL: BulkAction = 'archive-all'
 const ROW_ATTR = 'data-row'
 
+const issueKeyOfRow = (r: InboxRow) => r.issue_key
+
 /** Where a key press goes while the Inbox is open. */
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (/^(input|textarea|select)$/i.test(t.tagName) || t.isContentEditable)
 
@@ -51,6 +56,9 @@ function InboxPage({ selKey }: { selKey?: string }) {
   const navigate = useNavigate()
   const rows = useInbox((s) => s.rows)
   const loaded = useInbox((s) => s.loaded)
+  // What the list shows and everything walks or changes in bulk. A link still opens what the switcher hides.
+  const scope = useNarrowed('inbox', rows, issueKeyOfRow)
+  const listed = scope.shown
   const issue = useReplica((s) => (selKey ? s.view.issues[selKey] : undefined))
   const phone = usePhone()
   // An archived row stays where it was while it collapses.
@@ -63,14 +71,14 @@ function InboxPage({ selKey }: { selKey?: string }) {
   selNow.current = selKey
 
   const shown = useMemo(() => {
-    if (!leaving || rows.some((r) => r.issue_key === leaving.row.issue_key)) return rows
-    const out = [...rows]
+    if (!leaving || listed.some((r) => r.issue_key === leaving.row.issue_key)) return listed
+    const out = [...listed]
     out.splice(Math.min(leaving.at, out.length), 0, leaving.row)
     return out
-  }, [rows, leaving])
+  }, [listed, leaving])
   const sel = rows.find((r) => r.issue_key === selKey)
   const marks = useMemo(() => (sel ? forYou(sel) : null), [sel])
-  const unread = unreadCount(rows)
+  const unread = unreadCount(listed)
 
   const go = (key?: string) => void navigate(path.inbox(key))
   const startFlash = (key: string) => setFlash((f) => ({ key, n: f.n + 1 }))
@@ -107,11 +115,11 @@ function InboxPage({ selKey }: { selKey?: string }) {
 
   const archive = (r: InboxRow) => {
     const wasOpen = r.issue_key === selKey
-    const nextKey = wasOpen && !isMobile() ? nextAfterArchive(rows, r.issue_key) : null
+    const nextKey = wasOpen && !isMobile() ? nextAfterArchive(listed, r.issue_key) : null
     const next = nextKey ? rows.find((x) => x.issue_key === nextKey) : undefined
     // The next row opens in the same write, so one Undo restores both.
     const changed = next?.unread ? [r, next] : [r]
-    setLeaving({ row: r, at: rows.indexOf(r) })
+    if (listed.includes(r)) setLeaving({ row: r, at: listed.indexOf(r) })
     act('Archived', changed, next?.unread ? [archiveMark(r), readMark(next)] : [archiveMark(r)], () => {
       if (!wasOpen) return
       opened.current = nextKey ?? undefined
@@ -137,12 +145,13 @@ function InboxPage({ selKey }: { selKey?: string }) {
   }
 
   const bulk = (action: BulkAction) => {
-    const targets = bulkTargets(rows, action)
+    const targets = bulkTargets(listed, action)
     if (!targets.length) return
     const n = targets.length
-    if (action === READ_ALL) return act(`Marked ${n} as read`, targets, targets.map(readMark))
+    const left = hiddenNote(untouched(rows, listed, action))
+    if (action === READ_ALL) return act(`Marked ${n} as read${left}`, targets, targets.map(readMark))
     const leaves = targets.some((r) => r.issue_key === selKey)
-    act(action === ARCHIVE_READ ? `Archived ${n} read` : `Archived ${n}`, targets, targets.map(archiveMark), () => leaves && go())
+    act((action === ARCHIVE_READ ? `Archived ${n} read` : `Archived ${n}`) + left, targets, targets.map(archiveMark), () => leaves && go())
   }
 
   const openActions = (anchor: Element) =>
@@ -152,18 +161,18 @@ function InboxPage({ selKey }: { selKey?: string }) {
       title: 'Inbox',
       search: false,
       items: [
-        { id: READ_ALL, label: 'Mark all as read', lead: <Icon name="check-check" size="sm" />, hint: '⌥U', disabled: !bulkTargets(rows, READ_ALL).length },
-        { id: ARCHIVE_READ, label: 'Archive all read', lead: <Icon name="archive" size="sm" />, hint: '⇧⌫', disabled: !bulkTargets(rows, ARCHIVE_READ).length, divided: true },
-        { id: ARCHIVE_ALL, label: 'Archive all', lead: <Icon name="archive" size="sm" />, disabled: !bulkTargets(rows, ARCHIVE_ALL).length },
+        { id: READ_ALL, label: 'Mark all as read', lead: <Icon name="check-check" size="sm" />, hint: '⌥U', disabled: !bulkTargets(listed, READ_ALL).length },
+        { id: ARCHIVE_READ, label: 'Archive all read', lead: <Icon name="archive" size="sm" />, hint: '⇧⌫', disabled: !bulkTargets(listed, ARCHIVE_READ).length, divided: true },
+        { id: ARCHIVE_ALL, label: 'Archive all', lead: <Icon name="archive" size="sm" />, disabled: !bulkTargets(listed, ARCHIVE_ALL).length },
       ],
       selected: () => [],
       onPick: (id) => bulk(id as BulkAction),
     })
 
   const step = (dir: 1 | -1) => {
-    if (!rows.length) return
-    const at = rows.findIndex((r) => r.issue_key === selKey)
-    const next = at < 0 ? rows[dir > 0 ? 0 : rows.length - 1] : rows[Math.max(0, Math.min(rows.length - 1, at + dir))]
+    if (!listed.length) return
+    const at = listed.findIndex((r) => r.issue_key === selKey)
+    const next = at < 0 ? listed[dir > 0 ? 0 : listed.length - 1] : listed[Math.max(0, Math.min(listed.length - 1, at + dir))]
     if (next && next.issue_key !== selKey) go(next.issue_key)
   }
 
@@ -215,6 +224,7 @@ function InboxPage({ selKey }: { selKey?: string }) {
       {(!selKey || !phone) && actions}
     </>
   )
+  const switcher = <ScopeSwitcher page="inbox" items={rows} issueKeyOf={issueKeyOfRow} />
   const crumbs =
     selKey && issue ? (
       <>
@@ -222,13 +232,19 @@ function InboxPage({ selKey }: { selKey?: string }) {
           Inbox
         </Link>
         <span className="sep hide-m">/</span>
+        <span className="scope-crumb hide-m">{switcher}</span>
+        <span className="sep hide-m">/</span>
         <Link className="key" to={path.issue(issue.key)} data-tip="Open the issue page">
           {issue.key}
         </Link>
         <span className="crumb-title">{issue.title}</span>
       </>
     ) : (
-      <b>Inbox</b>
+      <>
+        <b>Inbox</b>
+        <span className={'sep' + (selKey ? ' hide-m' : '')}>/</span>
+        <span className={'scope-crumb' + (selKey ? ' hide-m' : '')}>{switcher}</span>
+      </>
     )
 
   return (
@@ -240,15 +256,16 @@ function InboxPage({ selKey }: { selKey?: string }) {
             {shown.map((r) => (
               <Row key={r.issue_key} r={r} on={r.issue_key === selKey} onToggle={() => toggleRead(r)} onArchive={() => archive(r)} />
             ))}
-            {loaded && !shown.length && (
+            {loaded && !shown.length && !scope.mayBeFilling && (
               <div className="empty nb-empty">
                 <div>
                   <Icon name="inbox" />
-                  <h2>You're all caught up</h2>
-                  <p>Mentions and replies to you land here.</p>
+                  <h2>{scope.filtered ? `No notifications in ${scope.name}` : "You're all caught up"}</h2>
+                  {!scope.filtered && <p>Mentions and replies to you land here.</p>}
                 </div>
               </div>
             )}
+            <HiddenNote page="inbox" hidden={scope.hidden} />
           </div>
           <div className="ib-detail">
             {selKey && issue ? (
@@ -256,7 +273,7 @@ function InboxPage({ selKey }: { selKey?: string }) {
             ) : selKey ? (
               loaded && <Gone />
             ) : (
-              loaded && <NothingOpen rows={rows.length} unread={unread} />
+              loaded && !(scope.mayBeFilling && !listed.length) && <NothingOpen rows={listed.length} unread={unread} elsewhere={scope.hidden ? scope.name : null} />
             )}
           </div>
         </div>
@@ -312,7 +329,7 @@ function Row({ r, on, onToggle, onArchive }: { r: InboxRow; on: boolean; onToggl
 }
 
 /** The detail with nothing open. */
-function NothingOpen({ rows, unread }: { rows: number; unread: number }) {
+function NothingOpen({ rows, unread, elsewhere }: { rows: number; unread: number; elsewhere: string | null }) {
   return (
     <div className="empty">
       <div>
@@ -324,7 +341,7 @@ function NothingOpen({ rows, unread }: { rows: number; unread: number }) {
           </>
         ) : (
           <>
-            <h2>Inbox zero</h2>
+            <h2>{elsewhere ? `No notifications in ${elsewhere}` : 'Inbox zero'}</h2>
             <p>New mentions and replies show up here.</p>
           </>
         )}

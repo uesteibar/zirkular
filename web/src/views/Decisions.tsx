@@ -18,6 +18,8 @@ import { GroupRow } from './inboxGroup/shared'
 import { answerLine, nextEntryId, takeBack, undoableUntil, type SentAnswer } from './inboxReceipt'
 import { keyGuard } from './keyGuard'
 import { Receipt } from './Receipt'
+import { HiddenNote, ScopeSwitcher } from './scope/Scope'
+import { useNarrowed } from './scope/store'
 import { answeredCount, askers, entryFor, groupInbox, splitAnswered, type InboxEntry } from './requestGroups'
 
 const LEAVE_MS = 240
@@ -44,6 +46,8 @@ type Closed = {
 /** An item whose answer went out and that folds away before the next one shows. */
 type Closing = { entry: InboxEntry; request?: AgentRequest; holdMs: number }
 
+const issueKeyOfEntry = (e: InboxEntry) => (e.kind === 'one' ? e.request.issue_key : e.issue_key)
+
 const viewerOpen = () => !!document.querySelector('.rq-viewer')
 
 export function Decisions() {
@@ -52,7 +56,11 @@ export function Decisions() {
   const me = useSession((s) => s.member!.id)
   const requests = useReplica((s) => s.view.requests)
   const caughtUp = useReplica((s) => s.caughtUp)
-  const { pending, answered } = useMemo(() => groupInbox(Object.values(requests), me), [requests, me])
+  const every = useMemo(() => groupInbox(Object.values(requests), me), [requests, me])
+  // What the list shows and everything walks. A link still opens what the switcher hides.
+  const scope = useNarrowed('decisions', every.pending, issueKeyOfEntry)
+  const pending = scope.shown
+  const answered = useNarrowed('decisions', every.answered, issueKeyOfEntry).shown
   const open = useUi((s) => s.answeredOpen)
   const toggleAnswered = useUi((s) => s.toggleAnswered)
   const [leaving, setLeaving] = useState<string | null>(null)
@@ -71,7 +79,7 @@ export function Decisions() {
   // An answer leaves the list with a short collapse; until then it stays where it was.
   const gone = leaving && !pending.some((e) => e.id === leaving) ? answered.find((e) => e.id === leaving) : undefined
   const shown = gone ? [...pending, gone] : pending
-  const selected = id ? entryFor(id, [...pending, ...answered], requests, me) : !isMobile() ? pending[0] : undefined
+  const selected = id ? entryFor(id, [...every.pending, ...every.answered], requests, me) : !isMobile() ? pending[0] : undefined
   const selId = selected?.id
   /** A link, from a push say, to a request that sync has not delivered yet. */
   const awaited = !!id && !selected && !caughtUp
@@ -210,8 +218,11 @@ export function Decisions() {
 
   // What the detail column shows: the item that is folding away, the receipt over All clear, or the selected one.
   const receiptShown = !!closed && !closing && onReceiptPage
-  const view = closing ? (closing.entry.kind === 'group' ? (entryFor(closing.entry.id, [...pending, ...answered], requests, me) ?? closing.entry) : closing.entry) : receiptShown && !closed.to ? undefined : selected
+  const view = closing ? (closing.entry.kind === 'group' ? (entryFor(closing.entry.id, [...every.pending, ...every.answered], requests, me) ?? closing.entry) : closing.entry) : receiptShown && !closed.to ? undefined : selected
   const asker = view ? (view.kind === 'one' ? view.request.from : view.requests[0]!.from) : null
+  const switcher = <ScopeSwitcher page="decisions" items={every.pending} issueKeyOf={issueKeyOfEntry} />
+  /** Nothing shown, though the filter leaves some out. */
+  const elsewhere = !pending.length && scope.hidden > 0
   const crumbs =
     id && view ? (
       <>
@@ -219,10 +230,16 @@ export function Decisions() {
           Decisions
         </Link>
         <span className="sep hide-m">/</span>
+        <span className="scope-crumb hide-m">{switcher}</span>
+        <span className="sep hide-m">/</span>
         <b>{asker && <Short id={asker} />}</b>
       </>
     ) : (
-      <b>Decisions</b>
+      <>
+        <b>Decisions</b>
+        <span className={'sep' + (id ? ' hide-m' : '')}>/</span>
+        <span className={'scope-crumb' + (id ? ' hide-m' : '')}>{switcher}</span>
+      </>
     )
   const counter =
     view?.kind === 'group' ? (
@@ -257,7 +274,7 @@ export function Decisions() {
       />
     ) : view ? (
       <AgendaDetail key={view.id} g={view} linked={id} closing={!!closing} receipt={receipt} onAllSent={(answers) => answerGroup(view, answers)} onEdge={step} />
-    ) : awaited ? (
+    ) : awaited || (scope.mayBeFilling && !pending.length) ? (
       <div className="ib-detail" aria-busy="true" />
     ) : (
       <div className={'ib-detail' + (receipt ? ' has-receipt' : '')}>
@@ -265,8 +282,8 @@ export function Decisions() {
         <div className="empty">
           <div>
             <Icon name="split" />
-            <h2>{pending.length ? 'Pick a request' : 'All clear'}</h2>
-            <p>{pending.length ? 'Use J and K to move through the list.' : 'You answered everything.'}</p>
+            <h2>{pending.length ? 'Pick a request' : elsewhere ? `Nothing needs you in ${scope.name}` : 'All clear'}</h2>
+            <p>{pending.length ? 'Use J and K to move through the list.' : elsewhere ? `${scope.hidden} in other projects.` : 'You answered everything.'}</p>
           </div>
         </div>
       </div>
@@ -291,15 +308,16 @@ export function Decisions() {
           <div className="ib-list rq-list" id="list" ref={listRef}>
             {shown.length ? (
               shown.map((e) => row(e))
-            ) : (
+            ) : scope.mayBeFilling ? null : (
               <div className="empty" style={{ height: 'auto', padding: '56px 24px' }}>
                 <div>
                   <Icon name="split" />
-                  <h2>Nothing needs you</h2>
-                  <p>Agent requests land here.</p>
+                  <h2>{scope.filtered ? `Nothing needs you in ${scope.name}` : 'Nothing needs you'}</h2>
+                  {!scope.filtered && <p>Agent requests land here.</p>}
                 </div>
               </div>
             )}
+            <HiddenNote page="decisions" hidden={scope.hidden} />
             {answered.length > 0 && (
               <>
                 <button className="ib-sec" onClick={toggleAnswered} aria-expanded={open}>

@@ -71,6 +71,19 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .crumb a{text-decoration:none}.crumb a:hover{color:var(--t1)}
 .crumb b{color:var(--t1);font-weight:500;overflow:hidden;text-overflow:ellipsis}
 .crumb .sep{color:var(--t4)}
+.scope-crumb{display:flex;min-width:0}
+.scope{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;height:28px;padding:0 8px;border:0;border-radius:7px;background:none;font:inherit;font-weight:500;color:var(--t3);cursor:pointer}
+.scope:hover{background:var(--hover);color:var(--t1)}
+.scope.has,.scope[data-menu-open]{background:var(--sel);color:var(--t1)}
+.scope span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scope-hidden{display:flex;align-items:center;gap:8px;padding:14px 16px;font-size:var(--fs-sm);color:var(--t3)}
+.scope-hidden button{border:0;background:none;padding:0;font:inherit;color:var(--t1);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.mcheck.none{visibility:hidden}
+@media (max-width:760px){
+  .scope{height:36px}
+  .scope-hidden button{min-height:44px;padding:0 4px}
+  .scope-hidden{padding-block:2px}
+}
 .top .right{margin-left:auto;display:flex;gap:6px;align-items:center}
 .content{flex:1;overflow:auto;min-height:0;position:relative}
 .back{display:none}
