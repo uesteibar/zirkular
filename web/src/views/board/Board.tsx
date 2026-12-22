@@ -160,7 +160,7 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
   const assignee = useMember(issue.assignee_id)
   const label = STATUS_LABEL[issue.status as Status]
   const showEpic = !!epic && !hideEpic
-  const hasMarks = useHasMarks(issue.key)
+  const hasMarks = useHasMarks(issue.key, true)
   const hasMeta = !!issue.paused_by || waiting || hasMarks || showEpic || !!issue.due_date || issue.labels.length > 0
   return (
     <div
@@ -203,7 +203,7 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
       </div>
       {hasMeta && (
         <div className="k-meta">
-          <RelationMarks issueKey={issue.key} />
+          <RelationMarks issueKey={issue.key} hidePullRequests />
           {issue.paused_by && <PausedMark issue={issue} />}
           {waiting && <WaitingMark issueKey={issue.key} />}
           {showEpic && (

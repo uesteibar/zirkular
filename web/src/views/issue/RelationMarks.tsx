@@ -13,8 +13,13 @@ const useProgress = (key: string) =>
 /** The open blockers of an issue, as one string for the same reason. */
 const useBlockers = (key: string) => useReplica((s) => openBlockers(s.view, key).join(', '))
 
-/** Whether an issue has a mark to show, so a card knows whether it has a chips line. */
-export const useHasMarks = (key: string) => !!useProgress(key) || !!useBlockers(key) || usePullRequestCount(key) > 0
+/** Whether an issue has a mark to show, so a card knows whether it has a chips line. Pass what `RelationMarks` gets. */
+export const useHasMarks = (key: string, hidePullRequests = false) => {
+  const prog = useProgress(key)
+  const blockers = useBlockers(key)
+  const pullRequests = usePullRequestCount(key)
+  return !!prog || !!blockers || (!hidePullRequests && pullRequests > 0)
+}
 
 /** `› Parent title`, in gray after the key, for a sub-issue. Renders nothing for any other issue. */
 export function ParentCrumb({ issueKey }: { issueKey: string }) {
@@ -30,10 +35,10 @@ export function ParentCrumb({ issueKey }: { issueKey: string }) {
 }
 
 /**
- * The small marks on a card or a row: sub-issue progress "2/5", a quiet blocked mark and the
- * pull request count. Renders nothing for an issue without any. Drop it into the chips line.
+ * The small marks on a card or a row: sub-issue progress "2/5", a quiet blocked mark and, unless
+ * hidden, the pull request count. Renders nothing for an issue without any. Drop it into the chips line.
  */
-export function RelationMarks({ issueKey }: { issueKey: string }) {
+export function RelationMarks({ issueKey, hidePullRequests = false }: { issueKey: string; hidePullRequests?: boolean }) {
   const prog = useProgress(issueKey)
   const blockers = useBlockers(issueKey)
   const [done, total] = prog.split('/').map(Number)
@@ -50,7 +55,7 @@ export function RelationMarks({ issueKey }: { issueKey: string }) {
           <RIcon name="ban" />
         </span>
       )}
-      <PrMark issueKey={issueKey} />
+      {!hidePullRequests && <PrMark issueKey={issueKey} />}
     </>
   )
 }

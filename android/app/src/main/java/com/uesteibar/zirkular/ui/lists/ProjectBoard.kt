@@ -1338,7 +1338,7 @@ private fun TrackedBoardCard(
 /**
  * Board card with Linear's soft lift and Zirkular monochrome metadata:
  * key (+ project icon on multi-project views), parent crumb, assignee avatar + active claim dot,
- * status glyph + title, and quiet meta chips (sub-issue progress, blockers, PRs, paused, waiting,
+ * status glyph + title, and quiet meta chips (sub-issue progress, blockers, paused, waiting,
  * epic, due date, labels).
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -1369,10 +1369,9 @@ fun BoardCard(
     val parentTitle = marks.parentTitleByChild[issue.key]
     val subProgress = marks.subProgressByParent[issue.key]
     val isBlocked = issue.key in marks.hasOpenBlockers
-    val prCount = issue.pullRequests.size
 
     val hasMeta = isPaused || waiting != null || epic != null || !issue.dueDate.isNullOrEmpty() ||
-        issue.labels.isNotEmpty() || subProgress != null || isBlocked || prCount > 0
+        issue.labels.isNotEmpty() || subProgress != null || isBlocked
 
     val borderColor = when {
         highlighted -> c.t3
@@ -1477,12 +1476,6 @@ fun BoardCard(
                         text = null,
                         icon = ZkIcons.Ban,
                         contentDescription = "Blocked",
-                    )
-                }
-                if (prCount > 0) {
-                    CardMetaPill(
-                        text = "$prCount",
-                        icon = ZkIcons.GitCompare,
                     )
                 }
                 if (isPaused) {
