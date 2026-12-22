@@ -75,6 +75,20 @@ class ReplicaCacheTest {
         assertEquals(emptyList<String>(), files(dir))
     }
 
+    @Test fun aCacheFromBeforeDueTimesStillLoads() = runTest {
+        val dir = temp.newFolder("cache")
+        val cache = FileReplicaCache(dir)
+        val dayOnly = sampleReplica().let { r -> r.issues.values.first().copy(dueDate = "2026-12-24") }
+        val timed = dayOnly.copy(dueTime = "15:00", dueTz = "Europe/Madrid", dueAt = 1_798_120_800_000)
+        cache.save(home, Replica(issues = mapOf(timed.key to timed)))
+        val file = File(dir, files(dir).single())
+        val fields = Regex(""","due_(time|tz|at)":("[^"]*"|\d+)""")
+        assertEquals(3, fields.findAll(file.readText()).count())
+        file.writeText(file.readText().replace(fields, ""))
+
+        assertEquals(dayOnly, cache.load(home)?.issues?.get(dayOnly.key))
+    }
+
     @Test fun corruptFileIsDroppedAndReturnsNull() = runTest {
         val dir = temp.newFolder("cache")
         val cache = FileReplicaCache(dir)
