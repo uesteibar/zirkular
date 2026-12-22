@@ -19,7 +19,7 @@ import { openMenu, useMenu, type MenuConfig } from '../ui/menu'
 import { Av } from '../ui/people'
 import { openDayPicker } from '../ui/DueDatePicker'
 import { openRepeat, type RepeatDraft } from '../ui/RepeatPicker'
-import { isoDay } from '../ui/dueDate'
+import { dueWrite, isoDay, type Due } from '../ui/dueDate'
 import { useNow } from '../ui/time'
 import { dayTitle } from '../views/daily/days'
 import { useUi } from '../ui/state'
@@ -37,7 +37,7 @@ const EACH_PERIOD = 'Each period makes a copy in Todo, due that day.'
 
 let dialogs = 0
 
-type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; complexity: Complexity | null; labels: string[]; due: string | null; repeat: RepeatDraft | null }
+type Draft = { project: string; epic: string | null; status: Status; assignee: string | null; complexity: Complexity | null; labels: string[]; due: Due | null; repeat: RepeatDraft | null }
 
 type ModalMenu = 'status' | 'assignee' | 'project' | 'epic' | 'labels' | 'complexity'
 
@@ -70,7 +70,7 @@ function Dialog({ status, project: asked, due: preset, repeatFirst }: { status: 
   const { pathname } = useLocation()
   const me = useSession((s) => s.member?.id)
   const view = useReplica((s) => s.view)
-  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: preset ?? null, repeat: null }))
+  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: preset ? { day: preset, time: null } : null, repeat: null }))
   const today = isoDay(new Date(useNow()))
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
@@ -133,7 +133,7 @@ function Dialog({ status, project: asked, due: preset, repeatFirst }: { status: 
       epic_id: d.epic,
       ...(d.complexity ? { complexity: d.complexity } : {}),
       labels: d.labels,
-      ...(d.due ? { due_date: d.due } : {}),
+      ...(d.due ? dueWrite(d.due, false) : {}),
       ...(link.length ? { files: link } : {}),
     })
     if (!key) return setBusy(false)
@@ -305,10 +305,10 @@ function Dialog({ status, project: asked, due: preset, repeatFirst }: { status: 
             <button
               className={'chip' + (draft.due ? '' : ' muted')}
               data-menu="ni-due"
-              onClick={(e) => openDayPicker(e.currentTarget, now.current.due, (day) => set({ due: day }))}
+              onClick={(e) => openDayPicker(e.currentTarget, now.current.due, (due) => set({ due }))}
             >
               <Icon name="calendar" />
-              {draft.due ? `Due ${dayTitle(draft.due, today)}` : 'Due date'}
+              {draft.due ? `Due ${dayTitle(draft.due.day, today)}${draft.due.time ? `, ${draft.due.time}` : ''}` : 'Due date'}
             </button>
           )}
           <button ref={repeatChip} className={'chip' + (draft.repeat ? '' : ' muted')} data-menu="ni-repeat" title="Repeat" onClick={(e) => openRepeatPicker(e.currentTarget)}>

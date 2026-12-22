@@ -1017,12 +1017,14 @@ button.rep-row:hover,button.rep-row:focus-visible{background:var(--hover)}
   .rec-up-tag{min-width:0}
   .rec-cp-k{width:auto}
 }
-/* A due date: a chip on cards and rows, a month grid in a popover. Overdue is the strong text colour; a closed issue is muted. */
+/* A due date: a chip on cards and rows, a month grid in a popover, and under it a time on a ruler. Overdue is the strong text colour; a closed issue is muted. */
 .chip.due-chip{flex:none}
 .chip.due-chip.overdue{color:var(--t1);font-weight:500}
 .chip.due-chip.overdue .i{color:var(--t1)}
 .chip.due-chip.closed,.chip.due-chip.closed .i{color:var(--t3)}
 .due-pop:not(.pop-sheet){width:268px;padding:8px}
+/* A popover that stands on its trigger moves up as the ruler grows, in the same time. */
+.due-pop.moves{transition:top .3s var(--ease)}
 .due-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
 .due-month{flex:1;text-align:center;font-size:var(--fs-md);font-weight:500;color:var(--t1)}
 .due-wk,.due-week{display:grid;grid-template-columns:repeat(7,1fr);justify-items:center}
@@ -1033,16 +1035,67 @@ button.rep-row:hover,button.rep-row:focus-visible{background:var(--hover)}
 .due-day.today{box-shadow:inset 0 0 0 1px #b4b4bb}
 .due-day.on,.due-day.on:hover{background:var(--ink);color:#fff;box-shadow:none}
 .due-day:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
-.due-foot{display:flex;justify-content:space-between;margin-top:6px;padding-top:6px;border-top:1px solid var(--line2)}
-.due-foot button{all:unset;box-sizing:border-box;height:30px;padding:0 10px;border-radius:7px;font-size:var(--fs-sm);color:var(--t2);cursor:pointer;display:flex;align-items:center}
-.due-foot button:hover:not(:disabled){background:var(--hover);color:var(--t1)}
-.due-foot button:disabled{color:var(--t4);cursor:default}
-.due-foot button:focus-visible{outline:2px solid #8e8e98}
+/* The time: Add time, or the time as a field with a remove button at the far end. */
+.due-when{display:flex;align-items:center;gap:8px;height:38px;margin-top:6px;padding:0 4px 0 8px;border-top:1px solid var(--line2);color:var(--t3)}
+.due-when .i{width:14px;height:14px}
+.due-add{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;height:30px;margin-left:-8px;padding:0 10px 0 8px;border-radius:7px;font-size:var(--fs-sm);color:var(--t2);cursor:pointer}
+.due-add .i{color:var(--t3)}
+.due-add:hover{background:var(--hover);color:var(--t1)}
+.due-unset{all:unset;box-sizing:border-box;flex:none;display:grid;place-items:center;width:28px;height:28px;margin-left:auto;border-radius:7px;cursor:pointer}
+.due-unset:hover{background:var(--hover);color:var(--t1)}
+:is(.due-add,.due-unset):focus-visible{outline:2px solid #8e8e98}
+.due-time{position:relative;flex:none;height:26px;margin-left:-3px;padding:0 7px;border-radius:7px;font-size:var(--fs-lg);font-weight:500;line-height:26px;color:var(--t1);font-variant-numeric:tabular-nums;transition:background .12s}
+.due-time:is(:hover,:focus-within){background:var(--hover)}
+.due-digits{display:inline-flex;min-width:42px;white-space:pre}
+.due-digits i{font-style:normal}
+/* The input lies over the digits with its text clear, so the digits can roll. While someone types, its own text shows. */
+.due-time input{all:unset;box-sizing:border-box;position:absolute;inset:0;padding:0 7px;color:transparent;caret-color:var(--t1);cursor:text}
+.due-time input::selection{background:transparent}
+.due-time.typing .due-digits{visibility:hidden}
+.due-time.typing input{color:var(--t1)}
+.due-time.typing input::selection{background:var(--line2)}
+.due-time.refused{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.due-past{font-size:var(--fs-xs);white-space:nowrap}
+/* The ruler: the day passes under a fixed pin. It opens under the time by its height. */
+.ruler-fold{height:0;overflow:hidden;opacity:0;transition:height .3s var(--ease),opacity .2s}
+.ruler,.ruler-fold.open{height:58px}
+.ruler-fold.open{opacity:1}
+.ruler{position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;-webkit-mask:linear-gradient(90deg,transparent 5%,#000 30%,#000 70%,transparent 95%);mask:linear-gradient(90deg,transparent 5%,#000 30%,#000 70%,transparent 95%)}
+.ruler:active{cursor:grabbing}
+/* The mask fades the ends of an outline, so the focus shows on the fold. */
+.ruler:focus-visible{outline:none}
+.ruler-fold:has(.ruler:focus-visible){border-radius:7px;box-shadow:inset 0 0 0 2px #8e8e98}
+.ruler-track{position:absolute;top:8px;left:50%;height:50px;will-change:transform}
+.ruler-track i{position:absolute;top:0;width:1.5px;height:9px;margin-left:-.75px;border-radius:1px;background:#c4c4cb}
+.ruler-track i.hour{height:18px;background:var(--t3)}
+.ruler-track span{position:absolute;top:22px;left:50%;transform:translateX(-50%);font:normal var(--fs-xs)/normal var(--font);font-variant-numeric:tabular-nums;color:var(--t3)}
+.ruler-pin{position:absolute;left:50%;top:3px;width:2.5px;height:27px;margin-left:-1.25px;border-radius:2px;background:var(--ink)}
+.due-foot{display:flex;justify-content:space-between;padding-top:6px;border-top:1px solid var(--line2)}
+.due-foot .btn{padding:0 13px;font-size:var(--fs-sm)}
+.due-foot button:not(.btn){all:unset;box-sizing:border-box;height:30px;padding:0 10px;border-radius:7px;font-size:var(--fs-sm);color:var(--t2);cursor:pointer;display:flex;align-items:center}
+.due-foot button:not(.btn):hover:not(:disabled){background:var(--hover);color:var(--t1)}
+.due-foot button:not(.btn):disabled{color:var(--t4);cursor:default}
+.due-foot button:not(.btn):focus-visible{outline:2px solid #8e8e98}
 @media (max-width:760px){
   .due-pop.pop-sheet{padding:4px 12px 14px}
   .due-day,.due-pad{width:44px;height:44px}
   .due-day{font-size:var(--fs-md)}
-  .due-foot button{height:44px}
+  /* The keyboard takes the month's place: the time, the ruler and Done stay above it. */
+  .due-pop.pop-sheet{bottom:calc(8px + var(--kb,0px) + env(safe-area-inset-bottom))}
+  .due-when{height:50px}
+  .due-when .i{width:16px;height:16px}
+  .due-add{height:40px;font-size:var(--fs-lg)}
+  .due-unset{width:40px;height:40px;border-radius:50%}
+  .due-time{height:32px;line-height:32px;font-size:17px}
+  .due-past{font-size:var(--fs-sm)}
+  .ruler,.ruler-fold.open{height:70px}
+  .ruler-track i{height:12px}
+  .ruler-track i.hour{height:22px}
+  .ruler-track span{top:28px;font-size:var(--fs-sm)}
+  .ruler-pin{height:33px}
+  .due-foot{padding-top:8px}
+  .due-foot button:not(.btn){height:44px;font-size:var(--fs-lg);border-radius:10px}
+  .due-foot .btn{height:44px;padding:0 25px;font-size:var(--fs-lg);border-radius:10px}
 }
 .disp-layout{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-bottom:8px}
 .disp-layout button{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:7px;height:32px;border:1px solid var(--line2);border-radius:16px;cursor:pointer;color:var(--t3);font-size:var(--fs-sm);font-weight:500;transition:background .15s var(--ease),border-color .15s var(--ease)}

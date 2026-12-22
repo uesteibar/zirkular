@@ -8,7 +8,7 @@ import { path } from '../../shell/routes'
 import { Icon, StatusIcon } from '../../ui/icons'
 import { ProjectIcon } from '../../ui/ProjectIcon'
 import { openDuePicker } from '../../ui/DueDatePicker'
-import { dueLabel } from '../../ui/dueDate'
+import { dueLabel, dueOf } from '../../ui/dueDate'
 import { AvById, useMember } from '../../ui/people'
 import { useNow } from '../../ui/time'
 import { ClaimLine } from '../Claim'
@@ -62,6 +62,7 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
   const assignee = useMember(issue.assignee_id)
   const paused = !!issue.paused_by
   const now = new Date(useNow())
+  const due = dueOf(issue)
   if (!project) return null
   return (
     <aside className="props rail" aria-label="Properties">
@@ -74,9 +75,9 @@ export function Rail({ issue, children }: { issue: Issue; children?: ReactNode }
           <AvById id={issue.assignee_id} size="s16" />
           <span>{assignee ? assignee.name : 'No assignee'}</span>
         </MenuButton>
-        <button type="button" className={'pick' + (issue.due_date ? '' : ' muted')} title="Change due date" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
+        <button type="button" className={'pick' + (due ? '' : ' muted')} title="Change due date" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
           <Icon name="calendar" size="sm" />
-          <span>{issue.due_date ? `Due ${dueLabel(issue.due_date, now)}` : 'No due date'}</span>
+          <span>{due ? `Due ${dueLabel(due, now)}` : 'No due date'}</span>
         </button>
         <RepeatButton issue={issue} place="rail" />
         <MenuButton kind="complexity" issueKey={issue.key} className={'pick' + (issue.complexity ? '' : ' muted')} title="Change complexity">

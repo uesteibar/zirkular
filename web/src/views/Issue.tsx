@@ -21,7 +21,7 @@ import { DiffPieces } from './decision/controls'
 import { editDiff } from './issue/editDiff'
 import { isMobile, reducedMotion, usePhone, useUi } from '../ui/state'
 import { openDuePicker } from '../ui/DueDatePicker'
-import { dueLabel } from '../ui/dueDate'
+import { dueLabel, dueOf } from '../ui/dueDate'
 import { abs, rel, relLong, useNow } from '../ui/time'
 import { orderedActivity } from './activityOrder'
 import { showToast } from '../ui/toast'
@@ -633,6 +633,7 @@ export function IssueBody({ issue, pane = false, forYou = null, flash = 0 }: { i
   const orderLabel = newest ? 'Newest first' : 'Oldest first'
   const items = orderedActivity(activityItems(history ?? [], key, new Set(Object.keys(heldFiles)), replica.requests), mentionsOf(replica, key), tlOrder)
   const composer = <Composer issueKey={issue.key} />
+  const due = dueOf(issue)
   const description = <DescriptionEdit key={`description-${issue.key}`} issue={issue} />
 
   return (
@@ -658,7 +659,7 @@ export function IssueBody({ issue, pane = false, forYou = null, flash = 0 }: { i
               </MenuButton>
               <button type="button" className="chip" data-menu="due" onClick={(e) => openDuePicker(issue.key, e.currentTarget)}>
                 <Icon name="calendar" />
-                <span>{issue.due_date ? `Due ${dueLabel(issue.due_date)}` : 'Due date'}</span>
+                <span>{due ? `Due ${dueLabel(due)}` : 'Due date'}</span>
               </button>
               <RepeatButton issue={issue} place="chips" />
               <MenuButton kind="complexity" issueKey={issue.key} className="chip">

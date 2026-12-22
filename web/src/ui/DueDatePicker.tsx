@@ -1,21 +1,28 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { setDueDate } from '../replica/actions'
 import { useReplica } from '../replica/store'
-import { dueLong, isoDay, monthGrid, monthTitle, openOn } from './dueDate'
+import { dueLong, dueOf, isoDay, localMoment, monthGrid, monthTitle, openOn, type Due } from './dueDate'
+import { parseTime, startTime } from './dueTime'
 import { Icon } from './icons'
 import { MENU_OPEN_ATTR, closeMenu } from './menu'
-import { boundsFor, popoverLeft } from './place'
+import { boundsFor, popoverLeft, popoverTop } from './place'
 import { isMobile } from './state'
+import { useNow } from './time'
+import { TimeField } from './TimeField'
+import { TimeRuler } from './TimeRuler'
+import { trackKeyboard } from './viewport'
 
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 const ARROW_DAYS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
 const REOPEN_GUARD_MS = 250
 const TITLE = 'Due date'
+/** The longest month takes six weeks. */
+const MOST_WEEKS = 6
 
-/** A day for something that is not an issue yet, such as the new-issue dialog: the picker reports the choice and writes nothing. */
-type Draft = { value: string | null; onChoose: (day: string | null) => void }
+/** A due date for something that is not an issue yet, such as the new-issue dialog: the picker reports the choice and writes nothing. */
+type Draft = { value: Due | null; onChoose: (due: Due | null) => void }
 type Open = { key: string; anchor: Element; rect: DOMRect; draft?: Draft }
 type PickerStore = { open: Open | null; lastClosed: { key: string; at: number } | null }
 export const useDuePicker = create<PickerStore>(() => ({ open: null, lastClosed: null }))
@@ -33,8 +40,8 @@ function openPicker(key: string, anchor: Element, draft?: Draft) {
 /** Hangs the date picker of one issue from the control that opened it: the chip on a card or row, or the rail. */
 export const openDuePicker = (key: string, anchor: Element) => openPicker(key, anchor)
 
-/** The same picker for a day that is not on an issue yet: `onChoose` gets the day, or null for No due date. */
-export const openDayPicker = (anchor: Element, value: string | null, onChoose: (day: string | null) => void) =>
+/** The same picker for a due date that is not on an issue yet: `onChoose` gets it, or null for No due date. */
+export const openDayPicker = (anchor: Element, value: Due | null, onChoose: (due: Due | null) => void) =>
   openPicker(DRAFT_KEY, anchor, { value, onChoose })
 
 export function closeDuePicker() {
@@ -48,29 +55,62 @@ export function closeDuePicker() {
 /** The one open date picker. Mounted once, near the root. */
 export function DuePickerHost() {
   const open = useDuePicker((s) => s.open)
-  return open ? <Picker open={open} /> : null
+  return open ? <Picker key={open.key} open={open} /> : null
 }
 
+/** The text in the time field while someone types, and the time from before, which comes back when the text is no time. */
+type Typing = { text: string; before: string; refused: boolean }
+
+/**
+ * Without a time a day is chosen with one press, and that is all. Once the time is touched the choice is kept here
+ * until the picker closes, so a throw of the ruler or a corrected time is one write.
+ */
 function Picker({ open }: { open: Open }) {
-  const issueDue = useReplica((s) => s.view.issues[open.key]?.due_date ?? null)
-  const due = open.draft ? open.draft.value : issueDue
-  const exists = useReplica((s) => !!open.draft || !!s.view.issues[open.key])
+  const issue = useReplica((s) => s.view.issues[open.key])
+  const saved = open.draft ? open.draft.value : issue ? dueOf(issue) : null
+  const exists = !!open.draft || !!issue
+  const [edit, setEdit] = useState<Due | null>(null)
+  const due = edit ?? saved
+  const time = due?.time ?? null
+  const [typing, setTyping] = useState<Typing | null>(null)
+  const now = useNow()
+  const today = isoDay(new Date(now))
+  // The ruler keeps its last place while it folds away.
+  const lastTime = useRef(startTime(today))
+  if (time) lastTime.current = time
   const ref = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
   const sheet = isMobile()
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
-  const [shown, setShown] = useState(() => openOn(due))
-  const today = isoDay(new Date())
+  const [shown, setShown] = useState(() => openOn(due?.day ?? null))
   const weeks = monthGrid(shown.year, shown.month)
 
+  // Measured when it opens and when the ruler comes or goes, not for a longer month: the arrows stay under the pointer.
   useLayoutEffect(() => {
-    if (sheet || !ref.current) return
-    const w = ref.current.offsetWidth
-    const h = ref.current.offsetHeight
+    const el = ref.current
+    if (sheet || !el) return
+    const height = (part: string) => el.querySelector<HTMLElement>(part)!.offsetHeight
+    // The fold is still on its way when it opens or closes, so the popover counts with the ruler or without it.
+    const closed = el.offsetHeight - height('.ruler-fold')
+    const ruler = height('.ruler')
+    const longer = (MOST_WEEKS - weeks.length) * height('.due-week')
+    const at = closed + (time ? ruler : 0)
     const r = open.rect
-    const below = r.bottom + 6
-    const top = below + h > window.innerHeight - 8 && r.top - h - 6 > 8 ? r.top - h - 6 : below
-    setPos({ left: popoverLeft(r, w, boundsFor(r)), top: Math.max(8, top) })
-  }, [open, sheet])
+    const top = popoverTop(r, { now: at, most: at + longer, full: closed + longer + ruler }, window.innerHeight)
+    setPos({ left: popoverLeft(r, el.offsetWidth, boundsFor(r)), top })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, sheet, !time])
+  useEffect(() => (sheet && ref.current ? trackKeyboard(ref.current) : undefined), [sheet])
+
+  /** The one way out that writes: every other one leaves the due date as it was. */
+  const finish = (to: Due | null) => {
+    closeDuePicker()
+    if (open.draft) open.draft.onChoose(to)
+    else void setDueDate(open.key, to)
+  }
+  const leave = useRef(() => {})
+  leave.current = () => (edit ? finish(edit) : closeDuePicker())
 
   useEffect(() => {
     if (sheet && document.activeElement instanceof HTMLElement) document.activeElement.blur()
@@ -84,7 +124,7 @@ function Picker({ open }: { open: Open }) {
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node
       if (ref.current?.contains(t) || open.anchor.contains(t)) return
-      closeDuePicker()
+      leave.current()
     }
     document.addEventListener('keydown', onKey, true)
     document.addEventListener('pointerdown', onDown, true)
@@ -118,21 +158,49 @@ function Picker({ open }: { open: Open }) {
     ref.current?.querySelector<HTMLElement>(`[data-day="${wanted.current}"]`)?.focus({ preventScroll: true })
     wanted.current = null
   }, [shown])
-  const choose = (day: string | null) => {
-    closeDuePicker()
-    if (open.draft) open.draft.onChoose(day)
-    else void setDueDate(open.key, day)
+  const setTime = (to: string) => setEdit({ day: due!.day, time: to })
+  const onTime = (to: string) => {
+    setTyping(null)
+    setTime(to)
+  }
+  const onType = (text: string) => {
+    const before = typing?.before ?? time!
+    setTyping({ text, before, refused: false })
+    setTime(parseTime(text) ?? before)
+  }
+  const refuse = () => setTyping((t) => (t && !parseTime(t.text) ? { ...t, refused: true } : null))
+  // On a phone the field would bring the keyboard over the ruler, so it waits for a tap.
+  const focusTime = () => !sheet && field.current?.focus({ preventScroll: true })
+  const addTime = () => {
+    const day = due?.day ?? today
+    flushSync(() => setEdit({ day, time: startTime(day) }))
+    focusTime()
+  }
+  const removeTime = () => {
+    setTyping(null)
+    flushSync(() => setEdit({ day: due!.day, time: null }))
+    addButton.current?.focus({ preventScroll: true })
+  }
+  const pickDay = (day: string, pressed: boolean) => {
+    if (!edit) return finish({ day, time })
+    setEdit({ day, time })
+    if (pressed) focusTime()
+  }
+  const done = () => {
+    if (!typing || parseTime(typing.text)) return finish(due)
+    refuse()
+    field.current?.focus({ preventScroll: true })
   }
   // The day to focus first: the due date when it is in view, else today when it is, else the 1st.
   const inView = (d: string) => d.startsWith(`${shown.year}-${String(shown.month + 1).padStart(2, '0')}`)
-  const focusDay = due && inView(due) ? due : inView(today) ? today : `${shown.year}-${String(shown.month + 1).padStart(2, '0')}-01`
+  const focusDay = due && inView(due.day) ? due.day : inView(today) ? today : `${shown.year}-${String(shown.month + 1).padStart(2, '0')}-01`
 
   return createPortal(
     <>
       {sheet && <div className="menu-scrim" />}
       <div
         ref={ref}
-        className={'pop due-pop' + (sheet ? ' pop-sheet' : '')}
+        className={'pop due-pop' + (sheet ? ' pop-sheet' : '') + (edit ? ' moves' : '')}
         role="dialog"
         aria-label={TITLE}
         style={sheet ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
@@ -165,14 +233,14 @@ function Picker({ open }: { open: Open }) {
                     key={day}
                     type="button"
                     role="gridcell"
-                    className={'due-day' + (day === due ? ' on' : '') + (day === today ? ' today' : '')}
-                    aria-selected={day === due}
+                    className={'due-day' + (day === due?.day ? ' on' : '') + (day === today ? ' today' : '')}
+                    aria-selected={day === due?.day}
                     aria-label={dueLong(day)}
                     data-day={day}
                     tabIndex={day === focusDay ? 0 : -1}
                     onKeyDown={(e) => walk(e, day)}
                     data-day-focus={day === focusDay ? '' : undefined}
-                    onClick={() => choose(day)}
+                    onClick={(e) => pickDay(day, e.detail > 0)}
                   >
                     {Number(day.slice(8))}
                   </button>
@@ -183,13 +251,56 @@ function Picker({ open }: { open: Open }) {
             </div>
           ))}
         </div>
+        <div className="due-when">
+          {time ? (
+            <>
+              <Icon name="clock" />
+              <TimeField
+                ref={field}
+                time={time}
+                typed={typing?.text ?? null}
+                refused={!!typing?.refused}
+                onType={onType}
+                onFocus={() => setEdit((e) => e ?? due)}
+                onLeave={refuse}
+                onTime={onTime}
+                onEnter={done}
+              />
+              <span className="due-past" role="status">
+                {localMoment(due!.day, time) <= now && 'already past'}
+              </span>
+              <button type="button" className="due-unset" aria-label="Remove time" onClick={removeTime}>
+                <Icon name="x" />
+              </button>
+            </>
+          ) : (
+            <button ref={addButton} type="button" className="due-add" onClick={addTime}>
+              <Icon name="clock" />
+              Add time
+            </button>
+          )}
+        </div>
+        <TimeRuler time={lastTime.current} open={!!time} onTime={onTime} onEnter={done} />
         <div className="due-foot">
-          <button type="button" className="due-today" onClick={() => choose(today)}>
-            Today
-          </button>
-          <button type="button" className="due-clear" disabled={!due} onClick={() => choose(null)}>
-            No due date
-          </button>
+          {time || edit ? (
+            <>
+              <button type="button" className="due-clear" onClick={() => finish(null)}>
+                No due date
+              </button>
+              <button type="button" className="btn primary" onClick={done}>
+                Done
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="due-today" onClick={() => finish({ day: today, time: null })}>
+                Today
+              </button>
+              <button type="button" className="due-clear" disabled={!due} onClick={() => finish(null)}>
+                No due date
+              </button>
+            </>
+          )}
         </div>
       </div>
     </>,
