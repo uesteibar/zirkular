@@ -24,3 +24,12 @@ the code must keep. `just verify` runs what CI runs.
   each blocked by the server part. A feature is Done when all surfaces ship.
 - Briefs and mocks cover every surface: desktop and 390 px for the web, plus the
   Android screen.
+
+## Opening a PR
+
+- Read [.claude/skills/open-pr/SKILL.md](.claude/skills/open-pr/SKILL.md) before you open
+  one, and start the body from
+  [.github/pull_request_template.md](.github/pull_request_template.md).
+- A PR that changes what someone sees in the web app or the Android app shows it under
+  `## Visuals`: screenshots, or a recording for motion and flows.
+- Nothing to see, or skipping it on purpose: write `No visuals: <why>` there instead.
