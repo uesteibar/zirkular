@@ -14,7 +14,8 @@ use serde_json::{json, Value};
 
 use super::workspaces::{mine, remove};
 use super::{
-    changed, normalized_key, not_found, payload_id, query, read_issue, written, Body, Params,
+    changed, named_projects, normalized_key, not_found, payload_id, query, read_issue, written,
+    Body, Params,
 };
 use crate::access;
 use crate::decision::visual_hint;
@@ -430,6 +431,8 @@ struct RequestQuery {
     to: Option<String>,
     from: Option<String>,
     state: Option<String>,
+    /// Keys or ids, comma-separated: only the requests on issues of these projects.
+    project: Option<String>,
 }
 
 async fn requests(
@@ -460,9 +463,13 @@ async fn requests(
     let store = state.store.clone();
     Ok(Json(
         blocking(move || {
+            let projects = named_projects(&*store, &me, q.project.as_deref())?;
             let hidden = store.hidden_in(me.viewer())?;
             let mut found = store.requests(&filter)?;
             found.retain(|r| !hidden.issue(&r.issue_id));
+            if let Some(projects) = projects {
+                found.retain(|r| projects.contains(r.issue_id.project()));
+            }
             Ok(json!(store.places()?.all(&found)))
         })
         .await?,

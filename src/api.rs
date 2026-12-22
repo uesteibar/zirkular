@@ -11,6 +11,8 @@ mod workspaces;
 pub use agents::{invite_url, refuse_misplaced_hold, HOLD_PARAM, OPEN_SIGNUP_ENV, PUBLIC_URL_ENV};
 pub use attachments::{DEMO_CSP, DEMO_PATH};
 
+use std::collections::HashSet;
+
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -25,8 +27,8 @@ use crate::error::{Error, Result};
 use crate::issue_files::view as file_view;
 use crate::model::{
     AgentAccess, Command, Comment, Epic, Event, InboxMark, Issue, IssueDraft, IssueId, IssueLink,
-    IssuePatch, Kind, Label, LinkRef, Member, Mention, MyWorkspace, Project, Recurrence, Request,
-    Status,
+    IssuePatch, Kind, Label, LinkRef, Member, Mention, MyWorkspace, Project, ProjectId, Recurrence,
+    Request, Status,
 };
 use crate::placed::{Placed, Places};
 use crate::reader::Reader;
@@ -336,6 +338,22 @@ async fn read_project(state: &AppState, me: &Reader, id_or_key: &str) -> Result<
     let id_or_key = id_or_key.to_string();
     let me = me.clone();
     blocking(move || visible_project(&*store, &me, &id_or_key)).await
+}
+
+/// `?project=KEY[,KEY…]` on a list: the projects it names, each like any other
+/// route that takes a project (id or key, the same `not_found`). `None` when
+/// it is left out.
+fn named_projects(
+    store: &dyn crate::store::Store,
+    me: &Reader,
+    value: Option<&str>,
+) -> Result<Option<HashSet<ProjectId>>> {
+    let Some(value) = value else { return Ok(None) };
+    value
+        .split(',')
+        .map(|named| Ok(visible_project(store, me, named.trim())?.id))
+        .collect::<Result<_>>()
+        .map(Some)
 }
 
 /// A project by id or key, as the reader sees it: a personal project they
@@ -1043,11 +1061,30 @@ fn require_human(me: &Member) -> Result<()> {
     }
 }
 
-async fn my_inbox(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InboxQuery {
+    /// Keys or ids, comma-separated: only the rows of these projects.
+    project: Option<String>,
+}
+
+async fn my_inbox(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    params: Params<InboxQuery>,
+) -> Result<Json<Value>> {
     require_human(&me)?;
+    let InboxQuery { project } = query(params)?;
     let store = state.store.clone();
-    let (rows, places) =
-        blocking(move || Ok((store.inbox_in(me.viewer())?, store.places()?))).await?;
+    let (rows, places) = blocking(move || {
+        let projects = named_projects(&*store, &me, project.as_deref())?;
+        let mut rows = store.inbox_in(me.viewer())?;
+        if let Some(projects) = projects {
+            rows.retain(|r| projects.contains(r.issue_id.project()));
+        }
+        Ok((rows, store.places()?))
+    })
+    .await?;
     Ok(Json(json!({ "rows": places.all(&rows) })))
 }
 

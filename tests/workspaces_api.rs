@@ -1357,3 +1357,145 @@ async fn a_transfer_that_cannot_be_says_why_and_writes_nothing() {
 
     assert_eq!(seq(ada.read("/api/snapshot").await), before);
 }
+
+// ---- reads narrowed to projects ----
+
+/// An issue in `project` of `zirkular` where Zed mentions Ada and asks them something.
+async fn needs_ada(World { ada, zed, .. }: &World, project: &str) -> String {
+    let made = ada
+        .make(
+            "/api/issues?workspace=zirkular",
+            json!({"project": project, "title": format!("Work in {project}")}),
+        )
+        .await;
+    let key = text(&made["issue"]["key"]);
+    let me = ada.id().await;
+    zed.make(
+        &format!("/api/issues/{key}/comments"),
+        json!({"body": format!("Look, @{{{me}}}")}),
+    )
+    .await;
+    zed.make(
+        &format!("/api/issues/{key}/requests"),
+        json!({"to": me, "title": format!("Why {project}?"), "blocks": [{"type": "free_text"}]}),
+    )
+    .await;
+    key
+}
+
+/// The issue keys of what a narrowed read of requests or of the Inbox holds.
+async fn keys_in(client: &Client, path: &str) -> Vec<String> {
+    let body = client.read(path).await;
+    let list = if body["rows"].is_array() {
+        &body["rows"]
+    } else {
+        &body
+    };
+    all(list, "issue_key")
+}
+
+const NARROWED: [&str; 2] = ["/api/requests?to=me&state=pending&", "/api/me/inbox?"];
+
+#[tokio::test]
+async fn requests_and_the_inbox_narrow_to_the_projects_named() {
+    let w = world().await;
+    for key in ["ORB", "ATL"] {
+        w.ada
+            .make(
+                "/api/projects?workspace=zirkular",
+                json!({"key": key, "name": key}),
+            )
+            .await;
+    }
+    let zir = needs_ada(&w, "ZIR").await;
+    let orb = needs_ada(&w, "ORB").await;
+    let atl = needs_ada(&w, "ATL").await;
+    let orb_id = (w.ada.read("/api/projects?workspace=zirkular").await)
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["key"] == "ORB")
+        .map(|p| text(&p["id"]))
+        .unwrap();
+
+    for read in NARROWED {
+        let narrowed = |projects: &str| format!("{read}workspace=zirkular&project={projects}");
+        assert_eq!(keys_in(&w.ada, &narrowed("orb")).await, [orb.as_str()]);
+        assert_eq!(keys_in(&w.ada, &narrowed(&orb_id)).await, [orb.as_str()]);
+        assert_eq!(
+            keys_in(&w.ada, &narrowed("ZIR,%20atl")).await,
+            [atl.as_str(), zir.as_str()]
+        );
+        assert_eq!(
+            keys_in(&w.ada, &format!("{read}workspace=zirkular")).await,
+            [atl.as_str(), orb.as_str(), zir.as_str()]
+        );
+    }
+}
+
+#[tokio::test]
+async fn narrowing_to_a_project_that_is_not_there_for_the_reader_is_refused_like_an_unknown_one() {
+    let w = world().await;
+    needs_ada(&w, "ZIR").await;
+    let personal = (w.ada.read("/api/projects?workspace=zirkular").await)
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["owner_id"].is_string())
+        .map(|p| text(&p["key"]))
+        .unwrap();
+    let ada_in_home = &w.ada;
+
+    for read in NARROWED {
+        // Unknown, and one of several unknown.
+        for (projects, missing) in [("NOPE", "NOPE"), ("ZIR,NOPE", "NOPE")] {
+            let path = format!("{read}workspace=zirkular&project={projects}");
+            let (status, body) = w.ada.call("GET", &path, None).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+            assert_eq!(
+                body["error"]["message"],
+                format!("project {missing} not found")
+            );
+        }
+        // A key of the other workspace.
+        let path = format!("{read}workspace=home&project=ZIR");
+        let (status, body) = ada_in_home.call("GET", &path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+        assert_eq!(body["error"]["message"], "project ZIR not found");
+        // Two workspaces, and none named: law 33.
+        let path = format!("{read}project=ZIR");
+        let (status, body) = w.ada.call("GET", &path, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+        assert_eq!(body["error"]["message"], WHICH);
+    }
+    // Someone in one workspace only needs not name it, and gets nothing of the other.
+    for read in NARROWED {
+        let (status, body) = w.bob.call("GET", &format!("{read}project=ZIR"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        let path = format!("{read}project={personal}");
+        let (status, body) = w.bob.call("GET", &path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_cannot_narrow_to_a_project_closed_to_it() {
+    let w = world().await;
+    needs_ada(&w, "ZIR").await;
+    let path = "/api/requests?workspace=zirkular&project=ZIR";
+    assert_eq!(w.kit.read(path).await.as_array().unwrap().len(), 1);
+    let (status, body) = w
+        .ada
+        .call(
+            "PATCH",
+            "/api/projects/ZIR?workspace=zirkular",
+            Some(json!({"agent_access": "selected", "agents": [w.zed.id().await]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = w.kit.call("GET", path, None).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["message"], "project ZIR not found");
+}
