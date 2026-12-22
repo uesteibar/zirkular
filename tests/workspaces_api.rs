@@ -311,6 +311,135 @@ async fn an_accepted_invite_says_where_to_land_and_lists_the_persons_own_workspa
     );
 }
 
+// ---- what waits in each workspace ----
+
+/// The kinds of events that can change the counts of `GET /api/me/workspaces`:
+/// what the apps read it again on.
+const CUES: [&str; 15] = [
+    "comment.created",
+    "issue.text_settled",
+    "issue.deleted",
+    "issue.restored",
+    "inbox.marked",
+    "request.created",
+    "request.answered",
+    "request.resolved",
+    "request.reopened",
+    "project.deleted",
+    "project.restored",
+    "workspace.updated",
+    "workspace.member_added",
+    "workspace.role_changed",
+    "workspace.member_removed",
+];
+
+/// `(slug, unread, pending)` of each workspace of the reader.
+async fn waiting(client: &Client, path: &str) -> Vec<(String, i64, i64)> {
+    let count = |w: &Value, field: &str| w[field].as_i64().unwrap();
+    let mine = client.read(path).await;
+    (mine.as_array().unwrap().iter())
+        .map(|w| (text(&w["slug"]), count(w, "unread"), count(w, "pending")))
+        .collect()
+}
+
+#[tokio::test]
+async fn each_workspace_says_what_waits_there_and_the_stream_says_when_to_ask_again() {
+    let World { ada, bob, zed, kit } = world().await;
+    assert_eq!(
+        ada.read("/api/me/workspaces").await,
+        json!([
+            {"slug": "zirkular", "name": "Zirkular", "role": "owner", "unread": 0, "pending": 0},
+            {"slug": "home", "name": "Home", "role": "owner", "unread": 0, "pending": 0},
+        ])
+    );
+
+    let me = ada.id().await;
+    let hi = || Some(json!({"body": format!("Hi @{{{me}}}")}));
+    let ask = || json!({"to": me, "title": "Ship?", "blocks": [{"type": "approval", "id": "ok"}]});
+    let comments = "/api/issues/HOM-1/comments";
+    zed.make("/api/issues/ZIR-1/comments", hi().unwrap()).await;
+    zed.make("/api/issues/ZIR-1/requests", ask()).await;
+    let start = ada.stream("/api/sync").await;
+    let mut home = Home {
+        reader: &ada,
+        elsewhere: ("zirkular".into(), 1, 1),
+        seen: start.last().unwrap()["seq"].as_i64().unwrap(),
+    };
+
+    let requests = "/api/issues/HOM-1/requests?workspace=home";
+    let asked = home.after(&kit, "POST", requests, Some(ask()), 0, 1).await;
+    home.after(&bob, "POST", comments, hi(), 1, 1).await;
+    // Two comments on one issue are one row.
+    home.after(&bob, "POST", comments, hi(), 1, 1).await;
+    home.after(&bob, "DELETE", "/api/issues/HOM-1", None, 0, 0)
+        .await;
+    home.after(&bob, "POST", "/api/issues/HOM-1/restore", None, 1, 1)
+        .await;
+    let marks = "/api/me/inbox/marks?workspace=home";
+    let mark = json!({"issue_key": "HOM-1", "read_through": home.seen, "archived_through": 0});
+    let read = Some(json!({"marks": [mark]}));
+    home.after(&ada, "POST", marks, read, 0, 1).await;
+    let answer = format!("/api/requests/{}/answer", text(&asked["request"]["id"]));
+    let yes = Some(json!({"values": {"ok": {"type": "approval", "approved": true}}}));
+    home.after(&ada, "POST", &answer, yes, 0, 0).await;
+}
+
+/// The workspace `home` as someone with another one open follows it.
+struct Home<'a> {
+    reader: &'a Client,
+    /// What waits in the other one, which nothing here changes.
+    elsewhere: (String, i64, i64),
+    /// The seq of the last event read from the stream.
+    seen: i64,
+}
+
+impl Home<'_> {
+    /// `by` writes something in `home`: what waits there after it, and an event
+    /// of the stream that says to look, which the other workspace's has not.
+    async fn after(
+        &mut self,
+        by: &Client,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        unread: i64,
+        pending: i64,
+    ) -> Value {
+        let (status, answer) = by.call(method, path, body).await;
+        assert!(status.is_success(), "{method} {path}: {answer}");
+        assert_eq!(
+            waiting(self.reader, "/api/me/workspaces").await,
+            [self.elsewhere.clone(), ("home".into(), unread, pending)],
+            "after {method} {path}"
+        );
+        let stream = format!("/api/sync?after={}", self.seen);
+        let since = self.reader.stream(&stream).await;
+        let cue = |e: &Value| e["workspace"] == "home" && CUES.contains(&&*text(&e["kind"]));
+        assert!(since.iter().any(cue), "after {method} {path}: {since:?}");
+        let narrowed = format!("{stream}&workspace=zirkular");
+        assert!(self.reader.stream(&narrowed).await.is_empty(), "{narrowed}");
+        self.seen = since.last().unwrap()["seq"].as_i64().unwrap();
+        answer
+    }
+}
+
+#[tokio::test]
+async fn the_counts_are_of_every_workspace_and_for_humans() {
+    let World { ada, bob, kit, .. } = world().await;
+    let all_of_it = waiting(&ada, "/api/me/workspaces").await;
+    assert_eq!(
+        waiting(&ada, "/api/me/workspaces?workspace=home").await,
+        all_of_it
+    );
+    assert_eq!(
+        waiting(&bob, "/api/me/workspaces").await,
+        [("home".to_string(), 0, 0)]
+    );
+    let (status, body) = kit.call("GET", "/api/me/workspaces", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["code"], "human_only");
+}
+
 // ---- open signup ----
 
 fn newcomer(name: &str, email: &str, password: &str) -> Option<Value> {

@@ -4,21 +4,22 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{changed, not_found, payload_id, written, Body};
+use super::{changed, not_found, payload_id, require_human, written, Body};
 use crate::error::Result;
 use crate::events::WORKSPACE_MEMBER_REMOVED;
-use crate::model::{Command, Event, Member, MyWorkspace, WorkspaceRole};
+use crate::model::{Command, Event, Member, MyWorkspace, RequestState, WorkspaceRole};
 use crate::reader::Reader;
 use crate::server::{blocking, json_body, AppState, Caller};
-use crate::store::Viewer;
+use crate::store::{RequestFilter, Viewer};
 use crate::workspace;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/workspaces", get(workspaces).post(create_workspace))
+        .route("/api/me/workspaces", get(waiting))
         .route("/api/workspaces/{slug}", patch(update_workspace))
         .route(
             "/api/workspaces/{slug}/members/{id}",
@@ -36,6 +37,49 @@ async fn workspaces(
     Ok(Json(
         blocking(move || store.workspaces_of(&caller.member.id)).await?,
     ))
+}
+
+/// One of the caller's workspaces and how much waits for them there.
+#[derive(Serialize)]
+struct Waiting {
+    slug: String,
+    name: String,
+    role: WorkspaceRole,
+    /// The rows of their Inbox there that are unread.
+    unread: usize,
+    /// The requests to them there that are pending.
+    pending: usize,
+}
+
+/// Every workspace of the caller, whichever one the app has open. For humans:
+/// an agent has no Inbox and reads its feed.
+async fn waiting(caller: Caller, State(state): State<AppState>) -> Result<Json<Vec<Waiting>>> {
+    let me = caller.member;
+    require_human(&me)?;
+    let store = state.store.clone();
+    blocking(move || {
+        let everywhere = Viewer::everywhere(&me.id);
+        let mut unread = store.inbox_in(everywhere)?;
+        unread.retain(|row| row.unread);
+        let hidden = store.hidden_in(everywhere)?;
+        let mut pending = store.requests(&RequestFilter {
+            to: Some(me.id.clone()),
+            state: Some(RequestState::Pending),
+            ..RequestFilter::default()
+        })?;
+        pending.retain(|request| !hidden.issue(&request.issue_id));
+        let places = store.places()?;
+        let count = |w: MyWorkspace| Waiting {
+            unread: places.count(&unread, &w.slug),
+            pending: places.count(&pending, &w.slug),
+            slug: w.slug,
+            name: w.name,
+            role: w.role,
+        };
+        let mine = store.workspaces_of(&me.id)?;
+        Ok(Json(mine.into_iter().map(count).collect()))
+    })
+    .await
 }
 
 #[derive(Deserialize)]

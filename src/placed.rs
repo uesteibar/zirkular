@@ -44,14 +44,26 @@ impl Places {
         rows.iter().map(|row| self.of(row)).collect()
     }
 
+    /// How many of `rows` are in the workspace with this slug.
+    pub fn count<T: InWorkspace>(&self, rows: &[T], slug: &str) -> usize {
+        (rows.iter())
+            .filter(|row| self.slug(*row) == Some(slug))
+            .count()
+    }
+
     /// `row` as `view` shows it.
     pub fn shown<'a, V>(&'a self, row: &impl InWorkspace, view: V) -> Placed<'a, V> {
-        let of_project = || self.projects.get(row.project()?).map(String::as_str);
-        let id = row.workspace_id().or_else(of_project);
         Placed {
             row: view,
-            workspace: id.and_then(|id| self.slugs.get(id)).map(String::as_str),
+            workspace: self.slug(row),
         }
+    }
+
+    /// The workspace `row` is in.
+    pub fn slug(&self, row: &impl InWorkspace) -> Option<&str> {
+        let of_project = || self.projects.get(row.project()?).map(String::as_str);
+        let id = row.workspace_id().or_else(of_project)?;
+        self.slugs.get(id).map(String::as_str)
     }
 }
 
