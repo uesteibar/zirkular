@@ -24,8 +24,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.LocalDate
+import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 /** How long a burst of replica changes settles before the widget redraws. */
@@ -37,8 +38,8 @@ private const val CACHE_LOAD_TIMEOUT_MS = 3_000L
 /** A background refresh's catch-up from the server; a receiver has about ten seconds before the system gives up on it. */
 private const val REFRESH_TIMEOUT_MS = 8_000L
 
-/** The midnight redraw may come this late, so the alarm needs no exact-alarm permission. */
-private val MIDNIGHT_WINDOW_MS = TimeUnit.MINUTES.toMillis(15)
+/** A redraw by the clock may come this late, so the alarm needs no exact-alarm permission. */
+private val CLOCK_REDRAW_WINDOW_MS = TimeUnit.MINUTES.toMillis(15)
 
 /**
  * Redraws the Today widget, after catching up from the server when signed in. The one way in for
@@ -120,8 +121,9 @@ class TodayWidgets(private val app: ZirkularApp, private val clock: () -> Long =
         val manager = AppWidgetManager.getInstance(app)
         val ids = manager.getAppWidgetIds(ComponentName(app, TodayWidgetProvider::class.java))
         if (ids.isEmpty()) return
-        manager.updateAppWidget(ids, todayWidgetViews(app, screen()))
-        scheduleMidnightRedraw()
+        val screen = screen()
+        manager.updateAppWidget(ids, todayWidgetViews(app, screen))
+        scheduleClockRedraw(screen)
     }
 
     private fun screen(): TodayWidgetScreen {
@@ -132,10 +134,10 @@ class TodayWidgets(private val app: ZirkularApp, private val clock: () -> Long =
         }
         val replica = app.replica.state.value
         if (!replica.ready) return TodayWidgetScreen.Loading
-        val today = LocalDate.now()
         val active = synchronized(lock) { checks }
-        val content = todayWidgetContent(replica.view, session.member.id, today, active, clock())
-        return TodayWidgetScreen.Ready(today, content, replica.view.projects)
+        val now = now()
+        val content = todayWidgetContent(replica.view, session.member.id, now, active)
+        return TodayWidgetScreen.Ready(now, content, replica.view.projects)
     }
 
     /** The signed-in session once this phone's copy of the workspace is loaded, from disk or the server; null if signed out. */
@@ -148,20 +150,21 @@ class TodayWidgets(private val app: ZirkularApp, private val clock: () -> Long =
         return session.takeIf { app.replica.state.value.ready }
     }
 
-    /** At midnight the widget's day moves on, though nothing in the workspace changed. */
-    private fun scheduleMidnightRedraw() {
+    private fun now(): ZonedDateTime = Instant.ofEpochMilli(clock()).atZone(ZoneId.systemDefault())
+
+    /** A time passes and the day moves on, though nothing in the workspace changed. */
+    private fun scheduleClockRedraw(screen: TodayWidgetScreen) {
         val alarms = app.getSystemService(AlarmManager::class.java) ?: return
-        val zone = ZoneId.systemDefault()
-        val midnight = LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        alarms.setWindow(AlarmManager.RTC, midnight, MIDNIGHT_WINDOW_MS, midnightIntent(app))
+        val content = (screen as? TodayWidgetScreen.Ready)?.content ?: TodayWidgetContent(emptyList())
+        alarms.setWindow(AlarmManager.RTC, nextRedraw(content, now()).toEpochMilli(), CLOCK_REDRAW_WINDOW_MS, clockRedrawIntent(app))
     }
 
-    fun cancelMidnightRedraw() {
-        app.getSystemService(AlarmManager::class.java)?.cancel(midnightIntent(app))
+    fun cancelClockRedraw() {
+        app.getSystemService(AlarmManager::class.java)?.cancel(clockRedrawIntent(app))
     }
 }
 
-private fun midnightIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+private fun clockRedrawIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
     context,
     0,
     Intent(context, TodayWidgetProvider::class.java).setAction(ACTION_REDRAW),

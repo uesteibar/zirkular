@@ -1,16 +1,20 @@
 package com.uesteibar.zirkular.ui.daily
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -18,6 +22,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
@@ -32,12 +37,16 @@ import com.uesteibar.zirkular.ui.lists.issueStatusOf
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import java.time.LocalDate
+import java.time.ZonedDateTime
+
+private val TIME_GAP = 10.dp
+private const val COMPLETED_GROUP_ID = "completed"
 
 /**
  * Emits Daily view sections directly into a parent [androidx.compose.foundation.lazy.LazyColumn]
  * (such as [com.uesteibar.zirkular.ui.components.ZkLargeTitleScaffold]):
  * - Overdue group (on today only, with overdue date labels in strong text color)
- * - Grouped open issues for [selectedDay] (Project / Status / None)
+ * - Grouped open issues for [selectedDay] (Project / Status / None), those with a time first and set a little apart
  * - Quiet empty state when no open or overdue issues exist for [selectedDay]
  * - Folded Completed group at the bottom when "Show done issues" is on and [content.completed] is non-empty
  */
@@ -53,6 +62,7 @@ fun LazyListScope.dailyIssueListItems(
     me: String,
     marks: IssueMarksIndex,
     nowMs: Long,
+    now: ZonedDateTime,
     actions: DailyActionController,
     onOpenIssue: (String) -> Unit,
     highlightedIssueKey: String? = null,
@@ -83,8 +93,7 @@ fun LazyListScope.dailyIssueListItems(
                 marks = marks,
                 nowMs = nowMs,
                 showProjectIcon = !singleProject,
-                dueLabel = issue.dueDate?.let { dailyOverdueLabel(it, today) },
-                dueOverdue = true,
+                due = dailyDue(issue, now, withDay = true),
                 dimmed = false,
                 highlighted = issue.key == highlightedIssueKey,
                 completingTarget = actions.completing[issue.key],
@@ -123,15 +132,17 @@ fun LazyListScope.dailyIssueListItems(
             }
         }
         hasEmittedSection = true
-        items(
-            items = group.issues,
+        rowsWithTimeGap(
+            issues = group.issues,
+            groupId = group.id,
+            folding = { it in actions.folding },
             key = { "daily:open:${group.id}:${it.key}" },
             contentType = { if (isUpcoming(it)) "daily_upcoming" else "daily_row" },
         ) { issue ->
             val row = upcoming[issue.key]
             if (row != null) {
                 DailyUpcomingRow(row, view, today, showProjectIconOnOpen, showAssignee, onOpenRecurring)
-                return@items
+                return@rowsWithTimeGap
             }
             DailySwipeRow(
                 issue = issue,
@@ -139,8 +150,7 @@ fun LazyListScope.dailyIssueListItems(
                 marks = marks,
                 nowMs = nowMs,
                 showProjectIcon = showProjectIconOnOpen,
-                dueLabel = null,
-                dueOverdue = false,
+                due = dailyDue(issue, now),
                 dimmed = false,
                 highlighted = issue.key == highlightedIssueKey,
                 completingTarget = actions.completing[issue.key],
@@ -191,8 +201,10 @@ fun LazyListScope.dailyIssueListItems(
             )
         }
         if (completedOpen) {
-            items(
-                items = content.completed,
+            rowsWithTimeGap(
+                issues = content.completed,
+                groupId = COMPLETED_GROUP_ID,
+                folding = { it in actions.folding },
                 key = { "daily:done:${it.key}" },
                 contentType = { "daily_row" },
             ) { issue ->
@@ -202,8 +214,7 @@ fun LazyListScope.dailyIssueListItems(
                     marks = marks,
                     nowMs = nowMs,
                     showProjectIcon = !singleProject,
-                    dueLabel = null,
-                    dueOverdue = false,
+                    due = dailyDue(issue, now),
                     dimmed = true,
                     highlighted = issue.key == highlightedIssueKey,
                     completingTarget = actions.completing[issue.key],
@@ -217,6 +228,32 @@ fun LazyListScope.dailyIssueListItems(
             }
         }
     }
+}
+
+/**
+ * The rows of one group, with a small gap between those with a time and the rest. The gap closes while the last row
+ * on either side of it folds away, so the list does not jump when that row leaves.
+ */
+private fun LazyListScope.rowsWithTimeGap(
+    issues: List<Issue>,
+    groupId: String,
+    folding: (key: String) -> Boolean,
+    key: (Issue) -> String,
+    contentType: (Issue) -> String,
+    row: @Composable (Issue) -> Unit,
+) {
+    val gapAt = timeGapAt(issues) ?: issues.size
+    val timed = issues.subList(0, gapAt)
+    val rest = issues.subList(gapAt, issues.size)
+    items(timed, key, contentType) { row(it) }
+    if (timed.isNotEmpty() && rest.isNotEmpty()) {
+        item(key = "daily:gap:$groupId", contentType = "daily_gap") {
+            val parts = timed.any { !folding(it.key) } && rest.any { !folding(it.key) }
+            val height by animateDpAsState(if (parts) TIME_GAP else 0.dp, tween(FOLD_EXIT_MS.toInt()), label = "daily_time_gap")
+            Spacer(Modifier.height(height))
+        }
+    }
+    items(rest, key, contentType) { row(it) }
 }
 
 @Composable

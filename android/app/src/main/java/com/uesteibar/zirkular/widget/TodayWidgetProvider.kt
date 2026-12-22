@@ -8,8 +8,9 @@ import com.uesteibar.zirkular.ZirkularApp
 import kotlinx.coroutines.launch
 
 /**
- * The Today widget's receiver: the system's updates (every 30 minutes), the midnight redraw, and taps
- * inside the list. A tap on a check marks Done here, without opening the app; any other tap opens it.
+ * The Today widget's receiver: the system's updates (every 30 minutes), the redraws when a due time passes, at
+ * midnight and when the phone's clock or time zone changes, and taps inside the list. A tap on a check marks Done here,
+ * without opening the app; any other tap opens it.
  */
 class TodayWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -18,7 +19,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onDisabled(context: Context) {
-        widgets(context).cancelMidnightRedraw()
+        widgets(context).cancelClockRedraw()
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -36,7 +37,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 }
             }
             ACTION_OPEN -> intent.data?.let { context.startActivity(appLinkIntent(context, it)) }
-            ACTION_REDRAW -> widgets(context).redraw()
+            ACTION_REDRAW, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED -> widgets(context).redraw()
             else -> super.onReceive(context, intent)
         }
     }

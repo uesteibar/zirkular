@@ -23,7 +23,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
 
 class ListsBehaviorTest {
     private val ada = Member(id = "m-ada", kind = "human", name = "Ada Stone", short = "Ada", avatar = "AS", createdAt = 100)
@@ -234,7 +233,7 @@ class ListsBehaviorTest {
     }
 
     @Test
-    fun claimsActiveVsStaleAndDueDateRules() {
+    fun claimsActiveVsStale() {
         val now = 10_000L
         val fresh = issue("ZIR-1", claim = Claim(member = bot.id, session = "s1", expiresAt = 20_000L, renewedAt = 9_000L))
         val exactExpiry = issue("ZIR-2", claim = Claim(member = bot.id, session = "s2", expiresAt = 10_000L, renewedAt = 5_000L))
@@ -243,13 +242,6 @@ class ListsBehaviorTest {
         assertNotNull(activeClaim(fresh, now))
         assertNull("claim expiring at now is stale", activeClaim(exactExpiry, now))
         assertNull("claim past expiry is stale", activeClaim(expired, now))
-
-        val today = LocalDate.of(2026, 12, 20)
-        assertTrue(isDueOverdue("2026-12-19", IssueStatus.Todo.wire, today))
-        assertFalse("today is not overdue", isDueOverdue("2026-12-20", IssueStatus.Todo.wire, today))
-        assertFalse("closed issue is never overdue", isDueOverdue("2026-12-19", IssueStatus.Done.wire, today))
-        assertEquals("Dec 20", formatDueLabel("2026-12-20", today))
-        assertEquals("Jan 5, 2027", formatDueLabel("2027-01-05", today))
     }
 
     @Test

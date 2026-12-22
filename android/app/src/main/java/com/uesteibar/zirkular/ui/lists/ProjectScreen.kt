@@ -75,6 +75,7 @@ import com.uesteibar.zirkular.ui.daily.upcomingOnPage
 import com.uesteibar.zirkular.ui.daily.dailyIssueListItems
 import com.uesteibar.zirkular.ui.daily.openWorkByDay
 import com.uesteibar.zirkular.ui.daily.rememberDailyActionController
+import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -131,6 +132,7 @@ fun ProjectScreen(
     val scope = rememberCoroutineScope()
     val nowMs = rememberNowMs()
     val today = rememberToday { prev, curr -> uiState.onTodayRolledOver(prev, curr) }
+    val now = rememberNow()
     val effectiveWriteScope = writeScope ?: scope
     val projectActions = remember(writes, toastState, effectiveWriteScope) {
         toastState?.let { ProjectActions(writes, it, effectiveWriteScope) }
@@ -370,10 +372,10 @@ fun ProjectScreen(
                 val page = if (onAll) DailyPage.All else DailyPage.Project(projectId, epicId?.takeIf { it.isNotEmpty() })
                 issues + upcomingOnPage(upcoming.map { it.issue }, page, effectiveFilters)
             }
-            val openWork = remember(dailyIssues, today, layout) {
-                if (layout == ProjectLayout.Daily) openWorkByDay(dailyIssues, today) else emptyMap()
+            val openWork = remember(dailyIssues, today, now.zone, layout) {
+                if (layout == ProjectLayout.Daily) openWorkByDay(dailyIssues, today, now.zone) else emptyMap()
             }
-            val dailyContent = remember(dailyIssues, view, memberId, selectedDay, today, activeDailyGrouping, doneOpen, layout) {
+            val dailyContent = remember(dailyIssues, view, memberId, selectedDay, today, now.zone, activeDailyGrouping, doneOpen, layout) {
                 if (layout == ProjectLayout.Daily) {
                     buildDailyDayContent(
                         issues = dailyIssues,
@@ -383,6 +385,7 @@ fun ProjectScreen(
                         today = today,
                         grouping = activeDailyGrouping,
                         showDone = doneOpen,
+                        zone = now.zone,
                     )
                 } else {
                     null
@@ -502,6 +505,7 @@ fun ProjectScreen(
                         me = memberId,
                         marks = marks,
                         nowMs = nowMs,
+                        now = now,
                         actions = dailyActions,
                         onOpenIssue = onOpenIssue,
                         highlightedIssueKey = highlightedIssueKey,

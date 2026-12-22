@@ -45,6 +45,7 @@ import com.uesteibar.zirkular.ui.daily.upcomingOnPage
 import com.uesteibar.zirkular.ui.daily.dailyIssueListItems
 import com.uesteibar.zirkular.ui.daily.openWorkByDay
 import com.uesteibar.zirkular.ui.daily.rememberDailyActionController
+import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.pickers.asToaster
@@ -78,6 +79,7 @@ fun MyIssuesScreen(
     val scope = rememberCoroutineScope()
     val nowMs = rememberNowMs()
     val today = rememberToday { prev, curr -> uiState.onTodayRolledOver(prev, curr) }
+    val now = rememberNow()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
 
     val view = state.view
@@ -191,8 +193,8 @@ fun MyIssuesScreen(
         val dailyIssues = remember(myIssues, upcoming, memberId) {
             myIssues + upcomingOnPage(upcoming.map { it.issue }, DailyPage.Mine(memberId))
         }
-        val openWork = remember(dailyIssues, today) { openWorkByDay(dailyIssues, today) }
-        val dailyContent = remember(dailyIssues, view, memberId, selectedDay, today, dailyGrouping, doneOpen) {
+        val openWork = remember(dailyIssues, today, now.zone) { openWorkByDay(dailyIssues, today, now.zone) }
+        val dailyContent = remember(dailyIssues, view, memberId, selectedDay, today, now.zone, dailyGrouping, doneOpen) {
             buildDailyDayContent(
                 issues = dailyIssues,
                 view = view,
@@ -201,6 +203,7 @@ fun MyIssuesScreen(
                 today = today,
                 grouping = dailyGrouping,
                 showDone = doneOpen,
+                zone = now.zone,
             )
         }
         val selectedIso = isoDay(selectedDay)
@@ -241,6 +244,7 @@ fun MyIssuesScreen(
                     me = memberId,
                     marks = marks,
                     nowMs = nowMs,
+                    now = now,
                     actions = dailyActions,
                     onOpenIssue = onOpenIssue,
                     highlightedIssueKey = highlightedIssueKey,

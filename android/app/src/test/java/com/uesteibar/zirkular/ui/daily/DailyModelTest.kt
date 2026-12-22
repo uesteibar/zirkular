@@ -11,7 +11,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
 class DailyModelTest {
     private val today = LocalDate.of(2026, 12, 21) // Monday
@@ -26,6 +28,7 @@ class DailyModelTest {
         status: IssueStatus = IssueStatus.Todo,
         dueDate: String? = null,
         rank: String = "M",
+        dueAt: Long? = null,
     ) = Issue(
         key = key,
         projectId = projectId,
@@ -33,11 +36,21 @@ class DailyModelTest {
         title = "Title $key",
         status = status.wire,
         dueDate = dueDate,
+        dueAt = dueAt,
         rank = rank,
         creatorId = me.id,
         createdAt = 1000,
         updatedAt = 1000,
     )
+
+    private val madrid = ZoneId.of("Europe/Madrid")
+    private val newYork = ZoneId.of("America/New_York")
+
+    /** Due at a moment, set in Madrid: the stored day is the one there. */
+    private fun timed(key: String, utc: String, rank: String = "M", status: IssueStatus = IssueStatus.Todo): Issue {
+        val at = Instant.parse(utc)
+        return issue(key, status = status, dueDate = at.atZone(madrid).toLocalDate().toString(), rank = rank, dueAt = at.toEpochMilli())
+    }
 
     private val replica = Replica(
         members = mapOf(me.id to me),
@@ -130,7 +143,7 @@ class DailyModelTest {
         )
 
         // Today with showDone = true, grouped by Project (personal first, then createdAt)
-        val onToday = buildDailyDayContent(all, replica, me.id, today, today, DailyGrouping.Project, showDone = true)
+        val onToday = buildDailyDayContent(all, replica, me.id, today, today, DailyGrouping.Project, showDone = true, zone = madrid)
         assertEquals(listOf("ME-1", "ME-2"), onToday.overdue.map { it.key })
         assertEquals(listOf("Personal", "Home"), onToday.groups.map { it.label })
         assertEquals(listOf("ME-5"), onToday.groups[0].issues.map { it.key })
@@ -139,26 +152,26 @@ class DailyModelTest {
         assertFalse(onToday.isEmptyOpen)
 
         // Today with showDone = false hides Completed
-        val onTodayNoDone = buildDailyDayContent(all, replica, me.id, today, today, DailyGrouping.Project, showDone = false)
+        val onTodayNoDone = buildDailyDayContent(all, replica, me.id, today, today, DailyGrouping.Project, showDone = false, zone = madrid)
         assertTrue(onTodayNoDone.completed.isEmpty())
 
         // Tomorrow never shows Overdue
         val tomorrow = today.plusDays(1)
-        val onTomorrow = buildDailyDayContent(all, replica, me.id, tomorrow, today, DailyGrouping.Project, showDone = true)
+        val onTomorrow = buildDailyDayContent(all, replica, me.id, tomorrow, today, DailyGrouping.Project, showDone = true, zone = madrid)
         assertTrue(onTomorrow.overdue.isEmpty())
         assertEquals(listOf("ZIR-2"), onTomorrow.groups.flatMap { it.issues }.map { it.key })
         assertTrue(onTomorrow.completed.isEmpty())
 
         // Past day shows its own Done (when showDone=true) and its own open issues, never Overdue header
         val dec19 = LocalDate.of(2026, 12, 19)
-        val onDec19 = buildDailyDayContent(all, replica, me.id, dec19, today, DailyGrouping.None, showDone = true)
+        val onDec19 = buildDailyDayContent(all, replica, me.id, dec19, today, DailyGrouping.None, showDone = true, zone = madrid)
         assertTrue(onDec19.overdue.isEmpty())
         assertEquals(listOf("ME-1"), onDec19.groups.single().issues.map { it.key })
         assertEquals(listOf("ME-3"), onDec19.completed.map { it.key })
 
         // Empty future day has no groups and isEmptyOpen = true
         val emptyDay = LocalDate.of(2026, 12, 25)
-        val onEmpty = buildDailyDayContent(all, replica, me.id, emptyDay, today, DailyGrouping.Project, showDone = true)
+        val onEmpty = buildDailyDayContent(all, replica, me.id, emptyDay, today, DailyGrouping.Project, showDone = true, zone = madrid)
         assertTrue(onEmpty.isEmptyOpen)
         assertTrue(onEmpty.groups.isEmpty())
     }
@@ -179,6 +192,7 @@ class DailyModelTest {
                 issue("ME-10", status = IssueStatus.Todo, dueDate = null),
             ),
             today,
+            madrid,
         )
         assertEquals(mapOf("2026-12-21" to 3, "2026-12-23" to 2), work)
     }
@@ -205,6 +219,7 @@ class DailyModelTest {
             today,
             DailyGrouping.Status,
             showDone = false,
+            zone = madrid,
         )
         assertEquals(listOf("In review", "Todo", "Backlog"), content.groups.map { it.label })
         assertEquals(listOf("ME-3", "ME-2"), content.groups[1].issues.map { it.key })
@@ -217,9 +232,9 @@ class DailyModelTest {
         val zirRow = issue("ZIR-1", projectId = zir.id, dueDate = "2026-12-21", rank = "m")
         val expected = listOf("ME-1", "HOME-1", "ZIR-1")
         for (input in shuffledProjects(personalRow, homeRow, zirRow)) {
-            val none = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.None, showDone = false)
+            val none = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.None, showDone = false, zone = madrid)
             assertEquals(expected, none.groups.single().issues.map { it.key })
-            val byStatus = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.Status, showDone = false)
+            val byStatus = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.Status, showDone = false, zone = madrid)
             assertEquals(expected, byStatus.groups.single().issues.map { it.key })
         }
     }
@@ -231,7 +246,7 @@ class DailyModelTest {
         val zirRow = issue("ZIR-1", projectId = zir.id, dueDate = "2026-12-19", rank = "m")
         val expected = listOf("ME-1", "HOME-1", "ZIR-1")
         for (input in shuffledProjects(personalRow, homeRow, zirRow)) {
-            val onToday = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.Project, showDone = false)
+            val onToday = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.Project, showDone = false, zone = madrid)
             assertEquals(expected, onToday.overdue.map { it.key })
         }
     }
@@ -241,7 +256,7 @@ class DailyModelTest {
         val ten = issue("ME-10", status = IssueStatus.Todo, dueDate = "2026-12-21", rank = "m")
         val two = issue("ME-2", status = IssueStatus.Todo, dueDate = "2026-12-21", rank = "m")
         for (input in listOf(listOf(ten, two), listOf(two, ten))) {
-            val content = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.None, showDone = false)
+            val content = buildDailyDayContent(input, replica, me.id, today, today, DailyGrouping.None, showDone = false, zone = madrid)
             assertEquals(listOf("ME-2", "ME-10"), content.groups.single().issues.map { it.key })
         }
     }
@@ -256,10 +271,10 @@ class DailyModelTest {
     fun `grouping None adds a day header only when Overdue is also shown`() {
         val overdue = issue("ME-1", dueDate = "2026-12-19")
         val onDay = issue("ME-2", dueDate = "2026-12-21")
-        val withOd = buildDailyDayContent(listOf(overdue, onDay), replica, me.id, today, today, DailyGrouping.None, false)
+        val withOd = buildDailyDayContent(listOf(overdue, onDay), replica, me.id, today, today, DailyGrouping.None, false, zone = madrid)
         assertEquals("Today", withOd.groups.single().label)
 
-        val withoutOd = buildDailyDayContent(listOf(onDay), replica, me.id, today, today, DailyGrouping.None, false)
+        val withoutOd = buildDailyDayContent(listOf(onDay), replica, me.id, today, today, DailyGrouping.None, false, zone = madrid)
         assertNull(withoutOd.groups.single().label)
     }
 
@@ -282,5 +297,52 @@ class DailyModelTest {
         assertEquals("todo", reopenStatusFor(null))
         assertEquals("todo", reopenStatusFor("done"))
         assertEquals("todo", reopenStatusFor("canceled"))
+    }
+
+    @Test
+    fun `issues with a time come first in their day, by moment, and a gap parts them from the rest`() {
+        val plain = issue("ME-1", dueDate = "2026-12-21", rank = "a")
+        val late = timed("ME-2", "2026-12-21T19:00:00Z", rank = "b")
+        val early = timed("ME-3", "2026-12-21T14:00:00Z", rank = "z")
+        val sameTime = timed("ME-4", "2026-12-21T14:00:00Z", rank = "c")
+        for (zone in listOf(madrid, newYork)) {
+            val group = buildDailyDayContent(listOf(plain, late, early, sameTime), replica, me.id, today, today, DailyGrouping.Project, showDone = false, zone = zone).groups.single()
+            assertEquals("in $zone", listOf("ME-4", "ME-3", "ME-2", "ME-1"), group.issues.map { it.key })
+            assertEquals(3, timeGapAt(group.issues))
+        }
+        assertNull("nothing to part", timeGapAt(listOf(early, late)))
+        assertNull(timeGapAt(listOf(plain)))
+    }
+
+    @Test
+    fun `an issue with a time stands on the reader's day, not on the day of the zone it was set in`() {
+        val lateNight = timed("ME-1", "2026-12-21T01:30:00Z") // 02:30 in Madrid, still Dec 20 at 20:30 in New York
+        val dec20 = LocalDate.of(2026, 12, 20)
+        assertEquals(listOf(lateNight), dayOpenIssues(listOf(lateNight), today, madrid, emptyList()))
+        assertEquals(emptyList<Issue>(), dayOpenIssues(listOf(lateNight), today, newYork, emptyList()))
+        assertEquals(listOf(lateNight), dayOpenIssues(listOf(lateNight), dec20, newYork, emptyList()))
+        assertEquals(mapOf("2026-12-20" to 1), openWorkByDay(listOf(lateNight), dec20, newYork))
+    }
+
+    @Test
+    fun `a time that passed today stays in today's list, only an earlier day is overdue`() {
+        val passed = timed("ME-1", "2026-12-21T00:15:00Z")
+        val yesterday = timed("ME-2", "2026-12-20T14:00:00Z")
+        val day = buildDailyDayContent(listOf(passed, yesterday), replica, me.id, today, today, DailyGrouping.None, showDone = false, zone = madrid)
+        assertEquals(listOf("ME-2"), day.overdue.map { it.key })
+        assertEquals(listOf("ME-1"), day.groups.single().issues.map { it.key })
+    }
+
+    @Test
+    fun `a row says its time, strong once it passed, and in Overdue the day too`() {
+        val now = today.atTime(14, 20).atZone(madrid)
+        assertEquals(DailyDue("15:00", late = false), dailyDue(timed("ME-1", "2026-12-21T14:00:00Z"), now))
+        assertEquals(DailyDue("09:30", late = true), dailyDue(timed("ME-1", "2026-12-21T08:30:00Z"), now))
+        assertEquals(DailyDue("09:30", late = false), dailyDue(timed("ME-1", "2026-12-21T08:30:00Z", status = IssueStatus.Done), now))
+        assertEquals(DailyDue("Dec 20, 15:00", late = true), dailyDue(timed("ME-1", "2026-12-20T14:00:00Z"), now, withDay = true))
+        assertEquals(DailyDue("Yesterday", late = true), dailyDue(issue("ME-1", dueDate = "2026-12-20"), now, withDay = true))
+        assertEquals(DailyDue("Dec 18", late = true), dailyDue(issue("ME-1", dueDate = "2026-12-18"), now, withDay = true))
+        assertNull("the page says the day already", dailyDue(issue("ME-1", dueDate = "2026-12-21"), now))
+        assertNull(dailyDue(issue("ME-1"), now, withDay = true))
     }
 }

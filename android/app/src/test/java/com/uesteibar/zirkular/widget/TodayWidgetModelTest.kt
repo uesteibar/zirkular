@@ -13,9 +13,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 
 class TodayWidgetModelTest {
     private val today = LocalDate.of(2026, 12, 21)
+    private val noon = today.atTime(12, 0).atZone(ZoneId.of("Europe/Madrid"))
     private val me = Member(id = "m-me", kind = "human", name = "Ada", short = "Ada", avatar = "AD", createdAt = 1)
     private val bob = Member(id = "m-bob", kind = "human", name = "Bob", short = "Bob", avatar = "BO", createdAt = 1)
     private val personal = Project(id = "p-me", key = "ME", name = "Personal", nextNumber = 10, createdAt = 300, ownerId = me.id)
@@ -29,6 +33,7 @@ class TodayWidgetModelTest {
         rank: String = "M",
         assigneeId: String? = me.id,
         recurrenceId: String? = null,
+        due: ZonedDateTime? = null,
     ) = Issue(
         key = key,
         projectId = projectId,
@@ -36,7 +41,8 @@ class TodayWidgetModelTest {
         title = "Title $key",
         status = status.wire,
         assigneeId = assigneeId,
-        dueDate = dueDate,
+        dueDate = due?.toLocalDate()?.toString() ?: dueDate,
+        dueAt = due?.toInstant()?.toEpochMilli(),
         rank = rank,
         creatorId = me.id,
         createdAt = 1000,
@@ -54,7 +60,7 @@ class TodayWidgetModelTest {
     private fun shape(content: TodayWidgetContent): List<String> = content.items.map { item ->
         when (item) {
             is TodayWidgetItem.Header -> "# ${item.label} ${item.count}"
-            is TodayWidgetItem.Row -> listOfNotNull(item.issue.key, item.dueLabel, "checked".takeIf { item.checked }).joinToString(" ")
+            is TodayWidgetItem.Row -> listOfNotNull(item.issue.key, item.due?.label, "late".takeIf { item.due?.late == true }, "checked".takeIf { item.checked }, "gap".takeIf { item.gapAfter }).joinToString(" ")
         }
     }
 
@@ -73,11 +79,11 @@ class TodayWidgetModelTest {
             issue("ZIR-10", assigneeId = bob.id),
         )
 
-        val content = todayWidgetContent(view, me.id, today, checks = emptyMap(), nowMs = 0)
+        val content = todayWidgetContent(view, me.id, noon, checks = emptyMap())
 
         assertEquals(
             listOf(
-                "# Overdue 2", "ZIR-2 Dec 15", "ZIR-1 Yesterday",
+                "# Overdue 2", "ZIR-2 Dec 15 late", "ZIR-1 Yesterday late",
                 "# Personal 2", "ME-5", "ME-6",
                 "# Zirkular 2", "ZIR-4", "ZIR-3",
             ),
@@ -88,16 +94,38 @@ class TodayWidgetModelTest {
     }
 
     @Test
+    fun `rows with a time come first and say it, as Daily does`() {
+        val view = replica(
+            issue("ZIR-1", rank = "A"),
+            issue("ZIR-2", due = noon.withHour(17)),
+            issue("ZIR-3", due = noon.withHour(9)),
+            issue("ZIR-4", due = noon.minusDays(3)),
+        )
+        assertEquals(
+            listOf("# Overdue 1", "ZIR-4 Dec 18, 12:00 late", "# Zirkular 3", "ZIR-3 09:00 late", "ZIR-2 17:00 gap", "ZIR-1"),
+            shape(todayWidgetContent(view, me.id, noon, checks = emptyMap())),
+        )
+    }
+
+    @Test
+    fun `the widget is next drawn when a time on it passes, or else at midnight`() {
+        fun next(vararg issues: Issue) = nextRedraw(todayWidgetContent(replica(*issues), me.id, noon, checks = emptyMap()), noon)
+        val five = noon.withHour(17)
+        assertEquals(five.toInstant(), next(issue("ZIR-1", due = noon.withHour(9)), issue("ZIR-2", due = five), issue("ZIR-3", due = five.plusHours(1)), issue("ZIR-4")))
+        assertEquals(today.plusDays(1).atStartOfDay(noon.zone).toInstant(), next(issue("ZIR-1", due = noon.withHour(9)), issue("ZIR-2")))
+    }
+
+    @Test
     fun `a checked row keeps its place, checked, until its window ends`() {
         val open = issue("ZIR-1", status = IssueStatus.InProgress)
-        val tap = tapCheck(replica(open, issue("ZIR-2")), me.id, open.key, checks = emptyMap(), nowMs = 1_000)!!
+        val tap = tapCheck(replica(open, issue("ZIR-2")), me.id, open.key, checks = emptyMap(), nowMs = noon.toInstant().toEpochMilli())!!
         assertEquals(DoneToggle.Send(IssueStatus.Done.wire), tap.toggle)
 
         val afterWrite = replica(open.copy(status = IssueStatus.Done.wire, rank = "Z"), issue("ZIR-2"))
-        val during = todayWidgetContent(afterWrite, me.id, today, tap.checks, nowMs = 1_000 + CHECK_WINDOW_MS - 1)
+        val during = todayWidgetContent(afterWrite, me.id, noon.plus(CHECK_WINDOW_MS - 1, ChronoUnit.MILLIS), tap.checks)
         assertEquals(listOf("# Zirkular 2", "ZIR-1 checked", "ZIR-2"), shape(during))
 
-        val after = todayWidgetContent(afterWrite, me.id, today, tap.checks, nowMs = 1_000 + CHECK_WINDOW_MS)
+        val after = todayWidgetContent(afterWrite, me.id, noon.plus(CHECK_WINDOW_MS, ChronoUnit.MILLIS), tap.checks)
         assertEquals(listOf("# Zirkular 1", "ZIR-2"), shape(after))
     }
 
@@ -119,7 +147,7 @@ class TodayWidgetModelTest {
         val child = issue("ZIR-2", dueDate = null)
         val view = replica(parent, child, links = listOf(IssueLink(LinkKind.PARENT, child.key, parent.key)))
 
-        val row = todayWidgetContent(view, me.id, today, checks = emptyMap(), nowMs = 0).items
+        val row = todayWidgetContent(view, me.id, noon, checks = emptyMap()).items
             .filterIsInstance<TodayWidgetItem.Row>().single()
 
         assertEquals(CheckAction.OpenIssue, row.check)
@@ -130,7 +158,7 @@ class TodayWidgetModelTest {
         val copy = issue("ZIR-1", recurrenceId = "rec_1")
         val plain = issue("ZIR-2")
 
-        val rows = todayWidgetContent(replica(copy, plain), me.id, today, checks = emptyMap(), nowMs = 0)
+        val rows = todayWidgetContent(replica(copy, plain), me.id, noon, checks = emptyMap())
             .items.filterIsInstance<TodayWidgetItem.Row>().associateBy { it.issue.key }
 
         assertTrue(rows.getValue(copy.key).recurring)

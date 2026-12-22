@@ -20,6 +20,7 @@ import com.uesteibar.zirkular.ui.issue.ISSUE_LINK_HOST
 import com.uesteibar.zirkular.ui.shell.APP_LINK_SCHEME
 import com.uesteibar.zirkular.ui.shell.ShellLink
 import java.time.LocalDate
+import java.time.ZonedDateTime
 
 /** What the Today widget shows. */
 sealed interface TodayWidgetScreen {
@@ -29,7 +30,7 @@ sealed interface TodayWidgetScreen {
     data object Loading : TodayWidgetScreen
 
     data class Ready(
-        val today: LocalDate,
+        val now: ZonedDateTime,
         val content: TodayWidgetContent,
         val projects: Map<String, Project>,
     ) : TodayWidgetScreen
@@ -40,17 +41,17 @@ internal const val ACTION_OPEN = "com.uesteibar.zirkular.widget.action.OPEN"
 internal const val ACTION_REDRAW = "com.uesteibar.zirkular.widget.action.REDRAW"
 internal const val EXTRA_ISSUE_KEY = "com.uesteibar.zirkular.widget.extra.ISSUE_KEY"
 
-/** Rows, project heads and the Overdue head. */
-private const val ITEM_VIEW_TYPES = 3
+/** Rows, project heads, the Overdue head and the gap after the rows with a time. */
+private const val ITEM_VIEW_TYPES = 4
 private const val HEAD_ICON_DP = 13
 /** The repeat mark on a recurring copy's row, the same size as a group head's project icon. */
 private const val REPEAT_ICON_DP = 13
-/** A checked overdue row drops its due label to regular weight; a span is how a widget can say so. */
+/** Only a due label that has passed is medium; a span is how a widget takes the weight off the others. */
 private const val REGULAR_FAMILY = "sans-serif"
 
 fun todayWidgetViews(context: Context, screen: TodayWidgetScreen): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.widget_today)
-    val today = (screen as? TodayWidgetScreen.Ready)?.today ?: LocalDate.now()
+    val today = (screen as? TodayWidgetScreen.Ready)?.now?.toLocalDate() ?: LocalDate.now()
     views.setTextViewText(R.id.widget_date, longDayLabel(today))
     val open = if (screen is TodayWidgetScreen.SignedOut) launchApp(context) else openLink(context, ShellLink.Daily.uri)
     views.setOnClickPendingIntent(R.id.widget_header, open)
@@ -88,13 +89,13 @@ private fun showList(context: Context, views: RemoteViews, screen: TodayWidgetSc
     views.setViewVisibility(R.id.widget_message, View.GONE)
     views.setPendingIntentTemplate(R.id.widget_list, tapTemplate(context))
     val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(ITEM_VIEW_TYPES)
-    screen.content.items.forEachIndexed { index, item ->
-        val itemViews = when (item) {
-            is TodayWidgetItem.Header -> headerViews(context, item, screen.projects)
-            is TodayWidgetItem.Row -> rowViews(context, item)
+    val itemViews = screen.content.items.flatMap { item ->
+        when (item) {
+            is TodayWidgetItem.Header -> listOf(headerViews(context, item, screen.projects))
+            is TodayWidgetItem.Row -> listOfNotNull(rowViews(context, item), if (item.gapAfter) gapViews(context) else null)
         }
-        items.addItem(index.toLong(), itemViews)
     }
+    itemViews.forEachIndexed { index, item -> items.addItem(index.toLong(), item) }
     views.setRemoteAdapter(R.id.widget_list, items.build())
 }
 
@@ -111,6 +112,10 @@ private fun headerViews(context: Context, head: TodayWidgetItem.Header, projects
     return views
 }
 
+private fun gapViews(context: Context): RemoteViews =
+    RemoteViews(context.packageName, R.layout.widget_item_gap)
+        .apply { setOnClickFillInIntent(R.id.gap, openFillIn(ShellLink.Daily.uri)) }
+
 private fun rowViews(context: Context, row: TodayWidgetItem.Row): RemoteViews {
     // The host reuses row views, so every row sets each property, checked or not.
     val views = RemoteViews(context.packageName, R.layout.widget_item_row)
@@ -125,11 +130,13 @@ private fun rowViews(context: Context, row: TodayWidgetItem.Row): RemoteViews {
         val px = (REPEAT_ICON_DP * context.resources.displayMetrics.density).toInt()
         views.setImageViewBitmap(R.id.row_repeat, widgetIconBitmap(ZkIcons.Repeat, px))
     }
-    val due = row.dueLabel
+    val due = row.due
     views.setViewVisibility(R.id.row_due, if (due == null) View.GONE else View.VISIBLE)
     if (due != null) {
-        views.setTextViewText(R.id.row_due, if (row.checked) styled(due, TypefaceSpan(REGULAR_FAMILY)) else due)
-        views.setColorStateList(R.id.row_due, "setTextColor", textColor)
+        val strong = due.late && !row.checked
+        val dueColor = if (row.checked) R.color.widget_t4 else if (due.late) R.color.widget_t1 else R.color.widget_t3
+        views.setTextViewText(R.id.row_due, if (strong) due.label else styled(due.label, TypefaceSpan(REGULAR_FAMILY)))
+        views.setColorStateList(R.id.row_due, "setTextColor", dueColor)
     }
     val checkTap = when (row.check) {
         CheckAction.Toggle -> Intent(ACTION_CHECK).putExtra(EXTRA_ISSUE_KEY, key)

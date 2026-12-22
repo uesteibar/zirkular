@@ -86,6 +86,9 @@ import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.byRank
 import com.uesteibar.zirkular.replica.doneRecent
 import com.uesteibar.zirkular.replica.dropRefusal
+import com.uesteibar.zirkular.replica.dueLabel
+import com.uesteibar.zirkular.replica.dueOf
+import com.uesteibar.zirkular.replica.isOverdue
 import com.uesteibar.zirkular.replica.lockOwner
 import com.uesteibar.zirkular.replica.ownedMessage
 import com.uesteibar.zirkular.replica.planMove
@@ -94,6 +97,7 @@ import com.uesteibar.zirkular.ui.components.ZkProjectIcon
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuAnchor
 import com.uesteibar.zirkular.ui.ctxmenu.awaitIssueLongPress
+import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -102,7 +106,7 @@ import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkLift
 import com.uesteibar.zirkular.ui.theme.zkFloating
 import kotlinx.coroutines.launch
-import java.time.LocalDate
+import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -346,7 +350,7 @@ fun ProjectBoard(
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val dragState = remember { BoardDragState() }
-    val today = remember(nowMs) { LocalDate.now() }
+    val now = rememberNow()
     val marks = remember(view, me) { IssueMarksIndex.build(view, me) }
 
     val lanes = remember(view, projectId, issues, by, me, canceledOpen) {
@@ -717,7 +721,7 @@ fun ProjectBoard(
                                         hideEpic = hideEpic,
                                         withProject = withProject,
                                         nowMs = nowMs,
-                                        today = today,
+                                        now = now,
                                         bottomPadding = colBottomPad,
                                         dragState = dragState,
                                         highlightedIssueKey = highlightedIssueKey,
@@ -739,7 +743,7 @@ fun ProjectBoard(
                                         hideEpic = hideEpic,
                                         withProject = withProject,
                                         nowMs = nowMs,
-                                        today = today,
+                                        now = now,
                                         bottomPadding = colBottomPad,
                                         dragState = dragState,
                                         highlightedIssueKey = highlightedIssueKey,
@@ -775,7 +779,7 @@ fun ProjectBoard(
                                 hideEpic = hideEpic,
                                 withProject = withProject,
                                 nowMs = nowMs,
-                                today = today,
+                                now = now,
                                 lifted = true,
                                 showLock = activeDrag.isLocked,
                                 onClick = null,
@@ -951,7 +955,7 @@ private fun GroupedStatusColumn(
     hideEpic: Boolean,
     withProject: Boolean,
     nowMs: Long,
-    today: LocalDate,
+    now: ZonedDateTime,
     bottomPadding: Dp,
     dragState: BoardDragState,
     highlightedIssueKey: String?,
@@ -1050,7 +1054,7 @@ private fun GroupedStatusColumn(
                                 hideEpic = hideEpic,
                                 withProject = withProject,
                                 nowMs = nowMs,
-                                today = today,
+                                now = now,
                                 dragState = dragState,
                                 highlighted = dragState.armedKey == entry.issue.key || highlightedIssueKey == entry.issue.key,
                                 armed = dragState.armedKey == entry.issue.key,
@@ -1070,7 +1074,7 @@ private fun GroupedStatusColumn(
                             hideEpic = hideEpic,
                             withProject = withProject,
                             nowMs = nowMs,
-                            today = today,
+                            now = now,
                             dragState = dragState,
                             highlighted = dragState.armedKey == entry.issue.key || highlightedIssueKey == entry.issue.key,
                             armed = dragState.armedKey == entry.issue.key,
@@ -1095,7 +1099,7 @@ private fun UngroupedColumn(
     hideEpic: Boolean,
     withProject: Boolean,
     nowMs: Long,
-    today: LocalDate,
+    now: ZonedDateTime,
     bottomPadding: Dp,
     dragState: BoardDragState,
     highlightedIssueKey: String?,
@@ -1181,7 +1185,7 @@ private fun UngroupedColumn(
                             hideEpic = hideEpic,
                             withProject = withProject,
                             nowMs = nowMs,
-                            today = today,
+                            now = now,
                             dragState = dragState,
                             highlighted = dragState.armedKey == item.key || highlightedIssueKey == item.key,
                             armed = dragState.armedKey == item.key,
@@ -1202,7 +1206,7 @@ private fun UngroupedColumn(
                     hideEpic = hideEpic,
                     withProject = withProject,
                     nowMs = nowMs,
-                    today = today,
+                    now = now,
                     dragState = dragState,
                     highlighted = dragState.armedKey == item.key || highlightedIssueKey == item.key,
                     armed = dragState.armedKey == item.key,
@@ -1286,7 +1290,7 @@ private fun TrackedBoardCard(
     hideEpic: Boolean,
     withProject: Boolean,
     nowMs: Long,
-    today: LocalDate,
+    now: ZonedDateTime,
     dragState: BoardDragState,
     highlighted: Boolean,
     armed: Boolean,
@@ -1318,7 +1322,7 @@ private fun TrackedBoardCard(
         hideEpic = hideEpic,
         withProject = withProject,
         nowMs = nowMs,
-        today = today,
+        now = now,
         lifted = false,
         showLock = false,
         onClick = onClick,
@@ -1350,7 +1354,7 @@ fun BoardCard(
     hideEpic: Boolean,
     withProject: Boolean,
     nowMs: Long,
-    today: LocalDate,
+    now: ZonedDateTime,
     lifted: Boolean,
     showLock: Boolean,
     onClick: (() -> Unit)?,
@@ -1370,7 +1374,8 @@ fun BoardCard(
     val subProgress = marks.subProgressByParent[issue.key]
     val isBlocked = issue.key in marks.hasOpenBlockers
 
-    val hasMeta = isPaused || waiting != null || epic != null || !issue.dueDate.isNullOrEmpty() ||
+    val due = dueOf(issue, now.zone)
+    val hasMeta = isPaused || waiting != null || epic != null || due != null ||
         issue.labels.isNotEmpty() || subProgress != null || isBlocked
 
     val borderColor = when {
@@ -1490,14 +1495,12 @@ fun BoardCard(
                         icon = ZkIcons.Layers,
                     )
                 }
-                if (!issue.dueDate.isNullOrEmpty()) {
-                    val overdue = isDueOverdue(issue.dueDate, issue.status, today)
-                    val closed = isClosedStatus(issue.status)
+                if (due != null) {
                     CardMetaPill(
-                        text = formatDueLabel(issue.dueDate, today),
+                        text = dueLabel(due, now.toLocalDate()),
                         icon = ZkIcons.Calendar,
-                        strong = overdue,
-                        muted = closed,
+                        strong = isOverdue(issue, now),
+                        muted = isClosedStatus(issue.status),
                     )
                 }
                 issue.labels.forEach { label ->

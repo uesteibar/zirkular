@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 /** The cases of web/src/views/daily/upcoming.test.ts and useOccurrences.test.ts. */
 class DailyUpcomingTest {
@@ -96,9 +97,9 @@ class DailyUpcomingTest {
         // The server lists periods by time; Daily must not depend on it.
         val upcoming = upcomingIssues(listOf(occurrence(plain.id, fiveTomorrow), occurrence(standup.id, nineTomorrow)), view(plain, standup)).map { it.issue }
         val ticket = real("ZIR-3", tomorrow, rank = "a")
-        val day = dayOpenIssues(listOf(ticket) + upcoming, tomorrow, listOf(P1))
+        val day = dayOpenIssues(listOf(ticket) + upcoming, tomorrow, ZoneOffset.UTC, listOf(P1))
         assertEquals(listOf(standup.id, plain.id, ticket.key), day.map { it.recurrenceId ?: it.key })
-        assertEquals(3, openWorkByDay(listOf(ticket) + upcoming, today)[tomorrow.toString()])
+        assertEquals(3, openWorkByDay(listOf(ticket) + upcoming, today, ZoneOffset.UTC)[tomorrow.toString()])
     }
 
     private val sweep = recurrence("rec_sweep").copy(text = "every 15 minutes", sentence = "Every 15 minutes")
@@ -117,7 +118,7 @@ class DailyUpcomingTest {
             listOf(Triple(tomorrow.toString(), at("2026-12-22", "09:00"), 3), Triple(dayAfter.toString(), at("2026-12-23", "09:00"), 1)),
             rows.map { Triple(it.issue.dueDate, it.issue.occurrenceAt, it.periods) },
         )
-        assertEquals(1, openWorkByDay(rows.map { it.issue }, today)[tomorrow.toString()])
+        assertEquals(1, openWorkByDay(rows.map { it.issue }, today, ZoneOffset.UTC)[tomorrow.toString()])
     }
 
     @Test

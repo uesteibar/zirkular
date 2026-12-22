@@ -10,19 +10,14 @@ import com.uesteibar.zirkular.replica.Progress
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.WaitingOn
 import com.uesteibar.zirkular.replica.isFinished
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /*
- * Claim freshness (`web/src/replica/claims.ts`), status lookup, due-date formatting
- * (`web/src/ui/dueDate.ts`), and O(1) pre-indexed marks for 600-issue 60fps scrolling.
+ * Claim freshness (`web/src/replica/claims.ts`), status lookup, and O(1) pre-indexed marks for
+ * 600-issue 60fps scrolling.
  */
 
 private val STATUS_BY_WIRE: Map<String, IssueStatus> = IssueStatus.entries.associateBy { it.wire }
 private val CLOSED_STATUSES = setOf(IssueStatus.Done.wire, IssueStatus.Canceled.wire)
-private val SHORT_SAME_YEAR = DateTimeFormatter.ofPattern("MMM d", Locale.US)
-private val SHORT_OTHER_YEAR = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
 /** Precomputed O(1) lookup tables for parent crumbs, sub-issue progress, open blockers, and waiting marks. */
 @Immutable
@@ -100,20 +95,3 @@ fun activeClaim(issue: Issue, nowMs: Long): Claim? =
     issue.claim?.takeIf { !isClaimStale(it, nowMs) }
 
 fun isClosedStatus(status: String): Boolean = status in CLOSED_STATUSES
-
-/** Past its calendar day and still open. Today is not overdue yet. */
-fun isDueOverdue(dueDate: String?, status: String, today: LocalDate = LocalDate.now()): Boolean {
-    if (dueDate.isNullOrEmpty() || isClosedStatus(status)) return false
-    val parsed = runCatching { LocalDate.parse(dueDate) }.getOrNull() ?: return false
-    return parsed.isBefore(today)
-}
-
-/** "Dec 20", or "Dec 20, 2027" when in a different year from [today]. */
-fun formatDueLabel(dueDate: String, today: LocalDate = LocalDate.now()): String {
-    val parsed = runCatching { LocalDate.parse(dueDate) }.getOrNull() ?: return dueDate
-    return if (parsed.year == today.year) {
-        parsed.format(SHORT_SAME_YEAR)
-    } else {
-        parsed.format(SHORT_OTHER_YEAR)
-    }
-}

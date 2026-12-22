@@ -1,19 +1,24 @@
 package com.uesteibar.zirkular.ui.daily
 
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.LIST_ORDER
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.byRank
 import com.uesteibar.zirkular.replica.dueLabel
+import com.uesteibar.zirkular.replica.dueOf
 import com.uesteibar.zirkular.replica.isClosed
+import com.uesteibar.zirkular.replica.isOverdue
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.replica.issueNumberKey
 import com.uesteibar.zirkular.replica.projectsPersonalFirst
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -133,33 +138,35 @@ fun dailyHeaderSubtitle(day: LocalDate, today: LocalDate): String? = when {
     else -> null
 }
 
-/** Chip label for New Issue sheet ("Due Today", "Due Tomorrow", "Due Dec 23"). */
-fun newIssueDueChipLabel(dueDate: String, today: LocalDate): String {
-    val parsed = runCatching { LocalDate.parse(dueDate) }.getOrNull() ?: return "Due $dueDate"
-    val rel = relativeDayLabel(parsed, today)
-    return "Due ${rel ?: dueLabel(dueDate, today)}"
+/** Chip label for New Issue sheet ("Due Today", "Due Tomorrow", "Due Dec 23", "Due Dec 23, 15:00"). */
+fun newIssueDueChipLabel(due: Due, today: LocalDate): String = "Due ${nearDueLabel(due, today)}"
+
+/** A day alone by its name when it has one ("Yesterday"), else as everywhere ("Dec 19", "Dec 19, 15:00"). */
+private fun nearDueLabel(due: Due, today: LocalDate): String {
+    val day = if (due.time == null) runCatching { LocalDate.parse(due.day) }.getOrNull() else null
+    return day?.let { relativeDayLabel(it, today) } ?: dueLabel(due, today)
 }
 
-/** Overdue label shown on overdue rows in Daily ("Yesterday", "Dec 19"). */
-fun dailyOverdueLabel(dueDate: String, today: LocalDate): String {
-    val parsed = runCatching { LocalDate.parse(dueDate) }.getOrNull() ?: return dueDate
-    return relativeDayLabel(parsed, today) ?: dueLabel(dueDate, today)
+/** What a Daily row says of its due date at its end, [late] in the strong style. */
+data class DailyDue(val label: String, val late: Boolean)
+
+/** The page says the day, so a row says its time. The Overdue group holds other days, so there it says the day too ([withDay]). */
+fun dailyDue(issue: Issue, now: ZonedDateTime, withDay: Boolean = false): DailyDue? {
+    val due = dueOf(issue, now.zone) ?: return null
+    val label = if (withDay) nearDueLabel(due, now.toLocalDate()) else due.time
+    return label?.let { DailyDue(it, late = isOverdue(issue, now)) }
 }
+
+/** Where the rows with a time end and others follow: the index of the first one without, null when a list has only one kind. */
+fun timeGapAt(issues: List<Issue>): Int? =
+    issues.indexOfFirst { it.dueAt == null }.takeIf { it > 0 }
 
 /** True for open issues that can appear in Daily (not Done, not Canceled). */
 fun isDailyOpen(issue: Issue): Boolean = !isClosed(issue.status)
 
-/** Due date ascending, an issue with none last. */
-private val dueDateFirst = Comparator<Issue> { a, b ->
-    val due = a.dueDate
-    val other = b.dueDate
-    when {
-        due == other -> 0
-        due.isNullOrEmpty() -> 1
-        other.isNullOrEmpty() -> -1
-        else -> due.compareTo(other)
-    }
-}
+/** The reader's due day ascending, an issue with none last; in a day those with a time first, by moment. */
+private fun byDue(zone: ZoneId): Comparator<Issue> =
+    compareBy<Issue, String?>(nullsLast()) { dueOf(it, zone)?.day }.thenBy(nullsLast()) { it.dueAt }
 
 /** The key's prefix, then its number ascending, a key with no number last: ZIR-9 before ZIR-12. */
 private val byKey = Comparator<Issue> { a, b ->
@@ -175,53 +182,53 @@ private val byKey = Comparator<Issue> { a, b ->
 private val byPeriod = Comparator<Issue> { a, b -> compareValues(a.occurrenceAt, b.occurrenceAt) }
 
 /**
- * Daily's one row order, shared by every list in it: due date, then rank, then the project's place in [projectOrder]
+ * Daily's one row order, shared by every list in it: due day and time, then rank, then the project's place in [projectOrder]
  * (a project it misses last), then an upcoming copy's period, then the key. Equal ranks are common across projects,
  * so the later keys decide the order.
  */
-fun dailyOrder(projectOrder: List<String>): Comparator<Issue> {
+fun dailyOrder(zone: ZoneId, projectOrder: List<String>): Comparator<Issue> {
     val projectIndex = projectOrder.withIndex().associate { (index, id) -> id to index }
     val byProject = Comparator<Issue> { a, b ->
         (projectIndex[a.projectId] ?: projectOrder.size).compareTo(projectIndex[b.projectId] ?: projectOrder.size)
     }
-    return dueDateFirst.thenComparing(byRank).thenComparing(byProject).thenComparing(byPeriod).thenComparing(byKey)
+    return byDue(zone).thenComparing(byRank).thenComparing(byProject).thenComparing(byPeriod).thenComparing(byKey)
 }
 
-/** Open issues due strictly before [today], in Daily's row order. Issues without a due date never appear. */
-fun overdueIssues(issues: List<Issue>, today: LocalDate, projectOrder: List<String>): List<Issue> {
+/** Open issues due on a day before [today], in Daily's row order. Issues without a due date never appear. */
+fun overdueIssues(issues: List<Issue>, today: LocalDate, zone: ZoneId, projectOrder: List<String>): List<Issue> {
     val todayIso = isoDay(today)
     return issues
-        .filter { !it.dueDate.isNullOrEmpty() && it.dueDate < todayIso && isDailyOpen(it) }
-        .sortedWith(dailyOrder(projectOrder))
+        .filter { issue -> isDailyOpen(issue) && dueOf(issue, zone)?.let { it.day < todayIso } == true }
+        .sortedWith(dailyOrder(zone, projectOrder))
 }
 
 /** Open issues due on [day], in Daily's row order. */
-fun dayOpenIssues(issues: List<Issue>, day: LocalDate, projectOrder: List<String>): List<Issue> {
+fun dayOpenIssues(issues: List<Issue>, day: LocalDate, zone: ZoneId, projectOrder: List<String>): List<Issue> {
     val dayIso = isoDay(day)
     return issues
-        .filter { it.dueDate == dayIso && isDailyOpen(it) }
-        .sortedWith(dailyOrder(projectOrder))
+        .filter { dueOf(it, zone)?.day == dayIso && isDailyOpen(it) }
+        .sortedWith(dailyOrder(zone, projectOrder))
 }
 
 /** Done issues due on [day], in Daily's row order. Canceled issues never appear in Daily. */
-fun dayCompletedIssues(issues: List<Issue>, day: LocalDate, projectOrder: List<String>): List<Issue> {
+fun dayCompletedIssues(issues: List<Issue>, day: LocalDate, zone: ZoneId, projectOrder: List<String>): List<Issue> {
     val dayIso = isoDay(day)
     return issues
-        .filter { it.dueDate == dayIso && it.status == IssueStatus.Done.wire }
-        .sortedWith(dailyOrder(projectOrder))
+        .filter { dueOf(it, zone)?.day == dayIso && it.status == IssueStatus.Done.wire }
+        .sortedWith(dailyOrder(zone, projectOrder))
 }
 
 /**
  * Open issues per ISO day (`YYYY-MM-DD`), the work that fills each day's glass in the calendar.
  * Open overdue issues count on [today], so past days stay empty; done, canceled and undated issues never count.
  */
-fun openWorkByDay(issues: List<Issue>, today: LocalDate): Map<String, Int> {
+fun openWorkByDay(issues: List<Issue>, today: LocalDate, zone: ZoneId): Map<String, Int> {
     val todayIso = isoDay(today)
     val work = HashMap<String, Int>()
     for (issue in issues) {
-        val due = issue.dueDate
-        if (due.isNullOrEmpty() || !isDailyOpen(issue)) continue
-        val day = if (due < todayIso) todayIso else due
+        val due = dueOf(issue, zone)
+        if (due == null || !isDailyOpen(issue)) continue
+        val day = maxOf(due.day, todayIso)
         work[day] = (work[day] ?: 0) + 1
     }
     return work
@@ -265,12 +272,13 @@ fun buildDailyDayContent(
     today: LocalDate,
     grouping: DailyGrouping,
     showDone: Boolean,
+    zone: ZoneId,
 ): DailyDayContent {
     val projectOrder = projectsPersonalFirst(view, memberId).map { it.id }
-    val overdue = if (selectedDay == today) overdueIssues(issues, today, projectOrder) else emptyList()
-    val open = dayOpenIssues(issues, selectedDay, projectOrder)
+    val overdue = if (selectedDay == today) overdueIssues(issues, today, zone, projectOrder) else emptyList()
+    val open = dayOpenIssues(issues, selectedDay, zone, projectOrder)
     val groups = groupDailyOpenIssues(open, view, projectOrder, grouping, selectedDay, today, hasOverdue = overdue.isNotEmpty())
-    val completed = if (showDone) dayCompletedIssues(issues, selectedDay, projectOrder) else emptyList()
+    val completed = if (showDone) dayCompletedIssues(issues, selectedDay, zone, projectOrder) else emptyList()
     return DailyDayContent(overdue = overdue, groups = groups, completed = completed)
 }
 
