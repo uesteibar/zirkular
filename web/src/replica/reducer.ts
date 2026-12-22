@@ -44,6 +44,7 @@ export const KIND = {
   issueResumed: 'issue.resumed',
   issueDeleted: 'issue.deleted',
   issueRestored: 'issue.restored',
+  issueMoved: 'issue.moved',
   issueLinked: 'issue.linked',
   issueUnlinked: 'issue.unlinked',
   issueClaimed: 'issue.claimed',
@@ -290,6 +291,8 @@ function reduce(s: Replica, e: LogEvent): Replica {
       return issueDeleted(s, e)
     case KIND.issueRestored:
       return e.issue_key ? withHistory(issueRestored(s, p as IssueSlice), e.issue_key, e) : s
+    case KIND.issueMoved:
+      return e.issue_key ? withHistory(issueMoved(s, p as IssueSlice), e.issue_key, e) : s
     case KIND.issueLinked:
     case KIND.issueUnlinked:
       return onLink(s, e)
@@ -347,10 +350,14 @@ function issueCreated(s: Replica, e: LogEvent): Replica {
     ...(p.recurrence_id ? { recurrence_id: p.recurrence_id } : {}),
     ...(p.occurrence_at != null ? { occurrence_at: p.occurrence_at } : {}),
   }
-  const project = s.projects[issue.project_id]
-  const projects = project ? { ...s.projects, [project.id]: { ...project, next_number: Math.max(project.next_number, issue.number + 1) } } : s.projects
-  const created = { ...s, projects, issues: { ...s.issues, [key]: issue } }
+  const created = { ...s, projects: counted(s.projects, issue), issues: { ...s.issues, [key]: issue } }
   return withHistory({ ...created, mentions: describedMentions(created.mentions, e, key, issue.description) }, key, e)
+}
+
+/** The projects once `issue` has taken its number in its own. */
+function counted(projects: Replica['projects'], issue: Issue): Replica['projects'] {
+  const project = projects[issue.project_id]
+  return project ? { ...projects, [project.id]: { ...project, next_number: Math.max(project.next_number, issue.number + 1) } } : projects
 }
 
 /** The project goes with its epics, issues, their requests and their history. */
@@ -410,6 +417,11 @@ function issueRestored(s: Replica, slice: IssueSlice): Replica {
   const files = { ...s.files }
   for (const { seq: _seq, ...f } of slice.files ?? []) files[f.id] = toFile(f)
   return { ...s, issues: { ...s.issues, [issue.key]: issue }, requests, links, mentions, files }
+}
+
+/** An issue moved here from another project: all it brought, under a new key that used up a number. */
+function issueMoved(s: Replica, slice: IssueSlice): Replica {
+  return issueRestored({ ...s, projects: counted(s.projects, slice.issue) }, slice)
 }
 
 const sameLink = (a: IssueLink, b: IssueLink) => a.kind === b.kind && a.from === b.from && a.to === b.to

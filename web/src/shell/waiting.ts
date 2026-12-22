@@ -25,6 +25,7 @@ const NEWS_KINDS = new Set<string>([
   KIND.issueTextSettled,
   KIND.issueDeleted,
   KIND.issueRestored,
+  KIND.issueMoved,
   KIND.inboxMarked,
   KIND.requestCreated,
   KIND.requestAnswered,

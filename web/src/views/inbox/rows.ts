@@ -89,7 +89,7 @@ export function forYou(r: InboxRow): ForYou {
 }
 
 /** Rows come and go with what a member can see. */
-const VISIBILITY_KINDS = new Set<string>([KIND.issueDeleted, KIND.issueRestored, KIND.projectDeleted, KIND.projectRestored, KIND.projectAgentInvited, KIND.projectAgentRemoved, KIND.projectAgentAccess])
+const VISIBILITY_KINDS = new Set<string>([KIND.issueDeleted, KIND.issueRestored, KIND.issueMoved, KIND.projectDeleted, KIND.projectRestored, KIND.projectAgentInvited, KIND.projectAgentRemoved, KIND.projectAgentAccess])
 
 /** Whether an event from the log can change my rows, so they are fetched again. */
 export function touchesInbox(e: LogEvent, me: string): boolean {

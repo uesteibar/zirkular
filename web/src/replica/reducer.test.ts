@@ -196,6 +196,18 @@ describe('restores', () => {
     expect(r.mentions).toEqual([{ from: 'ZIR-2', to: 'ZIR-9', comment_id: null, actor: 'u1', at: 1_004 }])
   })
 
+  it('a moved issue arrives under its new key with what it took, and takes the project’s next number', () => {
+    const brought = slice('ZIR-5')
+    const moved = { from: 'ZIR-7', root: 'ZIR-7', ...brought, issue: { ...brought.issue, number: 5 } }
+    const before = applyEvent(EMPTY_REPLICA, ev('project.created', project))
+    const r = applyEvent(before, ev('issue.moved', moved, { issue_key: 'ZIR-5' }))
+    expect(issue(r, 'ZIR-5')).toEqual({ ...moved.issue, claim: null })
+    expect(r.requests['r1']).toEqual({ ...request, issue_key: 'ZIR-5' })
+    expect(r.links).toEqual([{ kind: 'blocks', from: 'ZIR-5', to: 'ZIR-9' }])
+    expect(r.history['ZIR-5']?.map((e) => e.kind)).toEqual(['issue.moved'])
+    expect(r.projects['p1']?.next_number).toBe(6)
+  })
+
   it('an epic comes back as it was', () => {
     const epic = { id: 'e1', project_id: 'p1', name: 'Board', description: 'Columns', created_at: 950, archived: false }
     expect(applyEvent(EMPTY_REPLICA, ev('epic.restored', epic)).epics).toEqual({ e1: epic })
@@ -224,6 +236,7 @@ describe('restores', () => {
 describe('isKnownKind', () => {
   it.each([
     'issue.restored',
+    'issue.moved',
     'epic.restored',
     'project.restored',
     'request.reopened',

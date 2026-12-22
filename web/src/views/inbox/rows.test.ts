@@ -164,6 +164,7 @@ describe('touchesInbox', () => {
     ['a description that settled with me in it', ev(KIND.issueTextSettled, { field: 'description', mentions: [me] })],
     ['an issue deleted', ev(KIND.issueDeleted)],
     ['an issue restored', ev(KIND.issueRestored)],
+    ['an issue moved here from another project', ev(KIND.issueMoved)],
     ['a project deleted', ev(KIND.projectDeleted)],
     ['an agent’s access changed', ev(KIND.projectAgentAccess)],
   ])('refetches on %s', (_, e) => expect(touchesInbox(e, me)).toBe(true))
