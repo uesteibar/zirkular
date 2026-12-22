@@ -2,6 +2,9 @@ package com.uesteibar.zirkular.ui.issue
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,20 +23,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -80,6 +85,7 @@ internal fun SentenceText(parts: List<Part>, at: Long?, ctx: IssueContext, modif
     }
 }
 
+private val Part.isInline get() = isChip || this is Part.Status || this is Part.Person
 private val Part.isChip get() = this is Part.Label || (this is Part.Issue && title != null)
 
 @Composable
@@ -88,10 +94,14 @@ private fun Flow(parts: List<Part>, time: String?, ctx: IssueContext, chipRoom: 
     val nav by rememberUpdatedState(ctx.nav)
     val strong = SpanStyle(color = c.t1, fontWeight = FontWeight.Medium)
     val named = SpanStyle(color = c.t2)
-    val text = remember(parts, time, c.isDark) {
+    val links = remember(parts, time, c.isDark) { mutableListOf<TextLink>() }
+    val text = remember(links) {
         buildAnnotatedString {
-            fun link(opens: () -> Unit, block: AnnotatedString.Builder.() -> Unit) =
-                withLink(LinkAnnotation.Clickable("opens", TextLinkStyles(strong)) { opens() }) { block() }
+            fun link(opens: () -> Unit, block: AnnotatedString.Builder.() -> Unit) {
+                val start = length
+                withStyle(strong) { block() }
+                links += TextLink(start, length, opens)
+            }
             parts.forEachIndexed { i, part ->
                 when (part) {
                     is Part.Quiet -> append(part.text)
@@ -117,8 +127,47 @@ private fun Flow(parts: List<Part>, time: String?, ctx: IssueContext, chipRoom: 
             if (time != null) append(" ·$NBSP$time")
         }
     }
-    BasicText(text, modifier, style = Zk.type.secondary.copy(color = c.t3), inlineContent = inlineOf(parts, ctx.r, chipRoom))
+    val placed = remember { PlacedText() }
+    BasicText(
+        text,
+        modifier.opensLinks(text, links, placed),
+        style = Zk.type.secondary.copy(color = c.t3),
+        inlineContent = if (parts.any { it.isInline }) inlineOf(parts, ctx.r, chipRoom) else emptyMap(),
+        onTextLayout = { placed.layout = it },
+    )
 }
+
+/** Words of a sentence that open something. */
+private class TextLink(val start: Int, val end: Int, val open: () -> Unit)
+
+private class PlacedText {
+    var layout: TextLayoutResult? = null
+}
+
+/**
+ * Opens the link under a tap, and tells TalkBack about the links of the text. A `LinkAnnotation` in the drawn text
+ * would do both, but gives each link a layer of its own: with a long history, that halves the speed of the page.
+ */
+private fun Modifier.opensLinks(text: AnnotatedString, links: List<TextLink>, placed: PlacedText): Modifier =
+    if (links.isEmpty()) this
+    else semantics {
+        this.text = buildAnnotatedString {
+            append(text)
+            links.forEach { link -> addLink(LinkAnnotation.Clickable("opens") { link.open() }, link.start, link.end) }
+        }
+    }.pointerInput(links) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            // The end counts too: the right half of a chip or of a last letter is nearer to it than to the start.
+            val at = placed.layout?.getOffsetForPosition(down.position) ?: return@awaitEachGesture
+            val link = links.firstOrNull { at in it.start..it.end } ?: return@awaitEachGesture
+            down.consume()
+            waitForUpOrCancellation()?.let {
+                it.consume()
+                link.open()
+            }
+        }
+    }
 
 private fun slot(part: Int) = "part$part"
 
