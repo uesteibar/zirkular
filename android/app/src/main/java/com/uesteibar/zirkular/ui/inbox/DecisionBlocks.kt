@@ -1384,13 +1384,20 @@ fun WordDiffText(before: String, after: String, modifier: Modifier = Modifier) {
     DiffPiecesText(pieces, Zk.type.body.copy(fontSize = 15.sp, lineHeight = 23.sp), modifier)
 }
 
+private const val THIN_SPACE = "\u2009"
+
 /** The marks of a diff: what was added highlighted, what was removed struck through. */
 @Composable
 fun DiffPiecesText(pieces: List<DiffPiece>, style: TextStyle, modifier: Modifier = Modifier) {
     val c = Zk.colors
     val annotated = remember(pieces, c.isDark) {
         buildAnnotatedString {
+            var previous: DiffPiece? = null
             for (p in pieces) {
+                // A replacement reads removed then added: keep the two words apart, as the web's margin does.
+                val replaced = previous?.takeIf { it.op == DiffOp.Del && p.op == DiffOp.Add }
+                if (replaced != null && !replaced.text.endsWith('\n')) append(THIN_SPACE)
+                previous = p
                 when (p.op) {
                     DiffOp.Same -> withStyle(SpanStyle(color = c.t2)) { append(p.text) }
                     DiffOp.Del -> withStyle(SpanStyle(color = c.t4, textDecoration = TextDecoration.LineThrough)) { append(p.text) }
