@@ -1226,8 +1226,10 @@ async fn a_description_edit_reads_as_a_diff_in_the_history_and_in_the_feed() {
             &ana,
             "POST",
             "/api/issues",
-            Some(json!({"project": project, "title": "Ship it", "description": "Old.",
-                "assignee_id": forge_id})),
+            Some(
+                json!({"project": project, "title": "Ship it", "description": "Old.",
+                "assignee_id": forge_id}),
+            ),
         )
         .await;
     let key = made["issue"]["key"].as_str().unwrap().to_string();
