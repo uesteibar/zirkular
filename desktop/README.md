@@ -27,9 +27,22 @@ The page comes from the server you choose. The web app is the only interface.
   - macOS: the menu bar at the top of the screen
 - The same menu has Back (Alt+Left), Reload (Ctrl+R) and Quit (Ctrl+Q); macOS uses ⌘.
 
+## Notifications
+
+- While the app is open, also minimized, what needs you shows as a system notification: one per issue.
+- A click opens the request, or else the issue. Reading it anywhere takes it down.
+- On by default. Turn them off on your Profile page: **Notifications on this computer**.
+- Nothing shows while the app is closed, and a new start does not repeat what was missed.
+- Sign-out, **Change server…** and quit take them all down.
+- Linux: needs a notification service (mako, dunst, your desktop's own).
+  - Whether a click also brings the window forward is up to the service and the compositor.
+- macOS: allow them when asked. Later: System Settings, Notifications, Zirkular.
+  - Only the built app can show them, not `just desktop-dev`.
+
 ## Where it keeps things
 
-- Linux: `~/.config/com.uesteibar.zirkular.desktop/` (address, window size) and
+- Linux: `~/.config/com.uesteibar.zirkular.desktop/` (address, window size, notification
+  switch) and
   `~/.local/share/com.uesteibar.zirkular.desktop/` (sign-in and site data)
 - macOS: under `~/Library`, in folders named `com.uesteibar.zirkular.desktop`
 - Delete them to start over.
@@ -43,5 +56,4 @@ The page comes from the server you choose. The web app is the only interface.
   `misc:focus_on_activate = true` (Omarchy's default). Sway does not.
 - Downloads go to the Downloads folder without a notice.
 - No zoom shortcuts: Tauri's would need the server's page to call into the app.
-- No notifications yet.
 - No auto-update, tray icon or offline use.
