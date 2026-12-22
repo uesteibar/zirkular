@@ -17,16 +17,18 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import kotlin.math.roundToInt
 
-/** Room for what is over the page, such as its header. */
-private const val SPARE = 4
+/** How many steps the page takes to scroll by a screen. */
+private const val STEPS = 4
 
 /**
- * The part of a list to draw when [above] pixels of it are over the top of a [screen]. It goes by whole screens, so it
- * changes once for each one scrolled.
+ * The part of a list to draw when [above] pixels of it are over the top of a [screen]. It goes by steps, so that a scroll
+ * draws a few items now and then, and not some in each frame or a whole screen of them in one. A step more at each end
+ * is room for what is over the page, such as its header.
  */
 internal fun drawnPart(above: Int, screen: Int): IntRange {
-    val first = above.floorDiv(screen) * screen
-    return first - screen / SPARE..first + 2 * screen + screen / SPARE
+    val step = screen / STEPS + 1
+    val first = above.floorDiv(step) * step
+    return first - step..first + screen + 2 * step
 }
 
 /**
