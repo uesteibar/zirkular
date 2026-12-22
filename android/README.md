@@ -67,6 +67,20 @@ calls about the account itself (`Credentials.account`): the server answers 404 t
 - **App icon:** a long press lists up to three workspaces, the open one first and then by last use, and *New issue*:
   launchers show four rows (`shortcuts/`).
 
+## Pulse
+
+What happened in the open workspace, in sentences. The server writes every word (`GET /api/pulse`); the phone only
+lays them out.
+
+- **The page** (`ui/pulse/`): `Sentence` puts pictures and tappable words in one flowing text. The headline's period,
+  members and projects open a list; members and projects take several.
+- **The rules** (`pulse/PulseRules.kt`) are the web's (`web/src/views/pulse/`): what a tap picks, what is asked for,
+  how a time is said.
+- **The data** (`PulseStore`): the last answer and the picks are kept per server, member and workspace, so the page
+  opens at once and offline. An answer to an older question never replaces a newer one. The page asks again when the
+  workspace changes, at most every 5 seconds. Sign out removes the answers.
+- **An older server** has no Pulse and answers 404: the page says *Pulse needs a newer server.*
+
 ## Push
 
 A push says an agent needs you. FCM carries it, sealed for this phone (RFC 8291, `aes128gcm`), so Google sees
@@ -113,7 +127,8 @@ states, in light and dark.
 - **Choosing:**
   - `ZkChip` and `ZkChipTray`
   - `ZkPopoverMenu`, anchored to the control that opens it
-  - `ZkPickerCard`, a searchable list with a check
+  - `ZkPickerCard`, a searchable list with a check. `ZkPickerCheckRow` is its row for choosing several
+  - `ZkListSheet`, a bottom card with a title and a long list
   - `DueDatePickerCard` (`ui/pickers`), a calendar with `TimeRuler` for an optional time
   - `ZkSheet`, a bottom sheet with a header and a send button
   - `ZkConfirmSheet`, a small card at the bottom that asks one thing

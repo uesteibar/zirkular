@@ -52,12 +52,14 @@ import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkIconCluster
+import com.uesteibar.zirkular.ui.components.ZkListSheet
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
 import com.uesteibar.zirkular.ui.components.ZkOfflineBanner
 import com.uesteibar.zirkular.ui.components.ZkOfflineState
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
+import com.uesteibar.zirkular.ui.components.ZkPickerCheckRow
 import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkPillTab
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
@@ -393,6 +395,9 @@ private fun Pill() {
 private fun Overlays() {
     var popover by rememberSaveable { mutableStateOf(false) }
     var picker by rememberSaveable { mutableStateOf(false) }
+    var several by rememberSaveable { mutableStateOf(false) }
+    var checked by rememberSaveable { mutableStateOf(listOf(IssueStatus.InProgress)) }
+    var list by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf(false) }
     var confirm by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -411,6 +416,10 @@ private fun Overlays() {
             }
         }
         ZkButton("Picker", onClick = { picker = true }, kind = ZkButtonKind.Secondary)
+        ZkButton("Several", onClick = { several = true }, kind = ZkButtonKind.Secondary)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        ZkButton("List", onClick = { list = true }, kind = ZkButtonKind.Secondary)
         ZkButton("Sheet", onClick = { sheet = true }, kind = ZkButtonKind.Secondary)
         ZkButton("Confirm", onClick = { confirm = true }, kind = ZkButtonKind.Secondary)
     }
@@ -435,6 +444,16 @@ private fun Overlays() {
         items(IssueStatus.entries.filter { it.label.contains(query, ignoreCase = true) }) { s ->
             ZkPickerRow(s.label, onClick = { status = s; picker = false }, selected = s == status, leading = { StatusGlyph(s) })
         }
+    }
+
+    ZkPickerCard(visible = several, title = "Statuses", onDismiss = { several = false }, query = "", onQueryChange = {}, searchable = false) {
+        items(IssueStatus.entries) { s ->
+            ZkPickerCheckRow(s.label, s in checked, onClick = { checked = if (s in checked) checked - s else checked + s }) { StatusGlyph(s) }
+        }
+    }
+
+    ZkListSheet(visible = list, onDismiss = { list = false }, title = "Statuses") {
+        items(IssueStatus.entries) { s -> ZkPickerRow(s.label, onClick = { list = false }, leading = { StatusGlyph(s) }) }
     }
 
     ZkSheet(
