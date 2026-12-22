@@ -72,6 +72,7 @@ internal fun RequestCard(r: AgentRequest, ends: LineEnds, ctx: IssueContext, nam
             ) {
                 AskHeader(listOf(r), stand.label, stand.icon, waiting = stand == RequestStand.Waiting, ctx, names)
                 ZkText(r.title, style = activityBody.copy(fontWeight = FontWeight.SemiBold), maxLines = Int.MAX_VALUE)
+                Opening(r, ctx)
                 if (stand == RequestStand.Waiting) Waiting(r, ctx) else Ended(r, ctx, names)
             }
         }
@@ -131,12 +132,17 @@ private fun StandChip(label: String, icon: ImageVector, waiting: Boolean) {
     }
 }
 
-/** What an open request asks for, and the way to answer it when it waits for the reader. */
+/** How the request starts. An answer says little without it. */
+@Composable
+private fun Opening(r: AgentRequest, ctx: IssueContext) {
+    val opening = remember(r, ctx.r.members, ctx.r.projects) { openingText(r)?.let { mentionPlainText(it, ctx.r) }.orEmpty() }
+    if (opening.isNotEmpty()) ZkText(opening, style = activityBody, color = Zk.colors.t2, maxLines = OPENING_LINES)
+}
+
+/** What the agent of an open request would pick, and the way to answer it when it waits for the reader. */
 @Composable
 private fun Waiting(r: AgentRequest, ctx: IssueContext) {
     val c = Zk.colors
-    val opening = remember(r, ctx.r.members, ctx.r.projects) { openingText(r)?.let { mentionPlainText(it, ctx.r) }.orEmpty() }
-    if (opening.isNotEmpty()) ZkText(opening, style = activityBody, color = c.t2, maxLines = OPENING_LINES)
     Recommended(r)
     if (r.to == ctx.me) {
         Box(
