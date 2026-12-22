@@ -3,7 +3,7 @@
 use super::{required, Decision, Place, Who};
 use crate::error::{Error, Result};
 use crate::events::{
-    self, Change, WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved,
+    self, Change, MemberJoined, WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved,
     WorkspaceRoleChanged, WorkspaceUpdated,
 };
 use crate::model::{Kind, MemberId, Membership, NewEvent, WorkspaceRole};
@@ -11,7 +11,7 @@ use crate::store::Tx;
 use crate::workspace;
 
 /// The owners a workspace has now.
-fn owners(tx: &mut dyn Tx, workspace: &str) -> Result<Vec<MemberId>> {
+pub(super) fn owners(tx: &mut dyn Tx, workspace: &str) -> Result<Vec<MemberId>> {
     Ok(tx
         .memberships(workspace)?
         .into_iter()
@@ -101,6 +101,26 @@ pub(super) fn create_workspace(
         events: vec![created, owner],
         ..Decision::default()
     })
+}
+
+/// The workspace of their own a new human account gets, named after the person.
+pub(super) fn own_workspace(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    member: &MemberJoined,
+) -> Result<Vec<NewEvent>> {
+    let taken = tx.workspaces()?;
+    let payload = WorkspaceCreated {
+        id: workspace::new_id(),
+        name: member.name.clone(),
+        slug: workspace::own_slug(&member.name, |slug| taken.iter().any(|w| w.slug == slug)),
+    };
+    let created = who
+        .event(now, events::WORKSPACE_CREATED, &payload)?
+        .in_workspace(&payload.id);
+    let owner = member_added(tx, who, now, &payload.id, &member.id, Kind::Human)?;
+    Ok(vec![created, owner])
 }
 
 pub(super) fn update_workspace(

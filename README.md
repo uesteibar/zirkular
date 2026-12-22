@@ -40,6 +40,7 @@ just build                                     # web app, then the binary with i
 - 🔗 Put it behind your own HTTPS route, and set `ZIRKULAR_PUBLIC_URL` to that address so invite links point there.
 - 📁 Data lives in `~/.local/share/zirkular` (one SQLite file). `--home` or `$ZIRKULAR_HOME` changes it.
 - 👥 Invite more people with `zirkular invite` or **Members → Invite human**. With several workspaces, `--workspace <slug>` says which one.
+- 🏠 Everyone who gets an account also gets a workspace of their own, next to the one that invited them. `zirkular user create --workspace <slug>` puts a person in that one and makes no other.
 - 🚪 `zirkular end-account <id or email>` ends an account for good, in every workspace.
 - 🩺 `zirkular doctor` checks the data directory and the database.
 

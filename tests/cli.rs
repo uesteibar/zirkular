@@ -4,6 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
+use zirkular::store::Store;
 
 fn zirkular(home: &std::path::Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_zirkular"))
@@ -191,13 +192,36 @@ fn create_user(home: &std::path::Path, name: &str, more: &[&str]) -> Value {
 }
 
 #[test]
+fn a_human_the_operator_creates_has_a_workspace_of_their_own_unless_one_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    zirkular(home, &["init"], None);
+    let created = [
+        // The first human of an instance takes the workspace it starts with.
+        ("Ana", vec![], "zirkular", "owner"),
+        ("Bo", vec![], "bo", "owner"),
+        ("Cy", vec!["--workspace", "zirkular"], "zirkular", "member"),
+    ];
+    for (name, more, slug, role) in created {
+        let member = create_user(home, name, &more);
+        let store = zirkular::store::SqliteStore::open(&home.join("zirkular.db")).unwrap();
+        let mine = store.workspaces_of(member["id"].as_str().unwrap()).unwrap();
+        let mine: Vec<_> = (mine.iter())
+            .map(|w| (w.slug.as_str(), w.role.as_str()))
+            .collect();
+        assert_eq!(mine, [(slug, role)], "{name}");
+    }
+}
+
+#[test]
 fn the_operator_ends_an_account_by_id_or_email_and_never_the_last_owners() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     zirkular(home, &["init"], None);
     create_user(home, "Ana", &[]);
-    let bo = create_user(home, "Bo", &[]);
-    create_user(home, "Cy", &[]);
+    let there = ["--workspace", "zirkular"];
+    let bo = create_user(home, "Bo", &there);
+    create_user(home, "Cy", &there);
 
     let ended = answer(home, &["end-account", bo["id"].as_str().unwrap()], None);
     assert_eq!(ended["id"], bo["id"]);

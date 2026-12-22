@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::workspaces::{mine, remove};
@@ -137,9 +137,9 @@ async fn accept_invite(
     let body =
         match (body, me) {
             (Ok(None), Some(me)) => {
-                join(&state, &me, CodeKind::Invite, code).await?;
+                let workspace = join(&state, &me, CodeKind::Invite, code).await?.slug;
                 let me = Me::load(&state, me).await?;
-                return Ok((StatusCode::CREATED, Json(me)).into_response());
+                return Ok((StatusCode::CREATED, Json(Landed { me, workspace })).into_response());
             }
             (Ok(None), None) => return Err(Error::Invalid(
                 "a new account needs a JSON body with name, email and password; someone who has \
@@ -154,16 +154,37 @@ async fn accept_invite(
         email,
         password,
     } = json_body(body)?;
-    let (member, secret) = as_system(&state, move |store| {
+    let new = as_system(&state, move |store| {
         access::accept_invite(store, &code, &name, &email, &password)
     })
     .await?;
+    signed_in(&state, &headers, new).await
+}
+
+/// Who came in to a workspace, and the slug of the one to open first.
+#[derive(Serialize)]
+struct Landed {
+    #[serde(flatten)]
+    me: Me,
+    workspace: String,
+}
+
+/// The answer to whoever just got an account: who they are, and their session.
+async fn signed_in(
+    state: &AppState,
+    headers: &HeaderMap,
+    (member, secret): (Member, String),
+) -> Result<Response> {
+    let me = Me::load(state, member).await?;
+    // The oldest: an invitee's own workspace is made after the one that invites.
+    let workspace = (me.workspaces.first()).map_or_else(String::new, |w| w.slug.clone());
     let cookie = session_cookie(
         &secret,
         crate::auth::SESSION_TTL_MS / 1000,
-        is_https(&headers),
+        is_https(headers),
     );
-    Ok((StatusCode::CREATED, [(SET_COOKIE, cookie)], Json(member)).into_response())
+    let landed = Json(Landed { me, workspace });
+    Ok((StatusCode::CREATED, [(SET_COOKIE, cookie)], landed).into_response())
 }
 
 // ---- connect codes ----

@@ -277,7 +277,7 @@ pub(super) fn reopen_request(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::{hashed, payload_id, Team, T0};
+    use super::super::fixtures::{payload_id, Team, T0};
     use super::RESTORE_WINDOW_MS;
     use crate::apply::fixtures::ByKey;
     use crate::model::{
@@ -587,23 +587,19 @@ mod tests {
     fn what_another_workspace_deleted_restores_like_something_that_never_was() {
         let team = Team::new();
         let human = team.human();
-        let code = hashed("elsewhere");
         let home = Command::CreateWorkspace {
             name: "Home".into(),
             slug: "home".into(),
         };
         team.run(&human, home, T0).unwrap();
-        let invite = Command::CreateInvite {
-            code_hash: code.clone(),
-        };
-        team.run_in(&human, "home", invite, T0).unwrap();
-        let join = Command::AcceptInvite {
-            code_hash: code,
+        let join = Command::JoinHuman {
             name: "Kim".into(),
             email: "kim@example.com".into(),
+            role: None,
             password_hash: "x".into(),
         };
-        let kim = Actor::Member(payload_id(&team.run(&Actor::System, join, T0).unwrap()[0]));
+        let joined = team.run_in(&Actor::System, "home", join, T0).unwrap();
+        let kim = Actor::Member(payload_id(&joined[0]));
 
         let key = team.issue.clone();
         let project_id = team

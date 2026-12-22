@@ -401,7 +401,8 @@ mod tests {
             "long enough",
         )
         .unwrap();
-        let from_bo = create_invite(&store, &Actor::Member(bo.id.clone()), None).unwrap();
+        let from_bo =
+            create_invite(&store, &Actor::Member(bo.id.clone()), Some("zirkular")).unwrap();
         let from_operator = create_invite(&store, &Actor::System, None).unwrap();
         apply(&store, &ana, Command::RemoveMember { member: bo.id }).unwrap();
 

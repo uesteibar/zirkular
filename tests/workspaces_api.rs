@@ -9,7 +9,7 @@ use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use zirkular::apply::apply;
+use zirkular::apply::apply_to;
 use zirkular::auth;
 use zirkular::model::{Actor, Command};
 use zirkular::server::{router, SESSION_COOKIE};
@@ -116,7 +116,26 @@ impl Client {
         events
     }
 
-    /// A new human, through an invite to `workspace`.
+    /// A new human the operator puts in `workspace` and in no other.
+    async fn member(&self, workspace: &str, name: &str) -> Client {
+        let email = format!("{}@example.com", name.to_lowercase());
+        let join = Command::JoinHuman {
+            name: name.into(),
+            email: email.clone(),
+            role: None,
+            password_hash: auth::hash_password(PASSWORD).unwrap(),
+        };
+        apply_to(&*self.store, &Actor::System, Some(workspace), join).unwrap();
+        self.login(&email).await
+    }
+
+    async fn login(&self, email: &str) -> Client {
+        let body = json!({"email": email, "password": PASSWORD});
+        let res = self.visitor().send("POST", "/api/login", Some(body)).await;
+        self.with(session(&res))
+    }
+
+    /// A new human, through an invite to `workspace`: it is not their only one.
     async fn invite(&self, workspace: &str, name: &str) -> Client {
         let made = self
             .make(&format!("/api/invites?workspace={workspace}"), json!({}))
@@ -134,9 +153,7 @@ impl Client {
             )
             .await;
         assert_eq!(res.status(), StatusCode::CREATED);
-        let cookie = res.headers()[header::SET_COOKIE].to_str().unwrap();
-        let (_, secret) = cookie.split(';').next().unwrap().split_once('=').unwrap();
-        self.with(Credential::Cookie(secret.into()))
+        self.with(session(&res))
     }
 
     async fn connect_code(&self, workspace: &str) -> Value {
@@ -162,6 +179,13 @@ impl Client {
     }
 }
 
+/// The session an answer starts.
+fn session(res: &axum::response::Response) -> Credential {
+    let cookie = res.headers()[header::SET_COOKIE].to_str().unwrap();
+    let (_, secret) = cookie.split(';').next().unwrap().split_once('=').unwrap();
+    Credential::Cookie(secret.into())
+}
+
 fn text(value: &Value) -> String {
     value
         .as_str()
@@ -184,28 +208,7 @@ async fn ada() -> Client {
         store: Arc::new(SqliteStore::open_in_memory().unwrap()),
         credential: Credential::None,
     };
-    let email = "ada@example.com";
-    apply(
-        &*nobody.store,
-        &Actor::System,
-        Command::JoinHuman {
-            name: "Ada".into(),
-            email: email.into(),
-            role: None,
-            password_hash: auth::hash_password(PASSWORD).unwrap(),
-        },
-    )
-    .unwrap();
-    let res = nobody
-        .send(
-            "POST",
-            "/api/login",
-            Some(json!({"email": email, "password": PASSWORD})),
-        )
-        .await;
-    let cookie = res.headers()[header::SET_COOKIE].to_str().unwrap();
-    let (_, secret) = cookie.split(';').next().unwrap().split_once('=').unwrap();
-    nobody.with(Credential::Cookie(secret.into()))
+    nobody.member("zirkular", "Ada").await
 }
 
 /// Two workspaces of Ada's, each with a project, a label and an issue. Bob is
@@ -224,7 +227,7 @@ async fn world() -> World {
     let ada = ada().await;
     ada.make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
         .await;
-    let bob = ada.invite("home", "Bob").await;
+    let bob = ada.member("home", "Bob").await;
     let zed = ada.connect("zirkular", "Zed").await;
     let kit = ada.connect("zirkular", "Kit").await;
     let code = ada.connect_code("home").await;
@@ -265,6 +268,42 @@ async fn whoever_makes_a_workspace_owns_it_and_has_a_personal_project_in_it() {
     let projects = ada.read("/api/projects").await;
     assert_eq!(all(&projects, "workspace"), ["home", "zirkular"]);
     assert_eq!(all(&projects, "owner_id"), [ada.id().await, ada.id().await]);
+}
+
+#[tokio::test]
+async fn an_accepted_invite_says_where_to_land_and_lists_the_persons_own_workspace_too() {
+    let ada = ada().await;
+    ada.make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
+        .await;
+    let accept = |code: &Value| format!("/api/invites/{}/accept", text(code));
+    let invite = ada.make("/api/invites?workspace=home", json!({})).await;
+    let new = json!({"name": "Bob Ray", "email": "bob@example.com", "password": PASSWORD});
+    let bob = ada.visitor().make(&accept(&invite["code"]), new).await;
+
+    assert_eq!(bob["name"], "Bob Ray");
+    assert_eq!(bob["workspace"], "home");
+    let mine = (bob["workspaces"].as_array().unwrap().iter())
+        .map(|w| (text(&w["slug"]), text(&w["name"]), text(&w["role"])))
+        .collect::<Vec<_>>();
+    let row = |slug: &str, name: &str, role: &str| (slug.into(), name.into(), role.into());
+    assert_eq!(
+        mine,
+        [
+            row("home", "Home", "member"),
+            row("bob-ray", "Bob Ray", "owner")
+        ]
+    );
+
+    // Someone with an account lands there too, and gets no other.
+    let eve = ada.invite("zirkular", "Eve").await;
+    let invite = ada.make("/api/invites?workspace=home", json!({})).await;
+    let (status, joined) = eve.call("POST", &accept(&invite["code"]), None).await;
+    assert_eq!(status, StatusCode::CREATED, "{joined}");
+    assert_eq!(joined["workspace"], "home");
+    assert_eq!(
+        all(&joined["workspaces"], "slug"),
+        ["eve", "home", "zirkular"]
+    );
 }
 
 #[tokio::test]

@@ -21,9 +21,9 @@ use http_body_util::BodyExt;
 use proptest::prelude::*;
 use serde_json::{json, Value};
 use tower::ServiceExt;
+use zirkular::apply::apply_to_in;
 use zirkular::apply::queue::{ANSWERED as HELD_ANSWER, HOLD_MS};
 use zirkular::apply::restore::RESTORE_WINDOW_MS;
-use zirkular::apply::{apply_in, apply_to_in};
 use zirkular::attachments::{self, Attachment};
 use zirkular::auth::hash_secret;
 use zirkular::decision::{self, attachment_uses};
@@ -38,7 +38,7 @@ use zirkular::model::{
 };
 use zirkular::push::payload::{Message, Open};
 use zirkular::push::{notify, quiet};
-use zirkular::store::{IssueFilter, Snapshot, SqliteStore, Store, Viewer};
+use zirkular::store::{IssueFilter, Snapshot, SqliteStore, Store, Tx, Viewer};
 use zirkular::Error;
 
 const CASES: u32 = 256;
@@ -2028,12 +2028,31 @@ impl Trail {
     }
 }
 
+/// A command in a run in one workspace. Someone who came in with an invite also
+/// has a workspace of their own, so what they do says that it is not there.
+fn apply_here(
+    tx: &mut dyn Tx,
+    actor: &Actor,
+    command: &Command,
+    now: i64,
+) -> Result<Vec<Event>, Error> {
+    let here = tx.workspaces()?.remove(0);
+    let elsewhere = match actor {
+        Actor::Member(id) => tx.workspaces_of(id)?.iter().any(|w| w.id != here.id),
+        Actor::System => false,
+    };
+    // Whoever redeems a code is not in its workspace yet.
+    let named = elsewhere && !matches!(command, Command::JoinWorkspace { .. });
+    apply_to_in(tx, actor, named.then_some(&here.slug), command, now)
+}
+
 /// The read model of a run in one workspace, where a member who left it is as
-/// gone as one whose account ended.
+/// gone as one whose account ended, and an invitee's own workspace is left out.
 fn world_of(store: &SqliteStore) -> Snapshot {
     let mut world = store.snapshot().unwrap();
-    let workspace = &store.workspaces().unwrap()[0].id;
-    for left in store.memberships(workspace).unwrap() {
+    let here = &store.workspaces().unwrap()[0];
+    world.projects.retain(|p| p.workspace_id == here.id);
+    for left in store.memberships(&here.id).unwrap() {
         let member = world.members.iter_mut().find(|m| m.id == left.member_id);
         let member = member.unwrap();
         member.revoked_at = member.revoked_at.or(left.ended_at);
@@ -2065,7 +2084,7 @@ fn execute<'a>(
         .command
         .resolve(world_before, log, &codes, &actor, &format!("step {index}"));
     let now = clock(steps, index);
-    let result = store.transact(&mut |tx| apply_in(tx, &actor, &command, now));
+    let result = store.transact(&mut |tx| apply_here(tx, &actor, &command, now));
     Outcome {
         step: step.clone(),
         actor,
@@ -2558,7 +2577,7 @@ proptest! {
                 .command
                 .resolve(&before.1, &before.0, &before.2 .0, &actor, "late");
             let aborted = store.transact(&mut |tx| {
-                apply_in(tx, &actor, &command, 1)?;
+                apply_here(tx, &actor, &command, 1)?;
                 Err(Error::Internal("abort after writing".into()))
             });
             prop_assert!(aborted.is_err());
@@ -2857,7 +2876,7 @@ proptest! {
                 let command = Command::AnswerRequest { id: request.id.clone(), answer };
                 let mut result = None;
                 let _ = store.transact(&mut |tx| {
-                    result = Some(apply_in(tx, &actor, &command, now));
+                    result = Some(apply_here(tx, &actor, &command, now));
                     Err(Error::Internal("roll back".into()))
                 });
                 result.unwrap()
@@ -3220,13 +3239,13 @@ proptest! {
                 .collect();
             let patch = IssuePatch { description: Some(format!("text {}", tokens.join(" "))), ..IssuePatch::default() };
             let command = Command::UpdateIssue { key: issue.clone(), patch };
-            let _ = store.transact(&mut |tx| apply_in(tx, &editor, &command, now));
+            let _ = store.transact(&mut |tx| apply_here(tx, &editor, &command, now));
             if *settle_after {
-                let _ = store.transact(&mut |tx| apply_in(tx, &Actor::System, &Command::SettleText, now));
+                let _ = store.transact(&mut |tx| apply_here(tx, &Actor::System, &Command::SettleText, now));
             }
         }
         now += zirkular::apply::SETTLE_MS + 1;
-        let settle = |store: &SqliteStore, at: i64| store.transact(&mut |tx| apply_in(tx, &Actor::System, &Command::SettleText, at));
+        let settle = |store: &SqliteStore, at: i64| store.transact(&mut |tx| apply_here(tx, &Actor::System, &Command::SettleText, at));
         settle(&store, now).unwrap();
         prop_assert!(settle(&store, now).unwrap().is_empty(), "settled twice");
 
@@ -3450,7 +3469,7 @@ proptest! {
             let id = IssueId::new(project_id, key);
             let run_as = |member: &str, command: Command| {
                 let actor = Actor::Member(member.into());
-                store.transact(&mut |tx| apply_in(tx, &actor, &command, now))
+                store.transact(&mut |tx| apply_here(tx, &actor, &command, now))
             };
             let naming = IssueDraft {
                 project_id: project_id.clone(),
@@ -3579,7 +3598,7 @@ proptest! {
                 let mark = InboxMark::asked(&issue.key, head, head);
                 let archive = Command::MarkInbox { marks: vec![mark] };
                 let as_human = Actor::Member(human.id.clone());
-                store.transact(&mut |tx| apply_in(tx, &as_human, &archive, now)).unwrap();
+                store.transact(&mut |tx| apply_here(tx, &as_human, &archive, now)).unwrap();
                 prop_assert!(store.inbox(&human.id).unwrap().iter().all(|r| r.issue_key != issue.key));
                 let mention = Command::CreateComment {
                     issue_key: issue.key.clone(),
@@ -3588,7 +3607,7 @@ proptest! {
                     reply_to: None,
                 };
                 let as_other = Actor::Member(other.id.clone());
-                let told = store.transact(&mut |tx| apply_in(tx, &as_other, &mention, now)).unwrap();
+                let told = store.transact(&mut |tx| apply_here(tx, &as_other, &mention, now)).unwrap();
                 let rows = store.inbox(&human.id).unwrap();
                 let row = rows.iter().find(|r| r.issue_key == issue.key);
                 prop_assert_eq!(
@@ -3775,7 +3794,10 @@ proptest! {
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
 
         let world = world_of(&store);
-        let events = log(&store);
+        let mut events = log(&store);
+        // A key is of its workspace: an invitee's own one may use it again.
+        let here = store.workspaces().unwrap().remove(0).id;
+        events.retain(|e| e.workspace_id.as_ref().is_none_or(|w| *w == here));
         let mut seen = BTreeSet::new();
         let mut project_keys = BTreeSet::new();
         for made in events.iter().filter(|e| e.kind == events::PROJECT_CREATED) {
@@ -4076,7 +4098,7 @@ fn held_action_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String>
         let untouched = state(store);
         let mut inside = None;
         let aborted = store.transact(&mut |tx| {
-            let events = apply_in(tx, &Actor::System, &Command::ApplyDueActions, at);
+            let events = apply_here(tx, &Actor::System, &Command::ApplyDueActions, at);
             inside = Some((events, tx.due_actions(i64::MAX)));
             Err(Error::Internal("abort after writing".into()))
         });
@@ -4164,7 +4186,7 @@ fn held_action_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String>
                 let mut tried = None;
                 let _ = store.transact(&mut |tx| {
                     let reopen = Command::ReopenRequest { id: id.clone() };
-                    tried = Some(apply_in(tx, &other, &reopen, o.now));
+                    tried = Some(apply_here(tx, &other, &reopen, o.now));
                     Err(Error::Internal("roll back".into()))
                 });
                 match tried {
@@ -4249,7 +4271,7 @@ fn held_action_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String>
             // Giving it again at once changes nothing (tried, then rolled back).
             let mut again = None;
             let _ = store.transact(&mut |tx| {
-                let events = apply_in(tx, &Actor::System, &Command::ApplyDueActions, o.now);
+                let events = apply_here(tx, &Actor::System, &Command::ApplyDueActions, o.now);
                 again = Some((events, tx.due_actions(i64::MAX)));
                 Err(Error::Internal("roll back".into()))
             });
@@ -5036,6 +5058,10 @@ fn archive_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
 /// What a command did, without who did it or the ids it made up: the error
 /// code, or the events with the new ids blanked.
 fn outcome_shape(result: &Result<Vec<Event>, Error>) -> String {
+    let made: Vec<&Value> = (result.iter().flatten())
+        .filter(|e| e.kind == events::WORKSPACE_CREATED)
+        .map(|e| &e.payload["id"])
+        .collect();
     match result {
         Err(error) => format!("error {}", error.code()),
         Ok(events) => events
@@ -5056,10 +5082,13 @@ fn outcome_shape(result: &Result<Vec<Event>, Error>) -> String {
                         fields.remove("by");
                     }
                 }
-                // So is the member an invite lets in.
+                // So is the member an invite lets in, and the workspace they get.
                 if e.kind == events::WORKSPACE_MEMBER_ADDED {
                     if let Some(fields) = payload.as_object_mut() {
                         fields.remove("member");
+                        if made.contains(&&e.payload["id"]) {
+                            fields.remove("id");
+                        }
                     }
                 }
                 format!("{} {:?} {payload}", e.kind, e.issue_key)
@@ -5185,7 +5214,7 @@ fn parity_difference(
         }
         let mut result = None;
         let _ = store.transact(&mut |tx| {
-            result = Some(apply_in(tx, &actor, &command, now));
+            result = Some(apply_here(tx, &actor, &command, now));
             Err(Error::Internal("roll back".into()))
         });
         shapes.push(outcome_shape(&result?));
@@ -5368,7 +5397,7 @@ proptest! {
                         files: named.iter().map(|(id, _)| id.clone()).collect(),
                     });
                     let result = store.transact(&mut |tx| {
-                        apply_in(tx, &Actor::Member(me.clone()), &command, now)
+                        apply_here(tx, &Actor::Member(me.clone()), &command, now)
                     });
                     let all_mine = named.iter().all(|(_, by)| by == me);
                     prop_assert_eq!(result.is_ok(), all_mine, "{:?}", result);
@@ -5503,7 +5532,7 @@ proptest! {
             role: None,
             password_hash: "hash".into(),
         };
-        store.transact(&mut |tx| apply_in(tx, &Actor::System, &cy, now)).unwrap();
+        store.transact(&mut |tx| apply_here(tx, &Actor::System, &cy, now)).unwrap();
         let world = world_of(&store);
         let id_of = |name: &str| world.members.iter().find(|m| m.name == name).unwrap().id.clone();
         let members = [id_of("Ada"), id_of("Bot"), id_of("Cy")];
@@ -5530,7 +5559,7 @@ proptest! {
             let before = (store.codes().unwrap(), devices_now(&store), state(&store).0.len());
             let token = format!("zkd_{n}");
             let sign_in = |by: usize, command: Command| {
-                store.transact(&mut |tx| apply_in(tx, &actor(by), &command, now))
+                store.transact(&mut |tx| apply_here(tx, &actor(by), &command, now))
             };
             let (result, expected) = match op {
                 DeviceOp::MakeCode { who } => {
@@ -5870,7 +5899,7 @@ fn act_as(
     now: i64,
 ) -> zirkular::Result<Vec<Event>> {
     let actor = Actor::Member(member.into());
-    store.transact(&mut |tx| apply_in(tx, &actor, command, now))
+    store.transact(&mut |tx| apply_here(tx, &actor, command, now))
 }
 
 /// Move a copy: its assignee does, as only they may, else `member`. A revoked
@@ -5915,7 +5944,7 @@ proptest! {
             role: None,
             password_hash: "hash".into(),
         };
-        store.transact(&mut |tx| apply_in(tx, &Actor::System, &cy, now)).unwrap();
+        store.transact(&mut |tx| apply_here(tx, &Actor::System, &cy, now)).unwrap();
         let world = world_of(&store);
         let id_of = |name: &str| world.members.iter().find(|m| m.name == name).unwrap().id.clone();
         let members = [id_of("Ada"), id_of("Bot"), id_of("Cy")];
@@ -6181,6 +6210,9 @@ const TOWN_START: [(&str, Kind); 5] = [
 ];
 /// The slugs a workspace asks for: some are taken, one is malformed.
 const TOWN_SLUGS: [&str; 5] = ["zirkular", "home", "club", "Not A Slug", "attic"];
+/// Whoever arrives or signs up is called like a workspace may be.
+const TOWN_ARRIVAL: &str = "Attic";
+const TOWN_ARRIVAL_SLUG: &str = "attic";
 /// A workspace nobody made.
 const NOWHERE: &str = "nowhere";
 
@@ -6275,6 +6307,8 @@ enum TownOp {
     Arrive {
         code: usize,
     },
+    /// Someone without one or a code signs up, where that is open.
+    SignUp,
     /// `None` is the operator.
     EndAccount {
         by: Option<usize>,
@@ -6325,7 +6359,8 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
         3 => (who(), at(), who()).prop_map(|(by, at, who)| TownOp::Remove { by, at, who }),
         5 => (who(), at(), kind).prop_map(|(by, at, kind)| TownOp::MakeCode { by, at, kind }),
         6 => (who(), 0..5usize).prop_map(|(by, code)| TownOp::Redeem { by, code }),
-        1 => (0..5usize).prop_map(|code| TownOp::Arrive { code }),
+        2 => (0..5usize).prop_map(|code| TownOp::Arrive { code }),
+        1 => Just(TownOp::SignUp),
         1 => (prop::option::weighted(0.3, who()), who())
             .prop_map(|(by, who)| TownOp::EndAccount { by, who }),
         12 => (who(), at(), what).prop_map(|(by, at, what)| TownOp::Work { by, at, what }),
@@ -6640,19 +6675,24 @@ impl Town {
             .collect()
     }
 
-    /// A new account came in to `home`.
-    fn arrived(&mut self, events: &[Event], kind: Kind, home: usize) {
+    fn account(&mut self, events: &[Event], kind: Kind) {
         self.accounts.push(TownAccount {
             id: events[0].payload["id"].as_str().unwrap().to_string(),
             kind,
             ended: false,
         });
+    }
+
+    /// A new account came in to `home`.
+    fn arrived(&mut self, events: &[Event], kind: Kind, home: usize) {
+        self.account(events, kind);
         self.came_in(events, self.accounts.len() - 1, home);
     }
 
     /// An account came in to `home`: with a first owner if there is none, and
     /// with the personal project it has there if it is its first time.
     fn came_in(&mut self, events: &[Event], account: usize, home: usize) {
+        let there = Some(self.homes[home].id.clone());
         let first = self.accounts[account].kind == Kind::Human && self.owners(home).is_empty();
         let role = if first {
             WorkspaceRole::Owner
@@ -6660,7 +6700,8 @@ impl Town {
             WorkspaceRole::Member
         };
         self.homes[home].roles.insert(account, Some(role));
-        for made in events.iter().filter(|e| e.kind == events::PROJECT_CREATED) {
+        let personal = |e: &&Event| e.kind == events::PROJECT_CREATED && e.workspace_id == there;
+        for made in events.iter().filter(personal) {
             self.projects.push(TownProject {
                 id: made.payload["id"].as_str().unwrap().to_string(),
                 key: made.payload["key"].as_str().unwrap().to_string(),
@@ -6670,6 +6711,25 @@ impl Town {
                 marks: vec![],
             });
         }
+    }
+
+    /// The newest account has a workspace of its own too, named after the
+    /// person, with the first slug that is free.
+    fn settled(&mut self, events: &[Event]) {
+        let taken = |slug: &String| self.homes.iter().any(|h| h.slug == *slug);
+        let slug = std::iter::once(TOWN_ARRIVAL_SLUG.to_string())
+            .chain((2..).map(|n| format!("{TOWN_ARRIVAL_SLUG}-{n}")))
+            .find(|slug| !taken(slug))
+            .unwrap();
+        let made = events.iter().find(|e| e.kind == events::WORKSPACE_CREATED);
+        self.homes.push(TownHome {
+            id: made.unwrap().payload["id"].as_str().unwrap().into(),
+            slug,
+            name: TOWN_ARRIVAL.into(),
+            roles: BTreeMap::new(),
+            labels: BTreeSet::new(),
+        });
+        self.came_in(events, self.accounts.len() - 1, self.homes.len() - 1);
     }
 
     fn step(&mut self, n: usize, op: &TownOp) -> Told {
@@ -6834,7 +6894,7 @@ impl Town {
                         Kind::Human,
                         Command::AcceptInvite {
                             code_hash,
-                            name: word.clone(),
+                            name: TOWN_ARRIVAL.into(),
                             email: format!("{word}@x.io"),
                             password_hash: "hash".into(),
                         },
@@ -6855,8 +6915,25 @@ impl Town {
                 if let (Some(h), Some(code), Ok(events)) = (home, picked, &result) {
                     self.codes[code].used = true;
                     self.arrived(events, kind, h);
+                    if kind == Kind::Human {
+                        self.settled(events);
+                    }
                 }
                 (Some(expected.map(|_| ())), result)
+            }
+            TownOp::SignUp => {
+                let command = Command::SignUp {
+                    name: TOWN_ARRIVAL.into(),
+                    email: format!("{word}@x.io"),
+                    role: None,
+                    password_hash: "hash".into(),
+                };
+                let result = self.give(&Actor::System, None, &command);
+                if let Ok(events) = &result {
+                    self.account(events, Kind::Human);
+                    self.settled(events);
+                }
+                (Some(Ok(())), result)
             }
             TownOp::EndAccount { by, who } => {
                 let who = who % count;
@@ -7500,13 +7577,14 @@ proptest! {
     /// Law 32. A code works once, in its time and while its maker is in its
     /// workspace, and lets in to that one alone (the model of `town` says
     /// when). Redeemed by someone with an account it makes no other, and a
-    /// refused one stays as it was.
+    /// refused one stays as it was. The only other way to an account is to
+    /// sign up.
     #[test]
     fn law_32_codes(ops in town_ops()) {
         let mut accounts = TOWN_START.len();
         town(&ops, |town, told| {
-            let made = usize::from(matches!(told.op, TownOp::Arrive { .. }) && told.result.is_ok());
-            accounts += made;
+            let arrival = matches!(told.op, TownOp::Arrive { .. } | TownOp::SignUp);
+            accounts += usize::from(arrival && told.result.is_ok());
             let now = town.store.members().unwrap().len();
             if now != accounts {
                 return Err(format!("{now} accounts and not {accounts}"));

@@ -258,13 +258,17 @@ Rules that no change may break. Each law has a property test in
 
 31. **Owners.** A workspace always has an owner once a human has joined it, and
     its owners are human members of it. What would leave it without one (a
-    role change, a removal, the end of an account) is refused.
+    role change, a removal, the end of an account) is refused. A human who
+    gets an account with an invite or by signing up owns a workspace from the
+    start: the one that invited them when it had no owner, else a new one,
+    with a slug no other has. An agent gets none.
 
 32. **Codes.** An invite or a connect code works once, in its time and while
-    whoever made it is in its workspace, and lets in to that workspace alone.
-    Someone with an account who redeems one gets a membership, and no other
-    account or token. When they are already in, or the code is of the other
-    kind, the call is refused and the code stays as it was.
+    whoever made it is in its workspace, and lets in to that workspace and to
+    no other that already exists. Someone with an account who redeems one gets
+    a membership, and no other account or token. When they are already in, or
+    the code is of the other kind, the call is refused and the code stays as
+    it was.
 
 33. **Naming the workspace.** In one workspace, leaving `workspace` out changes
     nothing. In several, a call that needs one (it names something by key, or

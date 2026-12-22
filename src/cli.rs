@@ -12,7 +12,7 @@ use crate::access;
 use crate::apply::{apply, apply_to};
 use crate::auth;
 use crate::error::{Error, Result};
-use crate::model::{Actor, Command, Member};
+use crate::model::{Actor, Command, Kind, Member};
 use crate::store::{SqliteStore, Store};
 
 const HOME_ENV: &str = "ZIRKULAR_HOME";
@@ -117,7 +117,8 @@ struct UserCreate {
     name: String,
     #[arg(long, default_value = DEFAULT_ROLE)]
     role: String,
-    /// The slug of the workspace they come in to. Defaults to the first one.
+    /// The slug of the workspace they come in to. Without it they get one of
+    /// their own; the first human of an instance takes the one it starts with.
     #[arg(long)]
     workspace: Option<String>,
     #[arg(long)]
@@ -358,17 +359,26 @@ fn seed(home: &Path, json: bool) -> Result<()> {
 fn user_create(home: &Path, args: &UserCreate) -> Result<()> {
     let store = open_existing(home)?;
     let password = read_password()?;
-    let events = apply_to(
-        &store,
-        &Actor::System,
-        args.workspace.as_deref(),
+    let (name, email) = (args.name.clone(), args.email.clone());
+    let role = Some(args.role.clone());
+    let password_hash = auth::hash_password(&password)?;
+    let first = store.members()?.iter().all(|m| m.kind != Kind::Human);
+    let command = if args.workspace.is_some() || first {
         Command::JoinHuman {
-            name: args.name.clone(),
-            email: args.email.clone(),
-            role: Some(args.role.clone()),
-            password_hash: auth::hash_password(&password)?,
-        },
-    )?;
+            name,
+            email,
+            role,
+            password_hash,
+        }
+    } else {
+        Command::SignUp {
+            name,
+            email,
+            role,
+            password_hash,
+        }
+    };
+    let events = apply_to(&store, &Actor::System, args.workspace.as_deref(), command)?;
     let id = events[0].payload["id"].as_str().unwrap_or_default();
     let member = existing(&store, id)?;
     if args.json {

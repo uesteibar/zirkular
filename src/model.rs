@@ -1238,6 +1238,14 @@ pub enum Command {
         role: Option<String>,
         password_hash: String,
     },
+    /// The server makes an account for a new human, with a workspace of their
+    /// own and in no other. The caller has decided that they may have one.
+    SignUp {
+        name: String,
+        email: String,
+        role: Option<String>,
+        password_hash: String,
+    },
     /// Add an agent profile.
     JoinAgent {
         name: String,

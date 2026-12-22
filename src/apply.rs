@@ -255,6 +255,12 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             role,
             password_hash,
         } => decide_join_human(tx, who, now, name, email, role.as_deref(), password_hash),
+        Command::SignUp {
+            name,
+            email,
+            role,
+            password_hash,
+        } => access::sign_up(tx, who, now, name, email, role.as_deref(), password_hash),
         Command::JoinAgent {
             name,
             avatar,
@@ -487,21 +493,23 @@ fn decide_join_human(
 ) -> Result<Decision> {
     who.require_human()?;
     let workspace = who.place()?.id.clone();
-    join_human(tx, who, now, &workspace, name, email, role, password_hash)
+    let (mut decision, member) = human_account(tx, who, now, name, email, role, password_hash)?;
+    let came_in = workspaces::member_added(tx, who, now, &workspace, &member.id, Kind::Human)?;
+    decision.events.push(came_in);
+    Ok(decision)
 }
 
-/// A new human joins a workspace. The caller has decided that `who` may do this.
-#[allow(clippy::too_many_arguments)]
-fn join_human(
+/// A new human account, in no workspace yet. The caller has decided that `who`
+/// may do this, and brings them in to one.
+fn human_account(
     tx: &mut dyn Tx,
     who: &Who,
     now: i64,
-    workspace: &str,
     name: &str,
     email: &str,
     role: Option<&str>,
     password_hash: &str,
-) -> Result<Decision> {
+) -> Result<(Decision, MemberJoined)> {
     let name = required(name, "name")?;
     let email = valid_email(email)?;
     if password_hash.is_empty() {
@@ -512,9 +520,8 @@ fn join_human(
             "a member with this email already exists".into(),
         ));
     }
-    let id = new_member_id();
-    let payload = MemberJoined {
-        id: id.clone(),
+    let member = MemberJoined {
+        id: new_member_id(),
         kind: Kind::Human,
         short: short_name(&name),
         avatar: initials(&name),
@@ -526,16 +533,14 @@ fn join_human(
             .filter(|r| !r.is_empty())
             .map(str::to_string),
     };
-    Ok(Decision {
-        events: vec![
-            who.event(now, events::MEMBER_JOINED, &payload)?,
-            workspaces::member_added(tx, who, now, workspace, &id, Kind::Human)?,
-        ],
+    let decision = Decision {
+        events: vec![who.event(now, events::MEMBER_JOINED, &member)?],
         effects: vec![Effect::Credential {
-            member_id: id,
+            member_id: member.id.clone(),
             password_hash: password_hash.to_string(),
         }],
-    })
+    };
+    Ok((decision, member))
 }
 
 fn decide_join_agent(

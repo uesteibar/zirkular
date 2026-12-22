@@ -578,7 +578,7 @@ async fn me(caller: Caller, State(state): State<AppState>) -> Result<Json<Me>> {
 pub(crate) struct Me {
     #[serde(flatten)]
     member: Member,
-    workspaces: Vec<MyWorkspace>,
+    pub(crate) workspaces: Vec<MyWorkspace>,
 }
 
 impl Me {

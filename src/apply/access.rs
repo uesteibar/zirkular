@@ -1,10 +1,10 @@
-//! Who gets in: invites and connect codes, and ending an account.
+//! Who gets in: invites, connect codes and signup, and ending an account.
 //!
 //! A code is the credential of whoever redeems it, so redeeming is open to any
 //! actor. Making one is for humans, and ending an account for the operator.
 
-use super::workspaces::{self, member_added};
-use super::{glyph, join_agent, join_human, Decision, Who};
+use super::workspaces::{self, member_added, own_workspace, owners};
+use super::{glyph, human_account, join_agent, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, MemberRevoked};
 use crate::model::{Code, CodeKind, CodeProblem, Effect, Kind, WorkspaceId};
@@ -71,11 +71,43 @@ pub(super) fn accept_invite(
     password_hash: &str,
 ) -> Result<Decision> {
     let workspace = redeemable(tx, CodeKind::Invite, code_hash, now)?;
-    let mut decision = join_human(tx, who, now, &workspace, name, email, None, password_hash)?;
+    let (mut decision, member) = human_account(tx, who, now, name, email, None, password_hash)?;
+    // Whoever finds no owner in there becomes it, and that one is theirs.
+    let has_owner = !owners(tx, &workspace)?.is_empty();
+    let came_in = member_added(tx, who, now, &workspace, &member.id, Kind::Human)?;
+    decision.events.push(came_in);
+    if has_owner {
+        let own = own_workspace(tx, who, now, &member)?;
+        decision.events.extend(own);
+    }
     decision.effects.push(Effect::UseCode {
         code_hash: code_hash.to_string(),
         at: now,
     });
+    Ok(decision)
+}
+
+/// A new account in a workspace of its own and in no other. Whether anyone may
+/// have one is the server's to decide (`ZIRKULAR_OPEN_SIGNUP`), so nobody
+/// signed in gives this command.
+pub(super) fn sign_up(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    name: &str,
+    email: &str,
+    role: Option<&str>,
+    password_hash: &str,
+) -> Result<Decision> {
+    who.require_human()?;
+    if who.kind.is_some() {
+        return Err(Error::Forbidden(
+            "you already have an account: make a workspace, or invite the person to one".into(),
+        ));
+    }
+    let (mut decision, member) = human_account(tx, who, now, name, email, role, password_hash)?;
+    let own = own_workspace(tx, who, now, &member)?;
+    decision.events.extend(own);
     Ok(decision)
 }
 
@@ -177,9 +209,11 @@ pub(super) fn end_account(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::{hashed, payload_id, Team, T0};
+    use crate::apply::apply;
     use crate::avatar_image::fixtures::PNG_URI;
-    use crate::model::{Actor, CodeKind, Command, Kind};
-    use crate::store::Store;
+    use crate::events;
+    use crate::model::{Actor, CodeKind, Command, Event, Kind, MyWorkspace, WorkspaceRole};
+    use crate::store::{SqliteStore, Store};
 
     const MINUTE: i64 = 60_000;
     const DAY: i64 = 24 * 60 * MINUTE;
@@ -236,6 +270,97 @@ mod tests {
             team.refused(&Actor::System, accept("never made"), T0),
             "not_found"
         );
+    }
+
+    /// The slug and role of each workspace a member is in, the oldest first.
+    fn places(store: &SqliteStore, member: &str) -> Vec<(String, WorkspaceRole)> {
+        let place = |w: MyWorkspace| (w.slug, w.role);
+        let mine = store.workspaces_of(member).unwrap().into_iter();
+        mine.map(place).collect()
+    }
+
+    fn sign_up(name: &str, email: &str) -> Command {
+        Command::SignUp {
+            name: name.into(),
+            email: email.into(),
+            role: None,
+            password_hash: "hash".into(),
+        }
+    }
+
+    #[test]
+    fn whoever_accepts_an_invite_also_gets_a_workspace_of_their_own() {
+        let team = Team::new();
+        let code_hash = hashed("c");
+        team.run(&team.human(), Command::CreateInvite { code_hash }, T0)
+            .unwrap();
+
+        let written = team.run(&Actor::System, accept("c"), T0).unwrap();
+
+        let cy = payload_id(&written[0]);
+        assert_eq!(
+            places(&team.store, &cy),
+            [
+                ("zirkular".to_string(), WorkspaceRole::Member),
+                ("cy-park".to_string(), WorkspaceRole::Owner)
+            ]
+        );
+        let own = team.store.workspaces_of(&cy).unwrap().remove(1);
+        assert_eq!(own.name, "Cy Park");
+        let personal = |e: &&Event| e.kind == events::PROJECT_CREATED;
+        let homes: Vec<_> = (written.iter().filter(personal))
+            .map(|e| e.workspace_id.clone().unwrap())
+            .collect();
+        let zirkular = team.store.workspaces().unwrap().remove(0).id;
+        assert_eq!(homes, [zirkular, own.id], "a personal project in each");
+    }
+
+    /// Only on a new instance: the operator's invite to its first workspace.
+    #[test]
+    fn whoever_becomes_the_owner_of_the_workspace_that_invites_gets_no_other() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let code_hash = hashed("c");
+        apply(&store, &Actor::System, Command::CreateInvite { code_hash }).unwrap();
+
+        let written = apply(&store, &Actor::System, accept("c")).unwrap();
+
+        let cy = payload_id(&written[0]);
+        assert_eq!(
+            places(&store, &cy),
+            [("zirkular".to_string(), WorkspaceRole::Owner)]
+        );
+    }
+
+    #[test]
+    fn who_signs_up_gets_a_workspace_of_their_own_and_sees_no_other() {
+        let team = Team::new();
+        for (name, email, slug) in [
+            ("José Núñez", "jose@example.com", "jose-nunez"),
+            ("Jose Nunez", "nunez@example.com", "jose-nunez-2"),
+        ] {
+            let written = team.run(&Actor::System, sign_up(name, email), T0).unwrap();
+            let id = payload_id(&written[0]);
+            assert_eq!(
+                places(&team.store, &id),
+                [(slug.to_string(), WorkspaceRole::Owner)]
+            );
+            assert_eq!(team.store.workspaces_of(&id).unwrap()[0].name, name);
+            let seen = team.store.snapshot_for(&id).unwrap();
+            assert_eq!(seen.projects.len(), 1);
+            assert_eq!(seen.projects[0].owner_id.as_ref(), Some(&id));
+            assert_eq!(seen.members.len(), 1);
+        }
+    }
+
+    #[test]
+    fn an_account_is_signed_up_by_the_server_and_never_twice_for_an_email() {
+        let team = Team::new();
+        let cy = || sign_up("Cy Park", "cy@example.com");
+        assert_eq!(team.refused(&team.human(), cy(), T0), "forbidden");
+        assert_eq!(team.refused(&team.agent(), cy(), T0), "human_only");
+        let twice = sign_up("Ana Again", "ANA@example.com");
+        assert_eq!(team.refused(&Actor::System, twice, T0), "conflict");
+        assert_eq!(team.store.workspaces().unwrap().len(), 1);
     }
 
     #[test]
