@@ -78,6 +78,8 @@ private const val COPIED_RESET_MS = 1_400L
 fun ConnectAgentSheet(
     visible: Boolean,
     credentials: Credentials,
+    /** The name of the workspace the agent will join. */
+    workspace: String,
     replica: ReplicaStore,
     api: ZirkularApi,
     onOpenMember: (String) -> Unit,
@@ -130,8 +132,8 @@ fun ConnectAgentSheet(
     val expired = timer?.expired == true
     val address = credentials.server.trimEnd('/')
     val codeText = code?.code ?: "········"
-    val promptText = remember(address, codeText, code?.expiresAt) {
-        connectPrompt(address = address, code = codeText, expiresAt = code?.expiresAt)
+    val promptText = remember(address, workspace, codeText, code?.expiresAt) {
+        connectPrompt(address = address, workspace = workspace, code = codeText, expiresAt = code?.expiresAt)
     }
 
     MemberBottomSheet(

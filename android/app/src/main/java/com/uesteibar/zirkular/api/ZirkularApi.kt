@@ -48,6 +48,16 @@ class ZirkularApi(
     suspend fun login(server: String, email: String, password: String, name: String, platform: String = PLATFORM): DeviceSession =
         session(server, post("$server/api/devices/login", LoginBody(email, password, name, platform), LoginBody.serializer()))
 
+    /** Whether anybody can make an account on this server. */
+    suspend fun signupOpen(server: String): Boolean =
+        ZkJson.decodeFromString(SignupState.serializer(), call(Request.Builder().url("$server$SIGNUP").build(), signedIn = null)).open
+
+    /** Makes an account, with a workspace of its own, and answers that workspace's slug. [login] comes next. */
+    suspend fun signUp(server: String, name: String, email: String, password: String): String {
+        val request = post("$server$SIGNUP", SignupBody(name, email, password), SignupBody.serializer())
+        return ZkJson.decodeFromString(SignedUp.serializer(), call(request, signedIn = null)).workspace
+    }
+
     /** Who this device signs in as, and the workspaces they are in. */
     suspend fun me(credentials: Credentials): Me {
         val text = signedIn(credentials.account, Request.Builder().url("${credentials.server}/api/me").get())
@@ -304,6 +314,76 @@ class ZirkularApi(
     suspend fun restoreProject(credentials: Credentials, id: String): Written =
         postEmptySignedIn(credentials, "/api/projects/${pathPart(id)}/restore", Written.serializer())
 
+    /** Moves a shared project to the workspace [to], out of the one the credentials name. */
+    suspend fun transferProject(credentials: Credentials, id: String, to: String): Written =
+        postSignedIn(
+            credentials,
+            "/api/projects/${pathPart(id)}/transfer",
+            TransferBody(to),
+            TransferBody.serializer(),
+            Written.serializer(),
+        )
+
+    // ---- Workspaces: each call names its workspace in the path, whichever one is open ----
+
+    suspend fun createWorkspace(credentials: Credentials, name: String, slug: String): Workspace =
+        postSignedIn(
+            credentials.account,
+            WORKSPACES,
+            WorkspaceBody(name, slug),
+            WorkspaceBody.serializer(),
+            ChangedWorkspace.serializer(),
+        ).workspace
+
+    suspend fun updateWorkspace(credentials: Credentials, workspace: String, name: String, slug: String): Workspace =
+        patchSignedIn(
+            credentials.account,
+            "$WORKSPACES/${pathPart(workspace)}",
+            WorkspaceBody(name, slug),
+            WorkspaceBody.serializer(),
+            ChangedWorkspace.serializer(),
+        ).workspace
+
+    suspend fun deleteWorkspace(credentials: Credentials, workspace: String) {
+        signedIn(credentials.account, Request.Builder().url("${credentials.server}$WORKSPACES/${pathPart(workspace)}").delete())
+    }
+
+    /** Brings back a workspace deleted in the last ten minutes, with everyone who was in it. */
+    suspend fun restoreWorkspace(credentials: Credentials, workspace: String): Workspace =
+        postEmptySignedIn(
+            credentials.account,
+            "$WORKSPACES/${pathPart(workspace)}/restore",
+            ChangedWorkspace.serializer(),
+        ).workspace
+
+    /** [role] is a [WorkspaceRole]. */
+    suspend fun setWorkspaceRole(credentials: Credentials, workspace: String, memberId: String, role: String): Workspace =
+        patchSignedIn(
+            credentials.account,
+            "$WORKSPACES/${pathPart(workspace)}/members/${pathPart(memberId)}",
+            WorkspaceRoleBody(role),
+            WorkspaceRoleBody.serializer(),
+            ChangedWorkspace.serializer(),
+        ).workspace
+
+    suspend fun removeFromWorkspace(credentials: Credentials, workspace: String, memberId: String): ChangedMember =
+        ZkJson.decodeFromString(
+            ChangedMember.serializer(),
+            signedIn(
+                credentials.account,
+                Request.Builder()
+                    .url("${credentials.server}$WORKSPACES/${pathPart(workspace)}/members/${pathPart(memberId)}")
+                    .delete(),
+            ),
+        )
+
+    /** Everyone in a workspace, which need not be the open one. */
+    suspend fun membersOf(credentials: Credentials, workspace: String): List<Member> =
+        ZkJson.decodeFromString(
+            ListSerializer(Member.serializer()),
+            signedIn(credentials.copy(workspace = workspace), Request.Builder().url("${credentials.server}/api/members").get()),
+        )
+
     // ---- Members, devices, connect & invite ----
 
     suspend fun updateMember(credentials: Credentials, id: String, patch: MemberPatch): ChangedMember =
@@ -465,6 +545,8 @@ class ZirkularApi(
         val JSON = "application/json; charset=utf-8".toMediaType()
         const val OCTET_STREAM = "application/octet-stream"
         const val WORKSPACE_PARAM = "workspace"
+        const val WORKSPACES = "/api/workspaces"
+        const val SIGNUP = "/api/signup"
     }
 }
 

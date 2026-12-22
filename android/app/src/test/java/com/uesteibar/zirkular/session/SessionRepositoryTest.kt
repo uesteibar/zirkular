@@ -113,6 +113,18 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `signing up connects this phone and opens the workspace the server names`() = runBlocking {
+        reply(201, """{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL","created_at":1,"workspaces":[${workspace("team")},${workspace("ada")}],"workspace":"ada"}""")
+        replyConnected("zkd_a", "team", "ada")
+        val repo = repository()
+
+        repo.signUp(base, name = "Ada", email = "ada@example.test", password = "long enough")
+
+        assertEquals("zkd_a", repo.session()?.token)
+        assertEquals("ada", repo.session()?.workspace?.slug)
+    }
+
+    @Test
     fun `on start the member is refreshed from the server`() = runBlocking {
         store.save(StoredSession(base, "zkd_a", Member(id = "m_1", kind = "human", name = "Ada", short = "ada", avatar = "AL")))
         reply(200, member("Ada Lovelace"))

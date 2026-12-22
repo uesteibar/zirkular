@@ -125,6 +125,13 @@ class SessionRepository(
     suspend fun login(server: String, email: String, password: String) =
         adopt(api.login(server, email, password, deviceName()))
 
+    /** Creates an account, connects this phone to it, and opens the workspace the server names. */
+    suspend fun signUp(server: String, name: String, email: String, password: String) {
+        val first = api.signUp(server, name, email, password)
+        login(server, email, password)
+        openWorkspace(first)
+    }
+
     /**
      * Forgets this device here at once, then revokes its token on the server if it can be
      * reached: a slow or absent server never keeps the phone signed in.

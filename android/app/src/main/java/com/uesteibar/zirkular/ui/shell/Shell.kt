@@ -286,6 +286,7 @@ fun Shell(
         when (val target = (openLink ?: return@LaunchedEffect).target) {
             is LinkTarget.Issue -> open(issueRoute(target.key))
             is LinkTarget.Request -> open("request/${Uri.encode(target.id)}")
+            is LinkTarget.Project -> open("project/${Uri.encode(target.id)}")
             is LinkTarget.Screen -> open(target.screen)
             is LinkTarget.NotAMember -> toastState.show("You are not in the workspace ${target.slug}")
             LinkTarget.Workspace -> Unit
@@ -524,6 +525,7 @@ fun Shell(
                                 Place.ConnectAgent -> ConnectAgentSheet(
                                     visible = true,
                                     credentials = session.credentials,
+                                    workspace = session.workspace?.name.orEmpty(),
                                     replica = replica,
                                     api = api,
                                     onOpenMember = { id -> nav.navigate("member/$id") },
@@ -844,6 +846,7 @@ fun Shell(
         ConnectAgentSheet(
             visible = connectAgentOpen,
             credentials = session.credentials,
+            workspace = session.workspace?.name.orEmpty(),
             replica = replica,
             api = api,
             onOpenMember = { id -> nav.navigate("member/$id") },

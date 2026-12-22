@@ -304,3 +304,25 @@ internal data class CreateEpicBody(val name: String, val description: String? = 
 
 @Serializable
 internal data class CreateLabelBody(val name: String)
+
+@Serializable
+internal data class TransferBody(val to: String)
+
+@Serializable
+internal data class WorkspaceBody(val name: String, val slug: String)
+
+@Serializable
+internal data class WorkspaceRoleBody(val role: String)
+
+@Serializable
+internal data class ChangedWorkspace(val workspace: Workspace)
+
+@Serializable
+internal data class SignupState(val open: Boolean = false)
+
+@Serializable
+internal data class SignupBody(val name: String, val email: String, val password: String)
+
+/** The new account's own workspace, by its slug. */
+@Serializable
+internal data class SignedUp(val workspace: String)
