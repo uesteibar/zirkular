@@ -90,8 +90,9 @@ fn arriving(
 #[cfg(test)]
 mod tests {
     use crate::apply::fixtures::{payload_id, ByKey, Team, T0};
+    use crate::coalesce;
     use crate::events;
-    use crate::model::{Command, Comment, IssueDraft, Status};
+    use crate::model::{Block, Command, Comment, IssueDraft, Status};
     use crate::store::Store;
 
     const NOW: i64 = T0 + 1000;
@@ -184,6 +185,54 @@ mod tests {
             (old.creator_id, old.created_at)
         );
         assert_eq!(comments(&t, "OTH-1"), said);
+    }
+
+    fn ask(t: &Team, key: &str, to: &str, title: &str) -> String {
+        let events = t
+            .run(
+                &t.agent(),
+                Command::CreateRequest {
+                    issue_key: key.into(),
+                    to: to.into(),
+                    title: title.into(),
+                    app: None,
+                    blocks: vec![Block::Approval {
+                        id: String::new(),
+                        label: None,
+                    }],
+                },
+                T0 + 2,
+            )
+            .unwrap();
+        payload_id(&events[0])
+    }
+
+    #[test]
+    fn its_history_keeps_who_said_what_and_when_without_new_events() {
+        let (t, _) = team();
+        comment(&t, &t.issue, "Found the cause");
+        ask(&t, &t.issue, &t.ana, "Which one");
+        let events = t.run(&t.human(), move_to(&t.issue, "OTH"), NOW).unwrap();
+        assert_eq!(events.len(), 2);
+
+        let history = coalesce::history(&t.store, &t.store.id_of("OTH-1")).unwrap();
+
+        let told: Vec<(&str, &str, i64, Option<&str>)> = history
+            .iter()
+            .map(|e| {
+                let key = e.issue_key.as_deref();
+                (e.kind.as_str(), e.actor.as_str(), e.at, key)
+            })
+            .collect();
+        let new = Some("OTH-1");
+        assert_eq!(
+            told,
+            [
+                (events::COMMENT_CREATED, t.bot.as_str(), T0 + 1, new),
+                (events::REQUEST_CREATED, t.bot.as_str(), T0 + 2, new),
+                (events::ISSUE_MOVED, t.ana.as_str(), NOW, new),
+            ]
+        );
     }
 
     #[allow(dead_code)]

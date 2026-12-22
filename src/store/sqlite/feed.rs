@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 use super::scope::{placed_event_columns, Reader};
 use super::{event_from_row, links, member_from_row, read, MEMBER_COLUMNS};
 use crate::error::Result;
-use crate::events;
+use crate::events::{self, IssueMoved};
 use crate::model::{Event, IssueId, Kind, Member};
 use crate::store::{Feed, IssueFilter, RequestFilter, Snapshot, Viewer};
 
@@ -38,7 +38,46 @@ pub fn history(conn: &Connection, issue: &IssueId) -> Result<Vec<Event>> {
         ],
         event_from_row,
     )?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut history = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let brought = brought_along(conn, issue, &history)?;
+    if !brought.is_empty() {
+        history.extend(brought);
+        history.sort_by_key(|e| e.seq);
+    }
+    Ok(history)
+}
+
+/// What a moved issue was told before it moved: the events that made the
+/// comments and requests it brought, as events of this issue. Nothing is
+/// written for them, so nobody is told twice (law 37).
+fn brought_along(conn: &Connection, issue: &IssueId, history: &[Event]) -> Result<Vec<Event>> {
+    let Some(moved) = history.iter().find(|e| e.kind == events::ISSUE_MOVED) else {
+        return Ok(vec![]);
+    };
+    let moved: IssueMoved = serde_json::from_value(moved.payload.clone())?;
+    let comments = moved.slice.comments.iter().map(|c| c.row.id.as_str());
+    let requests = moved.slice.requests.iter().map(|r| r.row.id.as_str());
+    let ids: Vec<&str> = comments.chain(requests).collect();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM events e
+         WHERE e.kind IN (?1, ?2)
+           AND json_extract(e.payload, '$.id') IN (SELECT value FROM json_each(?3))",
+        placed_event_columns(None)
+    ))?;
+    let rows = stmt.query_map(
+        params![
+            events::COMMENT_CREATED,
+            events::REQUEST_CREATED,
+            serde_json::to_string(&ids)?
+        ],
+        event_from_row,
+    )?;
+    let mut told = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    for event in &mut told {
+        event.issue = Some(issue.clone());
+        event.issue_key = Some(issue.key().to_string());
+    }
+    Ok(told)
 }
 
 pub fn head_seq(conn: &Connection) -> Result<i64> {
