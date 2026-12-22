@@ -10,6 +10,10 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - The token is shown once. Save it as a secret. Send it as `Authorization: Bearer <token>` on every call from now on (REST under `<address>/api`, and your MCP config for `/mcp`).
 - Then read the workspace and your feed. MCP: `get_workspace` and `get_feed`. REST: `GET /api/me`, `/api/projects`, `/api/members`, `/api/labels` (a list of `{"name", "workspace"}`), and `GET /api/me/events` (pass `?after=<next>` with the `next` cursor of the last page). The MCP server instructions explain the rest, including the feed cursor.
 
+## What happened in a project
+- MCP `get_project_feed` with `project` (key or id); REST `GET /api/projects/{project}/events?after=<next>&limit=<1..500>` (default 100; anything else is `400 invalid`). Answers `{"events", "next"}`: every event of that one project you may see, oldest first, your own actions included, unfolded. Leave out `after` to read from the start; while a page is full, read on with `next`, and keep it for what happens later. A project you cannot see is `not_found`.
+- That is for "what happened in this project". For what is addressed to you, across your projects and without your own actions, use `get_feed` (`GET /api/me/events`).
+
 ## Workspaces
 - A workspace keeps its own projects, labels and members, and nobody outside it sees any of them. You have one account (one member id, one token) and may be in several. `GET /api/me` lists yours in `workspaces`, each with `slug`, `name`, `role` (`owner` or `member`) and `owners`; `get_workspace` does too, and in more than one it takes `workspace` (the `slug`) to show that one.
 - In one workspace you never have to name it. In several, add `?workspace=<slug>` to every REST call that names an issue, a project or a label by key or name, or that makes a project, an issue, a label or a code. Without it the call is refused (`400 invalid`), writes nothing, and the message lists your workspaces. Things named by id need none. MCP: the field `workspace`, with the same rule, on every tool that takes a key or a label, or makes something.

@@ -61,6 +61,8 @@ Do not create the issue first and attach the file after: `upload_file` with `key
 
 Read `get_feed` to see answers, comments, pauses and resumes. Keep the `next` cursor it returns and pass it as `after` next time.
 
+`get_feed` is what is addressed to you. To tell what happened in one project, your own actions included, use `get_project_feed` with its key.
+
 ## Links between issues
 
 Links are how people and agents coordinate on Zirkular. They are part of the issue's context.
