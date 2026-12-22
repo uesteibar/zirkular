@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseMarkdown } from './markdown'
+import { type Block, type Inline, parseMarkdown } from './markdown'
 
 describe('parseMarkdown', () => {
   it('splits paragraphs on blank lines and keeps single line breaks', () => {
@@ -249,3 +249,30 @@ describe('pictures and video from our own files', () => {
   })
 })
 
+
+describe('tasks and steps under a numbered step', () => {
+  /** The text of every list item, after how deep it sits. */
+  const outline = (blocks: Block[], depth = 0): string[] =>
+    blocks.flatMap((block) => {
+      const items: [Inline[], Block[]][] =
+        block.t === 'tasks'
+          ? block.items.map((item) => [item.children, item.nested ?? []])
+          : block.t === 'ul' || block.t === 'ol'
+            ? block.items.map((item, i) => [item, block.nested?.[i] ?? []])
+            : []
+      return items.flatMap(([children, nested]) => [
+        `${depth} ${children.map((c) => (c.t === 'text' ? c.text : '')).join('')}`,
+        ...outline(nested, depth + 1),
+      ])
+    })
+
+  it.each([
+    ['1. a\n   - [ ] b\n   - [ ] c', ['0 a', '1 b', '1 c']],
+    ['10. a\n    - [ ] b\n    - [ ] c', ['0 a', '1 b', '1 c']],
+    ['- [ ] a\n  1. b\n     - [ ] c\n     - [ ] d', ['0 a', '1 b', '2 c', '2 d']],
+    ['1. a\n   - [ ] b\n     1. c\n2. d', ['0 a', '1 b', '2 c', '0 d']],
+    ['- [ ] a\n\n  9. b', ['0 a', '1 b']],
+  ])('are read at the depth they were written: %j', (md, items) => {
+    expect(outline(parseMarkdown(md))).toEqual(items)
+  })
+})

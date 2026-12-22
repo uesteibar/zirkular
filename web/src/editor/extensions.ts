@@ -7,6 +7,7 @@ import { Placeholder } from '@tiptap/extensions'
 import StarterKit from '@tiptap/starter-kit'
 import { DESCRIPTION_PLACEHOLDER } from './placeholder'
 import { fileIdOfUrl } from '../replica/files'
+import { tokenizeNumberedList } from './numberedList'
 import { checklistMarker, typedLink, type TypedLink } from './links'
 
 export const MENTION_NODE = 'mention'
@@ -159,23 +160,65 @@ function validItem(item: JSONContent): JSONContent {
   return { ...item, content }
 }
 
+const BULLET_ITEM = 'listItem'
+const TASK_ITEM = 'taskItem'
+
 type Parse = (...args: unknown[]) => JSONContent
+type Render = (...args: unknown[]) => string
+/** A marker with nothing after it on its line. */
+const BARE_FIRST_LINE = /^\S+ (?=\n)/
+/** Blanks ahead of an item's text, left by splitting before a space: they would move where its children must start. */
+const BLANKS_AFTER_MARKER = /^(\S+ )[ \t]+/
 const ListItemNode = ListItem.extend({
   parseMarkdown: (token, helpers) => {
     const item = (ListItem.config.parseMarkdown as Parse)(token, helpers)
     return item.type ? validItem(item) : item
   },
+  // Tiptap marks an empty item that has children only when it is nested; at the margin it needs the mark too.
+  renderMarkdown: (node, h, ctx) =>
+    (ListItem.config.renderMarkdown as Render)(node, h, ctx)
+      .replace(BLANKS_AFTER_MARKER, '$1')
+      .replace(BARE_FIRST_LINE, `$&${EMPTY_ITEM}`),
 })
+const orderedTokenizer = OrderedList.config.markdownTokenizer!
 // Numbered lists build their items themselves.
 const OrderedListNode = OrderedList.extend({
+  // Lettered and roman lists are left to Tiptap's reader.
+  markdownTokenizer: {
+    ...orderedTokenizer,
+    tokenize: (src, tokens, lexer) => tokenizeNumberedList(src, tokens, lexer) ?? orderedTokenizer.tokenize(src, tokens, lexer),
+  },
   parseMarkdown: (token, helpers) => {
     const list = (OrderedList.config.parseMarkdown as Parse)(token, helpers)
     return list.type ? { ...list, content: list.content?.map(validItem) } : list
   },
+  // Only a list starting at 1 may follow a line of text directly: any other, nested, needs a blank line first.
+  renderMarkdown: (node, h, ctx) => {
+    const written = (OrderedList.config.renderMarkdown as Render)(node, h, ctx)
+    const nested = ctx.parentType === BULLET_ITEM || ctx.parentType === TASK_ITEM
+    return nested && (node.attrs?.start ?? 1) !== 1 ? `\n${written}` : written
+  },
 })
 
-const BULLET_ITEM = 'listItem'
-const TASK_ITEM = 'taskItem'
+/** A list's first marker with nothing but blanks after it. */
+const BLANKS_AFTER_BARE_MARKER = /^( {0,3}[-*+])[ \t]+(?=\n)/
+
+/** marked reads `- ` with nothing after it as text, not as an empty item, so what is nested under it falls out. */
+const EmptyFirstItem = Extension.create({
+  name: 'emptyFirstItem',
+  markdownTokenizer: {
+    name: 'emptyFirstItem',
+    level: 'block',
+    start: () => -1,
+    tokenize: (src, _tokens, lexer) => {
+      if (!BLANKS_AFTER_BARE_MARKER.test(src)) return undefined
+      const trimmed = src.replace(BLANKS_AFTER_BARE_MARKER, '$1')
+      const [list] = lexer.blockTokens(trimmed)
+      if (list?.type !== 'list') return undefined
+      return { ...list, raw: src.slice(0, list.raw!.length + src.length - trimmed.length) }
+    },
+  },
+})
 
 /** The closest list item around the caret. */
 const innermostItem = ({ selection: { $from } }: EditorState) => {
@@ -272,6 +315,7 @@ export const descriptionExtensions = ({ knownIssue = () => true, placeholder = D
   Markdown,
   ListItemNode,
   OrderedListNode,
+  EmptyFirstItem,
   TaskList,
   TaskItemNode.configure({ nested: true }),
   ChecklistFromBullet,
