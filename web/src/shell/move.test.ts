@@ -7,8 +7,7 @@ import { useSession } from '../session'
 import { useUi } from '../ui/state'
 import { useToast } from '../ui/toast'
 import { setNavigator } from './navigator'
-import { pickProject } from './move'
-import { path } from './routes'
+import { moveNow, pickProject } from './move'
 import { setCurrentWorkspace } from './workspace'
 
 let seq = 0
@@ -33,6 +32,15 @@ const outcome = (...issues: [string, string][]): MoveOutcome => ({
   issues: issues.map(([from, to]) => ({ from, to, title: from })),
   removed: { epics: [], links: [], assignees: [], requests: [] },
 })
+
+/** The page on screen, as the browser tells it. */
+const onPage = (pathname: string) => vi.stubGlobal('location', { pathname })
+const movesZir1 = () =>
+  vi.spyOn(api, 'moveToProject').mockImplementation(async () => ({
+    ...written('ZIR-1', 'WEB-1', 'p2', 1, 'issue.moved'),
+    moved: outcome(['ZIR-1', 'WEB-1']),
+  }))
+const restoresZir1 = () => vi.spyOn(api, 'restoreIssue').mockImplementation(async () => written('WEB-1', 'ZIR-1', 'p1', 1, 'issue.restored'))
 
 beforeEach(() => {
   seq = 0
@@ -66,17 +74,13 @@ describe('picking a project for an issue', () => {
     expect(useUi.getState().moving).toBeNull()
   })
 
-  it('moves an issue without sub-issues at once, lands on the new key and offers the Undo', async () => {
-    const send = vi.spyOn(api, 'moveToProject').mockImplementation(async () => ({
-      ...written('ZIR-1', 'WEB-1', 'p2', 1, 'issue.moved'),
-      moved: outcome(['ZIR-1', 'WEB-1']),
-    }))
+  it('moves an issue without sub-issues at once and offers the Undo', async () => {
+    const send = movesZir1()
     pickProject('ZIR-1', 'p2')
     expect(Object.keys(view().issues)).toContain('ZIR-1')
     await vi.waitFor(() => expect(toast()).not.toBeNull())
     expect(send).toHaveBeenCalledWith('ZIR-1', 'p2')
     expect(Object.keys(view().issues).sort()).toEqual(['WEB-1', 'ZIR-2', 'ZIR-3'])
-    expect(go).toHaveBeenCalledWith(path.issue('WEB-1'), expect.anything())
     expect(toast()?.message).toBe('Moved to Website as WEB-1')
     expect(toast()?.undo).toBeDefined()
     expect(useUi.getState().moving).toBeNull()
@@ -95,32 +99,45 @@ describe('picking a project for an issue', () => {
     expect(useUi.getState().moving).toEqual({ key: 'ZIR-2', project: 'p2' })
   })
 
-  it('brings the old key back with Undo, in the workspace it moved in', async () => {
-    vi.spyOn(api, 'moveToProject').mockImplementation(async () => ({
-      ...written('ZIR-1', 'WEB-1', 'p2', 1, 'issue.moved'),
-      moved: outcome(['ZIR-1', 'WEB-1']),
-    }))
-    const back = vi.spyOn(api, 'restoreIssue').mockImplementation(async () => written('WEB-1', 'ZIR-1', 'p1', 1, 'issue.restored'))
-    pickProject('ZIR-1', 'p2')
-    await vi.waitFor(() => expect(toast()).not.toBeNull())
+  it('takes someone on the page of the issue to the new key, replacing the page', async () => {
+    movesZir1()
+    onPage('/acme/issue/ZIR-1')
+    await moveNow('ZIR-1', 'p2')
+    expect(go.mock.calls).toEqual([['/acme/issue/WEB-1', { replace: true }]])
+  })
+
+  it('takes someone on the page of a sub-issue that goes along to its new key', async () => {
+    vi.spyOn(api, 'moveToProject').mockImplementation(async () => {
+      const root = written('ZIR-2', 'WEB-1', 'p2', 1, 'issue.moved')
+      const sub = written('ZIR-3', 'WEB-2', 'p2', 2, 'issue.moved')
+      return { issue: root.issue, events: [...root.events, ...sub.events], moved: outcome(['ZIR-2', 'WEB-1'], ['ZIR-3', 'WEB-2']) }
+    })
+    onPage('/acme/issue/ZIR-3')
+    await moveNow('ZIR-2', 'p2')
+    expect(go.mock.calls).toEqual([['/acme/issue/WEB-2', { replace: true }]])
+  })
+
+  it.each(['/acme/project/p1', '/acme/inbox/ZIR-1', '/acme/issue/ZIR-2'])('leaves someone at %s where they are, for the move and for its Undo', async (page) => {
+    movesZir1()
+    restoresZir1()
+    onPage(page)
+    await moveNow('ZIR-1', 'p2')
+    toast()!.undo!()
+    await vi.waitFor(() => expect(Object.keys(view().issues)).toContain('ZIR-1'))
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('brings the old key back with Undo, in the workspace it moved in, for someone on the page of the copy', async () => {
+    movesZir1()
+    const back = restoresZir1()
+    await moveNow('ZIR-1', 'p2')
     setCurrentWorkspace('other')
-    go.mockReset()
+    onPage('/acme/issue/WEB-1')
     toast()!.undo!()
     await vi.waitFor(() => expect(go).toHaveBeenCalled())
     expect(back).toHaveBeenCalledWith('ZIR-1')
     expect(Object.keys(view().issues).sort()).toEqual(['ZIR-1', 'ZIR-2', 'ZIR-3'])
-    expect(go.mock.calls[0]![0]).toBe('/acme/issue/ZIR-1')
-  })
-
-  it('replaces the old issue page, so Back does not land on a key that is gone', async () => {
-    vi.spyOn(api, 'moveToProject').mockImplementation(async () => ({
-      ...written('ZIR-1', 'WEB-1', 'p2', 1, 'issue.moved'),
-      moved: outcome(['ZIR-1', 'WEB-1']),
-    }))
-    vi.stubGlobal('location', { pathname: '/acme/issue/ZIR-1' })
-    pickProject('ZIR-1', 'p2')
-    await vi.waitFor(() => expect(go).toHaveBeenCalled())
-    expect(go).toHaveBeenCalledWith('/acme/issue/WEB-1', { replace: true })
+    expect(go.mock.calls).toEqual([['/acme/issue/ZIR-1', { replace: true }]])
   })
 
   it('says why a move did not happen, and changes nothing', async () => {

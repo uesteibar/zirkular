@@ -1,10 +1,10 @@
-import { api } from '../api'
+import { api, type MoveOutcome } from '../api'
 import { subIssues } from '../replica/relations'
 import { receiveEvents, useReplica } from '../replica/store'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { goTo } from './navigator'
-import { issueAt, pathIn } from './routes'
+import { pathIn } from './routes'
 import { currentWorkspace, inWorkspace } from './workspace'
 
 export const MOVE_ICON = 'folder-input'
@@ -21,27 +21,32 @@ export function pickProject(key: string, project: string) {
   else moveNow(key, project).catch((e) => showToast(moveFailure(e), 'x'))
 }
 
-/** To the page of `to`. When the page of `gone` is open, it is replaced. */
-const openInstead = (workspace: string, gone: string, to: string) =>
-  goTo(pathIn(workspace).issue(to), { replace: issueAt(globalThis.location?.pathname ?? '') === gone })
+/**
+ * Someone on the page of a key that went follows it to the one that came, and the page is replaced. Anyone else (a
+ * board, a list, Daily, the Inbox) stays where they are.
+ */
+function follow(workspace: string, renamed: [gone: string, came: string][]) {
+  const open = renamed.find(([gone]) => globalThis.location?.pathname === pathIn(workspace).issue(gone))
+  if (open) goTo(pathIn(workspace).issue(open[1]), { replace: true })
+}
 
 /** Not optimistic: only the server knows the new keys. Throws what it refused. */
 export async function moveNow(key: string, project: string) {
   const workspace = currentWorkspace()
   const { issue, moved, events } = await api.moveToProject(key, project)
   receiveEvents(events)
-  openInstead(workspace, key, issue.key)
+  follow(workspace, moved.issues.map((i) => [i.from, i.to]))
   const name = useReplica.getState().view.projects[issue.project_id]?.name
   const subs = moved.issues.length - 1
   const along = subs ? ` · ${subs} ${subs === 1 ? 'sub-issue' : 'sub-issues'}` : ''
-  showToast(`Moved to ${name} as ${issue.key}${along}`, MOVE_ICON, () => void undoMove(workspace, key, issue.key))
+  showToast(`Moved to ${name} as ${issue.key}${along}`, MOVE_ICON, () => void undoMove(workspace, key, moved.issues))
 }
 
-async function undoMove(workspace: string, old: string, moved: string) {
+async function undoMove(workspace: string, old: string, moved: MoveOutcome['issues']) {
   try {
     const { events } = await inWorkspace(workspace, () => api.restoreIssue(old))
     receiveEvents(events)
-    openInstead(workspace, moved, old)
+    follow(workspace, moved.map((i) => [i.to, i.from]))
   } catch (e) {
     showToast(moveFailure(e), 'x')
   }
