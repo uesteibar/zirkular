@@ -7,16 +7,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.session.DeletedWorkspace
 import com.uesteibar.zirkular.session.StoredSession
@@ -28,6 +29,7 @@ import com.uesteibar.zirkular.ui.components.ZkToastHost
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.shell.ShellCarry
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class Answer { Waiting, None, Unreachable }
 
@@ -61,7 +63,14 @@ fun NoWorkspacePage(
     var tries by remember { mutableIntStateOf(0) }
     var answer by remember(tries) { mutableStateOf(Answer.Waiting) }
     var creating by remember { mutableStateOf(false) }
-    LaunchedEffect(tries) { answer = if (onRefresh()) Answer.None else Answer.Unreachable }
+    val scope = rememberCoroutineScope()
+    // Again on each return to the app: an invite is accepted in the browser, and no stream tells this page.
+    LifecycleResumeEffect(tries) {
+        scope.launch {
+            if (onRefresh()) answer = Answer.None else if (answer == Answer.Waiting) answer = Answer.Unreachable
+        }
+        onPauseOrDispose {}
+    }
     val server = ServerUrl.display(session.server)
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
