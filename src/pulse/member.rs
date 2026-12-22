@@ -402,11 +402,29 @@ struct Work<'a> {
     issues: Vec<&'a Issue>,
 }
 
+/// A part of a day, or a day of a long period.
+struct Part<'a> {
+    key: String,
+    label: String,
+    /// When its first event was.
+    first: i64,
+    works: Vec<Work<'a>>,
+    events: usize,
+}
+
+/// One part of the path as it is said, with its main topic.
+struct Stop<'a> {
+    topic: &'a str,
+    label: String,
+    first: i64,
+    issues: Vec<&'a Issue>,
+}
+
 /// The main topic of each part of each day, or of each day over a long period.
 /// Only when there are two or more to tell.
 fn path(view: &View, mine: &[&Event]) -> Option<Vec<Piece>> {
     let long = view.now - view.start > DAY_BY_DAY;
-    let mut parts: Vec<(String, String, Vec<Work>, usize)> = Vec::new();
+    let mut parts: Vec<Part> = Vec::new();
     for event in mine {
         let Some(issue) = view.issue_of(event) else {
             continue;
@@ -423,15 +441,21 @@ fn path(view: &View, mine: &[&Event]) -> Option<Vec<Piece>> {
             let part = part_of(view.clock.hour(event.at));
             (format!("{day} {part}"), part.to_string())
         };
-        let at = match parts.iter().position(|p| p.0 == key) {
+        let at = match parts.iter().position(|p| p.key == key) {
             Some(at) => at,
             None => {
-                parts.push((key, label, Vec::new(), 0));
+                parts.push(Part {
+                    key,
+                    label,
+                    first: event.at,
+                    works: Vec::new(),
+                    events: 0,
+                });
                 parts.len() - 1
             }
         };
-        parts[at].3 += 1;
-        let works = &mut parts[at].2;
+        parts[at].events += 1;
+        let works = &mut parts[at].works;
         let topic = view.topics.of(&issue.id()).id.as_str();
         let work = match works.iter().position(|w| w.topic == topic) {
             Some(found) => &mut works[found],
@@ -452,33 +476,46 @@ fn path(view: &View, mine: &[&Event]) -> Option<Vec<Piece>> {
         }
     }
 
-    let mut stops: Vec<(&str, String, Vec<&Issue>)> = Vec::new();
-    for (_, label, works, events) in parts {
-        if events < ENOUGH {
+    let mut stops: Vec<Stop> = Vec::new();
+    for part in parts {
+        if part.events < ENOUGH {
             continue;
         }
         // The first of those that rank highest.
         let weight = |w: &Work| (w.issues.len() > 1, w.slots.len(), w.events);
-        let Some(top) = works.into_iter().rev().max_by_key(weight) else {
+        let Some(top) = part.works.into_iter().rev().max_by_key(weight) else {
             continue;
         };
-        match stops.last_mut().filter(|s| s.0 == top.topic) {
+        match stops.last_mut().filter(|s| s.topic == top.topic) {
             Some(stop) => {
-                let have: HashSet<IssueId> = stop.2.iter().map(|i| i.id()).collect();
-                stop.2
+                let have: HashSet<IssueId> = stop.issues.iter().map(|i| i.id()).collect();
+                stop.issues
                     .extend(top.issues.into_iter().filter(|i| !have.contains(&i.id())));
             }
-            None => stops.push((top.topic, label, top.issues)),
+            None => stops.push(Stop {
+                topic: top.topic,
+                label: part.label,
+                first: part.first,
+                issues: top.issues,
+            }),
         }
     }
     if stops.len() < 2 {
         return None;
     }
 
-    let last = stops.len().saturating_sub(STOPS);
-    let said: Vec<Vec<Piece>> = stops[last..]
+    let stops = &stops[stops.len().saturating_sub(STOPS)..];
+    let said: Vec<Vec<Piece>> = stops
         .iter()
-        .map(|(_, label, issues)| {
+        .map(|stop| {
+            let issues = &stop.issues;
+            // A day back there is another afternoon: then each says its day.
+            let twice = stops.iter().filter(|s| s.label == stop.label).count() > 1;
+            let label = if twice {
+                part_of_its_day(view, stop.first)
+            } else {
+                stop.label.clone()
+            };
             let topic = view.topics.of(&issues[0].id());
             let what = if topic.solo {
                 named_as(view, issues[0], TOPIC)
@@ -499,6 +536,25 @@ fn part_of(hour: i8) -> &'static str {
         12..=17 => "in the afternoon",
         18..=22 => "in the evening",
         _ => "overnight",
+    }
+}
+
+/// The part of the day of `at` with its day: `yesterday afternoon`.
+fn part_of_its_day(view: &View, at: i64) -> String {
+    let part = match view.clock.hour(at) {
+        6..=11 => "morning",
+        12..=17 => "afternoon",
+        18..=22 => "evening",
+        _ => "night",
+    };
+    // A night belongs to the day it started in.
+    let at = if part == "night" { at - 6 * HOUR } else { at };
+    match (view.clock.days_ago(at), part) {
+        (0, "night") => "tonight".to_string(),
+        (0, part) => format!("this {part}"),
+        (1, "night") => "last night".to_string(),
+        (1, part) => format!("yesterday {part}"),
+        (_, part) => format!("on {} {part}", view.clock.weekday(at)),
     }
 }
 

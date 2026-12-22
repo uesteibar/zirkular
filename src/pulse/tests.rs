@@ -222,6 +222,11 @@ impl Question<'_> {
         self
     }
 
+    fn at(mut self, now: i64) -> Self {
+        self.ask.now = now;
+        self
+    }
+
     fn get(&self) -> Pulse {
         let mut board = self.world.board.clone();
         board.events.sort_by_key(|e| e.at);
@@ -772,6 +777,50 @@ fn the_reader_and_a_filer_say_what_they_answered_and_filed() {
     assert_eq!(
         section(&pulse, LARK).result.text,
         "filed 3 issues, all in one go at 11:00"
+    );
+}
+
+#[test]
+fn a_part_of_the_day_that_comes_twice_says_its_day() {
+    let mut w = World::new();
+    for (key, title) in [
+        ("WEB-1", "Login"),
+        ("WEB-2", "Search"),
+        ("APP-1", "Dark mode"),
+    ] {
+        w.issue(key, title, Status::Todo, None);
+    }
+    // Madrid time, read at 16:00: 17:00 yesterday, 02:00 and 13:00.
+    let now = NOW + 4 * HOUR;
+    for i in 0..6 {
+        w.comment(now - 23 * HOUR + i * MINUTE, LARK, "WEB-1");
+        w.comment(now - 14 * HOUR + i * MINUTE, LARK, "APP-1");
+        w.comment(now - 3 * HOUR + i * MINUTE, LARK, "WEB-2");
+    }
+    let pulse = w.ask().at(now).get();
+    assert_eq!(
+        facts(section(&pulse, LARK)),
+        [(
+            FactKind::Activity,
+            "Mostly WEB-1 \"Login\" yesterday afternoon, APP-1 \"Dark mode\" overnight \
+             and WEB-2 \"Search\" this afternoon"
+        )]
+    );
+    // Two nights, read at 23:30.
+    let now = NOW + 11 * HOUR + 30 * MINUTE;
+    let mut w = World::new();
+    w.issue("WEB-1", "Login", Status::Todo, None);
+    w.issue("WEB-2", "Search", Status::Todo, None);
+    for i in 0..6 {
+        w.comment(now - 23 * HOUR + i * MINUTE, LARK, "WEB-1");
+        w.comment(now - 20 * MINUTE + i * MINUTE, LARK, "WEB-2");
+    }
+    assert_eq!(
+        facts(section(&w.ask().at(now).get(), LARK)),
+        [(
+            FactKind::Activity,
+            "Mostly WEB-1 \"Login\" last night and WEB-2 \"Search\" tonight"
+        )]
     );
 }
 
