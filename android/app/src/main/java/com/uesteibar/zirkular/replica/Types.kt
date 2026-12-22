@@ -70,8 +70,14 @@ data class Issue(
     /** A wire name of [com.uesteibar.zirkular.model.IssueStatus]; kept as text so a status this build does not know still reads. */
     val status: String,
     @SerialName("assignee_id") val assigneeId: String? = null,
-    /** A calendar day, `YYYY-MM-DD`. */
+    /** A calendar day, `YYYY-MM-DD`. With a [dueTime], the day in [dueTz]. */
     @SerialName("due_date") val dueDate: String? = null,
+    /** `HH:MM` in [dueTz]. These three are all set or all unset. */
+    @SerialName("due_time") val dueTime: String? = null,
+    /** An IANA zone name. */
+    @SerialName("due_tz") val dueTz: String? = null,
+    /** The moment the day, time and zone make (ms). */
+    @SerialName("due_at") val dueAt: Long? = null,
     val complexity: String? = null,
     val labels: List<String> = emptyList(),
     @SerialName("pull_requests") val pullRequests: List<String> = emptyList(),

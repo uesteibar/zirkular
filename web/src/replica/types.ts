@@ -71,8 +71,14 @@ export type Issue = {
   description: string
   status: Status
   assignee_id: string | null
-  /** A calendar day, `YYYY-MM-DD`: no time, no zone. */
+  /** A calendar day, `YYYY-MM-DD`. With a `due_time`, the day in `due_tz`. */
   due_date: string | null
+  /** `HH:MM` in `due_tz`. These three are all set or all unset. */
+  due_time?: string | null
+  /** An IANA zone name. */
+  due_tz?: string | null
+  /** The moment the day, time and zone make (ms). */
+  due_at?: number | null
   complexity: Complexity | null
   labels: string[]
   /** Canonical links, in the order they were linked. */

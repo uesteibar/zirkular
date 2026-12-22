@@ -337,6 +337,9 @@ function issueCreated(s: Replica, e: LogEvent): Replica {
     status: p.status,
     assignee_id: p.assignee_id ?? null,
     due_date: p.due_date ?? null,
+    due_time: p.due_time ?? null,
+    due_tz: p.due_tz ?? null,
+    due_at: p.due_at ?? null,
     complexity: p.complexity ?? null,
     labels: p.labels ?? [],
     pull_requests: [],
@@ -519,6 +522,9 @@ function onIssue(s: Replica, e: LogEvent): Replica {
       if (p.assignee) next.assignee_id = p.assignee.to
       if (p.epic) next.epic_id = p.epic.to
       if (p.due_date) next.due_date = p.due_date.to
+      if (p.due_time) next.due_time = p.due_time.to
+      if (p.due_tz) next.due_tz = p.due_tz.to
+      if (p.due_at) next.due_at = p.due_at.to
       if (p.complexity) next.complexity = p.complexity.to
       if (p.labels) next.labels = p.labels.to
       if (p.pull_requests) next.pull_requests = p.pull_requests.to

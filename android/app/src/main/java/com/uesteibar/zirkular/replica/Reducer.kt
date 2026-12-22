@@ -293,6 +293,9 @@ private fun issueCreated(s: Replica, e: LogEvent): Replica {
         status = p.need("status"),
         assigneeId = p.text("assignee_id"),
         dueDate = p.text("due_date"),
+        dueTime = p.text("due_time"),
+        dueTz = p.text("due_tz"),
+        dueAt = p.long("due_at"),
         complexity = p.text("complexity"),
         labels = p.texts("labels").orEmpty(),
         pullRequests = emptyList(),
@@ -523,6 +526,9 @@ private fun onIssue(s: Replica, e: LogEvent): Replica {
             p.obj("assignee")?.let { next = next.copy(assigneeId = it.text(TO)) }
             p.obj("epic")?.let { next = next.copy(epicId = it.text(TO)) }
             p.obj("due_date")?.let { next = next.copy(dueDate = it.text(TO)) }
+            p.obj("due_time")?.let { next = next.copy(dueTime = it.text(TO)) }
+            p.obj("due_tz")?.let { next = next.copy(dueTz = it.text(TO)) }
+            p.obj("due_at")?.let { next = next.copy(dueAt = it.long(TO)) }
             p.obj("complexity")?.let { next = next.copy(complexity = it.text(TO)) }
             p.obj("labels")?.let { next = next.copy(labels = it.texts(TO).orEmpty()) }
             p.obj("pull_requests")?.let { next = next.copy(pullRequests = it.texts(TO).orEmpty()) }
@@ -592,6 +598,8 @@ private fun String?.orNullIfEmpty(): String? = this?.takeIf { it.isNotEmpty() }
 internal fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 private fun JsonObject.obj(name: String): JsonObject? = this[name] as? JsonObject
+
+private fun JsonObject.long(name: String): Long? = (this[name] as? JsonPrimitive)?.longOrNull
 
 private fun JsonObject.bool(name: String): Boolean? = (this[name] as? JsonPrimitive)?.booleanOrNull
 
