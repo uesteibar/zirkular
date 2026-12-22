@@ -3,7 +3,7 @@
 .auth-card{width:100%;max-width:340px;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:22px 22px 24px;display:flex;flex-direction:column}
 .auth-card.wide{max-width:520px}
 .auth-card .ws{gap:9px;padding:0 0 18px}
-.auth-card h1{margin:0 0 16px;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.auth-card h1{margin:0 0 16px;font-size:17px;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere}
 .auth-card input{height:34px;border:1px solid var(--line2);border-radius:7px;padding:0 10px;font:var(--fs-md) var(--font);color:var(--t1);background:#fff;margin-bottom:14px}
 .auth-card input:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
 .auth-card .btn{align-self:stretch}
