@@ -47,8 +47,10 @@ COPY_WAIT_S = 90
 ADA = {"name": "Ada Stone", "email": "ada@example.test"}
 BO = {"name": "Bo Reyes", "email": "bo@example.test"}
 
-# A 1x1 PNG, as a data URI: a member's picture.
-PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAfbLI3wAAAABJRU5ErkJggg=="
+# A 1x1 PNG, as a data URI: a member's picture. The same bytes as `avatar_image::fixtures::PNG_URI`.
+PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+# The story plays in the first workspace, which a fresh home gets on init.
+WORKSPACE = "zirkular"
 
 
 class Refused(Exception):
@@ -67,11 +69,16 @@ class Client:
         self.token = token
         self.id = ""
 
+    def path(self, path: str) -> str:
+        """The path in the story's workspace: since workspaces, every call names one."""
+        separator = "&" if "?" in path else "?"
+        return f"{path}{separator}workspace={WORKSPACE}"
+
     def call(self, method: str, path: str, body=None, raw: bytes | None = None, content_type: str = "application/json"):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         if data is None and method in ("POST", "PATCH"):
             data = b"{}"
-        req = urllib.request.Request(self.base + path, data=data, method=method)
+        req = urllib.request.Request(self.base + self.path(path), data=data, method=method)
         req.add_header("Content-Type", content_type)
         if self.cookie:
             req.add_header("Cookie", self.cookie)
@@ -434,7 +441,7 @@ def start_server(binary: str, home: str, port: int, bind: str, log_path: str) ->
 
 def read_stream(ada: Client) -> list:
     """The whole of `/api/sync?after=0` for the viewer: read until the stream goes quiet."""
-    req = urllib.request.Request(ada.base + "/api/sync?after=0")
+    req = urllib.request.Request(ada.base + ada.path("/api/sync?after=0"))
     req.add_header("Cookie", ada.cookie)
     events = []
     res = urllib.request.urlopen(req, timeout=30)
