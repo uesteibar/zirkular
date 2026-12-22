@@ -2175,6 +2175,40 @@ async fn an_issue_assigned_to_an_agent_is_moved_only_by_that_agent() {
 }
 
 #[tokio::test]
+async fn an_agent_moves_an_issue_to_another_project_and_undoes_it() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let zir = server.project(&forge, "ZIR").await;
+    server.project(&forge, "OTH").await;
+    server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": zir, "title": "Moving"}),
+        )
+        .await;
+
+    let mixed = json!({"key": "ZIR-1", "project": "OTH", "status": "done"});
+    let refused = server.tool(&forge, "move_issue", mixed).await;
+    assert!(refused.is_error);
+    let message = refused.json["error"]["message"].as_str().unwrap();
+    assert!(message.contains("`project` moves the issue"), "{message}");
+
+    let arguments = json!({"key": "ZIR-1", "project": "OTH"});
+    let moved = server.ok(&forge, "move_issue", arguments).await;
+    assert_eq!(moved["issue"]["key"], "OTH-1");
+    let issues = json!([{"from": "ZIR-1", "to": "OTH-1", "title": "Moving"}]);
+    assert_eq!(moved["moved"]["issues"], issues);
+    assert!(moved["moved"]["removed"]["links"].is_array());
+    assert!(moved.get("events").is_none());
+
+    let restored = server
+        .ok(&forge, "restore_issue", json!({"key": "ZIR-1"}))
+        .await;
+    assert_eq!(restored["issue"]["key"], "ZIR-1");
+}
+
+#[tokio::test]
 async fn waiting_needs_a_note_on_move_issue_and_on_update_issue() {
     let server = Server::new();
     let forge = server.agent("Forge");

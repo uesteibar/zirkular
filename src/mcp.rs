@@ -590,6 +590,13 @@ struct MoveIssueArgs {
     before: Option<String>,
     /// Put the issue right below this issue (key), which must be in the target status.
     after: Option<String>,
+    /// Another project's key or id (`list_projects`): the issue moves there with its sub-issues.
+    /// Send it with `key` alone. Each becomes a new issue with a new key and the old key stops
+    /// working: from then on use the keys in `moved.issues`, and claim the new one if you held the
+    /// old. Links to issues that stay, the epic, and assignees or pending requests of members who
+    /// cannot use that project are removed (`moved.removed`). `restore_issue` with an old key undoes
+    /// it within ten minutes, for whoever moved it.
+    project: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1102,7 +1109,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Move an issue to another status and/or place it right above `before` or right below `after` (issue keys). A status change alone puts it first. `waiting` (blocked by something that is not you) needs `note`: what you wait for, and from whom.",
+        description = "Move an issue to another `project` (its own field, alone), or to another status and/or place: above `before` or below `after`. A status change alone puts it first. `waiting` (blocked by something not you) needs `note`: what for, and from whom.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -1122,6 +1129,7 @@ impl Zirkular {
             "before": args.before,
             "after": args.after,
             "note": args.note,
+            "project": args.project,
         });
         self.rest(&ctx, Method::POST, path, Some(body)).await
     }
@@ -1154,7 +1162,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Bring back an issue deleted in the last ten minutes, with its comments and requests. Use it to undo your own `delete_issue`.",
+        description = "Bring back an issue deleted in the last ten minutes, with its comments and requests. Use it to undo your own `delete_issue`, or your own move to another project (give an old key).",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
