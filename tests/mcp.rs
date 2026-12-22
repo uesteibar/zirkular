@@ -4448,16 +4448,77 @@ async fn a_project_feed_page_over_the_cap_is_read_in_smaller_pages() {
     );
 }
 
-/// The REST answer as `get_pulse` shortens it: no pieces, no selector choices,
-/// and no nulls.
+#[tokio::test]
+async fn get_pulse_facts_keep_the_issues_their_words_are_about() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    server.project(&forge, "WEB").await;
+    let forge_id = my_id(&server, &forge).await;
+    let mut in_review = vec![];
+    for n in 1..=13 {
+        let issue = json!({
+            "project": "WEB", "title": format!("Page {n}"), "status": "todo",
+            "assignee_id": forge_id,
+        });
+        send(&server, &forge, "POST", "/api/issues", issue).await;
+        let key = format!("WEB-{n}");
+        let path = format!("/api/issues/{key}");
+        send(
+            &server,
+            &forge,
+            "PATCH",
+            &path,
+            json!({"status": "in_review"}),
+        )
+        .await;
+        in_review.push(key);
+    }
+    let fact = |answer: &Value| {
+        let members = answer["members"].as_array().unwrap();
+        let forge = members.iter().find(|m| m["name"] == "Forge").unwrap();
+        let facts = forge["facts"].as_array().unwrap();
+        facts.iter().find(|f| f["kind"] == "now").unwrap().clone()
+    };
+
+    let short = server.ok(&ana, "get_pulse", json!({})).await;
+    assert_eq!(
+        fact(&short)["issues"],
+        json!({"count": 13, "first": in_review[..12]})
+    );
+    // The screens read the keys from the pieces, as before.
+    let (status, rest) = server.rest(&ana, "GET", "/api/pulse", None).await;
+    assert_eq!(status, StatusCode::OK, "{rest}");
+    assert_eq!(fact(&rest).get("issues"), None);
+}
+
+/// The REST answer as `get_pulse` shortens it: no pieces, no selector choices
+/// and no nulls, and each fact with the keys its pieces open.
 fn without_pieces(value: Value) -> Value {
     match value {
-        Value::Object(map) => (map.into_iter())
-            .filter(|(key, child)| {
-                !child.is_null() && !["pieces", "choices", "periods"].contains(&key.as_str())
-            })
-            .map(|(key, child)| (key, without_pieces(child)))
-            .collect(),
+        Value::Object(mut map) => {
+            if let Some(Value::Array(facts)) = map.get_mut("facts") {
+                for fact in facts {
+                    let mut keys: Vec<Value> = vec![];
+                    for piece in fact["pieces"].as_array().unwrap() {
+                        for key in piece["issues"].as_array().into_iter().flatten() {
+                            if !keys.contains(key) {
+                                keys.push(key.clone());
+                            }
+                        }
+                    }
+                    if !keys.is_empty() {
+                        fact["issues"] = Value::Array(keys);
+                    }
+                }
+            }
+            (map.into_iter())
+                .filter(|(key, child)| {
+                    !child.is_null() && !["pieces", "choices", "periods"].contains(&key.as_str())
+                })
+                .map(|(key, child)| (key, without_pieces(child)))
+                .collect()
+        }
         Value::Array(items) => items.into_iter().map(without_pieces).collect(),
         other => other,
     }

@@ -15,7 +15,7 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - `since`: `24h` (default), `7d`, `left` (since you last stopped for an hour or more), `<n>h` or `<n>d` up to 30 days, or a time up to 30 days ago (epoch ms or RFC 3339); anything else is `400 invalid` with these forms. To read only what is new, pass the last `until` as `since`.
 - `projects`: keys or ids. `members`: ids, or `me`. Several of one are either of them; the two narrow each other. Over REST they are comma-separated, over MCP lists. An unknown or hidden one is `not_found`. `tz`: an IANA zone for the clock times; by default yours, else the instance's. In several workspaces, `workspace` is needed.
 - REST answers `{workspace, since, until, tz, period, periods, selected, choices, headline, members, needs_you, blocked, quiet}`. Each sentence (`headline`, a member's `result` and `facts`) has its plain `text`, and `pieces` that a screen draws: `{text}`, `{text, issues}` or `{text, slot}`. A member also lists the keys `finished`, `in_progress`, `in_review` and `waiting`. For an agent `needs_you` is always empty, and `quiet` is filled only with no filter.
-- `get_pulse` is shorter: no `pieces`, `choices` or `periods`, and a list of more than 12 keys is `{"count", "first"}`.
+- `get_pulse` is shorter: no `pieces`, `choices` or `periods`. Instead, each fact has `issues`, the keys behind its words, once each and in order; a fact without keys has no such field. A list of more than 12 keys is `{"count", "first"}`.
 - Which read: `get_pulse` for a summary of what happened and who worked on what; `get_project_feed` for every raw event of one project; `get_feed` for what is addressed to you.
 
 ## What happened in a project

@@ -247,17 +247,29 @@ fn range(before: usize, count: usize) -> String {
 
 /// A list of keys in a Pulse longer than this is cut to this many and a count.
 const PULSE_KEYS_KEPT: usize = 12;
-/// The lists of issue keys a Pulse holds, one per member and per blocked issue.
-const PULSE_KEY_LISTS: [&str; 5] = ["finished", "in_progress", "in_review", "waiting", "by"];
+/// The lists of issue keys a Pulse holds: per member, per blocked issue and per
+/// fact.
+const PULSE_KEY_LISTS: [&str; 6] = [
+    "finished",
+    "in_progress",
+    "in_review",
+    "waiting",
+    "by",
+    "issues",
+];
 /// What a screen draws a Pulse with: the parts of each sentence, and what its
 /// selectors offer.
 const PULSE_FOR_SCREENS: [&str; 3] = ["pieces", "choices", "periods"];
 
-/// A Pulse as an agent reads it: the sentences as plain text, and long lists
-/// of keys as a count and the first of them.
+/// A Pulse as an agent reads it: the sentences as plain text, each fact with the
+/// issues it is about, and long lists of keys as a count and the first of them.
 pub fn shorten_pulse(value: &mut Value) {
     match value {
         Value::Object(map) => {
+            // Before the pieces go: they hold the keys.
+            if let Some(Value::Array(facts)) = map.get_mut("facts") {
+                facts.iter_mut().for_each(keep_issues);
+            }
             map.retain(|key, _| !PULSE_FOR_SCREENS.contains(&key.as_str()));
             for (key, child) in map.iter_mut() {
                 match child {
@@ -275,6 +287,22 @@ pub fn shorten_pulse(value: &mut Value) {
         }
         Value::Array(items) => items.iter_mut().for_each(shorten_pulse),
         _ => {}
+    }
+}
+
+/// Moves the keys behind a fact's words up to the fact, once each and in order,
+/// so "1 decision waiting for Nadia" still says which issue.
+fn keep_issues(fact: &mut Value) {
+    let mut keys: Vec<Value> = Vec::new();
+    for piece in fact["pieces"].as_array().into_iter().flatten() {
+        for key in piece["issues"].as_array().into_iter().flatten() {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+    }
+    if let (false, Some(fields)) = (keys.is_empty(), fact.as_object_mut()) {
+        fields.insert("issues".into(), Value::Array(keys));
     }
 }
 
@@ -356,5 +384,25 @@ mod tests {
             json!({"diff": "@@ -1 +1 @@\n-x\n+y"})
         );
         assert_eq!(value["history"][1], settled);
+    }
+
+    #[test]
+    fn a_pulse_fact_names_each_of_its_issues_once_and_in_order() {
+        let mut pulse = json!({"facts": [
+            {"text": "2 on Docs and WEB-2", "pieces": [
+                {"text": "2 on Docs", "issues": ["WEB-2", "WEB-1"]},
+                {"text": " and "},
+                {"text": "WEB-2", "issues": ["WEB-2"]},
+            ]},
+            {"text": "Nothing to open", "pieces": [{"text": "Nothing to open"}]},
+        ]});
+        shorten_pulse(&mut pulse);
+        assert_eq!(
+            pulse,
+            json!({"facts": [
+                {"text": "2 on Docs and WEB-2", "issues": ["WEB-2", "WEB-1"]},
+                {"text": "Nothing to open"},
+            ]})
+        );
     }
 }
