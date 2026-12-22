@@ -4,6 +4,7 @@
 
 mod address;
 mod answer;
+mod downloads;
 mod links;
 mod menu;
 mod saved;
@@ -168,13 +169,32 @@ fn open_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>
             NewWindowResponse::Deny
         })
         .on_download(move |_webview, event| match event {
-            // The webview saves it to the Downloads folder.
-            DownloadEvent::Requested { url, .. } => {
-                links::may_download(lock(&download).place(), &url)
+            DownloadEvent::Requested {
+                url,
+                destination: proposed,
+            } => {
+                let allowed = links::may_download(lock(&download).place(), &url);
+                if allowed {
+                    place_download(&download, proposed);
+                }
+                allowed
             }
             _ => true,
         })
         .build()
+}
+
+fn place_download<R: Runtime>(app: &AppHandle<R>, proposed: &mut PathBuf) {
+    // Without a home folder there is nowhere better than what was proposed.
+    let Ok(home) = app.path().home_dir() else {
+        return;
+    };
+    let system = app.path().download_dir().ok();
+    *proposed = downloads::destination(proposed, system.as_deref(), &home, |path| path.exists());
+    if let Some(folder) = proposed.parent() {
+        // A folder that cannot be made fails the download itself.
+        let _ = std::fs::create_dir_all(folder);
+    }
 }
 
 fn focus<R: Runtime>(app: &AppHandle<R>) {
