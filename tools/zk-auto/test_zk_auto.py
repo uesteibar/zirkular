@@ -177,6 +177,11 @@ def stored(ref):
     return key if slug == FIRST else f"{slug}/{key}"
 
 
+def named(key):
+    """What zk-auto calls a session it makes for ``key`` of the first workspace: claim id, title, folder."""
+    return f"{FIRST}/{key}"
+
+
 class FakeBoard:
     """The few Zirkular endpoints zk-auto uses, with a request log."""
 
@@ -439,7 +444,7 @@ class StartTests(ZkAutoCase):
         self.assertEqual([c["title"] for c in chats], [None])
         claims = self.first_claims()
         self.assertEqual([c["path"] for c in claims], ["/api/issues/ZIR-1/claim", "/api/issues/ZIR-2/claim"])
-        self.assertEqual(claims[1]["body"]["session"], "hermes:ZIR-2")
+        self.assertEqual(claims[1]["body"]["session"], f"hermes:{named('ZIR-2')}")
         self.assertEqual(claims[1]["body"]["label"], "zk-auto")
         self.assertLess(claims[1]["ts"], chats[0]["ts"])
         self.assertIn("ZIR-2", chats[0]["prompt"])
@@ -485,7 +490,7 @@ class StartTests(ZkAutoCase):
         self.once()
         self.assertEqual(self.wait_chats(1)[0]["workdir"], str(self.home))
         self.assertFalse((self.home / "zk-projects").exists())
-        log = self.state_dir / "BLD-1" / "harness.log"
+        log = self.state_dir / named("BLD-1") / "harness.log"
         self.assertTrue(wait_for(lambda: log.exists() and "will show under Home" in log.read_text()))
 
     def test_hermes_project_is_matched_by_name_ignoring_case_and_punctuation(self):
@@ -495,13 +500,13 @@ class StartTests(ZkAutoCase):
         self.assertEqual(self.wait_chats(1)[0]["workdir"], str(self.folder))
         self.assertEqual(len(self.projects()), 1)
 
-    def test_a_new_session_is_titled_with_the_issue_key(self):
+    def test_a_new_session_is_titled_with_its_workspace_and_issue_key(self):
         self.add_project("zirkular", "Zirkular", [self.folder])
         self.board.add_issue("ZIR-1")
         self.once()
         self.wait_chats(1)
         con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
-        self.assertTrue(wait_for(lambda: con.execute("SELECT title FROM sessions").fetchall() == [("ZIR-1",)]))
+        self.assertTrue(wait_for(lambda: con.execute("SELECT title FROM sessions").fetchall() == [(named("ZIR-1"),)]))
         con.close()
         self.assertEqual(self.chats()[0]["source"], "cli")
 
@@ -515,7 +520,7 @@ class StartTests(ZkAutoCase):
         self.assertNotIn("url", first["body"])  # no session yet
         sid = self.board.issues["ZIR-1"]["claim"]["url"].split("/open/")[1].split("?")[0]
         self.assertTrue(sid.startswith("sess-"))
-        self.assertEqual(renewal["body"], {"session": "hermes:ZIR-1", "label": "zk-auto", "ttl_secs": 24 * 3600,
+        self.assertEqual(renewal["body"], {"session": f"hermes:{named('ZIR-1')}", "label": "zk-auto", "ttl_secs": 24 * 3600,
                                            "url": f"hermes://open/{sid}?profile={PROFILE}"})
 
     def test_a_resume_renews_the_claim_with_the_link_of_the_session_it_resumes(self):
@@ -573,7 +578,7 @@ class StartTests(ZkAutoCase):
         self.once("--title-prefix", "t-")
         chat = self.wait_chats(1)[0]
         self.assertFalse(chat["resume"])
-        self.assertEqual(self.board.calls("POST", "/claim")[0]["body"]["session"], "hermes:t-ZIR-1")
+        self.assertEqual(self.board.calls("POST", "/claim")[0]["body"]["session"], f"hermes:t-{named('ZIR-1')}")
 
     def test_a_failing_session_releases_the_claim_with_a_comment(self):
         self.add_project("zirkular", "Zirkular", [self.folder])
@@ -790,6 +795,14 @@ class WorkspaceTests(ZkAutoCase):
         self.assertEqual(len(run.pids), 1, run.stdout)
         self.assertEqual([(c["workspace"], c["path"]) for c in self.first_claims()], [("home", "/api/issues/T-1/claim")])
 
+    def test_a_project_key_that_no_workspace_has_fails_and_names_both(self):
+        self.board.add_issue("home/T-1")
+        run = self.zk("once", "--profile", PROFILE, "--project", "NOPE")
+        self.assertEqual(run.returncode, 4, run.stdout + run.stderr)
+        self.assertIn("NOPE", run.stderr)
+        self.assertIn(f"{FIRST}, home", run.stderr)
+        self.assertEqual(self.first_claims(), [])
+
 
 class RouterTests(ZkAutoCase):
     """`--router`: the model, provider and effort of a new session come from a command."""
@@ -817,7 +830,7 @@ class RouterTests(ZkAutoCase):
         return self.wait_chats(1)[0]
 
     def log_text(self, key="ZIR-1"):
-        return (self.state_dir / key / "zk-auto.log").read_text()
+        return (self.state_dir / named(key) / "zk-auto.log").read_text()
 
     def test_a_mapped_route_becomes_model_provider_and_reasoning_flags(self):
         chat = self.start(complexity="deep")
@@ -900,7 +913,7 @@ class RouterTests(ZkAutoCase):
         self.assertTrue(chat["resume"])
         self.assertEqual((chat["model"], chat["provider"], chat["reasoning"]), (None, None, None))
         self.assertFalse(self.stdin_file.exists())
-        self.assertNotIn("complexity=", self.log_text())
+        self.assertNotIn("complexity=", (self.state_dir / "ZIR-1" / "zk-auto.log").read_text())
 
     def test_the_start_prompt_does_not_carry_the_complexity(self):
         chat = self.start(complexity="deep")
@@ -1000,11 +1013,11 @@ class MentionTests(ZkAutoCase):
                              mentions=[ME], **more)
 
     def turn_ended(self, key="ZIR-4"):
-        log = self.state_dir / key / "zk-auto.log"
+        log = self.state_dir / named(key) / "zk-auto.log"
         n = len(self.chats())
         self.assertTrue(wait_for(lambda: log.exists() and log.read_text().count("exited 0") >= n))
         con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
-        self.assertTrue(wait_for(lambda: ("ZIR-4",) in con.execute("SELECT title FROM sessions").fetchall()))
+        self.assertTrue(wait_for(lambda: (named(key),) in con.execute("SELECT title FROM sessions").fetchall()))
         con.close()
 
     def test_a_mention_on_an_unclaimed_issue_starts_the_session_without_claiming(self):
@@ -1021,7 +1034,7 @@ class MentionTests(ZkAutoCase):
         self.once(env={"FAKE_HERMES_CHAT_EXIT": "3"})
         self.assertTrue(wait_for(lambda: self.board.calls("POST", "/comments")))
         body = self.board.calls("POST", "/comments")[0]["body"]["body"]
-        for text in ("could not answer", "`ZIR-4`", "exit 3", "harness.log"):
+        for text in ("could not answer", f"`{named('ZIR-4')}`", "exit 3", "harness.log"):
             self.assertIn(text, body)
         self.assertEqual(self.board.calls("DELETE", "/claim"), [])
         self.assertEqual(self.board.calls("POST", "/claim"), [])
@@ -1035,7 +1048,7 @@ class MentionTests(ZkAutoCase):
         self.once()
         second = self.wait_chats(2)[1]
         self.assertTrue(second["resume"])
-        self.assertEqual(second["title"], "ZIR-4")
+        self.assertEqual(second["title"], named("ZIR-4"))
         self.assertIn("comment c_2", second["prompt"])
         self.assertEqual(self.board.calls("POST", "/claim"), [])
 
@@ -1067,7 +1080,7 @@ class MentionTests(ZkAutoCase):
         self.assertEqual(run.pids, [])
         self.assertEqual(self.chats(), [])
         self.assertIn("ZIR-5", run.stderr + run.stdout)
-        self.assertFalse((self.state_dir / "ZIR-5" / "pending.json").exists())
+        self.assertFalse((self.state_dir / named("ZIR-5") / "pending.json").exists())
 
     def test_an_issue_claimed_by_another_member_still_gets_an_answer_and_no_claim(self):
         self.board.add_issue("ZIR-7", status="in_progress",
@@ -1075,7 +1088,7 @@ class MentionTests(ZkAutoCase):
         self.mention("ZIR-7")
         self.once()
         self.wait_chats(1)
-        log = self.state_dir / "ZIR-7" / "zk-auto.log"
+        log = self.state_dir / named("ZIR-7") / "zk-auto.log"
         self.assertTrue(wait_for(lambda: log.exists() and "exited" in log.read_text()))
         self.assertEqual(self.board.calls("POST", "/claim"), [])
         self.assertEqual(self.board.issues["ZIR-7"]["claim"]["member"], OTHER)
@@ -1096,7 +1109,7 @@ class MentionTests(ZkAutoCase):
         self.board.add_event("ZIR-4", "issue.updated", status={"from": "todo", "to": "in_progress"})
         self.assertEqual(self.once().pids, [])
         self.assertEqual(self.chats(), [])
-        self.assertFalse((self.state_dir / "ZIR-4" / "pending.json").exists())
+        self.assertFalse((self.state_dir / named("ZIR-4") / "pending.json").exists())
 
     def test_mention_turns_take_no_slot_and_a_live_one_does_not_hold_back_a_start(self):
         self.board.add_issue("ZIR-8", status="todo")
@@ -1113,16 +1126,16 @@ class MentionTests(ZkAutoCase):
         self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-8/claim"])
 
     def test_a_mention_during_a_live_turn_waits_in_pending_and_goes_out_after_it(self):
-        run = self.live_run("ZIR-4")
+        run = self.live_run(named("ZIR-4"))
         self.mention()
         self.assertEqual(self.once().pids, [])
         self.assertEqual(self.chats(), [])
-        self.assertTrue((self.state_dir / "ZIR-4" / "pending.json").exists())
+        self.assertTrue((self.state_dir / named("ZIR-4") / "pending.json").exists())
         run.kill()
         run.wait()
         self.once()
         self.assertIn("comment c_1", self.wait_chats(1)[0]["prompt"])
-        self.assertFalse((self.state_dir / "ZIR-4" / "pending.json").exists())
+        self.assertFalse((self.state_dir / named("ZIR-4") / "pending.json").exists())
 
     def test_a_later_start_of_the_issue_resumes_the_session_the_mention_made(self):
         self.mention()
@@ -1133,7 +1146,7 @@ class MentionTests(ZkAutoCase):
         self.once()
         second = self.wait_chats(2)[1]
         self.assertTrue(second["resume"])
-        self.assertEqual(second["title"], "ZIR-4")
+        self.assertEqual(second["title"], named("ZIR-4"))
         self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-4/claim"])
 
     def test_a_turn_links_the_claim_only_when_the_issue_holds_the_session_claim(self):
@@ -1159,9 +1172,9 @@ class MentionTests(ZkAutoCase):
         self.mention()
         run = self.zk("status", "--profile", PROFILE)
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("would answer mention ZIR-4 (by Alex)", run.stdout)
+        self.assertIn(f"would answer mention {named('ZIR-4')} (by Alex)", run.stdout)
         self.assertEqual(self.chats(), [])
-        self.assertFalse((self.state_dir / "ZIR-4" / "pending.json").exists())
+        self.assertFalse((self.state_dir / named("ZIR-4") / "pending.json").exists())
 
 
 class ArchiveTests(ZkAutoCase):
@@ -1252,7 +1265,7 @@ class UsageLimitTests(ZkAutoCase):
         (self.state_dir / "limit.json").write_text(json.dumps(limit))
 
     def retry_file(self, key="ZIR-1"):
-        return self.state_dir / key / "retry.json"
+        return self.state_dir / named(key) / "retry.json"
 
     def comments(self, key="ZIR-1"):
         return [c["body"]["body"] for c in self.board.calls("POST", "/comments") if c["path"] == f"/api/issues/{key}/comments"]
@@ -1261,23 +1274,23 @@ class UsageLimitTests(ZkAutoCase):
         return [c for c in self.board.calls("POST", "/claim") if c["path"] == f"/api/issues/{key}/claim"]
 
     def log_text(self, key="ZIR-1"):
-        return (self.state_dir / key / "zk-auto.log").read_text()
+        return (self.state_dir / named(key) / "zk-auto.log").read_text()
 
     def test_a_limit_keeps_the_claim_and_comments_once(self):
         started = time.time()
         self.hit()
-        self.assertEqual(self.board.issues["ZIR-1"]["claim"]["session"], "hermes:ZIR-1")
+        self.assertEqual(self.board.issues["ZIR-1"]["claim"]["session"], f"hermes:{named('ZIR-1')}")
         self.assertEqual(self.board.calls("DELETE", "/claim"), [])
         comments = self.comments()
         self.assertEqual(len(comments), 1)
         self.assertRegex(comments[0], r"^Usage limit reached \(resets (?:\d{4}-\d\d-\d\d )?\d\d:\d\d\)\. "
                                       r"zk-auto keeps the claim and runs this turn again then\.$")
         limit = self.limit()
-        self.assertEqual((limit["attempt"], limit["key"]), (1, "ZIR-1"))
+        self.assertEqual((limit["attempt"], limit["key"]), (1, named("ZIR-1")))
         self.assertAlmostEqual(limit["until"], started + 3660, delta=120)  # "in 1h 01m"
-        self.assertEqual(json.loads(self.retry_file().read_text()), {"prompt": "retry-prompt.md", "claimed": True})
-        self.assertEqual((self.state_dir / "ZIR-1" / "retry-prompt.md").read_text(),
-                         (self.state_dir / "ZIR-1" / "prompt.md").read_text())
+        self.assertEqual(json.loads(self.retry_file().read_text()), {"prompt": "retry-prompt.md", "claimed": True, "workspace": FIRST})
+        self.assertEqual((self.state_dir / named("ZIR-1") / "retry-prompt.md").read_text(),
+                         (self.state_dir / named("ZIR-1") / "prompt.md").read_text())
         self.assertIn("usage limit reached", self.log_text())
 
     def test_nothing_starts_wakes_or_answers_during_the_wait_and_events_pile_up(self):
@@ -1290,8 +1303,8 @@ class UsageLimitTests(ZkAutoCase):
         self.assertEqual(run.pids, [])
         self.assertEqual(len(self.chats()), 1)
         self.assertEqual(self.renewals("ZIR-2"), [])  # ZIR-2 was not claimed
-        self.assertIn("Use the second quote", (self.state_dir / "ZIR-1" / "pending.json").read_text())
-        self.assertIn("look", (self.state_dir / "ZIR-3" / "pending.json").read_text())
+        self.assertIn("Use the second quote", (self.state_dir / named("ZIR-1") / "pending.json").read_text())
+        self.assertIn("look", (self.state_dir / named("ZIR-3") / "pending.json").read_text())
         self.assertNotIn("waiting for a free slot", run.stdout)
 
     def test_the_claim_is_renewed_once_while_many_passes_wait_and_again_when_it_nears_its_end(self):
@@ -1304,7 +1317,7 @@ class UsageLimitTests(ZkAutoCase):
         self.once()
         self.once()
         renewals = self.renewals()[before:]
-        self.assertEqual([r["body"] for r in renewals], [{"session": "hermes:ZIR-1", "label": "zk-auto", "ttl_secs": 24 * 3600}])
+        self.assertEqual([r["body"] for r in renewals], [{"session": f"hermes:{named('ZIR-1')}", "label": "zk-auto", "ttl_secs": 24 * 3600}])
         self.assertEqual(self.board.calls("DELETE", "/claim"), [])
 
     def test_the_turn_runs_again_after_the_wait_first_and_with_the_events_that_came_in(self):
@@ -1318,13 +1331,13 @@ class UsageLimitTests(ZkAutoCase):
         self.assertEqual(len(run.pids), 1)  # the slot went to the saved turn: ZIR-2 does not start yet
         again = self.wait_chats(2)[1]
         self.assertTrue(again["resume"])
-        self.assertEqual(again["title"], "ZIR-1")
+        self.assertEqual(again["title"], named("ZIR-1"))
         first = self.chats()[0]["prompt"]
         self.assertTrue(again["prompt"].startswith(first))
         self.assertIn("zk-auto runs this turn again", again["prompt"])
         self.assertIn('- Alex commented: "Use the second quote"', again["prompt"])
         self.assertFalse(self.retry_file().exists())
-        self.assertFalse((self.state_dir / "ZIR-1" / "pending.json").exists())
+        self.assertFalse((self.state_dir / named("ZIR-1") / "pending.json").exists())
         self.assertEqual(self.renewals("ZIR-2"), [])
         self.settle(run)
         self.once("--max-running", "1")  # the saved turn ended well: the wait is closed, ZIR-2 starts
@@ -1376,7 +1389,7 @@ class UsageLimitTests(ZkAutoCase):
         for key in keys:
             self.board.add_issue(key)
         self.settle(self.once("--max-running", "4", env=limit_env()))
-        self.assertEqual(sorted(self.limit()["notified"]), keys)  # four turns hit it at once: one comment each
+        self.assertEqual(sorted(self.limit()["notified"]), [named(k) for k in keys])  # four turns hit it at once: one comment each
         self.assertEqual([len(self.comments(k)) for k in keys], [1, 1, 1, 1])
         self.assertEqual(self.limit()["attempt"], 1)
         self.board.issues["ZIR-1"]["status"] = "done"
@@ -1386,7 +1399,7 @@ class UsageLimitTests(ZkAutoCase):
         run = self.once("--max-running", "4")  # the wait is still on: the drops happen anyway
         for key, why in (("ZIR-1", "the issue is in Done"), ("ZIR-2", "the issue is in Canceled"),
                          ("ZIR-3", "the issue is in Backlog"), ("ZIR-4", "this session no longer holds the claim")):
-            self.assertIn(f"{key}: not running the turn again after the usage limit: {why}", run.stdout)
+            self.assertIn(f"{named(key)}: not running the turn again after the usage limit: {why}", run.stdout)
             self.assertFalse(self.retry_file(key).exists())
         self.assertTrue((self.state_dir / "limit.json").exists())
         self.end_wait()
@@ -1438,13 +1451,13 @@ class UsageLimitTests(ZkAutoCase):
         before, state = len(mutating()), files()
         run = self.zk("status", "--profile", PROFILE)
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertRegex(run.stdout, r"usage limit: waits until (?:\d{4}-\d\d-\d\d )?\d\d:\d\d \(attempt 1, hit on ZIR-1\)")
-        self.assertIn("retry ZIR-1: runs its turn (holds the claim) again after the wait", run.stdout)
+        self.assertRegex(run.stdout, r"usage limit: waits until (?:\d{4}-\d\d-\d\d )?\d\d:\d\d \(attempt 1, hit on zirkular/ZIR-1\)")
+        self.assertIn(f"retry {named('ZIR-1')}: runs its turn (holds the claim) again after the wait", run.stdout)
         self.assertEqual((len(mutating()), files()), (before, state))
         self.end_wait()
         state = files()
         run = self.zk("status", "--profile", PROFILE)
-        self.assertIn("retry ZIR-1: would run its turn (holds the claim) again", run.stdout)
+        self.assertIn(f"retry {named('ZIR-1')}: would run its turn (holds the claim) again", run.stdout)
         self.assertNotIn("usage limit: waits", run.stdout)
         self.assertEqual((len(mutating()), files()), (before, state))
         self.assertEqual(len(self.chats()), 1)
@@ -1837,11 +1850,13 @@ class AdapterCase(ZkAutoCase):
             "member": ME, "session": f"toy:{key}", "label": "zk-auto", "stale": False})
 
     def turn_over(self, key, n=1):
-        """Wait for ``n`` turns of ``key`` to end; returns the log of its detached runs."""
+        """Wait for ``n`` turns of the session ``key`` to end; returns the log of its detached runs.
+        ``key`` is the session's name: bare for one from before workspaces."""
         log = self.state_dir / key / "zk-auto.log"
+        ref = key if "/" in key else named(key)
         here = argparse.Namespace(state_dir=self.state_dir)
         self.assertTrue(wait_for(lambda: log.exists() and log.read_text().count(", outcome ") >= n
-                                 and key not in mod_for_unit_tests().live_runs(here)), f"no end of {key}")
+                                 and ref not in mod_for_unit_tests().live_runs(here)), f"no end of {key}")
         return log.read_text()
 
     def comments(self, key):
@@ -1862,28 +1877,28 @@ class AdapterContractTests(AdapterCase):
         self.assertEqual(self.calls("where"), [
             {"verb": "where", **common, "project": {"key": "ZIR", "name": "Zirkular"}}])
         self.once(*cmd)
-        self.turn_over("ZIR-1")
-        self.assertEqual(self.first_claims()[0]["body"]["session"], "toy:ZIR-1")
-        self.assertIn({"verb": "sessions", **common, "titles": ["ZIR-1"]}, self.calls("sessions"))
+        self.turn_over(named("ZIR-1"))
+        self.assertEqual(self.first_claims()[0]["body"]["session"], f"toy:{named('ZIR-1')}")
+        self.assertIn({"verb": "sessions", **common, "titles": [named("ZIR-1")]}, self.calls("sessions"))
         start = self.calls("run")[0]
         self.assertIn("Order the tiles", start["prompt"])
-        self.assertIn("session `toy:ZIR-1`", start["prompt"])
+        self.assertIn(f"session `toy:{named('ZIR-1')}`", start["prompt"])
         self.assertEqual({k: v for k, v in start.items() if k != "prompt"}, {
-            "verb": "run", **common, "key": "ZIR-1", "title": "ZIR-1", "session": None,
+            "verb": "run", **common, "key": "ZIR-1", "title": named("ZIR-1"), "session": None,
             "project": {"key": "ZIR", "name": "Zirkular"}})
         session = json.loads(self.store.read_text())[0]
-        self.assertIn(f"{session['id']} would work on:", (self.state_dir / "ZIR-1" / "harness.log").read_text())
+        self.assertIn(f"{session['id']} would work on:", (self.state_dir / named("ZIR-1") / "harness.log").read_text())
 
         self.board.add_event("ZIR-1", "comment.created", body="The grey ones")
         self.once(*cmd)
-        self.turn_over("ZIR-1", 2)
+        self.turn_over(named("ZIR-1"), 2)
         self.assertEqual(self.calls("run")[1]["session"], session["id"])
         self.assertIn("The grey ones", self.calls("run")[1]["prompt"])
 
         self.board.issues["ZIR-1"].update(status="done", claim=None)
         self.assertIn("issue is Done; archived session", self.once(*cmd).stdout)
-        self.assertEqual(self.calls("archive"), [{"verb": "archive", **common, "title": "ZIR-1", "session": {
-            "id": session["id"], "title": "ZIR-1", "started": session["started"], "cwd": None}}])
+        self.assertEqual(self.calls("archive"), [{"verb": "archive", **common, "title": named("ZIR-1"), "session": {
+            "id": session["id"], "title": named("ZIR-1"), "started": session["started"], "cwd": None}}])
 
     def test_the_claim_gets_the_link_while_the_turn_still_runs(self):
         go = self.root / "go"
@@ -1897,9 +1912,9 @@ def turn(call, sid):
         self.once()
         self.assertTrue(wait_for(lambda: (self.board.issues["ZIR-1"]["claim"] or {}).get("url")))
         self.assertRegex(self.board.issues["ZIR-1"]["claim"]["url"], r"^https://toy\.example/toy-\d+$")
-        self.assertNotIn(", outcome ", (self.state_dir / "ZIR-1" / "zk-auto.log").read_text())
+        self.assertNotIn(", outcome ", (self.state_dir / named("ZIR-1") / "zk-auto.log").read_text())
         go.touch()
-        self.turn_over("ZIR-1")
+        self.turn_over(named("ZIR-1"))
 
     def test_a_turn_that_ended_keeps_the_claim_whatever_else_the_adapter_printed_before(self):
         self.adapter("""
@@ -1911,7 +1926,7 @@ def turn(call, sid):
 """)
         self.board.add_issue("ZIR-1")
         self.once()
-        self.assertIn("outcome ended", self.turn_over("ZIR-1"))
+        self.assertIn("outcome ended", self.turn_over(named("ZIR-1")))
         self.assertIsNotNone(self.board.issues["ZIR-1"]["claim"])
         self.assertEqual(self.comments("ZIR-1"), [])
 
@@ -1923,7 +1938,7 @@ def turn(call, sid):
 """)
         self.board.add_issue("ZIR-1")
         self.once()
-        self.assertIn("exited 3, outcome ended", self.turn_over("ZIR-1"))
+        self.assertIn("exited 3, outcome ended", self.turn_over(named("ZIR-1")))
         self.assertIsNotNone(self.board.issues["ZIR-1"]["claim"])
 
     def test_a_failed_turn_releases_the_claim_and_says_why(self):
@@ -1944,7 +1959,7 @@ def turn(call, sid):
             with self.subTest(key=key):
                 self.assertTrue(wait_for(lambda: self.comments(key)))
                 self.assertIn(why, self.comments(key)[0])
-                self.assertIn(str(self.state_dir / key / "harness.log"), self.comments(key)[0])
+                self.assertIn(str(self.state_dir / named(key) / "harness.log"), self.comments(key)[0])
                 self.assertIsNone(self.board.issues[key]["claim"])
 
     def test_a_usage_limit_makes_the_profile_wait(self):
@@ -1976,7 +1991,7 @@ def turn(call, sid):
 """)
         self.board.add_issue("ZIR-1")
         self.once()
-        self.turn_over("ZIR-1")
+        self.turn_over(named("ZIR-1"))
         self.assertIsNotNone(self.board.issues["ZIR-1"]["claim"])
         self.assertEqual(self.comments("ZIR-1"), [])
         self.toy_session("ZIR-4", asking=True)
@@ -1988,12 +2003,12 @@ def turn(call, sid):
         self.assertEqual(self.once().pids, [])
         self.assertEqual(self.once().pids, [])  # they outlive the pass that read them
         status = self.zk("status", "--profile", PROFILE).stdout
-        self.assertRegex(status, r"waits: asking inside Toy, 1 event\(s\) pending +ZIR-1")
-        self.assertIn("mention ZIR-4 (by Alex) waits: asking inside Toy", status)
-        self.assertRegex(status, r"waits: asking inside Toy +ZIR-5")
+        self.assertRegex(status, r"waits: asking inside Toy, 1 event\(s\) pending +zirkular/ZIR-1")
+        self.assertIn(f"mention {named('ZIR-4')} (by Alex) waits: asking inside Toy", status)
+        self.assertRegex(status, r"waits: asking inside Toy +zirkular/ZIR-5")
         self.store.write_text(self.store.read_text().replace('"asking": true', '"asking": false'))
         self.assertEqual(len(self.once().pids), 3)
-        self.turn_over("ZIR-1", 2)
+        self.turn_over(named("ZIR-1"), 2)
         self.turn_over("ZIR-4")
         self.turn_over("ZIR-5")
         prompts = {c["key"]: c["prompt"] for c in self.calls("run")[1:]}
@@ -2012,9 +2027,11 @@ def turn(call, sid):
         self.held_issue("ZIR-1", background=True)
         self.held_issue("ZIR-2")
         self.board.add_issue("ZIR-3")
-        self.assertIn("waiting for a free slot (limit 1): ZIR-3", self.once("--max-running", "1").stdout)
-        self.assertEqual([{k: c[k] for k in ("prefix", "key_re")} for c in self.calls("sessions")],
-                         [{"prefix": "", "key_re": r"[A-Za-z0-9]+-\d+"}])
+        self.assertIn(f"waiting for a free slot (limit 1): {named('ZIR-3')}", self.once("--max-running", "1").stdout)
+        asked = self.calls("sessions")
+        self.assertEqual([c["prefix"] for c in asked], [""])  # one call for the whole pass
+        for name in ("ZIR-1", named("ZIR-1")):  # sessions from before and after workspaces
+            self.assertRegex(name, f"^{asked[0]['key_re']}$")
 
     def test_the_newest_session_of_a_title_is_the_one_resumed(self):
         self.held_issue("ZIR-1", started=2000)
@@ -2034,8 +2051,8 @@ def turn(call, sid):
         self.board.add_issue("ZIR-1")
         self.board.add_event("ZIR-2", "comment.created", body="Hi")
         self.once("--router", str(router), "--model", "small")
-        for key in ("ZIR-1", "ZIR-2"):
-            self.turn_over(key)
+        for name in (named("ZIR-1"), "ZIR-2"):
+            self.turn_over(name)
         given = {c["key"]: {k: c[k] for k in ("model", "provider", "reasoning") if k in c} for c in self.calls("run")}
         self.assertEqual(given, {"ZIR-1": {"model": "big", "provider": "acme", "reasoning": "high"}, "ZIR-2": {}})
 
@@ -2059,13 +2076,13 @@ def describe(call):
         self.once()  # the first pass only records the end of the feed
         self.board.add_issue("ZIR-1")
         self.board.add_event("ZIR-2", "comment.created", id="c_1", body="@m_agent a question", mentions=[ME])
-        self.assertIn("mention ZIR-2 (by", self.zk("status", "--profile", PROFILE).stdout)
+        self.assertIn(f"mention {named('ZIR-2')} (by", self.zk("status", "--profile", PROFILE).stdout)
         run = self.once()
         self.assertEqual(len(run.pids), 1)
-        self.turn_over("ZIR-1")
+        self.turn_over(named("ZIR-1"))
         self.assertEqual([c["key"] for c in self.calls("run")], ["ZIR-1"])
         self.once()
-        self.turn_over("ZIR-2")
+        self.turn_over(named("ZIR-2"))
         self.assertEqual([c["key"] for c in self.calls("run")], ["ZIR-1", "ZIR-2"])
 
     def test_a_harness_that_names_its_projects_never_claims_an_issue_of_another(self):
@@ -2076,7 +2093,7 @@ def describe(call):
         self.board.add_issue("ZIR-1")
         self.board.add_issue("OPS-1")
         run = self.once()
-        self.turn_over("ZIR-1")
+        self.turn_over(named("ZIR-1"))
         self.assertEqual([c["path"] for c in self.first_claims()], ["/api/issues/ZIR-1/claim"])
         self.assertEqual([c["key"] for c in self.calls("run")], ["ZIR-1"])
         self.assertIn("Toy does not run projects OPS", run.stdout)

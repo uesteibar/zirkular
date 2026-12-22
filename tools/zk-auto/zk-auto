@@ -247,6 +247,9 @@ class Board:
         if project:
             queries = [{**query, "project": project, "workspace": p["workspace"]}
                        for p in self.projects() if p.get("key") == project]
+            if not queries:  # a typo must not read as "nothing waits"
+                slugs = ", ".join(w["slug"] for w in self.workspaces())
+                raise ApiError(404, f"no project {project} in any of your workspaces ({slugs})")
         return [i for q in queries for i in self.call("GET", "/api/issues?" + urllib.parse.urlencode(q)) or []]
 
     def waiting(self, project, statuses):
@@ -616,7 +619,8 @@ class Harness:
 # ---- passes ----------------------------------------------------------------
 
 def live_runs(args):
-    """Refs (or keys, from a run started before workspaces) whose detached ``_run`` (and so its harness turn) is still alive, read from /proc.
+    """Refs whose detached ``_run`` (and so its harness turn) is still alive, read from /proc; a run
+    started before workspaces gives the bare key.
 
     A run belongs to this watcher when it has the same --state-dir. Works across watcher restarts
     and for runs started by hand; zombies have an empty cmdline and never match."""
@@ -1225,30 +1229,30 @@ def one_pass(args, board, harness, dry=False):
     free = 0 if hold else max(0, args.max_running - len(busy))
     # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
     again, queued_again = [], []
-    for key in sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k)):
+    for ref in sorted(k for k, (_, state) in retries.items() if state == "ready" and k not in live and not asking(k)):
         if hold:
             continue
-        if not retries[key][0].get("claimed") or key in busy:
-            again.append(key)
+        if not retries[ref][0].get("claimed") or ref in busy:
+            again.append(ref)
         elif free > 0:
-            again.append(key)
+            again.append(ref)
             free -= 1
         else:
-            queued_again.append(key)
+            queued_again.append(ref)
     # A session is woken unless its own zk-auto run is still on a turn (then the events wait for it).
     # One that only watches workers already holds a slot; the gateway queues the prompt if a turn runs.
     to_wake = [k for k in sorted(claimed) if k in pending and k not in live and not asking(k) and k not in retries]
     woken, queued_wakes = [], []
-    for key in to_wake:
+    for ref in to_wake:
         if hold:
-            queued_wakes.append(key)
-        elif key in busy:
-            woken.append(key)
+            queued_wakes.append(ref)
+        elif ref in busy:
+            woken.append(ref)
         elif free > 0:
-            woken.append(key)
+            woken.append(ref)
             free -= 1
         else:
-            queued_wakes.append(key)
+            queued_wakes.append(ref)
     # A mention is answered outside the slot limit, but never beside a live turn of that issue, and
     # never on an issue that starts now (its pending mention then goes out as a wake).
     starting = {ref for ref in waiting[:free] if ref not in live}
@@ -1263,21 +1267,21 @@ def one_pass(args, board, harness, dry=False):
         if hold:
             print(f"usage limit: waits until {clock(limit['until'], now)} "
                   f"(attempt {limit.get('attempt')}, hit on {limit.get('key')})")
-        for key, (retry, state) in sorted(retries.items()):
+        for ref, (retry, state) in sorted(retries.items()):
             what = "its turn" + (" (holds the claim)" if retry.get("claimed") else " (answers a mention)")
-            print(f"  retry {key}: " + ("waits: the issue is paused" if state == "paused"
+            print(f"  retry {ref}: " + ("waits: the issue is paused" if state == "paused"
                                        else f"runs {what} again after the wait" if hold
-                                       else f"would run {what} again" if key in again
-                                       else "queued (limit)" if key in queued_again
-                                       else f"waits: {asks}" if asking(key) else "waits: its zk-auto turn runs"))
-        for key, why in sorted(dropped.items()):
-            print(f"  would drop retry {key}: {why}")
-        for key in sorted(claimed):
-            i = claimed[key]
-            state = "working" if key in live else f"waits: {asks}" if asking(key) else "watching its workers" if key in watch else "idle (waits)"
-            if key in pending:
-                state += f", {len(pending[key])} event(s) pending"
-            print(f"  {state:<40} {key}  {i['status']:<12} {i['title'][:60]}")
+                                       else f"would run {what} again" if ref in again
+                                       else "queued (limit)" if ref in queued_again
+                                       else f"waits: {asks}" if asking(ref) else "waits: its zk-auto turn runs"))
+        for ref, why in sorted(dropped.items()):
+            print(f"  would drop retry {ref}: {why}")
+        for ref in sorted(claimed):
+            i = claimed[ref]
+            state = "working" if ref in live else f"waits: {asks}" if asking(ref) else "watching its workers" if ref in watch else "idle (waits)"
+            if ref in pending:
+                state += f", {len(pending[ref])} event(s) pending"
+            print(f"  {state:<40} {ref}  {i['status']:<12} {i['title'][:60]}")
         for n, ref in enumerate(waiting):
             i, key = queue[ref], issues[ref].key
             place = (issues[ref].workspace, project_key(key))
@@ -1286,35 +1290,35 @@ def one_pass(args, board, harness, dry=False):
             print(f"  {'':<40} {describe_target(harness, place, names)}")
             if args.router:
                 print(f"  {'':<40} {route_text(i, *route_issue(args, i, names.get(place, place[1])))}")
-        for key in to_wake:
-            print(f"  {'would wake' if key in woken else 'held wake (usage limit)' if hold else 'queued wake'} {key}:")
-            for line in pending[key]:
+        for ref in to_wake:
+            print(f"  {'would wake' if ref in woken else 'held wake (usage limit)' if hold else 'queued wake'} {ref}:")
+            for line in pending[ref]:
                 print(f"    {line}")
-        for key in sorted(mentions):
-            who = ", ".join(dict.fromkeys(e.get("by") or "someone" for e in mentions[key]))
-            if key in to_answer:
-                print(f"  would answer mention {key} (by {who})")
+        for ref in sorted(mentions):
+            who = ", ".join(dict.fromkeys(e.get("by") or "someone" for e in mentions[ref]))
+            if ref in to_answer:
+                print(f"  would answer mention {ref} (by {who})")
             else:
-                print(f"  mention {key} (by {who}) waits: " + (
-                    "its saved turn runs first" if key in retries else "the usage limit" if hold
-                    else "its zk-auto turn runs" if key in live else asks if asking(key)
-                    else "the issue starts first" if key in starting
+                print(f"  mention {ref} (by {who}) waits: " + (
+                    "its saved turn runs first" if ref in retries else "the usage limit" if hold
+                    else "its zk-auto turn runs" if ref in live else asks if asking(ref)
+                    else "the issue starts first" if ref in starting
                     else f"{harness.name} runs one session at a time"))
         archive_done(args, board, harness, sessions, live, dry=True)
         if not claimed and not waiting and not mentions and not retries:
             print("  nothing waits for this agent")
         return
-    for key in again:
-        run_again(args, board, issues[key], pending.get(key, []) + [e["line"] for e in mentions.get(key, [])])
+    for ref in again:
+        run_again(args, board, issues[ref], pending.get(ref, []) + [e["line"] for e in mentions.get(ref, [])])
     end_limit_wait(args, limit, hold, again, queued_again, live, now)
-    for key in woken:
-        wake(args, board, issues[key], pending[key])
+    for ref in woken:
+        wake(args, board, issues[ref], pending[ref])
     started = len(woken) + len(again)
     for ref in waiting[:free]:
         if ref not in live and not asking(ref):  # a turn that answers a mention still runs there
             started += start(args, board, issues[ref], queue[ref], names)
-    for key in to_answer:
-        started += answer_mention(args, board, issues[key], mentions[key])
+    for ref in to_answer:
+        started += answer_mention(args, board, issues[ref], mentions[ref])
     archive_done(args, board, harness, sessions, live)
     queued = [] if hold else sorted([f"wake {k}" for k in queued_wakes] + [f"retry {k}" for k in queued_again]
                                     + [ref for ref in waiting[free:] if not asking(ref)])
