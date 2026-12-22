@@ -253,7 +253,8 @@ Rules that no change may break. Each law has a property test in
     the reader's workspaces holds that one alone, and one that names none
     holds all of theirs. The events of an account itself, and its name, reach
     only that account and who is in a workspace it is or was in. Nothing in a
-    workspace is assigned to, or claimed by, someone who left it.
+    workspace is assigned to, or claimed by, someone who left it, but for what
+    they held in their own personal project, which waits for them (law 15).
 
 31. **Owners.** A workspace always has an owner once a human has joined it, and
     its owners are human members of it. What would leave it without one (a

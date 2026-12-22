@@ -7459,11 +7459,13 @@ proptest! {
         }
         for issue in town.store.snapshot().unwrap().issues {
             let (_, project) = town.issues.iter().find(|(id, _)| *id == issue.id()).unwrap();
-            let home = town.projects[*project].home;
+            let TownProject { home, owner, .. } = town.projects[*project];
             let holders = issue.assignee_id.iter().chain(issue.claim.as_ref().map(|c| &c.member));
             for holder in holders {
                 let holder = town.accounts.iter().position(|a| a.id == *holder).unwrap();
-                prop_assert!(town.role(home, holder).is_some(), "{} is held by who left", issue.key);
+                // Their own personal project waits for them as they left it (law 15).
+                let there = owner == Some(holder) || town.role(home, holder).is_some();
+                prop_assert!(there, "{} is held by who left", issue.key);
             }
         }
     }
