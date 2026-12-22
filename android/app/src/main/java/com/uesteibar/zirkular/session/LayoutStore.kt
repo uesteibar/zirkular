@@ -8,7 +8,6 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.uesteibar.zirkular.ui.lists.ALL_SCOPE
 import com.uesteibar.zirkular.ui.lists.MY_SCOPE
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
-import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicator
 import kotlinx.coroutines.flow.first
 
 private const val LAYOUT_PREFIX = "layout:"
@@ -16,7 +15,6 @@ private const val MY_KEY = "${LAYOUT_PREFIX}my"
 private const val ALL_KEY = "${LAYOUT_PREFIX}all"
 private const val PROJECT_PREFIX = "${LAYOUT_PREFIX}project:"
 private const val SHOW_SUB_ISSUES_KEY = "show_sub_issues"
-private const val WORKSPACE_INDICATOR_KEY = "workspace_indicator"
 
 /**
  * Stable DataStore preference key for a page's layout choice.
@@ -75,13 +73,5 @@ class LayoutStore(private val data: DataStore<Preferences>) {
 
     suspend fun saveShowSubIssues(show: Boolean) {
         data.edit { it[booleanPreferencesKey(SHOW_SUB_ISSUES_KEY)] = show }
-    }
-
-    /** How this phone shows that something waits in another workspace. */
-    suspend fun loadWorkspaceIndicator(): WorkspaceIndicator =
-        WorkspaceIndicator.of(data.data.first()[stringPreferencesKey(WORKSPACE_INDICATOR_KEY)])
-
-    suspend fun saveWorkspaceIndicator(indicator: WorkspaceIndicator) {
-        data.edit { it[stringPreferencesKey(WORKSPACE_INDICATOR_KEY)] = indicator.wire }
     }
 }

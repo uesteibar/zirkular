@@ -29,7 +29,6 @@ import com.uesteibar.zirkular.session.sanitizeLayoutForPage
 import com.uesteibar.zirkular.shortcuts.ShortcutPublisher
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import com.uesteibar.zirkular.ui.shell.LinkDesk
-import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicator
 import com.uesteibar.zirkular.widget.TodayWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +85,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
 
     val workspaceWrites: WorkspaceWrites by lazy { WorkspaceWrites(sessions) }
 
-    /** How much waits in each workspace: the switcher and its indicator read it. */
+    /** How much waits in each workspace: the switcher and the dot on the pill read it. */
     val waiting: WaitingStore by lazy { WaitingStore(sessions.api::workspacesWaiting, scope) }
 
     val layoutStore: LayoutStore by lazy {
@@ -111,13 +110,6 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { layoutStore.saveShowSubIssues(show) }
     }
 
-    val workspaceIndicator = MutableStateFlow(WorkspaceIndicator.Count)
-
-    fun persistWorkspaceIndicator(indicator: WorkspaceIndicator) {
-        workspaceIndicator.value = indicator
-        scope.launch { layoutStore.saveWorkspaceIndicator(indicator) }
-    }
-
     /** The text of a `zirkular://pair` link that opened the app, until Connect takes it. */
     val pendingLink = MutableStateFlow<String?>(null)
 
@@ -134,7 +126,6 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         registerForegroundObserver()
         scope.launch { savedLayouts.value = layoutStore.loadAll() }
         scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
-        scope.launch { workspaceIndicator.value = layoutStore.loadWorkspaceIndicator() }
         push.initFirebase()
         scope.launch { sessions.start() }
         scope.launch { for (change in accountChanges) sessions.refresh() }

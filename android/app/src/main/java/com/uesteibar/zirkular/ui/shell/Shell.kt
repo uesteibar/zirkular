@@ -116,20 +116,14 @@ import com.uesteibar.zirkular.ui.recurring.recurringListRoute
 import com.uesteibar.zirkular.ui.recurring.recurringRoute
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
-import com.uesteibar.zirkular.ui.workspaces.AlsoNewLine
 import com.uesteibar.zirkular.ui.workspaces.RemoveMemberSheet
 import com.uesteibar.zirkular.ui.workspaces.UnderWorkspacePill
 import com.uesteibar.zirkular.ui.workspaces.WORKSPACE_SETTINGS_ROUTE
-import com.uesteibar.zirkular.ui.workspaces.WaitingCount
-import com.uesteibar.zirkular.ui.workspaces.WaitingDot
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceActions
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceFormSheet
-import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicator
-import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicatorSection
 import com.uesteibar.zirkular.ui.workspaces.WorkspacePill
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceSettingsScreen
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceSwitcher
-import com.uesteibar.zirkular.ui.workspaces.newsSegment
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,8 +141,6 @@ fun Shell(
     carry: ShellCarry,
     waiting: StateFlow<List<WorkspaceWaiting>>,
     onOpenWorkspace: (slug: String) -> Unit,
-    indicator: StateFlow<WorkspaceIndicator>,
-    onPickIndicator: (WorkspaceIndicator) -> Unit,
     replica: ReplicaStore,
     writes: ReplicaWrites,
     workspaceActions: WorkspaceActions,
@@ -208,7 +200,6 @@ fun Shell(
     val replicaState by replica.state.collectAsStateWithLifecycle()
     val scope = carry.writeScope
     val waitingRows by waiting.collectAsStateWithLifecycle()
-    val pickedIndicator by indicator.collectAsStateWithLifecycle()
     val others = remember(waitingRows, session.workspace) { elsewhere(waitingRows, session.workspace) }
     // The next workspace opens on the page the last one was on, over the start page, as a tap on its tab does.
     var placed by rememberSaveable { mutableStateOf(false) }
@@ -425,13 +416,9 @@ fun Shell(
                         WorkspacePill(
                             workspace = session.workspace,
                             at = session.workspaces.indexOfFirst { it.id == session.workspace?.id },
+                            newElsewhere = others.isNotEmpty(),
                             onClick = { switcherOpen = true },
-                        ) {
-                            when (pickedIndicator) {
-                                WorkspaceIndicator.Count -> WaitingCount(others)
-                                WorkspaceIndicator.Line -> WaitingDot(others)
-                            }
-                        }
+                        )
                     }
                     Place.entries.filter { it.available }.forEach { p ->
                         placePage(p, pill) {
@@ -448,14 +435,6 @@ fun Shell(
                                         nav.navigate(issueRoute(row.issueKey))
                                     },
                                     onToast = { showToast(it) },
-                                    news = {
-                                        if (pickedIndicator == WorkspaceIndicator.Line) {
-                                            AlsoNewLine(others, session.workspaces, onOpen = {
-                                                carry.segment = newsSegment(it, inboxUi.segment)
-                                                onOpenWorkspace(it.slug)
-                                            })
-                                        }
-                                    },
                                 )
                                 Place.MyIssues -> MyIssuesScreen(
                                     memberId = session.member.id,
@@ -536,7 +515,6 @@ fun Shell(
                                     onProfileUpdated = onRefreshSession,
                                     onSignOut = onSignOut,
                                     onToast = ::showToast,
-                                    phoneSettings = { WorkspaceIndicatorSection(pickedIndicator, onPickIndicator) },
                                 )
                                 Place.ConnectAgent -> ConnectAgentSheet(
                                     visible = true,

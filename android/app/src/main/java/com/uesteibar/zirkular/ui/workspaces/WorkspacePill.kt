@@ -2,19 +2,21 @@ package com.uesteibar.zirkular.ui.workspaces
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -25,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Workspace
@@ -38,14 +42,17 @@ private val PILL_HEIGHT = 32.dp
 private val PILL_MAX_WIDTH = 240.dp
 private const val NO_WORKSPACE = "No workspace"
 
-/** The open workspace, at the top of a root page: it opens the switcher. [indicator] draws over its corner. */
+/**
+ * The open workspace, at the top of a root page: it opens the switcher. The dot says that there is something
+ * [newElsewhere]; how much, and where, is in the switcher.
+ */
 @Composable
 fun WorkspacePill(
     workspace: Workspace?,
     at: Int,
+    newElsewhere: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    indicator: @Composable BoxScope.() -> Unit = {},
 ) {
     val c = Zk.colors
     val presses = remember { MutableInteractionSource() }
@@ -76,9 +83,23 @@ fun WorkspacePill(
                 )
                 ZkIcon(ZkIcons.ChevronDown, tint = c.t3, size = 14.dp)
             }
-            indicator()
+            if (newElsewhere) NewDot(Modifier.align(Alignment.TopEnd))
         }
     }
+}
+
+@Composable
+private fun NewDot(modifier: Modifier) {
+    val c = Zk.colors
+    Box(
+        modifier
+            .offset(x = 1.dp, y = (-2).dp)
+            .size(12.dp)
+            .clip(CircleShape)
+            .background(c.ink)
+            .border(2.dp, c.bg, CircleShape)
+            .semantics { contentDescription = "New in another workspace" },
+    )
 }
 
 /** A root page below the pill of its workspace. The pill is under the status bar, so the page is not again. */

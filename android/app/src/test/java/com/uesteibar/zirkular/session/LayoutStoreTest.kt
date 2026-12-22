@@ -5,7 +5,6 @@ import com.uesteibar.zirkular.ui.lists.ALL_SCOPE
 import com.uesteibar.zirkular.ui.lists.ListsUiState
 import com.uesteibar.zirkular.ui.lists.MY_SCOPE
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
-import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,13 +86,6 @@ class LayoutStoreTest {
         assertFalse(open().loadShowSubIssues())
         open().saveShowSubIssues(true)
         assertTrue(open().loadShowSubIssues())
-    }
-
-    @Test
-    fun `the workspace indicator is the count until the other version is picked, across restarts`() = runBlocking {
-        assertEquals(WorkspaceIndicator.Count, open().loadWorkspaceIndicator())
-        open().saveWorkspaceIndicator(WorkspaceIndicator.Line)
-        assertEquals(WorkspaceIndicator.Line, open().loadWorkspaceIndicator())
     }
 
     @Test

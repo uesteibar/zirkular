@@ -56,8 +56,8 @@ calls about the account itself (`Credentials.account`): the server answers 404 t
 - **The other workspaces' numbers** come from `GET /api/me/workspaces` (`WaitingStore`), asked again when the stream
   says one may have changed. A request just answered on this phone is left out at once: the server counts it until
   the time for Undo is over.
-- **Indicator:** *Workspace indicator* in Profile chooses between a count on the pill (`WaitingCount`) and a line over
-  the Inbox with a dot on the pill (`AlsoNewLine`). Both are there for review; one of them will be removed.
+- **Indicator:** a dot on the pill says that another workspace has something new. How much is in the switcher, on that
+  workspace's row.
 - **Settings:** owners rename a workspace, change its address, change roles, remove members and delete it. The
   server's refusals are shown as it words them. The project menu has *Transfer to workspace…* for an owner of two or more.
 - **Undoing a delete:** the server can restore a workspace for ten minutes. The one that opens next has the Undo, and so

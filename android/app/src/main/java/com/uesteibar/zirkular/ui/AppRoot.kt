@@ -81,8 +81,6 @@ fun AppRoot(app: ZirkularApp) {
                                 carry = carry,
                                 waiting = app.waiting.state,
                                 onOpenWorkspace = { slug -> app.scope.launch { app.sessions.openWorkspace(slug) } },
-                                indicator = app.workspaceIndicator,
-                                onPickIndicator = app::persistWorkspaceIndicator,
                                 replica = app.replica,
                                 writes = app.writes,
                                 workspaceActions = actions,
