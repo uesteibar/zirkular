@@ -1,5 +1,8 @@
 //! What a workspace is called, and the rules for it.
 
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
+
 use crate::error::{Error, Result};
 
 /// The workspace every instance starts with.
@@ -30,6 +33,49 @@ pub fn valid_slug(slug: &str) -> Result<()> {
     )))
 }
 
+/// Used when a name has nothing a slug can be made of.
+const FALLBACK_SLUG: &str = "workspace";
+
+/// The base of a slug: the letters and digits of the name in lowercase and
+/// without accents, a hyphen between words. A letter of another alphabet is left out.
+fn slug_base(name: &str) -> String {
+    let mut base = String::new();
+    for c in name.nfd() {
+        if c.is_ascii_alphanumeric() {
+            base.push(c.to_ascii_lowercase());
+        } else if !c.is_alphanumeric() && !is_combining_mark(c) && !base.ends_with('-') {
+            base.push('-');
+        }
+    }
+    let base = cut(&base, *SLUG_LENGTH.end());
+    if base.len() < *SLUG_LENGTH.start() {
+        return FALLBACK_SLUG.into();
+    }
+    base.into()
+}
+
+/// The first `length` characters of a slug, which are ASCII, with no hyphen at either end.
+fn cut(slug: &str, length: usize) -> &str {
+    let slug = slug.trim_start_matches('-');
+    slug[..slug.len().min(length)].trim_end_matches('-')
+}
+
+/// The slug of the workspace a new account gets, from the person's name: the
+/// base, else the base with the first number that is free (`ana`, `ana-2`).
+pub fn own_slug(name: &str, mut taken: impl FnMut(&str) -> bool) -> String {
+    let base = slug_base(name);
+    if !taken(&base) {
+        return base;
+    }
+    (2u32..)
+        .map(|n| {
+            let number = format!("-{n}");
+            format!("{}{number}", cut(&base, SLUG_LENGTH.end() - number.len()))
+        })
+        .find(|slug| !taken(slug))
+        .unwrap_or(base)
+}
+
 /// A workspace that is not there, or that the caller is not in: they cannot
 /// tell which.
 pub fn unknown(slug: &str) -> Error {
@@ -52,4 +98,41 @@ pub fn which<'a>(mine: impl Iterator<Item = (&'a str, &'a str)>) -> Error {
         mine.len(),
         mine.join(", ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_persons_slug_is_their_name_in_plain_letters() {
+        for (name, slug) in [
+            ("Ana", "ana"),
+            ("Ana Ruiz", "ana-ruiz"),
+            ("  María-José  O'Neil ", "maria-jose-o-neil"),
+            ("Agent 007", "agent-007"),
+            // Nothing in it that a slug can be made of, or too little.
+            ("李", "workspace"),
+            ("J", "workspace"),
+            ("", "workspace"),
+        ] {
+            assert_eq!(own_slug(name, |_| false), slug, "{name}");
+            valid_slug(slug).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_taken_slug_gets_the_first_free_number_and_stays_valid() {
+        let taken = ["ana", "ana-2"];
+        assert_eq!(own_slug("Ana", |s| taken.contains(&s)), "ana-3");
+
+        let long = "a".repeat(29) + " bcdefgh";
+        let first = own_slug(&long, |_| false);
+        assert_eq!(first, "a".repeat(29) + "-bc");
+        let second = own_slug(&long, |s| s == first);
+        assert_eq!(second, "a".repeat(29) + "-2");
+        for slug in [first, second] {
+            valid_slug(&slug).unwrap();
+        }
+    }
 }
