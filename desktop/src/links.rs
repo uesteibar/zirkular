@@ -4,6 +4,8 @@ use url::Url;
 
 /// The host of the app's own pages: `tauri://localhost/…` on macOS and Linux.
 const LOCAL_HOST: &str = "localhost";
+/// Where the server shows an agent's HTML demo: `DEMO_PATH` in the server.
+const DEMO_PATHS: &str = "/demo/";
 
 /// What the window shows: one of the app's own pages, or the chosen server.
 #[derive(Clone, Copy)]
@@ -48,6 +50,34 @@ pub fn new_window(place: Place, url: &Url) -> NewWindow {
 pub fn may_download(place: Place, url: &Url) -> bool {
     // The origin of `blob:https://host/id` is the one that made it.
     matches!(place, Place::Server(server) if url.origin() == server.origin())
+}
+
+/// The capability's pattern for the chosen server's pages, and no other's.
+pub fn remote_pattern(server: &Url) -> String {
+    // A URLPattern: its syntax is escaped where the host holds it, as the colons
+    // of an IPv6 address do.
+    let mut host = String::new();
+    for c in server.host_str().unwrap_or_default().chars() {
+        if matches!(c, '*' | ':' | '+' | '(' | ')' | '{' | '}') {
+            host.push('\\');
+        }
+        host.push(c);
+    }
+    let port = server
+        .port()
+        .map(|port| format!(":{port}"))
+        .unwrap_or_default();
+    format!("{}://{host}{port}", server.scheme())
+}
+
+/// Whether the page at `page` may use the notification commands.
+/// The capability cannot be taken back, so each command asks this too: after
+/// "Change server…" the old server's page gets nothing.
+pub fn may_notify(server: Option<&Url>, page: &Url) -> bool {
+    // A demo opened as the whole page runs an agent's script at this origin. Its
+    // sandbox keeps it from rewriting the path.
+    server.is_some_and(|server| server.origin() == page.origin())
+        && !page.path().starts_with(DEMO_PATHS)
 }
 
 #[cfg(test)]
@@ -147,5 +177,78 @@ mod tests {
             Place::Local,
             &url("https://zirkular.example.com/a.pdf")
         ));
+    }
+
+    #[test]
+    fn only_the_chosen_servers_pages_may_notify() {
+        let server = url("https://zirkular.example.com/");
+        for page in [
+            "https://zirkular.example.com/",
+            "https://zirkular.example.com/home/issue/ZIR-1?x=1#y",
+        ] {
+            assert!(may_notify(Some(&server), &url(page)), "{page}");
+            assert!(!may_notify(None, &url(page)), "{page} with no server");
+        }
+        for page in [
+            "https://other.example.com/",
+            "http://zirkular.example.com/",
+            "https://zirkular.example.com:8443/",
+            "tauri://localhost/index.html",
+            "blob:null/0a1b",
+            "about:blank",
+            // A demo opened on its own carries the server's address.
+            "https://zirkular.example.com/demo/ticket",
+        ] {
+            assert!(!may_notify(Some(&server), &url(page)), "{page}");
+        }
+    }
+
+    #[test]
+    fn the_capability_names_one_origin() {
+        use tauri::utils::url::UrlPattern;
+        for (server, inside, outside) in [
+            (
+                "https://zirkular.example.com/",
+                "https://zirkular.example.com/home/my?a=1#b",
+                vec![
+                    "https://zirkular.example.com:8443/",
+                    "http://zirkular.example.com/",
+                    "https://a.zirkular.example.com/",
+                    "https://zirkular.example.com.evil.example/",
+                ],
+            ),
+            (
+                "https://zirkular.example.com:8443/",
+                "https://zirkular.example.com:8443/home",
+                vec!["https://zirkular.example.com/"],
+            ),
+            (
+                "http://localhost:7777/",
+                "http://localhost:7777/",
+                vec!["http://localhost:7778/", "http://localhost/"],
+            ),
+            (
+                "http://127.0.0.1:7777/",
+                "http://127.0.0.1:7777/home",
+                vec!["http://127.0.0.2:7777/"],
+            ),
+            (
+                "http://[::1]:7777/",
+                "http://[::1]:7777/home",
+                vec!["http://[::2]:7777/", "http://[::1]:7778/"],
+            ),
+            // A host may hold what a pattern reads as a wildcard.
+            (
+                "https://a*b.example.com/",
+                "https://a*b.example.com/",
+                vec!["https://axxb.example.com/"],
+            ),
+        ] {
+            let pattern: UrlPattern = remote_pattern(&url(server)).parse().unwrap();
+            assert!(pattern.test(&url(inside)), "{server} {inside}");
+            for other in outside {
+                assert!(!pattern.test(&url(other)), "{server} {other}");
+            }
+        }
     }
 }

@@ -1,4 +1,4 @@
-//! The chosen server, kept between runs.
+//! What is kept between runs: the chosen server and the notification switch.
 
 use std::{fs, io, path::Path};
 
@@ -8,10 +8,16 @@ use url::Url;
 use crate::address::server_origin;
 
 const FILE: &str = "server.json";
+const NOTIFY_FILE: &str = "notifications.json";
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
     origin: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Notify {
+    on: bool,
 }
 
 /// The saved server, if there is one the address rules still accept.
@@ -23,13 +29,29 @@ pub fn load(dir: &Path) -> Option<Url> {
 
 /// Writes the origin only, in one step so a crash leaves the old file.
 pub fn save(dir: &Path, server: &Url) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
     let saved = Saved {
         origin: server.origin().ascii_serialization(),
     };
-    let next = dir.join(format!("{FILE}.new"));
-    fs::write(&next, serde_json::to_vec(&saved)?)?;
-    fs::rename(next, dir.join(FILE))
+    write(dir, FILE, &saved)
+}
+
+fn write<T: Serialize>(dir: &Path, file: &str, content: &T) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let next = dir.join(format!("{file}.new"));
+    fs::write(&next, serde_json::to_vec(content)?)?;
+    fs::rename(next, dir.join(file))
+}
+
+/// Whether this computer shows notifications. On until the person turns it off.
+pub fn notify(dir: &Path) -> bool {
+    fs::read(dir.join(NOTIFY_FILE))
+        .ok()
+        .and_then(|content| serde_json::from_slice::<Notify>(&content).ok())
+        .is_none_or(|saved| saved.on)
+}
+
+pub fn save_notify(dir: &Path, on: bool) -> io::Result<()> {
+    write(dir, NOTIFY_FILE, &Notify { on })
 }
 
 #[cfg(test)]
@@ -67,5 +89,15 @@ mod tests {
             fs::write(dir.join(FILE), content).unwrap();
             assert_eq!(load(&dir), None, "{content}");
         }
+    }
+
+    #[test]
+    fn notifications_are_on_until_turned_off() {
+        let dir = scratch("notify");
+        assert!(notify(&dir));
+        save_notify(&dir, false).unwrap();
+        assert!(!notify(&dir));
+        save_notify(&dir, true).unwrap();
+        assert!(notify(&dir));
     }
 }
