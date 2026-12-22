@@ -1907,6 +1907,33 @@ impl ActorSpec {
     }
 }
 
+/// The events of one project the member reads (law 35), as the log says: those
+/// of the project itself, of its issues, and of its epics and recurrences, less
+/// another member's Inbox marks.
+fn expected_project_feed(events: &[Event], member: &str, project: &str) -> Vec<i64> {
+    // The project of each epic and recurrence: an update names only its id.
+    let mut made: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut feed = vec![];
+    for event in events {
+        let text = |field: &str| event.payload[field].as_str();
+        let of = if event.kind.starts_with("project.") {
+            text("id")
+        } else if let Some(issue) = &event.issue {
+            Some(issue.project())
+        } else {
+            text("project_id").or_else(|| text("id").and_then(|id| made.get(id).copied()))
+        };
+        if let (Some(id), Some(of)) = (text("id"), text("project_id")) {
+            made.insert(id, of);
+        }
+        let private = event.kind == events::INBOX_MARKED && event.actor != member;
+        if of == Some(project) && !private {
+            feed.push(event.seq);
+        }
+    }
+    feed
+}
+
 fn log(store: &SqliteStore) -> Vec<Event> {
     store.events_after(0, ALL).unwrap()
 }
@@ -2632,6 +2659,64 @@ proptest! {
                 "seen {:?}, between {:?} and {:?}", seen, kept, written
             );
             prop_assert_eq!(*after, events.last().map_or(0, |e| e.seq));
+        }
+    }
+
+    /// Law 35. Project feed: reading a project page by page with `after = next`
+    /// returns every event of it that the reader may see, their own included,
+    /// each once and in order, however many are written between the pages.
+    #[test]
+    fn law_35_project_feed(steps in steps(), limit in 1..6usize, every in 1..4usize) {
+        let store = SqliteStore::open_in_memory_copy().unwrap();
+        // Per member and project: the cursor and what its pages returned.
+        let mut readers: BTreeMap<(String, String), (i64, Vec<i64>)> = BTreeMap::new();
+        // One page for everyone who may see a project now: whoever may not is
+        // refused, so their cursor stays. Says whether any page held an event.
+        let mut read_page = |store: &SqliteStore| -> Result<bool, TestCaseError> {
+            let world = world_of(store);
+            let mut more = false;
+            for member in &world.members {
+                for project in &world.projects {
+                    if !may_see_project(&world, &member.id, project) {
+                        continue;
+                    }
+                    let reader = (member.id.clone(), project.id.clone());
+                    let (after, seen) = readers.entry(reader).or_default();
+                    let viewer = Viewer::everywhere(&member.id);
+                    let page = store.project_feed_in(viewer, &project.id, *after, limit).unwrap();
+                    prop_assert!(page.events.len() <= limit);
+                    prop_assert!(page.next >= *after);
+                    prop_assert!(page.events.iter().all(|e| e.seq > *after && e.seq <= page.next));
+                    if page.events.len() < limit {
+                        prop_assert_eq!(page.next, store.head_seq().unwrap());
+                    }
+                    more |= !page.events.is_empty();
+                    seen.extend(page.events.iter().map(|e| e.seq));
+                    *after = page.next;
+                }
+            }
+            Ok(more)
+        };
+        let mut kept = Trail::default();
+        for index in 0..steps.len() {
+            execute(&store, &steps, index, Reads::Commands, &mut kept);
+            if index % every == 0 {
+                read_page(&store)?;
+            }
+        }
+        while read_page(&store)? {}
+
+        let events = log(&store);
+        let world = world_of(&store);
+        for member in &world.members {
+            for project in &world.projects {
+                if !may_see_project(&world, &member.id, project) {
+                    continue;
+                }
+                let (_, seen) = &readers[&(member.id.clone(), project.id.clone())];
+                let expected = expected_project_feed(&events, &member.id, &project.id);
+                prop_assert_eq!(seen, &expected, "{} reads {}", &member.name, &project.key);
+            }
         }
     }
 

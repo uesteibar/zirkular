@@ -15,14 +15,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, ToSql};
 use serde_json::Value;
 
 use crate::error::Result;
 use crate::events::{self, MEMBER_KINDS, PROJECT_KINDS};
 use crate::model::{Event, IssueId, Member, NewEvent, SYSTEM_ACTOR};
 use crate::placed::Places;
-use crate::store::{Hidden, Snapshot, Viewer};
+use crate::store::{Feed, Hidden, Snapshot, Viewer};
 
 use super::append_event;
 
@@ -397,20 +397,48 @@ pub fn events_after_in(
     after: i64,
     limit: usize,
 ) -> Result<(Vec<Event>, i64)> {
+    page_of_events(conn, viewer, None, after, limit)
+}
+
+/// The events of one project that `viewer` may see, their own included, with
+/// the cursor to read on from. The caller refuses a project they may not see.
+pub fn project_feed(
+    conn: &Connection,
+    viewer: Viewer,
+    project_id: &str,
+    after: i64,
+    limit: usize,
+) -> Result<Feed> {
+    let (events, next) = page_of_events(conn, viewer, Some(project_id), after, limit)?;
+    Ok(Feed { events, next })
+}
+
+/// One page of the log as `viewer` may see it, of one project or of all of it.
+fn page_of_events(
+    conn: &Connection,
+    viewer: Viewer,
+    project_id: Option<&str>,
+    after: i64,
+    limit: usize,
+) -> Result<(Vec<Event>, i64)> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let reader = Reader {
         member: 2,
         workspace: 4,
     };
+    // Said only when there is one, so the index on `scope` serves it.
+    let of_project = project_id.map_or("", |_| "AND e.scope = ?5");
     let mut stmt = conn.prepare(&format!(
-        "SELECT {columns} FROM events e WHERE e.seq > ?1 AND {visible} ORDER BY e.seq LIMIT ?3",
+        "SELECT {columns} FROM events e WHERE e.seq > ?1 {of_project} AND {visible}
+         ORDER BY e.seq LIMIT ?3",
         columns = placed_event_columns(Some(reader)),
         visible = visible_events(reader),
     ))?;
-    let rows = stmt.query_map(
-        params![after, viewer.member, limit, viewer.workspace],
-        super::event_from_row,
-    )?;
+    let mut values: Vec<&dyn ToSql> = vec![&after, &viewer.member, &limit, &viewer.workspace];
+    if let Some(id) = &project_id {
+        values.push(id);
+    }
+    let rows = stmt.query_map(values.as_slice(), super::event_from_row)?;
     let events = rows.collect::<rusqlite::Result<Vec<Event>>>()?;
     let next = match events.last() {
         Some(last) if i64::try_from(events.len()).is_ok_and(|n| n >= limit) => last.seq,

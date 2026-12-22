@@ -782,6 +782,16 @@ impl Store for SqliteStore {
         feed::feed(&self.conn(), viewer, after, limit)
     }
 
+    fn project_feed_in(
+        &self,
+        viewer: Viewer,
+        project_id: &str,
+        after: i64,
+        limit: usize,
+    ) -> Result<Feed> {
+        scope::project_feed(&self.conn(), viewer, project_id, after, limit)
+    }
+
     fn inbox_in(&self, viewer: Viewer) -> Result<Vec<InboxRow>> {
         inbox::rows(&self.conn(), viewer)
     }

@@ -315,6 +315,14 @@ Rules that no change may break. Each law has a property test in
     it went to reads all of it, from before too, with the names of the people in
     it. One `project.transferred` says both workspaces by id, and replay (law 1)
     puts the project and each event where they were.
+35. **Project feed.** Reading `/projects/{project}/events` page by page with
+    `after=next` returns every event of that one project that the reader may see,
+    their own included, each exactly once, in `seq` order, however many are
+    written between the pages: those of the project itself and of its epics,
+    recurrences and issues, reorders and settled texts too. Another member's
+    Inbox marks are only theirs. A limit outside 1 to 500 is refused, and a
+    project the reader does not see, a deleted one and one never made answer the
+    same `not_found`.
 
 ## Reads that fold the log
 
@@ -325,7 +333,9 @@ member, of the same single field (`title` or `description`), at most 10 minutes
 apart, with nothing else on the issue between them, read as one event: `from` of
 the first, `to` of the last, `seq` and `at` of the last. A run that was already
 read up to the cursor is not read again, so a later edit is always new. The sync
-stream is raw.
+stream is raw, and so is the project feed (law 35): folding would leave a page
+shorter than `limit` while more events remain, and a reader takes a short page
+for the end.
 
 ## Bend proofs
 

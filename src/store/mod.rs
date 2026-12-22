@@ -192,6 +192,15 @@ pub trait Store: Send + Sync + 'static {
     fn save_push(&self, rows: &[PushIssue], cursor: i64) -> Result<()>;
     /// Events that matter to `viewer`, with the cursor for the next page.
     fn feed_in(&self, viewer: Viewer, after: i64, limit: usize) -> Result<Feed>;
+    /// Every event of one project that `viewer` may see, their own included,
+    /// with the cursor for the next page.
+    fn project_feed_in(
+        &self,
+        viewer: Viewer,
+        project_id: &str,
+        after: i64,
+        limit: usize,
+    ) -> Result<Feed>;
     /// `viewer`'s Inbox: one row per issue they can see with a notification
     /// newer than its archive mark, newest first.
     fn inbox_in(&self, viewer: Viewer) -> Result<Vec<InboxRow>>;
