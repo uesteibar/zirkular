@@ -3264,8 +3264,10 @@ proptest! {
 
     /// Law 20. Decisions: every answer is typed per required answer block (a
     /// `free_text` with `optional: true` may be left out), or is the human's own
-    /// words; a request needs at least one required answer block; the log, the
-    /// read model and the feed carry the same answer. Every pending request
+    /// words; a request needs at least one required answer block; the log and
+    /// the read model carry the same answer, and the asker's feed does while the
+    /// asker may see the project it was written in (never to an asker who
+    /// answered it themself). Every pending request
     /// takes the human's own words: as the answer, or on an approval as the note
     /// of an approve or a reject, never alone. A request shows only what its
     /// asker uploaded, and an upload is visible to its uploader and to whoever
@@ -3296,16 +3298,20 @@ proptest! {
                 said
             });
             prop_assert_eq!(told.as_ref(), Some(&recorded), "{}", request.id);
-            // When the human's answer is the last word, the asker's feed carries it.
+            // When the human's answer is the last word, the asker's feed carries
+            // it exactly while the asker may see the project it was written in,
+            // unless the asker gave it: nobody's feed has their own events.
             let last_word = events.iter().rev().find(|e| {
                 e.payload["id"] == request.id.as_str()
                     && [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED, events::REQUEST_REOPENED].contains(&e.kind.as_str())
             });
-            if last_word.is_some_and(|e| e.kind == events::REQUEST_ANSWERED) {
+            if let Some(word) = last_word.filter(|e| e.kind == events::REQUEST_ANSWERED) {
                 let fed = store.feed(&request.from, 0, ALL).unwrap().events;
-                if let Some(e) = fed.iter().rev().find(|e| e.kind == events::REQUEST_ANSWERED && e.payload["id"] == request.id.as_str()) {
-                    prop_assert_eq!(&e.payload["values"], &recorded.get("values").cloned().unwrap_or(Value::Null));
-                }
+                let carried = fed.iter().find(|e| e.seq == word.seq).map(|e| &e.payload);
+                // `word` is what `told` read, so its payload is the recorded answer.
+                let key = word.issue_key.as_deref().unwrap();
+                let due = word.actor != request.from && Projects::of(&events).sees(&request.from, key);
+                prop_assert_eq!(carried, due.then_some(&word.payload), "{} to its asker", request.id);
             }
         }
 

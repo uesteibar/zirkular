@@ -128,7 +128,9 @@ Rules that no change may break. Each law has a property test in
     four blocks to answer (at least one of them required), an approval or a draft alone. Own words are always
     accepted instead of the controls; on an approval or a draft they travel
     as the note of an approve or a reject, and words alone are refused. A
-    recorded answer is the same JSON in the log, the read model and the feed.
+    recorded answer is the same JSON in the log and the read model, and the
+    asker's feed carries it while the asker may see the project it was written
+    in (laws 15 and 18), unless they answered it themself (law 5).
     A request shows only attachments its asker uploaded, each as what it is
     (an image as an image, an HTML demo as a demo). An attachment is visible
     to its uploader until a request shows it, and from then on to whoever may
