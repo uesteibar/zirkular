@@ -158,8 +158,10 @@ private fun Modifier.opensLinks(text: AnnotatedString, links: List<TextLink>, pl
     }.pointerInput(links) {
         awaitEachGesture {
             val down = awaitFirstDown()
+            val layout = placed.layout ?: return@awaitEachGesture
+            if (down.position.x > layout.getLineRight(layout.getLineForVerticalPosition(down.position.y))) return@awaitEachGesture
             // The end counts too: the right half of a chip or of a last letter is nearer to it than to the start.
-            val at = placed.layout?.getOffsetForPosition(down.position) ?: return@awaitEachGesture
+            val at = layout.getOffsetForPosition(down.position)
             val link = links.firstOrNull { at in it.start..it.end } ?: return@awaitEachGesture
             down.consume()
             waitForUpOrCancellation()?.let {
