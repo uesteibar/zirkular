@@ -4,6 +4,8 @@ import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
 import { COMPLEXITY_LABEL, pauseOffered, STATUS_LABEL } from '../replica/select'
 import { showHistory, useReplica } from '../replica/store'
+import { MOVE_ICON, MOVE_LABEL } from '../shell/move'
+import { openIssueMenu } from '../shell/issueMenus'
 import type { CommentPayload, Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
 import { Sep, Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
@@ -54,6 +56,7 @@ import type { ForYou } from './inbox/rows'
 
 const MORE_COPY_LINK = 'copy-link'
 const MORE_COPY_KEY = 'copy-key'
+const MORE_MOVE = 'move'
 const MORE_PAUSE = 'pause'
 const MORE_ADD_RELATION = 'add-relation'
 const MORE_LINK_PR = 'link-pr'
@@ -232,6 +235,14 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       break
     case 'restored':
       body = <>{who} restored the issue after deleting it</>
+      break
+    case 'moved':
+      // The old key opens nothing, so it is not a link.
+      body = (
+        <>
+          {who} moved this from <span className="mono">{change.from}</span>
+        </>
+      )
       break
     case 'file':
       body = (
@@ -506,6 +517,7 @@ export function Issue() {
       items: [
         { id: MORE_COPY_LINK, label: 'Copy link', lead: <Icon name="link" size="sm" /> },
         { id: MORE_COPY_KEY, label: 'Copy key', lead: <Icon name="hash" size="sm" /> },
+        { id: MORE_MOVE, label: MOVE_LABEL, lead: <Icon name={MOVE_ICON} size="sm" /> },
         ...(phone
           ? [
               { id: MORE_ADD_RELATION, label: 'Add relation', lead: <Icon name="plus" size="sm" /> },
@@ -523,6 +535,7 @@ export function Issue() {
         if (id === MORE_COPY_LINK) copyLink()
         else if (id === MORE_COPY_KEY) copyKey()
         // The picker closes itself after this returns, so a second one waits a beat.
+        else if (id === MORE_MOVE) setTimeout(() => openIssueMenu('project', issue.key, anchor))
         else if (id === MORE_ADD_RELATION) setTimeout(() => addRelation(anchor, issue.key))
         else if (id === MORE_LINK_PR) openPasteRow(issue.key)
         else if (id === MORE_ATTACH) void pickFiles().then((files) => uploadFiles(issue.key, files))

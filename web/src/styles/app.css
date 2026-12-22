@@ -698,6 +698,10 @@ body.dragging .lgroup.empty .lrows{min-height:40px}
 .confirm-body h3{margin:0 0 6px;font-size:15px;font-weight:600}
 .confirm-body p{margin:0;color:var(--t3)}
 .confirm-body b{color:var(--t1);font-weight:500}
+.move-facts{list-style:none;margin:8px 0 0;padding:0;color:var(--t2);max-height:50dvh;overflow-y:auto}
+.move-facts li{display:flex;gap:9px;padding:5px 0;align-items:flex-start;overflow-wrap:anywhere}
+.move-facts li .i{flex:none;margin-top:2px;color:var(--t3)}
+.move-facts li.move-sub{display:block;padding:0 0 0 23px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wait-in{display:block;width:100%;height:34px;margin-top:12px;border:1px solid var(--line2);border-radius:7px;padding:0 10px;font:var(--fs-lg) var(--font);color:var(--t1);background:#fff}
 .wait-in:focus-visible{outline:none;border-color:var(--t4)}
 @media (pointer:coarse){.wait-in{font-size:16px}}

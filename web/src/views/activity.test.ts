@@ -75,6 +75,11 @@ describe('activityItems', () => {
     expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'restored' }, { t: 'reopened', requestId: 'r1' }])
   })
 
+  it('reads a move as one line that says which key the issue had', () => {
+    const items = activityItems([ev('issue.moved', { from: 'ZIR-31', root: 'ZIR-31' })])
+    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'moved', from: 'ZIR-31' }])
+  })
+
   it('ignores events that are not activity', () => {
     expect(activityItems([ev('issue.ranked', { rank: 'V' })])).toEqual([])
   })

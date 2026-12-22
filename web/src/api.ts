@@ -1,6 +1,6 @@
 import { currentWorkspace } from './shell/workspace'
 import type { InboxMark, InboxRow } from './views/inbox/rows'
-import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status } from './replica/types'
+import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, IssueLink, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status } from './replica/types'
 
 export type { Member }
 
@@ -171,6 +171,18 @@ const withEvents = (r: Partial<Written> & { recurrence: RecurrenceRead }): Recur
 
 export type MoveBody = { status?: Status; before?: string; after?: string; note?: string }
 
+/** What a move to another project takes and what it leaves behind (law 37). Every `key` in `removed` is an old one. */
+export type MoveOutcome = {
+  /** The issue named first, then its sub-issues. In a preview, `to` is the key each would get now. */
+  issues: { from: string; to: string; title: string }[]
+  removed: {
+    epics: { key: string; id: string; name: string }[]
+    links: IssueLink[]
+    assignees: { key: string; member: string }[]
+    requests: { key: string; id: string; to: string; title: string }[]
+  }
+}
+
 export type InviteInfo = {
   valid: boolean
   reason?: string
@@ -276,6 +288,10 @@ export const api = {
     request<Written>(issuePath(key), { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
   createIssue: (body: NewIssue) => post<Written & { issue: Issue }>(here('/api/issues'), body),
   moveIssue: (key: string, body: MoveBody) => post<Written>(issuePath(key, '/move'), body),
+  /** Writes nothing: what `moveToProject` would take and leave behind now. */
+  movePreview: (key: string, project: string) => request<MoveOutcome>(issuePath(key, `/move?${new URLSearchParams({ project })}`)),
+  /** The issue gets a new key in `project`, with its sub-issues. `restoreIssue` of the old key takes it back. */
+  moveToProject: (key: string, project: string) => post<Written & { issue: Issue; moved: MoveOutcome }>(issuePath(key, '/move'), { project }),
   /** Everyone edits only their own profile. `avatar_image`: a `data:` URI sets the picture, `null` removes it. */
   updateMember: (id: string, body: { avatar_image: string | null }) => patch<Written>(`/api/members/${encodeURIComponent(id)}`, body),
   createLabel: (name: string) => post<Written>(here('/api/labels'), { name }),

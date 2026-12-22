@@ -1,6 +1,7 @@
 import { createLabelAndAdd, setComplexity, toggleLabel, updateIssue } from '../replica/actions'
 import { activeMembers, COMPLEXITIES, COMPLEXITY_LABEL, COMPLEXITY_MEANING, projectEpics, sortedProjects, STATUS_FLOW, STATUS_LABEL } from '../replica/select'
 import { lockOwner, lockReason, mayMoveTo } from '../replica/ownership'
+import { projectsPersonalFirst } from '../replica/personal'
 import { useReplica } from '../replica/store'
 import { useSession } from '../session'
 import type { Complexity, Replica } from '../replica/types'
@@ -11,8 +12,9 @@ import { openMenu, type MenuConfig, type MenuItem } from '../ui/menu'
 import { assignablePeople } from '../replica/agentAccess'
 import { parentMenuConfig } from '../views/issue/parentMenu'
 import { createEpicFor } from './epics'
+import { pickProject } from './move'
 
-export type IssueMenuKind = 'status' | 'assignee' | 'epic' | 'labels' | 'parent' | 'complexity'
+export type IssueMenuKind = 'status' | 'assignee' | 'epic' | 'labels' | 'parent' | 'complexity' | 'project'
 
 export const NONE = ''
 
@@ -85,6 +87,10 @@ export const complexityItems = (): MenuItem[] => [
   { id: NONE, label: 'No complexity', lead: <Icon name="x" size="sm" /> },
   ...COMPLEXITIES.map((c) => ({ id: c, label: COMPLEXITY_LABEL[c], lead: <Icon name="gauge" size="sm" />, note: COMPLEXITY_MEANING[c] })),
 ]
+
+/** The projects the viewer sees, their own first, to move an issue to. */
+const projectItems = (r: Replica): MenuItem[] =>
+  projectsPersonalFirst(r, useSession.getState().member?.id ?? '').map((p) => ({ id: p.id, label: p.name, lead: <ProjectIcon id={p.id} size="sm" />, hint: p.key, search: p.key }))
 
 export const labelItems = (r: Replica): MenuItem[] => r.labels.map((l) => ({ id: l, label: l, lead: <span className="dot" /> }))
 
@@ -161,5 +167,15 @@ export function issueMenuConfig(kind: IssueMenuKind, key: string): MenuConfig | 
       }
     case 'parent':
       return parentMenuConfig(key)
+    case 'project':
+      return {
+        ...common,
+        title: `Move ${key} to…`,
+        items: projectItems(live()),
+        itemsNow: () => projectItems(live()),
+        selected: () => [live().issues[key]?.project_id ?? ''],
+        placeholder: `Move ${key} to…`,
+        onPick: (v) => pickProject(key, v),
+      }
   }
 }

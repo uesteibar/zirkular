@@ -5,6 +5,7 @@ import { bundlesOf } from './requestGroups'
 
 export type Change =
   | { t: 'created' }
+  | { t: 'moved'; from: string }
   | { t: 'status'; from: Status; to: Status }
   | { t: 'assign'; to: string | null }
   | { t: 'epic'; to: string | null }
@@ -141,6 +142,8 @@ export function activityItems(
         return [{ kind: 'line', ev, change: { t: 'paused' } }]
       case KIND.issueResumed:
         return [{ kind: 'line', ev, change: { t: 'resumed' } }]
+      case KIND.issueMoved:
+        return [{ kind: 'line', ev, change: { t: 'moved', from: ev.payload.from as string } }]
       case KIND.issueRestored:
         return [{ kind: 'line', ev, change: { t: 'restored' } }]
       case KIND.requestReopened:

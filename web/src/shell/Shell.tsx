@@ -19,6 +19,7 @@ import { DeleteProjectDialog, NewProjectDialog } from './ProjectDialogs'
 import { Palette } from './Palette'
 import { offerRestore } from './deletedWorkspace'
 import { TransferHost } from './TransferDialog'
+import { MoveHost } from './MoveDialog'
 import { NewWorkspaceDialog } from './WorkspaceDialogs'
 import { Sidebar, Tabbar } from './Sidebar'
 import { CloseHost } from '../views/issue/CloseConfirm'
@@ -48,6 +49,7 @@ export function Shell() {
     useUi.getState().setConfirmDelete(null)
     useUi.getState().setNewWorkspace(false)
     useUi.getState().setTransfer(null)
+    useUi.getState().setMoving(null)
     closeMenu()
     closeDuePicker()
     closeRepeat()
@@ -81,6 +83,7 @@ export function Shell() {
       <DeleteProjectDialog />
       <NewWorkspaceDialog />
       <TransferHost />
+      <MoveHost />
       <NewEpicHost />
       <DeleteEpicHost />
       <CloseHost />

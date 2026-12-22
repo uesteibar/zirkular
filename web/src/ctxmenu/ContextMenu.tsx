@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router'
 import { useReplica } from '../replica/store'
 import { issueMenuConfig, type IssueMenuKind } from '../shell/issueMenus'
+import { MOVE_ICON, MOVE_LABEL } from '../shell/move'
 import { Icon } from '../ui/icons'
 import { IconMore } from '../ui/icons-more'
 import { filterItems, MenuRow, type MenuConfig, type MenuItem } from '../ui/menu'
@@ -44,6 +45,7 @@ const ROWS: CtxRow[][] = [
     { id: 'epic', label: 'Epic', lead: <Icon name="layers" />, kind: 'epic' },
     { id: 'complexity', label: 'Complexity', lead: <Icon name="gauge" />, kind: 'complexity' },
     { id: 'parent', label: 'Make sub-issue of…', lead: <IconMore name="corner-down-right" />, kind: 'parent' },
+    { id: 'project', label: MOVE_LABEL, lead: <Icon name={MOVE_ICON} />, kind: 'project' },
   ],
   [
     { id: 'link', label: 'Copy link', lead: <Icon name="link" />, run: (k) => void copyLink(k) },

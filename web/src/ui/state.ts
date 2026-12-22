@@ -176,6 +176,9 @@ type UiState = {
   /** A project on its way to another workspace, waiting for a yes. `to` is that workspace's id. */
   transfer: { project: string; to: string } | null
   setTransfer: (transfer: { project: string; to: string } | null) => void
+  /** An issue with sub-issues on its way to another project, while the person is asked. */
+  moving: { key: string; project: string } | null
+  setMoving: (moving: { key: string; project: string } | null) => void
 }
 
 export const useUi = create<UiState>((set, get) => ({
@@ -270,6 +273,8 @@ export const useUi = create<UiState>((set, get) => ({
   setNewWorkspace: (newWorkspace) => set({ newWorkspace }),
   transfer: null,
   setTransfer: (transfer) => set({ transfer }),
+  moving: null,
+  setMoving: (moving) => set({ moving }),
 }))
 
 /** The layout a page shows: chosen in this visit, else stored for it, else the old shared value, else its default. */
