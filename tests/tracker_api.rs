@@ -374,6 +374,45 @@ async fn creating_and_updating_an_issue_reports_the_events_it_wrote() {
 }
 
 #[tokio::test]
+async fn an_issue_moves_to_another_project_after_a_preview_and_back_with_a_restore() {
+    let c = Client::app();
+    let zir = c.project("ZIR").await;
+    c.project("OTH").await;
+    let key = c.issue(&zir, "Moving", "todo").await;
+    let path = format!("/api/issues/{key}/move");
+
+    let (status, preview) = c.get(&format!("{path}?project=oth")).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let issues = json!([{"from": key, "to": "OTH-1", "title": "Moving"}]);
+    assert_eq!(preview["issues"], issues);
+    assert_eq!(
+        preview["removed"],
+        json!({"epics": [], "links": [], "assignees": [], "requests": []})
+    );
+
+    let mixed = json!({"project": "OTH", "status": "done"});
+    let (status, body) = c.post(&path, mixed).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let (status, body) = c.post(&path, json!({"project": "OTH"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["key"], "OTH-1");
+    assert_eq!(body["moved"], preview);
+    assert_eq!(body["events"][0]["kind"], "issue.deleted");
+    assert_eq!(body["events"][1]["kind"], "issue.moved");
+    assert_eq!(body["events"][1]["payload"]["from"], json!(key));
+    let (status, _) = c.get(&format!("/api/issues/{key}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let restore = format!("/api/issues/{key}/restore");
+    let (status, body) = c.post(&restore, json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["issue"]["key"], json!(key));
+    let (status, _) = c.get("/api/issues/OTH-1").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn moving_an_issue_between_two_others_shows_in_the_issue_list() {
     let c = Client::app();
     let project = c.project("ZIR").await;

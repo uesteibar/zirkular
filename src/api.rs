@@ -22,13 +22,14 @@ use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 
+use crate::apply::MoveOutcome;
 use crate::coalesce;
 use crate::error::{Error, Result};
 use crate::issue_files::view as file_view;
 use crate::model::{
-    AgentAccess, Command, Comment, Epic, Event, InboxMark, Issue, IssueDraft, IssueId, IssueLink,
-    IssuePatch, Kind, Label, LinkRef, Member, Mention, MyWorkspace, Project, ProjectId, Recurrence,
-    Request, Status,
+    Actor, AgentAccess, Command, Comment, Epic, Event, InboxMark, Issue, IssueDraft, IssueId,
+    IssueLink, IssuePatch, Kind, Label, LinkRef, Member, Mention, MyWorkspace, Project, ProjectId,
+    Recurrence, Request, Status,
 };
 use crate::placed::{Placed, Places};
 use crate::reader::Reader;
@@ -66,7 +67,7 @@ pub fn routes() -> Router<AppState> {
             "/api/issues/{key}",
             get(issue).patch(update_issue).delete(delete_issue),
         )
-        .route("/api/issues/{key}/move", post(move_issue))
+        .route("/api/issues/{key}/move", get(preview_move).post(move_issue))
         .route("/api/issues/{key}/restore", post(restore_issue))
         .route("/api/issues/{key}/comments", post(create_comment))
         .route(
@@ -797,8 +798,6 @@ struct IssueChanges {
     note: Option<String>,
 }
 
-/// Links to add and to remove, by URL. Adding one that is linked and removing
-/// one that is not change nothing.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct PullRequestChanges {
@@ -883,7 +882,39 @@ struct Move {
     after: Option<String>,
     /// With a move into `waiting`: what it waits for, and from whom.
     note: Option<String>,
+    /// Another project, by id or key: the issue becomes a new one there. On
+    /// its own, without the fields above.
+    project: Option<String>,
 }
+
+const PROJECT_MOVES_ALONE: &str = "`project` moves the issue to another project on its own: \
+     send status, before, after and note in a second request, to the new key";
+
+#[derive(Deserialize)]
+struct MoveTo {
+    project: String,
+}
+
+/// What a move to another project would take and leave behind. Writes nothing.
+async fn preview_move(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    params: Params<MoveTo>,
+) -> Result<Json<MoveOutcome>> {
+    let MoveTo { project } = query(params)?;
+    let key = normalized_key(&key);
+    let store = state.store.clone();
+    let actor = Actor::Member(me.id.clone());
+    let workspace = me.slug().map(str::to_string);
+    let outcome = blocking(move || {
+        crate::apply::preview_move(&*store, &actor, workspace.as_deref(), &key, &project)
+    });
+    Ok(Json(outcome.await?))
+}
+
+/// Links to add and to remove, by URL. Adding one that is linked and removing
+/// one that is not change nothing.
 
 async fn move_issue(
     Auth(me): Auth,
@@ -896,8 +927,15 @@ async fn move_issue(
         before,
         after,
         note,
+        project,
     } = json_body(body)?;
     let key = normalized_key(&key);
+    if let Some(project) = project {
+        if status.is_some() || before.is_some() || after.is_some() || note.is_some() {
+            return Err(Error::Unprocessable(PROJECT_MOVES_ALONE.into()));
+        }
+        return move_to_project(&state, &me, key, project).await;
+    }
     let events = state
         .apply(
             &me,
@@ -914,6 +952,29 @@ async fn move_issue(
     let places = state.places().await?;
     let events = without_reorders(events);
     Ok(changed(&places, "issue", places.of(&issue), &events))
+}
+
+/// `{ "issue": the new one, "moved": what the move did, "events": [...] }`.
+async fn move_to_project(
+    state: &AppState,
+    me: &Reader,
+    key: String,
+    project: String,
+) -> Result<Json<Value>> {
+    let command = Command::MoveToProject { key, project };
+    let events = state.apply(me, command).await?;
+    let store = state.store.clone();
+    let (events, moved) = blocking(move || {
+        let moved = crate::apply::move_outcome(&*store, &events)?;
+        Ok((events, moved))
+    })
+    .await?;
+    let new_key = moved.issues.first().map(|issue| issue.to.clone());
+    let issue = read_issue(state, me, &new_key.unwrap_or_default()).await?;
+    let places = state.places().await?;
+    let events = places.all(&events);
+    let answer = json!({"issue": places.of(&issue), "moved": moved, "events": events});
+    Ok(Json(answer))
 }
 
 #[derive(Deserialize)]
