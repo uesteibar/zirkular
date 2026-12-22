@@ -1,20 +1,16 @@
 package com.uesteibar.zirkular.ui.inbox
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.projectsPersonalFirst
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
+import com.uesteibar.zirkular.ui.components.ZkPickerCheckRow
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -48,8 +45,6 @@ data class PageScope(
     val mayBeFilling: Boolean,
     val onShowAll: () -> Unit,
 )
-
-private val CHECK_SIZE = 18.dp
 
 /** The title switcher: the current scope under the page title, which opens the project list. */
 @Composable
@@ -95,58 +90,30 @@ fun ScopePickerCard(
         searchable = false,
     ) {
         item(key = "all") {
-            ScopeRow(ALL_PROJECTS_LABEL, total, checked = picked.isEmpty(), icon = { ZkIcon(ZkIcons.Kanban, tint = Zk.colors.t2) }) {
-                onAll()
-                onDismiss()
-            }
+            ZkPickerCheckRow(
+                label = ALL_PROJECTS_LABEL,
+                checked = picked.isEmpty(),
+                onClick = {
+                    onAll()
+                    onDismiss()
+                },
+                trailing = "$total",
+            ) { ZkIcon(ZkIcons.Kanban, tint = Zk.colors.t2) }
         }
         items(offered, key = { it.id }) { o ->
             val project = replica.projects[o.id]
-            ScopeRow(
+            ZkPickerCheckRow(
                 label = project?.name.orEmpty(),
-                count = o.count,
                 checked = o.id in picked,
-                icon = { ZkIcon(projectIconOf(project), tint = Zk.colors.t2) },
                 onClick = { onToggle(o.id) },
-            )
+                trailing = "${o.count}",
+            ) { ZkIcon(projectIconOf(project), tint = Zk.colors.t2) }
         }
     }
 }
 
 /** The ids of the projects in the order of the sidebar. */
 fun scopeOrder(replica: Replica, meId: String): List<String> = projectsPersonalFirst(replica, meId).map { it.id }
-
-@Composable
-private fun ScopeRow(label: String, count: Int, checked: Boolean, icon: @Composable () -> Unit, onClick: () -> Unit) {
-    val c = Zk.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .height(ZkDimens.pickerRow)
-            .clip(RoundedCornerShape(14.dp))
-            .toggleable(checked, role = Role.Checkbox) { onClick() }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { icon() }
-        Spacer(Modifier.width(12.dp))
-        ZkText(label, Modifier.weight(1f), maxLines = 1)
-        ZkText("$count", style = Zk.type.secondary, color = c.t4)
-        Spacer(Modifier.width(12.dp))
-        val shape = RoundedCornerShape(5.dp)
-        Box(
-            Modifier
-                .size(CHECK_SIZE)
-                .clip(shape)
-                .background(if (checked) c.ink else c.sheet)
-                .border(1.5.dp, if (checked) c.ink else c.t4, shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (checked) ZkIcon(ZkIcons.Check, tint = c.bg, size = 14.dp)
-        }
-    }
-}
 
 /** The line at the end of a filtered list that leaves things out. */
 @Composable

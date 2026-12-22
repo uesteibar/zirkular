@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -47,6 +50,36 @@ fun ZkActionSheet(
     kicker: String? = null,
     title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
+) = BottomCard(visible, onDismiss, modifier, kicker, title) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 6.dp),
+        content = content,
+    )
+}
+
+/** The same card for a list that can be long: only the rows on screen are drawn. */
+@Composable
+fun ZkListSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    title: String,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit,
+) = BottomCard(visible, onDismiss, modifier, kicker = null, title) {
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 6.dp), content = content)
+}
+
+@Composable
+private fun BottomCard(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier,
+    kicker: String?,
+    title: String?,
+    body: @Composable () -> Unit,
 ) {
     ZkOverlay(visible, onDismiss) { transition ->
         val c = Zk.colors
@@ -93,13 +126,7 @@ fun ZkActionSheet(
                     }
                     ZkDivider()
                 }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 6.dp),
-                    content = content,
-                )
+                body()
             }
         }
     }

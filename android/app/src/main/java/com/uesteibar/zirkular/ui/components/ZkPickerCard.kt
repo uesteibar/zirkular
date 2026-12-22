@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -27,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -46,6 +49,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -159,6 +163,8 @@ fun ZkPickerCard(
     }
 }
 
+private val LeadingSize = 20.dp
+
 /** One choice in a [ZkPickerCard]: a leading icon (or [leading]), a label, a check when [selected]. */
 @Composable
 fun ZkPickerRow(
@@ -167,6 +173,7 @@ fun ZkPickerRow(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     icon: ImageVector? = null,
+    leadingSize: Dp = LeadingSize,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val c = Zk.colors
@@ -182,11 +189,61 @@ fun ZkPickerRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
-            leading != null -> Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { leading() }
+            leading != null -> Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
             icon != null -> ZkIcon(icon, tint = c.t2)
         }
         if (leading != null || icon != null) Spacer(Modifier.width(12.dp))
         ZkText(label, Modifier.weight(1f))
         if (selected) ZkIcon(ZkIcons.Check, tint = c.t1, size = 18.dp)
+    }
+}
+
+private val CheckboxSize = 18.dp
+
+/**
+ * One of several choices in a [ZkPickerCard] that takes many: a picture, a label with an optional line under it
+ * ([detail]) or a word at its end ([trailing]), and a checkbox.
+ */
+@Composable
+fun ZkPickerCheckRow(
+    label: String,
+    checked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+    trailing: String? = null,
+    leadingSize: Dp = LeadingSize,
+    leading: @Composable () -> Unit,
+) {
+    val c = Zk.colors
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .heightIn(min = ZkDimens.pickerRow)
+            .clip(RoundedCornerShape(14.dp))
+            .toggleable(checked, role = Role.Checkbox) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            ZkText(label)
+            if (detail != null) ZkText(detail, style = Zk.type.secondary, color = c.t3)
+        }
+        if (trailing != null) ZkText(trailing, style = Zk.type.secondary, color = c.t4)
+        Spacer(Modifier.width(12.dp))
+        val shape = RoundedCornerShape(5.dp)
+        Box(
+            Modifier
+                .size(CheckboxSize)
+                .clip(shape)
+                .background(if (checked) c.ink else c.sheet)
+                .border(1.5.dp, if (checked) c.ink else c.t4, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) ZkIcon(ZkIcons.Check, tint = c.bg, size = 14.dp)
+        }
     }
 }
