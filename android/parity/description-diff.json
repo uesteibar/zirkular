@@ -1,0 +1,12 @@
+{"cases": [
+ {"name": "one word changed: the lines around it out to the nearest non-blank one, the rest folded", "before": "# Title\n\nFirst paragraph stays.\n\nThe quick brown fox jumps.\n\nLast stays.", "after": "# Title\n\nFirst paragraph stays.\n\nThe quick red fox jumps.\n\nLast stays.", "rows": ["gap", [["same", "First paragraph stays.\n\nThe quick "], ["del", "brown"], ["add", "red"], ["same", " fox jumps.\n\nLast stays."]]]},
+ {"name": "a paragraph added", "before": "A\n\nB\n\nC\n\nD", "after": "A\n\nB\n\nNew one\n\nC\n\nD", "rows": ["gap", [["same", "B\n\n"], ["add", "New one\n"], ["same", "\nC"]], "gap"]},
+ {"name": "a section removed", "before": "# A\nkeep\n\n## Gone\n- x\n- y\n\n## Stay\nend", "after": "# A\nkeep\n\n## Stay\nend", "rows": ["gap", [["same", "keep\n\n"], ["del", "## Gone\n- x\n- y\n"], ["same", "\n## Stay"]], "gap"]},
+ {"name": "a first description is all added", "before": "", "after": "Hello\n\n- one", "rows": [[["add", "Hello\n\n- one"]]]},
+ {"name": "an emptied description is all removed", "before": "Hello\n\n- one", "after": "", "rows": [[["del", "Hello\n\n- one"]]]},
+ {"name": "no change", "before": "Same\n\ntext", "after": "Same\n\ntext", "rows": []},
+ {"name": "line endings alone are no change", "before": "a\r\nb\r\n", "after": "a\nb", "rows": []},
+ {"name": "a checklist item ticked", "before": "- [ ] a\n- [ ] b\n- [ ] c", "after": "- [ ] a\n- [x] b\n- [ ] c", "rows": [[["same", "- [ ] a\n- "], ["del", "[ ]"], ["add", "[x]"], ["same", " b\n- [ ] c"]]]},
+ {"name": "list indentation stays", "before": "- a\n  - b", "after": "- a\n  - b\n  - c", "rows": ["gap", [["same", "  - b\n"], ["add", "  - c"]]]},
+ {"name": "two places with a fold between them", "before": "one\nb\nc\nd\ne\nf\ntwo", "after": "ONE\nb\nc\nd\ne\nf\nTWO", "rows": [[["del", "one"], ["add", "ONE"], ["same", "\nb"]], "gap", [["same", "f\n"], ["del", "two"], ["add", "TWO"]]]}
+]}

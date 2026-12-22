@@ -3,6 +3,9 @@ export type DiffPiece = { op: 'same' | 'add' | 'del'; text: string }
 /** Words, runs of spaces, and each line break on its own. */
 const tokens = (s: string) => s.match(/\n|[^\S\n]+|\S+/g) ?? []
 
+/** The cells of the table `wordDiff` fills for these two texts: what it costs. */
+export const wordDiffCells = (before: string, after: string) => tokens(before).length * tokens(after).length
+
 /**
  * A word-level diff for the drafts a human edits before approving. Plain LCS: drafts are a
  * few hundred words. Equal text is matched as early as possible, and a replacement reads
