@@ -353,10 +353,11 @@ Rules that no change may break. Each law has a property test in
     move is not undone while a copy has one; this holds for everyone, the
     holder included. Nothing that came with it is new: no Inbox row, no push.
     Only the member who moved it undoes the move, with a restore of an old key,
-    within the window of law 17 and while nobody else has touched a copy: the
-    old keys come back and the copies go for good. There are never two live
-    copies of an issue. The one thing a move tells a reader of the target is
-    the key it had (`from`).
+    within the window of law 17 and while nobody else has touched a copy, that
+    is, written in its history (deleting or moving away an issue linked to it
+    writes nothing there, and that change stays): the old keys come back and the
+    copies go for good. There are never two live copies of an issue. The one
+    thing a move tells a reader of the target is the key it had (`from`).
 38. **Due time.** A due time is one moment, the same for every reader.
     `due_time`, `due_tz` and `due_at` are all set or all unset, and never without
     a `due_date`; `due_at` is that day and clock time in that zone, a time the

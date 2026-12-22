@@ -9319,14 +9319,26 @@ impl Movers {
         before: &Snapshot,
         events: &[Event],
     ) -> Result<(), String> {
-        // Anything that names a copy, by someone else, ends its Undo.
+        // Someone else writing in a copy's history ends its Undo: an event on
+        // the copy, or a link made to or taken from it. Deleting or moving away
+        // an issue linked to a copy only names it in what that issue keeps, so
+        // nothing is written there, and the Undo takes nothing from them.
         for event in events {
-            let said = format!("{:?} {}", event.issue_key, event.payload);
+            if matches!(
+                event.kind.as_str(),
+                events::ISSUE_RANKED | events::ISSUE_TEXT_SETTLED
+            ) {
+                continue;
+            }
+            let is_link = matches!(
+                event.kind.as_str(),
+                events::ISSUE_LINKED | events::ISSUE_UNLINKED
+            );
             for moved in self.moves.iter_mut().filter(|m| m.by != member) {
-                let named = |to: &String| {
-                    event.issue_key.as_ref() == Some(to) || said.contains(&format!("\"{to}\""))
-                };
-                moved.touched |= moved.pairs.iter().any(|(_, to)| named(to));
+                moved.touched |= moved.pairs.iter().any(|(_, to)| {
+                    event.issue_key.as_ref() == Some(to)
+                        || is_link && event.payload["to"].as_str() == Some(to)
+                });
             }
         }
         for event in events {

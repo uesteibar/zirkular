@@ -1072,6 +1072,34 @@ mod tests {
     }
 
     #[test]
+    fn what_someone_else_takes_from_under_a_copy_does_not_end_the_undo() {
+        for moved_away in [false, true] {
+            let (t, other) = team();
+            let third = Command::CreateProject {
+                key: "THR".into(),
+                name: "Third".into(),
+            };
+            t.run(&t.human(), third, T0).unwrap();
+            t.run(&t.human(), move_to("TST-1", "OTH"), NOW).unwrap();
+            let sub = create(&t, &other, "Sub");
+            link(&t, &sub, Relation::Parent, "OTH-1");
+            let bo = Actor::Member(t.bo.clone());
+            let take = if moved_away {
+                move_to(&sub, "THR")
+            } else {
+                Command::DeleteIssue { key: sub.clone() }
+            };
+            t.run(&bo, take, NOW + 1).unwrap();
+
+            t.run(&t.human(), restore("TST-1"), NOW + 2).unwrap();
+            t.run(&bo, restore(&sub), NOW + 3).unwrap();
+
+            assert!(t.store.issue(&t.store.id_of(&sub)).unwrap().is_some());
+            assert_eq!(links(&t), [], "moved away: {moved_away}");
+        }
+    }
+
+    #[test]
     fn issues_that_come_back_never_share_a_place() {
         let (t, _) = team();
         let here = t.project().id;
