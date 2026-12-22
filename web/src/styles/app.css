@@ -762,6 +762,11 @@ a.pick{text-decoration:none}
 .btn.primary:disabled .key-hint{color:var(--t4);border-color:var(--line2)}
 .modal-h button.chip{height:24px;cursor:pointer;color:var(--t2)}
 .modal-h button.chip:hover{background:var(--hover)}
+.modal-h button.chip{min-width:0}
+.modal-h button.chip svg{flex:none}
+.modal-h .ni-proj{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modal-h > .ni-title{flex:none;white-space:nowrap}
+.modal-h > svg{flex:none}
 .proj-icon{width:28px;height:28px;border-radius:8px;background:var(--hover);color:var(--t2);display:grid;place-items:center;flex:none}
 .proj-icon .i{width:15px;height:15px}
 .row-menu{border:0;color:var(--t3)}

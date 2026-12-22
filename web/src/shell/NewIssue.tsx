@@ -249,13 +249,13 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; 
       <div className="scrim" onClick={close} />
       <div className="modal" role="dialog" aria-modal="true" aria-label="New issue">
         <div className="modal-h">
-          <button {...chip('project')} title="Project">
+          <button {...chip('project')} title={project?.name || 'Project'}>
             <ProjectIcon id={draft.project} />
-            {project?.name}
+            <span className="ni-proj">{project?.name}</span>
             <Icon name="chevron-down" size="sm" />
           </button>
           <Chevron open={false} small />
-          <span>{draft.repeat ? 'New recurring issue' : 'New issue'}</span>
+          <span className="ni-title">{draft.repeat ? 'New recurring issue' : 'New issue'}</span>
         </div>
         <input
           className="title-in"
