@@ -3,12 +3,17 @@ package com.uesteibar.zirkular
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.uesteibar.zirkular.pulse.PulseKnown
+import com.uesteibar.zirkular.pulse.PulsePicksStore
+import com.uesteibar.zirkular.pulse.PulseStore
+import com.uesteibar.zirkular.pulse.pulseFiles
 import com.uesteibar.zirkular.push.PushHub
 import com.uesteibar.zirkular.replica.ApiReplicaBackend
 import com.uesteibar.zirkular.replica.ConnectionState
@@ -122,6 +127,18 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { layoutStore.saveShowSubIssues(show) }
     }
 
+    /** The Pulse page's data. */
+    val pulse: PulseStore by lazy {
+        PulseStore(
+            fetch = sessions.api::pulse,
+            data = { replica.state.value.view.let { PulseKnown(it.projects.keys, it.members.keys) } },
+            saved = pulseFiles(File(noBackupFilesDir, PULSE_DIR)),
+            keptPicks = PulsePicksStore(viewPrefs),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            elapsed = SystemClock::elapsedRealtime,
+        )
+    }
+
     /** The text of a `zirkular://pair` link that opened the app, until Connect takes it. */
     val pendingLink = MutableStateFlow<String?>(null)
 
@@ -149,6 +166,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
             live = replica.state.map { it.connection == ConnectionState.Live },
             events = replica.allEvents,
         )
+        pulse.follow(replica.state.map { it.connection }, replica.logEvents)
         scope.launch {
             sessions.state.collect { state ->
                 when (state) {
@@ -159,6 +177,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
                     }
                     is SessionState.SignedOut -> {
                         replica.wipe()
+                        pulse.forget()
                         // Sign-out and a 401 both land here: the keys and the notifications go.
                         runCatching { push.registrar.wipe() }
                         push.notifier.clearAll()
@@ -212,6 +231,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         const val LAYOUT_PREFS_FILE = "layout_prefs"
         const val KEY_ALIAS = "zirkular.session"
         const val REPLICA_DIR = "replica"
+        const val PULSE_DIR = "pulse"
         const val NOTICE_BUFFER = 4
     }
 }

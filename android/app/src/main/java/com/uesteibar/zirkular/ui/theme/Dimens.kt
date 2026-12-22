@@ -12,7 +12,7 @@ object ZkDimens {
     val icon = 20.dp
     /** The floating pill and the search button. */
     val pill = 56.dp
-    /** One tab of the pill. */
+    /** One tab of the pill, at its widest. */
     val pillSlot = 60.dp
     /** Gap between the pill and the search button. */
     val pillGap = 12.dp

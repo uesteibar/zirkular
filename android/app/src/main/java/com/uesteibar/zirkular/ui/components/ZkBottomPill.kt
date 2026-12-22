@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -55,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,16 +77,19 @@ data class ZkPillTab(
     val badgeDot: Boolean = false,
 )
 
-private const val SLOTS = 4
+private const val TABS = 4
+private const val SLOTS = TABS + 1
 private val PillPadding = 4.dp
-private val PillWidth = ZkDimens.pillSlot * SLOTS + PillPadding * 2
+private val PillMaxWidth = ZkDimens.pillSlot * SLOTS + PillPadding * 2
+/** What stays free beside the bar on a narrow phone. */
+private val BarMargin = 12.dp
 private val SlotHeight = 46.dp
 private val MenuTopGap = 8.dp
 private val CardShape = RoundedCornerShape(ZkDimens.cardRadius)
 
 /**
- * The bottom navigation, after Linear's: a floating pill with three tabs and a menu slot, and
- * a round search button beside it. Tapping the menu slot grows the pill upward into a card
+ * The bottom navigation, after Linear's: a floating pill with four tabs and a menu slot, and
+ * a round search button beside it. The slots share the width that a narrow phone has. Tapping the menu slot grows the pill upward into a card
  * holding [menu] (rows of [ZkMenuRow] under a [ZkMenuHeader]); a tap outside, back, or a
  * choice shrinks it back. Fills the screen so it can catch that outside tap; put it over the
  * page content.
@@ -117,10 +122,11 @@ fun ZkNavBar(
             Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = BarMargin)
                 .padding(bottom = ZkDimens.pillLift),
             verticalAlignment = Alignment.Bottom,
         ) {
-            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, menuIcon = menuIcon, newElsewhere = newElsewhere, menu = menu)
+            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, Modifier.weight(1f, fill = false), menuIcon = menuIcon, newElsewhere = newElsewhere, menu = menu)
             Spacer(Modifier.width(ZkDimens.pillGap))
             ZkSearchButton(onSearch, selected = searchSelected)
         }
@@ -140,7 +146,7 @@ fun ZkBottomPill(
     newElsewhere: Boolean = false,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
-    require(tabs.size == SLOTS - 1) { "the pill holds three tabs and the menu" }
+    require(tabs.size == TABS) { "the pill holds $TABS tabs and the menu" }
     val morph = remember { Animatable(if (menuOpen) 1f else 0f) }
     LaunchedEffect(menuOpen) {
         morph.animateTo(
@@ -162,7 +168,8 @@ fun ZkBottomPill(
     val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
     Layout(
         modifier = modifier
-            .width(PillWidth)
+            .widthIn(max = PillMaxWidth)
+            .fillMaxWidth()
             .zkFloating(CardShape, lift = p),
         content = {
             PillTabs(
@@ -211,15 +218,18 @@ private fun PillTabs(
     modifier: Modifier,
 ) {
     val c = Zk.colors
-    val index = tabs.indexOfFirst { it.key == selectedKey }.takeIf { it >= 0 } ?: if (menuIcon != null) SLOTS - 1 else -1
-    val motion = spring<androidx.compose.ui.unit.Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-    val x by animateDpAsState(ZkDimens.pillSlot * maxOf(index, 0), motion, label = "slot")
+    val index = tabs.indexOfFirst { it.key == selectedKey }.takeIf { it >= 0 } ?: if (menuIcon != null) TABS else -1
+    val motion = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
     val shown by animateFloatAsState(if (index >= 0) 1f else 0f, label = "slotShown")
-    Box(modifier.fillMaxSize().padding(horizontal = PillPadding), contentAlignment = Alignment.CenterStart) {
+    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = PillPadding), contentAlignment = Alignment.CenterStart) {
+        val slot = maxWidth / SLOTS
+        /** The end padding of a mark whose right edge is [x] from the middle of its slot, where the icon is. */
+        fun endAt(x: Dp) = (slot / 2 - x).coerceAtLeast(0.dp)
+        val x by animateDpAsState(slot * maxOf(index, 0), motion, label = "slot")
         Box(
             Modifier
                 .offset { IntOffset(x.roundToPx(), 0) }
-                .size(ZkDimens.pillSlot, SlotHeight)
+                .size(slot, SlotHeight)
                 .graphicsLayer { alpha = shown }
                 .clip(CircleShape)
                 .background(c.sel),
@@ -232,7 +242,7 @@ private fun PillTabs(
                     tab.badgeDot -> "${tab.label}, unread mentions"
                     else -> tab.label
                 }
-                Slot(a11yLabel, i == index, enabled, { onSelect(tab) }) {
+                Slot(slot, a11yLabel, i == index, enabled, { onSelect(tab) }) {
                     ZkIcon(tab.icon, tint = if (i == index) c.t1 else c.t2, size = 22.dp)
                     when {
                         tab.badgeCount > 0 -> {
@@ -241,7 +251,7 @@ private fun PillTabs(
                             Box(
                                 Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(top = 4.dp, end = 8.dp)
+                                    .padding(top = 4.dp, end = endAt(22.dp))
                                     .widthIn(min = 18.dp)
                                     .height(18.dp)
                                     .clip(CircleShape)
@@ -262,7 +272,7 @@ private fun PillTabs(
                             Box(
                                 Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(top = 8.dp, end = 14.dp)
+                                    .padding(top = 8.dp, end = endAt(16.dp))
                                     .size(9.dp)
                                     .clip(CircleShape)
                                     .background(c.ink)
@@ -273,7 +283,7 @@ private fun PillTabs(
                 }
             }
             val menuLabel = if (newElsewhere) "Menu, new in another workspace" else "Menu"
-            Slot(menuLabel, index == SLOTS - 1, enabled, onMenu) {
+            Slot(slot, menuLabel, index == TABS, enabled, onMenu) {
                 if (menuIcon != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ZkIcon(menuIcon, tint = c.t1, size = 20.dp)
@@ -286,11 +296,11 @@ private fun PillTabs(
                     Box(
                         Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 6.dp, end = if (menuIcon != null) 7.dp else 13.dp)
+                            .padding(top = 6.dp, end = endAt(if (menuIcon != null) 23.dp else 17.dp))
                             .size(12.dp)
                             .clip(CircleShape)
                             .background(c.ink)
-                            .border(2.dp, if (index == SLOTS - 1) c.sel else c.surface, CircleShape),
+                            .border(2.dp, if (index == TABS) c.sel else c.surface, CircleShape),
                     )
                 }
             }
@@ -299,10 +309,10 @@ private fun PillTabs(
 }
 
 @Composable
-private fun Slot(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit, icon: @Composable BoxScope.() -> Unit) {
+private fun Slot(width: Dp, label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit, icon: @Composable BoxScope.() -> Unit) {
     Box(
         Modifier
-            .size(ZkDimens.pillSlot, SlotHeight)
+            .size(width, SlotHeight)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Tab, onClickLabel = label, onClick = onClick)
             .semantics {

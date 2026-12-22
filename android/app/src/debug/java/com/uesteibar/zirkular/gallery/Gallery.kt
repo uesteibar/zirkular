@@ -365,7 +365,7 @@ private fun Fields() {
 private fun Pill() {
     var tab by rememberSaveable { mutableStateOf("inbox") }
     var open by rememberSaveable { mutableStateOf(false) }
-    val tabs = listOf(ZkPillTab("inbox", "Inbox", ZkIcons.Inbox), ZkPillTab("my", "My issues", ZkIcons.UserRound), ZkPillTab("projects", "Projects", ZkIcons.Box))
+    val tabs = listOf(ZkPillTab("inbox", "Inbox", ZkIcons.Inbox), ZkPillTab("pulse", "Pulse", ZkIcons.Activity), ZkPillTab("my", "My issues", ZkIcons.UserRound), ZkPillTab("projects", "Projects", ZkIcons.Box))
     Specimen("Tap a tab, or the last slot to open its menu") {
         Box(Modifier.fillMaxWidth().height(470.dp), contentAlignment = Alignment.BottomCenter) {
             Row(verticalAlignment = Alignment.Bottom) {

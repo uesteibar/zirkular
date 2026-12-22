@@ -46,6 +46,7 @@ import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.debug.SyncDebugScreen
 import com.uesteibar.zirkular.gallery.ComponentsGallery
+import com.uesteibar.zirkular.pulse.PulseStore
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.ReplicaStore
@@ -100,6 +101,7 @@ import com.uesteibar.zirkular.ui.members.MembersScreen
 import com.uesteibar.zirkular.ui.members.ProjectAgentsRoute
 import com.uesteibar.zirkular.ui.projects.ArchivedEpicsScreen
 import com.uesteibar.zirkular.ui.projects.ProjectsScreen
+import com.uesteibar.zirkular.ui.pulse.PulseScreen
 import com.uesteibar.zirkular.ui.search.RecentItemsStore
 import com.uesteibar.zirkular.ui.search.SearchContext
 import com.uesteibar.zirkular.ui.search.SearchScreen
@@ -147,6 +149,7 @@ fun Shell(
     writes: ReplicaWrites,
     workspaceActions: WorkspaceActions,
     api: ZirkularApi,
+    pulse: PulseStore,
     onRefreshSession: () -> Unit,
     onSignOut: () -> Unit,
     savedScopes: StateFlow<Map<ScopePage, Set<String>>> = remember { MutableStateFlow(emptyMap()) },
@@ -169,6 +172,8 @@ fun Shell(
     val onSearch = route == Place.Search.route
     val onRequest = route == "request/{id}"
     val hideNavBar = onIssue || onSearch || onRequest
+    // The Pulse page says itself from when it is.
+    val saysOffline = route != Place.Pulse.route
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var connectAgentOpen by rememberSaveable { mutableStateOf(false) }
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
@@ -317,15 +322,17 @@ fun Shell(
 
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
         Column(Modifier.fillMaxSize()) {
-            ZkOfflineBanner(
-                connection = replicaState.connection,
-                onRetry = { scope.launch { replica.catchUp() } },
-            )
+            if (saysOffline) {
+                ZkOfflineBanner(
+                    connection = replicaState.connection,
+                    onRetry = { scope.launch { replica.catchUp() } },
+                )
+            }
             Box(
                 Modifier
                     .weight(1f)
                     .then(
-                        if (replicaState.connection == ConnectionState.Offline) {
+                        if (saysOffline && replicaState.connection == ConnectionState.Offline) {
                             Modifier.consumeWindowInsets(WindowInsets.statusBars)
                         } else {
                             Modifier
@@ -434,6 +441,13 @@ fun Shell(
                                         nav.navigate(issueRoute(row.issueKey))
                                     },
                                     onToast = { showToast(it) },
+                                )
+                                Place.Pulse -> PulseScreen(
+                                    session = session,
+                                    pulse = pulse,
+                                    replica = replica,
+                                    onRetryReplica = { scope.launch { replica.catchUp() } },
+                                    onOpenIssue = { key -> nav.navigate(issueRoute(key)) },
                                 )
                                 Place.MyIssues -> MyIssuesScreen(
                                     memberId = session.member.id,
