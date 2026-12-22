@@ -94,11 +94,17 @@ pub fn head_seq(conn: &Connection) -> Result<i64> {
 /// never news. `issue.text_settled` reaches only the members it names, as mentioned
 /// or as holding the issue. Relevance of an event depends only on the log up to that event,
 /// so events written later never change what an earlier page contained.
-/// The member (`?2`) asked the request the event (`e`) is about.
-const ASKED: &str = "EXISTS (SELECT 1 FROM events c
+/// The member (`?2`) asked the request the event (`e`) is about, on this issue
+/// or on the one it was before it moved.
+const ASKED: &str = "(EXISTS (SELECT 1 FROM events c
                        WHERE c.issue_id = e.issue_id AND c.kind = ?7
                          AND c.actor = ?2
-                         AND json_extract(c.payload, '$.id') = json_extract(e.payload, '$.id'))";
+                         AND json_extract(c.payload, '$.id') = json_extract(e.payload, '$.id'))
+                     OR EXISTS (SELECT 1 FROM events c, json_each(c.payload, '$.requests') r
+                                 WHERE c.issue_id = e.issue_id AND c.kind = ?20
+                                   AND json_extract(r.value, '$.from') = ?2
+                                   AND json_extract(r.value, '$.id')
+                                       = json_extract(e.payload, '$.id')))";
 
 pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Result<Feed> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
@@ -130,6 +136,12 @@ pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Resu
                                                AND json_extract(c.payload, '$.id')
                                                    = json_extract(e.payload, '$.id')
                                                AND json_extract(c.payload, '$.to') = ?2)
+                                    OR EXISTS (SELECT 1 FROM events c,
+                                                      json_each(c.payload, '$.requests') r
+                                                WHERE c.issue_id = e.issue_id AND c.kind = ?20
+                                                  AND json_extract(r.value, '$.id')
+                                                      = json_extract(e.payload, '$.id')
+                                                  AND json_extract(r.value, '$.to') = ?2)
                                     OR {INVOLVED})
                  -- Told to who the run mentions and who has the issue, not to everyone involved.
                  WHEN ?10 THEN EXISTS (SELECT 1 FROM json_each(e.payload, '$.mentions') j WHERE j.value = ?2)
@@ -168,7 +180,8 @@ pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Resu
             events::WORKSPACE_ROLE_CHANGED,
             events::WORKSPACE_MEMBER_REMOVED,
             events::WORKSPACE_DELETED,
-            events::WORKSPACE_RESTORED
+            events::WORKSPACE_RESTORED,
+            events::ISSUE_MOVED
         ],
         event_from_row,
     )?;

@@ -187,8 +187,8 @@ mod tests {
     use crate::coalesce;
     use crate::events;
     use crate::model::{
-        Block, Command, Comment, IssueDraft, IssuePatch, LinkKind, LinkRef, Project, Relation,
-        Status,
+        AnswerDraft, Block, BlockValue, Command, Comment, IssueDraft, IssuePatch, LinkKind,
+        LinkRef, Project, Relation, Resolution, Status,
     };
     use crate::store::Store;
 
@@ -517,6 +517,51 @@ mod tests {
         // From inside a workspace, nothing of another one is there (law 30).
         assert_eq!(refused(&far), format!("not_found: project {far} not found"));
         assert_eq!(refused("NOPE"), "not_found: project NOPE not found");
+    }
+
+    /// What `member`'s feed says, as (kind, key).
+    fn told(t: &Team, member: &str, after: i64) -> Vec<(String, String)> {
+        let events = t.store.feed(member, after, 100).unwrap().events;
+        events
+            .into_iter()
+            .filter_map(|e| Some((e.kind, e.issue_key?)))
+            .collect()
+    }
+
+    #[test]
+    fn who_asked_still_hears_the_answer_to_a_request_that_moved() {
+        let (t, _) = team();
+        let answered = ask(&t, &t.issue, &t.ana, "For Ana");
+        let resolved = ask(&t, &t.issue, &t.bo, "For Bo");
+        let before = t.store.feed(&t.bot, 0, 100).unwrap().next;
+
+        t.run(&t.human(), move_to("TST-1", "OTH"), NOW).unwrap();
+        let approval = BlockValue::Approval {
+            approved: true,
+            note: None,
+        };
+        let answer = Command::AnswerRequest {
+            id: answered,
+            answer: AnswerDraft::value("approval", approval),
+        };
+        t.run(&t.human(), answer, NOW + 1).unwrap();
+        let resolve = Command::ResolveRequest {
+            id: resolved,
+            resolution: Resolution::Withdrawn { reason: None },
+        };
+        t.run(&t.agent(), resolve, NOW + 2).unwrap();
+
+        let heard = |kind: &str, key: &str| (kind.to_string(), key.to_string());
+        assert_eq!(
+            told(&t, &t.bot, before),
+            [
+                heard(events::ISSUE_DELETED, "TST-1"),
+                heard(events::ISSUE_MOVED, "OTH-1"),
+                heard(events::REQUEST_ANSWERED, "OTH-1"),
+            ]
+        );
+        assert!(told(&t, &t.bo, before).contains(&heard(events::REQUEST_RESOLVED, "OTH-1")));
+        assert_eq!(told(&t, &t.scout, before), []);
     }
 
     fn draft(project_id: &str, title: &str) -> IssueDraft {
