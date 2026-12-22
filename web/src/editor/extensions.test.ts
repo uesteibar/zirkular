@@ -1,4 +1,4 @@
-import { getSchema, type JSONContent } from '@tiptap/core'
+import { Editor, getExtensionField, getSchema, sortExtensions, type JSONContent } from '@tiptap/core'
 import { MarkdownManager } from '@tiptap/markdown'
 import { EditorState, TextSelection, type Command } from '@tiptap/pm/state'
 import { liftListItem, sinkListItem, splitListItem } from '@tiptap/pm/schema-list'
@@ -146,6 +146,46 @@ describe('what Markdown nests under a task item', () => {
     ['indenting a sibling under it', 'next', () => sinkListItem(taskItem()), '- [ ] parent\n  - [ ] child one\n  - [x] child two\n  - [ ] next'],
   ])('survives %s', (_, word, command, saved) => {
     expect(edit(NESTED, word, command())).toBe(saved)
+  })
+})
+
+/** Press a key in a headless editor: the handlers run in the order the editor's keymaps do, until one takes it. */
+const press = (md: string, word: string, key: string) => {
+  const editor = new Editor({ element: null, extensions: descriptionExtensions(), content: md, contentType: 'markdown' })
+  let at = 0
+  editor.state.doc.descendants((node, pos) => {
+    if (node.isText && node.text!.includes(word)) at = pos + node.text!.indexOf(word)
+  })
+  editor.commands.setTextSelection(at)
+  for (const extension of sortExtensions([...editor.extensionManager.extensions].reverse())) {
+    const { name, options, storage } = extension
+    const context = { name, options, storage, editor, type: editor.schema.nodes[name] }
+    const keys = getExtensionField<(() => Record<string, (props: { editor: Editor }) => boolean>) | undefined>(extension, 'addKeyboardShortcuts', context)?.call(context)
+    if (keys?.[key]?.({ editor })) break
+  }
+  return editor.getMarkdown()
+}
+
+describe('Tab and Shift-Tab act on the item the caret is in', () => {
+  const UNDER = '- [ ] parent\n  - one\n  - two\n- [ ] next'
+
+  it('keeps the parent task when a bullet under it is outdented', () => {
+    expect(press(UNDER, 'one', 'Shift-Tab')).toContain('- [ ] parent')
+  })
+
+  it('does not indent the parent task from a bullet that cannot indent', () => {
+    expect(press('- [ ] first\n- [ ] parent\n  - one', 'one', 'Tab')).toBe('- [ ] first\n- [ ] parent\n  - one')
+  })
+
+  it('indents a bullet under its sibling', () => {
+    expect(press(UNDER, 'two', 'Tab')).toBe('- [ ] parent\n  - one\n    - two\n- [ ] next')
+  })
+
+  it.each([
+    ['Tab', '- [ ] parent\n- [ ] next', '- [ ] parent\n  - [ ] next'],
+    ['Shift-Tab', '- [ ] parent\n  - [ ] next', '- [ ] parent\n- [ ] next'],
+  ])('%s moves a task item', (key, from, to) => {
+    expect(press(from, 'next', key)).toBe(to)
   })
 })
 

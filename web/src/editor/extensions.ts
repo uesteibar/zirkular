@@ -1,7 +1,7 @@
 import { Extension, InputRule, Node, type JSONContent } from '@tiptap/core'
 import { ListItem, OrderedList, TaskItem, TaskList } from '@tiptap/extension-list'
 import { Markdown } from '@tiptap/markdown'
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Placeholder } from '@tiptap/extensions'
 import StarterKit from '@tiptap/starter-kit'
@@ -166,9 +166,6 @@ const ListItemNode = ListItem.extend({
     return item.type ? validItem(item) : item
   },
 })
-const TaskItemNode = TaskItem.extend({
-  parseMarkdown: (token, helpers) => validItem((TaskItem.config.parseMarkdown as Parse)(token, helpers)),
-})
 // Numbered lists build their items themselves.
 const OrderedListNode = OrderedList.extend({
   parseMarkdown: (token, helpers) => {
@@ -179,6 +176,24 @@ const OrderedListNode = OrderedList.extend({
 
 const BULLET_ITEM = 'listItem'
 const TASK_ITEM = 'taskItem'
+
+/** The closest list item around the caret. */
+const innermostItem = ({ selection: { $from } }: EditorState) => {
+  for (let depth = $from.depth; depth > 0; depth--) {
+    const { name } = $from.node(depth).type
+    if (name === BULLET_ITEM || name === TASK_ITEM) return name
+  }
+}
+
+const TaskItemNode = TaskItem.extend({
+  parseMarkdown: (token, helpers) => validItem((TaskItem.config.parseMarkdown as Parse)(token, helpers)),
+  addKeyboardShortcuts() {
+    const keys = this.parent?.() ?? {}
+    // These keys run before a bullet's: from a bullet under a task they would move the task, not the bullet.
+    const inTask = (key: string) => () => innermostItem(this.editor.state) === TASK_ITEM && keys[key]({ editor: this.editor })
+    return { ...keys, Tab: inTask('Tab'), 'Shift-Tab': inTask('Shift-Tab') }
+  },
+})
 
 /** Typing `[ ] ` at the start of a bullet turns that item into a checklist item. */
 const ChecklistFromBullet = Extension.create({
