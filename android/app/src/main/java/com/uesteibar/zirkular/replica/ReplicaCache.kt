@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.replica
 
 import com.uesteibar.zirkular.api.ZkJson
+import com.uesteibar.zirkular.session.StoredSession
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -15,6 +16,9 @@ import java.security.MessageDigest
 /** Whose replica it is: one member's, on one server, of one workspace (null before the phone knows which there are). */
 @Serializable
 data class ReplicaKey(val server: String, val memberId: String, val workspaceId: String? = null)
+
+/** The replica that the open workspace of this session reads. */
+val StoredSession.replicaKey: ReplicaKey get() = ReplicaKey(server, member.id, workspace?.id)
 
 /**
  * Persists the confirmed replica of each workspace between launches, so the app and a switch open with

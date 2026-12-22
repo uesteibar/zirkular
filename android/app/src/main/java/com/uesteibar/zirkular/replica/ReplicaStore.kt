@@ -954,7 +954,7 @@ class ReplicaStore(
 
     private fun nextBackoff(current: Long): Long = (current * 2).coerceAtMost(retryMaxMs)
 
-    private val StoredSession.replicaKey: ReplicaKey get() = ReplicaKey(server, member.id, workspace?.id)
+
 
     private fun StoredSession.place() = Place(open = workspace, all = workspaces, me = member.id)
 

@@ -90,6 +90,8 @@ fun InboxScreen(
     onOpenRequest: (String) -> Unit,
     onOpenMention: (InboxRow) -> Unit,
     onToast: (String) -> Unit,
+    /** Over the tabs, whichever is open: what is new outside this Inbox. */
+    news: @Composable () -> Unit = {},
 ) {
     val c = Zk.colors
     val replicaState by replica.state.collectAsStateWithLifecycle()
@@ -228,6 +230,7 @@ fun InboxScreen(
             },
             pinnedControls = {
                 Column(Modifier.fillMaxWidth()) {
+                    news()
                     ZkSegmentedTabs(
                         tabs = tabs,
                         selected = if (uiState.segment == InboxSegment.Decisions) 0 else 1,

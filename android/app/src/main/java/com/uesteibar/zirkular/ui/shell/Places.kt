@@ -39,6 +39,12 @@ enum class Place(
 
     enum class Slot { Tab, Search, Menu }
 
+    /** A main page of a workspace: it says which one at its top. */
+    val ofWorkspace: Boolean get() = slot == Slot.Tab || this == Members
+
+    /** Whether a switch of workspace stays on this page. */
+    val staysOnSwitch: Boolean get() = ofWorkspace || this == Profile
+
     /** Debug-only pages exist in debug builds only. */
     val available: Boolean
         get() = when (this) {

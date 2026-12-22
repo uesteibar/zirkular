@@ -20,9 +20,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -32,6 +33,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -39,6 +41,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.uesteibar.zirkular.api.WorkspaceWaiting
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.debug.SyncDebugScreen
@@ -48,6 +51,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.session.StoredSession
+import com.uesteibar.zirkular.session.elsewhere
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.push.PushCard
@@ -57,7 +61,7 @@ import com.uesteibar.zirkular.ui.components.ZkNavBar
 import com.uesteibar.zirkular.ui.components.ZkOfflineBanner
 import com.uesteibar.zirkular.ui.components.ZkPillTab
 import com.uesteibar.zirkular.ui.components.ZkToastHost
-import com.uesteibar.zirkular.ui.components.rememberZkToastState
+
 import com.uesteibar.zirkular.ui.inbox.ApiMentionsBackend
 import com.uesteibar.zirkular.ui.inbox.DemoTicketCache
 import com.uesteibar.zirkular.ui.inbox.InboxScreen
@@ -108,6 +112,15 @@ import com.uesteibar.zirkular.ui.recurring.recurringListRoute
 import com.uesteibar.zirkular.ui.recurring.recurringRoute
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
+import com.uesteibar.zirkular.ui.workspaces.AlsoNewLine
+import com.uesteibar.zirkular.ui.workspaces.UnderWorkspacePill
+import com.uesteibar.zirkular.ui.workspaces.WaitingCount
+import com.uesteibar.zirkular.ui.workspaces.WaitingDot
+import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicator
+import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicatorSection
+import com.uesteibar.zirkular.ui.workspaces.WorkspacePill
+import com.uesteibar.zirkular.ui.workspaces.WorkspaceSwitcher
+import com.uesteibar.zirkular.ui.workspaces.newsSegment
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -121,6 +134,11 @@ private val ISSUE_TOAST_CLEARANCE = 84.dp
 @Composable
 fun Shell(
     session: StoredSession,
+    carry: ShellCarry,
+    waiting: StateFlow<List<WorkspaceWaiting>>,
+    onOpenWorkspace: (slug: String) -> Unit,
+    indicator: StateFlow<WorkspaceIndicator>,
+    onPickIndicator: (WorkspaceIndicator) -> Unit,
     replica: ReplicaStore,
     writes: ReplicaWrites,
     api: ZirkularApi,
@@ -152,7 +170,8 @@ fun Shell(
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
     var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
-    val toastState = rememberZkToastState()
+    var switcherOpen by rememberSaveable { mutableStateOf(false) }
+    val toastState = carry.toasts
     val recurrenceReads = remember(api, session.credentials) { RecurrenceReads(api, session.credentials) }
     val ctxMenuState = rememberIssueContextMenuState()
     val persistedLayouts by savedLayouts.collectAsStateWithLifecycle()
@@ -169,10 +188,24 @@ fun Shell(
     LaunchedEffect(persistedShowSubIssues) { listsUi.hydrateShowSubIssues(persistedShowSubIssues) }
     val recentItems = remember { RecentItemsStore() }
     var searchContext by remember { mutableStateOf(SearchContext()) }
-    val inboxUi = remember { InboxUiState() }
+    val inboxUi = remember { InboxUiState().apply { segment = carry.segment } }
+    LaunchedEffect(inboxUi) { snapshotFlow { inboxUi.segment }.collect { carry.segment = it } }
     val ticketCache = remember { DemoTicketCache() }
     val replicaState by replica.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    val scope = carry.writeScope
+    val waitingRows by waiting.collectAsStateWithLifecycle()
+    val pickedIndicator by indicator.collectAsStateWithLifecycle()
+    val others = remember(waitingRows, session.workspace) { elsewhere(waitingRows, session.workspace) }
+    // The next workspace opens on the page the last one was on, over the start page, as a tap on its tab does.
+    var placed by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!placed && carry.place != Place.start) nav.goTo(carry.place)
+        placed = true
+    }
+    LaunchedEffect(route, placed) {
+        val at = Place.of(route) ?: return@LaunchedEffect
+        if (placed && at.staysOnSwitch) carry.place = at
+    }
     LaunchedEffect(entry) {
         when (route) {
             ISSUE_ROUTE_PATTERN -> {
@@ -371,8 +404,20 @@ fun Shell(
                             repeatPreview = recurrenceReads::preview,
                         )
                     }
+                    val pill = @Composable {
+                        WorkspacePill(
+                            workspace = session.workspace,
+                            at = session.workspaces.indexOfFirst { it.id == session.workspace?.id },
+                            onClick = { switcherOpen = true },
+                        ) {
+                            when (pickedIndicator) {
+                                WorkspaceIndicator.Count -> WaitingCount(others)
+                                WorkspaceIndicator.Line -> WaitingDot(others)
+                            }
+                        }
+                    }
                     Place.entries.filter { it.available }.forEach { p ->
-                        composable(p.route) {
+                        placePage(p, pill) {
                             when (p) {
                                 Place.Inbox -> InboxScreen(
                                     meId = session.member.id,
@@ -386,6 +431,14 @@ fun Shell(
                                         nav.navigate(issueRoute(row.issueKey))
                                     },
                                     onToast = { showToast(it) },
+                                    news = {
+                                        if (pickedIndicator == WorkspaceIndicator.Line) {
+                                            AlsoNewLine(others, session.workspaces, onOpen = {
+                                                carry.segment = newsSegment(it, inboxUi.segment)
+                                                onOpenWorkspace(it.slug)
+                                            })
+                                        }
+                                    },
                                 )
                                 Place.MyIssues -> MyIssuesScreen(
                                     memberId = session.member.id,
@@ -466,6 +519,7 @@ fun Shell(
                                     onProfileUpdated = onRefreshSession,
                                     onSignOut = onSignOut,
                                     onToast = ::showToast,
+                                    phoneSettings = { WorkspaceIndicatorSection(pickedIndicator, onPickIndicator) },
                                 )
                                 Place.ConnectAgent -> ConnectAgentSheet(
                                     visible = true,
@@ -752,6 +806,17 @@ fun Shell(
                 MenuRow(Place.SyncDebugPage, place, ::go)
             }
         }
+        WorkspaceSwitcher(
+            visible = switcherOpen,
+            workspaces = session.workspaces,
+            open = session.workspace,
+            others = others,
+            onOpen = {
+                switcherOpen = false
+                if (it.id != session.workspace?.id) onOpenWorkspace(it.slug)
+            },
+            onDismiss = { switcherOpen = false },
+        )
         NewIssueSheet(
             origin = newIssue,
             replica = replica,
@@ -811,6 +876,10 @@ fun Shell(
 @Composable
 private fun MenuRow(target: Place, current: Place, go: (Place) -> Unit) =
     ZkMenuRow(target.icon, target.label, onClick = { go(target) }, selected = target == current)
+
+/** The page of a [place]; the main ones are under the [pill] of the workspace. */
+private fun NavGraphBuilder.placePage(place: Place, pill: @Composable () -> Unit, page: @Composable () -> Unit) =
+    composable(place.route) { if (place.ofWorkspace) UnderWorkspacePill(pill, page) else page() }
 
 /** Top-level places swap in place: one entry per place, each keeps its state when you come back. */
 private fun NavHostController.goTo(place: Place) = navigate(place.route) {

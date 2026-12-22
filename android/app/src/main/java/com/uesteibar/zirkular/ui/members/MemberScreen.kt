@@ -100,6 +100,8 @@ fun MemberScreen(
     onProfileUpdated: () -> Unit,
     onSignOut: () -> Unit,
     onToast: (String, (() -> Unit)?) -> Unit,
+    /** On your own page: what this phone alone keeps. */
+    phoneSettings: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -294,6 +296,13 @@ fun MemberScreen(
                         item(key = "sec-notifications") {
                             if (claims.isEmpty() && waiting.isEmpty()) Spacer(Modifier.height(10.dp))
                             NotificationsSection(api = api, credentials = credentials, onToast = { onToast(it, null) })
+                        }
+                        if (phoneSettings != null) {
+                            item(key = "phone-settings") {
+                                Spacer(Modifier.height(8.dp))
+                                ZkDivider()
+                                phoneSettings()
+                            }
                         }
                         item(key = "div-devices") {
                             Spacer(Modifier.height(8.dp))

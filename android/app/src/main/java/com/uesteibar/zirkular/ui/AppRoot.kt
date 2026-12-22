@@ -7,17 +7,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uesteibar.zirkular.ZirkularApp
+import com.uesteibar.zirkular.api.Workspace
+import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.ui.components.ZkOverlayHost
+import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.connect.ConnectScreen
 import com.uesteibar.zirkular.ui.shell.PairLinkSheet
 import com.uesteibar.zirkular.ui.shell.PairLinkViewModel
 import com.uesteibar.zirkular.ui.shell.Shell
+import com.uesteibar.zirkular.ui.shell.rememberShellCarry
 import com.uesteibar.zirkular.ui.theme.Zk
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Connect while signed out (first launch, Sign out, any 401); the shell while signed in. */
@@ -26,6 +35,8 @@ fun AppRoot(app: ZirkularApp) {
     val state by app.sessions.state.collectAsStateWithLifecycle()
     val link by app.pendingLink.collectAsStateWithLifecycle()
     val pageLink by app.links.pending.collectAsStateWithLifecycle()
+    val replicaKey by remember { app.replica.state.map { it.key }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(app.replica.state.value.key)
     ZkOverlayHost {
         Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
             when (val s = state) {
@@ -47,26 +58,49 @@ fun AppRoot(app: ZirkularApp) {
                     }
                     // A new session starts the shell afresh: its pages belong to the old one.
                     key(s.session.token) {
-                        Shell(
-                            session = s.session,
-                            replica = app.replica,
-                            writes = app.writes,
-                            api = app.sessions.api,
-                            savedLayouts = app.savedLayouts,
-                            onPersistLayout = app::persistLayout,
-                            savedShowSubIssues = app.savedShowSubIssues,
-                            onPersistShowSubIssues = app::persistShowSubIssues,
-                            onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
-                            onSignOut = { app.scope.launch { app.sessions.signOut() } },
-                            // The shell of the workspace being left must not take a link into the next one.
-                            openLink = pageLink?.takeIf { it.workspace == null || it.workspace == s.session.workspace?.slug },
-                            onLinkOpened = app.links::taken,
-                            notices = app.notices,
-                        )
+                        val carry = rememberShellCarry()
+                        val workspace = s.session.workspace
+                        SwitchedToast(workspace, carry.toasts)
+                        // So does another workspace, once the replica is its own.
+                        if (replicaKey == s.session.replicaKey) key(workspace?.id) {
+                            Shell(
+                                session = s.session,
+                                carry = carry,
+                                waiting = app.waiting.state,
+                                onOpenWorkspace = { slug -> app.scope.launch { app.sessions.openWorkspace(slug) } },
+                                indicator = app.workspaceIndicator,
+                                onPickIndicator = app::persistWorkspaceIndicator,
+                                replica = app.replica,
+                                writes = app.writes,
+                                api = app.sessions.api,
+                                savedLayouts = app.savedLayouts,
+                                onPersistLayout = app::persistLayout,
+                                savedShowSubIssues = app.savedShowSubIssues,
+                                onPersistShowSubIssues = app::persistShowSubIssues,
+                                onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
+                                onSignOut = { app.scope.launch { app.sessions.signOut() } },
+                                // The shell of the workspace being left must not take a link into the next one.
+                                openLink = pageLink?.takeIf { it.workspace == null || it.workspace == s.session.workspace?.slug },
+                                onLinkOpened = app.links::taken,
+                                notices = app.notices,
+                            )
+                        }
                     }
                     PairLinkSheet(links)
                 }
             }
         }
+    }
+}
+
+/** Says where the phone is now, whatever switched it; an Undo on screen stays instead. */
+@Composable
+private fun SwitchedToast(workspace: Workspace?, toasts: ZkToastState) {
+    var last by remember { mutableStateOf(workspace) }
+    LaunchedEffect(workspace?.id) {
+        val left = last
+        last = workspace
+        if (left == null || workspace == null || left.id == workspace.id) return@LaunchedEffect
+        if (toasts.current?.actionLabel == null) toasts.show("Switched to ${workspace.name}")
     }
 }
