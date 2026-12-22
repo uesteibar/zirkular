@@ -3,12 +3,12 @@ import type { Workspace, WorkspaceWaiting } from '../api'
 import type { LogEvent } from '../replica/types'
 import { setCurrentWorkspace } from './workspace'
 import { openWorkspace, useWorkspaces } from './workspaces'
-import { elsewhere, startWaiting, stopWaiting, useWaiting, WAITING_REFETCH_MS, waitingEvents } from './waiting'
+import { answerHeld, answerTakenBack, elsewhere, forgetWaiting, startWaiting, stopWaiting, useWaiting, WAITING_REFETCH_MS, waitingEvents } from './waiting'
 
 const workspace = (id: string, slug: string): Workspace => ({ id, slug, name: slug, role: 'member', owners: [] })
 const [home, lab, club] = [workspace('w1', 'home'), workspace('w2', 'lab'), workspace('w3', 'club')]
 const row = (slug: string, unread: number, pending: number): WorkspaceWaiting => ({ slug, name: slug, role: 'member', unread, pending })
-const event = (kind: string, slug: string | null): LogEvent => ({ seq: 1, at: 1, actor: 'leo', kind, issue_key: null, workspace: slug, payload: {} })
+const event = (kind: string, slug: string | null, payload: object = {}): LogEvent => ({ seq: 1, at: 1, actor: 'leo', kind, issue_key: null, workspace: slug, payload })
 
 let fetch: ReturnType<typeof vi.fn>
 const reads = (path: string) => fetch.mock.calls.filter(([p]) => p === path).length
@@ -62,6 +62,41 @@ describe('the counts are read again', () => {
     await vi.advanceTimersByTimeAsync(WAITING_REFETCH_MS)
     expect(reads('/api/workspaces')).toBe(1)
     expect(reads('/api/me/workspaces')).toBe(1)
+  })
+})
+
+describe('the workspace I leave', () => {
+  const pendingAtHome = () => useWaiting.getState().rows.find((r) => r.slug === 'home')?.pending
+  const leaveHome = async () => {
+    openWorkspace(lab)
+    startWaiting()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  it('does not count a request I answered there, though the server holds the answer for its Undo', async () => {
+    answerHeld('r1')
+    await leaveHome()
+    expect(pendingAtHome()).toBe(0)
+  })
+
+  it('counts what the server says once the answer is written', async () => {
+    answerHeld('r1')
+    await leaveHome()
+    waitingEvents([event('request.answered', 'home', { id: 'r1' })])
+    await vi.advanceTimersByTimeAsync(WAITING_REFETCH_MS)
+    expect(pendingAtHome()).toBe(1)
+  })
+
+  it('counts a request whose answer I took back', async () => {
+    answerHeld('r1')
+    answerTakenBack('r1')
+    await leaveHome()
+    expect(pendingAtHome()).toBe(1)
+  })
+
+  it('shows no count from before I opened it', () => {
+    forgetWaiting('w1')
+    expect(useWaiting.getState().rows.map((r) => r.slug)).toEqual(['lab'])
   })
 })
 

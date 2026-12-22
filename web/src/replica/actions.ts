@@ -1,5 +1,6 @@
 import { api, ApiError, type IssuePatch } from '../api'
 import { useSession } from '../session'
+import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { currentWorkspace, inWorkspace } from '../shell/workspace'
 import { showToast } from '../ui/toast'
 import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './store'
@@ -204,6 +205,7 @@ export function answerRequest(id: string, body: AnswerDraft): Undoable | null {
       await api.answer(id, body, { hold: true })
     } catch (e) {
       accepted(false)
+      answerTakenBack(id)
       throw e
     }
     accepted(true)
@@ -212,6 +214,7 @@ export function answerRequest(id: string, body: AnswerDraft): Undoable | null {
   })
   const answer: HeldAnswer = { accepted: held, release, settled }
   heldAnswers.set(id, answer)
+  answerHeld(id)
   void settled.then(() => heldAnswers.get(id) === answer && heldAnswers.delete(id))
   return undoable(held, () => takeBack(id, r.issue_key, answer))
 }
@@ -223,6 +226,7 @@ export function answerRequest(id: string, body: AnswerDraft): Undoable | null {
 function takeBack(id: string, issueKey: string, answer: HeldAnswer): Promise<boolean> {
   return commitAfter(answer.accepted, [localEvent(me(), KIND.requestReopened, issueKey, { id })], async () => {
     const written = await api.reopenRequest(id)
+    answerTakenBack(id)
     answer.release()
     await answer.settled
     return written

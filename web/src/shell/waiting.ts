@@ -38,6 +38,26 @@ const NEWS_KINDS = new Set<string>([
 /** What waits for me in each workspace of mine, as the server last counted it. */
 export const useWaiting = create<{ rows: WorkspaceWaiting[] }>(() => ({ rows: [] }))
 
+/**
+ * The requests I answered whose answer the server still holds for the Undo, with their workspace. It counts them as
+ * pending until it writes the answer, so whoever answers and goes back would find a request that is not there.
+ */
+const held = new Map<string, string>()
+
+/** An answer went out from the workspace on screen. */
+export function answerHeld(request: string) {
+  const here = workspaceNow()?.slug
+  if (here) held.set(request, here)
+}
+
+/** It did not reach the server, or the Undo took it back. */
+export const answerTakenBack = (request: string) => void held.delete(request)
+
+const withoutHeld = (row: WorkspaceWaiting): WorkspaceWaiting => {
+  const mine = [...held.values()].filter((slug) => slug === row.slug).length
+  return mine ? { ...row, pending: Math.max(0, row.pending - mine) } : row
+}
+
 /** Bumps on every read and on stop: only the newest answer counts. */
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -52,7 +72,7 @@ async function read() {
     if (list) await refreshWorkspaces()
     if (gen !== generation || useWorkspaces.getState().list.length < 2) return
     const rows = await api.waiting()
-    if (gen === generation) useWaiting.setState({ rows })
+    if (gen === generation) useWaiting.setState({ rows: rows.map(withoutHeld) })
   } catch {
     // The next news, or the next switch, reads again.
     staleList ||= list
@@ -69,12 +89,20 @@ export function stopWaiting() {
   generation++
   staleList = false
   clearTimeout(timer)
+  held.clear()
   useWaiting.setState({ rows: [] })
+}
+
+/** The count of a workspace that was on screen is from before it opened: none is better, until the next read. */
+export function forgetWaiting(id: string) {
+  const slug = useWorkspaces.getState().list.find((w) => w.id === id)?.slug
+  useWaiting.setState((s) => ({ rows: s.rows.filter((r) => r.slug !== slug) }))
 }
 
 /** The log: whatever can change what waits in a workspace that is not on screen reads the counts again. */
 export function waitingEvents(events: LogEvent[]) {
   if (!running) return
+  for (const e of events) if (e.kind === KIND.requestAnswered) held.delete(e.payload.id)
   const here = workspaceNow()?.slug
   const changed = events.some((e) => WORKSPACE_KINDS.has(e.kind))
   const news = useWorkspaces.getState().list.length > 1 && events.some((e) => NEWS_KINDS.has(e.kind) && e.workspace !== here)
@@ -106,7 +134,9 @@ export function useElsewhere(): News[] {
 export function useWaitingFeed() {
   const open = useWorkspaces((s) => s.open)
   useEffect(() => {
-    if (open) startWaiting()
+    if (!open) return
+    startWaiting()
+    return () => forgetWaiting(open)
   }, [open])
   useEffect(() => {
     const off = onLogEvents((_, all) => waitingEvents(all))
