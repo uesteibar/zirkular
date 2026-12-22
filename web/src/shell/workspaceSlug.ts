@@ -3,8 +3,11 @@ export const SLUG_MAX = 32
 
 const SHAPE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 
-/** First segments of an address that are not a workspace: the server's own paths, and the pages outside every workspace. */
-const RESERVED: readonly string[] = ['api', 'mcp', 'demo', 'assets', 'icons', 'invite', 'signup', 'login']
+/**
+ * First segments of an address that are not a workspace: the server's own paths, and the pages outside every workspace.
+ * The server refuses the same ones: `RESERVED_SLUGS` in `src/workspace.rs`.
+ */
+const RESERVED: readonly string[] = ['api', 'assets', 'demo', 'icons', 'invite', 'login', 'mcp', 'signup']
 
 const ACCENTS = /\p{M}/gu
 

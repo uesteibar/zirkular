@@ -37,7 +37,7 @@ pub fn valid_slug(slug: &str) -> Result<()> {
 /// server's own paths, and the pages outside every workspace. The web router
 /// must match this list (`web/src/shell/workspaceSlug.ts`). Paths with a dot,
 /// like `llms.txt`, or of one character are not slugs to begin with.
-const RESERVED_SLUGS: [&str; 8] = [
+pub const RESERVED_SLUGS: [&str; 8] = [
     "api", "assets", "demo", "icons", "invite", "login", "mcp", "signup",
 ];
 
