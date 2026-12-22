@@ -41,6 +41,7 @@ object ZkIcons {
     val CircleAlert: ImageVector by lazy { icon("circle-alert", P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0"), P("M12,8L12,12"), P("M12,16L12.01,16")) }
     val CircleDot: ImageVector by lazy { icon("circle-dot", P("M11,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0"), P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0")) }
     val CircleUnread: ImageVector by lazy { icon("circle-unread", P("M22 12a10 10 0 1 1-10-10"), P("M16,5a3,3 0 1,0 6,0a3,3 0 1,0 -6,0", stroke = 0f, fill = true)) }
+    val Clock: ImageVector by lazy { icon("clock", P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0"), P("M12 6v6l4 2")) }
     val Cloud: ImageVector by lazy { icon("cloud", P("M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9")) }
     val Code: ImageVector by lazy { icon("code", P("m16 18 6-6-6-6"), P("m8 6-6 6 6 6")) }
     val Coffee: ImageVector by lazy { icon("coffee", P("M10 2v2"), P("M14 2v2"), P("M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"), P("M6 2v2")) }
@@ -193,6 +194,7 @@ object ZkIcons {
             "circle-alert" to CircleAlert,
             "circle-dot" to CircleDot,
             "circle-unread" to CircleUnread,
+            "clock" to Clock,
             "cloud" to Cloud,
             "code" to Code,
             "coffee" to Coffee,
