@@ -136,6 +136,29 @@ struct ProjectFeedArgs {
     workspace: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PulseArgs {
+    /// Where the summary starts: `24h` (default), `7d`, `left` (since you last stopped), `<n>h` or `<n>d` up to 30 days, or a time up to 30 days ago (epoch ms or RFC 3339). To read only what is new, pass the last `until` as `since`.
+    since: Option<SinceArg>,
+    /// Only these projects, by key (`ZIR`) or id. Leave out for all of them.
+    projects: Option<Vec<String>>,
+    /// Only what these members did: ids from `members` in `get_workspace`, or `me`. Leave out for everyone.
+    members: Option<Vec<String>>,
+    /// The IANA time zone of the clock times in the text, like `Europe/Madrid`. Leave out for yours.
+    tz: Option<String>,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
+}
+
+/// `since` as REST takes it, or the number a Pulse's `until` is.
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum SinceArg {
+    Written(String),
+    Millis(i64),
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ListIssuesArgs {
@@ -1031,6 +1054,40 @@ impl Zirkular {
         let (status, value) = self
             .send(&caller_headers(&ctx), Method::GET, &path, None)
             .await?;
+        Ok(into_result(status, value))
+    }
+
+    #[tool(
+        description = "Summary of a period (default: last 24h): what got finished, who worked on what, what is blocked, who was quiet. Narrow with `projects`, `members`. Raw events of a project: `get_project_feed`. Addressed to you: `get_feed`.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_pulse(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<PulseArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut q = Vec::new();
+        if let Some(since) = args.since {
+            let since = match since {
+                SinceArg::Written(written) => written,
+                SinceArg::Millis(millis) => millis.to_string(),
+            };
+            q.push(("since", since));
+        }
+        for (name, list) in [("projects", args.projects), ("members", args.members)] {
+            if let Some(list) = list {
+                q.push((name, list.join(",")));
+            }
+        }
+        if let Some(tz) = args.tz {
+            q.push(("tz", tz));
+        }
+        let path = with_query("/api/pulse", &q);
+        let path = in_workspace(&path, &args.workspace);
+        let (status, mut value) = self
+            .send(&caller_headers(&ctx), Method::GET, &path, None)
+            .await?;
+        shape::shorten_pulse(&mut value);
         Ok(into_result(status, value))
     }
 

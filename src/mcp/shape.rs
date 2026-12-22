@@ -245,6 +245,39 @@ fn range(before: usize, count: usize) -> String {
     }
 }
 
+/// A list of keys in a Pulse longer than this is cut to this many and a count.
+const PULSE_KEYS_KEPT: usize = 12;
+/// The lists of issue keys a Pulse holds, one per member and per blocked issue.
+const PULSE_KEY_LISTS: [&str; 5] = ["finished", "in_progress", "in_review", "waiting", "by"];
+/// What a screen draws a Pulse with: the parts of each sentence, and what its
+/// selectors offer.
+const PULSE_FOR_SCREENS: [&str; 3] = ["pieces", "choices", "periods"];
+
+/// A Pulse as an agent reads it: the sentences as plain text, and long lists
+/// of keys as a count and the first of them.
+pub fn shorten_pulse(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !PULSE_FOR_SCREENS.contains(&key.as_str()));
+            for (key, child) in map.iter_mut() {
+                match child {
+                    Value::Array(keys)
+                        if PULSE_KEY_LISTS.contains(&key.as_str())
+                            && keys.len() > PULSE_KEYS_KEPT =>
+                    {
+                        let count = keys.len();
+                        keys.truncate(PULSE_KEYS_KEPT);
+                        *child = json!({"count": count, "first": keys});
+                    }
+                    _ => shorten_pulse(child),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(shorten_pulse),
+        _ => {}
+    }
+}
+
 /// The error for a result over the cap, or `None` when it fits.
 pub fn too_large(value: &Value) -> Option<Value> {
     let bytes = value.to_string().len();

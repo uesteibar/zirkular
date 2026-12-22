@@ -17,7 +17,7 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 26] = [
+const MEMBER_TOOLS: [(&str, &str); 27] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
@@ -39,6 +39,7 @@ const MEMBER_TOOLS: [(&str, &str); 26] = [
     ("upload_file", "issues"),
     ("get_feed", "feed"),
     ("get_project_feed", "feed"),
+    ("get_pulse", "feed"),
     ("claim_issue", "claims"),
     ("release_issue", "claims"),
     ("ask_human", "requests"),
@@ -47,12 +48,13 @@ const MEMBER_TOOLS: [(&str, &str); 26] = [
 ];
 /// The one tool for a caller with no credentials.
 const CONNECT_TOOL: &str = "connect_agent";
-const READ_TOOLS: [&str; 6] = [
+const READ_TOOLS: [&str; 7] = [
     "get_workspace",
     "list_issues",
     "get_issue",
     "get_feed",
     "get_project_feed",
+    "get_pulse",
     "list_recurrences",
 ];
 const IDEMPOTENT_TOOLS: [&str; 4] = [
@@ -453,6 +455,7 @@ async fn read_only_and_toolsets_narrow_what_a_connection_sees_and_can_call() {
             "claim_issue",
             "get_feed",
             "get_project_feed",
+            "get_pulse",
             "release_issue"
         ]
     );
@@ -620,7 +623,7 @@ async fn get_workspace_lists_the_callers_workspaces_and_shows_the_one_it_names()
 }
 
 /// Tools that take `workspace`: a key, a label or a list means nothing without one.
-const WORKSPACE_TOOLS: [&str; 20] = [
+const WORKSPACE_TOOLS: [&str; 21] = [
     "get_workspace",
     "create_project",
     "update_project",
@@ -638,6 +641,7 @@ const WORKSPACE_TOOLS: [&str; 20] = [
     "upload_file",
     "get_feed",
     "get_project_feed",
+    "get_pulse",
     "claim_issue",
     "release_issue",
     "ask_human",
@@ -713,6 +717,7 @@ async fn a_tool_acts_on_the_workspace_it_names_and_an_unnamed_one_is_taught() {
         ("list_issues", json!({"label": "bug"})),
         ("list_recurrences", json!({"project": "APP"})),
         ("get_project_feed", json!({"project": "APP"})),
+        ("get_pulse", json!({})),
     ];
     let elsewhere = all_of(&server, &ana, "zirkular").await;
     let calls = writes.iter().map(|call| (call, true));
@@ -980,6 +985,8 @@ async fn the_tour_calls_every_tool_the_server_lists() {
         .ok(&forge, "get_project_feed", json!({"project": "ZIR"}))
         .await;
     assert_eq!(happened["events"][0]["kind"], "project.created");
+    let pulse = tour.ok(&forge, "get_pulse", json!({})).await;
+    assert_eq!(pulse["period"]["id"], "24h");
     let asked = tour
         .ok(
             &forge,
@@ -4439,4 +4446,85 @@ async fn a_project_feed_page_over_the_cap_is_read_in_smaller_pages() {
             "issue.created"
         ]
     );
+}
+
+/// The REST answer as `get_pulse` shortens it: no pieces, no selector choices,
+/// and no nulls.
+fn without_pieces(value: Value) -> Value {
+    match value {
+        Value::Object(map) => (map.into_iter())
+            .filter(|(key, child)| {
+                !child.is_null() && !["pieces", "choices", "periods"].contains(&key.as_str())
+            })
+            .map(|(key, child)| (key, without_pieces(child)))
+            .collect(),
+        Value::Array(items) => items.into_iter().map(without_pieces).collect(),
+        other => other,
+    }
+}
+
+#[tokio::test]
+async fn get_pulse_says_the_rest_answer_in_short() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    server.project(&forge, "WEB").await;
+    server.project(&forge, "OPS").await;
+    let forge_id = my_id(&server, &forge).await;
+    let mut done = vec![];
+    for n in 1..=13 {
+        let issue = json!({"project": "WEB", "title": format!("Page {n}"), "status": "todo"});
+        send(&server, &forge, "POST", "/api/issues", issue).await;
+        let key = format!("WEB-{n}");
+        let path = format!("/api/issues/{key}");
+        send(&server, &forge, "PATCH", &path, json!({"status": "done"})).await;
+        done.push(key);
+    }
+
+    let (status, rest) = server.rest(&forge, "GET", "/api/pulse", None).await;
+    assert_eq!(status, StatusCode::OK, "{rest}");
+    let pulse = server.ok(&forge, "get_pulse", json!({})).await;
+    let first_twelve = json!({"count": 13, "first": done[..12]});
+    assert_eq!(pulse["members"][0]["finished"], first_twelve);
+    let mut short = without_pieces(rest.clone());
+    short["members"][0]["finished"] = first_twelve;
+    // The two reads are moments apart, so their times differ.
+    for moving in ["since", "until"] {
+        short[moving] = pulse[moving].clone();
+    }
+    assert_eq!(pulse, short);
+
+    // Lists narrow it, and the last `until` reads only what is new.
+    let narrowed = server
+        .ok(
+            &forge,
+            "get_pulse",
+            json!({"projects": ["OPS", "WEB"], "members": [forge_id, "me"], "since": "7d", "tz": "America/Lima"}),
+        )
+        .await;
+    assert_eq!(narrowed["period"]["id"], "7d");
+    assert_eq!(narrowed["tz"], "America/Lima");
+    assert_eq!(
+        narrowed["selected"]["projects"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(narrowed["selected"]["members"], json!([forge_id]));
+    for since in [pulse["until"].clone(), json!(pulse["until"].to_string())] {
+        let newer = server
+            .ok(&forge, "get_pulse", json!({"since": since}))
+            .await;
+        assert_eq!(newer["since"], pulse["until"], "{newer}");
+        assert_eq!(newer["members"], json!([]));
+    }
+
+    let refused = server
+        .tool(&forge, "get_pulse", json!({"since": "last week"}))
+        .await;
+    assert_eq!(refused.code(), "invalid", "{}", refused.json);
+    let taught = refused.json["error"]["message"].as_str().unwrap();
+    assert!(taught.contains("7d"), "{taught}");
+    let unknown = server
+        .tool(&ana, "get_pulse", json!({"projects": ["NOPE"]}))
+        .await;
+    assert_eq!(unknown.code(), "not_found", "{}", unknown.json);
 }
