@@ -18,9 +18,10 @@ const render = (over: Partial<NotificationsViewProps> = {}) =>
       saveProblem={null}
       browser="off"
       why={null}
+      computer={null}
       browserProblem={null}
       busy={false}
-      onBrowser={noop}
+      onSwitch={noop}
       onChange={noop}
       {...over}
     />,
@@ -63,6 +64,48 @@ describe('notifications on this browser', () => {
   it('shows what went wrong turning it on, as an alert', () => {
     const html = render({ browserProblem: 'The push service refused' })
     expect(html).toMatch(/role="alert"[^>]*>[^<]*The push service refused/)
+  })
+})
+
+describe('notifications on this computer, inside the desktop app', () => {
+  const LABEL = 'Notifications on this computer'
+
+  it('takes the place of the browser row, and nothing else changes', () => {
+    const html = render({ computer: { state: 'on' } })
+    expect(text(html)).not.toContain('this browser')
+    expect(switchOf(html, LABEL)).toEqual({ on: true, disabled: false })
+    expect(switchOf(html, 'Requests to me').on).toBe(true)
+  })
+
+  it('says it works while Zirkular is open', () => {
+    expect(text(render({ computer: { state: 'on' } }))).toContain(
+      'On: this computer shows a notification for each issue that needs you, while Zirkular is open.',
+    )
+  })
+
+  it('can be turned on when it is off', () => {
+    const html = render({ computer: { state: 'off' } })
+    expect(switchOf(html, LABEL)).toEqual({ on: false, disabled: false })
+    expect(html).toContain('<div class="nf-note">Off.</div>')
+  })
+
+  it('says where to allow it when macOS blocks it, and cannot be turned on', () => {
+    const html = render({ computer: { state: 'blocked' } })
+    expect(switchOf(html, LABEL)).toEqual({ on: false, disabled: true })
+    expect(text(html)).toContain(
+      'Blocked by macOS. To allow it, open System Settings, Notifications, Zirkular, and turn on Allow notifications.',
+    )
+  })
+
+  it('gives the app\'s reason when it cannot be done', () => {
+    const html = render({ computer: { state: 'unavailable', reason: 'No notification service answers on this computer.' } })
+    expect(switchOf(html, LABEL)).toEqual({ on: false, disabled: true })
+    expect(text(html)).toContain('No notification service answers on this computer.')
+  })
+
+  it('waits while it asks the app, and while a change is on its way', () => {
+    expect(switchOf(render({ computer: 'loading' }), LABEL).disabled).toBe(true)
+    expect(switchOf(render({ computer: { state: 'off' }, busy: true }), LABEL).disabled).toBe(true)
   })
 })
 
