@@ -1993,7 +1993,7 @@ def turn(call, sid):
     def test_events_wait_while_the_session_asks_something_inside_the_harness(self):
         self.adapter("""
 def turn(call, sid):
-    STORE.write_text(json.dumps([{**s, "asking": True} for s in load()]))
+    change(lambda rows: [{**s, "asking": True} for s in rows])
     return {"outcome": "asking"}
 """)
         self.board.add_issue("ZIR-1")

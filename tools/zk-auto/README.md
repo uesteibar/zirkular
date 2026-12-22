@@ -171,7 +171,7 @@ This one is complete, and the tests run it. Copy it, and replace the JSON file w
 ```python
 #!/usr/bin/env python3
 """A harness adapter for zk-auto. This toy keeps its sessions in a JSON file and runs no agent."""
-import json, re, sys, time
+import fcntl, json, re, sys, time
 from pathlib import Path
 
 STORE = Path.home() / ".toy-harness.json"
@@ -179,6 +179,16 @@ STORE = Path.home() / ".toy-harness.json"
 
 def load():
     return json.loads(STORE.read_text()) if STORE.exists() else []
+
+
+def change(edit):
+    """Save ``edit(sessions)``. Turns run at the same time: writers take turns on a lock, and the new file
+    replaces the old one in one step, so a reader never sees half of it."""
+    with open(STORE.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        new = STORE.with_suffix(".tmp")
+        new.write_text(json.dumps(edit(load())))
+        new.replace(STORE)
 
 
 def describe(call):
@@ -199,14 +209,14 @@ def turn(call, sid):
 def run(call):
     sid = call["session"] or f"toy-{time.time_ns()}"
     if not call["session"]:
-        STORE.write_text(json.dumps(load() + [{"id": sid, "title": call["title"], "started": time.time(),
-                                               "background": False, "asking": False}]))
+        new = {"id": sid, "title": call["title"], "started": time.time(), "background": False, "asking": False}
+        change(lambda rows: rows + [new])
     print(json.dumps({"session": sid, "url": f"https://toy.example/{sid}"}), flush=True)
     return turn(call, sid)
 
 
 def archive(call):
-    STORE.write_text(json.dumps([s for s in load() if s["id"] != call["session"]["id"]]))
+    change(lambda rows: [s for s in rows if s["id"] != call["session"]["id"]])
     return {"archived": True}
 
 
