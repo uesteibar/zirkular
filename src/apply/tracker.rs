@@ -10,8 +10,8 @@ use crate::events::{
     ProjectDeleted, ProjectUpdated,
 };
 use crate::model::{
-    sorted_labels, Complexity, Epic, EpicId, Issue, IssueDraft, IssuePatch, Kind, LaneEntry,
-    MemberId, NewEvent, Project, Status, PROJECT_ICONS,
+    sorted_labels, Complexity, Epic, EpicId, Issue, IssueDraft, IssueId, IssuePatch, Kind,
+    LaneEntry, MemberId, NewEvent, Project, Status, PROJECT_ICONS,
 };
 use crate::store::{IssueFilter, Tx};
 use crate::{pull_request, rank};
@@ -132,8 +132,7 @@ pub(super) fn project_ref(tx: &mut dyn Tx, who: &Who, id_or_key: &str) -> Result
     if let Some(project) = tx.project_by_id(id_or_key)? {
         return Ok(Some(project));
     }
-    who.place()?;
-    tx.project_by_key(&id_or_key.trim().to_uppercase())
+    tx.project_by_key(&who.place()?.id, &id_or_key.trim().to_uppercase())
 }
 
 fn named_project(tx: &mut dyn Tx, who: &Who, id_or_key: &str) -> Result<Project> {
@@ -168,7 +167,7 @@ pub(super) fn create_project(
     let workspace = who.place()?.id.clone();
     let key = project_key(key)?;
     let name = name_field(name, "name")?;
-    if tx.project_key_used(&key)? {
+    if tx.project_key_used(&workspace, &key)? {
         return Err(Error::Conflict(format!("project key {key} is taken")));
     }
     let payload = ProjectCreated {
@@ -228,7 +227,7 @@ pub(super) fn delete_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
     };
     let mut issues = vec![];
     for issue in tx.issues_where(&filter)? {
-        issues.extend(unclaimed_slice(tx, &issue.key)?);
+        issues.extend(unclaimed_slice(tx, &issue.id())?);
     }
     let contents = ProjectContents {
         epics: tx.project_epics(&project.id)?,
@@ -319,7 +318,8 @@ pub(super) fn delete_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
             }),
             ..IssueUpdated::default()
         };
-        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(key), &update)?);
+        let issue = IssueId::new(&epic.project_id, key);
+        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(&issue), &update)?);
     }
     let payload = EpicDeleted {
         issues: i64::try_from(keys.len()).unwrap_or(i64::MAX),
@@ -341,7 +341,7 @@ pub(super) fn delete_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
 pub(super) fn create_label(tx: &mut dyn Tx, who: &Who, now: i64, name: &str) -> Result<Decision> {
     let workspace = &who.place()?.id;
     let name = name_field(name, "name")?;
-    if tx.label(&name)?.is_some() {
+    if tx.label(workspace, &name)?.is_some() {
         return Err(Error::Conflict(format!("label {name} already exists")));
     }
     Ok(Decision {
@@ -392,6 +392,7 @@ pub(super) fn create_issue(
         )?),
         None => None,
     };
+    let id = IssueId::new(&project.id, &key);
     let payload = IssueCreated {
         project_id: project.id,
         number: project.next_number,
@@ -408,8 +409,8 @@ pub(super) fn create_issue(
         occurrence_at: None,
     };
     let (file_events, effects) =
-        issue_files::link_pending(tx, who, now, &key, &payload.description, &draft.files)?;
-    let mut events = vec![who.event_on(now, events::ISSUE_CREATED, Some(&key), &payload)?];
+        issue_files::link_pending(tx, who, now, &id, &payload.description, &draft.files)?;
+    let mut events = vec![who.event_on(now, events::ISSUE_CREATED, Some(&id), &payload)?];
     events.extend(file_events);
     events.extend(parent_link);
     Ok(Decision { events, effects })
@@ -457,7 +458,7 @@ fn note_event(
     match (into_waiting, note) {
         (true, Some(note)) => {
             let body = text_field(note, "note")?;
-            comment_event(tx, who, now, &issue.key, body, vec![], None).map(Some)
+            comment_event(tx, who, now, &issue.id(), body, vec![], None).map(Some)
         }
         (true, None) => Err(Error::Invalid(NOTE_REQUIRED.into())),
         (false, Some(_)) => Err(Error::Invalid(NOTE_REFUSED.into())),
@@ -472,7 +473,7 @@ pub(super) fn update_issue(
     key: &str,
     patch: &IssuePatch,
 ) -> Result<Decision> {
-    let issue = find_issue(tx, key)?;
+    let issue = find_issue(tx, who, key)?;
     let mut update = IssueUpdated::default();
     if let Some(title) = &patch.title {
         update.title = delta(&issue.title, title_field(title)?);
@@ -541,20 +542,21 @@ pub(super) fn update_issue(
 
     let mut events = vec![];
     if !update.is_empty() {
-        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(key), &update)?);
+        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(&issue.id()), &update)?);
     }
     if let Some(Delta { to, .. }) = &update.status {
         let mut tops = LaneTops::default();
         let mut subs = vec![];
         if patch.close_sub_issues && matches!(to, Status::Done | Status::Canceled) {
-            for sub in links::open_sub_issues(tx, key)? {
+            for sub in links::open_sub_issues(tx, &issue.id())? {
                 // An agent's sub-issue stays open: only the agent moves it.
                 if check_ownership(tx, who, &sub, *to).is_ok() {
                     let update = IssueUpdated {
                         status: delta(&sub.status, *to),
                         ..IssueUpdated::default()
                     };
-                    subs.push(who.event_on(now, events::ISSUE_UPDATED, Some(&sub.key), &update)?);
+                    let id = sub.id();
+                    subs.push(who.event_on(now, events::ISSUE_UPDATED, Some(&id), &update)?);
                     subs.extend(close_events(tx, who, now, &sub, *to, &mut tops)?);
                 }
             }
@@ -584,7 +586,7 @@ fn close_events(
     let ranked = IssueRanked {
         rank: tops.next(tx, &issue.project_id, to)?,
     };
-    let mut events = vec![who.event_on(now, events::ISSUE_RANKED, Some(&issue.key), &ranked)?];
+    let mut events = vec![who.event_on(now, events::ISSUE_RANKED, Some(&issue.id()), &ranked)?];
     events.extend(release_on_close(who, now, issue, to)?);
     Ok(events)
 }
@@ -625,7 +627,7 @@ pub(super) fn move_issue(
     after: Option<&str>,
     note: Option<&str>,
 ) -> Result<Decision> {
-    let issue = find_issue(tx, key)?;
+    let issue = find_issue(tx, who, key)?;
     let target = status.unwrap_or(issue.status);
     let status_changed = target != issue.status;
     check_ownership(tx, who, &issue, target)?;
@@ -687,7 +689,7 @@ pub(super) fn move_issue(
             status: delta(&issue.status, target),
             ..IssueUpdated::default()
         };
-        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(key), &update)?);
+        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(&issue.id()), &update)?);
     } else if lower.is_none_or(|lower| lower < issue.rank.as_str())
         && upper.is_none_or(|upper| issue.rank.as_str() < upper)
     {
@@ -696,7 +698,7 @@ pub(super) fn move_issue(
     let ranked = IssueRanked {
         rank: rank::between(lower, upper)?,
     };
-    events.push(who.event_on(now, events::ISSUE_RANKED, Some(key), &ranked)?);
+    events.push(who.event_on(now, events::ISSUE_RANKED, Some(&issue.id()), &ranked)?);
     if status_changed {
         events.extend(release_on_close(who, now, &issue, target)?);
     }
@@ -708,15 +710,15 @@ pub(super) fn move_issue(
 }
 
 pub(super) fn delete_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> Result<Decision> {
-    let issue = find_issue(tx, key)?;
+    let issue = find_issue(tx, who, key)?;
     let payload = IssueDeleted {
         key: issue.key.clone(),
         title: issue.title.clone(),
         project_id: issue.project_id.clone(),
-        slice: unclaimed_slice(tx, &issue.key)?.map(Box::new),
+        slice: unclaimed_slice(tx, &issue.id())?.map(Box::new),
     };
     Ok(Decision {
-        events: vec![who.event_on(now, events::ISSUE_DELETED, Some(&issue.key), &payload)?],
+        events: vec![who.event_on(now, events::ISSUE_DELETED, Some(&issue.id()), &payload)?],
         ..Decision::default()
     })
 }
@@ -730,16 +732,16 @@ pub(super) fn create_comment(
     attachment_ids: &[String],
     reply_to: Option<&str>,
 ) -> Result<Decision> {
-    let issue = find_issue(tx, issue_key)?;
+    let issue = find_issue(tx, who, issue_key)?;
     let body = text_field(&required(body, "body")?, "body")?;
-    let attachments = super::issue_files::for_comment(tx, &issue.key, attachment_ids)?;
-    let reply = reply_target(tx, &issue.key, reply_to)?;
+    let attachments = super::issue_files::for_comment(tx, &issue, attachment_ids)?;
+    let reply = reply_target(tx, &issue, reply_to)?;
     Ok(Decision {
         events: vec![comment_event(
             tx,
             who,
             now,
-            &issue.key,
+            &issue.id(),
             body,
             attachments,
             reply,
@@ -753,17 +755,18 @@ pub(super) fn create_comment(
 /// same words as a missing one, so the error does not say where it lives.
 fn reply_target(
     tx: &mut dyn Tx,
-    issue_key: &str,
+    issue: &Issue,
     reply_to: Option<&str>,
 ) -> Result<Option<(String, MemberId)>> {
     let Some(id) = reply_to.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(None);
     };
     match tx.comment(id)? {
-        Some(c) if c.issue_key == issue_key => Ok(Some((c.id, c.author_id))),
+        Some(c) if c.issue_id == issue.id() => Ok(Some((c.id, c.author_id))),
         _ => Err(Error::Unprocessable(format!(
-            "reply_to {id:?} is not a comment of {issue_key}. It takes the id of an earlier \
-             comment on this issue: read it from `get_issue` (`comments[].id`), or leave it out."
+            "reply_to {id:?} is not a comment of {}. It takes the id of an earlier \
+             comment on this issue: read it from `get_issue` (`comments[].id`), or leave it out.",
+            issue.key
         ))),
     }
 }
@@ -773,7 +776,7 @@ fn comment_event(
     tx: &mut dyn Tx,
     who: &Who,
     now: i64,
-    issue_key: &str,
+    issue: &IssueId,
     body: String,
     attachments: Vec<String>,
     reply: Option<(String, MemberId)>,
@@ -793,7 +796,7 @@ fn comment_event(
         reply_to,
         reply_to_author,
     };
-    who.event_on(now, events::COMMENT_CREATED, Some(issue_key), &payload)
+    who.event_on(now, events::COMMENT_CREATED, Some(issue), &payload)
 }
 
 /// The ids in `@{id}` tokens, in order. A token is `@{`, an id and `}`.
@@ -812,16 +815,21 @@ pub(super) fn mentioned_ids(body: &str) -> Vec<&str> {
 }
 
 /// What a delete takes, for a restore to put back. A claim never comes back.
-fn unclaimed_slice(tx: &mut dyn Tx, key: &str) -> Result<Option<IssueSlice>> {
-    Ok(tx.issue_slice(key)?.map(|mut slice| {
+fn unclaimed_slice(tx: &mut dyn Tx, id: &IssueId) -> Result<Option<IssueSlice>> {
+    Ok(tx.issue_slice(id)?.map(|mut slice| {
         slice.issue.claim = None;
         slice
     }))
 }
 
-pub(super) fn find_issue(tx: &mut dyn Tx, key: &str) -> Result<Issue> {
-    tx.issue(key)?
-        .ok_or_else(|| Error::NotFound(format!("issue {key} not found")))
+/// The issue a caller names by its key, in the workspace they work in.
+pub(super) fn find_issue(tx: &mut dyn Tx, who: &Who, key: &str) -> Result<Issue> {
+    tx.issue_in(&who.place()?.id, key)?
+        .ok_or_else(|| no_issue(key))
+}
+
+pub(super) fn no_issue(key: &str) -> Error {
+    Error::NotFound(format!("issue {key} not found"))
 }
 
 pub(super) fn title_field(value: &str) -> Result<String> {
@@ -875,8 +883,7 @@ pub(super) fn resolve_labels(
     let mut labels = Vec::with_capacity(names.len());
     for name in names {
         let label = tx
-            .label(name.trim())?
-            .filter(|l| l.workspace_id == project.workspace_id)
+            .label(&project.workspace_id, name.trim())?
             .ok_or_else(|| Error::Unprocessable(format!("label {name} does not exist")))?;
         labels.push(label.name);
     }
@@ -899,6 +906,7 @@ pub(super) fn delta<T: PartialEq + Clone>(from: &T, to: T) -> Option<Delta<T>> {
 #[cfg(test)]
 mod tests {
     use crate::apply::apply;
+    use crate::apply::fixtures::ByKey;
     use crate::events::{
         EPIC_CREATED, EPIC_DELETED, EPIC_UPDATED, LABEL_CREATED, PROJECT_CREATED, PROJECT_UPDATED,
     };
@@ -1163,7 +1171,7 @@ mod tests {
         };
         let (a, b) = (inside("A"), inside("B"));
         let outside = w.create("C", Status::Backlog);
-        let before = w.store.issue(&a).unwrap().unwrap();
+        let before = w.store.issue(&w.store.id_of(&a)).unwrap().unwrap();
 
         let delete = Command::DeleteEpic { id: epic.clone() };
         assert_eq!(w.do_as(&w.agent, delete.clone()).unwrap_err(), "human_only");
@@ -1182,12 +1190,19 @@ mod tests {
 
         assert!(w.store.epic(&epic).unwrap().is_none());
         for key in [&a, &b] {
-            let issue = w.store.issue(key).unwrap().unwrap();
+            let issue = w.store.issue(&w.store.id_of(key)).unwrap().unwrap();
             assert_eq!(issue.epic_id, None);
         }
-        let after = w.store.issue(&a).unwrap().unwrap();
+        let after = w.store.issue(&w.store.id_of(&a)).unwrap().unwrap();
         assert_eq!((after.status, after.rank), (before.status, before.rank));
-        assert_eq!(w.store.issue(&outside).unwrap().unwrap().epic_id, None);
+        assert_eq!(
+            w.store
+                .issue(&w.store.id_of(&outside))
+                .unwrap()
+                .unwrap()
+                .epic_id,
+            None
+        );
 
         assert_eq!(w.do_as(&w.human, delete).unwrap_err(), "not_found");
     }
@@ -1243,7 +1258,12 @@ mod tests {
         assert_eq!(events[0].payload["archived"], true);
         assert!(w.store.epic(&epic).unwrap().unwrap().archived);
         assert_eq!(
-            w.store.issue(&inside).unwrap().unwrap().epic_id.as_deref(),
+            w.store
+                .issue(&w.store.id_of(&inside))
+                .unwrap()
+                .unwrap()
+                .epic_id
+                .as_deref(),
             Some(epic.as_str())
         );
         // Archiving what is archived writes nothing.
@@ -1268,7 +1288,14 @@ mod tests {
         };
         w.do_as(&w.agent, same).unwrap();
         w.do_as(&w.human, patch_epic(&inside, None)).unwrap();
-        assert_eq!(w.store.issue(&inside).unwrap().unwrap().epic_id, None);
+        assert_eq!(
+            w.store
+                .issue(&w.store.id_of(&inside))
+                .unwrap()
+                .unwrap()
+                .epic_id,
+            None
+        );
 
         // Unarchived, it takes issues again.
         w.do_as(&w.agent, archive(false)).unwrap();
@@ -1485,26 +1512,32 @@ mod tests {
 
         assert_eq!(move_as(&w.human, Status::InReview).unwrap_err(), "owned");
         assert_eq!(update_as(&w.human, Status::Done).unwrap_err(), "owned");
-        assert_eq!(w.store.issue(&key).unwrap().unwrap().status, Status::Todo);
+        assert_eq!(
+            w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().status,
+            Status::Todo
+        );
 
         move_as(&w.human, Status::Backlog).unwrap();
         assert_eq!(
-            w.store.issue(&key).unwrap().unwrap().status,
+            w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().status,
             Status::Backlog
         );
         assert_eq!(move_as(&w.human, Status::InProgress).unwrap_err(), "owned");
         assert_eq!(
-            w.store.issue(&key).unwrap().unwrap().status,
+            w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().status,
             Status::Backlog
         );
 
         move_as(&w.human, Status::Todo).unwrap();
-        assert_eq!(w.store.issue(&key).unwrap().unwrap().status, Status::Todo);
+        assert_eq!(
+            w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().status,
+            Status::Todo
+        );
 
         move_as(&w.agent, Status::InProgress).unwrap();
         update_as(&w.agent, Status::InReview).unwrap();
         assert_eq!(
-            w.store.issue(&key).unwrap().unwrap().status,
+            w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().status,
             Status::InReview
         );
     }
@@ -1557,12 +1590,12 @@ mod tests {
             assert_eq!(events[0].payload["status"]["to"], "waiting");
             assert_eq!(events[2].actor, w.agent.id());
 
-            let comments = w.store.comments(&key).unwrap();
+            let comments = w.store.comments(&w.store.id_of(&key)).unwrap();
             assert_eq!(comments.len(), 1);
             assert_eq!(comments[0].body, "the deploy, from ops");
             assert_eq!(comments[0].author_id, w.agent.id());
             assert_eq!(
-                w.store.issue(&key).unwrap().unwrap().status,
+                w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().status,
                 Status::Waiting
             );
         }
@@ -1579,10 +1612,10 @@ mod tests {
                 assert!(error.message().contains("`note`"), "{}", error.message());
                 assert!(error.message().contains("from whom"), "{}", error.message());
                 assert_eq!(
-                    w.store.issue(&key).unwrap().unwrap().status,
+                    w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().status,
                     Status::InProgress
                 );
-                assert!(w.store.comments(&key).unwrap().is_empty());
+                assert!(w.store.comments(&w.store.id_of(&key)).unwrap().is_empty());
             }
         }
     }
@@ -1594,7 +1627,10 @@ mod tests {
         let error = into_waiting(&w, &w.human, &key, false, None).unwrap_err();
         assert_eq!(error.code(), "invalid");
         into_waiting(&w, &w.human, &key, false, Some("legal, from Ana")).unwrap();
-        assert_eq!(w.store.comments(&key).unwrap()[0].author_id, w.human.id());
+        assert_eq!(
+            w.store.comments(&w.store.id_of(&key)).unwrap()[0].author_id,
+            w.human.id()
+        );
     }
 
     #[test]
@@ -1642,9 +1678,12 @@ mod tests {
             assert_eq!(error.code(), "invalid");
             assert!(error.message().contains("comment"), "{}", error.message());
         }
-        assert!(w.store.comments(&key).unwrap().is_empty());
-        assert!(w.store.comments(&other).unwrap().is_empty());
-        assert_eq!(w.store.issue(&key).unwrap().unwrap().title, "Plain");
+        assert!(w.store.comments(&w.store.id_of(&key)).unwrap().is_empty());
+        assert!(w.store.comments(&w.store.id_of(&other)).unwrap().is_empty());
+        assert_eq!(
+            w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().title,
+            "Plain"
+        );
     }
 
     #[test]
@@ -1772,7 +1811,7 @@ mod tests {
             4
         );
 
-        let issue = w.store.issue("ZIR-1").unwrap().unwrap();
+        let issue = w.store.issue(&w.store.id_of("ZIR-1")).unwrap().unwrap();
         assert_eq!(issue.creator_id, w.agent.id());
         assert_eq!(issue.created_at, issue.updated_at);
         assert_eq!(issue.description, "");
@@ -1813,7 +1852,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, ISSUE_CREATED);
 
-        let issue = w.store.issue("ZIR-1").unwrap().unwrap();
+        let issue = w.store.issue(&w.store.id_of("ZIR-1")).unwrap().unwrap();
         assert_eq!(issue.title, "Fix it");
         assert_eq!(issue.status, Status::Backlog);
         assert_eq!(issue.epic_id.as_deref(), Some(epic.as_str()));
@@ -1959,7 +1998,7 @@ mod tests {
         assert!(payload.get("description").is_none(), "unchanged: {payload}");
         assert!(payload.get("status").is_none() && payload.get("epic").is_none());
 
-        let issue = w.store.issue(&key).unwrap().unwrap();
+        let issue = w.store.issue(&w.store.id_of(&key)).unwrap().unwrap();
         assert_eq!(issue.updated_at, events[0].at);
         assert_eq!(issue.labels, vec!["bug"]);
     }
@@ -1972,7 +2011,13 @@ mod tests {
             due_date: date.map(|d| d.map(String::from)),
             ..IssuePatch::default()
         };
-        let stored = || w.store.issue(&key).unwrap().unwrap().due_date;
+        let stored = || {
+            w.store
+                .issue(&w.store.id_of(&key))
+                .unwrap()
+                .unwrap()
+                .due_date
+        };
 
         let set = w.update(&key, due(Some(Some("2026-12-20")))).unwrap();
         assert_eq!(
@@ -2026,7 +2071,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let issue = w.store.issue("ZIR-1").unwrap().unwrap();
+        let issue = w.store.issue(&w.store.id_of("ZIR-1")).unwrap().unwrap();
         assert_eq!(issue.due_date.as_deref(), Some("2028-02-29"));
     }
 
@@ -2063,7 +2108,14 @@ mod tests {
                 "{bad:?}"
             );
         }
-        assert_eq!(w.store.issue(&key).unwrap().unwrap().due_date, None);
+        assert_eq!(
+            w.store
+                .issue(&w.store.id_of(&key))
+                .unwrap()
+                .unwrap()
+                .due_date,
+            None
+        );
         assert_eq!(w.store.issues(&IssueFilter::default()).unwrap().len(), 1);
     }
 
@@ -2088,7 +2140,7 @@ mod tests {
 
         w.store.rebuild_projections().unwrap();
 
-        let issue = w.store.issue(&key).unwrap().unwrap();
+        let issue = w.store.issue(&w.store.id_of(&key)).unwrap().unwrap();
         assert_eq!((issue.title.as_str(), issue.due_date), ("Older", None));
     }
 
@@ -2100,7 +2152,13 @@ mod tests {
             complexity: value.map(|c| c.map(String::from)),
             ..IssuePatch::default()
         };
-        let stored = || w.store.issue(&key).unwrap().unwrap().complexity;
+        let stored = || {
+            w.store
+                .issue(&w.store.id_of(&key))
+                .unwrap()
+                .unwrap()
+                .complexity
+        };
 
         let set = w.update(&key, patch(Some(Some("mid")))).unwrap();
         assert_eq!(
@@ -2149,7 +2207,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let issue = w.store.issue("ZIR-1").unwrap().unwrap();
+        let issue = w.store.issue(&w.store.id_of("ZIR-1")).unwrap().unwrap();
         assert_eq!(issue.complexity, Some(Complexity::Deep));
     }
 
@@ -2177,7 +2235,14 @@ mod tests {
         for meaning in Complexity::ALL.map(|c| c.meaning()) {
             assert!(message.contains(meaning), "{message}");
         }
-        assert_eq!(w.store.issue(&key).unwrap().unwrap().complexity, None);
+        assert_eq!(
+            w.store
+                .issue(&w.store.id_of(&key))
+                .unwrap()
+                .unwrap()
+                .complexity,
+            None
+        );
         assert_eq!(w.store.issues(&IssueFilter::default()).unwrap().len(), 1);
     }
 
@@ -2194,7 +2259,7 @@ mod tests {
 
         w.store.rebuild_projections().unwrap();
 
-        let issue = w.store.issue(&key).unwrap().unwrap();
+        let issue = w.store.issue(&w.store.id_of(&key)).unwrap().unwrap();
         assert_eq!((issue.title.as_str(), issue.complexity), ("Old", None));
     }
 
@@ -2391,14 +2456,26 @@ mod tests {
         let w = World::new();
         let a = w.create("A", Status::Todo);
         w.create("B", Status::Todo);
-        let before = w.store.issue(&a).unwrap().unwrap().updated_at;
+        let before = w
+            .store
+            .issue(&w.store.id_of(&a))
+            .unwrap()
+            .unwrap()
+            .updated_at;
 
         let events = w.move_issue(&a, None, Some("ZIR-2"), None).unwrap();
         assert_eq!(
             events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
             vec![ISSUE_RANKED]
         );
-        assert_eq!(w.store.issue(&a).unwrap().unwrap().updated_at, before);
+        assert_eq!(
+            w.store
+                .issue(&w.store.id_of(&a))
+                .unwrap()
+                .unwrap()
+                .updated_at,
+            before
+        );
     }
 
     fn comment_with_reply(
@@ -2432,12 +2509,12 @@ mod tests {
         let blank = comment_with_reply(&w, &w.agent, &key, Some("  ")).unwrap();
         assert!(blank[0].payload.get("reply_to").is_none());
 
-        let comments = w.store.comments(&key).unwrap();
+        let comments = w.store.comments(&w.store.id_of(&key)).unwrap();
         assert_eq!(comments[1].reply_to.as_deref(), Some(original.as_str()));
         assert_eq!(comments[1].reply_to_author.as_deref(), Some(w.human.id()));
         assert_eq!(comments[2].reply_to, None);
         w.store.rebuild_projections().unwrap();
-        assert_eq!(w.store.comments(&key).unwrap(), comments);
+        assert_eq!(w.store.comments(&w.store.id_of(&key)).unwrap(), comments);
     }
 
     #[test]
@@ -2463,7 +2540,7 @@ mod tests {
         let message = refusal(&elsewhere);
         assert_eq!(message, refusal("c_nope"));
         assert!(message.contains("get_issue") && message.contains("comments[].id"));
-        assert!(w.store.comments(&a).unwrap().is_empty());
+        assert!(w.store.comments(&w.store.id_of(&a)).unwrap().is_empty());
     }
 
     #[test]
@@ -2479,7 +2556,7 @@ mod tests {
             )
             .unwrap();
         w.store.rebuild_projections().unwrap();
-        let comments = w.store.comments(&key).unwrap();
+        let comments = w.store.comments(&w.store.id_of(&key)).unwrap();
         assert_eq!((comments.len(), &comments[0].reply_to), (1, &None));
     }
 
@@ -2505,13 +2582,17 @@ mod tests {
         assert_eq!(events[0].issue_key.as_deref(), Some(key.as_str()));
         assert_eq!(events[0].payload["mentions"], serde_json::json!([human]));
 
-        let comments = w.store.comments(&key).unwrap();
+        let comments = w.store.comments(&w.store.id_of(&key)).unwrap();
         assert_eq!(comments.len(), 1);
         assert_eq!(comments[0].author_id, w.agent.id());
         assert_eq!(comments[0].body, body);
         assert_eq!(comments[0].mentions, vec![human]);
         assert_eq!(
-            w.store.issue(&key).unwrap().unwrap().updated_at,
+            w.store
+                .issue(&w.store.id_of(&key))
+                .unwrap()
+                .unwrap()
+                .updated_at,
             events[0].at
         );
     }

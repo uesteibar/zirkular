@@ -227,6 +227,7 @@ fn free_slug(tx: &mut dyn Tx, slug: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::{hashed, payload_id, Team, T0};
+    use crate::apply::fixtures::ByKey;
     use crate::events;
     use crate::model::{Actor, CodeKind, Command, Event, InboxMark, IssuePatch, WorkspaceRole};
     use crate::store::Store;
@@ -274,11 +275,7 @@ mod tests {
     fn what_a_member_makes_belongs_to_their_workspace() {
         let team = Team::new();
         let workspace = team.store.workspaces_of(&team.ana).unwrap()[0].id.clone();
-        let mark = InboxMark {
-            issue_key: team.issue.clone(),
-            read_through: 1,
-            archived_through: 0,
-        };
+        let mark = InboxMark::asked(&team.issue, 1, 0);
         for command in [
             Command::CreateProject {
                 key: "NEW".into(),
@@ -522,7 +519,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(written[0].kind, events::WORKSPACE_MEMBER_REMOVED);
-        let issue = team.store.issue(&team.issue).unwrap().unwrap();
+        let issue = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap();
         assert_eq!((issue.assignee_id, issue.claim), (None, None));
         let account = team.store.member(&team.scout).unwrap().unwrap();
         assert_eq!(account.revoked_at, None);

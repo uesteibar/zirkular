@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::error::Result;
 use crate::events;
-use crate::model::{InboxRow, Notification, NotificationKind};
+use crate::model::{InboxRow, IssueId, Notification, NotificationKind};
 use crate::store::Viewer;
 
 /// The text field whose new mentions notify.
@@ -23,13 +23,17 @@ pub fn rows(conn: &Connection, viewer: Viewer) -> Result<Vec<InboxRow>> {
 }
 
 /// [`rows`], on one issue only when `issue` names one.
-pub fn rows_on(conn: &Connection, viewer: Viewer, issue: Option<&str>) -> Result<Vec<InboxRow>> {
+pub fn rows_on(
+    conn: &Connection,
+    viewer: Viewer,
+    issue: Option<&IssueId>,
+) -> Result<Vec<InboxRow>> {
     let hidden = super::scope::hidden_in(conn, viewer)?;
     let member = viewer.member;
     let marks = marks(conn, member)?;
     let mut stmt = conn.prepare(
-        "SELECT e.seq, e.at, e.actor, e.kind, e.issue_key, e.payload, i.description
-         FROM events e JOIN issues i ON i.key = e.issue_key
+        "SELECT e.seq, e.at, e.actor, e.kind, e.issue_id, e.payload, i.description
+         FROM events e JOIN issues i ON i.id = e.issue_id
          WHERE e.actor != ?1
            AND ((e.kind = ?2
                  AND (json_extract(e.payload, '$.reply_to_author') = ?1
@@ -37,7 +41,7 @@ pub fn rows_on(conn: &Connection, viewer: Viewer, issue: Option<&str>) -> Result
              OR (e.kind = ?3
                  AND json_extract(e.payload, '$.field') = ?4
                  AND EXISTS (SELECT 1 FROM json_each(e.payload, '$.mentions') WHERE value = ?1)))
-           AND (?5 IS NULL OR e.issue_key = ?5)
+           AND (?5 IS NULL OR e.issue_id = ?5)
          ORDER BY e.seq",
     )?;
     let found = stmt.query_map(
@@ -54,7 +58,7 @@ pub fn rows_on(conn: &Connection, viewer: Viewer, issue: Option<&str>) -> Result
                 r.get::<_, i64>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
+                r.get::<_, IssueId>(4)?,
                 r.get::<_, String>(5)?,
                 r.get::<_, String>(6)?,
             ))
@@ -62,9 +66,9 @@ pub fn rows_on(conn: &Connection, viewer: Viewer, issue: Option<&str>) -> Result
     )?;
     let mut rows: Vec<InboxRow> = vec![];
     for row in found {
-        let (seq, at, actor, kind, issue_key, payload, description) = row?;
-        let (read_through, archived_through) = marks.get(&issue_key).copied().unwrap_or_default();
-        if hidden.issue(&issue_key) || seq <= archived_through {
+        let (seq, at, actor, kind, issue_id, payload, description) = row?;
+        let (read_through, archived_through) = marks.get(&issue_id).copied().unwrap_or_default();
+        if hidden.issue(&issue_id) || seq <= archived_through {
             continue;
         }
         let payload: Value = serde_json::from_str(&payload)?;
@@ -87,14 +91,15 @@ pub fn rows_on(conn: &Connection, viewer: Viewer, issue: Option<&str>) -> Result
             kind,
             comment_id,
         };
-        match rows.iter_mut().find(|r| r.issue_key == issue_key) {
+        match rows.iter_mut().find(|r| r.issue_id == issue_id) {
             Some(row) => {
                 row.latest = notification.clone();
                 row.text = text;
                 row.notifications.push(notification);
             }
             None => rows.push(InboxRow {
-                issue_key,
+                issue_key: issue_id.key().to_string(),
+                issue_id,
                 latest: notification.clone(),
                 text,
                 count: 0,
@@ -114,9 +119,9 @@ pub fn rows_on(conn: &Connection, viewer: Viewer, issue: Option<&str>) -> Result
 }
 
 /// `member`'s marks by issue: `(read_through, archived_through)`.
-fn marks(conn: &Connection, member: &str) -> Result<HashMap<String, (i64, i64)>> {
+fn marks(conn: &Connection, member: &str) -> Result<HashMap<IssueId, (i64, i64)>> {
     let mut stmt = conn.prepare(
-        "SELECT issue_key, read_through, archived_through FROM inbox_marks WHERE member_id = ?1",
+        "SELECT issue_id, read_through, archived_through FROM inbox_marks WHERE member_id = ?1",
     )?;
     let rows = stmt.query_map([member], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -177,11 +182,7 @@ mod tests {
     }
 
     fn marks(key: &str, read_through: i64, archived_through: i64) -> InboxMark {
-        InboxMark {
-            issue_key: key.into(),
-            read_through,
-            archived_through,
-        }
+        InboxMark::asked(key, read_through, archived_through)
     }
 
     fn set(team: &Team, member: &str, marks: Vec<InboxMark>, now: i64) -> Vec<Event> {
@@ -194,7 +195,7 @@ mod tests {
     }
 
     fn second_issue(team: &Team) -> String {
-        let project_id = team.store.project_by_key("TST").unwrap().unwrap().id;
+        let project_id = team.project().id;
         let draft = IssueDraft {
             project_id,
             title: "Second".into(),
@@ -279,7 +280,7 @@ mod tests {
         comment(&team, &team.ana, &mention(&team.bot), None, T0 + 1);
         assert_eq!(inbox(&team, &team.bot).len(), 1);
 
-        let project_id = team.store.project_by_key("TST").unwrap().unwrap().id;
+        let project_id = team.project().id;
         team.run(
             &team.human(),
             Command::SetProjectAgentAccess {

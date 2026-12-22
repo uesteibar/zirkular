@@ -27,7 +27,7 @@ use crate::events::{
     ProjectAgentAccess, WorkspaceMemberAdded, WorkspaceMemberRemoved, PROJECT_KINDS,
 };
 use crate::model::{
-    AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile,
+    AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile, IssueId,
     IssueLink, Kind, Label, LaneEntry, Member, MemberId, Membership, MyWorkspace, NewEvent,
     NotificationSettings, PendingAction, PendingFile, Project, Recurrence, ReleaseReason, Request,
     Status, Workspace, WorkspaceId, SYSTEM_ACTOR,
@@ -202,7 +202,7 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
         };
         let mut failure = None;
         let payload = crate::personal::project_created(&member, &short, |key| {
-            tx.project_key_used(key).unwrap_or_else(|e| {
+            tx.project_key_used(&id, key).unwrap_or_else(|e| {
                 failure = Some(e);
                 false
             })
@@ -215,7 +215,7 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
             at: now,
             actor: member,
             kind: events::PROJECT_CREATED.into(),
-            issue_key: None,
+            issue: None,
             payload: serde_json::to_value(payload)?,
         });
     }
@@ -467,7 +467,7 @@ fn let_go(
             }),
             ..IssueUpdated::default()
         };
-        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(&issue.key), &update)?);
+        events.push(who.event_on(now, events::ISSUE_UPDATED, Some(&issue.id()), &update)?);
     }
     // A stale claim still names its holder in the projection, so it is released too.
     let everything = tx.issues_where(&in_project(IssueFilter::default()))?;
@@ -479,7 +479,7 @@ fn let_go(
             member: member.to_string(),
             reason: ReleaseReason::Released,
         };
-        events.push(who.event_on(now, events::ISSUE_RELEASED, Some(&issue.key), &released)?);
+        events.push(who.event_on(now, events::ISSUE_RELEASED, Some(&issue.id()), &released)?);
     }
     Ok(events)
 }
@@ -525,8 +525,8 @@ impl Masked<'_> {
     /// Whether an event is about something in a hidden project: its issue, or
     /// what its payload names, which outlives a delete.
     fn hides_event(&self, event: &Event) -> bool {
-        if let Some(key) = &event.issue_key {
-            return self.hidden.issue(key);
+        if let Some(id) = &event.issue {
+            return self.hidden.issue(id);
         }
         let project = if event.kind.starts_with(PROJECT_KINDS) {
             &event.payload["id"]
@@ -573,14 +573,14 @@ impl Tx for Masked<'_> {
             .project_by_id(id)?
             .filter(|p| !self.hidden.project(&p.id)))
     }
-    fn project_by_key(&mut self, key: &str) -> Result<Option<Project>> {
+    fn project_by_key(&mut self, workspace_id: &str, key: &str) -> Result<Option<Project>> {
         Ok(self
             .tx
-            .project_by_key(key)?
+            .project_by_key(workspace_id, key)?
             .filter(|p| !self.hidden.project(&p.id)))
     }
-    fn project_key_used(&mut self, key: &str) -> Result<bool> {
-        self.tx.project_key_used(key)
+    fn project_key_used(&mut self, workspace_id: &str, key: &str) -> Result<bool> {
+        self.tx.project_key_used(workspace_id, key)
     }
     fn project_issue_count(&mut self, project_id: &str) -> Result<i64> {
         self.tx.project_issue_count(project_id)
@@ -594,38 +594,42 @@ impl Tx for Masked<'_> {
     fn epic_issue_keys(&mut self, epic_id: &str) -> Result<Vec<String>> {
         self.tx.epic_issue_keys(epic_id)
     }
-    fn label(&mut self, name: &str) -> Result<Option<Label>> {
-        self.tx.label(name)
+    fn label(&mut self, workspace_id: &str, name: &str) -> Result<Option<Label>> {
+        self.tx.label(workspace_id, name)
     }
-    fn issue(&mut self, key: &str) -> Result<Option<Issue>> {
-        Ok(self.tx.issue(key)?.filter(|i| !self.hidden.issue(&i.key)))
+    fn issue(&mut self, id: &IssueId) -> Result<Option<Issue>> {
+        Ok(self.tx.issue(id)?.filter(|i| !self.hidden.issue(&i.id())))
+    }
+    fn issue_in(&mut self, workspace_id: &str, key: &str) -> Result<Option<Issue>> {
+        let found = self.tx.issue_in(workspace_id, key)?;
+        Ok(found.filter(|i| !self.hidden.issue(&i.id())))
     }
     fn comment(&mut self, id: &str) -> Result<Option<Comment>> {
         Ok(self
             .tx
             .comment(id)?
-            .filter(|c| !self.hidden.issue(&c.issue_key)))
+            .filter(|c| !self.hidden.issue(&c.issue_id)))
     }
     fn issue_file(&mut self, id: &str) -> Result<Option<IssueFile>> {
         Ok(self
             .tx
             .issue_file(id)?
-            .filter(|a| !self.hidden.issue(&a.issue_key)))
+            .filter(|a| !self.hidden.issue(&a.issue_id)))
     }
     fn pending_file(&mut self, id: &str) -> Result<Option<PendingFile>> {
         self.tx.pending_file(id)
     }
-    fn issue_attachments(&mut self, key: &str) -> Result<Vec<IssueFile>> {
-        if self.hidden.issue(key) {
+    fn issue_attachments(&mut self, id: &IssueId) -> Result<Vec<IssueFile>> {
+        if self.hidden.issue(id) {
             return Ok(vec![]);
         }
-        self.tx.issue_attachments(key)
+        self.tx.issue_attachments(id)
     }
-    fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>> {
-        if self.hidden.issue(key) {
+    fn issue_slice(&mut self, id: &IssueId) -> Result<Option<IssueSlice>> {
+        if self.hidden.issue(id) {
             return Ok(None);
         }
-        self.tx.issue_slice(key)
+        self.tx.issue_slice(id)
     }
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>> {
         if self.hidden.project(project_id) {
@@ -643,7 +647,7 @@ impl Tx for Masked<'_> {
         Ok(self
             .tx
             .request(id)?
-            .filter(|r| !self.hidden.issue(&r.issue_key)))
+            .filter(|r| !self.hidden.issue(&r.issue_id)))
     }
     fn attachment(&mut self, id: &str) -> Result<Option<Attachment>> {
         self.tx.attachment(id)
@@ -661,14 +665,14 @@ impl Tx for Masked<'_> {
         let found = self.tx.issues_where(filter)?;
         Ok(found
             .into_iter()
-            .filter(|i| !self.hidden.issue(&i.key))
+            .filter(|i| !self.hidden.issue(&i.id()))
             .collect())
     }
-    fn issue_links(&mut self, key: &str) -> Result<Vec<IssueLink>> {
-        if self.hidden.issue(key) {
+    fn issue_links(&mut self, id: &IssueId) -> Result<Vec<IssueLink>> {
+        if self.hidden.issue(id) {
             return Ok(vec![]);
         }
-        self.tx.issue_links(key)
+        self.tx.issue_links(id)
     }
     fn head_seq(&mut self) -> Result<i64> {
         self.tx.head_seq()

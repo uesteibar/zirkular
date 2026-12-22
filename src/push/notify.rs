@@ -12,8 +12,8 @@ use serde_json::Value;
 use crate::error::Result;
 use crate::events::{self, InboxMarked};
 use crate::model::{
-    Event, Kind as MemberKind, MemberId, NotificationKind, NotificationSettings, OpenItem,
-    OpenItemKind, PushIssue,
+    Event, IssueId, Kind as MemberKind, MemberId, NotificationKind, NotificationSettings, OpenItem,
+    OpenItemKind, PushIssue, WorkspaceId,
 };
 use crate::push::payload::{one_line, Kind, Message, Newest, Open, Show};
 use crate::push::quiet;
@@ -51,9 +51,9 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
     let through = events.last().map_or(cursor, |e| e.seq);
     let open = store.open_push_issues()?;
 
-    let mut touched: Vec<((MemberId, String), Touch)> = vec![];
-    let mut touch = |member: &str, issue: &str, by_other: bool, reopened: bool| {
-        let key = (member.to_string(), issue.to_string());
+    let mut touched: Vec<((MemberId, IssueId), Touch)> = vec![];
+    let mut touch = |member: &str, issue: &IssueId, by_other: bool, reopened: bool| {
+        let key = (member.to_string(), issue.clone());
         let at = match touched.iter().position(|(k, _)| *k == key) {
             Some(at) => at,
             None => {
@@ -71,7 +71,7 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
         }
     }
     for row in open.iter().filter(|row| row.due) {
-        touch(&row.member_id, &row.issue_key, false, false);
+        touch(&row.member_id, &row.issue_id, false, false);
     }
 
     let mut humans = Humans::new(store);
@@ -93,7 +93,10 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
         let (row, sent) = settle(&prev, &items, touch, held, now);
         let message = match sent {
             None => None,
-            Some(Sent::Clear) => Some(Message::Clear(issue.clone())),
+            Some(Sent::Clear) => Some(Message::Clear {
+                workspace: workspace_of(store, &issue)?,
+                issue: issue.clone(),
+            }),
             Some(Sent::Show { alert }) => Some(Message::Show(shown(
                 store,
                 &mut humans,
@@ -124,10 +127,10 @@ fn targets(
     store: &dyn Store,
     event: &Event,
     open: &[PushIssue],
-) -> Result<Vec<(MemberId, String)>> {
-    let mut found: Vec<(MemberId, String)> = vec![];
-    let on_issue = |members: Vec<String>| -> Vec<(MemberId, String)> {
-        match &event.issue_key {
+) -> Result<Vec<(MemberId, IssueId)>> {
+    let mut found: Vec<(MemberId, IssueId)> = vec![];
+    let on_issue = |members: Vec<String>| -> Vec<(MemberId, IssueId)> {
+        match &event.issue {
             Some(issue) => members.into_iter().map(|m| (m, issue.clone())).collect(),
             None => vec![],
         }
@@ -168,28 +171,40 @@ fn targets(
                 .map(|id| store.request(id))
                 .transpose()?
             {
-                found.extend(request.map(|r| (r.to, r.issue_key)));
+                found.extend(request.map(|r| (r.to, r.issue_id)));
             }
         }
         events::INBOX_MARKED => {
             let marked: InboxMarked = serde_json::from_value(payload.clone())?;
-            found.extend(
-                marked
-                    .marks
-                    .into_iter()
-                    .map(|m| (event.actor.clone(), m.issue_key)),
-            );
+            if let Some(workspace) = marked_in(store, event)? {
+                for mark in marked.marks {
+                    let issue = store.issue_in(&workspace, &mark.issue_key)?;
+                    found.extend(issue.map(|i| (event.actor.clone(), i.id())));
+                }
+            }
         }
         _ => {}
     }
-    let everywhere = event.issue_key.is_none()
+    let everywhere = event.issue.is_none()
         && ![events::INBOX_MARKED, events::NOTIFICATIONS_UPDATED].contains(&event.kind.as_str());
     found.extend(
         open.iter()
-            .filter(|row| everywhere || event.issue_key.as_deref() == Some(&row.issue_key))
-            .map(|row| (row.member_id.clone(), row.issue_key.clone())),
+            .filter(|row| everywhere || event.issue.as_ref() == Some(&row.issue_id))
+            .map(|row| (row.member_id.clone(), row.issue_id.clone())),
     );
     Ok(found)
+}
+
+/// Where the keys of an Inbox mark are looked up. An older binary wrote no
+/// workspace, when there was one.
+fn marked_in(store: &dyn Store, event: &Event) -> Result<Option<WorkspaceId>> {
+    if event.workspace_id.is_some() {
+        return Ok(event.workspace_id.clone());
+    }
+    Ok(match store.workspaces()?.as_slice() {
+        [only] => Some(only.id.clone()),
+        _ => None,
+    })
 }
 
 /// Whether the human gets pushes for this kind of item.
@@ -260,10 +275,20 @@ fn from_others(prev: &PushIssue, items: &[OpenItem]) -> bool {
     items.iter().any(|item| item.actor != prev.member_id)
 }
 
+/// The slug of the workspace an issue is in, a deleted one too.
+fn workspace_of(store: &dyn Store, issue: &IssueId) -> Result<String> {
+    let id = store.workspace_of_project(issue.project())?;
+    let found = store
+        .workspaces()?
+        .into_iter()
+        .find(|w| Some(&w.id) == id.as_ref());
+    Ok(found.map(|w| w.slug).unwrap_or_default())
+}
+
 fn shown(
     store: &dyn Store,
     humans: &mut Humans,
-    issue: &str,
+    issue: &IssueId,
     items: &[OpenItem],
     alert: bool,
 ) -> Result<Show> {
@@ -272,9 +297,9 @@ fn shown(
     let (kind, open) = match &newest.kind {
         OpenItemKind::Request(id) => (Kind::Request, Open::Request(id.clone())),
         OpenItemKind::Notification(NotificationKind::Reply) => {
-            (Kind::Reply, Open::Issue(issue.to_string()))
+            (Kind::Reply, Open::Issue(issue.key().to_string()))
         }
-        OpenItemKind::Notification(_) => (Kind::Mention, Open::Issue(issue.to_string())),
+        OpenItemKind::Notification(_) => (Kind::Mention, Open::Issue(issue.key().to_string())),
     };
     let mut names = HashMap::new();
     for id in crate::push::payload::mentioned(&newest.text).chain([newest.actor.as_str()]) {
@@ -284,7 +309,8 @@ fn shown(
     }
     let name = |id: &str| names.get(id).cloned().flatten();
     Ok(Show {
-        issue: issue.to_string(),
+        issue: issue.clone(),
+        workspace: workspace_of(store, issue)?,
         title,
         count: items.len(),
         alert,
@@ -345,6 +371,7 @@ impl<'a> Humans<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apply::fixtures::ByKey;
     use crate::apply::fixtures::{payload_id, Team, T0};
     use crate::apply::SETTLE_MS;
     use crate::model::{
@@ -353,6 +380,7 @@ mod tests {
     };
     use crate::push::payload::{Kind, Newest, Open, Show};
     use crate::store::SqliteStore;
+    use crate::workspace::FIRST_SLUG;
 
     const MADRID: &str = "Europe/Madrid";
     const ISSUE_TITLE: &str = "First";
@@ -436,11 +464,7 @@ mod tests {
     /// when `archive`.
     fn mark(team: &Team, by: &str, archive: bool, now: i64) {
         let head = team.store.head_seq().unwrap();
-        let mark = InboxMark {
-            issue_key: team.issue.clone(),
-            read_through: head,
-            archived_through: if archive { head } else { 0 },
-        };
+        let mark = InboxMark::asked(&team.issue, head, if archive { head } else { 0 });
         team.run(
             &Actor::Member(by.into()),
             Command::MarkInbox { marks: vec![mark] },
@@ -492,14 +516,15 @@ mod tests {
             .into_iter()
             .filter_map(|o| match o.message {
                 Message::Show(show) => Some(show),
-                Message::Clear(_) => None,
+                Message::Clear { .. } => None,
             })
             .collect()
     }
 
     fn show(team: &Team, count: usize, alert: bool, newest: Newest, open: Open) -> Show {
         Show {
-            issue: team.issue.clone(),
+            issue: team.store.id_of(&team.issue),
+            workspace: FIRST_SLUG.into(),
             title: ISSUE_TITLE.into(),
             count,
             alert,
@@ -524,7 +549,11 @@ mod tests {
     }
 
     fn clear(team: &Team, member: &str) -> Outgoing {
-        to(member, Message::Clear(team.issue.clone()))
+        let message = Message::Clear {
+            issue: team.store.id_of(&team.issue),
+            workspace: FIRST_SLUG.into(),
+        };
+        to(member, message)
     }
 
     #[test]

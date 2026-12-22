@@ -101,7 +101,7 @@ pub(super) fn claim_issue(
     let url = claim_url(url)?;
     let ttl = ttl_secs(ttl_secs_requested)?;
 
-    let issue = find_issue(tx, key)?;
+    let issue = find_issue(tx, who, key)?;
     if matches!(issue.status, Status::Done | Status::Canceled) {
         return Err(Error::Unprocessable(format!(
             "{} is {}: a closed issue is not claimed",
@@ -130,13 +130,13 @@ pub(super) fn claim_issue(
         expires_at: now.saturating_add(ttl * MILLIS_PER_SEC),
     };
     Ok(Decision {
-        events: vec![who.event_on(now, events::ISSUE_CLAIMED, Some(&issue.key), &payload)?],
+        events: vec![who.event_on(now, events::ISSUE_CLAIMED, Some(&issue.id()), &payload)?],
         ..Decision::default()
     })
 }
 
 pub(super) fn release_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> Result<Decision> {
-    let issue = find_issue(tx, key)?;
+    let issue = find_issue(tx, who, key)?;
     let Some(held) = &issue.claim else {
         return Ok(Decision::default());
     };
@@ -176,13 +176,14 @@ fn released(who: &Who, now: i64, issue: &Issue, reason: ReleaseReason) -> Result
         member: held.member.clone(),
         reason,
     };
-    who.event_on(now, events::ISSUE_RELEASED, Some(&issue.key), &payload)
+    who.event_on(now, events::ISSUE_RELEASED, Some(&issue.id()), &payload)
         .map(Some)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::{Team, T0};
+    use crate::apply::fixtures::ByKey;
     use crate::events;
     use crate::model::{Actor, Command, IssuePatch, ReleaseReason, Status};
     use crate::store::Store;
@@ -208,7 +209,11 @@ mod tests {
     }
 
     fn held(team: &Team) -> Option<crate::model::Claim> {
-        team.store.issue(&team.issue).unwrap().unwrap().claim
+        team.store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap()
+            .claim
     }
 
     fn set_status(team: &Team, status: Status, now: i64) {
@@ -229,7 +234,11 @@ mod tests {
     #[test]
     fn a_claim_defaults_to_a_day_and_changes_nothing_else_on_the_issue() {
         let team = Team::new();
-        let before = team.store.issue(&team.issue).unwrap().unwrap();
+        let before = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap();
         let events = team
             .run(&team.agent(), claim(&team, "hermes-1"), T0 + 5)
             .unwrap();
@@ -237,7 +246,11 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, events::ISSUE_CLAIMED);
         assert_eq!(events[0].payload["member"], team.bot.as_str());
-        let after = team.store.issue(&team.issue).unwrap().unwrap();
+        let after = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap();
         let claim = after.claim.clone().unwrap();
         assert_eq!(claim.session, "hermes-1");
         assert_eq!(claim.label.as_deref(), Some("PM chat"));
@@ -539,14 +552,23 @@ mod tests {
             T0 + 1,
         )
         .unwrap();
-        assert!(team.store.issue(&team.issue).unwrap().is_none());
+        assert!(team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .is_none());
     }
 
     #[test]
     fn deleting_the_project_drops_the_claims_of_its_issues_also_after_a_replay() {
         let team = Team::new();
         team.run(&team.agent(), claim(&team, "s1"), T0).unwrap();
-        let project_id = team.store.issue(&team.issue).unwrap().unwrap().project_id;
+        let project_id = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap()
+            .project_id;
         team.run(
             &team.human(),
             Command::DeleteProject { id: project_id },
@@ -560,12 +582,20 @@ mod tests {
                 .iter()
                 .any(|i| i.claim.is_some())
         };
-        assert!(team.store.issue(&team.issue).unwrap().is_none());
+        assert!(team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .is_none());
         assert!(!claimed(&team));
         assert!(team.run(&team.agent(), release(&team), T0 + 2).is_err());
 
         team.store.rebuild_projections().unwrap();
-        assert!(team.store.issue(&team.issue).unwrap().is_none());
+        assert!(team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .is_none());
         assert!(!claimed(&team));
     }
 }

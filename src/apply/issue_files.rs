@@ -2,11 +2,11 @@
 //! their sha256 (see `crate::issue_files`); the command only decides whether the
 //! file may join the issue and writes its metadata to the log.
 
-use super::tracker::find_issue;
+use super::tracker::{find_issue, no_issue};
 use super::{Decision, Who};
 use crate::error::{Error, Result};
 use crate::events;
-use crate::model::{Effect, Event, IssueFile, NewEvent, PendingFile};
+use crate::model::{Effect, Event, Issue, IssueFile, IssueId, NewEvent, PendingFile};
 use crate::store::Tx;
 
 use super::restore::undoable;
@@ -28,7 +28,7 @@ pub(super) struct NewAttachment<'a> {
 }
 
 pub(super) fn add(tx: &mut dyn Tx, who: &Who, now: i64, file: NewAttachment) -> Result<Decision> {
-    let issue = find_issue(tx, file.issue_key)?;
+    let issue = find_issue(tx, who, file.issue_key)?;
     let name = file_name(file.name)?;
     if file.size < 0 {
         return Err(Error::Invalid("size must not be negative".into()));
@@ -45,7 +45,7 @@ pub(super) fn add(tx: &mut dyn Tx, who: &Who, now: i64, file: NewAttachment) -> 
     }
     if let Some(id) = file.comment_id {
         match tx.comment(id)? {
-            Some(comment) if comment.issue_key == issue.key => {}
+            Some(comment) if comment.issue_id == issue.id() => {}
             _ => {
                 return Err(Error::Unprocessable(format!(
                     "comment {id} is not a comment of {}",
@@ -56,6 +56,7 @@ pub(super) fn add(tx: &mut dyn Tx, who: &Who, now: i64, file: NewAttachment) -> 
     }
     let attachment = IssueFile {
         id: format!("a_{}", crate::auth::random_hex(6)),
+        issue_id: issue.id(),
         issue_key: issue.key.clone(),
         comment_id: file.comment_id.map(str::to_string),
         name,
@@ -66,7 +67,7 @@ pub(super) fn add(tx: &mut dyn Tx, who: &Who, now: i64, file: NewAttachment) -> 
         at: now,
     };
     Ok(Decision {
-        events: vec![who.event_on(now, events::FILE_ADDED, Some(&issue.key), &attachment)?],
+        events: vec![who.event_on(now, events::FILE_ADDED, Some(&issue.id()), &attachment)?],
         ..Decision::default()
     })
 }
@@ -79,7 +80,7 @@ pub(super) fn remove(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<D
         events: vec![who.event_on(
             now,
             events::FILE_REMOVED,
-            Some(&attachment.issue_key),
+            Some(&attachment.issue_id),
             &attachment,
         )?],
         ..Decision::default()
@@ -101,20 +102,20 @@ pub(super) fn restore(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<
         about,
         &what,
     )?;
-    let key = removed
-        .issue_key
+    let on = removed
+        .issue
         .clone()
-        .ok_or_else(|| Error::Internal("attachment event without an issue key".into()))?;
-    let issue = find_issue(tx, &key)?;
+        .ok_or_else(|| Error::Internal("attachment event without an issue".into()))?;
+    let issue = tx.issue(&on)?.ok_or_else(|| no_issue(on.key()))?;
     let attachment: IssueFile = serde_json::from_value(removed.payload)?;
     Ok(Decision {
-        events: vec![who.event_on(now, events::FILE_RESTORED, Some(&issue.key), &attachment)?],
+        events: vec![who.event_on(now, events::FILE_RESTORED, Some(&issue.id()), &attachment)?],
         ..Decision::default()
     })
 }
 
 /// The ids a comment takes in: each a file of the issue that no comment has.
-pub(super) fn for_comment(tx: &mut dyn Tx, issue_key: &str, ids: &[String]) -> Result<Vec<String>> {
+pub(super) fn for_comment(tx: &mut dyn Tx, issue: &Issue, ids: &[String]) -> Result<Vec<String>> {
     let mut taken: Vec<String> = vec![];
     for id in ids {
         if !taken.contains(id) {
@@ -128,15 +129,16 @@ pub(super) fn for_comment(tx: &mut dyn Tx, issue_key: &str, ids: &[String]) -> R
     }
     for id in &taken {
         match tx.issue_file(id)? {
-            Some(a) if a.issue_key == issue_key && a.comment_id.is_none() => {}
-            Some(a) if a.issue_key == issue_key => {
+            Some(a) if a.issue_id == issue.id() && a.comment_id.is_none() => {}
+            Some(a) if a.issue_id == issue.id() => {
                 return Err(Error::Unprocessable(format!(
                     "attachment {id} already belongs to a comment"
                 )))
             }
             _ => {
                 return Err(Error::Unprocessable(format!(
-                    "attachment {id} is not a file of {issue_key}; upload it to the issue first"
+                    "attachment {id} is not a file of {}; upload it to the issue first",
+                    issue.key
                 )))
             }
         }
@@ -153,7 +155,7 @@ pub(super) fn link_pending(
     tx: &mut dyn Tx,
     who: &Who,
     now: i64,
-    issue_key: &str,
+    issue: &IssueId,
     description: &str,
     ids: &[String],
 ) -> Result<(Vec<NewEvent>, Vec<Effect>)> {
@@ -192,7 +194,8 @@ pub(super) fn link_pending(
     for file in taken {
         let linked = IssueFile {
             id: file.id.clone(),
-            issue_key: issue_key.to_string(),
+            issue_id: issue.clone(),
+            issue_key: issue.key().to_string(),
             comment_id: None,
             name: file.name,
             size: file.size,
@@ -201,7 +204,7 @@ pub(super) fn link_pending(
             by: file.by,
             at: now,
         };
-        events.push(who.event_on(now, events::FILE_ADDED, Some(issue_key), &linked)?);
+        events.push(who.event_on(now, events::FILE_ADDED, Some(issue), &linked)?);
         effects.push(Effect::LinkPendingFile { id: file.id });
     }
     Ok((events, effects))
@@ -228,6 +231,7 @@ pub(crate) fn file_name(name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apply::fixtures::ByKey;
     use crate::apply::fixtures::{payload_id, Team, T0};
     use crate::apply::restore::RESTORE_WINDOW_MS;
     use crate::model::{Actor, Command, Event, IssueDraft, PendingFile};
@@ -264,7 +268,10 @@ mod tests {
     fn a_file_joins_the_issue_and_a_comment_takes_it_in() {
         let team = Team::new();
         let id = attach(&team, &team.agent(), "shot.png", T0);
-        let before = team.store.issue_files(&team.issue).unwrap();
+        let before = team
+            .store
+            .issue_files(&team.store.id_of(&team.issue))
+            .unwrap();
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].by, team.bot);
         assert_eq!(before[0].comment_id, None);
@@ -273,7 +280,10 @@ mod tests {
             .run(&team.agent(), comment(&team.issue, &[&id, &id]), T0 + 1)
             .unwrap();
         let comment_id = payload_id(&events[0]);
-        let after = team.store.issue_files(&team.issue).unwrap();
+        let after = team
+            .store
+            .issue_files(&team.store.id_of(&team.issue))
+            .unwrap();
         assert_eq!(after[0].comment_id, Some(comment_id));
     }
 
@@ -300,7 +310,10 @@ mod tests {
         );
         assert_eq!(team.store.head_seq().unwrap(), head);
         assert_eq!(
-            team.store.issue_files(&team.issue).unwrap()[1].comment_id,
+            team.store
+                .issue_files(&team.store.id_of(&team.issue))
+                .unwrap()[1]
+                .comment_id,
             None
         );
     }
@@ -310,7 +323,12 @@ mod tests {
         let team = Team::new();
         let human = team.human();
         let id = attach(&team, &human, "a.png", T0);
-        let project_id = team.store.issue(&team.issue).unwrap().unwrap().project_id;
+        let project_id = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap()
+            .project_id;
         let draft = IssueDraft {
             project_id,
             title: "Second".into(),
@@ -354,7 +372,11 @@ mod tests {
         assert_eq!(team.refused(&human, bad_hash, T0), "invalid");
         let orphan = add("TST-99", "a.png");
         assert_eq!(team.refused(&human, orphan, T0), "not_found");
-        assert!(team.store.issue_files(&team.issue).unwrap().is_empty());
+        assert!(team
+            .store
+            .issue_files(&team.store.id_of(&team.issue))
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -396,7 +418,12 @@ mod tests {
     }
 
     fn create(team: &Team, description: Option<&str>, files: &[&str]) -> Command {
-        let project_id = team.store.issue(&team.issue).unwrap().unwrap().project_id;
+        let project_id = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap()
+            .project_id;
         Command::CreateIssue(IssueDraft {
             project_id,
             title: "With files".into(),
@@ -431,7 +458,7 @@ mod tests {
         );
         let key = events[0].issue_key.clone().unwrap();
         assert!(events.iter().all(|e| e.issue_key.as_deref() == Some(&key)));
-        let linked = team.store.issue_files(&key).unwrap();
+        let linked = team.store.issue_files(&team.store.id_of(&key)).unwrap();
         assert_eq!(
             linked
                 .iter()
@@ -449,7 +476,10 @@ mod tests {
         assert_eq!(team.store.pending_file(&b).unwrap(), None);
 
         team.store.rebuild_projections().unwrap();
-        assert_eq!(team.store.issue_files(&key).unwrap(), linked);
+        assert_eq!(
+            team.store.issue_files(&team.store.id_of(&key)).unwrap(),
+            linked
+        );
     }
 
     #[test]
@@ -510,7 +540,7 @@ mod tests {
         let key = events[0].issue_key.clone().unwrap();
         let ids: Vec<String> = team
             .store
-            .issue_files(&key)
+            .issue_files(&team.store.id_of(&key))
             .unwrap()
             .into_iter()
             .map(|f| f.id)
@@ -575,7 +605,10 @@ mod tests {
         };
         let events = team.run(&bo, Command::CreateIssue(draft), T0).unwrap();
         let key = events[0].issue_key.clone().unwrap();
-        assert_eq!(team.store.issue_files(&key).unwrap()[0].id, id);
+        assert_eq!(
+            team.store.issue_files(&team.store.id_of(&key)).unwrap()[0].id,
+            id
+        );
     }
 
     #[test]
@@ -585,13 +618,16 @@ mod tests {
         let key = team.issue.clone();
         let id = attach(&team, &human, "a.png", T0);
         team.run(&human, comment(&key, &[&id]), T0 + 1).unwrap();
-        let before = team.store.issue_files(&key).unwrap();
+        let before = team.store.issue_files(&team.store.id_of(&key)).unwrap();
 
         team.run(&human, Command::DeleteIssue { key: key.clone() }, T0 + 2)
             .unwrap();
         assert_eq!(team.store.issue_file(&id).unwrap(), None);
         team.run(&human, Command::RestoreIssue { key: key.clone() }, T0 + 3)
             .unwrap();
-        assert_eq!(team.store.issue_files(&key).unwrap(), before);
+        assert_eq!(
+            team.store.issue_files(&team.store.id_of(&key)).unwrap(),
+            before
+        );
     }
 }

@@ -19,7 +19,7 @@ use super::{Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, IssueCreated, RecurrenceCreated, RecurrenceUpdated};
 use crate::model::{
-    Actor, Command, Complexity, Event, Issue, IssueKey, Member, Membership, NewEvent,
+    Actor, Command, Complexity, Event, Issue, IssueId, IssueKey, Member, Membership, NewEvent,
     NotificationSettings, Project, Recurrence, RecurrenceDraft, RecurrenceId, RecurrencePatch,
     Status, Template, DEFAULT_TZ,
 };
@@ -42,7 +42,7 @@ pub(super) fn create_recurrence(
     let text = draft.text.trim();
     let plan = recur::plan(text, &tz, draft.starts_at, now)?;
     let source = match &draft.from_issue {
-        Some(key) => Some(source_issue(tx, key, &project)?),
+        Some(key) => Some(source_issue(tx, who, key, &project)?),
         None => None,
     };
     let inherited = match &source {
@@ -123,8 +123,8 @@ pub fn zone_given_or_default(
 }
 
 /// The issue a recurrence is made from: in its project, a copy of nothing.
-fn source_issue(tx: &mut dyn Tx, key: &str, project: &Project) -> Result<Issue> {
-    let issue = find_issue(tx, &key.trim().to_uppercase())?;
+fn source_issue(tx: &mut dyn Tx, who: &Who, key: &str, project: &Project) -> Result<Issue> {
+    let issue = find_issue(tx, who, &key.trim().to_uppercase())?;
     if issue.project_id != project.id {
         return Err(Error::Unprocessable(format!(
             "from_issue {} is in another project: give an issue of {}",
@@ -175,11 +175,7 @@ fn usable_epic(tx: &mut dyn Tx, id: Option<&str>, project: &Project) -> Result<O
 fn usable_labels(tx: &mut dyn Tx, names: &[String], project: &Project) -> Result<Vec<String>> {
     let mut labels = vec![];
     for name in names {
-        if let Some(label) = tx.label(name)? {
-            if label.workspace_id == project.workspace_id {
-                labels.push(label.name);
-            }
-        }
+        labels.extend(tx.label(&project.workspace_id, name)?.map(|l| l.name));
     }
     Ok(labels)
 }
@@ -400,13 +396,14 @@ pub(super) fn create_copy(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
         recurrence_id: Some(recurrence.id.clone()),
         occurrence_at: Some(at),
     };
+    let key = format!("{}-{}", project.key, project.next_number);
     // The copy is the maker's, as if they had made it at the period's time.
     let event = NewEvent {
         workspace_id: None,
         at: now,
         actor: recurrence.maker_id.clone(),
         kind: events::ISSUE_CREATED.to_string(),
-        issue_key: Some(format!("{}-{}", project.key, project.next_number)),
+        issue: Some(IssueId::new(&project.id, &key)),
         payload: serde_json::to_value(&payload)?,
     };
     Ok(Decision {

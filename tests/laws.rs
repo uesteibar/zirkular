@@ -30,7 +30,7 @@ use zirkular::decision::{self, attachment_uses};
 use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, InboxMark,
-    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, Membership,
+    InboxRow, Issue, IssueDraft, IssueId, IssuePatch, Kind, LinkKind, LinkRef, Member, Membership,
     NotificationSettings, NotificationsPatch, PendingAction, PendingFile, Platform, Project,
     QuietPatch, RecurrenceDraft, RecurrencePatch, Relation, Request, RequestState, Resolution,
     Status, Workspace, WorkspaceRole, DEFAULT_CLAIM_TTL_SECS, DEFAULT_TZ, GLYPHS,
@@ -48,8 +48,27 @@ const CLOCK_START: i64 = 1_000;
 const CLOCK_TICK: i64 = 10;
 const NOBODY: &str = "ghost";
 const NO_ISSUE: &str = "ZIR-0";
+/// The keys and labels a town picks from: few, so that workspaces share them.
+const TOWN_KEYS: [&str; 4] = ["ZIR", "OPS", "WEB", "APP"];
+const TOWN_LABELS: [&str; 2] = ["bug", "chore"];
+/// An issue no town ever makes.
+const NO_TOWN_ISSUE: &str = "NONE-1";
 /// The index that stands for something unknown, where one is meaningful.
 const UNKNOWN: usize = 7;
+
+/// For a law in one workspace, where a key is enough to name an issue.
+trait ByKey {
+    fn id_of(&self, key: &str) -> IssueId;
+}
+
+impl ByKey for SqliteStore {
+    fn id_of(&self, key: &str) -> IssueId {
+        let (project, _) = key.rsplit_once('-').unwrap();
+        let workspace = &self.workspaces().unwrap()[0].id;
+        let found = self.project_by_key(workspace, project).unwrap();
+        found.map_or_else(IssueId::default, |p| IssueId::new(&p.id, key))
+    }
+}
 
 #[derive(Debug, Clone)]
 enum ActorSpec {
@@ -1555,10 +1574,8 @@ impl CommandSpec {
             CommandSpec::MarkInbox { marks, .. } => Command::MarkInbox {
                 marks: marks
                     .iter()
-                    .map(|(i, read, archived)| InboxMark {
-                        issue_key: issue(*i),
-                        read_through: read.resolve(log),
-                        archived_through: archived.resolve(log),
+                    .map(|(i, read, archived)| {
+                        InboxMark::asked(&issue(*i), read.resolve(log), archived.resolve(log))
                     })
                     .collect(),
             },
@@ -2825,7 +2842,7 @@ proptest! {
         // A request with an answer on its way refuses another until it is written or taken back.
         for request in world.requests.iter().filter(|r| r.state == RequestState::Pending && !revoked(&r.to) && !is_held(&r.id)) {
             // Someone taken out of a personal project no longer sees its requests.
-            if store.hidden_from(&request.to).unwrap().issue(&request.issue_key) {
+            if store.hidden_from(&request.to).unwrap().issue(&store.id_of(&request.issue_key)) {
                 continue;
             }
             let own_words = "In my own words";
@@ -2990,7 +3007,7 @@ proptest! {
             }
         }
         for (key, list) in last {
-            if let Some(issue) = store.issue(&key).unwrap() {
+            if let Some(issue) = store.issue(&store.id_of(&key)).unwrap() {
                 prop_assert_eq!(issue.pull_requests, list);
             }
         }
@@ -3038,16 +3055,19 @@ proptest! {
                 .max();
             prop_assert_eq!(Some(issue.updated_at), last_edit, "{}", issue.key);
 
-            let history = store.issue_history(&issue.key).unwrap();
+            let history = store.issue_history(&store.id_of(&issue.key)).unwrap();
             prop_assert!(history.iter().all(|e| e.kind != events::ISSUE_RANKED));
-            let expected: Vec<&Event> = events
+            // The log names the project and a reader is told the workspace.
+            let workspace = store.workspaces().unwrap()[0].id.clone();
+            let expected: Vec<Event> = events
                 .iter()
                 .filter(|e| {
                     e.kind != events::ISSUE_RANKED
                         && (e.issue_key.as_deref() == Some(&issue.key) || is_link_to_issue(e))
                 })
+                .map(|e| Event { workspace_id: Some(workspace.clone()), ..e.clone() })
                 .collect();
-            prop_assert_eq!(history.iter().collect::<Vec<_>>(), expected);
+            prop_assert_eq!(history, expected);
         }
     }
 
@@ -3229,7 +3249,7 @@ proptest! {
             }
         }
         for issue in &world.issues {
-            let history = store.issue_history(&issue.key).unwrap();
+            let history = store.issue_history(&store.id_of(&issue.key)).unwrap();
             prop_assert!(
                 history.iter().all(|e| e.kind != events::ISSUE_TEXT_SETTLED),
                 "a settled run is in the history of {}",
@@ -3245,7 +3265,7 @@ proptest! {
                     .iter()
                     .filter(|m| {
                         let hidden = store.hidden_from(m).unwrap();
-                        !event.issue_key.as_deref().is_some_and(|key| hidden.issue(key))
+                        !event.issue_key.as_deref().is_some_and(|key| hidden.issue(&store.id_of(key)))
                     })
                     .cloned()
                     .collect()
@@ -3268,12 +3288,12 @@ proptest! {
         let gone = deleted_keys(&events);
         let world = world_of(&store);
         for key in &gone {
-            prop_assert!(store.issue(key).unwrap().is_none(), "{key} still readable");
+            prop_assert!(store.issue(&store.id_of(key)).unwrap().is_none(), "{key} still readable");
             prop_assert!(issue(&world, key).is_none());
             prop_assert!(world.comments.iter().all(|c| &c.issue_key != key));
             prop_assert!(world.requests.iter().all(|r| &r.issue_key != key));
-            prop_assert!(store.comments(key).unwrap().is_empty());
-            prop_assert!(store.issue_requests(key).unwrap().is_empty());
+            prop_assert!(store.comments(&store.id_of(key)).unwrap().is_empty());
+            prop_assert!(store.issue_requests(&store.id_of(key)).unwrap().is_empty());
             let delete_seq = removal_seq(&events, key).unwrap();
             prop_assert!(
                 events
@@ -3394,7 +3414,7 @@ proptest! {
                 let key = update.issue_key.as_deref().unwrap();
                 // Deleted since, with its issue or its project: otherwise it is still there.
                 let removed = removal_seq(&events, key).is_some();
-                prop_assert!(removed || store.issue(key).unwrap().is_some(), "{key} lost with its epic");
+                prop_assert!(removed || store.issue(&store.id_of(key)).unwrap().is_some(), "{key} lost with its epic");
             }
             prop_assert!(
                 events
@@ -3521,11 +3541,7 @@ proptest! {
                     continue;
                 };
                 let head = log(&store).last().map_or(0, |e| e.seq);
-                let mark = InboxMark {
-                    issue_key: issue.key.clone(),
-                    read_through: head,
-                    archived_through: head,
-                };
+                let mark = InboxMark::asked(&issue.key, head, head);
                 let archive = Command::MarkInbox { marks: vec![mark] };
                 let as_human = Actor::Member(human.id.clone());
                 store.transact(&mut |tx| apply_in(tx, &as_human, &archive, now)).unwrap();
@@ -4239,15 +4255,17 @@ fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
                     &event.payload,
                     true,
                 )?;
-                let shown = serde_json::to_value(store.issue(key).unwrap()).unwrap();
+                let shown = serde_json::to_value(store.issue(&store.id_of(key)).unwrap()).unwrap();
                 if shown != event.payload["issue"] {
                     return Err(format!(
                         "{key} reads {shown}, restored as {}",
                         event.payload["issue"]
                     ));
                 }
-                let comments = serde_json::to_value(store.comments(key).unwrap()).unwrap();
-                let requests = serde_json::to_value(store.issue_requests(key).unwrap()).unwrap();
+                let comments =
+                    serde_json::to_value(store.comments(&store.id_of(key)).unwrap()).unwrap();
+                let requests =
+                    serde_json::to_value(store.issue_requests(&store.id_of(key)).unwrap()).unwrap();
                 if comments != without_seq(&event.payload["comments"])
                     || requests != without_seq(&event.payload["requests"])
                 {
@@ -4572,12 +4590,12 @@ impl Pushes {
 
         for out in &sent {
             let member = out.member.as_str();
-            let issue = out.message.issue();
+            let issue = out.message.issue().key();
             let pair = (member.to_string(), issue.to_string());
             let Some(settings) = humans.get(member) else {
                 // Who left has what was still up taken down, and nothing else.
                 let up = matches!(self.last.get(&pair), Some(Message::Show(_)));
-                if !up || !matches!(out.message, Message::Clear(_)) {
+                if !up || !matches!(out.message, Message::Clear { .. }) {
                     return Err(format!(
                         "pushed {:?} to {member}, who gets none",
                         out.message
@@ -4613,10 +4631,10 @@ impl Pushes {
                     }
                     self.due.remove(&pair);
                 }
-                Message::Clear(_) if !items.is_empty() => {
+                Message::Clear { .. } if !items.is_empty() => {
                     return Err(format!("cleared {issue} for {member} with {items:?} open"));
                 }
-                Message::Clear(_) => {}
+                Message::Clear { .. } => {}
             }
             self.last.insert(pair, out.message.clone());
         }
@@ -5935,7 +5953,7 @@ proptest! {
                         prop_assert!(r.last_at.is_none_or(|last| at > last), "{} after {:?}", at, r.last_at);
                         prop_assert_eq!(&event.actor, &members[r.maker]);
                         let key = event.issue_key.as_deref().unwrap();
-                        let copy = store.issue(key).unwrap().unwrap();
+                        let copy = store.issue(&store.id_of(key)).unwrap().unwrap();
                         prop_assert_eq!(copy.status, Status::Todo);
                         prop_assert_eq!(&copy.title, &r.title);
                         prop_assert_eq!(copy.due_date, Some(r.day(at)));
@@ -6145,8 +6163,13 @@ enum At {
 /// What a member makes or changes inside a workspace.
 #[derive(Debug, Clone)]
 enum Work {
-    Project,
-    Label,
+    /// With one of a few keys, so that workspaces have the same ones.
+    Project {
+        key: usize,
+    },
+    Label {
+        name: usize,
+    },
     /// The project opens to one agent, or to all of its workspace. A personal
     /// one is opened by its owner.
     Open {
@@ -6157,9 +6180,11 @@ enum Work {
     Issue {
         project: usize,
     },
+    /// Names an account and, by its key, an issue.
     Comment {
         issue: usize,
         about: usize,
+        named: usize,
     },
     Assign {
         issue: usize,
@@ -6245,12 +6270,13 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
     let kind = prop_oneof![3 => Just(CodeKind::Invite), 2 => Just(CodeKind::Connect)];
     let issue = || 0..12usize;
     let what = prop_oneof![
-        2 => Just(Work::Project),
-        1 => Just(Work::Label),
+        3 => (0..TOWN_KEYS.len()).prop_map(|key| Work::Project { key }),
+        1 => (0..TOWN_LABELS.len()).prop_map(|name| Work::Label { name }),
         2 => (0..12usize, prop::option::of(who()))
             .prop_map(|(project, to)| Work::Open { project, to }),
         4 => (0..12usize).prop_map(|project| Work::Issue { project }),
-        3 => (issue(), who()).prop_map(|(issue, about)| Work::Comment { issue, about }),
+        3 => (issue(), who(), issue())
+            .prop_map(|(issue, about, named)| Work::Comment { issue, about, named }),
         2 => (issue(), who()).prop_map(|(issue, to)| Work::Assign { issue, to }),
         2 => (issue(), who()).prop_map(|(issue, to)| Work::Ask { issue, to }),
         1 => issue().prop_map(|issue| Work::Claim { issue }),
@@ -6288,8 +6314,8 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
         TownOp::Redeem { by: 2, code: 0 },
         code(CodeKind::Invite),
         TownOp::Redeem { by: 3, code: 0 },
-        work(0, 0, Work::Project),
-        work(1, 1, Work::Project),
+        work(0, 0, Work::Project { key: 0 }),
+        work(1, 1, Work::Project { key: 0 }),
         work(0, 0, Work::Issue { project: 0 }),
         work(1, 1, Work::Issue { project: 1 }),
     ];
@@ -6313,6 +6339,7 @@ struct TownHome {
 
 struct TownProject {
     id: String,
+    key: String,
     home: usize,
     owner: Option<usize>,
     /// The agents it is open to, when that is not every one of the workspace.
@@ -6337,8 +6364,10 @@ struct Town {
     accounts: Vec<TownAccount>,
     homes: Vec<TownHome>,
     projects: Vec<TownProject>,
-    /// Every issue made: its key and its project.
-    issues: Vec<(String, usize)>,
+    /// Every issue made, and its project.
+    issues: Vec<(IssueId, usize)>,
+    /// What was said on every issue, and the key each comment names.
+    said: BTreeMap<IssueId, Vec<(String, String)>>,
     codes: Vec<TownCode>,
     /// The workspace of every event that has one, by `seq`.
     home_of: BTreeMap<i64, usize>,
@@ -6364,6 +6393,7 @@ impl Town {
             homes: vec![],
             projects: vec![],
             issues: vec![],
+            said: BTreeMap::new(),
             codes: vec![],
             home_of: BTreeMap::new(),
         };
@@ -6453,7 +6483,7 @@ impl Town {
                     let (_, project) = self.issues[issue % self.issues.len().max(1)];
                     Some(self.projects[project].home)
                 }
-                Work::Project | Work::Label => None,
+                Work::Project { .. } | Work::Label { .. } => None,
             },
             _ => None,
         };
@@ -6598,6 +6628,7 @@ impl Town {
         for made in events.iter().filter(|e| e.kind == events::PROJECT_CREATED) {
             self.projects.push(TownProject {
                 id: made.payload["id"].as_str().unwrap().to_string(),
+                key: made.payload["key"].as_str().unwrap().to_string(),
                 home,
                 owner: Some(account),
                 agents: Some(BTreeSet::new()),
@@ -6817,7 +6848,7 @@ impl Town {
             }
             TownOp::Work { by, at, what } => {
                 let by = by % count;
-                let (expected, command) = self.work(n, by, at, &what, &word);
+                let (expected, command) = self.work(by, at, &what, &word);
                 let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
                 if let Ok(events) = &result {
                     home = self.worked(by, at, &what, &word, events);
@@ -6832,8 +6863,8 @@ impl Town {
                     .position(|h| event.payload[id] == h.id.as_str())
             };
             let of_issue = || {
-                let key = event.issue_key.as_deref()?;
-                let (_, project) = self.issues.iter().find(|(k, _)| k == key)?;
+                let issue = event.issue.as_ref()?;
+                let (_, project) = self.issues.iter().find(|(i, _)| i == issue)?;
                 Some(self.projects[*project].home)
             };
             let home = match event.kind.as_str() {
@@ -6868,11 +6899,24 @@ impl Town {
         code.map_or_else(|| hash_secret("no code"), |c| self.codes[c].hash.clone())
     }
 
+    /// Law 11: the issue a key means in a workspace.
+    fn called(&self, key: &str, home: usize) -> Option<usize> {
+        let mut issues = self.issues.iter();
+        issues.position(|(id, project)| id.key() == key && self.projects[*project].home == home)
+    }
+
+    /// The key of an issue, or of one nobody made while there is none.
+    fn key_of(&self, issue: usize) -> &str {
+        match self.issues.len() {
+            0 => NO_TOWN_ISSUE,
+            made => self.issues[issue % made].0.key(),
+        }
+    }
+
     /// The command of a piece of work, with what laws 30 and 33 say of it.
     #[allow(clippy::type_complexity)]
     fn work(
         &self,
-        n: usize,
         by: usize,
         at: At,
         what: &Work,
@@ -6884,31 +6928,35 @@ impl Town {
             _ => None,
         };
         // An issue is named by key: in a workspace, and one of its own.
-        let issue = |issue: usize| match self.issues.len() {
-            0 => ("P0-1".to_string(), landed.and(Err("not_found"))),
-            made => {
-                let (key, project) = &self.issues[issue % made];
-                let seen = landed.and_then(|home| {
-                    let sees = self.sees(by, *project, Some(home));
-                    sees.then_some(()).ok_or("not_found")
-                });
-                (key.clone(), seen)
-            }
+        let issue = |issue: usize| {
+            let key = self.key_of(issue);
+            let seen = landed.and_then(|home| {
+                let here = self.called(key, home);
+                let sees = here.is_some_and(|i| self.sees(by, self.issues[i].1, Some(home)));
+                sees.then_some(()).ok_or("not_found")
+            });
+            (key.to_string(), seen)
         };
+        // Law 11: once in a workspace, and free in the others.
+        let free = |taken: bool| (!taken).then_some(()).ok_or("conflict");
         // Whatever else may refuse it is another law's.
         let unless_refused = |seen: Result<(), &'static str>| seen.err().map(Err);
         let id_of = |account: usize| self.accounts[account % self.accounts.len()].id.clone();
         match *what {
-            Work::Project => {
+            Work::Project { key } => {
+                let key = TOWN_KEYS[key];
                 let command = Command::CreateProject {
-                    key: format!("P{n}"),
+                    key: key.into(),
                     name: word.into(),
                 };
-                (Some(landed.map(|_| ())), command)
+                let taken = |home| (self.projects.iter()).any(|p| p.home == home && p.key == key);
+                (Some(landed.and_then(|home| free(taken(home)))), command)
             }
-            Work::Label => {
-                let command = Command::CreateLabel { name: word.into() };
-                (Some(landed.map(|_| ())), command)
+            Work::Label { name } => {
+                let name = TOWN_LABELS[name];
+                let command = Command::CreateLabel { name: name.into() };
+                let taken = |home: usize| self.homes[home].labels.contains(name);
+                (Some(landed.and_then(|home| free(taken(home)))), command)
             }
             Work::Open { project, to } => {
                 let project = self.project_at(project);
@@ -6948,15 +6996,18 @@ impl Town {
                 });
                 (Some(expected), command)
             }
-            Work::Comment { issue: at, about } => {
+            Work::Comment {
+                issue: at,
+                about,
+                named,
+            } => {
                 let (issue_key, seen) = issue(at);
                 // They only know the id of who they know.
                 let about = about % self.accounts.len();
-                let body = if landed.is_ok_and(|h| self.knows(by, Some(h)).contains(&about)) {
-                    format!("{word} @{{{}}}", id_of(about))
-                } else {
-                    word.into()
-                };
+                let mut body = said(word, self.key_of(named));
+                if landed.is_ok_and(|h| self.knows(by, Some(h)).contains(&about)) {
+                    body = format!("{body} @{{{}}}", id_of(about));
+                }
                 let command = Command::CreateComment {
                     issue_key,
                     body,
@@ -7003,11 +7054,7 @@ impl Town {
             Work::Read { issue: at } => {
                 let (issue_key, _) = issue(at);
                 let head = self.store.head_seq().unwrap();
-                let mark = InboxMark {
-                    issue_key,
-                    read_through: head,
-                    archived_through: 0,
-                };
+                let mark = InboxMark::asked(&issue_key, head, 0);
                 (None, Command::MarkInbox { marks: vec![mark] })
             }
         }
@@ -7024,20 +7071,22 @@ impl Town {
     ) -> Option<usize> {
         let landed = self.lands(by, at).ok();
         let touched = |town: &mut Town, issue: usize| {
-            let (_, project) = town.issues[issue % town.issues.len()];
+            let (_, project) = town.issues[issue];
             town.projects[project].marks.push(word.into());
             Some(town.projects[project].home)
         };
+        let meant = |town: &Town, issue: usize| town.called(town.key_of(issue), landed.unwrap());
         match *what {
-            Work::Project => self.projects.push(TownProject {
+            Work::Project { key } => self.projects.push(TownProject {
                 id: events[0].payload["id"].as_str().unwrap().to_string(),
+                key: TOWN_KEYS[key].into(),
                 home: landed?,
                 owner: None,
                 agents: None,
                 marks: vec![word.into()],
             }),
-            Work::Label => {
-                self.homes[landed?].labels.insert(word.into());
+            Work::Label { name } => {
+                self.homes[landed?].labels.insert(TOWN_LABELS[name].into());
             }
             Work::Open { project, to } => {
                 let project = self.project_at(project);
@@ -7047,14 +7096,20 @@ impl Town {
             }
             Work::Issue { project } => {
                 let project = self.project_at(project);
-                let key = events[0].issue_key.clone().unwrap();
-                self.issues.push((key, project));
+                self.issues
+                    .push((events[0].issue.clone().unwrap(), project));
                 return touched(self, self.issues.len() - 1);
             }
-            Work::Comment { issue, .. }
-            | Work::Assign { issue, .. }
-            | Work::Ask { issue, .. }
-            | Work::Claim { issue } => return touched(self, issue),
+            Work::Comment { issue, named, .. } => {
+                let issue = meant(self, issue).unwrap();
+                let named = self.key_of(named).to_string();
+                let on = self.issues[issue].0.clone();
+                self.said.entry(on).or_default().push((word.into(), named));
+                return touched(self, issue);
+            }
+            Work::Assign { issue, .. } | Work::Ask { issue, .. } | Work::Claim { issue } => {
+                return touched(self, meant(self, issue).unwrap());
+            }
             Work::Read { .. } => {}
         }
         landed
@@ -7076,9 +7131,9 @@ impl Town {
         if event.kind == events::PROJECT_AGENT_REMOVED && event.payload["member"] == me {
             return only.is_none_or(|o| o == home) && self.role(home, account).is_some();
         }
-        let project = match (&event.issue_key, event.kind.starts_with("project.")) {
-            (Some(key), _) => (self.issues.iter())
-                .find(|(k, _)| k == key)
+        let project = match (&event.issue, event.kind.starts_with("project.")) {
+            (Some(issue), _) => (self.issues.iter())
+                .find(|(i, _)| i == issue)
                 .map(|(_, p)| *p),
             (None, true) => {
                 (self.projects.iter()).position(|p| event.payload["id"] == p.id.as_str())
@@ -7185,10 +7240,13 @@ impl Town {
         )?;
         wants(
             "issues",
-            seen.issues.iter().map(|i| i.key.clone()).collect(),
+            seen.issues
+                .iter()
+                .map(|i| i.id().as_str().to_string())
+                .collect(),
             (self.issues.iter())
                 .filter(|(_, p)| self.sees(account, *p, only))
-                .map(|(key, _)| key.clone())
+                .map(|(id, _)| id.as_str().to_string())
                 .collect(),
         )?;
         wants(
@@ -7243,6 +7301,11 @@ fn join(name: &str, kind: Kind) -> Command {
 
 /// Runs a town and checks each step against the model: it works exactly when
 /// the laws say so, and a refused one writes nothing (law 3).
+/// What a comment says: its own word, and the key of an issue.
+fn said(word: &str, key: &str) -> String {
+    format!("{word} like {key}")
+}
+
 fn town(ops: &[TownOp], mut after_each: impl FnMut(&Town, &Told) -> Result<(), String>) -> Town {
     let mut town = Town::new();
     for (n, op) in ops.iter().enumerate() {
@@ -7299,6 +7362,41 @@ proptest! {
         prop_assert_eq!(projects.iter().filter(|p| p.owner_id.is_some()).count(), memberships);
     }
 
+    /// Law 11, over several workspaces. A key means the issue of the workspace
+    /// a command or a text is in, and never another's; the model of `town` says
+    /// that a project key or a label is taken once in each.
+    #[test]
+    fn law_11_keys_of_several_workspaces(ops in town_ops()) {
+        let town = town(&ops, |_, _| Ok(()));
+        for (id, project) in &town.issues {
+            let home = town.projects[*project].home;
+            if town.store.issue(id).unwrap().is_none() {
+                continue; // It went with the personal project of who left.
+            }
+            let found = town.store.issue_in(&town.homes[home].id, id.key()).unwrap();
+            prop_assert_eq!(found.map(|i| i.id()), Some(id.clone()));
+
+            let comments: Vec<String> =
+                town.store.comments(id).unwrap().into_iter().map(|c| c.body).collect();
+            let expected = town.said.get(id).cloned().unwrap_or_default();
+            prop_assert_eq!(comments.len(), expected.len(), "on {}", id.as_str());
+            for (body, (word, key)) in comments.iter().zip(&expected) {
+                prop_assert!(body.starts_with(&said(word, key)), "{body} and not {word} {key}");
+            }
+
+            let named: Vec<IssueId> =
+                town.store.issue_mentions(id).unwrap().into_iter().map(|m| m.from_id).collect();
+            let namers = town.said.iter().filter(|(from, said)| {
+                let (_, project) = town.issues.iter().find(|(i, _)| i == *from).unwrap();
+                *from != id
+                    && town.projects[*project].home == home
+                    && said.iter().any(|(_, key)| key == id.key())
+            });
+            let namers: BTreeSet<IssueId> = namers.map(|(from, _)| from.clone()).collect();
+            prop_assert_eq!(named.into_iter().collect::<BTreeSet<_>>(), namers);
+        }
+    }
+
     /// Law 30. A member reads exactly what the workspaces they are in now hold,
     /// all of them or the one they name; what they read before leaving is gone
     /// but for the event that took them out, and so is, for everyone, the
@@ -7310,9 +7408,9 @@ proptest! {
             for push in notify::step(&town.store, town.now).unwrap() {
                 let Message::Show(show) = push.message else { continue };
                 let to = town.accounts.iter().position(|a| a.id == push.member).unwrap();
-                let (_, project) = town.issues.iter().find(|(key, _)| *key == show.issue).unwrap();
+                let (_, project) = town.issues.iter().find(|(id, _)| *id == show.issue).unwrap();
                 if !town.sees(to, *project, None) {
-                    return Err(format!("a push shows {} {}", push.member, show.issue));
+                    return Err(format!("a push shows {} {}", push.member, show.issue.as_str()));
                 }
             }
             Ok(())
@@ -7325,7 +7423,7 @@ proptest! {
             }
         }
         for issue in town.store.snapshot().unwrap().issues {
-            let (_, project) = town.issues.iter().find(|(key, _)| *key == issue.key).unwrap();
+            let (_, project) = town.issues.iter().find(|(id, _)| *id == issue.id()).unwrap();
             let home = town.projects[*project].home;
             let holders = issue.assignee_id.iter().chain(issue.claim.as_ref().map(|c| &c.member));
             for holder in holders {
@@ -7424,17 +7522,13 @@ proptest! {
             {
                 // The same call for an issue nobody ever made.
                 let missing = Command::CreateComment {
-                    issue_key: "P0-1".into(),
+                    issue_key: NO_TOWN_ISSUE.into(),
                     body: "hello".into(),
                     attachments: vec![],
                     reply_to: None,
                 };
                 let answer = town.give(&town.actor(by), slug.as_deref(), &missing).unwrap_err();
-                let key = match town.issues.len() {
-                    0 => "P0-1",
-                    made => &town.issues[issue % made].0,
-                };
-                answer.message().replace("P0-1", key)
+                answer.message().replace(NO_TOWN_ISSUE, town.key_of(*issue))
             } else {
                 return Ok(());
             };

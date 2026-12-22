@@ -158,7 +158,7 @@ fn apply(tx: &mut dyn Tx, action: &PendingAction, now: i64) -> Result<Option<New
     // The pass runs as the system, which nothing is hidden from, so whether
     // they can still see what they answered is asked here.
     let hidden = tx.hidden_in(Viewer::everywhere(&who.id))?;
-    let gone = |request: Request| hidden.issue(&request.issue_key);
+    let gone = |request: Request| hidden.issue(&request.issue_id);
     if tx.request(&action.target)?.is_none_or(gone) {
         return Ok(None);
     }

@@ -23,8 +23,8 @@ use crate::coalesce;
 use crate::error::{Error, Result};
 use crate::issue_files::view as file_view;
 use crate::model::{
-    AgentAccess, Command, Event, InboxMark, IssueDraft, IssuePatch, Kind, Label, LinkRef, Member,
-    Project, Status,
+    AgentAccess, Command, Event, InboxMark, Issue, IssueDraft, IssueId, IssuePatch, Kind, Label,
+    LinkRef, Member, Project, Status,
 };
 use crate::reader::{Reader, WORKSPACE_PARAM};
 use crate::relations;
@@ -319,9 +319,18 @@ fn visible_project(
     if let Some(found) = visible(store, me, by_id)? {
         return Ok(found);
     }
-    me.here()?;
-    let by_key = store.project_by_key(&normalized_key(id_or_key))?;
+    let by_key = store.project_by_key(&me.here()?.id, &normalized_key(id_or_key))?;
     visible(store, me, by_key)?.ok_or_else(|| not_found("project", id_or_key))
+}
+
+/// The issue a request names by its key, in the workspace it means, when the
+/// reader may see it.
+fn visible_issue(store: &dyn crate::store::Store, me: &Reader, key: &str) -> Result<Issue> {
+    let hidden = store.hidden_in(me.viewer())?;
+    store
+        .issue_in(&me.here()?.id, key)?
+        .filter(|i| !hidden.issue(&i.id()))
+        .ok_or_else(|| not_found("issue", key))
 }
 
 fn visible(
@@ -578,15 +587,9 @@ async fn issues(
             blocked: q.blocked,
             parent: match q.parent.as_deref() {
                 Some(FILTER_NONE) => Some(ParentFilter::TopLevel),
-                Some(p) => {
-                    me.here()?;
-                    Some(ParentFilter::Of(
-                        (store.issue(&normalized_key(p))?)
-                            .filter(|i| !hidden.issue(&i.key))
-                            .ok_or_else(|| not_found("issue", p))?
-                            .key,
-                    ))
-                }
+                Some(p) => Some(ParentFilter::Of(
+                    visible_issue(&*store, &me, &normalized_key(p))?.id(),
+                )),
                 None => None,
             },
             due_from,
@@ -595,7 +598,7 @@ async fn issues(
         })?;
         Ok(found
             .into_iter()
-            .filter(|i| !hidden.issue(&i.key))
+            .filter(|i| !hidden.issue(&i.id()))
             .collect::<Vec<_>>())
     })
     .await?;
@@ -650,11 +653,13 @@ async fn create_issue(
         files: b.files,
     };
     let events = state.apply(&me, Command::CreateIssue(draft)).await?;
-    let key = issue_key(&events)?;
+    let id = issue_id(&events)?;
     let store = state.store.clone();
     let (issue, files) = blocking(move || {
-        let issue = store.issue(&key)?.ok_or_else(|| not_found("issue", &key))?;
-        Ok((issue, store.issue_files(&key)?))
+        let issue = store
+            .issue(&id)?
+            .ok_or_else(|| not_found("issue", id.key()))?;
+        Ok((issue, store.issue_files(&id)?))
     })
     .await?;
     let (status, mut answer) = written("issue", issue, &events);
@@ -664,17 +669,17 @@ async fn create_issue(
     Ok((status, answer))
 }
 
-fn issue_key(events: &[Event]) -> Result<String> {
+fn issue_id(events: &[Event]) -> Result<IssueId> {
     events
         .first()
-        .and_then(|e| e.issue_key.clone())
-        .ok_or_else(|| Error::Internal("event without an issue key".into()))
+        .and_then(|e| e.issue.clone())
+        .ok_or_else(|| Error::Internal("event without an issue".into()))
 }
 
-async fn read_issue(state: &AppState, key: &str) -> Result<crate::model::Issue> {
+async fn read_issue(state: &AppState, me: &Reader, key: &str) -> Result<Issue> {
     let store = state.store.clone();
-    let key = key.to_string();
-    blocking(move || store.issue(&key)?.ok_or_else(|| not_found("issue", &key))).await
+    let (me, key) = (me.clone(), key.to_string());
+    blocking(move || visible_issue(&*store, &me, &key)).await
 }
 
 async fn issue(
@@ -686,15 +691,13 @@ async fn issue(
     let store = state.store.clone();
     let (issue, comments, requests, history, relations, files) = blocking(move || {
         let hidden = store.hidden_in(me.viewer())?;
-        let issue = store
-            .issue(&key)?
-            .filter(|i| !hidden.issue(&i.key))
-            .ok_or_else(|| not_found("issue", &key))?;
-        let comments = store.comments(&key)?;
-        let requests = store.issue_requests(&key)?;
-        let history = coalesce::history(&*store, &key)?;
+        let issue = visible_issue(&*store, &me, &key)?;
+        let id = issue.id();
+        let comments = store.comments(&id)?;
+        let requests = store.issue_requests(&id)?;
+        let history = coalesce::history(&*store, &id)?;
         let relations = relations::view(&*store, &issue, &hidden)?;
-        let files = store.issue_files(&key)?;
+        let files = store.issue_files(&id)?;
         Ok((issue, comments, requests, history, relations, files))
     })
     .await?;
@@ -802,10 +805,10 @@ async fn update_issue(
         .await?;
     let store = state.store.clone();
     let (issue, relations, files) = blocking(move || {
-        let issue = store.issue(&key)?.ok_or_else(|| not_found("issue", &key))?;
+        let issue = visible_issue(&*store, &me, &key)?;
         let hidden = store.hidden_in(me.viewer())?;
         let relations = relations::view(&*store, &issue, &hidden)?;
-        let files = store.issue_files(&key)?;
+        let files = store.issue_files(&issue.id())?;
         Ok((issue, relations, files))
     })
     .await?;
@@ -856,7 +859,7 @@ async fn move_issue(
         .await?;
     Ok(changed(
         "issue",
-        read_issue(&state, &key).await?,
+        read_issue(&state, &me, &key).await?,
         &without_reorders(events),
     ))
 }
@@ -894,7 +897,7 @@ async fn restore_issue(
     let events = state
         .apply(&me, Command::RestoreIssue { key: key.clone() })
         .await?;
-    let issue = read_issue(&state, &key).await?;
+    let issue = read_issue(&state, &me, &key).await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "issue": issue, "events": events })),
@@ -935,7 +938,11 @@ async fn claim_issue(
             },
         )
         .await?;
-    Ok(changed("issue", read_issue(&state, &key).await?, &events))
+    Ok(changed(
+        "issue",
+        read_issue(&state, &me, &key).await?,
+        &events,
+    ))
 }
 
 async fn release_issue(
@@ -947,7 +954,11 @@ async fn release_issue(
     let events = state
         .apply(&me, Command::ReleaseIssue { key: key.clone() })
         .await?;
-    Ok(changed("issue", read_issue(&state, &key).await?, &events))
+    Ok(changed(
+        "issue",
+        read_issue(&state, &me, &key).await?,
+        &events,
+    ))
 }
 
 async fn create_comment(
@@ -973,11 +984,11 @@ async fn create_comment(
             },
         )
         .await?;
-    let id = payload_id(&events)?;
+    let (id, issue) = (payload_id(&events)?, issue_id(&events)?);
     let store = state.store.clone();
     let (comment, files) = blocking(move || {
-        let comment = store.comments(&key)?.into_iter().find(|c| c.id == id);
-        let files = store.issue_files(&key)?;
+        let comment = store.comments(&issue)?.into_iter().find(|c| c.id == id);
+        let files = store.issue_files(&issue)?;
         Ok((comment, files))
     })
     .await?;
@@ -1036,6 +1047,7 @@ async fn mark_inbox(
     let marks = marks
         .into_iter()
         .map(|m| InboxMark {
+            issue_id: IssueId::default(),
             issue_key: normalized_key(&m.issue_key),
             read_through: m.read_through,
             archived_through: m.archived_through,

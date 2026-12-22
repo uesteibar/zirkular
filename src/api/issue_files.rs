@@ -14,7 +14,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{normalized_key, not_found, payload_id, query, written, Params};
+use super::{normalized_key, not_found, payload_id, query, visible_issue, written, Params};
 use crate::error::{Error, Result};
 use crate::issue_files::{self, Range};
 use crate::model::{Command, IssueFile, PendingFile};
@@ -147,15 +147,7 @@ async fn upload(
     // make the server store anything for it.
     let store = state.store.clone();
     let (viewer, checked) = (me.clone(), key.clone());
-    blocking(move || {
-        let hidden = store.hidden_in(viewer.viewer())?;
-        store
-            .issue(&checked)?
-            .filter(|i| !hidden.issue(&i.key))
-            .map(|_| ())
-            .ok_or_else(|| not_found("issue", &checked))
-    })
-    .await?;
+    blocking(move || visible_issue(&*store, &viewer, &checked)).await?;
 
     let staged = files.stage(body.into_data_stream()).await?;
     let command = Command::AddAttachment {
@@ -198,7 +190,7 @@ async fn readable(state: &AppState, me: &Reader, id: &str) -> Result<Readable> {
         let hidden = store.hidden_in(viewer.viewer())?;
         if let Some(file) = store.issue_file(&id)? {
             return Some(file)
-                .filter(|a| !hidden.issue(&a.issue_key))
+                .filter(|a| !hidden.issue(&a.issue_id))
                 .map(|a| Readable {
                     name: a.name,
                     sha256: a.sha256,

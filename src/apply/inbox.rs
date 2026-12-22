@@ -16,6 +16,7 @@ pub(super) fn mark(tx: &mut dyn Tx, who: &Who, now: i64, marks: &[InboxMark]) ->
             "marks is empty: give at least one {issue_key, read_through, archived_through}".into(),
         ));
     }
+    let workspace = &who.place()?.id;
     let head = tx.head_seq()?;
     let mut checked: Vec<InboxMark> = Vec::with_capacity(marks.len());
     for m in marks {
@@ -36,7 +37,7 @@ pub(super) fn mark(tx: &mut dyn Tx, who: &Who, now: i64, marks: &[InboxMark]) ->
                 )));
             }
         }
-        let issue = tx.issue(key)?.ok_or_else(|| {
+        let issue = tx.issue_in(workspace, key)?.ok_or_else(|| {
             Error::NotFound(format!(
                 "issue {key} not found: marks take the key of an issue you can see"
             ))
@@ -47,6 +48,7 @@ pub(super) fn mark(tx: &mut dyn Tx, who: &Who, now: i64, marks: &[InboxMark]) ->
             )));
         }
         checked.push(InboxMark {
+            issue_id: issue.id(),
             issue_key: issue.key,
             ..m.clone()
         });
@@ -55,7 +57,7 @@ pub(super) fn mark(tx: &mut dyn Tx, who: &Who, now: i64, marks: &[InboxMark]) ->
     Ok(Decision {
         events: vec![who
             .event(now, events::INBOX_MARKED, &payload)?
-            .in_workspace(&who.place()?.id)],
+            .in_workspace(workspace)],
         ..Decision::default()
     })
 }
@@ -67,11 +69,7 @@ mod tests {
     use crate::store::Store;
 
     fn mark(key: &str, read_through: i64, archived_through: i64) -> InboxMark {
-        InboxMark {
-            issue_key: key.into(),
-            read_through,
-            archived_through,
-        }
+        InboxMark::asked(key, read_through, archived_through)
     }
 
     fn refused(team: &Team, actor: &Actor, marks: Vec<InboxMark>) -> &'static str {

@@ -20,10 +20,10 @@ use super::{Health, Store, Tx};
 use crate::app_icon::AppIcon;
 use crate::attachments::{Attachment, Files};
 use crate::error::Result;
-use crate::events::{self, IssueSlice};
+use crate::events::IssueSlice;
 use crate::model::{
-    Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
-    Kind, Label, LaneEntry, Member, Membership, Mention, MyWorkspace, NewEvent,
+    Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueId,
+    IssueLink, Kind, Label, LaneEntry, Member, Membership, Mention, MyWorkspace, NewEvent,
     NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Platform,
     Project, PushIssue, PushSubscription, Recurrence, Request, Status, Workspace, WorkspaceId,
 };
@@ -62,6 +62,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (27, include_str!("migrations/0027_recurrences.sql")),
     (28, include_str!("migrations/0028_deleted_recurrences.sql")),
     (29, include_str!("migrations/0029_workspaces.sql")),
+    (30, include_str!("migrations/0030_issue_ids.sql")),
+    (31, include_str!("migrations/0031_workspace_keys.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -82,7 +84,7 @@ const MENTION_INDEX_VERSION: i64 = 9;
 
 const MEMBER_COLUMNS: &str =
     "id, kind, name, short, avatar, email, role, created_at, revoked_at, avatar_image";
-const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload, workspace_id";
+const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload, issue_id, workspace_id";
 const DEVICE_COLUMNS: &str =
     "d.id, d.member_id, d.name, d.platform, d.created_at, d.last_used_at, d.revoked_at,
      EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.device_id = d.id)";
@@ -244,7 +246,8 @@ fn event_from_row(r: &Row) -> rusqlite::Result<Event> {
         payload: crate::decision::legacy::upcast(&kind, payload),
         kind,
         issue_key: r.get(4)?,
-        workspace_id: r.get(6)?,
+        issue: r.get(6)?,
+        workspace_id: r.get(7)?,
     })
 }
 
@@ -264,27 +267,20 @@ fn find_member(conn: &Connection, where_clause: &str, arg: &str) -> Result<Optio
 
 /// Write an event to the log, stamped with the project it belongs to.
 fn append_event(conn: &Connection, e: NewEvent) -> Result<Event> {
-    let scope = scope::scope_of(conn, &e.kind, e.issue_key.as_deref(), &e.payload)?;
+    let scope = scope::scope_of(conn, &e.kind, e.issue.as_ref(), &e.payload)?;
+    let issue_key = e.issue.as_ref().map(|i| i.key().to_string());
     let payload = serde_json::to_string(&e.payload)?;
     match &e.workspace_id {
         // The backfill of version 8 appends before the column exists.
         None => conn.execute(
             "INSERT INTO events (at, actor, kind, issue_key, payload, scope)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![e.at, e.actor, e.kind, e.issue_key, payload, scope],
+            params![e.at, e.actor, e.kind, issue_key, payload, scope],
         )?,
         Some(workspace) => conn.execute(
             "INSERT INTO events (at, actor, kind, issue_key, payload, scope, workspace_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                e.at,
-                e.actor,
-                e.kind,
-                e.issue_key,
-                payload,
-                scope,
-                workspace
-            ],
+            params![e.at, e.actor, e.kind, issue_key, payload, scope, workspace],
         )?,
     };
     Ok(Event {
@@ -292,13 +288,45 @@ fn append_event(conn: &Connection, e: NewEvent) -> Result<Event> {
         at: e.at,
         actor: e.actor,
         kind: e.kind,
-        issue_key: e.issue_key,
+        issue_key,
+        issue: e.issue,
         payload: e.payload,
         workspace_id: e.workspace_id,
     })
 }
 
+impl rusqlite::ToSql for IssueId {
+    fn to_sql(&self, to: rusqlite::types::Assign) -> rusqlite::Result<()> {
+        self.as_str().to_sql(to)
+    }
+}
+
+impl rusqlite::types::FromSql for IssueId {
+    fn column_result(v: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        String::column_result(v).map(IssueId::stored)
+    }
+}
+
 struct SqliteTx<'a>(rusqlite::Transaction<'a>);
+
+/// Throw away the projection tables and replay the whole log into them. Runs
+/// inside a transaction of the caller.
+fn rebuild(conn: &Connection) -> Result<()> {
+    // Sessions and tokens keep pointing at members while those are rebuilt.
+    conn.pragma_update(None, "defer_foreign_keys", "ON")?;
+    for table in project::PROJECTION_TABLES {
+        conn.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    let events = {
+        let mut stmt = conn.prepare(&format!("SELECT {EVENT_COLUMNS} FROM events ORDER BY seq"))?;
+        let rows = stmt.query_map([], event_from_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for event in &events {
+        project::project(conn, event)?;
+    }
+    Ok(())
+}
 
 impl Tx for SqliteTx<'_> {
     fn member(&mut self, id: &str) -> Result<Option<Member>> {
@@ -333,16 +361,12 @@ impl Tx for SqliteTx<'_> {
         read::project_by_id(&self.0, id)
     }
 
-    fn project_by_key(&mut self, key: &str) -> Result<Option<Project>> {
-        read::project_by_key(&self.0, key)
+    fn project_by_key(&mut self, workspace_id: &str, key: &str) -> Result<Option<Project>> {
+        read::project_by_key(&self.0, workspace_id, key)
     }
 
-    fn project_key_used(&mut self, key: &str) -> Result<bool> {
-        Ok(self.0.query_row(
-            "SELECT EXISTS (SELECT 1 FROM events WHERE kind = ?1 AND json_extract(payload, '$.key') = ?2)",
-            params![events::PROJECT_CREATED, key],
-            |r| r.get(0),
-        )?)
+    fn project_key_used(&mut self, workspace_id: &str, key: &str) -> Result<bool> {
+        workspaces::project_key_used(&self.0, workspace_id, key)
     }
 
     fn project_issue_count(&mut self, project_id: &str) -> Result<i64> {
@@ -365,20 +389,24 @@ impl Tx for SqliteTx<'_> {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    fn label(&mut self, name: &str) -> Result<Option<Label>> {
-        read::label(&self.0, name)
+    fn label(&mut self, workspace_id: &str, name: &str) -> Result<Option<Label>> {
+        read::label(&self.0, workspace_id, name)
     }
 
-    fn issue(&mut self, key: &str) -> Result<Option<Issue>> {
-        read::issue(&self.0, key)
+    fn issue(&mut self, id: &IssueId) -> Result<Option<Issue>> {
+        read::issue(&self.0, id)
+    }
+
+    fn issue_in(&mut self, workspace_id: &str, key: &str) -> Result<Option<Issue>> {
+        read::issue_in(&self.0, workspace_id, key)
     }
 
     fn issues_where(&mut self, filter: &IssueFilter) -> Result<Vec<Issue>> {
         read::issues(&self.0, filter)
     }
 
-    fn issue_links(&mut self, key: &str) -> Result<Vec<IssueLink>> {
-        links::links_of(&self.0, key)
+    fn issue_links(&mut self, id: &IssueId) -> Result<Vec<IssueLink>> {
+        links::links_of(&self.0, id)
     }
 
     fn comment(&mut self, id: &str) -> Result<Option<Comment>> {
@@ -393,12 +421,12 @@ impl Tx for SqliteTx<'_> {
         read::pending_file(&self.0, id)
     }
 
-    fn issue_attachments(&mut self, key: &str) -> Result<Vec<IssueFile>> {
-        read::issue_files(&self.0, Some(key))
+    fn issue_attachments(&mut self, id: &IssueId) -> Result<Vec<IssueFile>> {
+        read::issue_files(&self.0, Some(id))
     }
 
-    fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>> {
-        read::issue_slice(&self.0, key)
+    fn issue_slice(&mut self, id: &IssueId) -> Result<Option<IssueSlice>> {
+        read::issue_slice(&self.0, id)
     }
 
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>> {
@@ -457,7 +485,7 @@ impl Tx for SqliteTx<'_> {
     }
 
     fn event_scope(&mut self, e: &NewEvent) -> Result<Option<String>> {
-        scope::scope_of(&self.0, &e.kind, e.issue_key.as_deref(), &e.payload)
+        scope::scope_of(&self.0, &e.kind, e.issue.as_ref(), &e.payload)
     }
 
     fn project(&mut self, event: &Event) -> Result<()> {
@@ -563,20 +591,7 @@ impl Store for SqliteStore {
     fn rebuild_projections(&self) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Sessions and tokens keep pointing at members while those are rebuilt.
-        tx.pragma_update(None, "defer_foreign_keys", "ON")?;
-        for table in project::PROJECTION_TABLES {
-            tx.execute(&format!("DELETE FROM {table}"), [])?;
-        }
-        let events = {
-            let mut stmt =
-                tx.prepare(&format!("SELECT {EVENT_COLUMNS} FROM events ORDER BY seq"))?;
-            let rows = stmt.query_map([], event_from_row)?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for event in &events {
-            project::project(&tx, event)?;
-        }
+        rebuild(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -619,8 +634,8 @@ impl Store for SqliteStore {
         read::project_by_id(&self.conn(), id)
     }
 
-    fn project_by_key(&self, key: &str) -> Result<Option<Project>> {
-        read::project_by_key(&self.conn(), key)
+    fn project_by_key(&self, workspace_id: &str, key: &str) -> Result<Option<Project>> {
+        read::project_by_key(&self.conn(), workspace_id, key)
     }
 
     fn epics(&self, project_id: Option<&str>) -> Result<Vec<Epic>> {
@@ -643,16 +658,20 @@ impl Store for SqliteStore {
         read::labels(&self.conn())
     }
 
-    fn issue(&self, key: &str) -> Result<Option<Issue>> {
-        read::issue(&self.conn(), key)
+    fn issue(&self, id: &IssueId) -> Result<Option<Issue>> {
+        read::issue(&self.conn(), id)
     }
 
-    fn issue_links(&self, key: &str) -> Result<Vec<IssueLink>> {
-        links::links_of(&self.conn(), key)
+    fn issue_in(&self, workspace_id: &str, key: &str) -> Result<Option<Issue>> {
+        read::issue_in(&self.conn(), workspace_id, key)
     }
 
-    fn issue_mentions(&self, key: &str) -> Result<Vec<Mention>> {
-        links::mentions_of(&self.conn(), key)
+    fn issue_links(&self, id: &IssueId) -> Result<Vec<IssueLink>> {
+        links::links_of(&self.conn(), id)
+    }
+
+    fn issue_mentions(&self, id: &IssueId) -> Result<Vec<Mention>> {
+        links::mentions_of(&self.conn(), id)
     }
 
     fn issues(&self, filter: &IssueFilter) -> Result<Vec<Issue>> {
@@ -667,8 +686,8 @@ impl Store for SqliteStore {
         read::requests(&self.conn(), filter)
     }
 
-    fn issue_requests(&self, issue_key: &str) -> Result<Vec<Request>> {
-        read::issue_requests(&self.conn(), issue_key)
+    fn issue_requests(&self, id: &IssueId) -> Result<Vec<Request>> {
+        read::issue_requests(&self.conn(), id)
     }
 
     fn code(&self, kind: CodeKind, code_hash: &str) -> Result<Option<Code>> {
@@ -679,16 +698,16 @@ impl Store for SqliteStore {
         read::codes(&self.conn())
     }
 
-    fn comments(&self, issue_key: &str) -> Result<Vec<Comment>> {
-        read::comments(&self.conn(), Some(issue_key))
+    fn comments(&self, id: &IssueId) -> Result<Vec<Comment>> {
+        read::comments(&self.conn(), Some(id))
     }
 
     fn issue_file(&self, id: &str) -> Result<Option<IssueFile>> {
         read::issue_file(&self.conn(), id)
     }
 
-    fn issue_files(&self, issue_key: &str) -> Result<Vec<IssueFile>> {
-        read::issue_files(&self.conn(), Some(issue_key))
+    fn issue_files(&self, id: &IssueId) -> Result<Vec<IssueFile>> {
+        read::issue_files(&self.conn(), Some(id))
     }
 
     fn pending_file(&self, id: &str) -> Result<Option<PendingFile>> {
@@ -722,8 +741,8 @@ impl Store for SqliteStore {
         read::kept_hashes(&self.conn(), since)
     }
 
-    fn issue_history(&self, issue_key: &str) -> Result<Vec<Event>> {
-        feed::history(&self.conn(), issue_key)
+    fn issue_history(&self, id: &IssueId) -> Result<Vec<Event>> {
+        feed::history(&self.conn(), id)
     }
 
     fn head_seq(&self) -> Result<i64> {
@@ -742,7 +761,7 @@ impl Store for SqliteStore {
         inbox::rows(&self.conn(), viewer)
     }
 
-    fn open_items(&self, member: &str, issue: &str, through: i64) -> Result<Vec<OpenItem>> {
+    fn open_items(&self, member: &str, issue: &IssueId, through: i64) -> Result<Vec<OpenItem>> {
         push::open_items(&self.conn(), member, issue, through)
     }
 
@@ -750,7 +769,7 @@ impl Store for SqliteStore {
         push::cursor(&self.conn())
     }
 
-    fn push_issue(&self, member: &str, issue: &str) -> Result<Option<PushIssue>> {
+    fn push_issue(&self, member: &str, issue: &IssueId) -> Result<Option<PushIssue>> {
         push::issue(&self.conn(), member, issue)
     }
 
@@ -776,6 +795,10 @@ impl Store for SqliteStore {
 
     fn members_in(&self, viewer: Viewer) -> Result<Vec<Member>> {
         scope::members_in(&self.conn(), viewer)
+    }
+
+    fn workspace_of_project(&self, id: &str) -> Result<Option<WorkspaceId>> {
+        scope::workspace_of_project(&self.conn(), id)
     }
 
     fn hidden_in(&self, viewer: Viewer) -> Result<Hidden> {
@@ -1022,7 +1045,7 @@ impl Store for SqliteStore {
         let shown = any_issue_visible(
             &conn,
             viewer,
-            "SELECT issue_key FROM requests WHERE instr(blocks, ?1) > 0",
+            "SELECT issue_id FROM requests WHERE instr(blocks, ?1) > 0",
             &format!("\"{id}\""),
         )?;
         Ok(shown.unwrap_or(attachment.created_by == viewer.member))
@@ -1069,7 +1092,7 @@ impl Store for SqliteStore {
         any_issue_visible(
             &self.conn(),
             Viewer::everywhere(viewer),
-            "SELECT issue_key FROM requests WHERE json_extract(app, '$.domain') = ?1",
+            "SELECT issue_id FROM requests WHERE json_extract(app, '$.domain') = ?1",
             domain,
         )
         .map(|visible| visible == Some(true))
@@ -1113,10 +1136,10 @@ fn any_issue_visible(
 ) -> Result<Option<bool>> {
     let hidden = scope::hidden_in(conn, viewer)?;
     let mut stmt = conn.prepare(sql)?;
-    let keys = stmt.query_map([arg], |r| r.get::<_, String>(0))?;
+    let issues = stmt.query_map([arg], |r| r.get::<_, IssueId>(0))?;
     let mut found = None;
-    for key in keys {
-        if !hidden.issue(&key?) {
+    for issue in issues {
+        if !hidden.issue(&issue?) {
             return Ok(Some(true));
         }
         found = Some(false);
@@ -1138,6 +1161,24 @@ impl SqliteStore {
     pub fn raw_exec_for_tests(&self, sql: &str) -> Result<()> {
         self.conn().execute_batch(sql)?;
         Ok(())
+    }
+
+    /// An empty database as the version before `version` left it.
+    pub(super) fn before_version(version: i64) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+        )
+        .unwrap();
+        for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < version) {
+            conn.execute_batch(sql).unwrap();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+                [version],
+            )
+            .unwrap();
+        }
+        conn
     }
 }
 

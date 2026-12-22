@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 use crate::error::Result;
 use crate::events;
-use crate::model::Event;
+use crate::model::{Event, IssueId};
 use crate::store::{Feed, Store, Viewer};
 
 /// How long a pause may be before the next save counts as a new edit.
@@ -75,8 +75,8 @@ pub fn fold(history: Vec<Event>) -> Vec<Event> {
     out
 }
 
-pub fn history(store: &dyn Store, issue_key: &str) -> Result<Vec<Event>> {
-    Ok(fold(store.issue_history(issue_key)?))
+pub fn history(store: &dyn Store, issue: &IssueId) -> Result<Vec<Event>> {
+    Ok(fold(store.issue_history(issue)?))
 }
 
 /// A page of the member's feed with runs of text edits folded. A run that was
@@ -84,15 +84,15 @@ pub fn history(store: &dyn Store, issue_key: &str) -> Result<Vec<Event>> {
 /// new item, so an edit made after the agent looked is never swallowed.
 pub fn feed(store: &dyn Store, viewer: Viewer, after: i64, limit: usize) -> Result<Feed> {
     let page = store.feed_in(viewer, after, limit)?;
-    let mut histories: HashMap<String, Vec<Event>> = HashMap::new();
+    let mut histories: HashMap<IssueId, Vec<Event>> = HashMap::new();
     let mut events: Vec<Event> = Vec::with_capacity(page.events.len());
     for e in page.events {
-        let before = match (text_field(&e), &e.issue_key) {
-            (Some(_), Some(key)) => {
-                if !histories.contains_key(key) {
-                    histories.insert(key.clone(), store.issue_history(key)?);
+        let before = match (text_field(&e), &e.issue) {
+            (Some(_), Some(issue)) => {
+                if !histories.contains_key(issue) {
+                    histories.insert(issue.clone(), store.issue_history(issue)?);
                 }
-                histories[key].iter().rev().find(|p| p.seq < e.seq)
+                histories[issue].iter().rev().find(|p| p.seq < e.seq)
             }
             _ => None,
         };
@@ -117,9 +117,11 @@ pub fn feed(store: &dyn Store, viewer: Viewer, after: i64, limit: usize) -> Resu
 mod tests {
     use super::*;
     use crate::apply::apply_in;
+    use crate::apply::fixtures::ByKey;
     use crate::model::{Actor, Command, IssueDraft, IssuePatch, Status};
     use crate::store::SqliteStore;
 
+    const PROJECT: &str = "p_1";
     const MINUTE: i64 = 60 * 1000;
 
     fn edit(seq: i64, at: i64, actor: &str, key: &str, field: &str, from: &str, to: &str) -> Event {
@@ -130,6 +132,7 @@ mod tests {
             actor: actor.into(),
             kind: events::ISSUE_UPDATED.into(),
             issue_key: Some(key.into()),
+            issue: Some(IssueId::new(PROJECT, key)),
             payload: json!({ field: { "from": from, "to": to } }),
         }
     }
@@ -142,6 +145,7 @@ mod tests {
             actor: actor.into(),
             kind: events::COMMENT_CREATED.into(),
             issue_key: Some(key.into()),
+            issue: Some(IssueId::new(PROJECT, key)),
             payload: json!({ "id": "c", "body": "hi", "mentions": [] }),
         }
     }
@@ -334,7 +338,7 @@ mod tests {
         for (i, text) in ["H", "He", "Hey"].iter().enumerate() {
             t.describe(text, 1000 + i as i64);
         }
-        let hist = history(&t.store, &t.key).unwrap();
+        let hist = history(&t.store, &t.store.id_of(&t.key)).unwrap();
         let edits: Vec<_> = hist
             .iter()
             .filter(|e| e.kind == events::ISSUE_UPDATED)
@@ -345,7 +349,7 @@ mod tests {
             json!({ "from": "", "to": "Hey" })
         );
         assert_eq!(
-            t.store.issue_history(&t.key).unwrap().len(),
+            t.store.issue_history(&t.store.id_of(&t.key)).unwrap().len(),
             4,
             "created and three saves"
         );

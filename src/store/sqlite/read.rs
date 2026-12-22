@@ -11,8 +11,8 @@ use crate::error::Result;
 use crate::events::{self, IssueSlice, Kept};
 use crate::model::{
     sorted_labels, AgentAccess, Answer, Claim, Code, CodeKind, Comment, Complexity, Epic, Issue,
-    IssueFile, Label, LaneEntry, PendingFile, Project, Recurrence, Request, RequestState, Status,
-    Template,
+    IssueFile, IssueId, Label, LaneEntry, PendingFile, Project, Recurrence, Request, RequestState,
+    Status, Template,
 };
 use crate::recur::RuleKind;
 use crate::store::{AssigneeFilter, IssueFilter, ParentFilter, RequestFilter};
@@ -58,9 +58,12 @@ pub fn project_by_id(conn: &Connection, id: &str) -> Result<Option<Project>> {
     Ok(conn.query_row(&sql, [id], project_from_row).optional()?)
 }
 
-pub fn project_by_key(conn: &Connection, key: &str) -> Result<Option<Project>> {
-    let sql = format!("SELECT {PROJECT_COLUMNS} FROM projects WHERE key = ?1");
-    Ok(conn.query_row(&sql, [key], project_from_row).optional()?)
+pub fn project_by_key(conn: &Connection, workspace_id: &str, key: &str) -> Result<Option<Project>> {
+    let sql =
+        format!("SELECT {PROJECT_COLUMNS} FROM projects WHERE workspace_id = ?1 AND key = ?2");
+    Ok(conn
+        .query_row(&sql, [workspace_id, key], project_from_row)
+        .optional()?)
 }
 
 pub fn projects(conn: &Connection) -> Result<Vec<Project>> {
@@ -106,11 +109,11 @@ fn label_from_row(r: &Row) -> rusqlite::Result<Label> {
 }
 
 /// A label in its stored spelling, found without regard to case.
-pub fn label(conn: &Connection, name: &str) -> Result<Option<Label>> {
+pub fn label(conn: &Connection, workspace_id: &str, name: &str) -> Result<Option<Label>> {
     Ok(conn
         .query_row(
-            &format!("{LABELS} WHERE l.name = ?1"),
-            [name],
+            &format!("{LABELS} WHERE l.workspace_id = ?1 AND l.name = ?2"),
+            [workspace_id, name],
             label_from_row,
         )
         .optional()?)
@@ -231,47 +234,64 @@ fn claim_from_row(r: &Row) -> rusqlite::Result<Option<Claim>> {
 
 /// Fill in the labels of `issues` with one query.
 fn attach_labels(conn: &Connection, issues: &mut [Issue]) -> Result<()> {
-    let mut stmt = conn.prepare("SELECT issue_key, label FROM issue_labels")?;
-    let mut by_issue: HashMap<String, Vec<String>> = HashMap::new();
-    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-        let (key, label) = row?;
-        by_issue.entry(key).or_default().push(label);
+    let mut stmt = conn.prepare("SELECT issue_id, label FROM issue_labels")?;
+    let mut by_issue: HashMap<IssueId, Vec<String>> = HashMap::new();
+    for row in stmt.query_map([], |r| {
+        Ok((r.get::<_, IssueId>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (id, label) = row?;
+        by_issue.entry(id).or_default().push(label);
     }
     for issue in issues {
-        issue.labels = sorted_labels(by_issue.remove(&issue.key).unwrap_or_default());
+        issue.labels = sorted_labels(by_issue.remove(&issue.id()).unwrap_or_default());
     }
     Ok(())
 }
 
 /// Fill in the pull requests of `issues` with one query, in the order they were added.
 fn attach_pull_requests(conn: &Connection, issues: &mut [Issue]) -> Result<()> {
-    let mut stmt = conn
-        .prepare("SELECT issue_key, url FROM issue_pull_requests ORDER BY issue_key, position")?;
-    let mut by_issue: HashMap<String, Vec<String>> = HashMap::new();
-    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-        let (key, url) = row?;
-        by_issue.entry(key).or_default().push(url);
+    let mut stmt =
+        conn.prepare("SELECT issue_id, url FROM issue_pull_requests ORDER BY issue_id, position")?;
+    let mut by_issue: HashMap<IssueId, Vec<String>> = HashMap::new();
+    for row in stmt.query_map([], |r| {
+        Ok((r.get::<_, IssueId>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (id, url) = row?;
+        by_issue.entry(id).or_default().push(url);
     }
     for issue in issues {
-        issue.pull_requests = by_issue.remove(&issue.key).unwrap_or_default();
+        issue.pull_requests = by_issue.remove(&issue.id()).unwrap_or_default();
     }
     Ok(())
 }
 
-pub fn issue(conn: &Connection, key: &str) -> Result<Option<Issue>> {
-    let sql = format!("SELECT {ISSUE_COLUMNS} FROM issues i WHERE i.key = ?1");
-    let Some(mut issue) = conn.query_row(&sql, [key], issue_from_row).optional()? else {
+/// The issue with this key in a workspace.
+pub fn issue_in(conn: &Connection, workspace_id: &str, key: &str) -> Result<Option<Issue>> {
+    let project = key
+        .rsplit_once('-')
+        .map(|(project, _)| project_by_key(conn, workspace_id, project))
+        .transpose()?
+        .flatten();
+    match project {
+        Some(project) => issue(conn, &IssueId::new(&project.id, key)),
+        None => Ok(None),
+    }
+}
+
+pub fn issue(conn: &Connection, id: &IssueId) -> Result<Option<Issue>> {
+    let sql = format!("SELECT {ISSUE_COLUMNS} FROM issues i WHERE i.id = ?1");
+    let Some(mut issue) = conn.query_row(&sql, [id], issue_from_row).optional()? else {
         return Ok(None);
     };
-    let mut stmt = conn.prepare("SELECT label FROM issue_labels WHERE issue_key = ?1")?;
+    let mut stmt = conn.prepare("SELECT label FROM issue_labels WHERE issue_id = ?1")?;
     let labels = stmt
-        .query_map([key], |r| r.get(0))?
+        .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     issue.labels = sorted_labels(labels);
     let mut stmt =
-        conn.prepare("SELECT url FROM issue_pull_requests WHERE issue_key = ?1 ORDER BY position")?;
+        conn.prepare("SELECT url FROM issue_pull_requests WHERE issue_id = ?1 ORDER BY position")?;
     issue.pull_requests = stmt
-        .query_map([key], |r| r.get(0))?
+        .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     Ok(Some(issue))
 }
@@ -290,19 +310,19 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
            AND (?3 IS NULL OR i.status = ?3)
            AND (?4 = 0 OR (?4 = 1 AND i.assignee_id = ?5) OR (?4 = 2 AND i.assignee_id IS NULL))
            AND (?6 IS NULL OR EXISTS
-                (SELECT 1 FROM issue_labels l WHERE l.issue_key = i.key AND l.label = ?6))
+                (SELECT 1 FROM issue_labels l WHERE l.issue_id = i.id AND l.label = ?6))
            AND (?7 IS NULL
                 OR ?7 = (i.claim_member IS NOT NULL AND i.claim_expires_at > ?8))
            AND (?9 IS NULL OR ?9 = EXISTS
-                (SELECT 1 FROM issue_links k JOIN issues b ON b.key = k.from_key
-                 WHERE k.kind = 'blocks' AND k.to_key = i.key
+                (SELECT 1 FROM issue_links k JOIN issues b ON b.id = k.from_id
+                 WHERE k.kind = 'blocks' AND k.to_id = i.id
                    AND b.status NOT IN ('done', 'canceled')))
            AND (?10 IS NULL OR EXISTS
                 (SELECT 1 FROM issue_links k
-                 WHERE k.kind = 'parent' AND k.to_key = ?10 AND k.from_key = i.key))
+                 WHERE k.kind = 'parent' AND k.to_id = ?10 AND k.from_id = i.id))
            AND (?11 IS NULL OR NOT EXISTS
                 (SELECT 1 FROM issue_links k
-                 WHERE k.kind = 'parent' AND k.from_key = i.key))
+                 WHERE k.kind = 'parent' AND k.from_id = i.id))
            AND (?12 IS NULL OR i.due_date >= ?12)
            AND (?13 IS NULL OR i.due_date <= ?13)
            AND (?14 IS NULL OR i.recurrence_id = ?14)
@@ -324,7 +344,7 @@ pub fn issues(conn: &Connection, filter: &IssueFilter) -> Result<Vec<Issue>> {
             crate::now_ms(),
             filter.blocked,
             match &filter.parent {
-                Some(ParentFilter::Of(key)) => Some(key.as_str()),
+                Some(ParentFilter::Of(id)) => Some(id.as_str()),
                 _ => None,
             },
             (filter.parent == Some(ParentFilter::TopLevel)).then_some(1),
@@ -354,7 +374,7 @@ pub fn lane(conn: &Connection, project_id: &str, status: Status) -> Result<Vec<L
 }
 
 const COMMENT_COLUMNS: &str =
-    "id, issue_key, author_id, body, mentions, at, reply_to, reply_to_author";
+    "id, issue_key, author_id, body, mentions, at, reply_to, reply_to_author, issue_id";
 
 fn comment_from_row(r: &Row) -> rusqlite::Result<Comment> {
     let mentions: String = r.get(4)?;
@@ -367,16 +387,17 @@ fn comment_from_row(r: &Row) -> rusqlite::Result<Comment> {
         at: r.get(5)?,
         reply_to: r.get(6)?,
         reply_to_author: r.get(7)?,
+        issue_id: r.get(8)?,
     })
 }
 
 /// Comments of one issue, or of all issues, in the order they were written.
-pub fn comments(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<Comment>> {
+pub fn comments(conn: &Connection, issue: Option<&IssueId>) -> Result<Vec<Comment>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COMMENT_COLUMNS} FROM comments
-         WHERE ?1 IS NULL OR issue_key = ?1 ORDER BY seq"
+         WHERE ?1 IS NULL OR issue_id = ?1 ORDER BY seq"
     ))?;
-    let rows = stmt.query_map([issue_key], comment_from_row)?;
+    let rows = stmt.query_map([issue], comment_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -390,7 +411,8 @@ pub fn comment(conn: &Connection, id: &str) -> Result<Option<Comment>> {
         .optional()?)
 }
 
-const ATTACHMENT_COLUMNS: &str = "id, issue_key, comment_id, name, size, type, sha256, by_id, at";
+const ATTACHMENT_COLUMNS: &str =
+    "id, issue_key, comment_id, name, size, type, sha256, by_id, at, issue_id";
 
 fn issue_file_from_row(r: &Row) -> rusqlite::Result<IssueFile> {
     Ok(IssueFile {
@@ -403,16 +425,17 @@ fn issue_file_from_row(r: &Row) -> rusqlite::Result<IssueFile> {
         sha256: r.get(6)?,
         by: r.get(7)?,
         at: r.get(8)?,
+        issue_id: r.get(9)?,
     })
 }
 
 /// Files of one issue, or of all issues, in the order they were added.
-pub fn issue_files(conn: &Connection, issue_key: Option<&str>) -> Result<Vec<IssueFile>> {
+pub fn issue_files(conn: &Connection, issue: Option<&IssueId>) -> Result<Vec<IssueFile>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {ATTACHMENT_COLUMNS} FROM issue_attachments
-         WHERE ?1 IS NULL OR issue_key = ?1 ORDER BY seq"
+         WHERE ?1 IS NULL OR issue_id = ?1 ORDER BY seq"
     ))?;
-    let rows = stmt.query_map([issue_key], issue_file_from_row)?;
+    let rows = stmt.query_map([issue], issue_file_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -479,39 +502,39 @@ pub fn kept_hashes(conn: &Connection, since: i64) -> Result<std::collections::Ha
 }
 
 /// The issue and what hangs off it, each row with its `seq`.
-pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
-    let Some(issue) = issue(conn, key)? else {
+pub fn issue_slice(conn: &Connection, id: &IssueId) -> Result<Option<IssueSlice>> {
+    let Some(issue) = issue(conn, id)? else {
         return Ok(None);
     };
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COMMENT_COLUMNS}, seq FROM comments WHERE issue_key = ?1 ORDER BY seq"
+        "SELECT {COMMENT_COLUMNS}, seq FROM comments WHERE issue_id = ?1 ORDER BY seq"
     ))?;
     let comments = stmt
-        .query_map([key], |r| {
+        .query_map([id], |r| {
             Ok(Kept {
-                seq: r.get(8)?,
+                seq: r.get(9)?,
                 row: comment_from_row(r)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT {REQUEST_COLUMNS}, seq FROM requests WHERE issue_key = ?1 ORDER BY seq"
+        "SELECT {REQUEST_COLUMNS}, seq FROM requests WHERE issue_id = ?1 ORDER BY seq"
     ))?;
     let requests = stmt
-        .query_map([key], |r| {
+        .query_map([id], |r| {
             Ok(Kept {
-                seq: r.get(11)?,
+                seq: r.get(12)?,
                 row: request_from_row(r)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT {ATTACHMENT_COLUMNS}, seq FROM issue_attachments WHERE issue_key = ?1 ORDER BY seq"
+        "SELECT {ATTACHMENT_COLUMNS}, seq FROM issue_attachments WHERE issue_id = ?1 ORDER BY seq"
     ))?;
     let files = stmt
-        .query_map([key], |r| {
+        .query_map([id], |r| {
             Ok(Kept {
-                seq: r.get(9)?,
+                seq: r.get(10)?,
                 row: issue_file_from_row(r)?,
             })
         })?
@@ -521,13 +544,14 @@ pub fn issue_slice(conn: &Connection, key: &str) -> Result<Option<IssueSlice>> {
         comments,
         requests,
         files,
-        links: links::kept_links_of(conn, key)?,
-        mentions: links::kept_mentions_of(conn, key)?,
+        links: links::kept_links_of(conn, id)?,
+        mentions: links::kept_mentions_of(conn, id)?,
     }))
 }
 
 const REQUEST_COLUMNS: &str =
-    "id, issue_key, from_id, to_id, title, app, blocks, state, answer, created_at, withdrawal";
+    "id, issue_key, from_id, to_id, title, app, blocks, state, answer, created_at, withdrawal,
+     issue_id";
 
 fn request_from_row(r: &Row) -> rusqlite::Result<Request> {
     let app: Option<String> = r.get(5)?;
@@ -549,6 +573,7 @@ fn request_from_row(r: &Row) -> rusqlite::Result<Request> {
         answer,
         withdrawal,
         created_at: r.get(9)?,
+        issue_id: r.get(11)?,
     })
 }
 
@@ -576,11 +601,11 @@ pub fn requests(conn: &Connection, filter: &RequestFilter) -> Result<Vec<Request
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn issue_requests(conn: &Connection, issue_key: &str) -> Result<Vec<Request>> {
+pub fn issue_requests(conn: &Connection, issue: &IssueId) -> Result<Vec<Request>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {REQUEST_COLUMNS} FROM requests WHERE issue_key = ?1 ORDER BY seq"
+        "SELECT {REQUEST_COLUMNS} FROM requests WHERE issue_id = ?1 ORDER BY seq"
     ))?;
-    let rows = stmt.query_map([issue_key], request_from_row)?;
+    let rows = stmt.query_map([issue], request_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -709,29 +734,18 @@ mod legacy_request_tests {
     use rusqlite::{params, Connection};
     use serde_json::{json, Value};
 
-    use super::super::{migrate, SqliteStore, DECISIONS_VERSION, MIGRATIONS};
+    use super::super::{migrate, SqliteStore, DECISIONS_VERSION};
     use crate::events;
     use crate::store::{RequestFilter, Store};
 
     /// A database as the version before decisions left it: old requests rows
     /// and the old events they were projected from.
     fn before_decisions(log: &[(&str, &str, Value)], rows: &[Value]) -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
-        )
-        .unwrap();
-        for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < DECISIONS_VERSION) {
-            conn.execute_batch(sql).unwrap();
-            conn.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
-                [version],
-            )
-            .unwrap();
-        }
+        let conn = SqliteStore::before_version(DECISIONS_VERSION);
         for (n, (actor, kind, payload)) in log.iter().enumerate() {
             conn.execute(
-                "INSERT INTO events (at, actor, kind, issue_key, payload) VALUES (?1, ?2, ?3, 'ZIR-1', ?4)",
+                "INSERT INTO events (at, actor, kind, scope, issue_key, payload)
+                 VALUES (?1, ?2, ?3, 'p_zir', 'ZIR-1', ?4)",
                 params![(n as i64 + 1) * 10, actor, kind, payload.to_string()],
             )
             .unwrap();

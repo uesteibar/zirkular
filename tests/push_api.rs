@@ -696,7 +696,7 @@ async fn a_mention_reaches_the_phone_and_reading_it_clears_it_there() {
     client.state.send_pushes().await.unwrap();
 
     let show = json!({
-        "v": 1, "type": "show", "issue": issue, "title": "Ship push", "count": 1,
+        "v": 1, "type": "show", "issue": issue, "workspace": "zirkular", "title": "Ship push", "count": 1,
         "alert": true,
         "newest": {"kind": "mention", "actor": "Bo", "text": "Look, @Ada"},
         "open": {"issue": issue},
@@ -716,7 +716,7 @@ async fn a_mention_reaches_the_phone_and_reading_it_clears_it_there() {
     service.answer_next(410);
     client.state.send_pushes().await.unwrap();
 
-    let clear = json!({"v": 1, "type": "clear", "issue": issue});
+    let clear = json!({"v": 1, "type": "clear", "issue": issue, "workspace": "zirkular"});
     assert_eq!(
         service.opened(&receiver),
         [("high".to_string(), show), ("normal".to_string(), clear)]

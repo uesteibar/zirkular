@@ -13,7 +13,7 @@ use crate::events::{
     self, Delta, EpicDeleted, IssueDeleted, IssueSlice, IssueUpdated, ProjectDeleted,
     ProjectRestored, RequestReopened,
 };
-use crate::model::{Epic, Event, Project, RequestState};
+use crate::model::{Epic, Event, IssueId, Project, RequestState};
 use crate::store::Tx;
 
 /// How long a delete or an answer can be undone.
@@ -42,10 +42,16 @@ fn too_old(what: &str) -> Error {
 
 pub(super) fn restore_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> Result<Decision> {
     let what = format!("issue {key}");
-    if tx.issue(key)?.is_some() {
+    let workspace = &who.place()?.id;
+    if tx.issue_in(workspace, key)?.is_some() {
         return Err(Error::Conflict(format!("{what} is not deleted")));
     }
-    let about = |e: &Event| e.issue_key.as_deref() == Some(key);
+    // The issue is gone, its project is not: together they say which it was.
+    let prefix = key.rsplit_once('-').map_or("", |(prefix, _)| prefix);
+    let id = tx
+        .project_by_key(workspace, prefix)?
+        .map(|project| IssueId::new(&project.id, key));
+    let about = |e: &Event| id.is_some() && e.issue == id;
     let deleted = undoable(
         tx,
         now,
@@ -58,7 +64,7 @@ pub(super) fn restore_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> 
     let project = find_project(tx, &slice.issue.project_id)?;
     let slice = fitted(tx, &project, *slice, None)?;
     Ok(Decision {
-        events: vec![who.event_on(now, events::ISSUE_RESTORED, Some(key), &slice)?],
+        events: vec![who.event_on(now, events::ISSUE_RESTORED, id.as_ref(), &slice)?],
         ..Decision::default()
     })
 }
@@ -92,9 +98,8 @@ pub(super) fn restore_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Re
     };
     let mut events = vec![who.event(now, events::EPIC_RESTORED, &epic)?];
     for key in &deleted.keys {
-        let rejoins = tx
-            .issue(key)?
-            .is_some_and(|i| i.project_id == epic.project_id && i.epic_id.is_none());
+        let issue = IssueId::new(&epic.project_id, key);
+        let rejoins = tx.issue(&issue)?.is_some_and(|i| i.epic_id.is_none());
         if rejoins {
             let update = IssueUpdated {
                 epic: Some(Delta {
@@ -103,7 +108,7 @@ pub(super) fn restore_epic(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Re
                 }),
                 ..IssueUpdated::default()
             };
-            events.push(who.event_on(now, events::ISSUE_UPDATED, Some(key), &update)?);
+            events.push(who.event_on(now, events::ISSUE_UPDATED, Some(&issue), &update)?);
         }
     }
     Ok(Decision {
@@ -202,11 +207,12 @@ fn fitted(
             issue.rank = first_rank(tx, &issue.project_id, issue.status)?;
         }
         let issue = issue.clone();
-        slice.links = links::allowed(tx, &issue, std::mem::take(&mut slice.links))?;
+        slice.links = links::allowed(tx, project, &issue, std::mem::take(&mut slice.links))?;
     }
     let mut mentions = vec![];
     for mention in std::mem::take(&mut slice.mentions) {
-        if present(tx, &coming, &mention.row.from)? && present(tx, &coming, &mention.row.to)? {
+        let ends = [&mention.row.from, &mention.row.to];
+        if present(tx, project, &coming, ends[0])? && present(tx, project, &coming, ends[1])? {
             mentions.push(mention);
         }
     }
@@ -215,8 +221,13 @@ fn fitted(
 }
 
 /// Whether an issue is there once the restore is done.
-fn present(tx: &mut dyn Tx, coming: &BTreeSet<String>, key: &str) -> Result<bool> {
-    Ok(coming.contains(key) || tx.issue(key)?.is_some())
+fn present(
+    tx: &mut dyn Tx,
+    project: &Project,
+    coming: &BTreeSet<String>,
+    key: &str,
+) -> Result<bool> {
+    Ok(coming.contains(key) || tx.issue_in(&project.workspace_id, key)?.is_some())
 }
 
 /// The human who answered takes the answer back, within the window: the
@@ -257,7 +268,7 @@ pub(super) fn reopen_request(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
         events: vec![who.event_on(
             now,
             events::REQUEST_REOPENED,
-            Some(&request.issue_key),
+            Some(&request.issue_id),
             &payload,
         )?],
         ..Decision::default()
@@ -268,6 +279,7 @@ pub(super) fn reopen_request(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
 mod tests {
     use super::super::fixtures::{hashed, payload_id, Team, T0};
     use super::RESTORE_WINDOW_MS;
+    use crate::apply::fixtures::ByKey;
     use crate::model::{
         Actor, AgentAccess, AnswerDraft, Block, BlockValue, Command, IssueDraft, IssuePatch,
         LinkRef, Relation, RequestState,
@@ -275,7 +287,12 @@ mod tests {
     use crate::store::Store;
 
     fn second_issue(team: &Team) -> String {
-        let project_id = team.store.issue(&team.issue).unwrap().unwrap().project_id;
+        let project_id = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap()
+            .project_id;
         let events = team
             .run(
                 &team.human(),
@@ -350,19 +367,38 @@ mod tests {
         };
         team.run(&human, comment, T0).unwrap();
         ask_bo(&team);
-        let before = team.store.issue(&key).unwrap().unwrap();
+        let before = team.store.issue(&team.store.id_of(&key)).unwrap().unwrap();
 
         team.run(&human, Command::DeleteIssue { key: key.clone() }, T0 + 1)
             .unwrap();
         let restore = || Command::RestoreIssue { key: key.clone() };
         team.run(&team.agent(), restore(), T0 + 2).unwrap();
 
-        assert_eq!(team.store.issue(&key).unwrap(), Some(before));
-        assert_eq!(team.store.comments(&key).unwrap().len(), 1);
-        assert_eq!(team.store.issue_requests(&key).unwrap().len(), 1);
-        assert_eq!(team.store.issue(&other).unwrap().unwrap().key, other);
         assert_eq!(
-            crate::store::Store::issue_links(&team.store, &other)
+            team.store.issue(&team.store.id_of(&key)).unwrap(),
+            Some(before)
+        );
+        assert_eq!(
+            team.store.comments(&team.store.id_of(&key)).unwrap().len(),
+            1
+        );
+        assert_eq!(
+            team.store
+                .issue_requests(&team.store.id_of(&key))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            team.store
+                .issue(&team.store.id_of(&other))
+                .unwrap()
+                .unwrap()
+                .key,
+            other
+        );
+        assert_eq!(
+            crate::store::Store::issue_links(&team.store, &team.store.id_of(&other))
                 .unwrap()
                 .len(),
             1
@@ -373,7 +409,7 @@ mod tests {
             .unwrap();
         let late = T0 + 4 + RESTORE_WINDOW_MS + 1;
         assert_eq!(team.refused(&human, restore(), late), "not_found");
-        assert_eq!(team.store.issue(&key).unwrap(), None);
+        assert_eq!(team.store.issue(&team.store.id_of(&key)).unwrap(), None);
     }
 
     #[test]
@@ -392,7 +428,7 @@ mod tests {
         };
         let original = post(None);
         post(Some(original));
-        let before = team.store.comments(&key).unwrap();
+        let before = team.store.comments(&team.store.id_of(&key)).unwrap();
         assert!(before[1].reply_to.is_some() && before[1].reply_to_author.is_some());
 
         team.run(&human, Command::DeleteIssue { key: key.clone() }, T0 + 1)
@@ -400,7 +436,10 @@ mod tests {
         team.run(&human, Command::RestoreIssue { key: key.clone() }, T0 + 2)
             .unwrap();
 
-        assert_eq!(team.store.comments(&key).unwrap(), before);
+        assert_eq!(
+            team.store.comments(&team.store.id_of(&key)).unwrap(),
+            before
+        );
     }
 
     #[test]
@@ -446,7 +485,12 @@ mod tests {
     fn a_deleted_epic_takes_back_its_issues_and_a_deleted_project_comes_back_with_them() {
         let team = Team::new();
         let human = team.human();
-        let project_id = team.store.issue(&team.issue).unwrap().unwrap().project_id;
+        let project_id = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap()
+            .project_id;
         let created = Command::CreateEpic {
             project_id: project_id.clone(),
             name: "Launch".into(),
@@ -467,7 +511,13 @@ mod tests {
             T0,
         )
         .unwrap();
-        let epic_of = || team.store.issue(&key).unwrap().unwrap().epic_id;
+        let epic_of = || {
+            team.store
+                .issue(&team.store.id_of(&key))
+                .unwrap()
+                .unwrap()
+                .epic_id
+        };
 
         let archive = Command::UpdateEpic {
             id: epic.clone(),
@@ -531,7 +581,12 @@ mod tests {
         let kim = Actor::Member(payload_id(&team.run(&Actor::System, join, T0).unwrap()[0]));
 
         let key = team.issue.clone();
-        let project_id = team.store.issue(&key).unwrap().unwrap().project_id;
+        let project_id = team
+            .store
+            .issue(&team.store.id_of(&key))
+            .unwrap()
+            .unwrap()
+            .project_id;
         let epic = Command::CreateEpic {
             project_id: project_id.clone(),
             name: "Launch".into(),
@@ -567,7 +622,12 @@ mod tests {
     fn a_restored_project_does_not_let_back_in_an_agent_who_left_the_workspace() {
         let team = Team::new();
         let human = team.human();
-        let project_id = team.store.issue(&team.issue).unwrap().unwrap().project_id;
+        let project_id = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap()
+            .project_id;
         let only_listed = Command::SetProjectAgentAccess {
             project_id: project_id.clone(),
             access: AgentAccess::Selected,

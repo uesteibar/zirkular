@@ -13,7 +13,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::workspaces::{mine, remove};
-use super::{changed, normalized_key, not_found, payload_id, query, written, Body, Params};
+use super::{
+    changed, normalized_key, not_found, payload_id, query, read_issue, written, Body, Params,
+};
 use crate::access;
 use crate::decision::visual_hint;
 use crate::error::{Error, Result};
@@ -391,7 +393,7 @@ async fn requests(
             Ok(store
                 .requests(&filter)?
                 .into_iter()
-                .filter(|r| !hidden.issue(&r.issue_key))
+                .filter(|r| !hidden.issue(&r.issue_id))
                 .collect::<Vec<_>>())
         })
         .await?,
@@ -599,9 +601,7 @@ async fn set_paused(me: Reader, state: AppState, key: String, paused: bool) -> R
         Command::ResumeIssue { key: key.clone() }
     };
     let events = state.apply(&me, command).await?;
-    let store = state.store.clone();
-    let issue =
-        blocking(move || store.issue(&key)?.ok_or_else(|| not_found("issue", &key))).await?;
+    let issue = read_issue(&state, &me, &key).await?;
     Ok(changed("issue", issue, &events))
 }
 

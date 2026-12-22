@@ -100,17 +100,73 @@ pub fn backfill(conn: &Connection, now: i64) -> Result<()> {
 /// After a rollback, an older binary wrote on this database without knowing
 /// workspaces. What it made goes to the only workspace there is. With more
 /// than one nobody can tell which, so it stays out of sight and the operator
-/// is told.
+/// is told. The rows it wrote name their issue by key alone: they get its id
+/// from the log.
 pub fn repair(conn: &Connection, now: i64) -> Result<()> {
     if let [only] = workspaces(conn)?.as_slice() {
-        return adopt(conn, &only.id, now);
-    }
-    if let Some(rows) = homeless(conn, now)? {
+        adopt(conn, &only.id, now)?;
+    } else if let Some(rows) = homeless(conn, now)? {
         tracing::warn!(
             "an older binary made these without a workspace, so nobody sees them until the operator assigns them to one: {rows}"
         );
     }
+    identify(conn)
+}
+
+/// The projections that name an issue by its id, and the column.
+const IDENTIFIED: &[(&str, &str)] = &[
+    ("comments", "issue_id"),
+    ("requests", "issue_id"),
+    ("issue_attachments", "issue_id"),
+    ("issue_labels", "issue_id"),
+    ("issue_pull_requests", "issue_id"),
+    ("involvement", "issue_id"),
+    ("inbox_marks", "issue_id"),
+    ("issue_links", "from_id"),
+    ("issue_mentions", "from_id"),
+];
+
+/// Give every row that names its issue only by key the id of that issue:
+/// after migration 30, and after an older binary wrote.
+fn identify(conn: &Connection) -> Result<()> {
+    // Not a projection: the newest event with that key says which issue.
+    conn.execute(
+        "UPDATE OR REPLACE push_issues SET issue_id =
+           (SELECT e.issue_id FROM events e
+            WHERE e.issue_key = push_issues.issue_key AND e.issue_id IS NOT NULL
+            ORDER BY e.seq DESC LIMIT 1)
+         WHERE issue_id IS NULL",
+        [],
+    )?;
+    conn.execute("DELETE FROM push_issues WHERE issue_id IS NULL", [])?;
+    for (table, column) in IDENTIFIED {
+        let missing: bool = conn.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE {column} IS NULL)"),
+            [],
+            |r| r.get(0),
+        )?;
+        if missing {
+            return super::rebuild(conn);
+        }
+    }
     Ok(())
+}
+
+/// Whether a project of the workspace ever had this key, deleted ones
+/// included. One in no workspace counts everywhere: it may still land here.
+pub fn project_key_used(conn: &Connection, workspace_id: &str, key: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(
+        "SELECT e.workspace_id FROM events e
+         WHERE e.kind = ?1 AND json_extract(e.payload, '$.key') = ?2",
+    )?;
+    let mut rows = stmt.query(params![events::PROJECT_CREATED, key])?;
+    while let Some(row) = rows.next()? {
+        let of: Option<String> = row.get(0)?;
+        if of.is_none_or(|of| of == workspace_id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Put everything and everybody without a workspace in this one.
@@ -282,7 +338,7 @@ fn append(
             at,
             actor: SYSTEM_ACTOR.into(),
             kind: kind.into(),
-            issue_key: None,
+            issue: None,
             payload: serde_json::to_value(payload)?,
             workspace_id: Some(workspace_id.into()),
         },
@@ -295,28 +351,21 @@ mod tests {
     use rusqlite::{params, Connection};
     use serde_json::{json, Value};
 
-    use super::super::{SqliteStore, MIGRATIONS};
+    use super::super::SqliteStore;
+    use super::IDENTIFIED;
+    use crate::apply::fixtures::{ByKey, Team, T0};
+    use crate::model::{
+        Actor, Block, Command, InboxMark, IssueDraft, IssuePatch, LinkRef, Relation,
+    };
+    use crate::push::notify;
     use crate::store::Store;
 
-    /// The last version without workspaces.
-    const BEFORE: i64 = 28;
+    /// The version that brought workspaces.
+    const WORKSPACES_VERSION: i64 = 29;
 
     /// A database as the version before workspaces left it, empty.
     fn before_workspaces() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
-        )
-        .unwrap();
-        for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= BEFORE) {
-            conn.execute_batch(sql).unwrap();
-            conn.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
-                [version],
-            )
-            .unwrap();
-        }
-        conn
+        SqliteStore::before_version(WORKSPACES_VERSION)
     }
 
     fn event(conn: &Connection, at: i64, actor: &str, kind: &str, scope: Option<&str>, p: &Value) {
@@ -394,6 +443,9 @@ mod tests {
     fn text(conn: &Connection, sql: &str) -> String {
         conn.query_row(sql, [], |r| r.get(0)).unwrap()
     }
+
+    /// What the busy issue has none of.
+    const UNUSED: &[&str] = &["issue_attachments"];
 
     /// How many rows and events should be in the only workspace and are not.
     const HOMELESS: &str = "SELECT CAST(count(*) AS TEXT) FROM (
@@ -478,6 +530,98 @@ mod tests {
         let events = count(&store.conn(), "events");
         let store = restarted(store);
         assert_eq!(count(&store.conn(), "events"), events, "once is enough");
+    }
+
+    /// An issue with something of every kind that names an issue.
+    fn busy_issue() -> Team {
+        let team = Team::new();
+        let (ana, bo) = (team.human(), Actor::Member(team.bo.clone()));
+        let run = |actor: &Actor, command| team.run(actor, command, T0 + 1).unwrap();
+        run(&ana, Command::CreateLabel { name: "bug".into() });
+        run(
+            &ana,
+            Command::CreateIssue(IssueDraft {
+                project_id: team.project().id,
+                title: "Second".into(),
+                description: Some(format!("Like {}", team.issue)),
+                labels: vec!["bug".into()],
+                ..IssueDraft::default()
+            }),
+        );
+        let link = LinkRef {
+            relation: Relation::Relates,
+            key: "TST-2".into(),
+        };
+        run(
+            &ana,
+            Command::UpdateIssue {
+                key: team.issue.clone(),
+                patch: IssuePatch {
+                    add_links: vec![link],
+                    pull_requests_add: vec!["https://github.com/a/b/pull/1".into()],
+                    ..IssuePatch::default()
+                },
+            },
+        );
+        run(
+            &bo,
+            Command::CreateComment {
+                issue_key: team.issue.clone(),
+                body: format!("@{{{}}} see TST-2", team.ana),
+                attachments: vec![],
+                reply_to: None,
+            },
+        );
+        let ask = Command::CreateRequest {
+            issue_key: team.issue.clone(),
+            to: team.ana.clone(),
+            title: "Which?".into(),
+            app: None,
+            blocks: vec![Block::FreeText {
+                id: String::new(),
+                label: None,
+                placeholder: None,
+                optional: false,
+            }],
+        };
+        run(&team.agent(), ask);
+        let head = team.store.head_seq().unwrap();
+        let marks = vec![InboxMark::asked(&team.issue, head - 1, 0)];
+        run(&ana, Command::MarkInbox { marks });
+        notify::step(&team.store, T0 + 2).unwrap();
+        team
+    }
+
+    #[test]
+    fn a_row_that_names_its_issue_by_key_alone_gets_its_id_at_the_next_start() {
+        let mut team = busy_issue();
+        let ids = |conn: &Connection| -> Vec<Vec<Vec<String>>> {
+            (IDENTIFIED.iter().chain(&[("push_issues", "issue_id")]))
+                .map(|(table, id)| rows(conn, &format!("SELECT {id} FROM {table} ORDER BY 1")))
+                .collect()
+        };
+        let named = ids(&team.store.conn());
+        let seen = team.store.snapshot().unwrap();
+        for (table, column) in IDENTIFIED {
+            // As the migration leaves them, and an older binary writes them.
+            let cleared = team
+                .store
+                .conn()
+                .execute(&format!("UPDATE {table} SET {column} = NULL"), [])
+                .unwrap();
+            assert!(cleared > 0 || UNUSED.contains(table), "nothing in {table}");
+        }
+        team.store
+            .raw_exec_for_tests("UPDATE push_issues SET issue_id = NULL")
+            .unwrap();
+
+        team.store = restarted(team.store);
+
+        assert_eq!(ids(&team.store.conn()), named);
+        assert_eq!(team.store.snapshot().unwrap(), seen);
+        let issue = team.store.id_of(&team.issue);
+        assert_eq!(team.store.issue_links(&issue).unwrap().len(), 1);
+        assert_eq!(team.store.issue_mentions(&issue).unwrap().len(), 1);
     }
 
     #[test]

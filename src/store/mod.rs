@@ -8,8 +8,8 @@ use crate::attachments::{Attachment, Files};
 use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
-    Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
-    Label, LaneEntry, Member, MemberId, Membership, Mention, MyWorkspace, NewEvent,
+    Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueId,
+    IssueLink, Label, LaneEntry, Member, MemberId, Membership, Mention, MyWorkspace, NewEvent,
     NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Project,
     ProjectId, PushIssue, PushSubscription, Recurrence, Request, RequestState, Status, Workspace,
     WorkspaceId,
@@ -32,28 +32,30 @@ pub trait Tx {
     /// Every live project of a workspace, personal ones too.
     fn workspace_projects(&mut self, workspace_id: &str) -> Result<Vec<Project>>;
     fn project_by_id(&mut self, id: &str) -> Result<Option<Project>>;
-    fn project_by_key(&mut self, key: &str) -> Result<Option<Project>>;
-    /// Whether a project ever had this key, deleted ones included.
-    fn project_key_used(&mut self, key: &str) -> Result<bool>;
+    /// Keys and labels belong to a workspace: a lookup by one always says which.
+    fn project_by_key(&mut self, workspace_id: &str, key: &str) -> Result<Option<Project>>;
+    /// Whether a project of the workspace ever had this key, deleted ones included.
+    fn project_key_used(&mut self, workspace_id: &str, key: &str) -> Result<bool>;
     fn project_issue_count(&mut self, project_id: &str) -> Result<i64>;
     fn epic(&mut self, id: &str) -> Result<Option<Epic>>;
     /// Keys of the issues in an epic, in creation order.
     fn epic_issue_keys(&mut self, epic_id: &str) -> Result<Vec<String>>;
     /// The stored spelling of a label name, matched without regard to case.
-    fn label(&mut self, name: &str) -> Result<Option<Label>>;
-    fn issue(&mut self, key: &str) -> Result<Option<Issue>>;
+    fn label(&mut self, workspace_id: &str, name: &str) -> Result<Option<Label>>;
+    fn issue(&mut self, id: &IssueId) -> Result<Option<Issue>>;
+    fn issue_in(&mut self, workspace_id: &str, key: &str) -> Result<Option<Issue>>;
     /// Issues in board order, as `Store::issues`.
     fn issues_where(&mut self, filter: &IssueFilter) -> Result<Vec<Issue>>;
     /// The links an issue is in, either way round.
-    fn issue_links(&mut self, key: &str) -> Result<Vec<IssueLink>>;
+    fn issue_links(&mut self, id: &IssueId) -> Result<Vec<IssueLink>>;
     fn comment(&mut self, id: &str) -> Result<Option<Comment>>;
     fn issue_file(&mut self, id: &str) -> Result<Option<IssueFile>>;
     /// A file uploaded before its issue exists, whoever uploaded it.
     fn pending_file(&mut self, id: &str) -> Result<Option<PendingFile>>;
     /// The files of an issue, in the order they were added.
-    fn issue_attachments(&mut self, key: &str) -> Result<Vec<IssueFile>>;
+    fn issue_attachments(&mut self, id: &IssueId) -> Result<Vec<IssueFile>>;
     /// The issue and everything that hangs off it, as a delete takes it.
-    fn issue_slice(&mut self, key: &str) -> Result<Option<IssueSlice>>;
+    fn issue_slice(&mut self, id: &IssueId) -> Result<Option<IssueSlice>>;
     /// The epics of a project, oldest first.
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>>;
     /// A recurrence that is not deleted, in a project that is not deleted.
@@ -112,7 +114,7 @@ pub trait Store: Send + Sync + 'static {
 
     fn projects(&self) -> Result<Vec<Project>>;
     fn project_by_id(&self, id: &str) -> Result<Option<Project>>;
-    fn project_by_key(&self, key: &str) -> Result<Option<Project>>;
+    fn project_by_key(&self, workspace_id: &str, key: &str) -> Result<Option<Project>>;
     /// Epics of one project, or of all of them.
     fn epics(&self, project_id: Option<&str>) -> Result<Vec<Epic>>;
     fn epic(&self, id: &str) -> Result<Option<Epic>>;
@@ -123,28 +125,30 @@ pub trait Store: Send + Sync + 'static {
     fn recurrences(&self, project_id: Option<&str>) -> Result<Vec<Recurrence>>;
     fn labels(&self) -> Result<Vec<Label>>;
 
-    fn issue(&self, key: &str) -> Result<Option<Issue>>;
+    fn issue(&self, id: &IssueId) -> Result<Option<Issue>>;
+    /// The issue with this key in a workspace.
+    fn issue_in(&self, workspace_id: &str, key: &str) -> Result<Option<Issue>>;
     /// The links an issue is in, either way round.
-    fn issue_links(&self, key: &str) -> Result<Vec<IssueLink>>;
+    fn issue_links(&self, id: &IssueId) -> Result<Vec<IssueLink>>;
     /// The places that name this issue, oldest first.
-    fn issue_mentions(&self, key: &str) -> Result<Vec<Mention>>;
+    fn issue_mentions(&self, id: &IssueId) -> Result<Vec<Mention>>;
     /// In board order: by project, then status, then rank.
     fn issues(&self, filter: &IssueFilter) -> Result<Vec<Issue>>;
     fn request(&self, id: &str) -> Result<Option<Request>>;
     /// In the order they were asked.
     fn requests(&self, filter: &RequestFilter) -> Result<Vec<Request>>;
     /// Requests of one issue, in the order they were asked.
-    fn issue_requests(&self, issue_key: &str) -> Result<Vec<Request>>;
+    fn issue_requests(&self, id: &IssueId) -> Result<Vec<Request>>;
     /// A one-time code of this kind, found by the hash of its plaintext.
     fn code(&self, kind: CodeKind, code_hash: &str) -> Result<Option<Code>>;
     /// Every code ever issued, oldest first, with its hash.
     fn codes(&self) -> Result<Vec<(String, Code)>>;
     /// Comments of an issue in the order they were written.
-    fn comments(&self, issue_key: &str) -> Result<Vec<Comment>>;
+    fn comments(&self, id: &IssueId) -> Result<Vec<Comment>>;
     /// One attachment's metadata, if it is on a live issue.
     fn issue_file(&self, id: &str) -> Result<Option<IssueFile>>;
     /// Files of an issue in the order they were added.
-    fn issue_files(&self, issue_key: &str) -> Result<Vec<IssueFile>>;
+    fn issue_files(&self, id: &IssueId) -> Result<Vec<IssueFile>>;
     /// A file uploaded before its issue exists, whoever uploaded it.
     fn pending_file(&self, id: &str) -> Result<Option<PendingFile>>;
     fn add_pending_file(&self, file: &PendingFile) -> Result<()>;
@@ -157,7 +161,7 @@ pub trait Store: Send + Sync + 'static {
     /// could still bring back.
     fn kept_hashes(&self, since: i64) -> Result<std::collections::HashSet<String>>;
     /// What happened to an issue, oldest first. Reordering is left out.
-    fn issue_history(&self, issue_key: &str) -> Result<Vec<Event>>;
+    fn issue_history(&self, id: &IssueId) -> Result<Vec<Event>>;
 
     /// The sequence number of the last event, 0 for an empty log.
     fn head_seq(&self) -> Result<i64>;
@@ -166,10 +170,10 @@ pub trait Store: Send + Sync + 'static {
     /// What `member` has open on `issue` up to `through`, oldest first: the
     /// pending requests to them and their unread, unarchived Inbox
     /// notifications. Nothing when they cannot see the issue.
-    fn open_items(&self, member: &str, issue: &str, through: i64) -> Result<Vec<OpenItem>>;
+    fn open_items(&self, member: &str, issue: &IssueId, through: i64) -> Result<Vec<OpenItem>>;
     /// The last event the push notifier has read.
     fn push_cursor(&self) -> Result<i64>;
-    fn push_issue(&self, member: &str, issue: &str) -> Result<Option<PushIssue>>;
+    fn push_issue(&self, member: &str, issue: &IssueId) -> Result<Option<PushIssue>>;
     /// The push notifier's rows with something open.
     fn open_push_issues(&self) -> Result<Vec<PushIssue>>;
     /// Keeps the rows and moves the cursor to `cursor`, together.
@@ -189,6 +193,8 @@ pub trait Store: Send + Sync + 'static {
     fn members_in(&self, viewer: Viewer) -> Result<Vec<Member>>;
     /// What `viewer` may not see (nothing for the system actor).
     fn hidden_in(&self, viewer: Viewer) -> Result<Hidden>;
+    /// The workspace of a project, a deleted one included.
+    fn workspace_of_project(&self, id: &str) -> Result<Option<WorkspaceId>>;
     /// Events with `seq > after` that `viewer` may see, and the cursor to read
     /// on from, which also passes the ones they may not.
     fn events_after_in(
@@ -331,7 +337,6 @@ impl<'a> Viewer<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hidden {
     pub project_ids: std::collections::HashSet<ProjectId>,
-    pub project_keys: std::collections::HashSet<String>,
     pub member_ids: std::collections::HashSet<MemberId>,
 }
 
@@ -344,10 +349,10 @@ impl Hidden {
         self.member_ids.contains(id)
     }
 
-    /// Whether an issue key (`ANA-3`) is in a hidden project.
-    pub fn issue(&self, key: &str) -> bool {
-        key.rsplit_once('-')
-            .is_some_and(|(project, _)| self.project_keys.contains(project))
+    /// Whether an issue is in a hidden project. An id nobody filled in is
+    /// hidden too.
+    pub fn issue(&self, id: &IssueId) -> bool {
+        id.project().is_empty() || self.project(id.project())
     }
 }
 
@@ -402,8 +407,8 @@ pub struct IssueFilter {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParentFilter {
-    /// The sub-issues of this issue key.
-    Of(String),
+    /// The sub-issues of this issue.
+    Of(IssueId),
     /// Only issues that are no one's sub-issue.
     TopLevel,
 }

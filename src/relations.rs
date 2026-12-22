@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::error::Result;
-use crate::model::{Issue, IssueLink, LinkKind, Status};
+use crate::model::{Issue, IssueId, IssueLink, LinkKind, Status};
 use crate::store::{Hidden, Store};
 
 /// Whether a blocker still holds: Done and Canceled both finish it.
@@ -30,8 +30,8 @@ struct Mentioned {
     at: i64,
 }
 
-fn reference(store: &dyn Store, key: &str) -> Result<Option<Ref>> {
-    Ok(store.issue(key)?.map(|i| Ref {
+fn reference(store: &dyn Store, id: &IssueId) -> Result<Option<Ref>> {
+    Ok(store.issue(id)?.map(|i| Ref {
         key: i.key,
         title: i.title,
         status: i.status,
@@ -42,7 +42,7 @@ fn reference(store: &dyn Store, key: &str) -> Result<Option<Ref>> {
 fn others(
     store: &dyn Store,
     links: &[IssueLink],
-    issue: &str,
+    issue: &IssueId,
     kind: LinkKind,
     from_here: bool,
 ) -> Result<Vec<Ref>> {
@@ -53,8 +53,8 @@ fn others(
         } else {
             (&link.to, &link.from)
         };
-        if mine == issue {
-            found.extend(reference(store, other)?);
+        if mine == issue.key() {
+            found.extend(reference(store, &issue.beside(other))?);
         }
     }
     found.sort_by(|a, b| a.key.cmp(&b.key));
@@ -66,17 +66,17 @@ fn others(
 /// its page. An issue in a personal project the reader cannot see is not
 /// named as a mention (links never leave their project, so none can lead there).
 pub fn view(store: &dyn Store, issue: &Issue, hidden: &Hidden) -> Result<Value> {
-    let key = issue.key.as_str();
-    let links = store.issue_links(key)?;
-    let parent = others(store, &links, key, LinkKind::Parent, true)?.pop();
-    let blocked_by = others(store, &links, key, LinkKind::Blocks, false)?;
-    let mut related = others(store, &links, key, LinkKind::Relates, true)?;
-    related.extend(others(store, &links, key, LinkKind::Relates, false)?);
-    let mut duplicate_of = others(store, &links, key, LinkKind::DuplicateOf, true)?;
-    duplicate_of.extend(others(store, &links, key, LinkKind::DuplicateOf, false)?);
+    let id = &issue.id();
+    let links = store.issue_links(id)?;
+    let parent = others(store, &links, id, LinkKind::Parent, true)?.pop();
+    let blocked_by = others(store, &links, id, LinkKind::Blocks, false)?;
+    let mut related = others(store, &links, id, LinkKind::Relates, true)?;
+    related.extend(others(store, &links, id, LinkKind::Relates, false)?);
+    let mut duplicate_of = others(store, &links, id, LinkKind::DuplicateOf, true)?;
+    duplicate_of.extend(others(store, &links, id, LinkKind::DuplicateOf, false)?);
     let mut mentioned_in = vec![];
-    for m in store.issue_mentions(key)? {
-        if let Some(from) = store.issue(&m.from)?.filter(|i| !hidden.issue(&i.key)) {
+    for m in store.issue_mentions(id)? {
+        if let Some(from) = store.issue(&m.from_id)?.filter(|i| !hidden.issue(&i.id())) {
             mentioned_in.push(Mentioned {
                 key: from.key,
                 title: from.title,
@@ -88,8 +88,8 @@ pub fn view(store: &dyn Store, issue: &Issue, hidden: &Hidden) -> Result<Value> 
     }
     Ok(json!({
         "parent": parent,
-        "sub_issues": others(store, &links, key, LinkKind::Parent, false)?,
-        "blocks": others(store, &links, key, LinkKind::Blocks, true)?,
+        "sub_issues": others(store, &links, id, LinkKind::Parent, false)?,
+        "blocks": others(store, &links, id, LinkKind::Blocks, true)?,
         "blocked": blocked_by.iter().any(|b| is_open(b.status)),
         "blocked_by": blocked_by,
         "related": related,

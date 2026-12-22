@@ -12,14 +12,14 @@
 //! what they had: `project.agent_removed`, while they are still in the
 //! workspace, and `workspace.member_removed`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::error::Result;
 use crate::events::{self, MEMBER_KINDS, PROJECT_KINDS};
-use crate::model::{Event, Member, NewEvent, SYSTEM_ACTOR};
+use crate::model::{Event, IssueId, Member, NewEvent, SYSTEM_ACTOR};
 use crate::store::{Hidden, Snapshot, Viewer};
 
 use super::append_event;
@@ -112,21 +112,30 @@ pub fn visible_events(reader: Reader) -> String {
     )
 }
 
+/// `EVENT_COLUMNS` of `events` aliased `e`, for a reader: the workspace is said
+/// for every event that has one, also when only its project says it.
+pub fn placed_event_columns() -> String {
+    super::EVENT_COLUMNS.replace(
+        "workspace_id",
+        &format!(
+            "COALESCE(e.workspace_id,
+                      (SELECT p.workspace_id FROM {ALL_PROJECTS} p WHERE p.id = e.scope))"
+        ),
+    )
+}
+
 /// The project an event is about, if it is about one.
 pub fn scope_of(
     conn: &Connection,
     kind: &str,
-    issue_key: Option<&str>,
+    issue: Option<&IssueId>,
     payload: &Value,
 ) -> Result<Option<String>> {
     let text = |field: &str| payload.get(field).and_then(Value::as_str);
     Ok(if kind.starts_with(PROJECT_KINDS) {
         text("id").map(str::to_string)
-    } else if let Some((prefix, _)) = issue_key.and_then(|k| k.rsplit_once('-')) {
-        conn.query_row("SELECT id FROM projects WHERE key = ?1", [prefix], |r| {
-            r.get(0)
-        })
-        .optional()?
+    } else if let Some(issue) = issue {
+        Some(issue.project().to_string())
     } else if let Some(id) = text("project_id") {
         Some(id.to_string())
     } else if kind == events::EPIC_UPDATED {
@@ -234,13 +243,11 @@ pub fn hidden_in(conn: &Connection, viewer: Viewer) -> Result<Hidden> {
     let mut hidden = Hidden::default();
     // Not `NOT`: with no workspace the condition is null, and that hides too.
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, (SELECT key FROM projects live WHERE live.id = p.id)
-         FROM {ALL_PROJECTS} p WHERE {sees} IS NOT TRUE"
+        "SELECT id FROM {ALL_PROJECTS} WHERE {sees} IS NOT TRUE"
     ))?;
     let mut rows = stmt.query(who)?;
     while let Some(row) = rows.next()? {
         hidden.project_ids.insert(row.get(0)?);
-        hidden.project_keys.extend(row.get::<_, Option<String>>(1)?);
     }
     if !system {
         let mut stmt = conn.prepare(&format!(
@@ -302,7 +309,7 @@ pub fn events_after_in(
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(&format!(
         "SELECT {columns} FROM events e WHERE e.seq > ?1 AND {visible} ORDER BY e.seq LIMIT ?3",
-        columns = super::EVENT_COLUMNS,
+        columns = placed_event_columns(),
         visible = visible_events(Reader {
             member: 2,
             workspace: 4
@@ -338,19 +345,34 @@ pub fn snapshot_in(conn: &Connection, viewer: Viewer) -> Result<Snapshot> {
     snapshot.members = members_in(conn, viewer)?;
     snapshot.projects.retain(|p| !hidden.project(&p.id));
     snapshot.epics.retain(|e| !hidden.project(&e.project_id));
-    snapshot.issues.retain(|i| !hidden.issue(&i.key));
-    snapshot.comments.retain(|c| !hidden.issue(&c.issue_key));
-    snapshot.requests.retain(|r| !hidden.issue(&r.issue_key));
-    snapshot.files.retain(|a| !hidden.issue(&a.issue_key));
+    snapshot.issues.retain(|i| !hidden.project(&i.project_id));
+    snapshot.comments.retain(|c| !hidden.issue(&c.issue_id));
+    snapshot.requests.retain(|r| !hidden.issue(&r.issue_id));
+    snapshot.files.retain(|a| !hidden.issue(&a.issue_id));
     snapshot
         .recurrences
         .retain(|r| !hidden.project(&r.project_id));
     // Links stay inside one project, so one end says where both are. A mention
     // crosses projects: it is hidden when either end is.
-    snapshot.links.retain(|l| !hidden.issue(&l.from));
-    snapshot
-        .mentions
-        .retain(|m| !hidden.issue(&m.from) && !hidden.issue(&m.to));
+    snapshot.links.retain(|l| !hidden.project(&l.project_id));
+    // What is left of `projects` is what the viewer sees.
+    let place: HashMap<&str, &str> = snapshot
+        .projects
+        .iter()
+        .map(|p| (p.id.as_str(), p.workspace_id.as_str()))
+        .collect();
+    let seen: HashSet<(&str, &str)> = snapshot
+        .projects
+        .iter()
+        .map(|p| (p.workspace_id.as_str(), p.key.as_str()))
+        .collect();
+    snapshot.mentions.retain(|m| {
+        let to = m.to.rsplit_once('-').map(|(project, _)| project);
+        match (place.get(m.from_id.project()), to) {
+            (Some(workspace), Some(project)) => seen.contains(&(*workspace, project)),
+            _ => false,
+        }
+    });
     Ok(snapshot)
 }
 
@@ -376,7 +398,7 @@ pub fn backfill_personal_projects(conn: &Connection, now: i64) -> Result<()> {
                 at: now,
                 actor: id.clone(),
                 kind: events::PROJECT_CREATED.into(),
-                issue_key: None,
+                issue: None,
                 payload: serde_json::to_value(&payload)?,
             },
         )?;
@@ -557,82 +579,64 @@ mod tests {
         team
     }
 
-    /// The guard of migration 1 that keeps every event there.
-    const NO_DELETE: &str = "CREATE TRIGGER events_no_delete BEFORE DELETE ON events
-         BEGIN SELECT RAISE(ABORT, 'events are append-only'); END";
-
-    /// Put the database back as version 12 left it: no workspaces, no agent access mode, no
+    /// The team's database as version 12 left it: no workspaces, no agent access mode, no
     /// record of deleted projects, and no scope on events outside a personal project.
-    /// The decisions of migration 15 go too: the team asked nothing, so the old
-    /// requests table comes back empty.
-    fn back_to_version_12(store: &SqliteStore) {
-        store
-            .raw_exec_for_tests(&format!(
-                "DROP TABLE memberships;
-                 DROP TABLE workspaces;
-                 ALTER TABLE projects DROP COLUMN workspace_id;
-                 ALTER TABLE labels DROP COLUMN workspace_id;
-                 ALTER TABLE codes DROP COLUMN workspace_id;
-                 ALTER TABLE events DROP COLUMN workspace_id;
-                 DROP TRIGGER events_no_delete;
-                 DELETE FROM events WHERE kind LIKE 'workspace.%';
-                 {no_delete};
-                 DROP TABLE deleted_recurrences;
-                 DROP TABLE recurrences;
-                 DROP INDEX issues_recurrence;
-                 ALTER TABLE issues DROP COLUMN recurrence_id;
-                 ALTER TABLE issues DROP COLUMN occurrence_at;
-                 DROP TABLE attachments;
-                 DROP TABLE app_icons;
-                 DROP TABLE demo_tickets;
-                 DROP TABLE requests;
-                 CREATE TABLE requests (
-                   id TEXT PRIMARY KEY, seq INTEGER NOT NULL, issue_key TEXT NOT NULL,
-                   from_id TEXT NOT NULL, to_id TEXT NOT NULL,
-                   kind TEXT NOT NULL CHECK (kind IN ('question', 'choice', 'approval')),
-                   title TEXT NOT NULL, body TEXT NOT NULL,
-                   options TEXT NOT NULL CHECK (json_valid(options)),
-                   state TEXT NOT NULL CHECK (state IN ('pending', 'answered', 'withdrawn')),
-                   answer TEXT CHECK (answer IS NULL OR json_valid(answer)),
-                   created_at INTEGER NOT NULL,
-                   withdrawal TEXT CHECK (withdrawal IS NULL OR json_valid(withdrawal)));
-                 CREATE INDEX requests_issue ON requests(issue_key, seq);
-                 CREATE INDEX requests_to ON requests(to_id, state);
-                 DROP TRIGGER events_no_update;
-                 UPDATE events SET scope = NULL
-                   WHERE scope IS NOT NULL
-                     AND scope NOT IN (SELECT id FROM projects WHERE owner_id IS NOT NULL);
-                 {no_update};
-                 ALTER TABLE projects DROP COLUMN icon;
-                 ALTER TABLE projects DROP COLUMN agents_restricted;
-                 ALTER TABLE epics DROP COLUMN archived;
-                 ALTER TABLE comments DROP COLUMN reply_to;
-                 ALTER TABLE comments DROP COLUMN reply_to_author;
-                 DROP TABLE deleted_projects;
-                 DROP TABLE issue_attachments;
-                 DROP TABLE pending_files;
-                 DROP TABLE inbox_marks;
-                 DROP TABLE push_subscriptions;
-                 DROP TABLE push_issues;
-                 DROP TABLE push_cursor;
-                 DROP TABLE notification_settings;
-                 DROP TABLE devices;
-                 DROP TABLE pending_actions;
-                 DROP INDEX events_kind;
-                 DELETE FROM schema_migrations WHERE version > 12;",
-                no_update = super::NO_UPDATE,
-                no_delete = NO_DELETE,
-            ))
-            .unwrap();
+    /// Only the columns both versions have are copied. The team asked nothing, so
+    /// requests, whose table has another shape there, stay empty.
+    fn back_to_version_12(store: &SqliteStore) -> Connection {
+        let old = SqliteStore::before_version(13);
+        let new = store.conn();
+        let names = |conn: &Connection, sql: &str| -> Vec<String> {
+            let mut stmt = conn.prepare(sql).unwrap();
+            let names = stmt.query_map([], |r| r.get(0)).unwrap();
+            names.map(|n| n.unwrap()).collect()
+        };
+        let tables = names(
+            &old,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+               AND name NOT IN ('schema_migrations', 'requests')",
+        );
+        for table in tables {
+            let columns = format!("SELECT name FROM pragma_table_info('{table}')");
+            let kept = names(&new, &columns);
+            let mut shared = names(&old, &columns);
+            shared.retain(|c| kept.contains(c));
+            let list = shared.join(", ");
+            let holes = vec!["?"; shared.len()].join(", ");
+            let mut rows = new.prepare(&format!("SELECT {list} FROM {table}")).unwrap();
+            let mut rows = rows.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let values: Vec<rusqlite::types::Value> =
+                    (0..shared.len()).map(|i| row.get(i).unwrap()).collect();
+                old.execute(
+                    &format!("INSERT INTO {table} ({list}) VALUES ({holes})"),
+                    rusqlite::params_from_iter(values),
+                )
+                .unwrap();
+            }
+        }
+        old.execute_batch(&format!(
+            "DROP TRIGGER events_no_delete;
+             DELETE FROM events WHERE kind LIKE 'workspace.%';
+             DROP TRIGGER events_no_update;
+             UPDATE events SET scope = NULL
+               WHERE scope NOT IN (SELECT id FROM projects WHERE owner_id IS NOT NULL);
+             {no_update};
+             CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+               BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;",
+            no_update = super::NO_UPDATE,
+        ))
+        .unwrap();
+        old
     }
 
     #[test]
     fn after_the_upgrade_every_agent_still_sees_every_shared_project_and_its_events() {
         use crate::model::AgentAccess;
         let team = busy_team();
-        let store = &team.store;
-        back_to_version_12(store);
-        super::super::migrate(&mut store.conn()).unwrap();
+        let mut conn = back_to_version_12(&team.store);
+        super::super::migrate(&mut conn).unwrap();
+        let store = &SqliteStore::init(conn, crate::attachments::Files::memory()).unwrap();
 
         let personal: Vec<(String, String)> = store
             .projects()

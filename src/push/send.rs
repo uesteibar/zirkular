@@ -87,7 +87,7 @@ pub async fn deliver(push: &Push, policy: &Policy, jobs: Vec<Job>, now: i64) -> 
                     Outcome::Failed(why) => {
                         tracing::warn!(
                             "push {} to {} not sent: {why}",
-                            message.issue(),
+                            message.issue().as_str(),
                             subscription.id
                         );
                     }
@@ -173,12 +173,12 @@ fn encrypt_and_sign(
     };
     let urgency = match message {
         Message::Show(_) => URGENT,
-        Message::Clear(_) => NOT_URGENT,
+        Message::Clear { .. } => NOT_URGENT,
     };
     let mut headers = HeaderMap::new();
     headers.insert(TTL, HeaderValue::from_static(TTL_SECONDS));
     headers.insert(URGENCY, HeaderValue::from_static(urgency));
-    headers.insert(TOPIC, value(message.issue())?);
+    headers.insert(TOPIC, value(&message.topic())?);
     headers.insert(CONTENT_ENCODING, HeaderValue::from_static(AES128GCM));
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(OCTET_STREAM));
     headers.insert(
@@ -199,10 +199,13 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::model::IssueId;
     use crate::push::crypto::{Receiver, Vapid};
     use crate::push::payload::{Kind, Newest, Open, Show};
 
     const ISSUE: &str = "ZIR-12";
+    const PROJECT: &str = "p_1";
+    const WORKSPACE: &str = "home";
     const PATH: &str = "/wpush/v2/sub";
     const T0: i64 = 1_800_000_000_000;
 
@@ -289,7 +292,8 @@ mod tests {
 
     fn show() -> Message {
         Message::Show(Show {
-            issue: ISSUE.into(),
+            issue: IssueId::new(PROJECT, ISSUE),
+            workspace: WORKSPACE.into(),
             title: "Ship the push".into(),
             count: 1,
             alert: true,
@@ -322,7 +326,7 @@ mod tests {
         let [got] = service.received().try_into().unwrap();
         assert_eq!(header(&got, "ttl"), "86400");
         assert_eq!(header(&got, "urgency"), "high");
-        assert_eq!(header(&got, "topic"), ISSUE);
+        assert_eq!(header(&got, "topic"), show().topic());
         assert_eq!(header(&got, "content-encoding"), "aes128gcm");
         let authorization = header(&got, "authorization");
         assert!(authorization.starts_with("vapid t="), "{authorization}");
@@ -340,7 +344,10 @@ mod tests {
         let (push, policy) = quick();
         let receiver = Receiver::generate();
         let sub = subscription("pb_1", &endpoint, &receiver);
-        let clear = Message::Clear(ISSUE.into());
+        let clear = Message::Clear {
+            issue: IssueId::new(PROJECT, ISSUE),
+            workspace: WORKSPACE.into(),
+        };
         let jobs = vec![
             Job {
                 subscription: sub.clone(),

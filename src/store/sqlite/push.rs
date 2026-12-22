@@ -5,8 +5,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::error::Result;
 use crate::model::{
-    NewPushSubscription, NotificationKind, NotificationSettings, OpenItem, OpenItemKind, PushIssue,
-    PushSubscription, RequestState,
+    IssueId, NewPushSubscription, NotificationKind, NotificationSettings, OpenItem, OpenItemKind,
+    PushIssue, PushSubscription, RequestState,
 };
 use crate::store::Viewer;
 
@@ -177,7 +177,7 @@ pub fn settings(conn: &Connection, member_id: &str) -> Result<NotificationSettin
 pub fn open_items(
     conn: &Connection,
     member: &str,
-    issue: &str,
+    issue: &IssueId,
     through: i64,
 ) -> Result<Vec<OpenItem>> {
     if super::scope::hidden_in(conn, Viewer::everywhere(member))?.issue(issue) {
@@ -185,7 +185,7 @@ pub fn open_items(
     }
     let mut stmt = conn.prepare(
         "SELECT seq, id, from_id, title FROM requests
-         WHERE to_id = ?1 AND issue_key = ?2 AND state = ?3 AND seq <= ?4",
+         WHERE to_id = ?1 AND issue_id = ?2 AND state = ?3 AND seq <= ?4",
     )?;
     let requests = stmt.query_map(
         params![member, issue, RequestState::Pending.as_str(), through],
@@ -231,12 +231,12 @@ pub fn cursor(conn: &Connection) -> Result<i64> {
 }
 
 const ISSUE_COLUMNS: &str =
-    "member_id, issue_key, count, newest_seq, due, showing, shown_at, shown_seq";
+    "member_id, issue_id, count, newest_seq, due, showing, shown_at, shown_seq";
 
 fn issue_from_row(r: &Row) -> rusqlite::Result<PushIssue> {
     Ok(PushIssue {
         member_id: r.get(0)?,
-        issue_key: r.get(1)?,
+        issue_id: r.get(1)?,
         count: r.get(2)?,
         newest_seq: r.get(3)?,
         due: r.get(4)?,
@@ -246,11 +246,11 @@ fn issue_from_row(r: &Row) -> rusqlite::Result<PushIssue> {
     })
 }
 
-pub fn issue(conn: &Connection, member: &str, issue: &str) -> Result<Option<PushIssue>> {
+pub fn issue(conn: &Connection, member: &str, issue: &IssueId) -> Result<Option<PushIssue>> {
     Ok(conn
         .query_row(
             &format!(
-                "SELECT {ISSUE_COLUMNS} FROM push_issues WHERE member_id = ?1 AND issue_key = ?2"
+                "SELECT {ISSUE_COLUMNS} FROM push_issues WHERE member_id = ?1 AND issue_id = ?2"
             ),
             params![member, issue],
             issue_from_row,
@@ -260,7 +260,7 @@ pub fn issue(conn: &Connection, member: &str, issue: &str) -> Result<Option<Push
 
 pub fn open_issues(conn: &Connection) -> Result<Vec<PushIssue>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {ISSUE_COLUMNS} FROM push_issues WHERE count > 0 ORDER BY member_id, issue_key"
+        "SELECT {ISSUE_COLUMNS} FROM push_issues WHERE count > 0 ORDER BY member_id, issue_id"
     ))?;
     let rows = stmt.query_map([], issue_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -272,15 +272,20 @@ pub fn save(conn: &Connection, rows: &[PushIssue], cursor: i64) -> Result<()> {
     for row in rows {
         conn.execute(
             &format!(
-                "INSERT INTO push_issues ({ISSUE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT (member_id, issue_key) DO UPDATE SET
+                "INSERT INTO push_issues
+                   (member_id, issue_key, issue_id, count, newest_seq, due, showing, shown_at,
+                    shown_seq)
+                 VALUES (?1, {}, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT (member_id, issue_id) DO UPDATE SET
                    count = excluded.count, newest_seq = excluded.newest_seq,
                    due = excluded.due, showing = excluded.showing, shown_at = excluded.shown_at,
-                   shown_seq = excluded.shown_seq"
+                   shown_seq = excluded.shown_seq",
+                super::project::key_once("push_issues")
             ),
             params![
                 row.member_id,
-                row.issue_key,
+                row.issue_id.key(),
+                row.issue_id,
                 row.count,
                 row.newest_seq,
                 row.due,

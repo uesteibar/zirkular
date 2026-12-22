@@ -962,6 +962,7 @@ pub fn seed_demo(store: &SqliteStore, now: i64) -> Result<Seeded> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apply::fixtures::ByKey;
     use crate::model::{Member, RequestState};
     use crate::store::RequestFilter;
 
@@ -1006,7 +1007,10 @@ mod tests {
     fn every_issue_ends_as_the_prototype_has_it() {
         let (store, _) = seeded();
         for item in &RAW {
-            let issue = store.issue(&seeded_key(item)).unwrap().unwrap();
+            let issue = store
+                .issue(&store.id_of(&seeded_key(item)))
+                .unwrap()
+                .unwrap();
             assert_eq!(issue.title, item.title);
             assert_eq!(issue.status, item.status, "{}", item.title);
             let assignee = issue
@@ -1026,7 +1030,7 @@ mod tests {
     fn mentions_name_the_created_members() {
         let (store, _) = seeded();
         let forge = member(&store, "Forge");
-        let comments = store.comments("ZIR-12").unwrap();
+        let comments = store.comments(&store.id_of("ZIR-12")).unwrap();
         let mentioning: Vec<_> = comments.iter().filter(|c| !c.mentions.is_empty()).collect();
         assert_eq!(mentioning.len(), 1);
         assert_eq!(mentioning[0].mentions, vec![forge.id.clone()]);
@@ -1038,7 +1042,10 @@ mod tests {
     fn lanes_keep_the_prototype_order() {
         let (store, _) = seeded();
         for (_, key, _) in PROJECTS {
-            let project = store.project_by_key(key).unwrap().unwrap();
+            let project = store
+                .project_by_id(store.id_of(&format!("{key}-1")).project())
+                .unwrap()
+                .unwrap();
             for status in Status::ALL {
                 let expected: Vec<String> = RAW
                     .iter()
@@ -1066,7 +1073,7 @@ mod tests {
     #[test]
     fn history_is_backdated_from_now() {
         let (store, _) = seeded();
-        let issue = store.issue("ZIR-12").unwrap().unwrap();
+        let issue = store.issue(&store.id_of("ZIR-12")).unwrap().unwrap();
         assert_eq!(issue.created_at, NOW - 2880 * MINUTE_MS);
         // The latest thing on it is request r1, asked 24 minutes ago.
         assert_eq!(issue.updated_at, NOW - 24 * MINUTE_MS);
@@ -1138,7 +1145,7 @@ mod tests {
     fn zir_9_is_paused_by_unai_180_minutes_ago() {
         let (store, report) = seeded();
         assert_eq!(report.paused, 1);
-        let issue = store.issue("ZIR-9").unwrap().unwrap();
+        let issue = store.issue(&store.id_of("ZIR-9")).unwrap().unwrap();
         assert_eq!(issue.paused_by, Some(member(&store, "Unai Esteibar").id));
         assert_eq!(issue.paused_at, Some(NOW - 180 * MINUTE_MS));
     }

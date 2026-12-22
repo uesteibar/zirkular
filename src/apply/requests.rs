@@ -55,7 +55,7 @@ pub(super) fn create_request(
     app: Option<&App>,
     blocks: &[Block],
 ) -> Result<Decision> {
-    let issue = find_issue(tx, issue_key)?;
+    let issue = find_issue(tx, who, issue_key)?;
     let to = resolve_addressee(tx, to)?;
     let title = title_field(title)?;
     let blocks = decision::checked_blocks(blocks.to_vec())?;
@@ -70,7 +70,7 @@ pub(super) fn create_request(
         blocks,
     };
     Ok(Decision {
-        events: vec![who.event_on(now, events::REQUEST_CREATED, Some(&issue.key), &payload)?],
+        events: vec![who.event_on(now, events::REQUEST_CREATED, Some(&issue.id()), &payload)?],
         ..Decision::default()
     })
 }
@@ -138,7 +138,7 @@ pub(super) fn answered_event(
     who.event_on(
         now,
         events::REQUEST_ANSWERED,
-        Some(&request.issue_key),
+        Some(&request.issue_id),
         payload,
     )
 }
@@ -184,7 +184,7 @@ pub(super) fn resolve_request(
         events: vec![who.event_on(
             now,
             events::REQUEST_RESOLVED,
-            Some(&request.issue_key),
+            Some(&request.issue_id),
             &payload,
         )?],
         ..Decision::default()
@@ -201,7 +201,7 @@ pub(super) fn set_paused(
     paused: bool,
 ) -> Result<Decision> {
     who.require_human()?;
-    let issue = find_issue(tx, key)?;
+    let issue = find_issue(tx, who, key)?;
     if issue.paused_at.is_some() == paused {
         return Ok(Decision::default());
     }
@@ -211,13 +211,14 @@ pub(super) fn set_paused(
         events::ISSUE_RESUMED
     };
     Ok(Decision {
-        events: vec![who.event_on(now, kind, Some(&issue.key), &IssuePaused {})?],
+        events: vec![who.event_on(now, kind, Some(&issue.id()), &IssuePaused {})?],
         ..Decision::default()
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::apply::fixtures::ByKey;
     use serde_json::{json, Value};
 
     use super::super::fixtures::{payload_id, Team, T0};
@@ -306,7 +307,13 @@ mod tests {
         assert_eq!(request.issue_key, team.issue);
         assert_eq!(request.blocks.len(), 2);
         assert_eq!(request.blocks[1].answer_id(), Some("choice"));
-        assert_eq!(team.store.issue_requests(&team.issue).unwrap().len(), 1);
+        assert_eq!(
+            team.store
+                .issue_requests(&team.store.id_of(&team.issue))
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -720,13 +727,21 @@ mod tests {
                 .len(),
             1
         );
-        let issue = team.store.issue(&team.issue).unwrap().unwrap();
+        let issue = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap();
         assert_eq!(issue.paused_by, Some(team.ana.clone()));
         assert_eq!(issue.paused_at, Some(T0 + 1));
         assert!(team.run(&team.human(), pause, T0 + 2).unwrap().is_empty());
 
         team.run(&team.human(), resume.clone(), T0 + 3).unwrap();
-        let issue = team.store.issue(&team.issue).unwrap().unwrap();
+        let issue = team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .unwrap();
         assert_eq!((issue.paused_by, issue.paused_at), (None, None));
         assert!(team.run(&team.human(), resume, T0 + 4).unwrap().is_empty());
     }
@@ -756,7 +771,11 @@ mod tests {
 
         assert!(team.store.request(&id).unwrap().is_none());
         assert_eq!(inbox(), 0);
-        assert!(team.store.issue(&team.issue).unwrap().is_none());
+        assert!(team
+            .store
+            .issue(&team.store.id_of(&team.issue))
+            .unwrap()
+            .is_none());
     }
 
     #[test]

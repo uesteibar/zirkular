@@ -14,8 +14,8 @@ use crate::events::{
     WorkspaceUpdated,
 };
 use crate::model::{
-    AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, Recurrence,
-    RequestState, Withdrawal,
+    AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, IssueId,
+    Recurrence, RequestState, Withdrawal,
 };
 
 /// Projection tables, children before parents, so they can be cleared in order.
@@ -209,8 +209,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             ] {
                 conn.execute(
                     &format!(
-                        "DELETE FROM {table} WHERE issue_key IN
-                           (SELECT key FROM issues WHERE project_id = ?1)"
+                        "DELETE FROM {table} WHERE issue_id IN
+                           (SELECT id FROM issues WHERE project_id = ?1)"
                     ),
                     params![p.id],
                 )?;
@@ -278,8 +278,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 params![RequestState::Pending.as_str(), p.id],
             )?;
             conn.execute(
-                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
-                params![event.at, issue_key(event)?],
+                "UPDATE issues SET updated_at = ?1 WHERE id = ?2",
+                params![event.at, issue_id(event)?],
             )?;
         }
         events::EPIC_CREATED => {
@@ -328,8 +328,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             insert_recurrence(conn, &p.recurrence, counts_from)?;
             if let Some(key) = &p.from_issue {
                 conn.execute(
-                    "UPDATE issues SET recurrence_id = ?1 WHERE key = ?2",
-                    params![p.recurrence.id, key],
+                    "UPDATE issues SET recurrence_id = ?1 WHERE id = ?2",
+                    params![p.recurrence.id, IssueId::new(&p.recurrence.project_id, key)],
                 )?;
             }
         }
@@ -371,13 +371,13 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         }
         events::ISSUE_CREATED => {
             let p: IssueCreated = serde_json::from_value(event.payload.clone())?;
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             conn.execute(
                 "INSERT INTO issues (key, project_id, number, epic_id, title, description,
                    status, assignee_id, due_date, complexity, rank, creator_id, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
                 params![
-                    key,
+                    id.key(),
                     p.project_id,
                     p.number,
                     p.epic_id,
@@ -396,15 +396,15 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 "UPDATE projects SET next_number = MAX(next_number, ?1 + 1) WHERE id = ?2",
                 params![p.number, p.project_id],
             )?;
-            set_labels(conn, key, &p.labels)?;
-            involve_permanently(conn, key, &event.actor, event.seq)?;
+            set_labels(conn, id, &p.labels)?;
+            involve_permanently(conn, id, &event.actor, event.seq)?;
             if let Some(assignee) = &p.assignee_id {
-                open_assignment(conn, key, assignee, event.seq)?;
+                open_assignment(conn, id, assignee, event.seq)?;
             }
             if let Some(recurrence) = &p.recurrence_id {
                 conn.execute(
-                    "UPDATE issues SET recurrence_id = ?1, occurrence_at = ?2 WHERE key = ?3",
-                    params![recurrence, p.occurrence_at, key],
+                    "UPDATE issues SET recurrence_id = ?1, occurrence_at = ?2 WHERE id = ?3",
+                    params![recurrence, p.occurrence_at, id],
                 )?;
                 // The period is taken for good, even if this copy is deleted later.
                 conn.execute(
@@ -415,37 +415,37 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         }
         events::ISSUE_UPDATED => {
             let p: IssueUpdated = serde_json::from_value(event.payload.clone())?;
-            project_issue_updated(conn, issue_key(event)?, event, &p)?;
+            project_issue_updated(conn, issue_id(event)?, event, &p)?;
         }
         // Reordering is not an edit, so `updated_at` stays as it is.
         events::ISSUE_RANKED => {
             let p: IssueRanked = serde_json::from_value(event.payload.clone())?;
             conn.execute(
-                "UPDATE issues SET rank = ?1 WHERE key = ?2",
-                params![p.rank, issue_key(event)?],
+                "UPDATE issues SET rank = ?1 WHERE id = ?2",
+                params![p.rank, issue_id(event)?],
             )?;
         }
         events::ISSUE_PAUSED => {
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             conn.execute(
-                "UPDATE issues SET paused_by = ?1, paused_at = ?2, updated_at = ?2 WHERE key = ?3",
-                params![event.actor, event.at, key],
+                "UPDATE issues SET paused_by = ?1, paused_at = ?2, updated_at = ?2 WHERE id = ?3",
+                params![event.actor, event.at, id],
             )?;
         }
         events::ISSUE_RESUMED => {
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             conn.execute(
-                "UPDATE issues SET paused_by = NULL, paused_at = NULL, updated_at = ?1 WHERE key = ?2",
-                params![event.at, key],
+                "UPDATE issues SET paused_by = NULL, paused_at = NULL, updated_at = ?1 WHERE id = ?2",
+                params![event.at, id],
             )?;
         }
         // A claim is not an edit: `updated_at` stays, like a reorder.
         events::ISSUE_CLAIMED => {
             let p: IssueClaimed = serde_json::from_value(event.payload.clone())?;
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             conn.execute(
                 "UPDATE issues SET claim_member = ?1, claim_session = ?2, claim_label = ?3,
-                   claim_expires_at = ?4, claim_at = ?5, claim_url = ?6 WHERE key = ?7",
+                   claim_expires_at = ?4, claim_at = ?5, claim_url = ?6 WHERE id = ?7",
                 params![
                     &p.member,
                     &p.session,
@@ -453,24 +453,24 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     p.expires_at,
                     event.at,
                     &p.url,
-                    key
+                    id
                 ],
             )?;
-            involve_permanently(conn, key, &p.member, event.seq)?;
+            involve_permanently(conn, id, &p.member, event.seq)?;
         }
         events::ISSUE_RELEASED => {
             conn.execute(
                 "UPDATE issues SET claim_member = NULL, claim_session = NULL, claim_label = NULL,
-                   claim_expires_at = NULL, claim_at = NULL, claim_url = NULL WHERE key = ?1",
-                params![issue_key(event)?],
+                   claim_expires_at = NULL, claim_at = NULL, claim_url = NULL WHERE id = ?1",
+                params![issue_id(event)?],
             )?;
         }
         // The log keeps the issue. `involvement` stays too: it only serves the
         // feed, and unread earlier events of the issue must still reach whoever
         // was involved. The number stays taken in `projects.next_number`.
         events::ISSUE_DELETED => {
-            let key = issue_key(event)?;
-            links::forget_issue(conn, key)?;
+            let id = issue_id(event)?;
+            links::forget_issue(conn, id)?;
             for table in [
                 "requests",
                 "issue_attachments",
@@ -479,41 +479,43 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 "issue_pull_requests",
             ] {
                 conn.execute(
-                    &format!("DELETE FROM {table} WHERE issue_key = ?1"),
-                    params![key],
+                    &format!("DELETE FROM {table} WHERE issue_id = ?1"),
+                    params![id],
                 )?;
             }
-            conn.execute("DELETE FROM issues WHERE key = ?1", params![key])?;
+            conn.execute("DELETE FROM issues WHERE id = ?1", params![id])?;
         }
         events::REQUEST_CREATED => {
             let p: RequestCreated = serde_json::from_value(event.payload.clone())?;
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             conn.execute(
                 "INSERT INTO requests
-                   (id, seq, issue_key, from_id, to_id, title, app, blocks, state, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                   (id, seq, issue_key, from_id, to_id, title, app, blocks, state, created_at,
+                    issue_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     p.id,
                     event.seq,
-                    key,
+                    id.key(),
                     event.actor,
                     p.to,
                     p.title,
                     p.app.as_ref().map(serde_json::to_string).transpose()?,
                     serde_json::to_string(&p.blocks)?,
                     RequestState::Pending.as_str(),
-                    event.at
+                    event.at,
+                    id
                 ],
             )?;
             conn.execute(
-                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
-                params![event.at, key],
+                "UPDATE issues SET updated_at = ?1 WHERE id = ?2",
+                params![event.at, id],
             )?;
-            involve_permanently(conn, key, &event.actor, event.seq)?;
+            involve_permanently(conn, id, &event.actor, event.seq)?;
         }
         events::REQUEST_ANSWERED => {
             let p: RequestAnswered = serde_json::from_value(event.payload.clone())?;
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             let answer = Answer {
                 draft: labelled(conn, &p.id, p.answer)?,
                 via: None,
@@ -530,13 +532,13 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 ],
             )?;
             conn.execute(
-                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
-                params![event.at, key],
+                "UPDATE issues SET updated_at = ?1 WHERE id = ?2",
+                params![event.at, id],
             )?;
         }
         events::REQUEST_RESOLVED => {
             let p: RequestResolved = serde_json::from_value(event.payload.clone())?;
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             match (p.outcome, p.answer) {
                 (ResolveOutcome::AnsweredElsewhere, Some(draft)) => {
                     let answer = Answer {
@@ -572,50 +574,52 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 }
             }
             conn.execute(
-                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
-                params![event.at, key],
+                "UPDATE issues SET updated_at = ?1 WHERE id = ?2",
+                params![event.at, id],
             )?;
         }
         // Nothing to show or change in the issue: the run was already saved.
         // The members it mentions are involved from here on, as with a comment.
         events::ISSUE_TEXT_SETTLED => {
             let p: TextSettled = serde_json::from_value(event.payload.clone())?;
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             for member in &p.mentions {
-                involve_permanently(conn, key, member, event.seq)?;
+                involve_permanently(conn, id, member, event.seq)?;
             }
         }
         events::COMMENT_CREATED => {
             let p: CommentCreated = serde_json::from_value(event.payload.clone())?;
-            let key = issue_key(event)?;
+            let id = issue_id(event)?;
             conn.execute(
                 "INSERT INTO comments
-                   (id, seq, issue_key, author_id, body, mentions, at, reply_to, reply_to_author)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                   (id, seq, issue_key, author_id, body, mentions, at, reply_to, reply_to_author,
+                    issue_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     p.id,
                     event.seq,
-                    key,
+                    id.key(),
                     event.actor,
                     p.body,
                     serde_json::to_string(&p.mentions)?,
                     event.at,
                     p.reply_to,
-                    p.reply_to_author
+                    p.reply_to_author,
+                    id
                 ],
             )?;
             conn.execute(
-                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
-                params![event.at, key],
+                "UPDATE issues SET updated_at = ?1 WHERE id = ?2",
+                params![event.at, id],
             )?;
-            involve_permanently(conn, key, &event.actor, event.seq)?;
+            involve_permanently(conn, id, &event.actor, event.seq)?;
             for member in &p.mentions {
-                involve_permanently(conn, key, member, event.seq)?;
+                involve_permanently(conn, id, member, event.seq)?;
             }
-            for id in &p.attachments {
+            for file in &p.attachments {
                 conn.execute(
-                    "UPDATE issue_attachments SET comment_id = ?1 WHERE id = ?2 AND issue_key = ?3",
-                    params![p.id, id, key],
+                    "UPDATE issue_attachments SET comment_id = ?1 WHERE id = ?2 AND issue_id = ?3",
+                    params![p.id, file, id],
                 )?;
             }
         }
@@ -624,19 +628,20 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         // so a restored file sorts where it came back, not where it began.
         events::FILE_ADDED | events::FILE_RESTORED => {
             let a: IssueFile = serde_json::from_value(event.payload.clone())?;
-            insert_attachment(conn, event.seq, &a)?;
+            let id = issue_id(event)?;
+            insert_attachment(conn, id, event.seq, &a)?;
             conn.execute(
-                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
-                params![event.at, a.issue_key],
+                "UPDATE issues SET updated_at = ?1 WHERE id = ?2",
+                params![event.at, id],
             )?;
-            involve_permanently(conn, &a.issue_key, &event.actor, event.seq)?;
+            involve_permanently(conn, id, &event.actor, event.seq)?;
         }
         events::FILE_REMOVED => {
             let a: IssueFile = serde_json::from_value(event.payload.clone())?;
             conn.execute("DELETE FROM issue_attachments WHERE id = ?1", params![a.id])?;
             conn.execute(
-                "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
-                params![event.at, a.issue_key],
+                "UPDATE issues SET updated_at = ?1 WHERE id = ?2",
+                params![event.at, issue_id(event)?],
             )?;
         }
         events::NOTIFICATIONS_UPDATED => {
@@ -649,13 +654,26 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         events::INBOX_MARKED => {
             let p: InboxMarked = serde_json::from_value(event.payload.clone())?;
             for m in p.marks {
+                let Some(id) = marked_issue(conn, event, &m.issue_key)? else {
+                    continue;
+                };
                 conn.execute(
-                    "INSERT INTO inbox_marks (member_id, issue_key, read_through, archived_through)
-                     VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT (member_id, issue_key) DO UPDATE
-                       SET read_through = excluded.read_through,
-                           archived_through = excluded.archived_through",
-                    params![event.actor, m.issue_key, m.read_through, m.archived_through],
+                    &format!(
+                        "INSERT INTO inbox_marks
+                           (member_id, issue_key, read_through, archived_through, issue_id)
+                         VALUES (?1, {key}, ?4, ?5, ?3)
+                         ON CONFLICT (member_id, issue_id) DO UPDATE
+                           SET read_through = excluded.read_through,
+                               archived_through = excluded.archived_through",
+                        key = key_once("inbox_marks")
+                    ),
+                    params![
+                        event.actor,
+                        m.issue_key,
+                        id,
+                        m.read_through,
+                        m.archived_through
+                    ],
                 )?;
             }
         }
@@ -668,75 +686,106 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
     Ok(())
 }
 
-fn issue_key(event: &Event) -> Result<&str> {
+pub(super) fn issue_id(event: &Event) -> Result<&IssueId> {
     event
-        .issue_key
-        .as_deref()
-        .ok_or_else(|| Error::Internal(format!("event {} has no issue key", event.seq)))
+        .issue
+        .as_ref()
+        .ok_or_else(|| Error::Internal(format!("event {} says no issue", event.seq)))
+}
+
+/// The key a row of member `?1` about the issue `?3` keeps beside its id: null
+/// when another workspace already has a row of theirs with this key. An older
+/// binary keeps one row per member and key.
+pub(super) fn key_once(table: &str) -> String {
+    format!(
+        "(CASE WHEN EXISTS (SELECT 1 FROM {table} o WHERE o.member_id = ?1 AND o.issue_key = ?2
+                              AND o.issue_id IS NOT ?3)
+            THEN NULL ELSE ?2 END)"
+    )
+}
+
+/// The issue a mark names by key, in the workspace of the event. An older
+/// binary says none: then the key must name one project alone.
+fn marked_issue(conn: &Connection, event: &Event, key: &str) -> Result<Option<IssueId>> {
+    let Some((project, _)) = key.rsplit_once('-') else {
+        return Ok(None);
+    };
+    let found = conn
+        .prepare(
+            "SELECT id FROM projects WHERE key = ?1 AND (?2 IS NULL OR workspace_id = ?2) LIMIT 2",
+        )?
+        .query_map(params![project, event.workspace_id], |r| {
+            r.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(match found.as_slice() {
+        [only] => Some(IssueId::new(only, key)),
+        _ => None,
+    })
 }
 
 fn project_issue_updated(
     conn: &Connection,
-    key: &str,
+    id: &IssueId,
     event: &Event,
     p: &IssueUpdated,
 ) -> Result<()> {
     conn.execute(
-        "UPDATE issues SET updated_at = ?1 WHERE key = ?2",
-        params![event.at, key],
+        "UPDATE issues SET updated_at = ?1 WHERE id = ?2",
+        params![event.at, id],
     )?;
     if let Some(d) = &p.title {
         conn.execute(
-            "UPDATE issues SET title = ?1 WHERE key = ?2",
-            params![d.to, key],
+            "UPDATE issues SET title = ?1 WHERE id = ?2",
+            params![d.to, id],
         )?;
     }
     if let Some(d) = &p.description {
         conn.execute(
-            "UPDATE issues SET description = ?1 WHERE key = ?2",
-            params![d.to, key],
+            "UPDATE issues SET description = ?1 WHERE id = ?2",
+            params![d.to, id],
         )?;
     }
     if let Some(d) = &p.status {
         conn.execute(
-            "UPDATE issues SET status = ?1 WHERE key = ?2",
-            params![d.to.as_str(), key],
+            "UPDATE issues SET status = ?1 WHERE id = ?2",
+            params![d.to.as_str(), id],
         )?;
     }
     if let Some(d) = &p.epic {
         conn.execute(
-            "UPDATE issues SET epic_id = ?1 WHERE key = ?2",
-            params![d.to, key],
+            "UPDATE issues SET epic_id = ?1 WHERE id = ?2",
+            params![d.to, id],
         )?;
     }
     if let Some(d) = &p.due_date {
         conn.execute(
-            "UPDATE issues SET due_date = ?1 WHERE key = ?2",
-            params![d.to, key],
+            "UPDATE issues SET due_date = ?1 WHERE id = ?2",
+            params![d.to, id],
         )?;
     }
     if let Some(d) = &p.complexity {
         conn.execute(
-            "UPDATE issues SET complexity = ?1 WHERE key = ?2",
-            params![d.to.map(Complexity::as_str), key],
+            "UPDATE issues SET complexity = ?1 WHERE id = ?2",
+            params![d.to.map(Complexity::as_str), id],
         )?;
     }
     if let Some(d) = &p.labels {
-        set_labels(conn, key, &d.to)?;
+        set_labels(conn, id, &d.to)?;
     }
     if let Some(d) = &p.pull_requests {
-        set_pull_requests(conn, key, &d.to)?;
+        set_pull_requests(conn, id, &d.to)?;
     }
     if let Some(d) = &p.assignee {
         conn.execute(
-            "UPDATE issues SET assignee_id = ?1 WHERE key = ?2",
-            params![d.to, key],
+            "UPDATE issues SET assignee_id = ?1 WHERE id = ?2",
+            params![d.to, id],
         )?;
         if let Some(previous) = &d.from {
-            close_assignment(conn, key, previous, event.seq)?;
+            close_assignment(conn, id, previous, event.seq)?;
         }
         if let Some(next) = &d.to {
-            open_assignment(conn, key, next, event.seq)?;
+            open_assignment(conn, id, next, event.seq)?;
         }
     }
     Ok(())
@@ -889,35 +938,38 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
             i.occurrence_at
         ],
     )?;
-    set_labels(conn, &i.key, &i.labels)?;
-    set_pull_requests(conn, &i.key, &i.pull_requests)?;
+    let id = &i.id();
+    set_labels(conn, id, &i.labels)?;
+    set_pull_requests(conn, id, &i.pull_requests)?;
     for c in &slice.comments {
         conn.execute(
             "INSERT INTO comments
-               (id, seq, issue_key, author_id, body, mentions, at, reply_to, reply_to_author)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+               (id, seq, issue_key, author_id, body, mentions, at, reply_to, reply_to_author,
+                issue_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 c.row.id,
                 c.seq,
-                c.row.issue_key,
+                id.key(),
                 c.row.author_id,
                 c.row.body,
                 serde_json::to_string(&c.row.mentions)?,
                 c.row.at,
                 c.row.reply_to,
-                c.row.reply_to_author
+                c.row.reply_to_author,
+                id
             ],
         )?;
     }
     for r in &slice.requests {
         conn.execute(
             "INSERT INTO requests (id, seq, issue_key, from_id, to_id, title, app, blocks,
-               state, answer, created_at, withdrawal)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+               state, answer, created_at, withdrawal, issue_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 r.row.id,
                 r.seq,
-                r.row.issue_key,
+                id.key(),
                 r.row.from,
                 r.row.to,
                 r.row.title,
@@ -934,58 +986,60 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
                     .withdrawal
                     .as_ref()
                     .map(serde_json::to_string)
-                    .transpose()?
+                    .transpose()?,
+                id
             ],
         )?;
     }
     for a in &slice.files {
-        insert_attachment(conn, a.seq, &a.row)?;
+        insert_attachment(conn, id, a.seq, &a.row)?;
     }
-    links::restore(conn, &slice.links, &slice.mentions)?;
+    links::restore(conn, id, &slice.links, &slice.mentions)?;
     conn.execute(
         "UPDATE involvement SET until_seq = ?3
-         WHERE issue_key = ?1 AND reason = 'assignee' AND until_seq IS NULL AND member_id IS NOT ?2",
-        params![i.key, i.assignee_id, seq],
+         WHERE issue_id = ?1 AND reason = 'assignee' AND until_seq IS NULL AND member_id IS NOT ?2",
+        params![id, i.assignee_id, seq],
     )?;
     if let Some(assignee) = &i.assignee_id {
         conn.execute(
-            "INSERT INTO involvement (issue_key, member_id, reason, from_seq)
-             SELECT ?1, ?2, 'assignee', ?3
-             WHERE NOT EXISTS (SELECT 1 FROM involvement WHERE issue_key = ?1 AND member_id = ?2
+            "INSERT INTO involvement (issue_key, member_id, reason, from_seq, issue_id)
+             SELECT ?4, ?2, 'assignee', ?3, ?1
+             WHERE NOT EXISTS (SELECT 1 FROM involvement WHERE issue_id = ?1 AND member_id = ?2
                                  AND reason = 'assignee' AND until_seq IS NULL)",
-            params![i.key, assignee, seq],
+            params![id, assignee, seq, id.key()],
         )?;
     }
     Ok(())
 }
 
-fn insert_attachment(conn: &Connection, seq: i64, a: &IssueFile) -> Result<()> {
+fn insert_attachment(conn: &Connection, id: &IssueId, seq: i64, a: &IssueFile) -> Result<()> {
     conn.execute(
         "INSERT INTO issue_attachments
-           (id, seq, issue_key, comment_id, name, size, type, sha256, by_id, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+           (id, seq, issue_key, comment_id, name, size, type, sha256, by_id, at, issue_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             a.id,
             seq,
-            a.issue_key,
+            id.key(),
             a.comment_id,
             a.name,
             a.size,
             a.content_type,
             a.sha256,
             a.by,
-            a.at
+            a.at,
+            id
         ],
     )?;
     Ok(())
 }
 
-fn set_labels(conn: &Connection, key: &str, labels: &[String]) -> Result<()> {
-    conn.execute("DELETE FROM issue_labels WHERE issue_key = ?1", [key])?;
+fn set_labels(conn: &Connection, id: &IssueId, labels: &[String]) -> Result<()> {
+    conn.execute("DELETE FROM issue_labels WHERE issue_id = ?1", [id])?;
     for label in labels {
         conn.execute(
-            "INSERT INTO issue_labels (issue_key, label) VALUES (?1, ?2)",
-            params![key, label],
+            "INSERT INTO issue_labels (issue_key, label, issue_id) VALUES (?1, ?2, ?3)",
+            params![id.key(), label, id],
         )?;
     }
     Ok(())
@@ -1004,45 +1058,43 @@ fn labelled(conn: &Connection, id: &str, draft: AnswerDraft) -> Result<AnswerDra
     Ok(crate::decision::labelled(&blocks, draft))
 }
 
-fn set_pull_requests(conn: &Connection, key: &str, urls: &[String]) -> Result<()> {
-    conn.execute(
-        "DELETE FROM issue_pull_requests WHERE issue_key = ?1",
-        [key],
-    )?;
+fn set_pull_requests(conn: &Connection, id: &IssueId, urls: &[String]) -> Result<()> {
+    conn.execute("DELETE FROM issue_pull_requests WHERE issue_id = ?1", [id])?;
     for (position, url) in urls.iter().enumerate() {
         conn.execute(
-            "INSERT INTO issue_pull_requests (issue_key, position, url) VALUES (?1, ?2, ?3)",
-            params![key, position as i64, url],
+            "INSERT INTO issue_pull_requests (issue_key, position, url, issue_id)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![id.key(), position as i64, url, id],
         )?;
     }
     Ok(())
 }
 
 /// Created, commented, mentioned or claimed: involved from this event on, for good.
-fn involve_permanently(conn: &Connection, key: &str, member: &str, seq: i64) -> Result<()> {
+fn involve_permanently(conn: &Connection, id: &IssueId, member: &str, seq: i64) -> Result<()> {
     conn.execute(
-        "INSERT OR IGNORE INTO involvement (issue_key, member_id, reason, from_seq)
-         VALUES (?1, ?2, 'permanent', ?3)",
-        params![key, member, seq],
+        "INSERT OR IGNORE INTO involvement (issue_key, member_id, reason, from_seq, issue_id)
+         VALUES (?1, ?2, 'permanent', ?3, ?4)",
+        params![id.key(), member, seq, id],
     )?;
     Ok(())
 }
 
-fn open_assignment(conn: &Connection, key: &str, member: &str, seq: i64) -> Result<()> {
+fn open_assignment(conn: &Connection, id: &IssueId, member: &str, seq: i64) -> Result<()> {
     conn.execute(
-        "INSERT INTO involvement (issue_key, member_id, reason, from_seq)
-         VALUES (?1, ?2, 'assignee', ?3)",
-        params![key, member, seq],
+        "INSERT INTO involvement (issue_key, member_id, reason, from_seq, issue_id)
+         VALUES (?1, ?2, 'assignee', ?3, ?4)",
+        params![id.key(), member, seq, id],
     )?;
     Ok(())
 }
 
 /// The event that hands the issue on still belongs to the old assignee.
-fn close_assignment(conn: &Connection, key: &str, member: &str, seq: i64) -> Result<()> {
+fn close_assignment(conn: &Connection, id: &IssueId, member: &str, seq: i64) -> Result<()> {
     conn.execute(
         "UPDATE involvement SET until_seq = ?3
-         WHERE issue_key = ?1 AND member_id = ?2 AND reason = 'assignee' AND until_seq IS NULL",
-        params![key, member, seq],
+         WHERE issue_id = ?1 AND member_id = ?2 AND reason = 'assignee' AND until_seq IS NULL",
+        params![id, member, seq],
     )?;
     Ok(())
 }

@@ -6,11 +6,13 @@
 //! same project, never itself, one link between two issues, one level of
 //! sub-issues with one parent each, and no cycle of blockers.
 
-use super::tracker::find_issue;
+use super::tracker::{find_issue, find_project, no_issue};
 use super::Who;
 use crate::error::{Error, Result};
 use crate::events::{self, IssueLinkChanged, Kept};
-use crate::model::{Issue, IssueLink, IssuePatch, LinkKind, LinkRef, NewEvent, Relation, Status};
+use crate::model::{
+    Issue, IssueId, IssueLink, IssuePatch, LinkKind, LinkRef, NewEvent, Project, Relation, Status,
+};
 use crate::store::Tx;
 
 /// What the link part of an update decided.
@@ -21,16 +23,26 @@ pub(super) struct Planned {
     pub made_duplicate: bool,
 }
 
-/// The links as they will stand once the events decided so far are applied.
-struct Graph {
+/// The links of one project as they will stand once the events decided so far
+/// are applied.
+struct Graph<'a> {
+    project: &'a Project,
     removed: Vec<IssueLink>,
     added: Vec<IssueLink>,
 }
 
-impl Graph {
+impl<'a> Graph<'a> {
+    fn new(project: &'a Project) -> Self {
+        Self {
+            project,
+            removed: vec![],
+            added: vec![],
+        }
+    }
+
     fn of(&self, tx: &mut dyn Tx, key: &str) -> Result<Vec<IssueLink>> {
         let mut links: Vec<IssueLink> = tx
-            .issue_links(key)?
+            .issue_links(&IssueId::new(&self.project.id, key))?
             .into_iter()
             .filter(|l| !self.removed.contains(l))
             .collect();
@@ -66,8 +78,9 @@ impl Graph {
 }
 
 /// The link as `issue` names it, from `from` to `to`.
-fn resolved(issue: &str, r: &LinkRef) -> IssueLink {
-    let other = r.key.as_str();
+fn resolved(issue: &Issue, r: &LinkRef) -> IssueLink {
+    let project_id = issue.project_id.clone();
+    let (issue, other) = (issue.key.as_str(), r.key.as_str());
     let (kind, from, to) = match r.relation {
         Relation::Blocks => (LinkKind::Blocks, issue, other),
         Relation::BlockedBy => (LinkKind::Blocks, other, issue),
@@ -77,6 +90,7 @@ fn resolved(issue: &str, r: &LinkRef) -> IssueLink {
         Relation::SubIssue => (LinkKind::Parent, other, issue),
     };
     IssueLink {
+        project_id,
         kind,
         from: from.to_string(),
         to: to.to_string(),
@@ -98,7 +112,8 @@ fn event(who: &Who, now: i64, kind: &str, link: &IssueLink) -> Result<NewEvent> 
         from: link.from.clone(),
         to: link.to.clone(),
     };
-    who.event_on(now, kind, Some(&link.from), &payload)
+    let from = IssueId::new(&link.project_id, &link.from);
+    who.event_on(now, kind, Some(&from), &payload)
 }
 
 /// The events for the links `patch` removes and adds on `issue`. Removals come
@@ -112,12 +127,10 @@ pub(super) fn plan(
     patch: &IssuePatch,
 ) -> Result<Planned> {
     let mut planned = Planned::default();
-    let mut graph = Graph {
-        removed: vec![],
-        added: vec![],
-    };
+    let project = find_project(tx, &issue.project_id)?;
+    let mut graph = Graph::new(&project);
     for r in &patch.remove_links {
-        let wanted = resolved(&issue.key, r);
+        let wanted = resolved(issue, r);
         let found = graph
             .of(tx, &issue.key)?
             .into_iter()
@@ -131,7 +144,7 @@ pub(super) fn plan(
         }
     }
     for r in &patch.add_links {
-        let link = resolved(&issue.key, r);
+        let link = resolved(issue, r);
         if graph.of(tx, &issue.key)?.iter().any(|l| same(l, &link)) {
             continue;
         }
@@ -155,14 +168,14 @@ pub(super) fn parent_of_new(
     project_id: &str,
     parent: &str,
 ) -> Result<NewEvent> {
-    let parent = find_issue(tx, parent)?;
+    let parent = find_issue(tx, who, parent)?;
     if parent.project_id != project_id {
         return Err(Error::Invalid(
             "issues link only inside the same project".into(),
         ));
     }
     let parent_is_sub_issue = tx
-        .issue_links(&parent.key)?
+        .issue_links(&parent.id())?
         .iter()
         .any(|l| l.kind == LinkKind::Parent && l.from == parent.key);
     if parent_is_sub_issue {
@@ -172,6 +185,7 @@ pub(super) fn parent_of_new(
         )));
     }
     let link = IssueLink {
+        project_id: parent.project_id,
         kind: LinkKind::Parent,
         from: key.to_string(),
         to: parent.key,
@@ -188,7 +202,9 @@ fn check(tx: &mut dyn Tx, graph: &Graph, issue: &Issue, link: &IssueLink) -> Res
     } else {
         &link.from
     };
-    let other = find_issue(tx, other_key)?;
+    let other = tx
+        .issue_in(&graph.project.workspace_id, other_key)?
+        .ok_or_else(|| no_issue(other_key))?;
     if other.project_id != issue.project_id {
         return Err(Error::Invalid(
             "issues link only inside the same project".into(),
@@ -249,15 +265,15 @@ fn check(tx: &mut dyn Tx, graph: &Graph, issue: &Issue, link: &IssueLink) -> Res
 /// rules still allow with the ones taken before them.
 pub(super) fn allowed(
     tx: &mut dyn Tx,
+    project: &Project,
     issue: &Issue,
     candidates: Vec<Kept<IssueLink>>,
 ) -> Result<Vec<Kept<IssueLink>>> {
-    let mut graph = Graph {
-        removed: vec![],
-        added: vec![],
-    };
+    let mut graph = Graph::new(project);
     let mut kept = vec![];
-    for candidate in candidates {
+    for mut candidate in candidates {
+        // A payload does not say the project of a link.
+        candidate.row.project_id.clone_from(&project.id);
         match check(tx, &graph, issue, &candidate.row) {
             Ok(()) => {
                 graph.added.push(candidate.row.clone());
@@ -271,14 +287,12 @@ pub(super) fn allowed(
 }
 
 /// The sub-issues of an issue that are not finished.
-pub(super) fn open_sub_issues(tx: &mut dyn Tx, parent: &str) -> Result<Vec<Issue>> {
+pub(super) fn open_sub_issues(tx: &mut dyn Tx, parent: &IssueId) -> Result<Vec<Issue>> {
     let mut open = vec![];
     for link in tx.issue_links(parent)? {
-        if link.kind == LinkKind::Parent && link.to == parent {
-            let sub = find_issue(tx, &link.from)?;
-            if !matches!(sub.status, Status::Done | Status::Canceled) {
-                open.push(sub);
-            }
+        if link.kind == LinkKind::Parent && link.to == parent.key() {
+            let sub = tx.issue(&parent.beside(&link.from))?;
+            open.extend(sub.filter(|s| !matches!(s.status, Status::Done | Status::Canceled)));
         }
     }
     open.sort_by_key(|sub| sub.number);
@@ -287,6 +301,7 @@ pub(super) fn open_sub_issues(tx: &mut dyn Tx, parent: &str) -> Result<Vec<Issue
 
 #[cfg(test)]
 mod tests {
+    use crate::apply::fixtures::ByKey;
     use crate::apply::fixtures::{payload_id, Team, T0};
     use crate::events;
     use crate::model::{
@@ -318,7 +333,11 @@ mod tests {
     }
 
     fn project_id(t: &Team) -> String {
-        t.store.issue(&t.issue).unwrap().unwrap().project_id
+        t.store
+            .issue(&t.store.id_of(&t.issue))
+            .unwrap()
+            .unwrap()
+            .project_id
     }
 
     fn other_project(t: &Team) -> String {
@@ -377,7 +396,7 @@ mod tests {
     }
 
     fn status_of(t: &Team, key: &str) -> Status {
-        t.store.issue(key).unwrap().unwrap().status
+        t.store.issue(&t.store.id_of(key)).unwrap().unwrap().status
     }
 
     #[test]
@@ -396,7 +415,7 @@ mod tests {
         assert_eq!(events[0].issue_key.as_deref(), Some(t.issue.as_str()));
         let expected = (LinkKind::Blocks, t.issue.clone(), b.clone());
         for end in [&t.issue, &b] {
-            let links = t.store.issue_links(end).unwrap();
+            let links = t.store.issue_links(&t.store.id_of(end)).unwrap();
             assert_eq!(links.len(), 1);
             assert_eq!(
                 (links[0].kind, links[0].from.clone(), links[0].to.clone()),
@@ -410,7 +429,7 @@ mod tests {
         let t = Team::new();
         let b = new_issue(&t, &project_id(&t), None);
         add(&t, &b, Relation::BlockedBy, &t.issue).unwrap();
-        let links = t.store.issue_links(&b).unwrap();
+        let links = t.store.issue_links(&t.store.id_of(&b)).unwrap();
         assert_eq!(
             (links[0].kind, links[0].from.as_str()),
             (LinkKind::Blocks, t.issue.as_str())
@@ -453,7 +472,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(events[0].kind, events::ISSUE_UNLINKED);
-        assert!(t.store.issue_links(&b).unwrap().is_empty());
+        assert!(t.store.issue_links(&t.store.id_of(&b)).unwrap().is_empty());
     }
 
     #[test]
@@ -533,7 +552,10 @@ mod tests {
             "a second parent"
         );
         add(&t, &t.issue, Relation::SubIssue, &c).unwrap();
-        assert_eq!(t.store.issue_links(&t.issue).unwrap().len(), 2);
+        assert_eq!(
+            t.store.issue_links(&t.store.id_of(&t.issue)).unwrap().len(),
+            2
+        );
     }
 
     #[test]
@@ -546,7 +568,10 @@ mod tests {
 
         add(&t, &theirs, Relation::DuplicateOf, &t.issue).unwrap();
         assert_eq!(status_of(&t, &theirs), Status::Todo, "only the link");
-        assert_eq!(t.store.issue_links(&theirs).unwrap().len(), 1);
+        assert_eq!(
+            t.store.issue_links(&t.store.id_of(&theirs)).unwrap().len(),
+            1
+        );
     }
 
     #[test]
@@ -623,7 +648,7 @@ mod tests {
         let mut ranks: Vec<String> = subs
             .iter()
             .chain([&t.issue])
-            .map(|k| t.store.issue(k).unwrap().unwrap().rank)
+            .map(|k| t.store.issue(&t.store.id_of(k)).unwrap().unwrap().rank)
             .collect();
         ranks.sort();
         ranks.dedup();
@@ -645,11 +670,25 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(t.store.issue_mentions(&t.issue).unwrap().len(), 1);
+        assert_eq!(
+            t.store
+                .issue_mentions(&t.store.id_of(&t.issue))
+                .unwrap()
+                .len(),
+            1
+        );
         t.run(&t.human(), Command::DeleteIssue { key: b.clone() }, T0 + 20)
             .unwrap();
-        assert!(t.store.issue_links(&t.issue).unwrap().is_empty());
-        assert!(t.store.issue_mentions(&t.issue).unwrap().is_empty());
+        assert!(t
+            .store
+            .issue_links(&t.store.id_of(&t.issue))
+            .unwrap()
+            .is_empty());
+        assert!(t
+            .store
+            .issue_mentions(&t.store.id_of(&t.issue))
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -671,7 +710,7 @@ mod tests {
         };
 
         say(&b, &format!("Needs {} first, not {}.", t.issue, b));
-        let found = t.store.issue_mentions(&t.issue).unwrap();
+        let found = t.store.issue_mentions(&t.store.id_of(&t.issue)).unwrap();
         assert_eq!(
             (
                 found.len(),
@@ -681,7 +720,10 @@ mod tests {
             (1, b.as_str(), None)
         );
         assert!(
-            t.store.issue_mentions(&b).unwrap().is_empty(),
+            t.store
+                .issue_mentions(&t.store.id_of(&b))
+                .unwrap()
+                .is_empty(),
             "never itself"
         );
 
@@ -696,10 +738,16 @@ mod tests {
             T0 + 30,
         )
         .unwrap();
-        assert_eq!(t.store.issue_mentions(&t.issue).unwrap().len(), 2);
+        assert_eq!(
+            t.store
+                .issue_mentions(&t.store.id_of(&t.issue))
+                .unwrap()
+                .len(),
+            2
+        );
         assert!(t
             .store
-            .issue_mentions(&t.issue)
+            .issue_mentions(&t.store.id_of(&t.issue))
             .unwrap()
             .iter()
             .any(|m| m.from == c && m.comment_id.is_some()));
@@ -707,7 +755,7 @@ mod tests {
         say(&b, "No keys now");
         let left: Vec<String> = t
             .store
-            .issue_mentions(&t.issue)
+            .issue_mentions(&t.store.id_of(&t.issue))
             .unwrap()
             .into_iter()
             .map(|m| m.from)

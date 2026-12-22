@@ -38,13 +38,14 @@ Rules that no change may break. Each law has a property test in
     min and max, an edited draft), or the human's own words instead. Its asker (and nobody else) may
     instead record an answer given elsewhere (`request.resolved`, same fit, plus a
     non-empty `where`) or withdraw it. Only humans hear of that, no agent.
-11. **Keys.** Issue keys in a project are unique and never reused, also after
-    the issue is deleted. A deleted issue leaves no trace in any projection:
+11. **Keys.** Project and issue keys are unique inside a workspace and never
+    reused there, also after the project or issue is deleted; two workspaces
+    may have the same ones, and the same labels. A key in a command or a text
+    means the issue of that workspace, never another's. A deleted issue leaves no trace in any projection:
     no issue, comments, requests or inbox entry, and no event after
     `issue.deleted` refers to it until a restore (law 17) brings it back. The
-    log keeps the history. Project keys are
-    never reused either: a deleted project takes its issues with it, leaves no
-    trace in any projection until it is restored, and its key stays taken. A
+    log keeps the history. A deleted project takes its issues with it, leaves no
+    trace in any projection until it is restored, and its key stays taken there. A
     deleted epic leaves the
     projection and its issues stay, without an epic: each leaves it by its own
     `issue.updated`, in the same command as `epic.deleted`.

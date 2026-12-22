@@ -16,7 +16,7 @@ use super::tracker::mentioned_ids;
 use super::{Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, TextSettled};
-use crate::model::{Event, MemberId, NewEvent};
+use crate::model::{Event, IssueId, MemberId, NewEvent};
 use crate::store::Tx;
 
 /// A run goes on while its saves are at most this far apart.
@@ -36,30 +36,30 @@ pub(super) fn settle_text(tx: &mut dyn Tx, who: &Who, now: i64) -> Result<Decisi
     }
     let since = now - LOOKBACK_MS;
     let saves = tx.events_of_kinds_since(&[events::ISSUE_UPDATED], since)?;
-    let closed: HashSet<(String, String, String, i64)> = tx
+    let closed: HashSet<(IssueId, String, String, i64)> = tx
         .events_of_kinds_since(&[events::ISSUE_TEXT_SETTLED], since)?
         .into_iter()
         .filter_map(|e| {
-            let key = e.issue_key?;
+            let issue = e.issue?;
             let field = e.payload["field"].as_str()?.to_string();
-            Some((key, e.actor, field, e.payload["through"].as_i64()?))
+            Some((issue, e.actor, field, e.payload["through"].as_i64()?))
         })
         .collect();
 
     let mut events = vec![];
     for run in runs(&saves) {
         let last = run.last().expect("a run has a save");
-        let (Some(key), through) = (last.issue_key.clone(), last.seq) else {
+        let (Some(id), through) = (last.issue.clone(), last.seq) else {
             continue;
         };
         let field = run.field;
         let quiet = now - last.at > SETTLE_MS;
-        if !quiet || closed.contains(&(key.clone(), last.actor.clone(), field.to_string(), through))
+        if !quiet || closed.contains(&(id.clone(), last.actor.clone(), field.to_string(), through))
         {
             continue;
         }
         // An issue that is gone has nothing left to tell.
-        let Some(issue) = tx.issue(&key)? else {
+        let Some(issue) = tx.issue(&id)? else {
             continue;
         };
         let mentions = if field == DESCRIPTION {
@@ -87,7 +87,7 @@ pub(super) fn settle_text(tx: &mut dyn Tx, who: &Who, now: i64) -> Result<Decisi
                 at: now,
                 actor: last.actor.clone(),
                 kind: events::ISSUE_TEXT_SETTLED.to_string(),
-                issue_key: Some(key),
+                issue: Some(id),
                 payload: serde_json::to_value(&payload)?,
             },
         ));
@@ -116,17 +116,17 @@ impl<'a> Run<'a> {
 
 /// Cut the saves of each (issue, member, field) where the gap is over `SETTLE_MS`.
 fn runs(saves: &[Event]) -> Vec<Run<'_>> {
-    let mut open: BTreeMap<(String, String, &'static str), Run<'_>> = BTreeMap::new();
+    let mut open: BTreeMap<(IssueId, String, &'static str), Run<'_>> = BTreeMap::new();
     let mut done = vec![];
     for e in saves {
-        let Some(key) = e.issue_key.clone() else {
+        let Some(issue) = e.issue.clone() else {
             continue;
         };
         for field in TEXT_FIELDS {
             if e.payload.get(field).is_none() {
                 continue;
             }
-            let id = (key.clone(), e.actor.clone(), field);
+            let id = (issue.clone(), e.actor.clone(), field);
             let continues = open
                 .get(&id)
                 .and_then(Run::last)
@@ -172,6 +172,7 @@ fn added_mentions(tx: &mut dyn Tx, first: &Event, last: &Event) -> Result<Vec<Me
 mod tests {
     use super::super::fixtures::{Team, T0};
     use super::SETTLE_MS;
+    use crate::apply::fixtures::ByKey;
     use crate::events;
     use crate::model::{Actor, Command, Event, IssuePatch};
 
@@ -418,7 +419,7 @@ mod tests {
         let t = Team::new();
         t.save(&t.human(), "description", "x", T0);
         t.settle(T0 + 10 * 60 * SEC);
-        let kinds: Vec<_> = crate::store::Store::issue_history(&t.store, &t.issue)
+        let kinds: Vec<_> = crate::store::Store::issue_history(&t.store, &t.store.id_of(&t.issue))
             .unwrap()
             .into_iter()
             .map(|e| e.kind)

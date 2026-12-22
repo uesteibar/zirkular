@@ -156,6 +156,44 @@ pub struct Project {
 
 pub type WorkspaceId = String;
 
+/// Which issue, on the whole instance: `<project_id>/<key>`. A key alone names
+/// one only inside a workspace (law 11). Both parts never change, so an id
+/// still says the project and the key of an issue that is gone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct IssueId(String);
+
+impl IssueId {
+    pub fn new(project_id: &str, key: &str) -> IssueId {
+        IssueId(format!("{project_id}/{key}"))
+    }
+
+    /// An id read back from the database.
+    pub(crate) fn stored(id: String) -> IssueId {
+        IssueId(id)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn project(&self) -> &str {
+        self.parts().0
+    }
+
+    pub fn key(&self) -> &str {
+        self.parts().1
+    }
+
+    /// The issue with another key of the same project.
+    pub fn beside(&self, key: &str) -> IssueId {
+        IssueId::new(self.project(), key)
+    }
+
+    fn parts(&self) -> (&str, &str) {
+        self.0.split_once('/').unwrap_or_default()
+    }
+}
+
 /// A workspace: it owns projects, labels, memberships and invite and connect codes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Workspace {
@@ -380,6 +418,12 @@ pub struct Issue {
     pub occurrence_at: Option<i64>,
 }
 
+impl Issue {
+    pub fn id(&self) -> IssueId {
+        IssueId::new(&self.project_id, &self.key)
+    }
+}
+
 /// A claim lasts this long unless the claimer asks for another time.
 pub const DEFAULT_CLAIM_TTL_SECS: i64 = 24 * 60 * 60;
 pub const MIN_CLAIM_TTL_SECS: i64 = 60;
@@ -450,6 +494,8 @@ pub enum ReleaseReason {
 pub struct Comment {
     pub id: String,
     pub issue_key: IssueKey,
+    #[serde(skip)]
+    pub issue_id: IssueId,
     pub author_id: String,
     /// Markdown. Mentions are `@{member_id}` tokens.
     pub body: String,
@@ -471,6 +517,8 @@ pub struct Comment {
 pub struct IssueFile {
     pub id: String,
     pub issue_key: IssueKey,
+    #[serde(skip)]
+    pub issue_id: IssueId,
     /// The comment it belongs to, if it is linked to one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment_id: Option<String>,
@@ -580,6 +628,8 @@ pub enum Resolution {
 pub struct Request {
     pub id: String,
     pub issue_key: IssueKey,
+    #[serde(skip)]
+    pub issue_id: IssueId,
     /// The member who asked.
     pub from: MemberId,
     /// The human who is asked.
@@ -882,6 +932,9 @@ pub struct IssueLink {
     pub kind: LinkKind,
     pub from: IssueKey,
     pub to: IssueKey,
+    /// The project of both.
+    #[serde(skip)]
+    pub project_id: ProjectId,
 }
 
 /// A link as one issue names it: what the other issue is to this one.
@@ -915,6 +968,9 @@ pub struct LinkRef {
 pub struct Mention {
     /// The issue whose text names `to`.
     pub from: IssueKey,
+    #[serde(skip)]
+    pub from_id: IssueId,
+    /// The issue with this key in the workspace of `from`.
     pub to: IssueKey,
     /// The comment that names it, or `None` for the description.
     pub comment_id: Option<String>,
@@ -929,8 +985,22 @@ pub struct Mention {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxMark {
     pub issue_key: IssueKey,
+    #[serde(skip)]
+    pub issue_id: IssueId,
     pub read_through: i64,
     pub archived_through: i64,
+}
+
+impl InboxMark {
+    /// A mark as a caller writes it, before its key is looked up.
+    pub fn asked(issue_key: &str, read_through: i64, archived_through: i64) -> InboxMark {
+        InboxMark {
+            issue_key: issue_key.into(),
+            issue_id: IssueId::default(),
+            read_through,
+            archived_through,
+        }
+    }
 }
 
 /// What a human has open on an issue, for a push (law 28).
@@ -956,7 +1026,7 @@ pub struct OpenItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushIssue {
     pub member_id: MemberId,
-    pub issue_key: IssueKey,
+    pub issue_id: IssueId,
     /// Open items whose kind the human gets pushes for.
     pub count: u32,
     /// The seq of the newest of them, 0 when there is none.
@@ -973,10 +1043,10 @@ pub struct PushIssue {
 }
 
 impl PushIssue {
-    pub fn empty(member_id: &str, issue_key: &str) -> PushIssue {
+    pub fn empty(member_id: &str, issue_id: &IssueId) -> PushIssue {
         PushIssue {
             member_id: member_id.into(),
-            issue_key: issue_key.into(),
+            issue_id: issue_id.clone(),
             count: 0,
             newest_seq: 0,
             due: false,
@@ -1015,6 +1085,8 @@ pub struct Notification {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxRow {
     pub issue_key: IssueKey,
+    #[serde(skip)]
+    pub issue_id: IssueId,
     /// The newest notification.
     pub latest: Notification,
     /// The newest notification's comment body, or the issue's description: Markdown with `@{id}` tokens.
@@ -1564,6 +1636,9 @@ pub struct Event {
     pub actor: String,
     pub kind: String,
     pub issue_key: Option<String>,
+    /// The issue `issue_key` means.
+    #[serde(skip)]
+    pub issue: Option<IssueId>,
     pub payload: Value,
     /// The workspace, only where no project says it (`workspace.*`,
     /// `label.created`, `inbox.marked`, `project.created`).
@@ -1577,7 +1652,7 @@ pub struct NewEvent {
     pub at: i64,
     pub actor: String,
     pub kind: String,
-    pub issue_key: Option<String>,
+    pub issue: Option<IssueId>,
     pub payload: Value,
     /// See `Event::workspace_id`.
     pub workspace_id: Option<WorkspaceId>,

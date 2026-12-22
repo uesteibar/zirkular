@@ -4,7 +4,8 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::model::IssueKey;
+use crate::auth;
+use crate::model::{IssueId, IssueKey};
 
 /// The wire version clients check; they ignore any other.
 pub const VERSION: u8 = 1;
@@ -13,6 +14,8 @@ pub const VERSION: u8 = 1;
 pub const MAX_PLAINTEXT: usize = 2800;
 /// `newest.text` is one line of at most this many characters.
 pub const MAX_TEXT_CHARS: usize = 140;
+/// The longest `Topic` header a relay takes (RFC 8030, 5.4).
+const MAX_TOPIC_CHARS: usize = 32;
 const ELLIPSIS: char = '…';
 const MENTION_OPEN: &str = "@{";
 const MENTION_CLOSE: char = '}';
@@ -45,7 +48,9 @@ pub enum Open {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Show {
-    pub issue: IssueKey,
+    pub issue: IssueId,
+    /// The slug of the workspace the issue is in: a key alone may name two.
+    pub workspace: String,
     pub title: String,
     pub count: usize,
     pub alert: bool,
@@ -58,15 +63,23 @@ pub enum Message {
     /// Put up or replace the issue's notification.
     Show(Show),
     /// Take the issue's notification down.
-    Clear(IssueKey),
+    Clear { issue: IssueId, workspace: String },
 }
 
 impl Message {
-    pub fn issue(&self) -> &str {
+    pub fn issue(&self) -> &IssueId {
         match self {
             Message::Show(show) => &show.issue,
-            Message::Clear(issue) => issue,
+            Message::Clear { issue, .. } => issue,
         }
+    }
+
+    /// What the relay replaces an undelivered push by: one per issue. A topic
+    /// takes 32 characters that are safe in a URL, which an id is not.
+    pub fn topic(&self) -> String {
+        let mut topic = auth::hash_secret(self.issue().as_str());
+        topic.truncate(MAX_TOPIC_CHARS);
+        topic
     }
 
     pub fn json(&self) -> Value {
@@ -74,7 +87,8 @@ impl Message {
             Message::Show(show) => json!({
                 "v": VERSION,
                 "type": SHOW,
-                "issue": show.issue,
+                "issue": show.issue.key(),
+                "workspace": show.workspace,
                 "title": show.title,
                 "count": show.count,
                 "alert": show.alert,
@@ -88,7 +102,12 @@ impl Message {
                     Open::Request(id) => json!({ "request": id }),
                 },
             }),
-            Message::Clear(issue) => json!({ "v": VERSION, "type": CLEAR, "issue": issue }),
+            Message::Clear { issue, workspace } => json!({
+                "v": VERSION,
+                "type": CLEAR,
+                "issue": issue.key(),
+                "workspace": workspace,
+            }),
         }
     }
 
@@ -188,7 +207,8 @@ mod tests {
 
     fn show(title: &str, text: &str) -> Message {
         Message::Show(Show {
-            issue: "ZIR-12".into(),
+            issue: IssueId::new("p_1", "ZIR-12"),
+            workspace: "home".into(),
             title: title.into(),
             count: 3,
             alert: true,
@@ -217,26 +237,42 @@ mod tests {
             count: 1,
             ..match show("Push", "") {
                 Message::Show(s) => s,
-                Message::Clear(_) => unreachable!(),
+                Message::Clear { .. } => unreachable!(),
             }
         });
 
         assert_eq!(
             parsed(&request),
-            json!({"v": 1, "type": "show", "issue": "ZIR-12", "title": "Push", "count": 1,
+            json!({"v": 1, "type": "show", "issue": "ZIR-12", "workspace": "home", "title": "Push", "count": 1,
                    "alert": true, "newest": {"kind": "request", "actor": "Forge",
                    "text": "Pick a name"}, "open": {"request": "r_abc"}})
         );
         assert_eq!(
             parsed(&show("Push", "Looks good")),
-            json!({"v": 1, "type": "show", "issue": "ZIR-12", "title": "Push", "count": 3,
+            json!({"v": 1, "type": "show", "issue": "ZIR-12", "workspace": "home", "title": "Push", "count": 3,
                    "alert": true, "newest": {"kind": "reply", "actor": "Tenex",
                    "text": "Looks good"}, "open": {"issue": "ZIR-12"}})
         );
         assert_eq!(
-            parsed(&Message::Clear("ZIR-12".into())),
-            json!({"v": 1, "type": "clear", "issue": "ZIR-12"})
+            parsed(&Message::Clear {
+                issue: IssueId::new("p_1", "ZIR-12"),
+                workspace: "home".into(),
+            }),
+            json!({"v": 1, "type": "clear", "issue": "ZIR-12", "workspace": "home"})
         );
+    }
+
+    #[test]
+    fn the_same_key_in_two_workspaces_has_two_topics_a_relay_takes() {
+        let clear = |project: &str| Message::Clear {
+            issue: IssueId::new(project, "ZIR-12"),
+            workspace: "home".into(),
+        };
+        let topic = clear("p_1").topic();
+
+        assert_ne!(topic, clear("p_2").topic());
+        assert_eq!(topic.len(), MAX_TOPIC_CHARS);
+        assert!(topic.bytes().all(|b| b.is_ascii_alphanumeric()), "{topic}");
     }
 
     #[test]
@@ -260,14 +296,14 @@ mod tests {
     fn an_oversized_push_gives_up_its_text_first_then_its_title() {
         // Control characters cost six bytes each once escaped in JSON.
         let text: String = "\u{1}".repeat(MAX_TEXT_CHARS);
-        let fits_without_text = show(&"\u{1}".repeat(440), &text);
+        let fits_without_text = show(&"\u{1}".repeat(430), &text);
         let too_long_even_so = show(&"\u{1}".repeat(600), &text);
 
         let first = parsed(&fits_without_text);
         let second = parsed(&too_long_even_so);
 
         assert!(fits_without_text.plaintext().len() <= MAX_PLAINTEXT);
-        assert_eq!(first["title"].as_str().unwrap().chars().count(), 440);
+        assert_eq!(first["title"].as_str().unwrap().chars().count(), 430);
         assert!(first["newest"]["text"].as_str().unwrap().chars().count() < MAX_TEXT_CHARS);
         assert!(too_long_even_so.plaintext().len() <= MAX_PLAINTEXT);
         assert_eq!(second["newest"]["text"], "");

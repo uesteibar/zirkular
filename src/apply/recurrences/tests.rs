@@ -1,4 +1,5 @@
 use super::{create_due_copies, due, open_copy};
+use crate::apply::fixtures::ByKey;
 use crate::apply::fixtures::{payload_id, Team};
 use crate::apply::restore::RESTORE_WINDOW_MS;
 use crate::events;
@@ -35,7 +36,11 @@ fn draft(team: &Team, text: &str) -> RecurrenceDraft {
 }
 
 fn project_id(team: &Team) -> String {
-    team.store.issue(&team.issue).unwrap().unwrap().project_id
+    team.store
+        .issue(&team.store.id_of(&team.issue))
+        .unwrap()
+        .unwrap()
+        .project_id
 }
 
 fn make(team: &Team, actor: &Actor, draft: RecurrenceDraft, now: i64) -> String {
@@ -131,7 +136,7 @@ fn a_copy_comes_at_its_period_and_never_before() {
     assert_eq!(event.actor, team.ana, "the copy is the maker's");
     let copy = team
         .store
-        .issue(event.issue_key.as_deref().unwrap())
+        .issue(&team.store.id_of(event.issue_key.as_deref().unwrap()))
         .unwrap()
         .unwrap();
     assert_eq!(copy.title, TITLE);
@@ -233,7 +238,7 @@ fn a_restart_catches_up_once_from_the_log() {
     assert_eq!(written.len(), 1);
     assert!(again.is_empty());
     let copy = store
-        .issue(written[0].issue_key.as_deref().unwrap())
+        .issue(&store.id_of(written[0].issue_key.as_deref().unwrap()))
         .unwrap()
         .unwrap();
     assert_eq!(copy.recurrence_id.as_deref(), Some(id.as_str()));
@@ -462,7 +467,11 @@ fn a_recurrence_made_from_an_issue_starts_after_it() {
         },
         now,
     );
-    let source = team.store.issue(&team.issue).unwrap().unwrap();
+    let source = team
+        .store
+        .issue(&team.store.id_of(&team.issue))
+        .unwrap()
+        .unwrap();
     assert_eq!(source.recurrence_id.as_deref(), Some(id.as_str()));
     assert_eq!(source.occurrence_at, None);
     assert_eq!(

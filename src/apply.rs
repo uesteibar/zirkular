@@ -35,8 +35,8 @@ use crate::avatar_image;
 use crate::error::{Error, Result};
 use crate::events::{self, Change, ImageChange, MemberJoined, MemberUpdated};
 use crate::model::{
-    Actor, CodeKind, Command, Effect, Event, Kind, Member, MemberId, NewEvent, WorkspaceId,
-    WorkspaceRole, GLYPHS,
+    Actor, CodeKind, Command, Effect, Event, IssueId, Kind, Member, MemberId, NewEvent,
+    WorkspaceId, WorkspaceRole, GLYPHS,
 };
 use crate::store::{Store, Tx};
 use crate::workspace;
@@ -197,12 +197,12 @@ impl Who {
         self.event_on(now, kind, None, payload)
     }
 
-    /// An event about one issue: the log keeps its key beside the payload.
+    /// An event about one issue: the log keeps which one beside the payload.
     fn event_on<P: Serialize>(
         &self,
         now: i64,
         kind: &str,
-        issue_key: Option<&str>,
+        issue: Option<&IssueId>,
         payload: &P,
     ) -> Result<NewEvent> {
         Ok(NewEvent {
@@ -210,7 +210,7 @@ impl Who {
             at: now,
             actor: self.id.clone(),
             kind: kind.to_string(),
-            issue_key: issue_key.map(str::to_string),
+            issue: issue.cloned(),
             payload: serde_json::to_value(payload)?,
         })
     }
@@ -1021,7 +1021,7 @@ mod tests {
                     at: 2,
                     actor: other.clone(),
                     kind: MEMBER_UPDATED.into(),
-                    issue_key: None,
+                    issue: None,
                     payload: serde_json::json!({
                         "id": other, "avatar_image": {"from": "", "to": PNG_URI}
                     }),
@@ -1075,7 +1075,7 @@ mod tests {
                     at: 1,
                     actor: "system".into(),
                     kind: MEMBER_JOINED.into(),
-                    issue_key: None,
+                    issue: None,
                     payload: old.clone(),
                 })?;
                 tx.project(&event)?;

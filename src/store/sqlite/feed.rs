@@ -2,37 +2,39 @@
 
 use rusqlite::{params, Connection};
 
-use super::{event_from_row, links, member_from_row, read, EVENT_COLUMNS, MEMBER_COLUMNS};
+use super::scope::{placed_event_columns, Reader};
+use super::{event_from_row, links, member_from_row, read, MEMBER_COLUMNS};
 use crate::error::Result;
 use crate::events;
-use crate::model::{Event, Kind, Member};
+use crate::model::{Event, IssueId, Kind, Member};
 use crate::store::{Feed, IssueFilter, RequestFilter, Snapshot, Viewer};
-
-use super::scope::Reader;
 
 /// The member (`?2`) was involved in the event's issue at the event.
 const INVOLVED: &str = "EXISTS (SELECT 1 FROM involvement i
-                         WHERE i.issue_key = e.issue_key AND i.member_id = ?2
+                         WHERE i.issue_id = e.issue_id AND i.member_id = ?2
                            AND e.seq >= i.from_seq
                            AND (i.until_seq IS NULL OR e.seq <= i.until_seq))";
 
 /// What happened to one issue, oldest first. Reordering is not history, and
 /// neither is the marker that a run of saves has gone quiet. A link is one
 /// event on the issue it was written from; the issue it points at has it too.
-pub fn history(conn: &Connection, issue_key: &str) -> Result<Vec<Event>> {
+pub fn history(conn: &Connection, issue: &IssueId) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {EVENT_COLUMNS} FROM events
-         WHERE (issue_key = ?1
-                OR (kind IN (?4, ?5) AND json_extract(payload, '$.to') = ?1))
-           AND kind != ?2 AND kind != ?3 ORDER BY seq"
+        "SELECT {} FROM events e
+         WHERE (e.issue_id = ?1
+                OR (e.kind IN (?4, ?5) AND e.scope = ?6 AND json_extract(e.payload, '$.to') = ?7))
+           AND e.kind != ?2 AND e.kind != ?3 ORDER BY e.seq",
+        placed_event_columns()
     ))?;
     let rows = stmt.query_map(
         params![
-            issue_key,
+            issue,
             events::ISSUE_RANKED,
             events::ISSUE_TEXT_SETTLED,
             events::ISSUE_LINKED,
-            events::ISSUE_UNLINKED
+            events::ISSUE_UNLINKED,
+            issue.project(),
+            issue.key()
         ],
         event_from_row,
     )?;
@@ -55,7 +57,7 @@ pub fn head_seq(conn: &Connection) -> Result<i64> {
 /// so events written later never change what an earlier page contained.
 /// The member (`?2`) asked the request the event (`e`) is about.
 const ASKED: &str = "EXISTS (SELECT 1 FROM events c
-                       WHERE c.issue_key = e.issue_key AND c.kind = ?7
+                       WHERE c.issue_id = e.issue_id AND c.kind = ?7
                          AND c.actor = ?2
                          AND json_extract(c.payload, '$.id') = json_extract(e.payload, '$.id'))";
 
@@ -65,8 +67,9 @@ pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Resu
         member: 2,
         workspace: 15,
     });
+    let columns = placed_event_columns();
     let mut stmt = conn.prepare(&format!(
-        "SELECT {EVENT_COLUMNS} FROM events e
+        "SELECT {columns} FROM events e
          WHERE e.seq > ?1 AND e.actor != ?2 AND e.kind != ?6
            AND {visible}
            AND CASE e.kind
@@ -81,7 +84,7 @@ pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Resu
                  -- no agent is woken. The addressee is read from the request's own event.
                  WHEN ?11 THEN EXISTS (SELECT 1 FROM members m WHERE m.id = ?2 AND m.kind = ?9)
                                AND (EXISTS (SELECT 1 FROM events c
-                                             WHERE c.issue_key = e.issue_key AND c.kind = ?7
+                                             WHERE c.issue_id = e.issue_id AND c.kind = ?7
                                                AND json_extract(c.payload, '$.id')
                                                    = json_extract(e.payload, '$.id')
                                                AND json_extract(c.payload, '$.to') = ?2)

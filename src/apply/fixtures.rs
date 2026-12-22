@@ -3,7 +3,7 @@
 use crate::apply::{apply_in, apply_to_in};
 use crate::auth::hash_secret;
 use crate::error::Result;
-use crate::model::{Actor, Command, Event, IssueDraft, MemberId};
+use crate::model::{Actor, Command, Event, IssueDraft, IssueId, MemberId, Project};
 use crate::store::{SqliteStore, Store};
 
 pub const T0: i64 = 1_000_000;
@@ -17,6 +17,20 @@ pub struct Team {
     pub scout: MemberId,
     /// The first issue, `TST-1`.
     pub issue: String,
+}
+
+/// For a test in one workspace, where a key is enough to name an issue.
+pub trait ByKey {
+    fn id_of(&self, key: &str) -> IssueId;
+}
+
+impl<S: Store + ?Sized> ByKey for S {
+    fn id_of(&self, key: &str) -> IssueId {
+        let (project, _) = key.rsplit_once('-').unwrap();
+        let workspace = &self.workspaces().unwrap()[0].id;
+        let found = self.project_by_key(workspace, project).unwrap();
+        found.map_or_else(IssueId::default, |p| IssueId::new(&p.id, key))
+    }
 }
 
 impl Team {
@@ -120,6 +134,11 @@ impl Team {
     ) -> Result<Vec<Event>> {
         self.store
             .transact(&mut |tx| apply_to_in(tx, actor, Some(workspace), &command, now))
+    }
+
+    pub fn project(&self) -> Project {
+        let id = self.store.id_of(&self.issue);
+        self.store.project_by_id(id.project()).unwrap().unwrap()
     }
 
     pub fn human(&self) -> Actor {
