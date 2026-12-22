@@ -14,10 +14,13 @@ interface Toaster {
     fun showAction(message: String, label: String, action: () -> Unit) = show(message, action)
 }
 
-fun ZkToastState.asToaster(): Toaster = object : Toaster {
+/** Equal for the same toasts, so what a screen remembers with it survives a redraw. */
+fun ZkToastState.asToaster(): Toaster = ToastStateToaster(this)
+
+private data class ToastStateToaster(private val toasts: ZkToastState) : Toaster {
     override fun show(message: String, undo: (() -> Unit)?) =
-        if (undo != null) showUndo(message, undo) else this@asToaster.show(message)
+        if (undo != null) toasts.showUndo(message, undo) else toasts.show(message)
 
     override fun showAction(message: String, label: String, action: () -> Unit) =
-        this@asToaster.show(message, actionLabel = label, onAction = action)
+        toasts.show(message, actionLabel = label, onAction = action)
 }
