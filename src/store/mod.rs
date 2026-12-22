@@ -16,6 +16,7 @@ use crate::model::{
 };
 
 use crate::placed::Places;
+use crate::pulse::{Board, Since};
 
 pub use sqlite::SqliteStore;
 
@@ -205,6 +206,9 @@ pub trait Store: Send + Sync + 'static {
         after: i64,
         limit: usize,
     ) -> Result<Feed>;
+    /// What the Pulse of `viewer`'s workspace over `since` is written from:
+    /// only what they may see there.
+    fn pulse_in(&self, viewer: Viewer, since: Since, now: i64) -> Result<Board>;
     /// `viewer`'s Inbox: one row per issue they can see with a notification
     /// newer than its archive mark, newest first.
     fn inbox_in(&self, viewer: Viewer) -> Result<Vec<InboxRow>>;

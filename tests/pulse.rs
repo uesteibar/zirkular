@@ -1,0 +1,377 @@
+//! Pulse over HTTP: what a reader is told about a period, what they are not,
+//! and how a question it cannot answer is refused.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use zirkular::apply::apply;
+use zirkular::auth;
+use zirkular::model::{Actor, Command};
+use zirkular::server::router;
+use zirkular::store::SqliteStore;
+
+/// The slug of the workspace a new instance starts with.
+const FIRST_WORKSPACE: &str = "zirkular";
+
+struct Client {
+    store: Arc<SqliteStore>,
+    token: String,
+    id: String,
+    /// A human signs in with a session cookie; an agent sends its token.
+    human: bool,
+}
+
+impl Client {
+    /// An agent on a new server.
+    fn app() -> Client {
+        Client::agent(&Arc::new(SqliteStore::open_in_memory().unwrap()), "Tenex")
+    }
+
+    fn another(&self, name: &str) -> Client {
+        Client::agent(&self.store, name)
+    }
+
+    fn agent(store: &Arc<SqliteStore>, name: &str) -> Client {
+        let events = apply(
+            &**store,
+            &Actor::System,
+            Command::JoinAgent {
+                name: name.into(),
+                avatar: "orbit".into(),
+                avatar_image: None,
+            },
+        )
+        .unwrap();
+        let id = events[0].payload["id"].as_str().unwrap().to_string();
+        Client {
+            store: store.clone(),
+            token: auth::mint_token(&**store, &id, 1).unwrap(),
+            id,
+            human: false,
+        }
+    }
+
+    /// A human on the same server.
+    fn human(&self, name: &str) -> Client {
+        let events = apply(
+            &*self.store,
+            &Actor::System,
+            Command::JoinHuman {
+                name: name.into(),
+                email: format!("{}@example.com", name.replace(' ', ".")),
+                role: None,
+                password_hash: "x".into(),
+            },
+        )
+        .unwrap();
+        let id = events[0].payload["id"].as_str().unwrap().to_string();
+        Client {
+            store: self.store.clone(),
+            token: auth::start_session(&*self.store, &id, now_ms()).unwrap(),
+            id,
+            human: true,
+        }
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let req = Request::builder().method(method).uri(path);
+        let mut req = if self.human {
+            req.header(header::COOKIE, format!("zk_session={}", self.token))
+        } else {
+            req.header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+        };
+        let body = match body {
+            Some(b) => {
+                req = req.header(header::CONTENT_TYPE, "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        let res = router(self.store.clone())
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn make(&self, path: &str, body: Value) -> Value {
+        let (status, answer) = self.call("POST", path, Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "POST {path}: {answer}");
+        answer
+    }
+
+    async fn change(&self, path: &str, body: Value) -> Value {
+        let (status, answer) = self.call("PATCH", path, Some(body)).await;
+        assert!(status.is_success(), "PATCH {path}: {answer}");
+        answer
+    }
+
+    /// The Pulse, with `query` as written after `/api/pulse`.
+    async fn pulse(&self, query: &str) -> Value {
+        let path = format!("/api/pulse{query}");
+        let (status, body) = self.call("GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "GET {path}: {body}");
+        body
+    }
+
+    async fn refused(&self, query: &str) -> (String, String) {
+        let path = format!("/api/pulse{query}");
+        let (status, body) = self.call("GET", &path, None).await;
+        assert!(status.is_client_error(), "GET {path}: {status} {body}");
+        let error = |field: &str| {
+            body["error"][field]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        (error("code"), error("message"))
+    }
+
+    async fn project(&self, key: &str, name: &str) -> String {
+        let made = self
+            .make("/api/projects", json!({"key": key, "name": name}))
+            .await;
+        text(&made["project"]["id"])
+    }
+
+    async fn issue(&self, project: &str, title: &str) -> String {
+        let made = self
+            .make(
+                "/api/issues",
+                json!({"project_id": project, "title": title, "status": "todo"}),
+            )
+            .await;
+        text(&made["issue"]["key"])
+    }
+
+    async fn set_status(&self, key: &str, status: &str) {
+        self.change(&format!("/api/issues/{key}"), json!({"status": status}))
+            .await;
+    }
+
+    async fn personal_project(&self) -> (String, String) {
+        let (_, projects) = self.call("GET", "/api/projects", None).await;
+        let mine = (projects.as_array().unwrap().iter())
+            .find(|p| p["owner_id"] == self.id.as_str())
+            .expect("every member has a personal project");
+        (text(&mine["id"]), text(&mine["key"]))
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+fn text(value: &Value) -> String {
+    value
+        .as_str()
+        .unwrap_or_else(|| panic!("no text: {value}"))
+        .to_string()
+}
+
+fn list(value: &Value, field: &str) -> Vec<String> {
+    (value.as_array().unwrap().iter())
+        .map(|item| text(&item[field]))
+        .collect()
+}
+
+/// Ana (a human) and Tenex (an agent) share "Website", where Tenex finished an
+/// issue Ana made.
+struct World {
+    ana: Client,
+    tenex: Client,
+    web: String,
+}
+
+async fn world() -> World {
+    let tenex = Client::app();
+    let ana = tenex.human("Ana Maria");
+    let web = ana.project("WEB", "Website").await;
+    let done = ana.issue(&web, "Ship the footer").await;
+    tenex.set_status(&done, "done").await;
+    World { ana, tenex, web }
+}
+
+#[tokio::test]
+async fn pulse_says_what_was_finished_and_by_whom() {
+    let w = world().await;
+    let pulse = w.ana.pulse("").await;
+    assert_eq!(pulse["workspace"], FIRST_WORKSPACE);
+    assert_eq!(pulse["period"]["id"], "24h");
+    assert!(pulse["since"].as_i64() < pulse["until"].as_i64(), "{pulse}");
+    assert_eq!(
+        pulse["headline"]["text"],
+        "In the last 24 hours, everyone finished 1 issue in all projects."
+    );
+    assert_eq!(list(&pulse["periods"], "id"), ["24h", "7d"]);
+    // The reader made the issue, so they have a section, and theirs is first.
+    assert_eq!(pulse["members"][0]["id"], w.ana.id.as_str());
+    assert_eq!(pulse["members"][0]["you"], true);
+    assert_eq!(pulse["members"][1]["id"], w.tenex.id.as_str());
+    assert_eq!(pulse["members"][1]["finished"], json!(["WEB-1"]));
+}
+
+#[tokio::test]
+async fn pulse_takes_every_form_of_since_and_names_of_projects_and_members() {
+    let w = world().await;
+    let hour_ago = now_ms() - 3_600_000;
+    let written = jiff::Timestamp::from_millisecond(hour_ago).unwrap();
+    for (since, id) in [
+        ("24h", "24h"),
+        ("7d", "7d"),
+        ("12h", "12h"),
+        ("3d", "3d"),
+        (&*hour_ago.to_string(), "since"),
+        (&*written.to_string(), "since"),
+    ] {
+        let pulse = w.ana.pulse(&format!("?since={since}")).await;
+        assert_eq!(pulse["period"]["id"], id, "since={since}");
+    }
+    let pulse = w.ana.pulse("?projects=web&members=me").await;
+    assert_eq!(pulse["selected"]["projects"], json!([w.web]));
+    assert_eq!(pulse["selected"]["members"], json!([w.ana.id]));
+    let both = format!("?projects={}&members={},me", w.web, w.tenex.id);
+    let pulse = w.ana.pulse(&both).await;
+    assert_eq!(pulse["selected"]["members"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn pulse_says_how_to_ask_again_when_it_refuses() {
+    let w = world().await;
+    let too_old = format!("?since={}", now_ms() - 40 * 86_400_000);
+    for query in ["?since=yesterday", "?since=31d", "?since=", &too_old] {
+        let (code, message) = w.ana.refused(query).await;
+        assert_eq!(code, "invalid", "{query}: {message}");
+        assert!(
+            message.contains("24h") && message.contains("30 days"),
+            "{message}"
+        );
+    }
+    let (code, message) = w.ana.refused("?projects=web,NOPE").await;
+    assert_eq!((&*code, &*message), ("not_found", "project NOPE not found"));
+    let (code, message) = w.ana.refused("?members=nobody").await;
+    assert_eq!(
+        (&*code, &*message),
+        ("not_found", "member nobody not found")
+    );
+    assert_eq!(w.ana.refused("?tz=Mars/Base").await.0, "invalid");
+    assert_eq!(w.ana.refused("?project=WEB").await.0, "invalid");
+}
+
+#[tokio::test]
+async fn pulse_reads_in_the_readers_time_zone_unless_one_is_given() {
+    let w = world().await;
+    let usual = w.tenex.pulse("").await["tz"].clone();
+    w.ana
+        .change(
+            "/api/me/notifications",
+            json!({"quiet": {"tz": "Asia/Tokyo"}}),
+        )
+        .await;
+    assert_eq!(w.ana.pulse("").await["tz"], "Asia/Tokyo");
+    assert_eq!(w.tenex.pulse("").await["tz"], usual);
+    let given = w.ana.pulse("?tz=America/Lima").await;
+    assert_eq!(given["tz"], "America/Lima");
+}
+
+#[tokio::test]
+async fn pulse_tells_nobody_about_a_project_they_cannot_see() {
+    let w = world().await;
+    let (private, key) = w.ana.personal_project().await;
+    let secret = w.ana.issue(&private, "Secret plan").await;
+    let blocker = w.ana.issue(&private, "Secret blocker").await;
+    w.ana
+        .change(
+            &format!("/api/issues/{blocker}"),
+            json!({"add_links": [{"relation": "blocks", "key": secret}]}),
+        )
+        .await;
+    let third = w.ana.issue(&private, "Secret errand").await;
+    w.ana.set_status(&third, "done").await;
+
+    let mine = w.ana.pulse("").await;
+    assert!(mine.to_string().contains("Secret"), "{mine}");
+    assert_eq!(mine["blocked"].as_array().unwrap().len(), 1);
+
+    let cy = w.tenex.another("Cy");
+    for reader in [&w.tenex, &cy] {
+        let theirs = reader.pulse("").await;
+        let said = theirs.to_string();
+        for hidden in ["Secret", &key, &private] {
+            assert!(!said.contains(hidden), "{hidden} in {said}");
+        }
+        assert_eq!(theirs["blocked"], json!([]));
+    }
+    // Nothing Ana did where Cy can see it, but making the shared issue.
+    let theirs = cy.pulse("").await;
+    assert_eq!(list(&theirs["choices"]["projects"], "key"), ["WEB"]);
+    for named in [&private, &key] {
+        let (code, message) = cy.refused(&format!("?projects={named}")).await;
+        assert_eq!(code, "not_found", "{message}");
+    }
+}
+
+#[tokio::test]
+async fn pulse_is_of_one_workspace() {
+    let w = world().await;
+    w.ana
+        .make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
+        .await;
+    let made = w
+        .ana
+        .make(
+            "/api/projects?workspace=home",
+            json!({"key": "HOM", "name": "Chores"}),
+        )
+        .await;
+    let chores = text(&made["project"]["id"]);
+    let made = w
+        .ana
+        .make(
+            "/api/issues?workspace=home",
+            json!({"project_id": chores, "title": "Water the plants", "status": "todo"}),
+        )
+        .await;
+    let key = text(&made["issue"]["key"]);
+    w.ana
+        .change(
+            &format!("/api/issues/{key}?workspace=home"),
+            json!({"status": "done"}),
+        )
+        .await;
+
+    assert_eq!(w.ana.refused("").await.0, "invalid");
+    let home = w.ana.pulse("?workspace=home").await;
+    assert_eq!(home["workspace"], "home");
+    assert!(!home.to_string().contains("footer"), "{home}");
+    assert_eq!(list(&home["members"], "id"), [w.ana.id.as_str()]);
+    let first = w.ana.pulse(&format!("?workspace={FIRST_WORKSPACE}")).await;
+    assert!(!first.to_string().contains("plants"), "{first}");
+    assert_eq!(
+        first["headline"]["text"],
+        "In the last 24 hours, everyone finished 1 issue in all projects."
+    );
+}
+
+#[tokio::test]
+async fn pulse_of_a_workspace_where_nothing_happened_is_not_an_error() {
+    let ana = Client::app().human("Ana Maria");
+    let pulse = ana.pulse("").await;
+    assert_eq!(
+        pulse["headline"]["text"],
+        "In the last 24 hours, everyone finished no issues in all projects."
+    );
+    assert_eq!(pulse["members"], json!([]));
+}

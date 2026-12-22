@@ -2,6 +2,7 @@ mod feed;
 mod inbox;
 mod links;
 mod project;
+mod pulse;
 mod push;
 mod queue;
 mod read;
@@ -29,6 +30,7 @@ use crate::model::{
     Workspace, WorkspaceId,
 };
 use crate::placed::Places;
+use crate::pulse::{Board, Since};
 
 /// The migration after which every member has a personal project.
 const PERSONAL_PROJECTS: i64 = 8;
@@ -795,6 +797,10 @@ impl Store for SqliteStore {
         limit: usize,
     ) -> Result<Feed> {
         scope::project_feed(&self.conn(), viewer, project_id, after, limit)
+    }
+
+    fn pulse_in(&self, viewer: Viewer, since: Since, now: i64) -> Result<Board> {
+        pulse::board(&self.conn(), viewer, since, now)
     }
 
     fn inbox_in(&self, viewer: Viewer) -> Result<Vec<InboxRow>> {

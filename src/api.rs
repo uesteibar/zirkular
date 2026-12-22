@@ -4,6 +4,7 @@ mod agents;
 mod attachments;
 mod devices;
 mod issue_files;
+mod pulse;
 mod push;
 mod recurrences;
 mod workspaces;
@@ -81,6 +82,7 @@ pub fn routes() -> Router<AppState> {
         .merge(agents::routes())
         .merge(attachments::routes())
         .merge(devices::routes())
+        .merge(pulse::routes())
         .merge(push::routes())
         .merge(recurrences::routes())
         .merge(workspaces::routes())

@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use super::text::{Clock, DAY, HOUR};
 
 /// How far back `since` may go.
-const MAX_AGE: i64 = 30 * DAY;
+pub const MAX_AGE: i64 = 30 * DAY;
 
 /// The `since` a read takes by its name.
 const LEFT: &str = "left";

@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 pub use member::{Fact, FactKind, Section};
-pub use since::{left_at, PeriodId, Since};
+pub use since::{left_at, PeriodId, Since, MAX_AGE};
 pub use text::{Line, Piece, Slot};
 
 use text::{capital, count, Clock, DAY};
