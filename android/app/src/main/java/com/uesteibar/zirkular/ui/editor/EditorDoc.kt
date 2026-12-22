@@ -51,7 +51,11 @@ data class EditorBlock(
         BlockKind.Numbered -> "$indent$number. $text"
         BlockKind.Task -> "$indent- [${if (checked) "x" else " "}] $text"
         BlockKind.Quote -> "> $text"
-        BlockKind.Code -> FENCE + (lang ?: "") + "\n" + text + "\n" + FENCE
+        BlockKind.Code -> {
+            // Inside an item the fences and the body start where the item's text does, or the block leaves the item.
+            val body = text.split('\n').joinToString("\n") { if (it.isEmpty()) it else indent + it }
+            "$indent$FENCE${lang ?: ""}\n$body\n$indent$FENCE"
+        }
         BlockKind.Rule -> RULE_TEXT
     }
 }
@@ -115,11 +119,12 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
                 if (line.trim().startsWith(FENCE)) {
                     flush(k - 1)
                     val lang = line.trim().removePrefix(FENCE).trim().split(SPACES).first().ifEmpty { null }
+                    val indent = line.takeWhile { it.isWhitespace() }
                     val from = k++
                     val body = mutableListOf<String>()
-                    while (k < flat.size && !flat[k].trim().startsWith(FENCE)) body += flat[k++]
+                    while (k < flat.size && !flat[k].trim().startsWith(FENCE)) body += flat[k++].dropIndent(indent.length)
                     val to = minOf(k, flat.size - 1)
-                    found += Found(from, to, EditorBlock(BlockKind.Code, body.joinToString("\n"), lang = lang))
+                    found += Found(from, to, EditorBlock(BlockKind.Code, body.joinToString("\n"), lang = lang, indent = indent))
                     k++
                     continue
                 }
@@ -189,6 +194,9 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
     private class Found(val from: Int, val to: Int, val block: EditorBlock)
 }
 
+/** The line without up to [width] of its leading whitespace. */
+private fun String.dropIndent(width: Int): String = drop(minOf(width, takeWhile { it.isWhitespace() }.length))
+
 /** Items of one list (with what nests in it), and the lines of one quote, sit on consecutive lines; anything else is a paragraph apart. */
 internal fun usualGap(before: EditorBlock, block: EditorBlock): String {
     val sameRun = before.kind == block.kind && block.kind in RUN_KINDS
@@ -204,16 +212,17 @@ private const val TAB_WIDTH = 4
 
 internal val EditorBlock.indentWidth: Int get() = indent.sumOf { c: Char -> if (c == '\t') TAB_WIDTH else 1 }
 
-/** How many lists each block is nested in: 0 for an outermost item and for anything that is not an item. */
+/** How many lists each block is nested in: 0 for an outermost item and for any block that sits under none. */
 internal fun depthsOf(blocks: List<EditorBlock>): List<Int> {
     val open = mutableListOf<Int>()
     return blocks.map { b ->
-        if (!b.isListItem) {
+        if (!b.isListItem && b.kind != BlockKind.Code) {
             open.clear()
             return@map 0
         }
         val width = b.indentWidth
         while (open.isNotEmpty() && width < open.last() + NEST_INDENT) open.removeAt(open.lastIndex)
+        if (!b.isListItem) return@map open.size
         open.add(width)
         open.lastIndex
     }
@@ -223,7 +232,7 @@ internal fun depthsOf(blocks: List<EditorBlock>): List<Int> {
 internal fun numberOf(blocks: List<EditorBlock>, i: Int, depths: List<Int> = depthsOf(blocks)): Int {
     var n = 1
     var k = i - 1
-    while (k >= 0 && blocks[k].isListItem && depths[k] >= depths[i]) {
+    while (k >= 0 && (blocks[k].isListItem || depths[k] > 0) && depths[k] >= depths[i]) {
         if (depths[k] == depths[i]) {
             if (blocks[k].kind != BlockKind.Numbered) break
             n++

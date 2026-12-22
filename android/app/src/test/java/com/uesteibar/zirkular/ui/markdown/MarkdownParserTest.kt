@@ -242,4 +242,25 @@ class MarkdownParserTest {
             parseMarkdown("- [ ] &nbsp;\n  - x"),
         )
     }
+
+    @Test
+    fun `reads tasks and steps under a numbered step at the depth they were written`() {
+        assertEquals(listOf("0 a", "1 b", "1 c"), outline(parseMarkdown("1. a\n   - [ ] b\n   - [ ] c")))
+        assertEquals(listOf("0 a", "1 b", "1 c"), outline(parseMarkdown("10. a\n    - [ ] b\n    - [ ] c")))
+        assertEquals(listOf("0 a", "1 b", "2 c", "2 d"), outline(parseMarkdown("- [ ] a\n  1. b\n     - [ ] c\n     - [ ] d")))
+        assertEquals(listOf("0 a", "1 b", "2 c", "0 d"), outline(parseMarkdown("1. a\n   - [ ] b\n     1. c\n2. d")))
+    }
+
+    /** The text of every list item, after how deep it sits. */
+    private fun outline(blocks: List<Block>, depth: Int = 0): List<String> = blocks.flatMap { block ->
+        val items = when (block) {
+            is Block.Tasks -> block.items.map { it.children to it.nested }
+            is Block.Bullets -> block.items.mapIndexed { i, it -> it to block.nested.getOrNull(i).orEmpty() }
+            is Block.Numbered -> block.items.mapIndexed { i, it -> it to block.nested.getOrNull(i).orEmpty() }
+            else -> emptyList()
+        }
+        items.flatMap { (children, nested) ->
+            listOf("$depth ${(children.single() as Inline.Text).text}") + outline(nested, depth + 1)
+        }
+    }
 }

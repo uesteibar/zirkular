@@ -68,4 +68,30 @@ class EditorNestingTest {
         // One space is not enough to nest under a marker, and a list that starts indented has nothing to sit under.
         assertEquals(listOf(0, 0), depthsOf(doc("  - a\n   - b").blocks))
     }
+
+    @Test
+    fun `tasks and steps under a numbered step sit as deep as they were written`() {
+        assertEquals(listOf(0, 1, 1), depthsOf(doc("1. a\n   - [ ] b\n   - [ ] c").blocks))
+        assertEquals(listOf(0, 1, 1), depthsOf(doc("10. a\n    - [ ] b\n    - [ ] c").blocks))
+        assertEquals(listOf(0, 1, 2, 2), depthsOf(doc("- [ ] a\n  1. b\n     - [ ] c\n     - [ ] d").blocks))
+        assertEquals(listOf(0, 1, 2, 0), depthsOf(doc("1. a\n   - [ ] b\n     1. c\n2. d").blocks))
+    }
+
+    @Test
+    fun `editing a code block under an item keeps it in the item`() {
+        val d = doc("1. a\n\n   ```sh\n   run\n     deeper\n\n   last\n   ```\n2. b")
+        assertEquals("run\n  deeper\n\nlast", d.blocks[1].text)
+        assertEquals("1. a\n\n   ```sh\n   go\n     on\n   ```\n2. b", d.typed(1, "go\n  on").toMarkdown())
+        assertEquals(listOf(0, 1, 0), depthsOf(d.blocks))
+        assertEquals(2, numberOf(d.blocks, 2))
+        assertEquals("1. a\n\n   ```sh\n   run\n     deeper\n\n   last\n   ```\n2. b!", d.typed(2, "b!").toMarkdown())
+    }
+
+    @Test
+    fun `a code block at the margin ends the list above it`() {
+        val d = doc("- a\n  - b\n\n```\n  x\n```")
+        assertEquals("  x", d.blocks[2].text)
+        assertEquals("- a\n  - b\n\n```\n  y\n```", d.typed(2, "  y").toMarkdown())
+        assertEquals(listOf(0, 1, 0), depthsOf(d.blocks))
+    }
 }
