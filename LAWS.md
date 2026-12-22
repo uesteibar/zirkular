@@ -246,8 +246,9 @@ Rules that no change may break. Each law has a property test in
 30. **Workspaces.** Everything is in one workspace, and nothing of it reaches
     someone who is not in it now, what they read before included: not by the
     stream, the feed, the snapshot, the Inbox, a push or an error, which reads
-    like the one for something that does not exist. The one exception is the
-    `workspace.member_removed` that took them out. A read that names one of
+    like the one for something that does not exist. The exceptions are the
+    `workspace.member_removed` that took them out and the `clear` of a push
+    that was still up (law 28). A read that names one of
     the reader's workspaces holds that one alone, and one that names none
     holds all of theirs. The events of an account itself, and its name, reach
     only that account and who is in a workspace it is or was in. Nothing in a
