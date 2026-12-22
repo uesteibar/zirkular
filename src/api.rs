@@ -551,7 +551,8 @@ struct IssueQuery {
     /// The key of a parent: only its sub-issues. `none`: only top-level issues, those that are
     /// no one's sub-issue.
     parent: Option<String>,
-    /// `YYYY-MM-DD`, inclusive: issues due on or after this day.
+    /// `YYYY-MM-DD`, inclusive: issues due on or after this day. Both bounds compare
+    /// the stored `due_date` (with a time, the day in `due_tz`), not `due_at`.
     due_from: Option<String>,
     /// `YYYY-MM-DD`, inclusive: issues due on or before this day.
     due_to: Option<String>,
@@ -667,8 +668,12 @@ struct NewIssue {
     status: Option<Status>,
     assignee_id: Option<String>,
     epic_id: Option<String>,
-    /// `YYYY-MM-DD`.
+    /// `YYYY-MM-DD`. With `due_time`, the day in `due_tz`.
     due_date: Option<String>,
+    /// `HH:MM`, 24 hours. Needs `due_date` and `due_tz`.
+    due_time: Option<String>,
+    /// The IANA zone `due_time` was meant in.
+    due_tz: Option<String>,
     /// `trivial`, `mid` or `deep`.
     complexity: Option<String>,
     #[serde(default)]
@@ -698,6 +703,8 @@ async fn create_issue(
         assignee_id: b.assignee_id,
         epic_id: b.epic_id,
         due_date: b.due_date,
+        due_time: b.due_time,
+        due_tz: b.due_tz,
         complexity: b.complexity,
         labels: b.labels,
         parent: b.parent.as_deref().map(normalized_key),
@@ -780,9 +787,15 @@ struct IssueChanges {
     assignee: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable")]
     epic_id: Option<Option<String>>,
-    /// `YYYY-MM-DD`; null removes it.
+    /// `YYYY-MM-DD`; null removes it, and the time with it.
     #[serde(default, deserialize_with = "nullable")]
     due_date: Option<Option<String>>,
+    /// `HH:MM`; null removes the time and keeps the day.
+    #[serde(default, deserialize_with = "nullable")]
+    due_time: Option<Option<String>>,
+    /// The IANA zone of `due_time`; alone, it moves the moment.
+    #[serde(default, deserialize_with = "nullable")]
+    due_tz: Option<Option<String>>,
     /// `trivial`, `mid` or `deep`; null removes it.
     #[serde(default, deserialize_with = "nullable")]
     complexity: Option<Option<String>>,
@@ -838,6 +851,8 @@ async fn update_issue(
         assignee_id,
         epic_id: b.epic_id,
         due_date: b.due_date,
+        due_time: b.due_time,
+        due_tz: b.due_tz,
         complexity: b.complexity,
         labels: b.labels,
         pull_requests_add: pull_requests.add,

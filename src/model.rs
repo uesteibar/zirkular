@@ -389,8 +389,19 @@ pub struct Issue {
     pub status: Status,
     pub assignee_id: Option<MemberId>,
     /// A calendar date, `YYYY-MM-DD`. Absent in issues written before it existed.
+    /// With a `due_time`, it is the day in `due_tz`.
     #[serde(default)]
     pub due_date: Option<String>,
+    /// `HH:MM`, 24 hours: the clock time in `due_tz`.
+    #[serde(default)]
+    pub due_time: Option<String>,
+    /// The IANA zone the time was set in. Set exactly when `due_time` is.
+    #[serde(default)]
+    pub due_tz: Option<String>,
+    /// The moment the day, time and zone make (ms since the epoch), resolved
+    /// when they were written. Set exactly when `due_time` is.
+    #[serde(default)]
+    pub due_at: Option<i64>,
     /// Absent in issues written before it existed, and until someone sets it.
     #[serde(default)]
     pub complexity: Option<Complexity>,
@@ -887,6 +898,10 @@ pub struct IssueDraft {
     pub epic_id: Option<EpicId>,
     /// `YYYY-MM-DD`.
     pub due_date: Option<String>,
+    /// `HH:MM`, with `due_tz`.
+    pub due_time: Option<String>,
+    /// An IANA zone name.
+    pub due_tz: Option<String>,
     /// `trivial`, `mid` or `deep`, as sent: checked when the command runs.
     pub complexity: Option<String>,
     pub labels: Vec<String>,
@@ -1114,6 +1129,10 @@ pub struct IssuePatch {
     pub epic_id: Option<Option<EpicId>>,
     /// `YYYY-MM-DD`.
     pub due_date: Option<Option<String>>,
+    /// `HH:MM`; `Some(None)` leaves the day alone.
+    pub due_time: Option<Option<String>>,
+    /// An IANA zone name. `Some(None)` only says what removing the time does.
+    pub due_tz: Option<Option<String>>,
     /// `trivial`, `mid` or `deep`, as sent; `Some(None)` removes it.
     pub complexity: Option<Option<String>>,
     /// Replaces the whole set.

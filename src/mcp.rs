@@ -169,10 +169,10 @@ struct ListIssuesArgs {
     /// An issue key: only its sub-issues. `none`: only top-level issues (no one's sub-issue); use it to list issues without their sub-issues.
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
-    /// `YYYY-MM-DD`, inclusive: issues due on or after this day. Issues with no due date never match. Due on one day: set `due_from` and `due_to` to that day. Next week: `due_from` is its first day, `due_to` its last.
+    /// `YYYY-MM-DD`, inclusive: issues due on or after this day. Issues with no due date never match. Due on one day: set `due_from` and `due_to` to that day. Next week: `due_from` is its first day, `due_to` its last. Compares the stored `due_date`, which with a `due_time` is the day in `due_tz`.
     #[serde(skip_serializing_if = "Option::is_none")]
     due_from: Option<String>,
-    /// `YYYY-MM-DD`, inclusive: issues due on or before this day. Issues with no due date never match. Overdue: `due_to` is yesterday, with `status` for open work (todo, in_progress), as done issues match too.
+    /// `YYYY-MM-DD`, inclusive: issues due on or before this day. Issues with no due date never match. Overdue: `due_to` is yesterday, with `status` for open work (todo, in_progress), as done issues match too. Compares the stored `due_date`, not the moment of a `due_time`.
     #[serde(skip_serializing_if = "Option::is_none")]
     due_to: Option<String>,
     /// Most issues to return, 1 to 500 (default 100). `total` says how many match.
@@ -435,9 +435,16 @@ struct CreateIssueArgs {
     /// Epic id, from the same project.
     #[serde(skip_serializing_if = "Option::is_none")]
     epic_id: Option<String>,
-    /// Due date, a calendar day `YYYY-MM-DD`.
+    /// Due date, a calendar day `YYYY-MM-DD`. A day alone is right when nobody gave a time.
     #[serde(skip_serializing_if = "Option::is_none")]
     due_date: Option<String>,
+    /// Only when the person gave a clock time: `HH:MM`, 24 hours (`15:00`). Needs `due_date` and
+    /// `due_tz`. Never make one up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due_time: Option<String>,
+    /// The IANA zone the person meant `due_time` in, such as `Europe/Madrid`. Only with `due_time`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due_tz: Option<String>,
     /// How much thought the issue needs: `trivial` (clear, small, mechanical), `mid` (normal work
     /// with some judgement) or `deep` (ambiguous, high stakes, or new structure or design). Set it
     /// when you create the issue if you can judge; leave it out if you cannot.
@@ -494,7 +501,8 @@ struct UpdateIssueArgs {
     )]
     #[schemars(with = "Option<String>")]
     epic_id: Option<Option<String>>,
-    /// Due date, a calendar day `YYYY-MM-DD`; null removes it.
+    /// Due date, a calendar day `YYYY-MM-DD`; null removes it and its time. Alone, it keeps the
+    /// time the issue has.
     #[serde(
         default,
         deserialize_with = "nullable",
@@ -502,6 +510,24 @@ struct UpdateIssueArgs {
     )]
     #[schemars(with = "Option<String>")]
     due_date: Option<Option<String>>,
+    /// The clock time on `due_date`, only when the person gave one: `HH:MM`, 24 hours. Needs
+    /// `due_tz` unless the issue has one already; null removes the time and keeps the day.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    due_time: Option<Option<String>>,
+    /// The IANA zone the person meant `due_time` in, such as `Europe/Madrid`. Alone, it keeps the
+    /// clock time and moves the moment.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    due_tz: Option<Option<String>>,
     /// How much thought the issue needs: `trivial` (clear, small, mechanical), `mid` (normal work
     /// with some judgement) or `deep` (ambiguous, high stakes, or new structure or design). Set it
     /// when you first triage an issue if you can judge; change it when you learn the work is lighter

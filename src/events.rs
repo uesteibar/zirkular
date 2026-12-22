@@ -341,6 +341,15 @@ pub struct IssueCreated {
     /// Absent in events written before issues had a due date.
     #[serde(default)]
     pub due_date: Option<String>,
+    /// The three of a due time are absent in events written before issues
+    /// had one. `due_at` was resolved when the command ran, so replay never
+    /// works it out again.
+    #[serde(default)]
+    pub due_time: Option<String>,
+    #[serde(default)]
+    pub due_tz: Option<String>,
+    #[serde(default)]
+    pub due_at: Option<i64>,
     /// Absent in events written before issues had a complexity.
     #[serde(default)]
     pub complexity: Option<Complexity>,
@@ -436,6 +445,12 @@ pub struct IssueUpdated {
     pub epic: Option<Delta<Option<EpicId>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_date: Option<Delta<Option<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_time: Option<Delta<Option<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_tz: Option<Delta<Option<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at: Option<Delta<Option<i64>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complexity: Option<Delta<Option<Complexity>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

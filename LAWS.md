@@ -343,6 +343,14 @@ Rules that no change may break. Each law has a property test in
     come back and the copies go for good. There are never two live copies of an
     issue. The one thing a move tells a reader of the target is the key it had
     (`from`).
+38. **Due time.** A due time is one moment, the same for every reader.
+    `due_time`, `due_tz` and `due_at` are all set or all unset, and never without
+    a `due_date`; `due_at` is that day and clock time in that zone, a time the
+    clocks skip moved forward by the gap and a repeated one taken the first time.
+    It is worked out when written and kept in the event, so replay (law 1) never
+    works it out again. No zone is ever assumed: a time with no zone, on an issue
+    that has none, is refused, for humans and agents alike (law 7). A refused
+    write changes nothing.
 
 ## Reads that fold the log
 

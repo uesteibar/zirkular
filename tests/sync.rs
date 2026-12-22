@@ -218,6 +218,8 @@ async fn a_stream_carries_nothing_of_a_personal_project_of_someone_else_and_goes
                 assignee_id: None,
                 epic_id: None,
                 due_date: None,
+                due_time: None,
+                due_tz: None,
                 complexity: None,
                 labels: vec![],
                 parent: None,

@@ -1282,6 +1282,250 @@ async fn a_due_date_is_set_on_create_changed_cleared_and_refused_when_it_is_no_d
     assert_eq!(body["issue"]["due_date"], Value::Null);
 }
 
+/// The four due fields of an issue, as every read answers them.
+fn due_of(issue: &Value) -> Value {
+    json!([
+        issue["due_date"],
+        issue["due_time"],
+        issue["due_tz"],
+        issue["due_at"]
+    ])
+}
+
+const MADRID: &str = "Europe/Madrid";
+
+#[tokio::test]
+async fn a_due_time_is_one_moment_that_each_write_keeps_whole() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    let (status, body) = c
+        .post(
+            "/api/issues",
+            json!({"project_id": project, "title": "T", "due_date": "2026-12-24",
+                   "due_time": "15:00", "due_tz": MADRID}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let made = json!(["2026-12-24", "15:00", MADRID, 1798120800000_i64]);
+    assert_eq!(due_of(&body["issue"]), made);
+    let (_, read) = c.get("/api/issues/ZIR-1").await;
+    assert_eq!(due_of(&read["issue"]), made);
+
+    for (write, then) in [
+        // A time alone keeps the zone.
+        (
+            json!({"due_time": "16:00"}),
+            json!(["2026-12-24", "16:00", MADRID, 1798124400000_i64]),
+        ),
+        // A zone alone keeps the clock time and moves the moment.
+        (
+            json!({"due_tz": "America/New_York", "due_time": "15:00"}),
+            json!(["2026-12-24", "15:00", "America/New_York", 1798142400000_i64]),
+        ),
+        (
+            json!({"due_tz": MADRID}),
+            json!(["2026-12-24", "15:00", MADRID, 1798120800000_i64]),
+        ),
+        // A day alone keeps the time and the zone.
+        (
+            json!({"due_date": "2026-12-30"}),
+            json!(["2026-12-30", "15:00", MADRID, 1798639200000_i64]),
+        ),
+        (
+            json!({"due_time": null}),
+            json!(["2026-12-30", null, null, null]),
+        ),
+        (
+            json!({"due_time": "16:00", "due_tz": MADRID}),
+            json!(["2026-12-30", "16:00", MADRID, 1798642800000_i64]),
+        ),
+        (json!({"due_date": null}), json!([null, null, null, null])),
+        (
+            json!({"due_date": "2026-12-24", "due_time": "15:00", "due_tz": "europe/madrid"}),
+            made.clone(),
+        ),
+        (
+            json!({"due_time": null, "due_tz": null}),
+            json!(["2026-12-24", null, null, null]),
+        ),
+        (
+            json!({"due_date": null, "due_time": null, "due_tz": null}),
+            json!([null, null, null, null]),
+        ),
+    ] {
+        let (status, body) = c.patch("/api/issues/ZIR-1", write.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{write}: {body}");
+        assert_eq!(due_of(&body["issue"]), then, "{write}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_due_time_teaches_the_fix_and_changes_nothing() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    c.post(
+        "/api/issues",
+        json!({"project_id": project, "title": "Bare"}),
+    )
+    .await;
+    c.post(
+        "/api/issues",
+        json!({"project_id": project, "title": "Day", "due_date": "2026-12-24"}),
+    )
+    .await;
+    c.post(
+        "/api/issues",
+        json!({"project_id": project, "title": "Timed", "due_date": "2026-12-24",
+               "due_time": "15:00", "due_tz": MADRID}),
+    )
+    .await;
+    let feed = format!("/api/projects/{project}/events?limit=500");
+    let before = (c.get("/api/issues").await, c.get(&feed).await);
+
+    let zone = "\"due_tz\": \"Europe/Madrid\"";
+    let day = "send due_date";
+    let time = "send due_time";
+    for (key, write, says) in [
+        ("ZIR-2", json!({"due_time": "15:00"}), zone),
+        ("ZIR-1", json!({"due_time": "15:00", "due_tz": MADRID}), day),
+        ("ZIR-1", json!({"due_time": "15:00"}), day),
+        ("ZIR-2", json!({"due_tz": MADRID}), time),
+        (
+            "ZIR-1",
+            json!({"due_date": "2026-12-24", "due_tz": MADRID}),
+            time,
+        ),
+        ("ZIR-3", json!({"due_date": null, "due_tz": MADRID}), time),
+        (
+            "ZIR-3",
+            json!({"due_date": null, "due_time": "16:00"}),
+            "due_date: null",
+        ),
+        (
+            "ZIR-3",
+            json!({"due_time": null, "due_tz": MADRID}),
+            "due_time: null",
+        ),
+        ("ZIR-3", json!({"due_tz": null}), "due_time: null"),
+        ("ZIR-3", json!({"due_time": "25:00"}), "\"15:00\""),
+        ("ZIR-3", json!({"due_time": "9:5"}), "\"15:00\""),
+        ("ZIR-3", json!({"due_time": "3pm"}), "\"15:00\""),
+        ("ZIR-3", json!({"due_time": ""}), "\"15:00\""),
+        ("ZIR-3", json!({"due_tz": "Madrid"}), MADRID),
+        ("ZIR-3", json!({"due_tz": "+01:00"}), MADRID),
+        ("ZIR-3", json!({"due_tz": "Etc/Unknown"}), MADRID),
+        ("ZIR-3", json!({"due_date": "9999-12-31"}), "due_date"),
+    ] {
+        let mut body = write.clone();
+        body["title"] = json!("Never");
+        let (status, answer) = c.patch(&format!("/api/issues/{key}"), body).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{write}: {answer}"
+        );
+        let message = answer["error"]["message"].as_str().unwrap();
+        assert!(message.contains(says), "{write}: {message}");
+    }
+    for draft in [
+        json!({"due_date": "2026-12-24", "due_time": "15:00"}),
+        json!({"due_time": "15:00", "due_tz": MADRID}),
+        json!({"due_date": "2026-12-24", "due_tz": MADRID}),
+        json!({"due_date": "2026-12-24", "due_time": "24:00", "due_tz": MADRID}),
+    ] {
+        let mut body = draft.clone();
+        body["project_id"] = json!(project);
+        body["title"] = json!("Never");
+        let (status, answer) = c.post("/api/issues", body).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{draft}: {answer}"
+        );
+    }
+    // The moment is the server's to work out.
+    let (status, answer) = c
+        .patch("/api/issues/ZIR-3", json!({"due_at": 1798124400000_i64}))
+        .await;
+    assert!(status.is_client_error(), "{answer}");
+    assert!(answer.to_string().contains("due_at"), "{answer}");
+
+    assert_eq!((c.get("/api/issues").await, c.get(&feed).await), before);
+}
+
+#[tokio::test]
+async fn an_events_due_deltas_are_the_fields_that_changed() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    c.post(
+        "/api/issues",
+        json!({"project_id": project, "title": "T", "due_date": "2026-12-24",
+               "due_time": "15:00", "due_tz": MADRID}),
+    )
+    .await;
+    for write in [
+        // The same moment said again, and a zone that reads the same.
+        json!({"due_date": "2026-12-24", "due_time": "15:00", "due_tz": MADRID}),
+        json!({"due_tz": "Europe/Paris"}),
+        json!({"due_time": null}),
+    ] {
+        c.patch("/api/issues/ZIR-1", write).await;
+    }
+    let (_, feed) = c
+        .get(&format!("/api/projects/{project}/events?limit=500"))
+        .await;
+    let logged: Vec<Value> = feed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"].as_str().unwrap().starts_with("issue."))
+        .map(|e| e["payload"].clone())
+        .collect();
+    assert_eq!(logged.len(), 3, "{logged:?}");
+    assert_eq!(
+        due_of(&logged[0]),
+        json!(["2026-12-24", "15:00", MADRID, 1798120800000_i64])
+    );
+    // The same clock in Paris is the same moment: only the zone changed.
+    assert_eq!(
+        logged[1],
+        json!({"due_tz": {"from": MADRID, "to": "Europe/Paris"}})
+    );
+    assert_eq!(
+        logged[2],
+        json!({
+            "due_time": {"from": "15:00", "to": null},
+            "due_tz": {"from": "Europe/Paris", "to": null},
+            "due_at": {"from": 1798120800000_i64, "to": null},
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_due_time_in_a_clock_change_lands_on_one_moment() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    for (day, moment) in [
+        // 02:30 does not happen: it moves forward by the gap, to 03:30.
+        ("2027-03-28", 1806197400000_i64),
+        // 02:30 happens twice: the first one.
+        ("2027-10-31", 1824942600000_i64),
+    ] {
+        let (_, body) = c
+            .post(
+                "/api/issues",
+                json!({"project_id": project, "title": day, "due_date": day,
+                       "due_time": "02:30", "due_tz": MADRID}),
+            )
+            .await;
+        assert_eq!(
+            due_of(&body["issue"]),
+            json!([day, "02:30", MADRID, moment]),
+            "{body}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn patch_accepts_assignee_as_an_alias_of_assignee_id() {
     let c = Client::app();

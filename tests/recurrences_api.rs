@@ -475,6 +475,48 @@ async fn an_issue_becomes_the_first_copy_and_lends_its_fields() {
     assert_eq!(issue["issue"]["recurrence_id"], made["id"]);
 }
 
+/// A recurrence made from an issue with a time leaves that issue its time; the
+/// copies it makes are due on a day.
+#[tokio::test]
+async fn an_issue_keeps_its_due_time_and_its_copies_have_none() {
+    let w = world().await;
+    let (code, issue) = w
+        .ana
+        .post(
+            "/api/issues",
+            json!({"project_id": w.project, "title": "Pay the rent", "due_date": "2026-12-24",
+                   "due_time": "15:00", "due_tz": MADRID}),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{issue}");
+    let key = issue["issue"]["key"].as_str().unwrap().to_string();
+    let made = create(
+        &w.ana,
+        &w.project,
+        json!({"text": "every day at 9", "tz": MADRID, "from_issue": key}),
+    )
+    .await;
+    let (_, after) = w.ana.get(&format!("/api/issues/{key}")).await;
+    for field in ["due_date", "due_time", "due_tz", "due_at"] {
+        assert_eq!(after["issue"][field], issue["issue"][field], "{after}");
+    }
+
+    let (code, closed) = w
+        .ana
+        .patch(&format!("/api/issues/{key}"), json!({"status": "done"}))
+        .await;
+    assert_eq!(code, StatusCode::OK, "{closed}");
+    let next = made["next_at"].as_i64().unwrap();
+    let (events, failed) = create_due_copies(&*w.store, next + DAY_MS).unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+    let copy = events[0].issue_key.clone().unwrap();
+    let (_, copy) = w.ana.get(&format!("/api/issues/{copy}")).await;
+    assert!(copy["issue"]["due_date"].is_string(), "{copy}");
+    for field in ["due_time", "due_tz", "due_at"] {
+        assert_eq!(copy["issue"][field], Value::Null, "{copy}");
+    }
+}
+
 #[tokio::test]
 async fn any_member_deletes_and_restores_a_recurrence_once() {
     let w = world().await;

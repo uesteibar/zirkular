@@ -75,6 +75,8 @@ impl Team {
                         assignee_id: None,
                         epic_id: None,
                         due_date: None,
+                        due_time: None,
+                        due_tz: None,
                         complexity: None,
                         labels: vec![],
                         parent: None,

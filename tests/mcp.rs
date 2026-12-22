@@ -63,10 +63,11 @@ const IDEMPOTENT_TOOLS: [&str; 4] = [
 ];
 const DESTRUCTIVE_TOOLS: [&str; 2] = ["delete_issue", "delete_recurrence"];
 /// Input properties where `null` clears the field.
-const NULLABLE: [(&str, &str); 7] = [
+const NULLABLE: [(&str, &str); 8] = [
     ("update_issue", "assignee_id"),
     ("update_issue", "epic_id"),
     ("update_issue", "due_date"),
+    ("update_issue", "due_time"),
     ("update_issue", "complexity"),
     ("update_recurrence", "assignee_id"),
     ("update_recurrence", "epic_id"),
@@ -3227,6 +3228,57 @@ async fn an_issue_has_an_optional_due_date_that_every_read_and_write_answers_wit
             )
             .await;
         assert_eq!(refused.code(), "unprocessable", "{bad}: {}", refused.json);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_sets_moves_and_removes_a_due_time_and_is_taught_the_zone() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    server.project(&forge, "ZIR").await;
+
+    let refused = server
+        .tool(
+            &forge,
+            "create_issue",
+            json!({"project": "ZIR", "title": "Send", "due_date": "2026-12-24",
+                   "due_time": "15:00"}),
+        )
+        .await;
+    assert_eq!(refused.code(), "unprocessable", "{}", refused.json);
+    assert!(refused.json.to_string().contains("Europe/Madrid"));
+
+    let made = server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": "ZIR", "title": "Send", "due_date": "2026-12-24",
+                   "due_time": "15:00", "due_tz": "Europe/Madrid"}),
+        )
+        .await;
+    assert_eq!(made["issue"]["due_time"], "15:00", "{made}");
+    assert_eq!(made["issue"]["due_at"], 1798120800000_i64, "{made}");
+
+    let moved = server
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "due_time": "16:00"}),
+        )
+        .await;
+    assert_eq!(moved["issue"]["due_tz"], "Europe/Madrid", "{moved}");
+    assert_eq!(moved["issue"]["due_at"], 1798124400000_i64, "{moved}");
+
+    let day_only = server
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ZIR-1", "due_time": null}),
+        )
+        .await;
+    assert_eq!(day_only["issue"]["due_date"], "2026-12-24", "{day_only}");
+    for field in ["due_time", "due_tz", "due_at"] {
+        assert_eq!(day_only["issue"][field], Value::Null, "{day_only}");
     }
 }
 

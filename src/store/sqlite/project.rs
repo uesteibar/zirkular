@@ -421,8 +421,10 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
             let id = issue_id(event)?;
             conn.execute(
                 "INSERT INTO issues (key, project_id, number, epic_id, title, description,
-                   status, assignee_id, due_date, complexity, rank, creator_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+                   status, assignee_id, due_date, due_time, due_tz, due_at, complexity, rank,
+                   creator_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                   ?16)",
                 params![
                     id.key(),
                     p.project_id,
@@ -433,6 +435,9 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     p.status.as_str(),
                     p.assignee_id,
                     p.due_date,
+                    p.due_time,
+                    p.due_tz,
+                    p.due_at,
                     p.complexity.map(Complexity::as_str),
                     p.rank,
                     event.actor,
@@ -811,6 +816,24 @@ fn project_issue_updated(
             params![d.to, id],
         )?;
     }
+    if let Some(d) = &p.due_time {
+        conn.execute(
+            "UPDATE issues SET due_time = ?1 WHERE id = ?2",
+            params![d.to, id],
+        )?;
+    }
+    if let Some(d) = &p.due_tz {
+        conn.execute(
+            "UPDATE issues SET due_tz = ?1 WHERE id = ?2",
+            params![d.to, id],
+        )?;
+    }
+    if let Some(d) = &p.due_at {
+        conn.execute(
+            "UPDATE issues SET due_at = ?1 WHERE id = ?2",
+            params![d.to, id],
+        )?;
+    }
     if let Some(d) = &p.complexity {
         conn.execute(
             "UPDATE issues SET complexity = ?1 WHERE id = ?2",
@@ -991,8 +1014,9 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
     conn.execute(
         "INSERT INTO issues (key, project_id, number, epic_id, title, description, status,
            assignee_id, due_date, complexity, rank, creator_id, created_at, updated_at, paused_by,
-           paused_at, recurrence_id, occurrence_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+           paused_at, recurrence_id, occurrence_at, due_time, due_tz, due_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+           ?19, ?20, ?21)",
         params![
             i.key,
             i.project_id,
@@ -1011,7 +1035,10 @@ fn restore_issue(conn: &Connection, slice: &IssueSlice, seq: i64) -> Result<()> 
             i.paused_by,
             i.paused_at,
             i.recurrence_id,
-            i.occurrence_at
+            i.occurrence_at,
+            i.due_time,
+            i.due_tz,
+            i.due_at
         ],
     )?;
     let id = &i.id();

@@ -103,10 +103,11 @@ pub fn spec(name: &str) -> Option<&'static Spec> {
 
 /// Input properties where `null` means something (it clears the field). Every
 /// other optional property is left out instead of sent as `null`.
-const NULLABLE: [(&str, &str); 7] = [
+const NULLABLE: [(&str, &str); 8] = [
     ("update_issue", "assignee_id"),
     ("update_issue", "epic_id"),
     ("update_issue", "due_date"),
+    ("update_issue", "due_time"),
     ("update_issue", "complexity"),
     ("update_recurrence", "assignee_id"),
     ("update_recurrence", "epic_id"),

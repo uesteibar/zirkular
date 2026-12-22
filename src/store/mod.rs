@@ -427,7 +427,8 @@ pub struct IssueFilter {
     /// `Some(true)`: some blocker is still open. `Some(false)`: none is.
     pub blocked: Option<bool>,
     pub parent: Option<ParentFilter>,
-    /// Inclusive `YYYY-MM-DD` bounds on the due date; an issue with none never matches.
+    /// Inclusive `YYYY-MM-DD` bounds on the stored `due_date` (with a time, the day
+    /// in `due_tz`); an issue with none never matches.
     pub due_from: Option<String>,
     pub due_to: Option<String>,
     /// Only the copies of this recurrence (and the issue it was made from).

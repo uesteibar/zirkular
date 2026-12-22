@@ -185,7 +185,8 @@ const ISSUE_COLUMNS: &str = "i.key, i.project_id, i.number, i.epic_id, i.title, 
     i.status, i.assignee_id, i.rank, i.creator_id, i.created_at, i.updated_at,
     i.paused_by, i.paused_at,
     i.claim_member, i.claim_session, i.claim_label, i.claim_expires_at, i.claim_at,
-    i.due_date, i.complexity, i.claim_url, i.recurrence_id, i.occurrence_at";
+    i.due_date, i.complexity, i.claim_url, i.recurrence_id, i.occurrence_at,
+    i.due_time, i.due_tz, i.due_at";
 
 fn issue_from_row(r: &Row) -> rusqlite::Result<Issue> {
     let status: String = r.get(6)?;
@@ -199,6 +200,9 @@ fn issue_from_row(r: &Row) -> rusqlite::Result<Issue> {
         status: Status::parse(&status).unwrap_or(Status::Backlog),
         assignee_id: r.get(7)?,
         due_date: r.get(19)?,
+        due_time: r.get("due_time")?,
+        due_tz: r.get("due_tz")?,
+        due_at: r.get("due_at")?,
         complexity: r
             .get::<_, Option<String>>(20)?
             .as_deref()

@@ -639,6 +639,8 @@ mod tests {
             parent: None,
             files: vec![],
             due_date: None,
+            due_time: None,
+            due_tz: None,
             complexity: None,
         };
         let create = |key: &str| {

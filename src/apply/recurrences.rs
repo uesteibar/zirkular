@@ -390,6 +390,10 @@ pub(super) fn create_copy(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
         status: Status::Todo,
         assignee_id: usable_assignee(tx, template.assignee_id.as_deref(), &project)?,
         due_date: Some(schedule.day(at)),
+        // A copy is due on its day: a recurrence has no time of its own.
+        due_time: None,
+        due_tz: None,
+        due_at: None,
         complexity: template.complexity,
         labels: usable_labels(tx, &template.labels, &project)?,
         rank: first_rank(tx, &project.id, Status::Todo)?,

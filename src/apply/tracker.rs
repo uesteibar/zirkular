@@ -13,8 +13,12 @@ use crate::model::{
     sorted_labels, Complexity, Epic, EpicId, Issue, IssueDraft, IssueId, IssuePatch, Kind,
     LaneEntry, MemberId, NewEvent, Project, Status, PROJECT_ICONS,
 };
+use crate::push::quiet;
 use crate::store::{IssueFilter, Tx};
 use crate::{pull_request, rank};
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 
 const MAX_NAME_CHARS: usize = 120;
 const MAX_TITLE_CHARS: usize = 300;
@@ -107,6 +111,129 @@ fn due_date(value: &str) -> Result<String> {
     Err(Error::Unprocessable(format!(
         "due_date must be a real date written YYYY-MM-DD, not {value:?}"
     )))
+}
+
+/// A time of day, `HH:MM` on a 24-hour clock, nothing else.
+fn due_time(value: &str) -> Result<String> {
+    if quiet::minutes(value).is_some() {
+        return Ok(value.to_string());
+    }
+    Err(Error::Unprocessable(format!(
+        "due_time must be HH:MM on a 24-hour clock, from 00:00 to 23:59, such as \"15:00\", \
+         not {value:?}"
+    )))
+}
+
+/// An IANA time zone, in the spelling of the zone database: a phone reads
+/// only that one.
+fn due_tz(value: &str) -> Result<String> {
+    TimeZone::get(value)
+        .ok()
+        .filter(|zone| !zone.is_unknown())
+        .and_then(|zone| zone.iana_name().map(str::to_string))
+        .ok_or_else(|| {
+            Error::Unprocessable(format!(
+                "due_tz {value:?} is not a time zone: give an IANA name, such as \
+                 \"Europe/Madrid\" or \"America/New_York\""
+            ))
+        })
+}
+
+/// The moment of a clock time in a zone (ms). A time the clocks skip moves
+/// forward by the gap; one they repeat is the first.
+fn due_moment(date: &str, time: &str, zone: &str) -> Result<i64> {
+    format!("{date}T{time}")
+        .parse::<DateTime>()
+        .and_then(|local| {
+            TimeZone::get(zone)?
+                .to_ambiguous_timestamp(local)
+                .compatible()
+        })
+        .map(Timestamp::as_millisecond)
+        .map_err(|_| {
+            Error::Unprocessable(format!(
+                "due_date {date} is too far off to have a due_time: use an earlier day"
+            ))
+        })
+}
+
+/// When an issue is due: a day, and with it, or not, a moment of that day.
+/// `time`, `tz` and `at` are all set or all unset, never without a `date`.
+#[derive(Debug, Default)]
+struct Due {
+    date: Option<String>,
+    time: Option<String>,
+    tz: Option<String>,
+    at: Option<i64>,
+}
+
+/// What a write says of each due field: nothing, `null`, or a value.
+struct DueWrite<'a> {
+    date: Option<Option<&'a str>>,
+    time: Option<Option<&'a str>>,
+    tz: Option<Option<&'a str>>,
+}
+
+/// The one rule of every write to the due fields, of a new issue and of an
+/// existing one, by anybody: what `was` becomes when `write` is applied. No
+/// zone is ever assumed.
+fn due_after(was: Due, write: &DueWrite) -> Result<Due> {
+    let refuse = |why: &str| Err(Error::Unprocessable(why.to_string()));
+    if write.date == Some(None) && matches!(write.time, Some(Some(_))) {
+        return refuse(
+            "due_date: null removes the time too: send it without due_time, or send the day \
+             the due_time is on as due_date",
+        );
+    }
+    if write.time == Some(None) && matches!(write.tz, Some(Some(_))) {
+        return refuse("due_time: null removes the zone too: send it without due_tz");
+    }
+    let date = match write.date {
+        Some(value) => value.map(due_date).transpose()?,
+        None => was.date.clone(),
+    };
+    let time = match write.time {
+        Some(value) => value.map(due_time).transpose()?,
+        None if date.is_none() => None,
+        None => was.time.clone(),
+    };
+    if time.is_some() && date.is_none() {
+        return refuse(
+            "due_time needs a day: send due_date (YYYY-MM-DD) with due_time and due_tz (an IANA \
+             zone, such as \"Europe/Madrid\")",
+        );
+    }
+    let tz =
+        match write.tz {
+            Some(Some(_)) if time.is_none() => return refuse(
+                "due_tz is the zone of a due_time and there is none: send due_time (HH:MM) with \
+                 it, or leave due_tz out for a due date that is only a day",
+            ),
+            Some(None) if time.is_some() => {
+                return refuse(
+                    "a due_time needs its due_tz: to remove the time send due_time: null, which \
+                 removes the zone too",
+                )
+            }
+            Some(value) => value.map(due_tz).transpose()?,
+            None if time.is_none() => None,
+            None => {
+                match &was.tz {
+                    Some(zone) => Some(zone.clone()),
+                    None => return refuse(
+                        "due_time needs due_tz, the IANA name of the time zone the person meant, \
+                     such as \"due_tz\": \"Europe/Madrid\" or \"America/New_York\"",
+                    ),
+                }
+            }
+        };
+    // The moment stays as it was resolved unless what it is made of changed.
+    let at = match (&date, &time, &tz) {
+        _ if (&date, &time, &tz) == (&was.date, &was.time, &was.tz) => was.at,
+        (Some(date), Some(time), Some(tz)) => Some(due_moment(date, time, tz)?),
+        _ => None,
+    };
+    Ok(Due { date, time, tz, at })
 }
 
 /// Upper case letters and digits, starting with a letter: `ZIR`, `REF2`.
@@ -371,7 +498,14 @@ pub(super) fn create_issue(
         Some(id) => Some(resolve_epic(tx, id, &project.id)?),
         None => None,
     };
-    let due_date = draft.due_date.as_deref().map(due_date).transpose()?;
+    let due = due_after(
+        Due::default(),
+        &DueWrite {
+            date: draft.due_date.as_deref().map(Some),
+            time: draft.due_time.as_deref().map(Some),
+            tz: draft.due_tz.as_deref().map(Some),
+        },
+    )?;
     let complexity = draft
         .complexity
         .as_deref()
@@ -401,7 +535,10 @@ pub(super) fn create_issue(
         description,
         status,
         assignee_id,
-        due_date,
+        due_date: due.date,
+        due_time: due.time,
+        due_tz: due.tz,
+        due_at: due.at,
         complexity,
         labels,
         rank,
@@ -502,9 +639,23 @@ pub(super) fn update_issue(
         };
         update.epic = delta(&issue.epic_id, epic);
     }
-    if let Some(date) = &patch.due_date {
-        let date = date.as_deref().map(due_date).transpose()?;
-        update.due_date = delta(&issue.due_date, date);
+    let write = DueWrite {
+        date: patch.due_date.as_ref().map(Option::as_deref),
+        time: patch.due_time.as_ref().map(Option::as_deref),
+        tz: patch.due_tz.as_ref().map(Option::as_deref),
+    };
+    if write.date.is_some() || write.time.is_some() || write.tz.is_some() {
+        let was = Due {
+            date: issue.due_date.clone(),
+            time: issue.due_time.clone(),
+            tz: issue.due_tz.clone(),
+            at: issue.due_at,
+        };
+        let due = due_after(was, &write)?;
+        update.due_date = delta(&issue.due_date, due.date);
+        update.due_time = delta(&issue.due_time, due.time);
+        update.due_tz = delta(&issue.due_tz, due.tz);
+        update.due_at = delta(&issue.due_at, due.at);
     }
     if let Some(complexity) = &patch.complexity {
         let complexity = complexity

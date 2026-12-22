@@ -194,6 +194,8 @@ enum CommandSpec {
         assignee: Option<usize>,
         epic: Option<usize>,
         due_date: Option<usize>,
+        due_time: Option<usize>,
+        due_tz: Option<usize>,
         complexity: Option<usize>,
         labels: Vec<usize>,
     },
@@ -205,6 +207,8 @@ enum CommandSpec {
         assignee: Option<Option<usize>>,
         epic: Option<Option<usize>>,
         due_date: Option<Option<usize>>,
+        due_time: Option<Option<usize>>,
+        due_tz: Option<Option<usize>>,
         complexity: Option<Option<usize>>,
         labels: Option<Vec<usize>>,
         pr_add: Vec<usize>,
@@ -608,14 +612,150 @@ fn complexity_index() -> impl Strategy<Value = usize> {
 
 const COMPLEXITIES: [&str; 5] = ["trivial", "mid", "deep", "hard", "Deep"];
 
-const DUE_DATES: [&str; 6] = [
+/// The first `GOOD_DATES` are days; the last two of them are when Madrid's
+/// clocks change.
+const DUE_DATES: [&str; 8] = [
     "2026-12-20",
     "2026-12-21",
     "2028-02-29",
+    "2027-03-28",
+    "2027-10-31",
     "2026-02-29",
     "2026-13-01",
     "20/12/2026",
 ];
+const GOOD_DATES: usize = 5;
+
+/// The first `GOOD_TIMES` are times.
+const DUE_TIMES: [&str; 6] = ["00:00", "02:30", "15:00", "23:59", "24:00", "3pm"];
+const GOOD_TIMES: usize = 4;
+
+/// The first `GOOD_ZONES` name a zone, the last of them in another spelling.
+const DUE_ZONES: [&str; 6] = [
+    "Europe/Madrid",
+    "America/New_York",
+    "Pacific/Auckland",
+    "europe/madrid",
+    "+01:00",
+    "Madrid",
+];
+const GOOD_ZONES: usize = 4;
+
+/// Mostly one of the first `good` of `all`.
+fn mostly(good: usize, all: usize) -> impl Strategy<Value = usize> {
+    prop_oneof![8 => 0..good, 1 => good..all]
+}
+
+fn due_time_index() -> impl Strategy<Value = usize> {
+    mostly(GOOD_TIMES, DUE_TIMES.len())
+}
+
+fn due_zone_index() -> impl Strategy<Value = usize> {
+    mostly(GOOD_ZONES, DUE_ZONES.len())
+}
+
+/// The time and zone of a new issue: most have neither, so that the other laws
+/// still get their issues.
+fn new_due_time() -> impl Strategy<Value = (Option<usize>, Option<usize>)> {
+    prop_oneof![
+        7 => Just((None, None)),
+        2 => (due_time_index(), due_zone_index()).prop_map(|(t, z)| (Some(t), Some(z))),
+        1 => (prop::option::of(due_time_index()), prop::option::of(due_zone_index())),
+    ]
+}
+
+type DueChange = Option<Option<usize>>;
+
+/// What a patch says of the time and the zone: mostly nothing.
+fn changed_due_time() -> impl Strategy<Value = (DueChange, DueChange)> {
+    let time = || prop::option::of(prop::option::weighted(0.8, due_time_index()));
+    let zone = || prop::option::of(prop::option::weighted(0.8, due_zone_index()));
+    prop_oneof![7 => Just((None, None)), 3 => (time(), zone())]
+}
+
+/// What one write says of each due field.
+#[derive(Debug, Clone)]
+struct DueSpec {
+    date: DueChange,
+    time: DueChange,
+    tz: DueChange,
+}
+
+/// Every field alone and together, set and cleared.
+fn due_spec() -> impl Strategy<Value = DueSpec> {
+    let date = prop::option::of(prop::option::weighted(
+        0.8,
+        mostly(GOOD_DATES, DUE_DATES.len()),
+    ));
+    let time = prop::option::of(prop::option::weighted(0.8, due_time_index()));
+    let tz = prop::option::of(prop::option::weighted(0.8, due_zone_index()));
+    (date, time, tz).prop_map(|(date, time, tz)| DueSpec { date, time, tz })
+}
+
+impl DueSpec {
+    fn date(&self) -> Option<Option<String>> {
+        self.date.map(|d| d.map(|n| DUE_DATES[n].into()))
+    }
+
+    fn time(&self) -> Option<Option<String>> {
+        self.time.map(|t| t.map(|n| DUE_TIMES[n].into()))
+    }
+
+    fn tz(&self) -> Option<Option<String>> {
+        self.tz.map(|z| z.map(|n| DUE_ZONES[n].into()))
+    }
+
+    /// What an issue that had `was` has after this write was taken: a field
+    /// it names is as it says, and one it does not is as before, unless what
+    /// it hangs on is gone.
+    fn check(&self, was: &Issue, is: &Issue) -> Result<(), String> {
+        let date = self.date().unwrap_or_else(|| was.due_date.clone());
+        let time = self
+            .time()
+            .unwrap_or_else(|| was.due_time.clone().filter(|_| date.is_some()));
+        let tz = self
+            .tz()
+            .map(|z| z.map(|z| z.replace("europe/madrid", "Europe/Madrid")))
+            .unwrap_or_else(|| was.due_tz.clone().filter(|_| time.is_some()));
+        let has = (&is.due_date, &is.due_time, &is.due_tz);
+        if has != (&date, &time, &tz) {
+            return Err(format!("{self:?} on {:?} gave {has:?}", due_of(was)));
+        }
+        Ok(())
+    }
+}
+
+fn due_of(
+    issue: &Issue,
+) -> (
+    &Option<String>,
+    &Option<String>,
+    &Option<String>,
+    Option<i64>,
+) {
+    (
+        &issue.due_date,
+        &issue.due_time,
+        &issue.due_tz,
+        issue.due_at,
+    )
+}
+
+/// The time, zone and moment are all there or none is, never without a day,
+/// and the moment is that time of that day in that zone.
+fn whole_due(issue: &Issue) -> Result<(), String> {
+    match due_of(issue) {
+        (_, None, None, None) => Ok(()),
+        (Some(date), Some(time), Some(tz), Some(at)) => {
+            let local: jiff::civil::DateTime = format!("{date}T{time}").parse().unwrap();
+            let moment = local.in_tz(tz).unwrap().timestamp().as_millisecond();
+            (at == moment)
+                .then_some(())
+                .ok_or_else(|| format!("{} is due at {at} and not {moment}", issue.key))
+        }
+        due => Err(format!("{} is due {due:?}", issue.key)),
+    }
+}
 
 /// Which pull request link: several spellings of a few pull requests, and some that are no link.
 fn pr_index() -> impl Strategy<Value = usize> {
@@ -696,12 +836,13 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             prop::option::of(index()),
             (
                 prop::option::of(due_date_index()),
+                new_due_time(),
                 prop::option::of(complexity_index()),
             ),
             prop::collection::vec(index(), 0..3),
         )
             .prop_map(
-                |(project, title, description, status, assignee, epic, (due_date, complexity), labels)| {
+                |(project, title, description, status, assignee, epic, (due_date, (due_time, due_tz), complexity), labels)| {
                     CommandSpec::CreateIssue {
                         project,
                         title,
@@ -710,6 +851,8 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                         assignee,
                         epic,
                         due_date,
+                        due_time,
+                        due_tz,
                         complexity,
                         labels,
                     }
@@ -727,10 +870,10 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             prop::collection::vec(pr_index(), 0..3),
             prop::option::of((relation(), index())),
             prop::option::of((relation(), index())),
-            (any::<bool>(), prop::option::of(prop::option::of(due_date_index())), prop::option::of(prop::option::of(complexity_index())), note()),
+            (any::<bool>(), prop::option::of(prop::option::of(due_date_index())), changed_due_time(), prop::option::of(prop::option::of(complexity_index())), note()),
         )
             .prop_map(
-                |(issue, title, description, status, assignee, epic, labels, pr_add, pr_remove, add_link, remove_link, (close_sub_issues, due_date, complexity, note))| {
+                |(issue, title, description, status, assignee, epic, labels, pr_add, pr_remove, add_link, remove_link, (close_sub_issues, due_date, (due_time, due_tz), complexity, note))| {
                     CommandSpec::UpdateIssue {
                         issue,
                         title,
@@ -739,6 +882,8 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                         assignee,
                         epic,
                         due_date,
+                        due_time,
+                        due_tz,
                         complexity,
                         labels,
                         pr_add,
@@ -760,6 +905,8 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 assignee: None,
                 epic: None,
                 due_date: None,
+                due_time: None,
+                due_tz: None,
                 complexity: None,
                 labels: None,
                 pr_add: vec![],
@@ -997,6 +1144,8 @@ fn setup() -> Vec<Step> {
                 assignee: Some(1),
                 epic: None,
                 due_date: None,
+                due_time: None,
+                due_tz: None,
                 complexity: None,
                 labels: vec![],
             },
@@ -1264,6 +1413,8 @@ impl CommandSpec {
                 assignee,
                 epic: e,
                 due_date,
+                due_time,
+                due_tz,
                 complexity,
                 labels,
             } => Command::CreateIssue(IssueDraft {
@@ -1274,6 +1425,8 @@ impl CommandSpec {
                 assignee_id: assignee.and_then(assignee_of),
                 epic_id: e.and_then(|n| epic_of(&project(*p), n)),
                 due_date: due_date.map(|n| DUE_DATES[n].into()),
+                due_time: due_time.map(|n| DUE_TIMES[n].into()),
+                due_tz: due_tz.map(|n| DUE_ZONES[n].into()),
                 complexity: complexity.map(|n| COMPLEXITIES[n].into()),
                 labels: labels.iter().filter_map(|n| label(*n)).collect(),
                 parent: None,
@@ -1287,6 +1440,8 @@ impl CommandSpec {
                 assignee,
                 epic: e,
                 due_date,
+                due_time,
+                due_tz,
                 complexity,
                 labels,
                 pr_add,
@@ -1304,6 +1459,8 @@ impl CommandSpec {
                     assignee_id: assignee.map(|a| a.and_then(assignee_of)),
                     epic_id: e.map(|e| e.and_then(|n| epic_of(&subject_project(*i), n))),
                     due_date: due_date.map(|d| d.map(|n| DUE_DATES[n].into())),
+                    due_time: due_time.map(|t| t.map(|n| DUE_TIMES[n].into())),
+                    due_tz: due_tz.map(|z| z.map(|n| DUE_ZONES[n].into())),
                     complexity: complexity.map(|c| c.map(|n| COMPLEXITIES[n].into())),
                     labels: labels
                         .as_ref()
@@ -2577,6 +2734,101 @@ fn traces(store: &SqliteStore, member: &str, project_id: &str, key: &str) -> Vec
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    /// Law 38. A due time is one moment: time, zone and moment are all set or
+    /// all unset, never without a day. A write keeps what it does not name, a
+    /// refused one changes nothing, and delete, restore and replay give it
+    /// back as it was.
+    #[test]
+    fn law_38_due_time(
+        steps in steps(),
+        new in due_spec(),
+        writes in prop::collection::vec((due_spec(), any::<bool>()), 1..12),
+    ) {
+        let mut failure: Option<String> = None;
+        run(&steps, |store, o| {
+            if failure.is_none() {
+                if let Err(why) = world_of(store).issues.iter().try_for_each(whole_due) {
+                    failure = Some(format!("{why} after {:?}", o.step));
+                }
+            }
+        });
+        prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
+
+        // One issue, written to in every way.
+        let store = run(&setup(), |_, _| {});
+        let first = store.snapshot().unwrap().issues[0].clone();
+        let run_as = |member: &str, command: Command| {
+            let actor = Actor::Member(member.into());
+            store.transact(&mut |tx| apply_here(tx, &actor, &command, CLOCK_START))
+        };
+        let read = |key: &str| {
+            let issues = store.snapshot().unwrap().issues;
+            issues.into_iter().find(|i| i.key == key).unwrap()
+        };
+        let draft = IssueDraft {
+            project_id: first.project_id.clone(),
+            title: "Due".into(),
+            due_date: new.date().flatten(),
+            due_time: new.time().flatten(),
+            due_tz: new.tz().flatten(),
+            ..IssueDraft::default()
+        };
+        let member = first.creator_id.clone();
+        let before = state(&store);
+        let key = match run_as(&member, Command::CreateIssue(draft)) {
+            Ok(_) => {
+                let key = store.snapshot().unwrap().issues.iter()
+                    .find(|i| i.title == "Due").unwrap().key.clone();
+                let said = DueSpec {
+                    date: new.date.filter(Option::is_some),
+                    time: new.time.filter(Option::is_some),
+                    tz: new.tz.filter(Option::is_some),
+                };
+                let mut none = read(&key);
+                (none.due_date, none.due_time, none.due_tz) = (None, None, None);
+                prop_assert_eq!(said.check(&none, &read(&key)), Ok(()));
+                prop_assert_eq!(whole_due(&read(&key)), Ok(()));
+                key
+            }
+            Err(_) => {
+                prop_assert_eq!(state(&store), before);
+                first.key.clone()
+            }
+        };
+
+        for (n, (write, deleted)) in writes.iter().enumerate() {
+            let was = read(&key);
+            let before = state(&store);
+            let patch = IssuePatch {
+                // Another change in the same call, which goes with it or not.
+                title: Some(format!("Due {n}")),
+                due_date: write.date(),
+                due_time: write.time(),
+                due_tz: write.tz(),
+                ..IssuePatch::default()
+            };
+            match run_as(&member, Command::UpdateIssue { key: key.clone(), patch }) {
+                Ok(_) => {
+                    let is = read(&key);
+                    prop_assert_eq!(write.check(&was, &is), Ok(()));
+                    prop_assert_eq!(whole_due(&is), Ok(()));
+                }
+                Err(_) => prop_assert_eq!(state(&store), before),
+            }
+            if *deleted {
+                let was = read(&key);
+                run_as(&member, Command::DeleteIssue { key: key.clone() }).unwrap();
+                run_as(&member, Command::RestoreIssue { key: key.clone() }).unwrap();
+                let is = read(&key);
+                prop_assert_eq!(due_of(&is), due_of(&was));
+            }
+        }
+
+        let live = state(&store);
+        store.rebuild_projections().unwrap();
+        prop_assert_eq!(state(&store), live);
+    }
 
     /// Law 1. Replay: rebuilding the projections from the log gives the live state.
     #[test]
@@ -5643,6 +5895,8 @@ proptest! {
                         assignee_id: None,
                         epic_id: None,
                         due_date: None,
+                        due_time: None,
+                        due_tz: None,
                         complexity: None,
                         labels: vec![],
                         parent: None,
@@ -7686,6 +7940,8 @@ impl Town {
                     assignee_id: None,
                     epic_id: None,
                     due_date: None,
+                    due_time: None,
+                    due_tz: None,
                     complexity: None,
                     labels: self.label_for(project, labelled).into_iter().collect(),
                     parent: None,
