@@ -1,15 +1,19 @@
-//! Who can use a project: every member has a personal project, which only
-//! its owner of the humans can see; every human sees every shared project;
-//! an agent sees a project open to all agents or one that lists it.
+//! Who can use a project, among the members of its workspace: every member has
+//! a personal project there, which only its owner of the humans can see; every
+//! human sees every shared project; an agent sees a project open to all agents
+//! or one that lists it. Nobody outside the workspace sees any.
 //!
 //! `decide` wraps every command:
 //!   1. The command runs against a view of the store in which the projects the
-//!      actor may not see do not exist. A hidden issue, epic, request or
-//!      project is then refused exactly like a missing one (404).
+//!      actor may not see and the people they share no workspace with do not
+//!      exist: only those of the workspace the command names, when it names
+//!      one. A hidden issue, epic, request, project or member is then refused
+//!      exactly like a missing one (404).
 //!   2. What the command decided is checked: nobody is assigned an issue or
 //!      asked a question in a project they cannot see, and a mention of
 //!      someone who cannot see the issue is dropped, so it notifies nobody.
-//!   3. A member who joined gets their personal project in the same command.
+//!   3. A member who came in to a workspace gets their personal project there
+//!      in the same command, and one who left it leaves nothing in their name.
 
 use std::collections::BTreeSet;
 
@@ -20,21 +24,24 @@ use crate::attachments::Attachment;
 use crate::error::{Error, Result};
 use crate::events::{
     self, Delta, IssueReleased, IssueSlice, IssueUpdated, MemberJoined, ProjectAgent,
-    ProjectAgentAccess, WorkspaceMemberAdded,
+    ProjectAgentAccess, WorkspaceMemberAdded, WorkspaceMemberRemoved, PROJECT_KINDS,
 };
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile,
     IssueLink, Kind, Label, LaneEntry, Member, MemberId, Membership, MyWorkspace, NewEvent,
     NotificationSettings, PendingAction, PendingFile, Project, Recurrence, ReleaseReason, Request,
-    Status, Workspace, SYSTEM_ACTOR,
+    Status, Workspace, WorkspaceId, SYSTEM_ACTOR,
 };
-use crate::store::{Hidden, IssueFilter, Tx};
+use crate::store::{Hidden, IssueFilter, Tx, Viewer};
 
 #[cfg(test)]
 mod tests;
 
 pub(super) fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Decision> {
-    let hidden = tx.hidden_from(&who.id)?;
+    let hidden = tx.hidden_in(Viewer {
+        member: &who.id,
+        workspace: who.named.as_ref().map(|place| place.id.as_str()),
+    })?;
     let mut decision = {
         let mut masked = Masked { tx, hidden };
         guard(&mut masked, who, command)?;
@@ -42,6 +49,7 @@ pub(super) fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) ->
     };
     check(tx, &mut decision)?;
     welcome(tx, now, &mut decision)?;
+    farewell(tx, who, now, &mut decision)?;
     Ok(decision)
 }
 
@@ -75,9 +83,15 @@ fn require_owner(who: &Who, project: &Project, what: &str) -> Result<()> {
     }
 }
 
-/// Who can see a project: its owner; a human every shared project; an agent
-/// every project open to all agents and every one that lists it.
-pub(super) fn can_see(project: &Project, member: &str, kind: Kind) -> bool {
+/// Who can see a project, given `there`, the memberships of its workspace. Of
+/// those in the workspace now: its owner; a human every shared project; an
+/// agent every project open to all agents and every one that lists it. When
+/// its owner has left, nobody.
+pub(super) fn can_see(project: &Project, member: &str, kind: Kind, there: &[Membership]) -> bool {
+    let stays = |id: &str| (there.iter()).any(|m| m.member_id == id && m.ended_at.is_none());
+    if !stays(member) || project.owner_id.as_deref().is_some_and(|o| !stays(o)) {
+        return false;
+    }
     if project.owner_id.as_deref() == Some(member) {
         return true;
     }
@@ -91,9 +105,10 @@ pub(super) fn can_see(project: &Project, member: &str, kind: Kind) -> bool {
 
 /// `can_see` for a member known by id. One that is not a member sees nothing.
 pub(super) fn member_sees(tx: &mut dyn Tx, project: &Project, member: &str) -> Result<bool> {
+    let there = tx.memberships(&project.workspace_id)?;
     Ok(tx
         .member(member)?
-        .is_some_and(|m| can_see(project, member, m.kind)))
+        .is_some_and(|m| can_see(project, member, m.kind, &there)))
 }
 
 /// The members an event points at that must be able to see its project.
@@ -207,6 +222,31 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
     Ok(())
 }
 
+/// What is left behind by each member who leaves a workspace in this decision:
+/// they come off the projects that list them, and what they were assigned or
+/// had claimed there is free. Their own personal project keeps what is in it,
+/// out of everyone's sight, for when they come back.
+fn farewell(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Result<()> {
+    let left: Vec<WorkspaceMemberRemoved> = (decision.events.iter())
+        .filter(|e| e.kind == events::WORKSPACE_MEMBER_REMOVED)
+        .map(|e| serde_json::from_value(e.payload.clone()))
+        .collect::<std::result::Result<_, _>>()?;
+    for WorkspaceMemberRemoved { id, member } in left {
+        for project in tx.workspace_projects(&id)? {
+            if project.owner_id.as_ref() == Some(&member) {
+                continue;
+            }
+            let events = if project.agents.contains(&member) {
+                leave(tx, who, now, &project, &member)?
+            } else {
+                let_go(tx, who, now, &project, &member)?
+            };
+            decision.events.extend(events);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn invite_agent(
     tx: &mut dyn Tx,
     who: &Who,
@@ -215,7 +255,7 @@ pub(super) fn invite_agent(
     member: &str,
 ) -> Result<Decision> {
     let project = chosen_by(tx, who, project_id, "invite an agent")?;
-    require_agent(tx, member)?;
+    require_agent(tx, &project, member)?;
     if project.agent_access == AgentAccess::All || project.agents.iter().any(|a| a == member) {
         return Ok(Decision::default());
     }
@@ -241,7 +281,7 @@ pub(super) fn remove_agent(
 ) -> Result<Decision> {
     let project = chosen_by(tx, who, project_id, "remove an agent")?;
     if project.agent_access == AgentAccess::All {
-        require_agent(tx, member)?;
+        require_agent(tx, &project, member)?;
         let others = agents_with_access(tx, &project)?
             .into_iter()
             .filter(|a| a != member)
@@ -299,7 +339,7 @@ pub(super) fn set_access(
         AgentAccess::Selected => {
             let mut chosen: Vec<MemberId> = vec![];
             for agent in agents {
-                require_agent(tx, agent)?;
+                require_agent(tx, &project, agent)?;
                 if !chosen.contains(agent) {
                     chosen.push(agent.clone());
                 }
@@ -367,23 +407,23 @@ fn let_in(
         .collect()
 }
 
-/// The agents that can use the project now, besides its owner: every active
-/// agent when it is open to all, else the ones it lists.
+/// The agents that can use the project now, besides its owner: every agent of
+/// its workspace when it is open to all, else the ones it lists.
 fn agents_with_access(tx: &mut dyn Tx, project: &Project) -> Result<Vec<MemberId>> {
-    Ok(match project.agent_access {
-        AgentAccess::Selected => project.agents.clone(),
-        AgentAccess::All => tx
-            .members()?
-            .into_iter()
-            .filter(|m| m.kind == Kind::Agent && m.revoked_at.is_none())
-            .map(|m| m.id)
-            .filter(|id| project.owner_id.as_ref() != Some(id))
-            .collect(),
-    })
+    if project.agent_access == AgentAccess::Selected {
+        return Ok(project.agents.clone());
+    }
+    let there = tx.memberships(&project.workspace_id)?;
+    Ok(tx
+        .members()?
+        .into_iter()
+        .filter(|m| m.kind == Kind::Agent && can_see(project, &m.id, m.kind, &there))
+        .map(|m| m.id)
+        .filter(|id| project.owner_id.as_ref() != Some(id))
+        .collect())
 }
 
-/// An agent loses the project: it is told so, what it was assigned there is
-/// unassigned and what it claimed is released, so nothing is left in its name.
+/// An agent loses the project: it is told so, and nothing is left in its name.
 fn leave(
     tx: &mut dyn Tx,
     who: &Who,
@@ -397,6 +437,20 @@ fn leave(
         member: member.into(),
     };
     let mut events = vec![who.event(now, events::PROJECT_AGENT_REMOVED, &payload)?];
+    events.extend(let_go(tx, who, now, project, member)?);
+    Ok(events)
+}
+
+/// What a member was assigned in a project is unassigned and what they claimed
+/// is released.
+fn let_go(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    project: &Project,
+    member: &str,
+) -> Result<Vec<NewEvent>> {
+    let mut events = vec![];
     let in_project = |filter: IssueFilter| IssueFilter {
         project_id: Some(project.id.clone()),
         ..filter
@@ -430,10 +484,13 @@ fn leave(
     Ok(events)
 }
 
-fn require_agent(tx: &mut dyn Tx, member: &str) -> Result<()> {
-    match tx.member(member)? {
-        Some(m) if m.revoked_at.is_none() && m.kind == Kind::Agent => Ok(()),
-        Some(m) if m.revoked_at.is_none() => Err(Error::Unprocessable(format!(
+/// An agent that is in the project's workspace.
+fn require_agent(tx: &mut dyn Tx, project: &Project, member: &str) -> Result<()> {
+    let there = (tx.memberships(&project.workspace_id)?.iter())
+        .any(|m| m.member_id == member && m.ended_at.is_none());
+    match tx.member(member)?.filter(|_| there) {
+        Some(m) if m.kind == Kind::Agent => Ok(()),
+        Some(_) => Err(Error::Unprocessable(format!(
             "{member} is not an agent: only agents are let in or out"
         ))),
         _ => Err(Error::NotFound(format!("agent {member} not found"))),
@@ -457,22 +514,42 @@ fn chosen_by(tx: &mut dyn Tx, who: &Who, id: &str, what: &str) -> Result<Project
     Ok(project)
 }
 
-/// The store as an actor sees it: the personal projects they may not see, and
-/// everything in them, are not there.
+/// The store as an actor sees it: the projects they may not see, everything in
+/// them, and the people they share no workspace with, are not there.
 struct Masked<'a> {
     tx: &'a mut dyn Tx,
     hidden: Hidden,
 }
 
+impl Masked<'_> {
+    /// Whether an event is about something in a hidden project: its issue, or
+    /// what its payload names, which outlives a delete.
+    fn hides_event(&self, event: &Event) -> bool {
+        if let Some(key) = &event.issue_key {
+            return self.hidden.issue(key);
+        }
+        let project = if event.kind.starts_with(PROJECT_KINDS) {
+            &event.payload["id"]
+        } else {
+            &event.payload["project_id"]
+        };
+        project.as_str().is_some_and(|id| self.hidden.project(id))
+    }
+}
+
 impl Tx for Masked<'_> {
     fn member(&mut self, id: &str) -> Result<Option<Member>> {
-        self.tx.member(id)
+        Ok(self.tx.member(id)?.filter(|m| !self.hidden.member(&m.id)))
     }
     fn member_by_email(&mut self, email: &str) -> Result<Option<Member>> {
         self.tx.member_by_email(email)
     }
     fn members(&mut self) -> Result<Vec<Member>> {
-        self.tx.members()
+        let all = self.tx.members()?;
+        Ok(all
+            .into_iter()
+            .filter(|m| !self.hidden.member(&m.id))
+            .collect())
     }
     fn workspaces(&mut self) -> Result<Vec<Workspace>> {
         self.tx.workspaces()
@@ -600,10 +677,17 @@ impl Tx for Masked<'_> {
         self.tx.notification_settings(member_id)
     }
     fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>> {
-        self.tx.events_of_kinds_since(kinds, since)
+        let found = self.tx.events_of_kinds_since(kinds, since)?;
+        Ok(found.into_iter().filter(|e| !self.hides_event(e)).collect())
     }
-    fn hidden_from(&mut self, viewer: &str) -> Result<Hidden> {
-        self.tx.hidden_from(viewer)
+    fn hidden_in(&mut self, viewer: Viewer) -> Result<Hidden> {
+        self.tx.hidden_in(viewer)
+    }
+    fn workspace_of_project(&mut self, id: &str) -> Result<Option<WorkspaceId>> {
+        if self.hidden.project(id) {
+            return Ok(None);
+        }
+        self.tx.workspace_of_project(id)
     }
     fn event_scope(&mut self, event: &NewEvent) -> Result<Option<String>> {
         self.tx.event_scope(event)

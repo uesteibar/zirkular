@@ -135,7 +135,17 @@ pub(super) fn restore_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) ->
         .iter()
         .map(|s| s.issue.key.clone())
         .collect();
+    // A payload does not say the workspace, and whoever left it since is not
+    // let in again.
+    contents.project.workspace_id = tx.workspace_of_project(id)?.unwrap_or_default();
     let project = contents.project.clone();
+    let mut stay = vec![];
+    for agent in std::mem::take(&mut contents.project.agents) {
+        if member_sees(tx, &project, &agent)? {
+            stay.push(agent);
+        }
+    }
+    contents.project.agents = stay;
     contents.issues = std::mem::take(&mut contents.issues)
         .into_iter()
         .map(|slice| fitted(tx, &project, slice, Some(&keys)))
@@ -256,11 +266,11 @@ pub(super) fn reopen_request(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::{payload_id, Team, T0};
+    use super::super::fixtures::{hashed, payload_id, Team, T0};
     use super::RESTORE_WINDOW_MS;
     use crate::model::{
-        Actor, AnswerDraft, Block, BlockValue, Command, IssueDraft, IssuePatch, LinkRef, Relation,
-        RequestState,
+        Actor, AgentAccess, AnswerDraft, Block, BlockValue, Command, IssueDraft, IssuePatch,
+        LinkRef, Relation, RequestState,
     };
     use crate::store::Store;
 
@@ -496,5 +506,88 @@ mod tests {
         assert_eq!(epic_of(), Some(epic.clone()));
         assert!(archived());
         assert!(team.store.project_by_id(&project_id).unwrap().is_some());
+    }
+
+    #[test]
+    fn what_another_workspace_deleted_restores_like_something_that_never_was() {
+        let team = Team::new();
+        let human = team.human();
+        let code = hashed("elsewhere");
+        let home = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: "home".into(),
+        };
+        team.run(&human, home, T0).unwrap();
+        let invite = Command::CreateInvite {
+            code_hash: code.clone(),
+        };
+        team.run_in(&human, "home", invite, T0).unwrap();
+        let join = Command::AcceptInvite {
+            code_hash: code,
+            name: "Kim".into(),
+            email: "kim@example.com".into(),
+            password_hash: "x".into(),
+        };
+        let kim = Actor::Member(payload_id(&team.run(&Actor::System, join, T0).unwrap()[0]));
+
+        let key = team.issue.clone();
+        let project_id = team.store.issue(&key).unwrap().unwrap().project_id;
+        let epic = Command::CreateEpic {
+            project_id: project_id.clone(),
+            name: "Launch".into(),
+            description: None,
+        };
+        let epic = payload_id(&team.run_in(&human, "zirkular", epic, T0).unwrap()[0]);
+        for (delete, restore) in [
+            (
+                Command::DeleteIssue { key: key.clone() },
+                Command::RestoreIssue { key: key.clone() },
+            ),
+            (
+                Command::DeleteEpic { id: epic.clone() },
+                Command::RestoreEpic { id: epic.clone() },
+            ),
+            (
+                Command::DeleteProject {
+                    id: project_id.clone(),
+                },
+                Command::RestoreProject {
+                    id: project_id.clone(),
+                },
+            ),
+        ] {
+            assert_eq!(team.refused(&kim, restore.clone(), T0), "not_found");
+            team.run_in(&human, "zirkular", delete, T0).unwrap();
+            assert_eq!(team.refused(&kim, restore.clone(), T0), "not_found");
+            team.run_in(&human, "zirkular", restore, T0).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_restored_project_does_not_let_back_in_an_agent_who_left_the_workspace() {
+        let team = Team::new();
+        let human = team.human();
+        let project_id = team.store.issue(&team.issue).unwrap().unwrap().project_id;
+        let only_listed = Command::SetProjectAgentAccess {
+            project_id: project_id.clone(),
+            access: AgentAccess::Selected,
+            agents: vec![team.scout.clone(), team.bot.clone()],
+        };
+        team.run(&human, only_listed, T0).unwrap();
+        let delete = Command::DeleteProject {
+            id: project_id.clone(),
+        };
+        team.run(&human, delete, T0).unwrap();
+        let remove = Command::RemoveMember {
+            member: team.scout.clone(),
+        };
+        team.run(&human, remove, T0).unwrap();
+
+        let restore = Command::RestoreProject {
+            id: project_id.clone(),
+        };
+        team.run(&human, restore, T0).unwrap();
+        let project = team.store.project_by_id(&project_id).unwrap().unwrap();
+        assert_eq!(project.agents, std::slice::from_ref(&team.bot));
     }
 }

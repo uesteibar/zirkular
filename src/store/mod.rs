@@ -12,6 +12,7 @@ use crate::model::{
     Label, LaneEntry, Member, MemberId, Membership, Mention, MyWorkspace, NewEvent,
     NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Project,
     ProjectId, PushIssue, PushSubscription, Recurrence, Request, RequestState, Status, Workspace,
+    WorkspaceId,
 };
 
 pub use sqlite::SqliteStore;
@@ -70,7 +71,9 @@ pub trait Tx {
     fn notification_settings(&mut self, member_id: &str) -> Result<NotificationSettings>;
     fn events_of_kinds_since(&mut self, kinds: &[&str], since: i64) -> Result<Vec<Event>>;
     /// The personal projects `viewer` may not see.
-    fn hidden_from(&mut self, viewer: &str) -> Result<Hidden>;
+    fn hidden_in(&mut self, viewer: Viewer) -> Result<Hidden>;
+    /// The workspace of a project, a deleted one included.
+    fn workspace_of_project(&mut self, id: &str) -> Result<Option<WorkspaceId>>;
     /// The personal project an event is about, if it is in one.
     fn event_scope(&mut self, event: &NewEvent) -> Result<Option<ProjectId>>;
     /// Append to the log and return the event with its assigned `seq`.
@@ -171,22 +174,51 @@ pub trait Store: Send + Sync + 'static {
     fn open_push_issues(&self) -> Result<Vec<PushIssue>>;
     /// Keeps the rows and moves the cursor to `cursor`, together.
     fn save_push(&self, rows: &[PushIssue], cursor: i64) -> Result<()>;
-    /// Events that matter to `member`, with the cursor for the next page.
-    fn feed(&self, member: &str, after: i64, limit: usize) -> Result<Feed>;
-    /// `member`'s Inbox: one row per issue they can see with a notification
+    /// Events that matter to `viewer`, with the cursor for the next page.
+    fn feed_in(&self, viewer: Viewer, after: i64, limit: usize) -> Result<Feed>;
+    /// `viewer`'s Inbox: one row per issue they can see with a notification
     /// newer than its archive mark, newest first.
-    fn inbox(&self, member: &str) -> Result<Vec<InboxRow>>;
+    fn inbox_in(&self, viewer: Viewer) -> Result<Vec<InboxRow>>;
     /// The whole read model at one point of the log.
     fn snapshot(&self) -> Result<Snapshot>;
-    /// The read model as `viewer` may see it: without the personal projects
-    /// of others, and everything in them.
-    fn snapshot_for(&self, viewer: &str) -> Result<Snapshot>;
-    /// The personal projects `viewer` may not see (none for the system actor).
-    fn hidden_from(&self, viewer: &str) -> Result<Hidden>;
+    /// The read model as `viewer` may see it: their workspaces, without the
+    /// projects they cannot see and everything in them.
+    fn snapshot_in(&self, viewer: Viewer) -> Result<Snapshot>;
+    /// The members `viewer` knows of. Whoever left every workspace the two
+    /// shared has `revoked_at`, the day they left.
+    fn members_in(&self, viewer: Viewer) -> Result<Vec<Member>>;
+    /// What `viewer` may not see (nothing for the system actor).
+    fn hidden_in(&self, viewer: Viewer) -> Result<Hidden>;
     /// Events with `seq > after` that `viewer` may see, and the cursor to read
     /// on from, which also passes the ones they may not.
-    fn events_after_for(&self, viewer: &str, after: i64, limit: usize)
-        -> Result<(Vec<Event>, i64)>;
+    fn events_after_in(
+        &self,
+        viewer: Viewer,
+        after: i64,
+        limit: usize,
+    ) -> Result<(Vec<Event>, i64)>;
+
+    // The same reads over every workspace of a member.
+    fn feed(&self, member: &str, after: i64, limit: usize) -> Result<Feed> {
+        self.feed_in(Viewer::everywhere(member), after, limit)
+    }
+    fn inbox(&self, member: &str) -> Result<Vec<InboxRow>> {
+        self.inbox_in(Viewer::everywhere(member))
+    }
+    fn snapshot_for(&self, member: &str) -> Result<Snapshot> {
+        self.snapshot_in(Viewer::everywhere(member))
+    }
+    fn hidden_from(&self, member: &str) -> Result<Hidden> {
+        self.hidden_in(Viewer::everywhere(member))
+    }
+    fn events_after_for(
+        &self,
+        member: &str,
+        after: i64,
+        limit: usize,
+    ) -> Result<(Vec<Event>, i64)> {
+        self.events_after_in(Viewer::everywhere(member), after, limit)
+    }
 
     /// A non-revoked human with a password, for login.
     fn login_candidate(&self, email: &str) -> Result<Option<(Member, String)>>;
@@ -276,20 +308,40 @@ pub trait Store: Send + Sync + 'static {
     fn put_app_icon(&self, icon: &AppIcon) -> Result<()>;
 }
 
-/// The personal projects a reader may not see.
+/// Who reads: a member, in every workspace they are in or, when `workspace`
+/// has an id, in that one alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Viewer<'a> {
+    pub member: &'a str,
+    pub workspace: Option<&'a str>,
+}
+
+impl<'a> Viewer<'a> {
+    /// The member, in every workspace they are in.
+    pub fn everywhere(member: &'a str) -> Viewer<'a> {
+        Viewer {
+            member,
+            workspace: None,
+        }
+    }
+}
+
+/// What a reader may not see: projects, deleted ones included, and the
+/// people they share no workspace with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hidden {
     pub project_ids: std::collections::HashSet<ProjectId>,
     pub project_keys: std::collections::HashSet<String>,
+    pub member_ids: std::collections::HashSet<MemberId>,
 }
 
 impl Hidden {
-    pub fn is_empty(&self) -> bool {
-        self.project_ids.is_empty()
-    }
-
     pub fn project(&self, id: &str) -> bool {
         self.project_ids.contains(id)
+    }
+
+    pub fn member(&self, id: &str) -> bool {
+        self.member_ids.contains(id)
     }
 
     /// Whether an issue key (`ANA-3`) is in a hidden project.
@@ -311,6 +363,8 @@ pub struct Feed {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Snapshot {
     pub seq: i64,
+    /// The reader's own. Empty when nobody reads: the whole read model.
+    pub workspaces: Vec<MyWorkspace>,
     pub members: Vec<Member>,
     pub projects: Vec<Project>,
     pub epics: Vec<Epic>,

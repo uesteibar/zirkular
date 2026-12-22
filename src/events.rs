@@ -10,6 +10,13 @@ use crate::model::{
 };
 use crate::recur::RuleKind;
 
+/// The prefix of the kinds of events about an account, whose payload `id` is
+/// the member.
+pub const MEMBER_KINDS: &str = "member.";
+/// The prefix of the kinds of events about a whole project, whose payload `id`
+/// is the project.
+pub const PROJECT_KINDS: &str = "project.";
+
 pub const MEMBER_JOINED: &str = "member.joined";
 pub const MEMBER_UPDATED: &str = "member.updated";
 pub const MEMBER_REVOKED: &str = "member.revoked";

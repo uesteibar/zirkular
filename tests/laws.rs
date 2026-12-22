@@ -30,10 +30,11 @@ use zirkular::decision::{self, attachment_uses};
 use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, InboxMark,
-    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, NotificationSettings,
-    NotificationsPatch, PendingAction, PendingFile, Platform, Project, QuietPatch, RecurrenceDraft,
-    RecurrencePatch, Relation, Request, RequestState, Resolution, Status, DEFAULT_CLAIM_TTL_SECS,
-    DEFAULT_TZ, GLYPHS, MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
+    InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, Membership,
+    NotificationSettings, NotificationsPatch, PendingAction, PendingFile, Platform, Project,
+    QuietPatch, RecurrenceDraft, RecurrencePatch, Relation, Request, RequestState, Resolution,
+    Status, Workspace, DEFAULT_CLAIM_TTL_SECS, DEFAULT_TZ, GLYPHS, MAX_CLAIM_TTL_SECS,
+    MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
 };
 use zirkular::push::payload::{Message, Open};
 use zirkular::push::{notify, quiet};
@@ -241,7 +242,17 @@ enum CommandSpec {
         avatar: String,
         image: Option<String>,
     },
-    RevokeMember {
+    /// Whoever acts comes in, back or not, with a code for their kind.
+    JoinWorkspace {
+        code: usize,
+        invite: bool,
+    },
+    /// End a membership.
+    RemoveMember {
+        target: usize,
+    },
+    /// End an account, which only the system may.
+    EndAccount {
         target: usize,
     },
     CreateRequest {
@@ -785,7 +796,10 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 avatar,
                 image
             }),
-        1 => index().prop_map(|target| CommandSpec::RevokeMember { target }),
+        1 => index().prop_map(|target| CommandSpec::RemoveMember { target }),
+        1 => (index(), any::<bool>())
+            .prop_map(|(code, invite)| CommandSpec::JoinWorkspace { code, invite }),
+        1 => index().prop_map(|target| CommandSpec::EndAccount { target }),
         10 => (
             index(),
             index(),
@@ -1385,7 +1399,21 @@ impl CommandSpec {
                 avatar_image: image.clone(),
                 token_hash: hash_secret(&format!("token {nonce}")),
             },
-            CommandSpec::RevokeMember { target } => Command::RevokeMember {
+            CommandSpec::JoinWorkspace { code, invite } => {
+                let kind = if *invite {
+                    CodeKind::Invite
+                } else {
+                    CodeKind::Connect
+                };
+                Command::JoinWorkspace {
+                    kind,
+                    code_hash: code_of(kind, *code),
+                }
+            }
+            CommandSpec::RemoveMember { target } => Command::RemoveMember {
+                member: member(*target),
+            },
+            CommandSpec::EndAccount { target } => Command::EndAccount {
                 id: member(*target),
             },
             CommandSpec::CreateRequest {
@@ -1759,6 +1787,10 @@ fn value_fits(block: &Block, v: &Value) -> bool {
 /// own personal project; a human sees every shared project, an agent every
 /// project open to all agents, personal ones included, and those that list it.
 fn may_see_project(world: &Snapshot, member: &str, project: &Project) -> bool {
+    let here = |id: &str| (world.members.iter()).any(|m| m.id == id && m.revoked_at.is_none());
+    if !here(member) || project.owner_id.as_deref().is_some_and(|o| !here(o)) {
+        return false;
+    }
     let agent = world
         .members
         .iter()
@@ -1863,13 +1895,14 @@ fn log(store: &SqliteStore) -> Vec<Event> {
 }
 
 /// State that is not in the snapshot: the codes (with whether each is spent),
-/// whether each member can still get in, each member's Inbox, and the actions
-/// held beside the log.
+/// whether each member can still get in, each member's Inbox, the actions held
+/// beside the log, and every workspace with who is and was in it.
 type Extras = (
     Vec<(String, Code)>,
     Vec<(String, bool)>,
     Vec<(String, Vec<InboxRow>)>,
     Vec<PendingAction>,
+    Vec<(Workspace, Vec<Membership>)>,
 );
 
 fn extras(store: &SqliteStore) -> Extras {
@@ -1887,7 +1920,15 @@ fn extras(store: &SqliteStore) -> Extras {
         access,
         inboxes,
         store.queued_actions().unwrap(),
+        places(store),
     )
+}
+
+fn places(store: &SqliteStore) -> Vec<(Workspace, Vec<Membership>)> {
+    let workspaces = store.workspaces().unwrap().into_iter();
+    workspaces
+        .map(|w| (w.clone(), store.memberships(&w.id).unwrap()))
+        .collect()
 }
 
 /// Everything about one executed step.
@@ -1964,10 +2005,23 @@ impl Trail {
         let seen = self.log.last().map_or(0, |e| e.seq);
         let new = store.events_after(seen, ALL).unwrap();
         if self.world.is_none() || !new.is_empty() {
-            self.world = Some(store.snapshot().unwrap());
+            self.world = Some(world_of(store));
         }
         self.log.extend(new);
     }
+}
+
+/// The read model of a run in one workspace, where a member who left it is as
+/// gone as one whose account ended.
+fn world_of(store: &SqliteStore) -> Snapshot {
+    let mut world = store.snapshot().unwrap();
+    let workspace = &store.workspaces().unwrap()[0].id;
+    for left in store.memberships(workspace).unwrap() {
+        let member = world.members.iter_mut().find(|m| m.id == left.member_id);
+        let member = member.unwrap();
+        member.revoked_at = member.revoked_at.or(left.ended_at);
+    }
+    world
 }
 
 /// Execute step number `index` of `steps` on the synthetic clock.
@@ -2137,6 +2191,8 @@ struct Projects<'a> {
     closed: BTreeMap<&'a str, BTreeSet<&'a str>>,
     /// The members who are agents.
     agents: BTreeSet<&'a str>,
+    /// The members who are in the workspace.
+    here: BTreeSet<&'a str>,
 }
 
 impl<'a> Projects<'a> {
@@ -2161,6 +2217,12 @@ impl<'a> Projects<'a> {
                 if text("kind") == Some("agent") {
                     self.agents.insert(text("id").unwrap());
                 }
+            }
+            events::WORKSPACE_MEMBER_ADDED => {
+                self.here.insert(text("member").unwrap());
+            }
+            events::WORKSPACE_MEMBER_REMOVED => {
+                self.here.remove(text("member").unwrap());
             }
             events::PROJECT_CREATED => {
                 let (id, key) = (text("id").unwrap(), text("key").unwrap());
@@ -2202,9 +2264,14 @@ impl<'a> Projects<'a> {
         }
     }
 
-    /// Humans see every shared project and their own; an agent, every
-    /// project open to all agents and those that let it in.
+    /// Of those in the workspace, humans see every shared project and their own;
+    /// an agent, every project open to all agents and those that let it in.
+    /// Nobody sees the personal project of someone who left.
     fn sees_project(&self, member: &str, id: &str) -> bool {
+        let owner = self.owners.get(id);
+        if !self.here.contains(member) || owner.is_some_and(|o| !self.here.contains(o)) {
+            return false;
+        }
         if self.owners.get(id) == Some(&member) {
             return true;
         }
@@ -2273,15 +2340,21 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
             }
         }
         let Some(key) = event.issue_key.as_deref() else {
-            // An agent let into a project, or taken out of it, is told so; the
-            // first only while it still can use the project.
-            let told = [events::PROJECT_AGENT_INVITED, events::PROJECT_AGENT_REMOVED]
-                .contains(&event.kind.as_str())
-                && event.payload["member"].as_str() == Some(member)
-                && (event.kind == events::PROJECT_AGENT_REMOVED
-                    || reaches(index, &|p| {
+            // An agent let into a project, or taken out of it, is told so: the
+            // first only while it still can use the project, the second while it
+            // is in the workspace. Whoever is put out of the workspace is told in
+            // any case.
+            let told = event.payload["member"].as_str() == Some(member)
+                && match event.kind.as_str() {
+                    events::PROJECT_AGENT_INVITED => reaches(index, &|p| {
                         p.sees_project(member, event.payload["id"].as_str().unwrap())
-                    }));
+                    }),
+                    events::PROJECT_AGENT_REMOVED | events::WORKSPACE_ROLE_CHANGED => {
+                        reaches(index, &|p| p.here.contains(member))
+                    }
+                    events::WORKSPACE_MEMBER_REMOVED => true,
+                    _ => false,
+                };
             if (about_me || told) && event.actor != member {
                 feed.push(event.seq);
             }
@@ -2452,7 +2525,7 @@ proptest! {
     fn law_3_atomic_commands(steps in steps()) {
         let mut failure = None;
         let store = run_reading(&steps, Reads::Everything, |store, o| {
-            let unchanged = state(store)
+            let unchanged = (log(store), world_of(store), extras(store))
                 == (o.log_before.to_vec(), o.world_before.clone(), o.extras_before().clone());
             if o.result.is_err() && !unchanged && failure.is_none() {
                 failure = Some(format!("rejected {:?} changed state", o.step));
@@ -2574,7 +2647,7 @@ proptest! {
         });
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
 
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         for request in &world.requests {
             let to = world.members.iter().find(|m| m.id == request.to);
             prop_assert_eq!(to.map(|m| m.kind), Some(Kind::Human));
@@ -2603,7 +2676,7 @@ proptest! {
     fn law_10_requests(steps in steps()) {
         let store = run(&steps, |_, _| {});
         let events = log(&store);
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         // A held answer is the answer of the human the request is addressed
         // to, one at a time per request, on a request that is not yet closed
         // by it: it writes nothing until it is due.
@@ -2710,7 +2783,7 @@ proptest! {
     fn law_20_decisions(steps in steps()) {
         let store = run(&steps, |_, _| {});
         let events = log(&store);
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
 
         for request in &world.requests {
             for (id, _) in attachment_uses(&request.blocks) {
@@ -2808,7 +2881,7 @@ proptest! {
     #[test]
     fn law_20_demos_open_only_in_a_sandbox(steps in steps()) {
         let store = std::sync::Arc::new(run(&steps, |_, _| {}));
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let app = zirkular::server::router(store.clone());
         let send = |request: HttpRequest<axum::body::Body>| {
@@ -2929,7 +3002,7 @@ proptest! {
         let store = run(&steps, |store, o| {
             if failure.is_some() { return; }
             // An issue whose `updated_at` moved must have had a real edit.
-            let world = store.snapshot().unwrap();
+            let world = world_of(store);
             for before in &o.world_before.issues {
                 let Some(now) = issue(&world, &before.key) else {
                     continue;
@@ -2983,7 +3056,7 @@ proptest! {
         let mut failure = None;
         let store = run(&steps, |store, o| {
             if failure.is_some() { return; }
-            let world = store.snapshot().unwrap();
+            let world = world_of(store);
             for now in &world.issues {
                 if matches!(now.status, Status::Done | Status::Canceled) && now.claim.is_some() {
                     failure = Some(format!("{} is {:?} and claimed after {:?}", now.key, now.status, o.step));
@@ -3059,7 +3132,7 @@ proptest! {
                 _ => {}
             }
         }
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         for key in held.keys() {
             prop_assert!(issue(&world, key).is_some(), "{key} is claimed in the log but gone");
         }
@@ -3111,7 +3184,7 @@ proptest! {
     #[test]
     fn law_14_settling(steps in steps(), edits in prop::collection::vec(edit(), 1..12)) {
         let store = run(&steps, |_, _| {});
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let Some(issue) = world.issues.first().map(|i| i.key.clone()) else { return Ok(()) };
         if world.members.is_empty() { return Ok(()); }
         let mut now = clock_after(&steps);
@@ -3190,7 +3263,7 @@ proptest! {
         let store = run(&steps, |_, _| {});
         let events = log(&store);
         let gone = deleted_keys(&events);
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         for key in &gone {
             prop_assert!(store.issue(key).unwrap().is_none(), "{key} still readable");
             prop_assert!(issue(&world, key).is_none());
@@ -3216,7 +3289,7 @@ proptest! {
     #[test]
     fn law_11_links_are_sound_and_leave_no_trace(steps in steps()) {
         let store = run(&steps, |_, _| {});
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let project_of = |key: &str| issue(&world, key).map(|i| i.project_id.clone());
         let mut pairs = BTreeSet::new();
         for link in &world.links {
@@ -3255,7 +3328,7 @@ proptest! {
     fn law_11_a_deleted_project_leaves_no_trace(steps in steps()) {
         let store = run(&steps, |_, _| {});
         let events = log(&store);
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         for deleted in events.iter().filter(|e| e.kind == events::PROJECT_DELETED) {
             let id = deleted.payload["id"].as_str().unwrap();
             let restored = restored_after(&events, events::PROJECT_RESTORED, id, deleted.seq);
@@ -3295,7 +3368,7 @@ proptest! {
     fn law_11_a_deleted_epic_keeps_its_issues_without_an_epic(steps in steps()) {
         let store = run(&steps, |_, _| {});
         let events = log(&store);
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         for deleted in events.iter().filter(|e| e.kind == events::EPIC_DELETED) {
             let id = deleted.payload["id"].as_str().unwrap();
             let restored = restored_after(&events, events::EPIC_RESTORED, id, deleted.seq);
@@ -3434,7 +3507,7 @@ proptest! {
         // Whatever came before, archiving a row and then being mentioned on
         // its issue by someone else brings it back, unread, with one notification.
         let now = clock_after(&steps);
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let live: Vec<&Member> = world.members.iter().filter(|m| m.revoked_at.is_none()).collect();
         for human in live.iter().filter(|m| m.kind == Kind::Human) {
             for issue in world.issues.iter().filter(|i| may_see_issue(&world, &human.id, &i.key)) {
@@ -3524,7 +3597,7 @@ proptest! {
     #[test]
     fn law_15_personal_projects(steps in steps()) {
         let store = run(&steps, |_, _| {});
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let events = log(&store);
 
         for member in &world.members {
@@ -3569,7 +3642,7 @@ proptest! {
     #[test]
     fn law_18_agent_access(steps in steps()) {
         let store = run(&steps, |_, _| {});
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let events = log(&store);
         let model = Projects::of(&events);
 
@@ -3616,7 +3689,7 @@ proptest! {
         let mut failure = None;
         let store = run(&steps, |store, o| {
             if failure.is_some() { return; }
-            let world = store.snapshot().unwrap();
+            let world = world_of(store);
             for before in &o.world_before.issues {
                 let deleted = o.events().iter().any(|e| {
                     (e.kind == events::ISSUE_DELETED && e.issue_key.as_deref() == Some(&before.key))
@@ -3643,7 +3716,7 @@ proptest! {
         });
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
 
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let events = log(&store);
         let mut seen = BTreeSet::new();
         let mut project_keys = BTreeSet::new();
@@ -3968,12 +4041,17 @@ fn held_action_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String>
     // Nothing but the queue changed: no event, so nothing in any stream or
     // feed, and no projection, Inbox, code or access.
     let only_the_queue_changed = || {
-        let (log_now, world_now, extras_now) = state(store);
+        let extras_now = extras(store);
         let extras_before = o.extras_before();
-        log_now == o.log_before
-            && world_now == *o.world_before
-            && (&extras_now.0, &extras_now.1, &extras_now.2)
-                == (&extras_before.0, &extras_before.1, &extras_before.2)
+        log(store) == o.log_before
+            && world_of(store) == *o.world_before
+            && (&extras_now.0, &extras_now.1, &extras_now.2, &extras_now.4)
+                == (
+                    &extras_before.0,
+                    &extras_before.1,
+                    &extras_before.2,
+                    &extras_before.4,
+                )
     };
     match &o.command {
         Command::HoldAnswer { id, answer } => {
@@ -4137,7 +4215,7 @@ fn restore_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
             .filter(|e| e.kind == kinds[0])
             .cloned()
     };
-    let world = store.snapshot().unwrap();
+    let world = world_of(store);
     for event in o.events() {
         match event.kind.as_str() {
             events::ISSUE_RESTORED => {
@@ -4308,7 +4386,7 @@ fn inbox_model(world: &Snapshot, log: &[Event], member: &str) -> Vec<(String, i6
 /// notification the step wrote put its row on top of that Inbox, unread.
 fn inbox_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
     let log = log(store);
-    let world = store.snapshot().unwrap();
+    let world = world_of(store);
     for member in &world.members {
         let rows: Vec<(String, i64, usize, bool)> = store
             .inbox(&member.id)
@@ -4447,7 +4525,7 @@ impl Pushes {
             }
         }
         let log = log(store);
-        let world = store.snapshot().unwrap();
+        let world = world_of(store);
         let humans: BTreeMap<&str, NotificationSettings> = world
             .members
             .iter()
@@ -4557,7 +4635,11 @@ fn human_only(command: &Command) -> bool {
             | Command::JoinAgent { .. }
             | Command::CreateInvite { .. }
             | Command::CreateConnectCode { .. }
-            | Command::RevokeMember { .. }
+            | Command::CreateWorkspace { .. }
+            | Command::UpdateWorkspace { .. }
+            | Command::SetWorkspaceRole { .. }
+            | Command::RemoveMember { .. }
+            | Command::EndAccount { .. }
             | Command::AnswerRequest { .. }
             | Command::HoldAnswer { .. }
             | Command::PauseIssue { .. }
@@ -4598,7 +4680,7 @@ fn reply_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
     if o.result.is_err() {
         return Ok(());
     }
-    let world = store.snapshot().unwrap();
+    let world = world_of(store);
     for c in &world.comments {
         let Some(id) = &c.reply_to else {
             if c.reply_to_author.is_some() {
@@ -4627,7 +4709,7 @@ fn waiting_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
         Command::UpdateIssue { key, patch, .. } => (key, &patch.note),
         _ => return Ok(()),
     };
-    let world = store.snapshot().unwrap();
+    let world = world_of(store);
     let comments_before = o.world_before.comments.len();
     if o.result.is_err() {
         return match world.comments.len() == comments_before {
@@ -4675,7 +4757,7 @@ fn waiting_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
 
 /// Law 21, for one step.
 fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> {
-    let world = store.snapshot().unwrap();
+    let world = world_of(store);
     let before = &o.world_before;
 
     for a in &world.files {
@@ -4906,6 +4988,12 @@ fn outcome_shape(result: &Result<Vec<Event>, Error>) -> String {
                         fields.remove("by");
                     }
                 }
+                // So is the member an invite lets in.
+                if e.kind == events::WORKSPACE_MEMBER_ADDED {
+                    if let Some(fields) = payload.as_object_mut() {
+                        fields.remove("member");
+                    }
+                }
                 format!("{} {:?} {payload}", e.kind, e.issue_key)
             })
             .collect::<Vec<_>>()
@@ -4974,7 +5062,8 @@ fn parity_difference(
     let about_a_member = matches!(step.command, CommandSpec::UpdateMember { .. });
     // A claim belongs to whoever made it, and only its holder (or a human)
     // can release it, so who acts is part of the result by design. The same
-    // goes for closing a request: only the member who asked can.
+    // goes for closing a request: only the member who asked can; and a code
+    // is for a human or for an agent.
     let about_a_holder = matches!(
         step.command,
         CommandSpec::ClaimIssue { .. }
@@ -4983,6 +5072,7 @@ fn parity_difference(
             | CommandSpec::InviteAgent { .. }
             | CommandSpec::RemoveAgent { .. }
             | CommandSpec::SetAgentAccess { .. }
+            | CommandSpec::JoinWorkspace { .. }
     );
     // A status change of an issue assigned to one of the two is the case where
     // who acts decides the result: only the assignee may make it (law 13). The
@@ -5042,7 +5132,7 @@ fn parity_difference(
 
 /// The first way the step left a lane out of order, if any.
 fn order_violation(store: &SqliteStore, o: &Outcome) -> Option<String> {
-    let world = store.snapshot().unwrap();
+    let world = world_of(store);
     for project in &world.projects {
         for status in Status::ALL {
             let ranks: Vec<&str> = lane(&world, &project.id, status)
@@ -5154,7 +5244,7 @@ proptest! {
     #[test]
     fn law_24_pending_files(ops in pending_ops()) {
         let store = run(&setup(), |_, _| {});
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let members: Vec<String> = world.members.iter().map(|m| m.id.clone()).collect();
         let project = world.projects[2].id.clone();
         // Every pending file there is, with its uploader, oldest first.
@@ -5294,8 +5384,8 @@ enum DeviceOp {
         by: usize,
         device: usize,
     },
-    /// Ada revokes member `who`.
-    RevokeMember {
+    /// The operator ends the account of member `who`.
+    EndAccount {
         who: usize,
     },
     Wait {
@@ -5311,10 +5401,10 @@ fn device_ops() -> impl Strategy<Value = Vec<DeviceOp>> {
     let login = (by(), 0..DEVICE_SYSTEM).prop_map(|(by, who)| DeviceOp::Login { by, who });
     let revoke =
         (0..DEVICE_SYSTEM, 0..6usize).prop_map(|(by, device)| DeviceOp::Revoke { by, device });
-    let revoke_member = (1..DEVICE_SYSTEM).prop_map(|who| DeviceOp::RevokeMember { who });
+    let end_account = (1..DEVICE_SYSTEM).prop_map(|who| DeviceOp::EndAccount { who });
     let wait = (1..8i64).prop_map(|minutes| DeviceOp::Wait { minutes });
     prop::collection::vec(
-        prop_oneof![3 => make, 4 => pair, 2 => login, 2 => revoke, 1 => revoke_member, 2 => wait],
+        prop_oneof![3 => make, 4 => pair, 2 => login, 2 => revoke, 1 => end_account, 2 => wait],
         1..30,
     )
 }
@@ -5346,7 +5436,7 @@ proptest! {
             password_hash: "hash".into(),
         };
         store.transact(&mut |tx| apply_in(tx, &Actor::System, &cy, now)).unwrap();
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let id_of = |name: &str| world.members.iter().find(|m| m.name == name).unwrap().id.clone();
         let members = [id_of("Ada"), id_of("Bot"), id_of("Cy")];
         let actor = |n: usize| match n {
@@ -5429,8 +5519,8 @@ proptest! {
                     }
                     (Ok(vec![]), true)
                 }
-                DeviceOp::RevokeMember { who } => {
-                    let cut = sign_in(0, Command::RevokeMember { id: members[*who].clone() });
+                DeviceOp::EndAccount { who } => {
+                    let cut = sign_in(DEVICE_SYSTEM, Command::EndAccount { id: members[*who].clone() });
                     revoked[*who] = true;
                     for d in held.iter_mut().filter(|d| d.owner == *who) {
                         d.live = false;
@@ -5758,7 +5848,7 @@ proptest! {
             password_hash: "hash".into(),
         };
         store.transact(&mut |tx| apply_in(tx, &Actor::System, &cy, now)).unwrap();
-        let world = store.snapshot().unwrap();
+        let world = world_of(&store);
         let id_of = |name: &str| world.members.iter().find(|m| m.name == name).unwrap().id.clone();
         let members = [id_of("Ada"), id_of("Bot"), id_of("Cy")];
         let project = world.projects.iter().find(|p| p.key == "ZIR").unwrap().id.clone();
@@ -5949,7 +6039,7 @@ proptest! {
                 }
                 RecurrenceOp::RevokeCy => {
                     if !cy_revoked {
-                        let revoke = Command::RevokeMember { id: members[REC_CY].clone() };
+                        let revoke = Command::RemoveMember { member: members[REC_CY].clone() };
                         act_as(&store, &members[REC_ADA], &revoke, now).unwrap();
                         cy_revoked = true;
                     }

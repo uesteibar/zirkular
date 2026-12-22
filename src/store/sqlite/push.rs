@@ -8,6 +8,7 @@ use crate::model::{
     NewPushSubscription, NotificationKind, NotificationSettings, OpenItem, OpenItemKind, PushIssue,
     PushSubscription, RequestState,
 };
+use crate::store::Viewer;
 
 const COLUMNS: &str =
     "p.id, p.member_id, p.endpoint, p.p256dh, p.auth, p.device_id, p.name, p.created_at";
@@ -179,7 +180,7 @@ pub fn open_items(
     issue: &str,
     through: i64,
 ) -> Result<Vec<OpenItem>> {
-    if super::scope::hidden_from(conn, member)?.issue(issue) {
+    if super::scope::hidden_in(conn, Viewer::everywhere(member))?.issue(issue) {
         return Ok(vec![]);
     }
     let mut stmt = conn.prepare(
@@ -198,7 +199,7 @@ pub fn open_items(
         },
     )?;
     let mut items = requests.collect::<rusqlite::Result<Vec<_>>>()?;
-    for row in super::inbox::rows_on(conn, member, Some(issue))? {
+    for row in super::inbox::rows_on(conn, Viewer::everywhere(member), Some(issue))? {
         for n in row.notifications {
             if n.seq <= row.read_through || n.seq > through {
                 continue;

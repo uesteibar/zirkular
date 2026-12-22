@@ -1,6 +1,6 @@
 //! What a workspace is called, and the rules for it.
 
-use crate::error::Error;
+use crate::error::{Error, Result};
 
 /// The workspace every instance starts with.
 pub const FIRST_NAME: &str = "Zirkular";
@@ -8,6 +8,26 @@ pub const FIRST_SLUG: &str = "zirkular";
 
 pub fn new_id() -> String {
     format!("w_{}", crate::auth::random_hex(6))
+}
+
+const SLUG_LENGTH: std::ops::RangeInclusive<usize> = 2..=32;
+
+/// The slug names the workspace in addresses and calls, so it is plain enough
+/// to type and to stand in a URL.
+pub fn valid_slug(slug: &str) -> Result<()> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if SLUG_LENGTH.contains(&slug.len())
+        && slug.chars().all(plain)
+        && !slug.starts_with('-')
+        && !slug.ends_with('-')
+    {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "slug must be {} to {} characters, lowercase letters, digits and inner hyphens, like my-home",
+        SLUG_LENGTH.start(),
+        SLUG_LENGTH.end()
+    )))
 }
 
 /// A workspace that is not there, or that the caller is not in: they cannot

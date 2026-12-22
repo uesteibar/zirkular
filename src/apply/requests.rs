@@ -329,8 +329,8 @@ mod tests {
         );
         team.run(
             &team.human(),
-            Command::RevokeMember {
-                id: team.bo.clone(),
+            Command::RemoveMember {
+                member: team.bo.clone(),
             },
             T0,
         )

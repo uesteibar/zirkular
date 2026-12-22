@@ -15,12 +15,12 @@ use super::{changed, normalized_key, not_found, payload_id, query, written, Body
 use crate::access;
 use crate::decision::visual_hint;
 use crate::error::{Error, Result};
-use crate::events::ResolveOutcome;
+use crate::events::{ResolveOutcome, WORKSPACE_MEMBER_REMOVED};
 use crate::model::{
-    Actor, AnswerDraft, App, Block, BlockValue, Command, Request, RequestState, Resolution,
+    Actor, AnswerDraft, App, Block, BlockValue, Command, Event, Request, RequestState, Resolution,
 };
 use crate::server::{blocking, is_https, json_body, session_cookie, AppState, Auth};
-use crate::store::RequestFilter;
+use crate::store::{RequestFilter, Viewer};
 
 /// Where invite links point, when the server cannot tell from the request.
 pub const PUBLIC_URL_ENV: &str = "ZIRKULAR_PUBLIC_URL";
@@ -241,9 +241,22 @@ async fn revoke_member(
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
     let events = state
-        .apply(&me, Command::RevokeMember { id: id.clone() })
+        .apply(&me, Command::RemoveMember { member: id.clone() })
         .await?;
-    Ok(changed("member", read_member(&state, &id).await?, &events))
+    let store = state.store.clone();
+    let member = blocking(move || {
+        let known = store.members_in(Viewer::everywhere(&me.id))?;
+        let member = known.into_iter().find(|m| m.id == id);
+        member.ok_or_else(|| not_found("member", &id))
+    })
+    .await?;
+    // What they left behind changed too, some of it out of sight of whoever
+    // removed them.
+    let events: Vec<Event> = events
+        .into_iter()
+        .filter(|e| e.kind == WORKSPACE_MEMBER_REMOVED)
+        .collect();
+    Ok(changed("member", member, &events))
 }
 
 // ---- requests ----

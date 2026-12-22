@@ -452,7 +452,7 @@ async fn connect_checks_the_code_and_the_glyph() {
 }
 
 #[tokio::test]
-async fn revoking_an_agent_makes_its_token_fail_but_keeps_its_history() {
+async fn removing_an_agent_from_the_workspace_leaves_it_nothing_there_but_keeps_its_history() {
     let app = Client::new();
     let ana = app.human("Ana Ruiz", "ana@example.com").await;
     let forge = ana.connect_agent("Forge").await;
@@ -471,8 +471,11 @@ async fn revoking_an_agent_makes_its_token_fail_but_keeps_its_history() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["member"]["revoked_at"].is_i64());
 
+    // The account and its token go on; what it reads is nothing.
     let (status, _) = forge.get("/api/me").await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::OK);
+    let (_, projects) = forge.get("/api/projects").await;
+    assert_eq!(projects, json!([]));
     let (_, detail) = ana.get(&format!("/api/issues/{key}")).await;
     assert_eq!(detail["comments"][0]["author_id"], forge_id);
     let (status, body) = ana

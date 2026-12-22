@@ -1,12 +1,16 @@
 //! Who may read what.
 //!
 //! Every event of a project carries that project's id in `events.scope`, set
-//! when it is appended. Who may read it is decided when it is read, from what
-//! the project is now (or was when it was deleted): a human sees every shared
-//! project and their own personal one; an agent sees its own personal project
-//! and every project open to all agents or that lists it. The one exception
-//! is `project.agent_removed`, which also reaches the agent that was removed,
-//! so it can forget the project.
+//! when it is appended, and an event of a workspace that no project says
+//! carries its `workspace_id`. Who may read it is decided when it is read,
+//! from what the project and the memberships are now (or what the project was
+//! when it was deleted). A reader sees nothing outside the workspaces they are
+//! in. Inside them, a human sees every shared project and their own personal
+//! one; an agent sees its own personal project and every project open to all
+//! agents or that lists it. A personal project whose owner left is seen by
+//! nobody. Two events also reach whoever they put out, so that they can forget
+//! what they had: `project.agent_removed`, while they are still in the
+//! workspace, and `workspace.member_removed`.
 
 use std::collections::HashMap;
 
@@ -14,48 +18,97 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::error::Result;
-use crate::events;
-use crate::model::{Event, NewEvent, SYSTEM_ACTOR};
-use crate::store::{Hidden, Snapshot};
+use crate::events::{self, MEMBER_KINDS, PROJECT_KINDS};
+use crate::model::{Event, Member, NewEvent, SYSTEM_ACTOR};
+use crate::store::{Hidden, Snapshot, Viewer};
 
 use super::append_event;
 
-/// Whether the reader bound to `?{reader}` may see a project, as a SQL
-/// condition on its columns `id`, `owner_id` and `agents_restricted`.
-fn sees_project(reader: usize) -> String {
-    format!(
-        "(owner_id IS ?{reader}
-          OR CASE WHEN EXISTS (SELECT 1 FROM members WHERE id = ?{reader} AND kind = 'agent')
-               THEN agents_restricted = 0
-                    OR id IN (SELECT project_id FROM project_agents WHERE member_id = ?{reader})
-               ELSE owner_id IS NULL
-             END)"
-    )
+/// Where a query binds its reader: the member, and the one workspace they
+/// narrow to (null for all of theirs).
+#[derive(Clone, Copy)]
+pub struct Reader {
+    pub member: usize,
+    pub workspace: usize,
 }
+
+impl Reader {
+    /// The workspaces the reader reads: those they are in now.
+    fn mine(self) -> String {
+        let Reader { member, workspace } = self;
+        format!(
+            "(SELECT mine.workspace_id FROM memberships mine
+              WHERE mine.member_id = ?{member} AND mine.ended_at IS NULL
+                AND (?{workspace} IS NULL OR mine.workspace_id = ?{workspace}))"
+        )
+    }
+
+    /// Whether the reader may see a project, as a SQL condition on its columns
+    /// `id`, `owner_id`, `agents_restricted` and `workspace_id`.
+    fn sees_project(self) -> String {
+        let member = self.member;
+        format!(
+            "(workspace_id IN {mine}
+              AND (owner_id IS NULL
+                   OR (workspace_id, owner_id) IN
+                      (SELECT m.workspace_id, m.member_id FROM memberships m WHERE m.ended_at IS NULL))
+              AND (owner_id IS ?{member}
+                   OR CASE WHEN EXISTS (SELECT 1 FROM members WHERE id = ?{member} AND kind = 'agent')
+                        THEN agents_restricted = 0
+                             OR id IN (SELECT project_id FROM project_agents WHERE member_id = ?{member})
+                        ELSE owner_id IS NULL
+                      END))",
+            mine = self.mine()
+        )
+    }
+
+    /// The members the reader knows of: themself, and who is or was in one of
+    /// their workspaces. A SQL list of ids.
+    fn known_members(self) -> String {
+        format!(
+            "(SELECT ?{member} UNION ALL
+              SELECT known.member_id FROM memberships known WHERE known.workspace_id IN {mine})",
+            member = self.member,
+            mine = self.mine()
+        )
+    }
+}
+
+/// Every project, a deleted one as it was, with what says who may see it.
+const ALL_PROJECTS: &str = "(SELECT id, owner_id, agents_restricted, workspace_id FROM projects
+  UNION ALL SELECT id, owner_id, agents_restricted, workspace_id FROM deleted_projects)";
 
 /// Kinds of events only their actor ever sees, whatever their scope: a
 /// member's own Inbox marks and push settings.
 const PRIVATE_KINDS: &[&str] = &[events::INBOX_MARKED, events::NOTIFICATIONS_UPDATED];
 
-/// The events a reader may see, as a SQL condition on `events` aliased `e`,
-/// for the reader bound to `?{reader}`. The sync stream and the feed both read
-/// through it.
-pub fn visible_events(reader: usize) -> String {
+/// The events a reader may see, as a SQL condition on `events` aliased `e`.
+/// The sync stream and the feed both read through it.
+pub fn visible_events(reader: Reader) -> String {
+    let Reader { member, workspace } = reader;
     format!(
-        "((e.kind NOT IN ({private}) OR e.actor = ?{reader})
-          AND (e.scope IS NULL
-               OR e.scope IN (SELECT id FROM
-                                (SELECT id, owner_id, agents_restricted FROM projects
-                                 UNION ALL SELECT id, owner_id, agents_restricted FROM deleted_projects)
-                              WHERE {sees})
-               OR (e.kind = '{removed}' AND json_extract(e.payload, '$.member') = ?{reader})))",
+        "(((e.kind NOT IN ({private}) OR e.actor = ?{member})
+           AND CASE
+                 WHEN e.scope IS NOT NULL THEN
+                   e.scope IN (SELECT id FROM {ALL_PROJECTS} WHERE {sees})
+                 WHEN e.workspace_id IS NOT NULL THEN e.workspace_id IN {mine}
+                 WHEN e.kind LIKE '{MEMBER_KINDS}%' THEN json_extract(e.payload, '$.id') IN {known}
+                 ELSE e.actor = ?{member}
+               END)
+          OR (e.kind = '{agent_removed}' AND json_extract(e.payload, '$.member') = ?{member}
+              AND e.scope IN (SELECT id FROM {ALL_PROJECTS} WHERE workspace_id IN {mine}))
+          OR (e.kind = '{member_removed}' AND json_extract(e.payload, '$.member') = ?{member}
+              AND (?{workspace} IS NULL OR e.workspace_id = ?{workspace})))",
         private = PRIVATE_KINDS
             .iter()
             .map(|k| format!("'{k}'"))
             .collect::<Vec<_>>()
             .join(", "),
-        sees = sees_project(reader),
-        removed = events::PROJECT_AGENT_REMOVED,
+        sees = reader.sees_project(),
+        mine = reader.mine(),
+        known = reader.known_members(),
+        agent_removed = events::PROJECT_AGENT_REMOVED,
+        member_removed = events::WORKSPACE_MEMBER_REMOVED,
     )
 }
 
@@ -94,9 +147,6 @@ pub fn scope_of(
         None
     })
 }
-
-/// The prefix of the kinds of events about a whole project, whose payload `id` is the project.
-const PROJECT_KINDS: &str = "project.";
 
 /// Give every event written before scopes covered shared projects the scope
 /// `scope_of` would have given it, in one pass over the log. Projects and
@@ -167,32 +217,84 @@ pub fn backfill_scopes(conn: &Connection) -> Result<()> {
 pub(super) const NO_UPDATE: &str = "CREATE TRIGGER events_no_update BEFORE UPDATE ON events
 BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;";
 
-/// The projects `viewer` may not see. The system actor sees all.
-pub fn hidden_from(conn: &Connection, viewer: &str) -> Result<Hidden> {
+/// What `viewer` may not see. The system actor sees every member and, unless
+/// narrowed to a workspace, every project.
+pub fn hidden_in(conn: &Connection, viewer: Viewer) -> Result<Hidden> {
+    let system = viewer.member == SYSTEM_ACTOR;
+    let reader = Reader {
+        member: 1,
+        workspace: 2,
+    };
+    let sees = if system {
+        "(?1 IS NOT NULL AND (?2 IS NULL OR workspace_id = ?2))".to_string()
+    } else {
+        reader.sees_project()
+    };
+    let who = params![viewer.member, viewer.workspace];
     let mut hidden = Hidden::default();
-    if viewer == SYSTEM_ACTOR {
-        return Ok(hidden);
-    }
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, key FROM projects WHERE NOT {sees}",
-        sees = sees_project(1)
+        "SELECT id, (SELECT key FROM projects live WHERE live.id = p.id)
+         FROM {ALL_PROJECTS} p WHERE NOT {sees}"
     ))?;
-    let rows = stmt.query_map([viewer], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })?;
-    for row in rows {
-        let (id, key) = row?;
-        hidden.project_ids.insert(id);
-        hidden.project_keys.insert(key);
+    let mut rows = stmt.query(who)?;
+    while let Some(row) = rows.next()? {
+        hidden.project_ids.insert(row.get(0)?);
+        hidden.project_keys.extend(row.get::<_, Option<String>>(1)?);
+    }
+    if !system {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id FROM members WHERE id NOT IN {known}",
+            known = reader.known_members()
+        ))?;
+        let mut rows = stmt.query(who)?;
+        while let Some(row) = rows.next()? {
+            hidden.member_ids.insert(row.get(0)?);
+        }
     }
     Ok(hidden)
 }
 
+/// The members `viewer` knows of, in the order they joined the instance. To
+/// them, whoever left every workspace the two shared is gone since that day.
+pub fn members_in(conn: &Connection, viewer: Viewer) -> Result<Vec<Member>> {
+    let reader = Reader {
+        member: 1,
+        workspace: 2,
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {columns},
+                (SELECT CASE WHEN SUM(m.ended_at IS NULL) = 0 THEN MAX(m.ended_at) END
+                 FROM memberships m WHERE m.member_id = members.id AND m.workspace_id IN {mine})
+         FROM members WHERE id IN {known} ORDER BY created_at, id",
+        columns = super::MEMBER_COLUMNS,
+        mine = reader.mine(),
+        known = reader.known_members(),
+    ))?;
+    let left = super::MEMBER_COLUMNS.split(", ").count();
+    let rows = stmt.query_map(params![viewer.member, viewer.workspace], |r| {
+        let mut member = super::member_from_row(r)?;
+        member.revoked_at = member.revoked_at.or(r.get(left)?);
+        Ok(member)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The workspace of a project, a deleted one included.
+pub fn workspace_of_project(conn: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT workspace_id FROM {ALL_PROJECTS} WHERE id = ?1"),
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// Events after `after` that `viewer` may see, with the cursor to read on from:
 /// it passes events the viewer may not see, so the stream never stalls on them.
-pub fn events_after_for(
+pub fn events_after_in(
     conn: &Connection,
-    viewer: &str,
+    viewer: Viewer,
     after: i64,
     limit: usize,
 ) -> Result<(Vec<Event>, i64)> {
@@ -200,9 +302,15 @@ pub fn events_after_for(
     let mut stmt = conn.prepare(&format!(
         "SELECT {columns} FROM events e WHERE e.seq > ?1 AND {visible} ORDER BY e.seq LIMIT ?3",
         columns = super::EVENT_COLUMNS,
-        visible = visible_events(2),
+        visible = visible_events(Reader {
+            member: 2,
+            workspace: 4
+        }),
     ))?;
-    let rows = stmt.query_map(params![after, viewer, limit], super::event_from_row)?;
+    let rows = stmt.query_map(
+        params![after, viewer.member, limit, viewer.workspace],
+        super::event_from_row,
+    )?;
     let events = rows.collect::<rusqlite::Result<Vec<Event>>>()?;
     let next = match events.last() {
         Some(last) if i64::try_from(events.len()).is_ok_and(|n| n >= limit) => last.seq,
@@ -212,12 +320,21 @@ pub fn events_after_for(
 }
 
 /// The read model as `viewer` may see it.
-pub fn snapshot_for(conn: &Connection, viewer: &str) -> Result<Snapshot> {
+pub fn snapshot_in(conn: &Connection, viewer: Viewer) -> Result<Snapshot> {
     let mut snapshot = super::feed::snapshot(conn)?;
-    let hidden = hidden_from(conn, viewer)?;
-    if hidden.is_empty() {
-        return Ok(snapshot);
+    let hidden = hidden_in(conn, viewer)?;
+    snapshot.workspaces = super::workspaces::of_member(conn, viewer.member)?;
+    if let Some(only) = viewer.workspace {
+        snapshot.workspaces.retain(|w| w.id == only);
     }
+    let mine = |id: &str| snapshot.workspaces.iter().any(|w| w.id == id);
+    snapshot.workspace_labels.retain(|l| mine(&l.workspace_id));
+    snapshot.labels = snapshot
+        .workspace_labels
+        .iter()
+        .map(|l| l.name.clone())
+        .collect();
+    snapshot.members = members_in(conn, viewer)?;
     snapshot.projects.retain(|p| !hidden.project(&p.id));
     snapshot.epics.retain(|e| !hidden.project(&e.project_id));
     snapshot.issues.retain(|i| !hidden.issue(&i.key));

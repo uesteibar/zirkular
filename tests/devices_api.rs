@@ -481,7 +481,7 @@ async fn a_revoked_device_is_signed_out_at_once() {
 }
 
 #[tokio::test]
-async fn revoking_a_member_ends_their_devices() {
+async fn ending_an_account_ends_its_devices() {
     let ada = Client::new().human("Ada", ADA).await;
     let bo = ada.human("Bo", "bo@example.com").await;
     let bo_phone = bo.phone(PHONE).await;
@@ -489,10 +489,8 @@ async fn revoking_a_member_ends_their_devices() {
         .as_str()
         .unwrap()
         .to_string();
-    let (status, _) = ada
-        .post(&format!("/api/members/{bo_id}/revoke"), json!({}))
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    let end = Command::EndAccount { id: bo_id.clone() };
+    apply(&*ada.store, &Actor::System, end).unwrap();
     assert_eq!(bo_phone.get("/api/me").await.0, StatusCode::UNAUTHORIZED);
     assert!(!ada.store.has_access(&bo_id).unwrap());
 }

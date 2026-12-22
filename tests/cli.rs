@@ -57,9 +57,10 @@ fn init_then_create_a_user_then_doctor_reports_the_state() {
     let doctor = zirkular(&home, &["doctor", "--json"], None);
     assert_eq!(doctor.status.code(), Some(0));
     let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    // The first workspace, the member, their membership and personal project.
     assert_eq!(
         (report["events"].as_i64(), report["members"].as_i64()),
-        (Some(2), Some(1))
+        (Some(4), Some(1))
     );
     assert_eq!(report["problems"].as_array().unwrap().len(), 0);
 }

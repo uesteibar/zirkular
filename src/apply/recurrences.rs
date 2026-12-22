@@ -19,9 +19,9 @@ use super::{Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, IssueCreated, RecurrenceCreated, RecurrenceUpdated};
 use crate::model::{
-    Actor, Command, Complexity, Event, Issue, IssueKey, Member, NewEvent, NotificationSettings,
-    Project, Recurrence, RecurrenceDraft, RecurrenceId, RecurrencePatch, Status, Template,
-    DEFAULT_TZ,
+    Actor, Command, Complexity, Event, Issue, IssueKey, Member, Membership, NewEvent,
+    NotificationSettings, Project, Recurrence, RecurrenceDraft, RecurrenceId, RecurrencePatch,
+    Status, Template, DEFAULT_TZ,
 };
 use crate::recur;
 use crate::store::{IssueFilter, Store, Tx};
@@ -155,9 +155,10 @@ fn inherited_template(tx: &mut dyn Tx, issue: &Issue, project: &Project) -> Resu
 /// The assignee, when they are still active and see the project.
 fn usable_assignee(tx: &mut dyn Tx, id: Option<&str>, project: &Project) -> Result<Option<String>> {
     let Some(id) = id else { return Ok(None) };
+    let there = tx.memberships(&project.workspace_id)?;
     Ok(tx
         .member(id)?
-        .filter(|m| makes_in(m, project))
+        .filter(|m| makes_in(m, project, &there))
         .map(|m| m.id))
 }
 
@@ -183,10 +184,11 @@ fn usable_labels(tx: &mut dyn Tx, names: &[String], project: &Project) -> Result
     Ok(labels)
 }
 
-/// Whether a member is active and sees the project: a maker who copies, or
-/// an assignee who can take a copy.
-fn makes_in(member: &Member, project: &Project) -> bool {
-    member.revoked_at.is_none() && can_see(project, &member.id, member.kind)
+/// Whether a member is active and sees the project, given `there`, the
+/// memberships of its workspace: a maker who copies, or an assignee who can
+/// take a copy.
+fn makes_in(member: &Member, project: &Project, there: &[Membership]) -> bool {
+    member.revoked_at.is_none() && can_see(project, &member.id, member.kind, there)
 }
 
 fn find_recurrence(tx: &mut dyn Tx, id: &str) -> Result<Recurrence> {
@@ -304,9 +306,10 @@ fn rule_changes(
 /// Whether the maker is still active and sees the project: copies are made in
 /// their name, so without them the recurrence stops.
 fn maker_makes(tx: &mut dyn Tx, recurrence: &Recurrence, project: &Project) -> Result<bool> {
+    let there = tx.memberships(&project.workspace_id)?;
     Ok(tx
         .member(&recurrence.maker_id)?
-        .is_some_and(|m| makes_in(&m, project)))
+        .is_some_and(|m| makes_in(&m, project, &there)))
 }
 
 pub(super) fn delete_recurrence(
@@ -437,8 +440,8 @@ fn first_open(copies: Vec<Issue>) -> Option<IssueKey> {
         .map(|issue| issue.key)
 }
 
-/// Whether a recurrence is stopped: paused, or its maker left (revoked, or
-/// no longer sees the project).
+/// Whether a recurrence is stopped: paused, or its maker left (the instance,
+/// or the workspace, or no longer sees the project).
 pub fn stopped(store: &dyn Store, recurrence: &Recurrence) -> Result<bool> {
     if recurrence.paused {
         return Ok(true);
@@ -447,7 +450,8 @@ pub fn stopped(store: &dyn Store, recurrence: &Recurrence) -> Result<bool> {
     let Some(project) = store.project_by_id(&recurrence.project_id)? else {
         return Ok(true);
     };
-    Ok(!maker.is_some_and(|m| makes_in(&m, &project)))
+    let there = store.memberships(&project.workspace_id)?;
+    Ok(!maker.is_some_and(|m| makes_in(&m, &project, &there)))
 }
 
 /// The recurrences whose next copy is due at `now`, by reads alone. The

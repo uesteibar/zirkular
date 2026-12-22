@@ -4,7 +4,7 @@ use crate::apply::restore::RESTORE_WINDOW_MS;
 use crate::events;
 use crate::model::{
     Actor, Command, Event, Issue, IssuePatch, NotificationsPatch, QuietPatch, RecurrenceDraft,
-    RecurrencePatch, Status, DEFAULT_TZ,
+    RecurrencePatch, Status, WorkspaceRole, DEFAULT_TZ,
 };
 use crate::recur;
 use crate::store::{IssueFilter, SqliteStore, Store};
@@ -561,14 +561,18 @@ fn a_human_s_rules_read_in_their_quiet_hours_zone() {
 fn copies_stop_when_the_maker_leaves_until_a_member_takes_over() {
     let team = Team::new();
     let id = daily(&team);
-    team.run(
-        &Actor::System,
-        Command::RevokeMember {
-            id: team.ana.clone(),
+    for command in [
+        Command::SetWorkspaceRole {
+            member: team.bo.clone(),
+            role: WorkspaceRole::Owner,
         },
-        at("2027-01-04T08:30"),
-    )
-    .unwrap();
+        Command::RemoveMember {
+            member: team.ana.clone(),
+        },
+    ] {
+        team.run(&team.human(), command, at("2027-01-04T08:30"))
+            .unwrap();
+    }
     assert!(pass(&team, at("2027-01-05T10:00")).is_empty());
 
     let bo = Actor::Member(team.bo.clone());
@@ -600,9 +604,9 @@ fn a_copy_whose_assignee_can_no_longer_take_it_comes_unassigned() {
         at("2027-01-04T08:00"),
     );
     team.run(
-        &Actor::System,
-        Command::RevokeMember {
-            id: team.bo.clone(),
+        &team.human(),
+        Command::RemoveMember {
+            member: team.bo.clone(),
         },
         at("2027-01-04T08:30"),
     )

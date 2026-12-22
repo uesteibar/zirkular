@@ -1,6 +1,6 @@
 //! A small team for the tests of the commands: two humans and an agent.
 
-use crate::apply::apply_in;
+use crate::apply::{apply_in, apply_to_in};
 use crate::auth::hash_secret;
 use crate::error::Result;
 use crate::model::{Actor, Command, Event, IssueDraft, MemberId};
@@ -108,6 +108,18 @@ impl Team {
     pub fn run(&self, actor: &Actor, command: Command, now: i64) -> Result<Vec<Event>> {
         self.store
             .transact(&mut |tx| apply_in(tx, actor, &command, now))
+    }
+
+    /// `run`, in the workspace named by slug.
+    pub fn run_in(
+        &self,
+        actor: &Actor,
+        workspace: &str,
+        command: Command,
+        now: i64,
+    ) -> Result<Vec<Event>> {
+        self.store
+            .transact(&mut |tx| apply_to_in(tx, actor, Some(workspace), &command, now))
     }
 
     pub fn human(&self) -> Actor {

@@ -16,8 +16,8 @@ use super::requests;
 use super::{Decision, Who};
 use crate::decision::AnswerDraft;
 use crate::error::{Error, Result};
-use crate::model::{Actor, Command, Effect, NewEvent, PendingAction};
-use crate::store::{Store, Tx};
+use crate::model::{Actor, Command, Effect, NewEvent, PendingAction, Request};
+use crate::store::{Store, Tx, Viewer};
 
 /// How long the apps offer Undo after an answer (`UNDO_WINDOW_MS` in the web
 /// app and in the Android app). They count it from the tap, by their own clock.
@@ -136,9 +136,10 @@ pub(super) fn apply_due(tx: &mut dyn Tx, who: &Who, now: i64) -> Result<Decision
 }
 
 /// What one held action writes, or `None` when the world moved past it: the
-/// request was closed or deleted in the meantime, its human is gone, or the
-/// row is of a kind this build does not know. Storage failures stay failures,
-/// so the row keeps its place for the next pass.
+/// request was closed or deleted in the meantime, its human is gone (from the
+/// instance, or from where they could see it), or the row is of a kind this
+/// build does not know. Storage failures stay failures, so the row keeps its
+/// place for the next pass.
 fn apply(tx: &mut dyn Tx, action: &PendingAction, now: i64) -> Result<Option<NewEvent>> {
     if action.kind != ANSWERED {
         return Ok(None);
@@ -148,6 +149,13 @@ fn apply(tx: &mut dyn Tx, action: &PendingAction, now: i64) -> Result<Option<New
         Err(Error::Unauthenticated(_)) => return Ok(None),
         Err(e) => return Err(e),
     };
+    // The pass runs as the system, which nothing is hidden from, so whether
+    // they can still see what they answered is asked here.
+    let hidden = tx.hidden_in(Viewer::everywhere(&who.id))?;
+    let gone = |request: Request| hidden.issue(&request.issue_key);
+    if tx.request(&action.target)?.is_none_or(gone) {
+        return Ok(None);
+    }
     let Ok(answer) = serde_json::from_value::<AnswerDraft>(action.action.clone()) else {
         return Ok(None);
     };
@@ -206,6 +214,23 @@ mod tests {
 
     fn state(team: &Team, id: &str) -> RequestState {
         team.store.request(id).unwrap().unwrap().state
+    }
+
+    #[test]
+    fn a_held_answer_is_dropped_when_its_human_leaves_the_workspace() {
+        let team = Team::new();
+        let id = ask_bo(&team);
+        let bo = Actor::Member(team.bo.clone());
+        team.run(&bo, hold(&id, "late"), T0).unwrap();
+        let remove = Command::RemoveMember {
+            member: team.bo.clone(),
+        };
+        team.run(&team.human(), remove, T0 + 1).unwrap();
+
+        let due = team.run(&Actor::System, Command::ApplyDueActions, T0 + HOLD_MS);
+        assert_eq!(due.unwrap(), []);
+        assert_eq!(state(&team, &id), RequestState::Pending);
+        assert_eq!(team.store.queued_actions().unwrap(), []);
     }
 
     #[test]

@@ -1213,8 +1213,35 @@ pub enum Command {
         platform: Platform,
         token_hash: String,
     },
-    /// A human cuts a member off. The member stays in history.
-    RevokeMember {
+    /// A human makes a workspace and is its first owner.
+    CreateWorkspace {
+        name: String,
+        slug: String,
+    },
+    /// An owner renames the workspace the command runs in.
+    UpdateWorkspace {
+        name: Option<String>,
+        slug: Option<String>,
+    },
+    /// An owner says what a member may do in the workspace the command runs in.
+    SetWorkspaceRole {
+        member: MemberId,
+        role: WorkspaceRole,
+    },
+    /// An owner takes a member out of the workspace the command runs in. The
+    /// member keeps their account, and what they wrote keeps their name.
+    RemoveMember {
+        member: MemberId,
+    },
+    /// Whoever is signed in comes in to the workspace of a code: a human with
+    /// an invite, an agent with a connect code.
+    JoinWorkspace {
+        kind: CodeKind,
+        code_hash: String,
+    },
+    /// The operator ends an account: it leaves every workspace and loses its
+    /// sessions, tokens and devices. The member stays in history.
+    EndAccount {
         id: MemberId,
     },
     /// Ask a human something on an issue.

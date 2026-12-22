@@ -219,7 +219,7 @@ async fn projects_epics_and_labels_can_be_created_and_listed() {
         (StatusCode::CONFLICT, "conflict")
     );
     let (_, labels) = c.get("/api/labels").await;
-    assert_eq!(labels, json!(["Bug"]));
+    assert_eq!(labels, json!([{"name": "Bug", "workspace": "zirkular"}]));
 
     let (_, projects) = c.get("/api/projects").await;
     // The new project, and the personal one of whoever created it.

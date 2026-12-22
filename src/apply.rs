@@ -217,7 +217,33 @@ impl Who {
 }
 
 fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Decision> {
+    if who.kind.is_some() && names_by_key(command) {
+        // What only a human may do is refused for that first.
+        if let Command::PauseIssue { .. } | Command::ResumeIssue { .. } = command {
+            who.require_human()?;
+        }
+        who.place()?;
+    }
     personal::decide(tx, who, command, now)
+}
+
+/// Whether a command says what it acts on by an issue key, which only means
+/// something inside one workspace.
+fn names_by_key(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::UpdateIssue { .. }
+            | Command::MoveIssue { .. }
+            | Command::DeleteIssue { .. }
+            | Command::RestoreIssue { .. }
+            | Command::ClaimIssue { .. }
+            | Command::ReleaseIssue { .. }
+            | Command::PauseIssue { .. }
+            | Command::ResumeIssue { .. }
+            | Command::CreateComment { .. }
+            | Command::AddAttachment { .. }
+            | Command::CreateRequest { .. }
+    )
 }
 
 /// The command itself, against the store as the actor sees it.
@@ -293,7 +319,20 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             platform,
             token_hash,
         } => devices::login(tx, who, now, member_id, name, *platform, token_hash),
-        Command::RevokeMember { id } => access::revoke_member(tx, who, now, id),
+        Command::CreateWorkspace { name, slug } => {
+            workspaces::create_workspace(tx, who, now, name, slug)
+        }
+        Command::UpdateWorkspace { name, slug } => {
+            workspaces::update_workspace(tx, who, now, name.as_deref(), slug.as_deref())
+        }
+        Command::SetWorkspaceRole { member, role } => {
+            workspaces::set_role(tx, who, now, member, *role)
+        }
+        Command::RemoveMember { member } => workspaces::remove_member(tx, who, now, member),
+        Command::JoinWorkspace { kind, code_hash } => {
+            access::join_workspace(tx, who, now, *kind, code_hash)
+        }
+        Command::EndAccount { id } => access::end_account(tx, who, now, id),
         Command::CreateRequest {
             issue_key,
             to,
@@ -451,7 +490,6 @@ fn decide_join_human(
     join_human(tx, who, now, &workspace, name, email, role, password_hash)
 }
 
-/// A new human joins. The caller has decided that `who` may do this.
 /// A new human joins a workspace. The caller has decided that `who` may do this.
 #[allow(clippy::too_many_arguments)]
 fn join_human(

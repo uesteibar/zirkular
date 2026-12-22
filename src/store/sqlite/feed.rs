@@ -6,7 +6,9 @@ use super::{event_from_row, links, member_from_row, read, EVENT_COLUMNS, MEMBER_
 use crate::error::Result;
 use crate::events;
 use crate::model::{Event, Kind, Member};
-use crate::store::{Feed, IssueFilter, RequestFilter, Snapshot};
+use crate::store::{Feed, IssueFilter, RequestFilter, Snapshot, Viewer};
+
+use super::scope::Reader;
 
 /// The member (`?2`) was involved in the event's issue at the event.
 const INVOLVED: &str = "EXISTS (SELECT 1 FROM involvement i
@@ -57,9 +59,12 @@ const ASKED: &str = "EXISTS (SELECT 1 FROM events c
                          AND c.actor = ?2
                          AND json_extract(c.payload, '$.id') = json_extract(e.payload, '$.id'))";
 
-pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result<Feed> {
+pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Result<Feed> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let visible = super::scope::visible_events(2);
+    let visible = super::scope::visible_events(Reader {
+        member: 2,
+        workspace: 15,
+    });
     let mut stmt = conn.prepare(&format!(
         "SELECT {EVENT_COLUMNS} FROM events e
          WHERE e.seq > ?1 AND e.actor != ?2 AND e.kind != ?6
@@ -87,6 +92,9 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
                  -- An agent let into a project or taken out of it is told so.
                  WHEN ?13 THEN json_extract(e.payload, '$.member') = ?2
                  WHEN ?14 THEN json_extract(e.payload, '$.member') = ?2
+                 -- So is whoever is put out of a workspace or gets another role in it.
+                 WHEN ?16 THEN json_extract(e.payload, '$.member') = ?2
+                 WHEN ?17 THEN json_extract(e.payload, '$.member') = ?2
                  ELSE {INVOLVED}
                       OR (e.kind IN (?3, ?4) AND json_extract(e.payload, '$.id') = ?2)
                END
@@ -95,7 +103,7 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
     let rows = stmt.query_map(
         params![
             after,
-            member,
+            viewer.member,
             events::MEMBER_JOINED,
             events::MEMBER_UPDATED,
             limit,
@@ -107,7 +115,10 @@ pub fn feed(conn: &Connection, member: &str, after: i64, limit: usize) -> Result
             events::REQUEST_RESOLVED,
             events::REQUEST_REOPENED,
             events::PROJECT_AGENT_INVITED,
-            events::PROJECT_AGENT_REMOVED
+            events::PROJECT_AGENT_REMOVED,
+            viewer.workspace,
+            events::WORKSPACE_ROLE_CHANGED,
+            events::WORKSPACE_MEMBER_REMOVED
         ],
         event_from_row,
     )?;
@@ -134,6 +145,7 @@ pub fn snapshot(conn: &Connection) -> Result<Snapshot> {
     let workspace_labels = read::labels(conn)?;
     Ok(Snapshot {
         seq: head_seq(conn)?,
+        workspaces: vec![],
         members: members(conn)?,
         projects: read::projects(conn)?,
         epics: read::epics(conn, None)?,

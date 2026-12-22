@@ -389,7 +389,7 @@ async fn another_human_cannot_drop_a_subscription_by_its_endpoint() {
 }
 
 #[tokio::test]
-async fn revoking_a_device_or_a_member_deletes_their_subscriptions() {
+async fn revoking_a_device_or_ending_an_account_deletes_its_subscriptions() {
     let ada = Client::new().human("Ada", ADA).await;
     let bo = ada.human("Bo", BO).await;
     let phone = ada.phone(PHONE).await;
@@ -414,14 +414,8 @@ async fn revoking_a_device_or_a_member_deletes_their_subscriptions() {
     bo.put("/api/me/push/browsers", browser(MOZILLA, FIREFOX))
         .await;
     let bo_id = bo.id().await;
-    let (status, _) = ada
-        .call(
-            "POST",
-            &format!("/api/members/{bo_id}/revoke"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    let end = Command::EndAccount { id: bo_id.clone() };
+    apply(&*ada.store, &Actor::System, end).unwrap();
     assert!(ada.store.push_subscriptions(&bo_id, 0).unwrap().is_empty());
 }
 

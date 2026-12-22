@@ -1,12 +1,13 @@
-//! Who gets in: invites and connect codes, and cutting a member off.
+//! Who gets in: invites and connect codes, and ending an account.
 //!
 //! A code is the credential of whoever redeems it, so redeeming is open to any
-//! actor. Making one, and revoking a member, is for humans.
+//! actor. Making one is for humans, and ending an account for the operator.
 
+use super::workspaces::{self, member_added};
 use super::{glyph, join_agent, join_human, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, MemberRevoked};
-use crate::model::{Code, CodeKind, CodeProblem, Effect, WorkspaceId};
+use crate::model::{Code, CodeKind, CodeProblem, Effect, Kind, WorkspaceId, SYSTEM_ACTOR};
 use crate::store::Tx;
 
 pub(super) fn create_code(
@@ -40,25 +41,34 @@ pub(super) fn create_code(
     })
 }
 
-/// The workspace a code lets in to: the code exists, was not used and has not
-/// expired.
+/// The workspace a code lets in to: the code exists, was not used, has not
+/// expired, and whoever made it is still in the workspace.
 fn redeemable(tx: &mut dyn Tx, kind: CodeKind, code_hash: &str, now: i64) -> Result<WorkspaceId> {
+    let name = kind.as_str();
     let code = tx
         .code(kind, code_hash)?
-        .ok_or_else(|| Error::NotFound(format!("{} code not found", kind.as_str())))?;
+        .ok_or_else(|| Error::NotFound(format!("{name} code not found")))?;
     match code.problem(now) {
-        None => code
-            .workspace_id
-            .ok_or_else(|| Error::Internal(format!("{} code without a workspace", kind.as_str()))),
-        Some(CodeProblem::Used) => Err(Error::Conflict(format!(
-            "this {} code was already used",
-            kind.as_str()
-        ))),
-        Some(_) => Err(Error::Conflict(format!(
-            "this {} code has expired",
-            kind.as_str()
-        ))),
+        None => {}
+        Some(CodeProblem::Used) => {
+            return Err(Error::Conflict(format!(
+                "this {name} code was already used"
+            )))
+        }
+        Some(_) => return Err(Error::Conflict(format!("this {name} code has expired"))),
     }
+    let workspace = code
+        .workspace_id
+        .ok_or_else(|| Error::Internal(format!("{name} code without a workspace")))?;
+    let maker_stays = code.created_by == SYSTEM_ACTOR
+        || (tx.memberships(&workspace)?.iter())
+            .any(|m| m.member_id == code.created_by && m.ended_at.is_none());
+    if !maker_stays {
+        return Err(Error::Conflict(format!(
+            "whoever made this {name} code left the workspace: ask for a new one"
+        )));
+    }
+    Ok(workspace)
 }
 
 pub(super) fn accept_invite(
@@ -109,27 +119,65 @@ pub(super) fn connect(
     Ok(decision)
 }
 
-pub(super) fn revoke_member(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<Decision> {
+/// Whoever is signed in comes in to a code's workspace, as the account they
+/// have. The code stays unused when they are already in it.
+pub(super) fn join_workspace(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    kind: CodeKind,
+    code_hash: &str,
+) -> Result<Decision> {
+    let member = match (kind, who.kind) {
+        (CodeKind::Invite, Some(Kind::Human)) => Kind::Human,
+        (CodeKind::Connect, Some(Kind::Agent)) => Kind::Agent,
+        _ => {
+            return Err(Error::Forbidden(
+                "a human comes in with an invite and an agent with a connect code".into(),
+            ))
+        }
+    };
+    let workspace = redeemable(tx, kind, code_hash, now)?;
+    if who.places.iter().any(|p| p.id == workspace) {
+        return Err(Error::Conflict(
+            "you are already in this workspace: the code was not used".into(),
+        ));
+    }
+    Ok(Decision {
+        events: vec![member_added(tx, who, now, &workspace, &who.id, member)?],
+        effects: vec![Effect::UseCode {
+            code_hash: code_hash.to_string(),
+            at: now,
+        }],
+    })
+}
+
+/// The operator ends an account. It leaves its workspaces first, so nothing is
+/// left in its name in any.
+pub(super) fn end_account(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<Decision> {
     who.require_human()?;
+    if who.kind.is_some() {
+        return Err(Error::Forbidden(
+            "only the operator of the instance ends an account: an owner removes a member from \
+             the workspace instead"
+                .into(),
+        ));
+    }
     let target = tx
         .member(id)?
         .ok_or_else(|| Error::NotFound(format!("member {id} not found")))?;
-    if target.id == who.id {
-        return Err(Error::Unprocessable(
-            "members cannot revoke themselves".into(),
-        ));
-    }
     if target.revoked_at.is_some() {
         return Ok(Decision::default());
     }
+    let mut events = vec![];
+    for place in tx.workspaces_of(id)? {
+        workspaces::require_another_owner(&place.owners, id, &place.name)?;
+        events.push(workspaces::member_removed(who, now, &place.id, id)?);
+    }
+    let ended = MemberRevoked { id: id.into() };
+    events.push(who.event(now, events::MEMBER_REVOKED, &ended)?);
     Ok(Decision {
-        events: vec![who.event(
-            now,
-            events::MEMBER_REVOKED,
-            &MemberRevoked {
-                id: target.id.clone(),
-            },
-        )?],
+        events,
         effects: vec![Effect::EndAccess {
             member_id: target.id,
         }],
@@ -397,31 +445,15 @@ mod tests {
     }
 
     #[test]
-    fn revoking_a_member_cuts_off_access_but_keeps_history() {
+    fn ending_an_account_cuts_off_access_but_keeps_history_and_twice_changes_nothing() {
         let team = Team::new();
         let token = hashed("zkt_bot");
         team.store.create_token(&team.bot, &token, T0).unwrap();
-        assert_eq!(
-            team.refused(
-                &team.agent(),
-                Command::RevokeMember {
-                    id: team.bo.clone()
-                },
-                T0
-            ),
-            "human_only"
-        );
+        let end = Command::EndAccount {
+            id: team.bot.clone(),
+        };
 
-        let events = team
-            .run(
-                &team.human(),
-                Command::RevokeMember {
-                    id: team.bot.clone(),
-                },
-                T0,
-            )
-            .unwrap();
-        assert_eq!(events[0].kind, "member.revoked");
+        team.run(&Actor::System, end.clone(), T0).unwrap();
         assert!(team.store.token_member(&token).unwrap().is_none());
         assert_eq!(
             team.store.member(&team.bot).unwrap().unwrap().revoked_at,
@@ -440,28 +472,6 @@ mod tests {
             ),
             "unauthenticated"
         );
-    }
-
-    #[test]
-    fn revoking_twice_changes_nothing_and_nobody_revokes_themselves() {
-        let team = Team::new();
-        let revoke = Command::RevokeMember {
-            id: team.bo.clone(),
-        };
-        assert_eq!(
-            team.run(&team.human(), revoke.clone(), T0).unwrap().len(),
-            1
-        );
-        assert!(team.run(&team.human(), revoke, T0).unwrap().is_empty());
-        assert_eq!(
-            team.refused(
-                &team.human(),
-                Command::RevokeMember {
-                    id: team.ana.clone()
-                },
-                T0
-            ),
-            "unprocessable"
-        );
+        assert!(team.run(&Actor::System, end, T0).unwrap().is_empty());
     }
 }

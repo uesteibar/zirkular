@@ -15,7 +15,7 @@ use std::time::Duration;
 use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 
-use super::{Feed, Hidden, IssueFilter, RequestFilter, Snapshot};
+use super::{Feed, Hidden, IssueFilter, RequestFilter, Snapshot, Viewer};
 use super::{Health, Store, Tx};
 use crate::app_icon::AppIcon;
 use crate::attachments::{Attachment, Files};
@@ -25,7 +25,7 @@ use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueLink,
     Kind, Label, LaneEntry, Member, Membership, Mention, MyWorkspace, NewEvent,
     NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Platform,
-    Project, PushIssue, PushSubscription, Recurrence, Request, Status, Workspace,
+    Project, PushIssue, PushSubscription, Recurrence, Request, Status, Workspace, WorkspaceId,
 };
 
 /// The migration after which every member has a personal project.
@@ -445,8 +445,12 @@ impl Tx for SqliteTx<'_> {
         append_event(&self.0, e)
     }
 
-    fn hidden_from(&mut self, viewer: &str) -> Result<Hidden> {
-        scope::hidden_from(&self.0, viewer)
+    fn hidden_in(&mut self, viewer: Viewer) -> Result<Hidden> {
+        scope::hidden_in(&self.0, viewer)
+    }
+
+    fn workspace_of_project(&mut self, id: &str) -> Result<Option<WorkspaceId>> {
+        scope::workspace_of_project(&self.0, id)
     }
 
     fn event_scope(&mut self, e: &NewEvent) -> Result<Option<String>> {
@@ -727,12 +731,12 @@ impl Store for SqliteStore {
         push::settings(&self.conn(), member_id)
     }
 
-    fn feed(&self, member: &str, after: i64, limit: usize) -> Result<Feed> {
-        feed::feed(&self.conn(), member, after, limit)
+    fn feed_in(&self, viewer: Viewer, after: i64, limit: usize) -> Result<Feed> {
+        feed::feed(&self.conn(), viewer, after, limit)
     }
 
-    fn inbox(&self, member: &str) -> Result<Vec<InboxRow>> {
-        inbox::rows(&self.conn(), member)
+    fn inbox_in(&self, viewer: Viewer) -> Result<Vec<InboxRow>> {
+        inbox::rows(&self.conn(), viewer)
     }
 
     fn open_items(&self, member: &str, issue: &str, through: i64) -> Result<Vec<OpenItem>> {
@@ -763,21 +767,25 @@ impl Store for SqliteStore {
         feed::snapshot(&self.conn())
     }
 
-    fn snapshot_for(&self, viewer: &str) -> Result<Snapshot> {
-        scope::snapshot_for(&self.conn(), viewer)
+    fn snapshot_in(&self, viewer: Viewer) -> Result<Snapshot> {
+        scope::snapshot_in(&self.conn(), viewer)
     }
 
-    fn hidden_from(&self, viewer: &str) -> Result<Hidden> {
-        scope::hidden_from(&self.conn(), viewer)
+    fn members_in(&self, viewer: Viewer) -> Result<Vec<Member>> {
+        scope::members_in(&self.conn(), viewer)
     }
 
-    fn events_after_for(
+    fn hidden_in(&self, viewer: Viewer) -> Result<Hidden> {
+        scope::hidden_in(&self.conn(), viewer)
+    }
+
+    fn events_after_in(
         &self,
-        viewer: &str,
+        viewer: Viewer,
         after: i64,
         limit: usize,
     ) -> Result<(Vec<Event>, i64)> {
-        scope::events_after_for(&self.conn(), viewer, after, limit)
+        scope::events_after_in(&self.conn(), viewer, after, limit)
     }
 
     fn login_candidate(&self, email: &str) -> Result<Option<(Member, String)>> {
@@ -1095,7 +1103,7 @@ impl Store for SqliteStore {
 
 /// Whether any issue the query finds for `arg` is visible to the viewer.
 fn any_issue_visible(conn: &Connection, viewer: &str, sql: &str, arg: &str) -> Result<bool> {
-    let hidden = scope::hidden_from(conn, viewer)?;
+    let hidden = scope::hidden_in(conn, Viewer::everywhere(viewer))?;
     let mut stmt = conn.prepare(sql)?;
     let keys = stmt.query_map([arg], |r| r.get::<_, String>(0))?;
     for key in keys {

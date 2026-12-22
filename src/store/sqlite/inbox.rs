@@ -9,21 +9,23 @@ use serde_json::Value;
 use crate::error::Result;
 use crate::events;
 use crate::model::{InboxRow, Notification, NotificationKind};
+use crate::store::Viewer;
 
 /// The text field whose new mentions notify.
 const DESCRIPTION: &str = "description";
 
-/// `member`'s rows, newest first. A notification is a comment by someone else
-/// that mentions `member` or answers one of their comments, or a description
+/// The viewer's rows, newest first. A notification is a comment by someone
+/// else that mentions them or answers one of their comments, or a description
 /// someone else settled that newly mentions them. Only issues that exist and
-/// that `member` can see count.
-pub fn rows(conn: &Connection, member: &str) -> Result<Vec<InboxRow>> {
-    rows_on(conn, member, None)
+/// that they can see count.
+pub fn rows(conn: &Connection, viewer: Viewer) -> Result<Vec<InboxRow>> {
+    rows_on(conn, viewer, None)
 }
 
 /// [`rows`], on one issue only when `issue` names one.
-pub fn rows_on(conn: &Connection, member: &str, issue: Option<&str>) -> Result<Vec<InboxRow>> {
-    let hidden = super::scope::hidden_from(conn, member)?;
+pub fn rows_on(conn: &Connection, viewer: Viewer, issue: Option<&str>) -> Result<Vec<InboxRow>> {
+    let hidden = super::scope::hidden_in(conn, viewer)?;
+    let member = viewer.member;
     let marks = marks(conn, member)?;
     let mut stmt = conn.prepare(
         "SELECT e.seq, e.at, e.actor, e.kind, e.issue_key, e.payload, i.description
