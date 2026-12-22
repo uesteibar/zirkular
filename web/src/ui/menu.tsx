@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
 import { useReplica } from '../replica/store'
@@ -49,6 +49,8 @@ export type MenuConfig = {
   onClose?: () => void
   /** Items can change while open (a label was just created). */
   itemsNow?: () => MenuItem[]
+  /** Calls back when `itemsNow` has something new that the replica does not know of. Returns how to stop. */
+  onItemsChange?: (changed: () => void) => () => void
   /** Shows no more rows than this once the query has been applied. */
   maxItems?: number
 }
@@ -148,6 +150,8 @@ function MenuView({ menu }: { menu: OpenMenu }) {
   const items = filterItems(menu, menu.q)
   const active = Math.min(menu.active, Math.max(0, items.length - 1))
   const live = new Set(menu.selected())
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  useEffect(() => menu.onItemsChange?.(redraw), [menu.onItemsChange])
 
   useLayoutEffect(() => {
     if (sheet || !ref.current) return

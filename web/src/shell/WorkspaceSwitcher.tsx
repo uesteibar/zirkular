@@ -68,6 +68,7 @@ export function openSwitcher(anchor: Element) {
     search: false,
     items: itemsNow(),
     itemsNow,
+    onItemsChange: useWaiting.subscribe,
     selected: () => [useWorkspaces.getState().open ?? ''],
     startOnSelected: true,
     onPick: (id) => {
