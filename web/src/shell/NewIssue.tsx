@@ -55,14 +55,15 @@ function useOrigin() {
 
 export function NewIssue() {
   const opener = useUi((s) => s.newIssue)
-  return opener ? <Dialog status={opener.status ?? DEFAULT_STATUS} project={opener.project} due={opener.due} repeatFirst={!!opener.repeat} /> : null
+  return opener ? <Dialog status={opener.status ?? DEFAULT_STATUS} project={opener.project} day={opener.due} repeatFirst={!!opener.repeat} /> : null
 }
 
 /**
- * `due` comes from Daily: the day it showed. Only then does the dialog offer a due date, or once it repeats.
+ * `day` comes from Daily: the day it showed, and the due date the issue starts with.
+ * Set to repeat, the dialog has no due date of its own: each copy is due on its period's day.
  * `repeatFirst` opens the Repeat picker at once: a new recurring issue.
  */
-function Dialog({ status, project: asked, due: preset, repeatFirst }: { status: Status; project?: string; due?: string; repeatFirst: boolean }) {
+function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; project?: string; day?: string; repeatFirst: boolean }) {
   const found = useOrigin()
   // A project lane asks for its own project; the epic of the page it opened from belongs to another one.
   const origin = asked ? { project: asked, epic: null } : found
@@ -70,7 +71,7 @@ function Dialog({ status, project: asked, due: preset, repeatFirst }: { status: 
   const { pathname } = useLocation()
   const me = useSession((s) => s.member?.id)
   const view = useReplica((s) => s.view)
-  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: preset ? { day: preset, time: null } : null, repeat: null }))
+  const [draft, setDraft] = useState<Draft>(() => ({ ...origin, status, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: day ? { day, time: null } : null, repeat: null }))
   const today = isoDay(new Date(useNow()))
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
@@ -296,12 +297,14 @@ function Dialog({ status, project: asked, due: preset, repeatFirst }: { status: 
             <Icon name="plus" />
             {draft.labels.length ? '' : 'Label'}
           </button>
-          {repeatDue ? (
-            <span className="chip" title="The first copy is due this day">
-              <Icon name="calendar" />
-              Due {dayTitle(repeatDue, today)}
-            </span>
-          ) : preset && (
+          {draft.repeat ? (
+            repeatDue && (
+              <span className="chip" title="The first copy is due this day">
+                <Icon name="calendar" />
+                Due {dayTitle(repeatDue, today)}
+              </span>
+            )
+          ) : (
             <button
               className={'chip' + (draft.due ? '' : ' muted')}
               data-menu="ni-due"
