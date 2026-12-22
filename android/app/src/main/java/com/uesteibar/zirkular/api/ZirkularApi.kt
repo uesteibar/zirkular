@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -301,6 +302,18 @@ class ZirkularApi(
         val project = projectId?.let { "&project=${queryPart(it)}" }.orEmpty()
         val url = "${credentials.server}/api/occurrences?from=${queryPart(from)}&to=${queryPart(to)}$project"
         return ZkJson.decodeFromString(OccurrencesBody.serializer(), signedIn(credentials, Request.Builder().url(url).get())).occurrences
+    }
+
+    // ---- Pulse ----
+
+    /** What happened in a period, in sentences the server writes. */
+    suspend fun pulse(credentials: Credentials, query: PulseQuery): PulseAnswer {
+        val url = "${credentials.server}/api/pulse".toHttpUrl().newBuilder()
+            .addQueryParameter("since", query.since)
+            .addQueryParameter("tz", query.tz)
+        if (query.projects.isNotEmpty()) url.addQueryParameter("projects", query.projects.joinToString(","))
+        if (query.members.isNotEmpty()) url.addQueryParameter("members", query.members.joinToString(","))
+        return ZkJson.decodeFromString(PulseAnswer.serializer(), signedIn(credentials, Request.Builder().url(url.build()).get()))
     }
 
     // ---- Labels ----
