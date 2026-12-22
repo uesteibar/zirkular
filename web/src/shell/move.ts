@@ -14,7 +14,6 @@ export const MOVE_LABEL = 'Move to project…'
 
 export const moveFailure = (e: unknown) => (e instanceof Error ? e.message : 'Could not move the issue')
 
-/** A pick in "Move to project…": the issue moves at once, or after a question when sub-issues go with it. */
 /**
  * Why the issue cannot move now, or null: someone has claimed it, or a sub-issue that would move along (law 37).
  * The server refuses the same way; this says so before anyone asks.
@@ -28,6 +27,7 @@ export function moveHold(view: Replica, key: string, now: number): string | null
   return null
 }
 
+/** A pick in "Move to project…": the issue moves at once, or after a question when sub-issues go with it. */
 export function pickProject(key: string, project: string) {
   const view = useReplica.getState().view
   const issue = view.issues[key]
