@@ -177,16 +177,37 @@ pub fn accept_invite(
     password: &str,
 ) -> Result<(Member, String)> {
     validate_password(password)?;
-    let events = apply(
-        store,
-        &Actor::System,
-        Command::AcceptInvite {
-            code_hash: code_hash(CodeKind::Invite, code),
-            name: name.to_string(),
-            email: email.to_string(),
-            password_hash: hash_password(password)?,
-        },
-    )?;
+    let accept = Command::AcceptInvite {
+        code_hash: code_hash(CodeKind::Invite, code),
+        name: name.to_string(),
+        email: email.to_string(),
+        password_hash: hash_password(password)?,
+    };
+    signed_in(store, accept)
+}
+
+/// A new human who came with no invite, signed in like one who did. The caller
+/// has checked that sign-up is open. The password is hashed before the email is
+/// looked up, so a taken one costs the same.
+pub fn sign_up(
+    store: &dyn Store,
+    name: &str,
+    email: &str,
+    password: &str,
+) -> Result<(Member, String)> {
+    validate_password(password)?;
+    let sign_up = Command::SignUp {
+        name: name.to_string(),
+        email: email.to_string(),
+        role: None,
+        password_hash: hash_password(password)?,
+    };
+    signed_in(store, sign_up)
+}
+
+/// The account `command` makes, and a session of it.
+fn signed_in(store: &dyn Store, command: Command) -> Result<(Member, String)> {
+    let events = apply(store, &Actor::System, command)?;
     let member = joined(store, &events)?;
     let secret = start_session(store, &member.id, crate::now_ms())?;
     Ok((member, secret))

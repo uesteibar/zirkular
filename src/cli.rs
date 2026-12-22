@@ -232,7 +232,8 @@ fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
     let push = crate::push::Push::new(crate::push::vapid_in(home)?);
     let state = crate::server::AppState::with_issue_files(store, files)
         .with_push(push)
-        .with_fetch(fetch_policy());
+        .with_fetch(fetch_policy())
+        .with_open_signup(std::env::var(crate::api::OPEN_SIGNUP_ENV).is_ok_and(|v| v == "1"));
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| Error::Internal(format!("cannot start runtime: {e}")))?;
     runtime.block_on(async {

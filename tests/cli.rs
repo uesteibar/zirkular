@@ -1,6 +1,6 @@
 //! The operator CLI, run as a real process.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
@@ -309,4 +309,46 @@ fn the_server_names_at_start_what_an_older_binary_left_in_no_workspace() {
     };
     assert!(warning.contains("WARN"), "{warning}");
     assert!(warning.contains("labels adrift"), "{warning}");
+}
+
+/// `GET /api/signup` of a server started with `env`.
+fn signup_state(home: &std::path::Path, env: Option<&str>) -> String {
+    let mut server = Command::new(env!("CARGO_BIN_EXE_zirkular"));
+    server
+        .arg("--home")
+        .arg(home)
+        .args(["serve", "--port", "0"])
+        .env_remove("ZIRKULAR_OPEN_SIGNUP")
+        .stdout(Stdio::piped());
+    if let Some(value) = env {
+        server.env("ZIRKULAR_OPEN_SIGNUP", value);
+    }
+    let mut server = server.spawn().unwrap();
+    let address = BufReader::new(server.stdout.take().unwrap())
+        .lines()
+        .find_map(|line| Some(line.ok()?.split_once("listening on http://")?.1.to_string()));
+    let mut answer = String::new();
+    if let Some(address) = &address {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let ask =
+            format!("GET /api/signup HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+        stream.write_all(ask.as_bytes()).unwrap();
+        stream.read_to_string(&mut answer).unwrap();
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    answer.lines().last().unwrap_or_default().to_string()
+}
+
+#[test]
+fn only_the_operators_switch_opens_sign_up() {
+    let home = tempfile::tempdir().unwrap();
+    assert!(zirkular(home.path(), &["init"], None).status.success());
+    for (env, answer) in [
+        (None, r#"{"open":false}"#),
+        (Some("0"), r#"{"open":false}"#),
+        (Some("1"), r#"{"open":true}"#),
+    ] {
+        assert_eq!(signup_state(home.path(), env), answer, "{env:?}");
+    }
 }

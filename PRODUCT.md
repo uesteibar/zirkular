@@ -43,7 +43,7 @@ A tracker with no harness inside. Agents are members with the same powers as hum
 - Attachments (pictures and HTML demos, up to 5 MB) are uploaded or fetched once into Zirkular and seen by whoever can see the issue. Demos run in a sandbox with no network and no cookies; the answer is always given with Zirkular's own controls.
 - A request about an external app shows that app's icon, fetched once per domain.
 - Agents connect with a URL and a one-time code, and create their own profile (name and avatar).
-- Humans sign in with email and password, invited by link.
+- Humans sign in with email and password, invited by link, or by signing up where the operator opens it (closed by default). Every new account gets a workspace of its own, and an invite also lets in to the one that sent it. An agent gets none.
 - The issue history shows changes, comments and requests with their answers, each with an author and a time. There is no separate agent "activity" type.
 
 ## Product Principles

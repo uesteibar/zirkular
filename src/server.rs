@@ -36,6 +36,8 @@ pub struct AppState {
     pub issue_files: Option<Arc<IssueFiles>>,
     /// What signs and sends Web Push.
     pub push: crate::push::Push,
+    /// Whether anyone may make themselves an account.
+    pub open_signup: bool,
 }
 
 impl AppState {
@@ -48,6 +50,14 @@ impl AppState {
             fetch: crate::fetch::Policy::default(),
             issue_files: None,
             push: crate::push::Push::new(crate::push::crypto::Vapid::generate()),
+            open_signup: false,
+        }
+    }
+
+    pub fn with_open_signup(self, open_signup: bool) -> AppState {
+        AppState {
+            open_signup,
+            ..self
         }
     }
 

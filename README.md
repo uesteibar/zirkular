@@ -41,6 +41,7 @@ just build                                     # web app, then the binary with i
 - 📁 Data lives in `~/.local/share/zirkular` (one SQLite file). `--home` or `$ZIRKULAR_HOME` changes it.
 - 👥 Invite more people with `zirkular invite` or **Members → Invite human**. With several workspaces, `--workspace <slug>` says which one.
 - 🏠 Everyone who gets an account also gets a workspace of their own, next to the one that invited them. `zirkular user create --workspace <slug>` puts a person in that one and makes no other.
+- 📝 Sign-up is by invite. `ZIRKULAR_OPEN_SIGNUP=1` in the environment of `serve` lets anyone make an account, with a workspace of their own and no email verification: [docs/deploy.md](docs/deploy.md#open-sign-up).
 - 🚪 `zirkular end-account <id or email>` ends an account for good, in every workspace.
 - 🩺 `zirkular doctor` checks the data directory and the database.
 

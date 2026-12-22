@@ -18,6 +18,15 @@ Settings for your host stay outside the repo:
 - `~/.config/zirkular/deploy.env`: `ZK_ROUTE_CMD`, an optional command that runs after a prod or pre deploy to publish the port (a reverse proxy or tunnel route), with `$name` and `$port` set. The three preview commands are in [Previews](#previews).
 - `~/.config/zirkular/zirkular.env` and `zirkular-pre.env`: environment for each service, for example `ZIRKULAR_PUBLIC_URL=https://zirkular.example.com`.
 
+### Open sign-up
+
+People come in by invite. `ZIRKULAR_OPEN_SIGNUP=1` in the service's environment file lets anyone who reaches the address make an account; any other value, or none, keeps it closed. It is read when the service starts, so restart it after a change. `GET /api/signup` says which one it is (`{"open": true}`), with no account.
+
+- Whoever signs up gets a workspace of their own and sees no other. They get in to one of yours only with an invite.
+- Emails are not verified in this version: anyone can sign up with an address that is not theirs, and an account with an address is no proof of who has it.
+- Signing up with a taken email answers that it exists, as accepting an invite does. Login never says so.
+- The server does not limit how many accounts an address makes. On the open internet, limit `POST /api/signup` in the reverse proxy.
+
 ## Data
 
 - Release builds keep data in `~/.local/share/zirkular` (`--home` or `$ZIRKULAR_HOME` wins). Debug builds default to `./.zirkular-dev`, so development never touches prod data.

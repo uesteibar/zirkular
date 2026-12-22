@@ -12,8 +12,8 @@ use tower::ServiceExt;
 use zirkular::apply::apply_to;
 use zirkular::auth;
 use zirkular::model::{Actor, Command};
-use zirkular::server::{router, SESSION_COOKIE};
-use zirkular::store::SqliteStore;
+use zirkular::server::{router_with, AppState, SESSION_COOKIE};
+use zirkular::store::{SqliteStore, Store};
 
 const PASSWORD: &str = "correct horse";
 /// How long a stream with nothing more to say is listened to.
@@ -30,6 +30,8 @@ enum Credential {
 struct Client {
     store: Arc<SqliteStore>,
     credential: Credential,
+    /// Whether the operator lets anyone sign up.
+    open_signup: bool,
 }
 
 impl Client {
@@ -37,6 +39,7 @@ impl Client {
         Client {
             store: self.store.clone(),
             credential,
+            open_signup: self.open_signup,
         }
     }
 
@@ -63,7 +66,8 @@ impl Client {
             }
             None => Body::empty(),
         };
-        router(self.store.clone())
+        let state = AppState::new(self.store.clone()).with_open_signup(self.open_signup);
+        router_with(state)
             .oneshot(req.body(body).unwrap())
             .await
             .unwrap()
@@ -207,6 +211,7 @@ async fn ada() -> Client {
     let nobody = Client {
         store: Arc::new(SqliteStore::open_in_memory().unwrap()),
         credential: Credential::None,
+        open_signup: false,
     };
     nobody.member("zirkular", "Ada").await
 }
@@ -304,6 +309,91 @@ async fn an_accepted_invite_says_where_to_land_and_lists_the_persons_own_workspa
         all(&joined["workspaces"], "slug"),
         ["eve", "home", "zirkular"]
     );
+}
+
+// ---- open signup ----
+
+fn newcomer(name: &str, email: &str, password: &str) -> Option<Value> {
+    Some(json!({"name": name, "email": email, "password": password}))
+}
+
+#[tokio::test]
+async fn nobody_signs_up_until_the_operator_opens_it() {
+    let visitor = ada().await.visitor();
+    assert_eq!(
+        visitor.read("/api/signup").await,
+        json!({"open": false}),
+        "asked without an account"
+    );
+    let cy = newcomer("Cy Park", "cy@example.com", PASSWORD);
+    let (status, body) = visitor.call("POST", "/api/signup", cy).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body["error"]["message"],
+        "sign-up is closed on this server: ask a person who is in for an invite link, or ask \
+         whoever runs it to set ZIRKULAR_OPEN_SIGNUP=1"
+    );
+    assert_eq!(visitor.store.members().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn whoever_signs_up_is_signed_in_to_a_workspace_of_their_own_and_sees_no_other() {
+    let visitor = Client {
+        open_signup: true,
+        ..world().await.ada.visitor()
+    };
+    assert_eq!(visitor.read("/api/signup").await, json!({"open": true}));
+
+    let cy = newcomer("Cy Park", " Cy@Example.com ", PASSWORD);
+    let res = visitor.send("POST", "/api/signup", cy).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let cy = visitor.with(session(&res));
+    let landed = res.into_body().collect().await.unwrap().to_bytes();
+    let landed: Value = serde_json::from_slice(&landed).unwrap();
+
+    assert_eq!(landed["email"], "cy@example.com");
+    assert_eq!(landed["workspace"], "cy-park");
+    let me = cy.read("/api/me").await;
+    assert_eq!(landed["workspaces"], me["workspaces"]);
+    assert_eq!(all(&me["workspaces"], "slug"), ["cy-park"]);
+    assert_eq!(all(&me["workspaces"], "role"), ["owner"]);
+    let projects = cy.read("/api/projects").await;
+    assert_eq!(all(&projects, "owner_id"), [text(&me["id"])]);
+    assert_eq!(all(&cy.read("/api/members").await, "name"), ["Cy Park"]);
+    visitor.login("cy@example.com").await;
+}
+
+#[tokio::test]
+async fn a_sign_up_that_is_not_right_makes_no_account() {
+    let visitor = Client {
+        open_signup: true,
+        ..ada().await.visitor()
+    };
+    for (body, status, message) in [
+        (
+            newcomer("Cy", "cy@example.com", "short"),
+            StatusCode::BAD_REQUEST,
+            "password must have at least 8 characters",
+        ),
+        (
+            newcomer("Cy", "cy at example", PASSWORD),
+            StatusCode::BAD_REQUEST,
+            "email is not valid",
+        ),
+        (
+            newcomer("Ada Two", "ADA@example.com", PASSWORD),
+            StatusCode::CONFLICT,
+            "a member with this email already exists",
+        ),
+    ] {
+        let (was, answer) = visitor.call("POST", "/api/signup", body).await;
+        assert_eq!(
+            (was, &answer["error"]["message"]),
+            (status, &json!(message))
+        );
+    }
+    assert_eq!(visitor.store.members().unwrap().len(), 1);
+    assert_eq!(visitor.store.workspaces().unwrap().len(), 1);
 }
 
 #[tokio::test]

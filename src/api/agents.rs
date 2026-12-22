@@ -32,6 +32,8 @@ use crate::store::RequestFilter;
 
 /// Where invite links point, when the server cannot tell from the request.
 pub const PUBLIC_URL_ENV: &str = "ZIRKULAR_PUBLIC_URL";
+/// Set to 1, anyone may make themselves an account. Read as the server starts.
+pub const OPEN_SIGNUP_ENV: &str = "ZIRKULAR_OPEN_SIGNUP";
 const INVITE_PATH: &str = "invite";
 const FILTER_ME: &str = "me";
 
@@ -40,6 +42,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/invites", post(create_invite))
         .route("/api/invites/{code}", get(invite_status))
         .route("/api/invites/{code}/accept", post(accept_invite))
+        .route("/api/signup", get(signup_state).post(sign_up))
         .route("/api/connect-codes", post(create_connect_code))
         .route("/api/connect", post(connect))
         .route("/api/members/{id}", patch(update_member))
@@ -119,7 +122,7 @@ async fn invite_status(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Acceptance {
+struct NewAccount {
     name: String,
     email: String,
     password: String,
@@ -132,7 +135,7 @@ async fn accept_invite(
     State(state): State<AppState>,
     Path(code): Path<String>,
     headers: HeaderMap,
-    body: std::result::Result<Option<Json<Acceptance>>, JsonRejection>,
+    body: std::result::Result<Option<Json<NewAccount>>, JsonRejection>,
 ) -> Result<Response> {
     let body =
         match (body, me) {
@@ -149,7 +152,7 @@ async fn accept_invite(
             (Ok(Some(body)), _) => Ok(body),
             (Err(e), _) => Err(e),
         };
-    let Acceptance {
+    let NewAccount {
         name,
         email,
         password,
@@ -185,6 +188,45 @@ async fn signed_in(
     );
     let landed = Json(Landed { me, workspace });
     Ok((StatusCode::CREATED, [(SET_COOKIE, cookie)], landed).into_response())
+}
+
+// ---- open signup ----
+
+/// What a visitor's page needs to know to offer an account.
+#[derive(Serialize)]
+struct SignupState {
+    open: bool,
+}
+
+async fn signup_state(State(state): State<AppState>) -> Json<SignupState> {
+    Json(SignupState {
+        open: state.open_signup,
+    })
+}
+
+/// A new human makes their own account, where the operator lets anyone in.
+/// `forbidden` and not `not_found` when closed: `signup_state` already says so.
+async fn sign_up(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body<NewAccount>,
+) -> Result<Response> {
+    if !state.open_signup {
+        return Err(Error::Forbidden(format!(
+            "sign-up is closed on this server: ask a person who is in for an invite link, or ask \
+             whoever runs it to set {OPEN_SIGNUP_ENV}=1"
+        )));
+    }
+    let NewAccount {
+        name,
+        email,
+        password,
+    } = json_body(body)?;
+    let new = as_system(&state, move |store| {
+        access::sign_up(store, &name, &email, &password)
+    })
+    .await?;
+    signed_in(&state, &headers, new).await
 }
 
 // ---- connect codes ----
