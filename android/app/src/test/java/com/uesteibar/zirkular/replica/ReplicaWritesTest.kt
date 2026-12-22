@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.uesteibar.zirkular.api.ZkJson
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -317,5 +318,38 @@ class ReplicaWritesTest {
         gate.complete(WrittenOutcome(Unit, emptyList()))
         job.await()
         assertEquals(req, settledRequest(store.state.value, "r_1"))
+    }
+
+    private fun answer(code: Int, body: String) =
+        server.enqueue(MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build())
+
+    @Test
+    fun `a move to another project sends the project alone, its Undo restores the old key, and neither works offline`() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+        val writes = ReplicaWrites(store, ZirkularApi(OkHttpClient()))
+        val copy = ZkJson.encodeToString(Issue.serializer(), issue.copy(key = "WEB-1", projectId = "p_2"))
+        answer(200, """{"issue":$copy,"moved":{"issues":[{"from":"ZIR-1","to":"WEB-1","title":"Original"}],"removed":{"epics":[],"links":[],"assignees":[],"requests":[]}},"events":[]}""")
+
+        val moved = (writes.moveToProject("ZIR-1", "p_2") as WriteResult.Ok).value
+        assertEquals("WEB-1", moved.answer.issue.key)
+        // The new key is the server's to give, so nothing changes here before the log says so.
+        assertEquals(setOf("ZIR-1"), store.state.value.view.issues.keys)
+        val sent = server.takeRequest()
+        assertEquals("POST /api/issues/ZIR-1/move", "${sent.method} ${sent.target}")
+        assertEquals("""{"project":"p_2"}""", sent.body?.utf8())
+
+        answer(201, """{"issue":${ZkJson.encodeToString(Issue.serializer(), issue)},"events":[]}""")
+        assertTrue(writes.undoMove("ZIR-1", moved.at) is WriteResult.Ok)
+        val undone = server.takeRequest()
+        assertEquals("POST /api/issues/ZIR-1/restore", "${undone.method} ${undone.target}")
+
+        store.setSimulatedOffline(true)
+        runCurrent()
+        val refused = writes.moveToProject("ZIR-1", "p_2") as WriteResult.Refused
+        assertEquals(OFFLINE_WRITE_REASON, refused.message)
+        assertEquals(2, server.requestCount)
     }
 }

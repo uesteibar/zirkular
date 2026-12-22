@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.IssueFile
+import com.uesteibar.zirkular.replica.IssueLink
 import com.uesteibar.zirkular.replica.LanePatch
 import com.uesteibar.zirkular.replica.LogEvent
 import com.uesteibar.zirkular.replica.Project
@@ -26,6 +27,38 @@ data class Written(val events: List<LogEvent> = emptyList())
 
 @Serializable
 data class CreatedIssue(val issue: Issue, val events: List<LogEvent> = emptyList())
+
+/** The body of `POST /api/issues/{key}/move` that takes an issue to another project: `project` goes alone. */
+@Serializable
+data class MoveToProjectBody(val project: String)
+
+@Serializable
+data class MovedKey(val from: String, val to: String, val title: String = "")
+
+@Serializable
+data class LostEpic(val key: String, val id: String, val name: String)
+
+@Serializable
+data class LostAssignee(val key: String, val member: String)
+
+@Serializable
+data class LostRequest(val key: String, val id: String, val to: String, val title: String)
+
+/** What a move leaves behind. */
+@Serializable
+data class MoveLosses(
+    val epics: List<LostEpic> = emptyList(),
+    val links: List<IssueLink> = emptyList(),
+    val assignees: List<LostAssignee> = emptyList(),
+    val requests: List<LostRequest> = emptyList(),
+)
+
+/** `GET /api/issues/{key}/move?project=`: the issues that go, the one asked for first, and what they lose. */
+@Serializable
+data class MovePreview(val issues: List<MovedKey> = emptyList(), val removed: MoveLosses = MoveLosses())
+
+@Serializable
+data class MovedToProject(val issue: Issue, val moved: MovePreview, val events: List<LogEvent> = emptyList())
 
 @Serializable
 data class CreatedProject(val project: Project, val events: List<LogEvent> = emptyList())

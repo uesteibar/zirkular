@@ -17,6 +17,7 @@ object ZkIcons {
     val ArrowUp: ImageVector by lazy { icon("arrow-up", P("m5 12 7-7 7 7"), P("M12 19V5")) }
     val ArrowUpRight: ImageVector by lazy { icon("arrow-up-right", P("M7 7h10v10"), P("M7 17 17 7")) }
     val Ban: ImageVector by lazy { icon("ban", P("M2,12a10,10 0 1,0 20,0a10,10 0 1,0 -20,0"), P("m4.9 4.9 14.2 14.2")) }
+    val Bell: ImageVector by lazy { icon("bell", P("M10.268 21a2 2 0 0 0 3.464 0"), P("M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326")) }
     val Bike: ImageVector by lazy { icon("bike", P("M12 17.5v-2.672a2 2 0 0 0-.586-1.414l-2.006-2.006a.5.5 0 0 1 .053-.754l3.116-2.337a.5.5 0 0 1 .716.123l1.113 1.67a2 2 0 0 0 1.664.89H17"), P("M15,5a1,1 0 1,0 2,0a1,1 0 1,0 -2,0", fill = true), P("M15,17.5a3.5,3.5 0 1,0 7,0a3.5,3.5 0 1,0 -7,0"), P("M2,17.5a3.5,3.5 0 1,0 7,0a3.5,3.5 0 1,0 -7,0")) }
     val BookOpen: ImageVector by lazy { icon("book-open", P("M12 5v16"), P("M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z")) }
     val Box: ImageVector by lazy { icon("box", P("M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"), P("m3.3 7 8.7 5 8.7-5"), P("M12 22V12")) }
@@ -53,10 +54,12 @@ object ZkIcons {
     val Database: ImageVector by lazy { icon("database", P("M3,5a9,3 0 1,0 18,0a9,3 0 1,0 -18,0"), P("M3 5v14a9 3 0 0 0 18 0V5"), P("M3 12a9 3 0 0 0 18 0")) }
     val Dumbbell: ImageVector by lazy { icon("dumbbell", P("M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"), P("m2.5 21.5 1.4-1.4"), P("m20.1 3.9 1.4-1.4"), P("M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"), P("m9.6 14.4 4.8-4.8")) }
     val Ellipsis: ImageVector by lazy { icon("ellipsis", P("M11,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0"), P("M18,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0"), P("M4,12a1,1 0 1,0 2,0a1,1 0 1,0 -2,0")) }
+    val Eye: ImageVector by lazy { icon("eye", P("M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"), P("M9,12a3,3 0 1,0 6,0a3,3 0 1,0 -6,0")) }
     val FileText: ImageVector by lazy { icon("file-text", P("M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"), P("M14 2v4a2 2 0 0 0 2 2h4"), P("M10 9H8"), P("M16 13H8"), P("M16 17H8")) }
     val Flag: ImageVector by lazy { icon("flag", P("M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528")) }
     val FlaskConical: ImageVector by lazy { icon("flask-conical", P("M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"), P("M6.453 15h11.094"), P("M8.5 2h7")) }
     val Folder: ImageVector by lazy { icon("folder", P("M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z")) }
+    val FolderInput: ImageVector by lazy { icon("folder-input", P("M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"), P("M2 13h10"), P("m9 16 3-3-3-3")) }
     val Funnel: ImageVector by lazy { icon("funnel", P("M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z")) }
     val Gamepad2: ImageVector by lazy { icon("gamepad-2", P("M6,11L10,11"), P("M8,9L8,13"), P("M15,12L15.01,12"), P("M18,10L18.01,10"), P("M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5")) }
     val Gauge: ImageVector by lazy { icon("gauge", P("m12 14 4-4"), P("M3.34 19a10 10 0 1 1 17.32 0")) }
@@ -92,6 +95,7 @@ object ZkIcons {
     val Minus: ImageVector by lazy { icon("minus", P("M5 12h14")) }
     val Monitor: ImageVector by lazy { icon("monitor", P("M4,3h16a2,2 0 0 1 2,2v10a2,2 0 0 1 -2,2h-16a2,2 0 0 1 -2,-2v-10a2,2 0 0 1 2,-2z"), P("M8,21L16,21"), P("M12,17L12,21")) }
     val MoveHorizontal: ImageVector by lazy { icon("move-horizontal", P("M18,8L22,12L18,16"), P("M6,8L2,12L6,16"), P("M2,12L22,12")) }
+    val MoveRight: ImageVector by lazy { icon("move-right", P("M18 8L22 12L18 16"), P("M2 12H22")) }
     val Music: ImageVector by lazy { icon("music", P("M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19"), P("M15,16a3,3 0 1,0 6,0a3,3 0 1,0 -6,0"), P("M3,19a3,3 0 1,0 6,0a3,3 0 1,0 -6,0")) }
     val Package: ImageVector by lazy { icon("package", P("M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"), P("M12 22V12"), P("M3.29,7L12,12L20.71,7"), P("m7.5 4.27 9 5.15")) }
     val Palette: ImageVector by lazy { icon("palette", P("M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"), P("M13,6.5a0.5,0.5 0 1,0 1,0a0.5,0.5 0 1,0 -1,0", fill = true), P("M17,10.5a0.5,0.5 0 1,0 1,0a0.5,0.5 0 1,0 -1,0", fill = true), P("M6,12.5a0.5,0.5 0 1,0 1,0a0.5,0.5 0 1,0 -1,0", fill = true), P("M8,7.5a0.5,0.5 0 1,0 1,0a0.5,0.5 0 1,0 -1,0", fill = true)) }
@@ -138,6 +142,7 @@ object ZkIcons {
     val Truck: ImageVector by lazy { icon("truck", P("M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"), P("M15 18H9"), P("M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"), P("M15,18a2,2 0 1,0 4,0a2,2 0 1,0 -4,0"), P("M5,18a2,2 0 1,0 4,0a2,2 0 1,0 -4,0")) }
     val Type: ImageVector by lazy { icon("type", P("M4,7L4,4L20,4L20,7"), P("M9,20L15,20"), P("M12,4L12,20")) }
     val Undo2: ImageVector by lazy { icon("undo-2", P("M9 14 4 9l5-5"), P("M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11")) }
+    val Unlink: ImageVector by lazy { icon("unlink", P("m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"), P("m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"), P("M8 2v3"), P("M2 8h3"), P("M16 19v3"), P("M19 16h3")) }
     val UserRound: ImageVector by lazy { icon("user-round", P("M7,8a5,5 0 1,0 10,0a5,5 0 1,0 -10,0"), P("M20 21a8 8 0 0 0-16 0")) }
     val UserRoundX: ImageVector by lazy { icon("user-round-x", P("M2 21a8 8 0 0 1 11.873-7"), P("M5,8a5,5 0 1,0 10,0a5,5 0 1,0 -10,0"), P("m17 17 5 5"), P("m22 17-5 5")) }
     val Users: ImageVector by lazy { icon("users", P("M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"), P("M16 3.128a4 4 0 0 1 0 7.744"), P("M22 21v-2a4 4 0 0 0-3-3.87"), P("M5,7a4,4 0 1,0 8,0a4,4 0 1,0 -8,0")) }
@@ -164,6 +169,7 @@ object ZkIcons {
             "arrow-up" to ArrowUp,
             "arrow-up-right" to ArrowUpRight,
             "ban" to Ban,
+            "bell" to Bell,
             "bike" to Bike,
             "book-open" to BookOpen,
             "box" to Box,
@@ -200,10 +206,12 @@ object ZkIcons {
             "database" to Database,
             "dumbbell" to Dumbbell,
             "ellipsis" to Ellipsis,
+            "eye" to Eye,
             "file-text" to FileText,
             "flag" to Flag,
             "flask-conical" to FlaskConical,
             "folder" to Folder,
+            "folder-input" to FolderInput,
             "funnel" to Funnel,
             "gamepad-2" to Gamepad2,
             "gauge" to Gauge,
@@ -239,6 +247,7 @@ object ZkIcons {
             "minus" to Minus,
             "monitor" to Monitor,
             "move-horizontal" to MoveHorizontal,
+            "move-right" to MoveRight,
             "music" to Music,
             "package" to Package,
             "palette" to Palette,
@@ -285,6 +294,7 @@ object ZkIcons {
             "truck" to Truck,
             "type" to Type,
             "undo-2" to Undo2,
+            "unlink" to Unlink,
             "user-round" to UserRound,
             "user-round-x" to UserRoundX,
             "users" to Users,

@@ -104,6 +104,21 @@ class ZirkularApi(
     suspend fun moveIssue(credentials: Credentials, key: String, body: MoveBody): Written =
         postSignedIn(credentials, "/api/issues/${pathPart(key)}/move", body, MoveBody.serializer(), Written.serializer())
 
+    /** What taking [key] to [project] would move and leave behind. It writes nothing. */
+    suspend fun movePreview(credentials: Credentials, key: String, project: String): MovePreview {
+        val url = "${credentials.server}/api/issues/${pathPart(key)}/move?project=${queryPart(project)}"
+        return ZkJson.decodeFromString(MovePreview.serializer(), signedIn(credentials, Request.Builder().url(url).get()))
+    }
+
+    suspend fun moveToProject(credentials: Credentials, key: String, project: String): MovedToProject =
+        postSignedIn(
+            credentials,
+            "/api/issues/${pathPart(key)}/move",
+            MoveToProjectBody(project),
+            MoveToProjectBody.serializer(),
+            MovedToProject.serializer(),
+        )
+
     suspend fun deleteIssue(credentials: Credentials, key: String) {
         signedIn(credentials, Request.Builder().url("${credentials.server}/api/issues/${pathPart(key)}").delete())
     }

@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.replica
 
+import com.uesteibar.zirkular.api.MovedToProject
+import com.uesteibar.zirkular.api.MovePreview
 import com.uesteibar.zirkular.api.AnswerDraft
 import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Credentials
@@ -69,6 +71,9 @@ interface HeldAnswers {
     /** It did not reach the server, or the Undo took it back. */
     fun answerTakenBack(request: String)
 }
+
+/** A move to another project as it went, and the workspace it went out in. */
+class ProjectMove(val answer: MovedToProject, val at: Credentials)
 
 /**
  * Optimistic write facade over [ReplicaStore] and [ZirkularApi].
@@ -263,6 +268,28 @@ class ReplicaWrites(
 
     suspend fun restoreIssue(key: String): WriteResult<Issue> = store.commit(emptyList()) { creds ->
         val restored = api.restoreIssue(creds, key)
+        WrittenOutcome(restored.issue, restored.events)
+    }
+
+    /** What taking [key] to [project] would move and leave behind. It writes nothing. */
+    suspend fun movePreview(key: String, project: String): WriteResult<MovePreview> = store.commit(emptyList()) { creds ->
+        WrittenOutcome(api.movePreview(creds, key, project))
+    }
+
+    /**
+     * Takes [key] to another project. Not optimistic: the new key is the server's to give. It returns once the
+     * replica has the new issue, so that a page can show it at once.
+     */
+    suspend fun moveToProject(key: String, project: String): WriteResult<ProjectMove> = store.commit(emptyList()) { creds ->
+        val answer = api.moveToProject(creds, key, project)
+        store.awaitBase { answer.issue.key in it.issues }
+        WrittenOutcome(ProjectMove(answer, creds), answer.events)
+    }
+
+    /** Takes a move back by restoring the old [key], in the workspace the move was made in ([at]). */
+    suspend fun undoMove(key: String, at: Credentials): WriteResult<Issue> = store.commit(emptyList()) { _ ->
+        val restored = api.restoreIssue(at, key)
+        store.awaitBase { key in it.issues }
         WrittenOutcome(restored.issue, restored.events)
     }
 
