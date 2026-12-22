@@ -4,10 +4,12 @@
 # The binary being replaced becomes the new .prev, so a second rollback rolls forward again.
 # Refused once the database has had two workspaces and the previous binary knows none: it would
 # show everything in them to everyone.
+# Refused at once, whatever the env, while a ship or another rollback holds the lock (lib.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . deploy/lib.sh
 load_env "${1:-prod}"
+lock_ship rollback
 
 WORKSPACES_SCHEMA=29 # the first migration with workspaces
 

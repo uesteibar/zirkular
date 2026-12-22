@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" ZK_TEST_TMP="$tmp" ZK_HEALTH_WAIT=2
-unset ZK_TEST_HOME ZK_DEPLOY_ENV
+unset ZK_TEST_HOME ZK_DEPLOY_ENV ZK_SHIP_LOCK # it runs inside a ship, which holds the real lock
 mkdir -p "$HOME/bin"
 export PATH="$HOME/bin:$PATH"
 home="$HOME/.local/share/zirkular-test"
