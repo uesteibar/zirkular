@@ -46,8 +46,7 @@ class ConnectViewModelTest {
 
     /** A repository whose phone the server has just signed out: Connect shows the note. */
     private suspend fun signedOutByTheServer(file: String): SessionRepository {
-        val store = SessionStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "$file.preferences_pb") }, AesGcmBox { key })
-        val repo = SessionRepository(store, OkHttpClient(), scope)
+        val repo = SessionRepository(newStore(file), OkHttpClient(), scope)
         reply(201, """{"token":"zkd_a","device":{"id":"d_1","name":"Pixel","platform":"android","created_at":1,"current":true},"member":{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL","created_at":1}}""")
         reply(200, """{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL","created_at":1,"workspaces":[]}""")
         repo.login(base, email = "ada@example.test", password = "pw")
@@ -91,6 +90,51 @@ class ConnectViewModelTest {
             assertEquals("after $attempt", SessionState.SignedOut(reason = null), repo.state.value)
         }
     }
+
+    @Test
+    fun `an account can be made only on a server that says so`() = runBlocking {
+        val vm = ConnectViewModel(SessionRepository(newStore("fresh"), OkHttpClient(), scope))
+        val answers = listOf(
+            "open" to { reply(200, """{"open":true}""") },
+            "closed" to { reply(200, """{"open":false}""") },
+            "open again" to { reply(200, """{"open":true}""") },
+            "older than sign-up" to { reply(404, """{"error":{"code":"not_found","message":"not found"}}""") },
+            "not Zirkular" to { reply(200, "<html></html>") },
+        )
+        val offered = answers.map { (_, answer) -> answer(); vm.lookAt(base); vm.signupOpen }
+        assertEquals(listOf(true, false, true, false, false), offered)
+
+        reply(200, """{"open":true}""")
+        vm.lookAt(base)
+        vm.lookAt("not an address")
+        assertEquals("half an address", false, vm.signupOpen)
+    }
+
+    @Test
+    fun `signing up connects the phone, and a refusal stays in the form`() = runBlocking {
+        val repo = SessionRepository(newStore("fresh"), OkHttpClient(), scope)
+        val vm = ConnectViewModel(repo)
+        vm.showForm()
+        vm.showSignUp(true)
+
+        reply(409, """{"error":{"code":"conflict","message":"a member with this email already exists"}}""")
+        vm.signUp(base, " Ada ", "ada@example.test", "long enough")
+        vm.settled()
+        assertEquals("A member with this email already exists.", vm.error)
+        assertEquals(true, vm.signingUp)
+
+        reply(201, """{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL","created_at":1,"workspaces":[],"workspace":"ada"}""")
+        reply(201, """{"token":"zkd_a","device":{"id":"d_1","name":"Pixel","platform":"android","created_at":1,"current":true},"member":{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL","created_at":1}}""")
+        reply(200, """{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL","created_at":1,"workspaces":[{"id":"w_ada","slug":"ada","name":"Ada","role":"owner","owners":["m_1"]}]}""")
+        vm.signUp(base, " Ada ", "ada@example.test", "long enough")
+        vm.settled()
+        assertEquals(null, vm.error)
+        assertEquals("ada", repo.credentials()?.workspace)
+        assertEquals("the next time starts from the scanner", ConnectMode.Scan to false, vm.mode to vm.signingUp)
+    }
+
+    private fun newStore(file: String) =
+        SessionStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "$file.preferences_pb") }, AesGcmBox { key })
 
     private companion object {
         const val UNAUTHORIZED = """{"error":{"code":"unauthenticated","message":"sign in"}}"""

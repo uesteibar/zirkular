@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,7 @@ import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.icons.ZkMark
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
+import kotlinx.coroutines.delay
 
 @Composable
 fun ConnectScreen(
@@ -88,7 +90,7 @@ fun ConnectScreen(
             onLinkTaken()
         }
     }
-    BackHandler(enabled = vm.mode == ConnectMode.Form, onBack = vm::showScan)
+    BackHandler(enabled = vm.mode == ConnectMode.Form, onBack = vm::leaveForm)
     // Keeps what was typed in the form while the scanner shows.
     val pages = rememberSaveableStateHolder()
     AnimatedContent(
@@ -262,14 +264,24 @@ private fun Status(vm: ConnectViewModel) {
 
 @Composable
 private fun FormPage(vm: ConnectViewModel) {
+    val signingUp = vm.signingUp
     var server by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
-    val ready = server.isNotBlank() && email.isNotBlank() && password.isNotEmpty() && !vm.busy
-    val submit = { if (ready) vm.login(server, email, password) }
+    val ready = server.isNotBlank() && email.isNotBlank() && password.isNotEmpty() && !vm.busy && (!signingUp || name.isNotBlank())
+    val submit = {
+        if (ready) {
+            if (signingUp) vm.signUp(server, name, email, password) else vm.login(server, email, password)
+        }
+    }
+    LaunchedEffect(server) {
+        delay(TYPING_PAUSE_MS)
+        vm.lookAt(server)
+    }
 
     Column(Modifier.fillMaxSize().background(Zk.colors.bg).imePadding()) {
-        ZkTopBar(onBack = vm::showScan)
+        ZkTopBar(onBack = vm::leaveForm)
         Column(
             Modifier
                 .weight(1f)
@@ -280,10 +292,14 @@ private fun FormPage(vm: ConnectViewModel) {
         ) {
             Spacer(Modifier.height(4.dp))
             Column {
-                ZkText("Sign in", style = Zk.type.title)
+                ZkText(if (signingUp) "Create an account" else "Sign in", style = Zk.type.title)
                 Spacer(Modifier.height(6.dp))
                 ZkText(
-                    "Use the server address, email and password you use on the web.",
+                    if (signingUp) {
+                        "You get a workspace of your own, and you use the same email and password on the web."
+                    } else {
+                        "Use the server address, email and password you use on the web."
+                    },
                     style = Zk.type.secondary,
                     color = Zk.colors.t3,
                     maxLines = 3,
@@ -298,6 +314,15 @@ private fun FormPage(vm: ConnectViewModel) {
                 enabled = !vm.busy,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
             )
+            if (signingUp) {
+                ZkTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = "Name",
+                    enabled = !vm.busy,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+                )
+            }
             ZkTextField(
                 value = email,
                 onValueChange = { email = it },
@@ -310,6 +335,7 @@ private fun FormPage(vm: ConnectViewModel) {
                 value = password,
                 onValueChange = { password = it },
                 label = "Password",
+                placeholder = if (signingUp) "At least 8 characters" else "",
                 secret = true,
                 enabled = !vm.busy,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
@@ -318,8 +344,27 @@ private fun FormPage(vm: ConnectViewModel) {
             vm.error?.let {
                 ZkText(it, style = Zk.type.secondary, color = Zk.colors.t1, maxLines = 4, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
-            ZkButton("Sign in", onClick = submit, enabled = ready, busy = vm.busy, modifier = Modifier.fillMaxWidth())
-            ZkButton("Scan a code instead", onClick = vm::showScan, kind = ZkButtonKind.Text, icon = ZkIcons.ScanLine, modifier = Modifier.fillMaxWidth())
+            ZkButton(
+                if (signingUp) "Create account" else "Sign in",
+                onClick = submit,
+                enabled = ready,
+                busy = vm.busy,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (signingUp) {
+                ZkButton("Sign in to an account", onClick = { vm.showSignUp(false) }, kind = ZkButtonKind.Text, modifier = Modifier.fillMaxWidth())
+            } else {
+                if (vm.signupOpen) {
+                    ZkButton(
+                        "Create an account",
+                        onClick = { vm.showSignUp(true) },
+                        kind = ZkButtonKind.Secondary,
+                        icon = ZkIcons.UserRound,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                ZkButton("Scan a code instead", onClick = vm::showScan, kind = ZkButtonKind.Text, icon = ZkIcons.ScanLine, modifier = Modifier.fillMaxWidth())
+            }
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -343,3 +388,4 @@ private fun Note(text: String) {
 }
 
 private val VIEWFINDER = Color(0xFF111113)
+private const val TYPING_PAUSE_MS = 600L

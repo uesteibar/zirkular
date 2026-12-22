@@ -16,7 +16,7 @@ import kotlinx.serialization.SerializationException
 
 enum class ConnectMode { Scan, Form }
 
-/** The Connect screen: scan the web's QR code (or open its link), or sign in with a password. */
+/** The Connect screen: scan the web's QR code (or open its link), sign in with a password, or sign up. */
 class ConnectViewModel(private val sessions: SessionRepository) : ViewModel() {
     var mode by mutableStateOf(ConnectMode.Scan)
         private set
@@ -27,6 +27,14 @@ class ConnectViewModel(private val sessions: SessionRepository) : ViewModel() {
     var serverError by mutableStateOf<String?>(null)
         private set
 
+    /** The server in the form takes new accounts. */
+    var signupOpen by mutableStateOf(false)
+        private set
+
+    /** The form makes an account instead of signing in to one. */
+    var signingUp by mutableStateOf(false)
+        private set
+
     /** The last QR text acted on: the same code held in view is tried once, not in a loop. */
     private var lastScan: String? = null
 
@@ -35,12 +43,21 @@ class ConnectViewModel(private val sessions: SessionRepository) : ViewModel() {
         error = null
     }
 
+    fun showSignUp(shown: Boolean) {
+        signingUp = shown
+        error = null
+    }
+
     fun showScan() {
         mode = ConnectMode.Scan
+        signingUp = false
         error = null
         serverError = null
         lastScan = null
     }
+
+    /** Back from signing up is signing in, and from there the scanner. */
+    fun leaveForm() = if (signingUp) showSignUp(false) else showScan()
 
     fun onScanned(text: String) {
         if (busy || text == lastScan) return
@@ -65,14 +82,33 @@ class ConnectViewModel(private val sessions: SessionRepository) : ViewModel() {
         }
     }
 
-    fun login(server: String, email: String, password: String) {
+    /** Asks the server at the address typed so far whether it takes new accounts. One that cannot say does not. */
+    suspend fun lookAt(server: String) {
+        signupOpen = false
+        val base = ServerUrl.parse(server, assumeHttp = true) ?: return
+        signupOpen = try {
+            sessions.api.signupOpen(base)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun login(server: String, email: String, password: String) =
+        withServer(server) { sessions.login(it, email.trim(), password) }
+
+    fun signUp(server: String, name: String, email: String, password: String) =
+        withServer(server) { sessions.signUp(it, name.trim(), email.trim(), password) }
+
+    private fun withServer(typed: String, block: suspend (server: String) -> Unit) {
         sessions.clearSignOutReason()
-        val base = ServerUrl.parse(server, assumeHttp = true)
+        val base = ServerUrl.parse(typed, assumeHttp = true)
         if (base == null) {
             serverError = "Enter the address you open Zirkular at, like $EXAMPLE_SERVER."
             return
         }
-        connect(base) { sessions.login(base, email.trim(), password) }
+        connect(base) { block(base) }
     }
 
     private fun connect(server: String, block: suspend () -> Unit) {
@@ -84,6 +120,7 @@ class ConnectViewModel(private val sessions: SessionRepository) : ViewModel() {
             try {
                 block()
                 mode = ConnectMode.Scan
+                signingUp = false
                 lastScan = null
             } catch (e: CancellationException) {
                 throw e
