@@ -430,7 +430,7 @@ impl IntoResponse for Error {
             other => other.message(),
         };
         let mut error = json!({ "code": self.code(), "message": message });
-        if let Error::Claimed(holder) = &self {
+        if let Error::Claimed(holder) | Error::Held(holder, _) = &self {
             error["holder"] = json!(holder);
         }
         (status, Json(json!({ "error": error }))).into_response()

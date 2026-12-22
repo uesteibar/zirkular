@@ -145,6 +145,8 @@ pub(super) fn move_to_project(
         return Err(Error::Conflict(refused));
     }
     let mut going = going(tx, &issue)?;
+    let ids: Vec<IssueId> = going.iter().map(|s| s.issue.id()).collect();
+    unheld(tx, who, now, &ids, Stopped::Move(&issue.key))?;
 
     let numbers = going.iter().zip(target.next_number..);
     let keys: BTreeMap<String, String> = numbers
@@ -212,6 +214,7 @@ pub(super) fn undo(
     moves.retain(|(_, m)| m.root == root);
 
     let mut events = vec![];
+    let mut copies = vec![];
     for (event, moved) in &moves {
         let copy = &moved.slice.issue.key;
         let id = event.issue.clone().unwrap_or_default();
@@ -225,6 +228,7 @@ pub(super) fn undo(
             let why = format!("{copy} was changed by someone else since the move");
             return Err(refused(why));
         }
+        copies.push(id.clone());
         let gone = IssueDeleted {
             key: issue.key,
             title: issue.title,
@@ -235,6 +239,10 @@ pub(super) fn undo(
         };
         events.push(who.event_on(now, events::ISSUE_DELETED, Some(&id), &gone)?);
     }
+
+    // After the changes of others, which end the Undo for good: a claim that
+    // stops it here is one that can be released first.
+    unheld(tx, who, now, &copies, Stopped::Undo)?;
 
     let coming: BTreeSet<String> = moves.into_iter().map(|(_, m)| m.from).collect();
     let mut back = vec![];
@@ -252,6 +260,55 @@ pub(super) fn undo(
         events,
         ..Decision::default()
     })
+}
+
+/// What an active claim stops.
+enum Stopped<'a> {
+    /// The move of the issue with this key.
+    Move(&'a str),
+    Undo,
+}
+
+/// Refuses while one of `ids` has an active claim, the actor's own too: nobody
+/// moves what someone holds (law 37).
+fn unheld(tx: &mut dyn Tx, who: &Who, now: i64, ids: &[IssueId], stopped: Stopped) -> Result<()> {
+    for id in ids {
+        let Some(issue) = tx.issue(id)? else {
+            continue;
+        };
+        let Some(claim) = issue.claim.filter(|c| !c.is_stale(now)) else {
+            continue;
+        };
+        let (key, own) = (issue.key, claim.member == who.id);
+        let holder = if own {
+            format!("you (session {})", claim.session)
+        } else {
+            let member = tx.member(&claim.member)?;
+            member.map_or_else(|| claim.member.clone(), |m| m.name)
+        };
+        let (cannot, then) = match stopped {
+            Stopped::Move(root) if root == key => (
+                "it cannot move".into(),
+                "move it, then claim the new key".into(),
+            ),
+            Stopped::Move(root) => (
+                format!("{root} cannot move"),
+                format!("move {root}, then claim the new key"),
+            ),
+            Stopped::Undo => (
+                "the move cannot be undone".to_string(),
+                "then undo".to_string(),
+            ),
+        };
+        let what = if own {
+            format!("release it (release_issue), {then}")
+        } else {
+            format!("ask {holder} to release it, or a human releases it")
+        };
+        let message = format!("{key} is claimed by {holder}, so {cannot}: {what}");
+        return Err(Error::Held(Box::new(claim), message));
+    }
+    Ok(())
 }
 
 /// Takes out of `slice` what is for someone who cannot use `target`: an
@@ -1040,6 +1097,99 @@ mod tests {
         assert!(refused
             .to_string()
             .starts_with("conflict: TST-1 is already in TST"));
+    }
+
+    fn claim(t: &Team, by: &Actor, key: &str, at: i64) {
+        let command = Command::ClaimIssue {
+            key: key.into(),
+            session: "work".into(),
+            label: None,
+            url: None,
+            ttl_secs: None,
+        };
+        t.run(by, command, at).unwrap();
+    }
+
+    fn release(t: &Team, key: &str) {
+        let command = Command::ReleaseIssue { key: key.into() };
+        t.run(&t.human(), command, T0 + 3).unwrap();
+    }
+
+    /// What refuses `actor`, having written nothing.
+    fn refused(t: &Team, actor: &Actor, command: Command, at: i64) -> (&'static str, String) {
+        let head = t.store.head_seq().unwrap();
+        let before = board(t);
+        let error = t.run(actor, command, at).unwrap_err();
+        assert_eq!((t.store.head_seq().unwrap(), board(t)), (head, before));
+        (error.code(), error.message())
+    }
+
+    #[test]
+    fn a_claimed_issue_does_not_move_not_even_for_its_holder() {
+        let (t, _) = team();
+        // The preview reads the clock.
+        let now = crate::now_ms();
+        claim(&t, &t.agent(), &t.issue, now);
+        let at = now + 1;
+
+        let (code, message) = refused(&t, &t.agent(), move_to("TST-1", "OTH"), at);
+        assert_eq!(code, "claimed");
+        assert_eq!(
+            message,
+            "TST-1 is claimed by you (session work), so it cannot move: release it \
+             (release_issue), move it, then claim the new key"
+        );
+        let (code, message) = refused(&t, &t.human(), move_to("TST-1", "OTH"), at);
+        assert_eq!(code, "claimed");
+        assert_eq!(
+            message,
+            "TST-1 is claimed by Forge, so it cannot move: ask Forge to release it, or a human \
+             releases it"
+        );
+        let ana = Actor::Member(t.ana.clone());
+        let preview = preview_move(&t.store, &ana, None, "TST-1", "OTH").unwrap_err();
+        assert_eq!(preview.code(), "claimed");
+
+        release(&t, "TST-1");
+        t.run(&t.agent(), move_to("TST-1", "OTH"), at).unwrap();
+    }
+
+    #[test]
+    fn a_claim_on_a_sub_issue_holds_its_parent_until_it_is_stale() {
+        let (t, _) = family();
+        let now = crate::now_ms();
+        claim(&t, &t.agent(), "TST-2", now);
+
+        let (_, message) = refused(&t, &t.human(), move_to("TST-1", "OTH"), now + 1);
+        assert!(
+            message.starts_with("TST-2 is claimed by Forge"),
+            "{message}"
+        );
+
+        let claim = t.store.issue(&t.store.id_of("TST-2")).unwrap().unwrap();
+        let stale = claim.claim.unwrap().expires_at;
+        t.run(&t.human(), move_to("TST-1", "OTH"), stale).unwrap();
+    }
+
+    #[test]
+    fn a_move_is_not_undone_while_a_copy_is_claimed() {
+        let (t, _) = family();
+        t.run(&t.agent(), move_to("TST-1", "OTH"), NOW).unwrap();
+        claim(&t, &t.agent(), "OTH-2", NOW + 1);
+
+        let (code, message) = refused(&t, &t.agent(), restore("TST-1"), NOW + 2);
+
+        assert_eq!(code, "claimed");
+        assert_eq!(
+            message,
+            "OTH-2 is claimed by you (session work), so the move cannot be undone: release it \
+             (release_issue), then undo"
+        );
+        let own = Command::ReleaseIssue {
+            key: "OTH-2".into(),
+        };
+        t.run(&t.agent(), own, NOW + 3).unwrap();
+        t.run(&t.agent(), restore("TST-1"), NOW + 4).unwrap();
     }
 
     fn draft(project_id: &str, title: &str) -> IssueDraft {

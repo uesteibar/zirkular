@@ -334,12 +334,15 @@ Rules that no change may break. Each law has a property test in
     status, assignee, labels, due date, complexity, pull requests, pause,
     comments, files, requests, creator and creation time), but not its history,
     epic, claim or recurrence, links to issues that stay behind, or an assignee
-    or pending request of someone who cannot use the target. Nothing that came
-    with it is new: no Inbox row, no push. Only the member who moved it undoes
-    the move, with a restore of an old key, within the window of law 17 and
-    while nobody else has touched a copy: the old keys come back and the copies
-    go for good. There are never two live copies of an issue. The one thing a
-    move tells a reader of the target is the key it had (`from`).
+    or pending request of someone who cannot use the target. An issue with an
+    active claim does not move, its sub-issues' claims count too, and a move is
+    not undone while a copy has one; this holds for everyone, the holder
+    included. Nothing that came with it is new: no Inbox row, no push. Only the
+    member who moved it undoes the move, with a restore of an old key, within
+    the window of law 17 and while nobody else has touched a copy: the old keys
+    come back and the copies go for good. There are never two live copies of an
+    issue. The one thing a move tells a reader of the target is the key it had
+    (`from`).
 
 ## Reads that fold the log
 

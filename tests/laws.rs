@@ -8427,6 +8427,17 @@ enum MoveOp {
         by: usize,
         issue: usize,
     },
+    /// `short` runs out within a `Wait`; the other outlives it.
+    Claim {
+        by: usize,
+        issue: usize,
+        short: bool,
+    },
+    /// A claimed issue is released. `by` past the members is whoever holds it.
+    Release {
+        by: usize,
+        issue: usize,
+    },
     Move {
         by: usize,
         issue: usize,
@@ -8456,11 +8467,32 @@ fn move_op() -> impl Strategy<Value = MoveOp> {
         1 => (by.clone(), n.clone(), 0..3usize)
             .prop_map(|(by, issue, to)| MoveOp::Assign { by, issue, to }),
         1 => (by.clone(), n.clone()).prop_map(|(by, issue)| MoveOp::Delete { by, issue }),
+        3 => (by.clone(), n.clone(), any::<bool>())
+            .prop_map(|(by, issue, short)| MoveOp::Claim { by, issue, short }),
+        2 => (0..9usize, n.clone()).prop_map(|(by, issue)| MoveOp::Release { by, issue }),
         5 => (by.clone(), n.clone(), n.clone())
             .prop_map(|(by, issue, project)| MoveOp::Move { by, issue, project }),
         4 => (0..9usize, 0..12usize).prop_map(|(by, key)| MoveOp::Restore { by, key }),
         1 => Just(MoveOp::Wait),
     ]
+}
+
+/// What a move or a restore must do, as far as the test can tell.
+#[derive(PartialEq)]
+enum Due {
+    Open,
+    Works,
+    Refused,
+    /// Refused for an active claim, and for nothing else.
+    Held,
+}
+
+/// Whether one of `keys` has a claim that is not stale at `at`.
+fn held_at<'a>(world: &Snapshot, keys: impl IntoIterator<Item = &'a String>, at: i64) -> bool {
+    keys.into_iter().any(|key| {
+        let claim = world.issues.iter().find(|i| &i.key == key);
+        claim.is_some_and(|i| i.claim.as_ref().is_some_and(|c| !c.is_stale(at)))
+    })
 }
 
 /// A move that can still be undone, as the log said when it was made.
@@ -8592,6 +8624,8 @@ impl Movers {
             | MoveOp::Ask { by, .. }
             | MoveOp::Assign { by, .. }
             | MoveOp::Delete { by, .. }
+            | MoveOp::Claim { by, .. }
+            | MoveOp::Release { by, .. }
             | MoveOp::Move { by, .. }
             | MoveOp::Restore { by, .. } => *by,
             MoveOp::Wait => 0,
@@ -8706,6 +8740,36 @@ impl Movers {
                 let Some(key) = issue(*n) else { return Ok(()) };
                 (*by, Command::DeleteIssue { key })
             }
+            MoveOp::Claim {
+                by,
+                issue: n,
+                short,
+            } => {
+                let Some(key) = issue(*n) else { return Ok(()) };
+                let claim = Command::ClaimIssue {
+                    key,
+                    session: "s".into(),
+                    label: None,
+                    url: None,
+                    ttl_secs: short.then_some(MIN_CLAIM_TTL_SECS),
+                };
+                (*by, claim)
+            }
+            MoveOp::Release { by, issue: n } => {
+                let claimed: Vec<&Issue> =
+                    world.issues.iter().filter(|i| i.claim.is_some()).collect();
+                let Some(issue) = nth(&claimed, *n) else {
+                    return Ok(());
+                };
+                let holder = &issue.claim.as_ref().unwrap().member;
+                let by = if *by >= 3 {
+                    members.iter().position(|m| *m == holder).unwrap()
+                } else {
+                    *by
+                };
+                let key = issue.key.clone();
+                (by, Command::ReleaseIssue { key })
+            }
             MoveOp::Move {
                 by,
                 issue: n,
@@ -8745,19 +8809,33 @@ impl Movers {
             }
             self.now = before;
         }
-        let due = self.undo_due(&member, &command);
+        let due = match &command {
+            Command::MoveToProject { key, project } => self.move_due(&world, &seen, key, project),
+            _ => self.undo_due(&member, &command),
+        };
         let before = (log(&self.store), self.store.snapshot().unwrap());
         match self.apply(&actor, &command) {
             Err(refusal) => {
                 if (log(&self.store), self.store.snapshot().unwrap()) != before {
                     return Err(format!("{command:?} was refused and wrote"));
                 }
-                if due == Some(true) {
+                if due == Due::Works {
                     return Err(format!("{command:?} should work, and said {refusal}"));
+                }
+                if due == Due::Held && refusal.code() != "claimed" {
+                    return Err(format!("{command:?} is held, and said {refusal}"));
+                }
+                if matches!(
+                    command,
+                    Command::MoveToProject { .. } | Command::RestoreIssue { .. }
+                ) && due != Due::Held
+                    && refusal.code() == "claimed"
+                {
+                    return Err(format!("{command:?} is not held, and said {refusal}"));
                 }
             }
             Ok(events) => {
-                if due == Some(false) {
+                if matches!(due, Due::Refused | Due::Held) {
                     return Err(format!("{command:?} should be refused"));
                 }
                 self.learn(&member, &command, &before.1, &events)?;
@@ -8776,25 +8854,51 @@ impl Movers {
         would
     }
 
-    /// Whether the restore of a key a move or an Undo deleted must work.
-    /// `None` for any other command.
-    fn undo_due(&self, member: &str, command: &Command) -> Option<bool> {
+    /// Nothing with an active claim moves, whoever asks.
+    fn move_due(&self, world: &Snapshot, seen: &Snapshot, key: &str, project: &str) -> Due {
+        let subs = (world.links.iter())
+            .filter(|l| l.kind == LinkKind::Parent && l.to == key)
+            .map(|l| &l.from);
+        let going: Vec<String> = subs.cloned().chain([key.to_string()]).collect();
+        if !held_at(world, &going, self.now + CLOCK_TICK) {
+            return Due::Open;
+        }
+        let from = seen.issues.iter().find(|i| i.key == key);
+        let elsewhere = from.is_some_and(|i| {
+            i.project_id != project && seen.projects.iter().any(|p| p.id == project)
+        });
+        if elsewhere {
+            Due::Held
+        } else {
+            Due::Refused
+        }
+    }
+
+    /// What the restore of a key a move or an Undo deleted must do. `Open`
+    /// for any other command.
+    fn undo_due(&self, member: &str, command: &Command) -> Due {
         let Command::RestoreIssue { key } = command else {
-            return None;
+            return Due::Open;
         };
-        match self.gone.get(key)? {
-            Gone::Deleted => None,
-            Gone::Undone => Some(false),
-            Gone::Moved(i) => {
+        match self.gone.get(key) {
+            None | Some(Gone::Deleted) => Due::Open,
+            Some(Gone::Undone) => Due::Refused,
+            Some(Gone::Moved(i)) => {
                 let moved = &self.moves[*i];
                 let world = self.store.snapshot().unwrap();
                 let live = |key: &str| world.issues.iter().any(|x| x.key == key);
-                Some(
-                    moved.by == member
-                        && self.now + CLOCK_TICK - moved.at <= RESTORE_WINDOW_MS
-                        && !moved.touched
-                        && moved.pairs.iter().all(|(_, to)| live(to)),
-                )
+                let at = self.now + CLOCK_TICK;
+                let possible = moved.by == member
+                    && at - moved.at <= RESTORE_WINDOW_MS
+                    && !moved.touched
+                    && moved.pairs.iter().all(|(_, to)| live(to));
+                if !possible {
+                    Due::Refused
+                } else if held_at(&world, moved.pairs.iter().map(|(_, to)| to), at) {
+                    Due::Held
+                } else {
+                    Due::Works
+                }
             }
         }
     }
@@ -9024,8 +9128,9 @@ proptest! {
     /// never used, with what it had; the old one is gone and nothing of
     /// either project reaches who cannot see it. Who moved it gets the old
     /// ones back within the window while nobody else touched a copy, and
-    /// there are never two live copies of an issue. A command that fails
-    /// writes nothing, and replay (law 1) gives the same.
+    /// there are never two live copies of an issue. Neither the move nor its
+    /// Undo takes an issue with an active claim, whoever holds it. A command
+    /// that fails writes nothing, and replay (law 1) gives the same.
     #[test]
     fn law_37_moves(ops in prop::collection::vec(move_op(), 1..MOVE_STEPS)) {
         let mut movers = Movers::new();

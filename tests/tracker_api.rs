@@ -394,6 +394,22 @@ async fn an_issue_moves_to_another_project_after_a_preview_and_back_with_a_resto
     let (status, body) = c.post(&path, mixed).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
+    let claim = json!({"session": "work"});
+    let (status, body) = c.post(&format!("/api/issues/{key}/claim"), claim).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (status, body) in [
+        c.get(&format!("{path}?project=oth")).await,
+        c.post(&path, json!({"project": "OTH"})).await,
+    ] {
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"]["code"], "claimed");
+        assert_eq!(body["error"]["holder"]["session"], "work");
+    }
+    let (status, body) = c
+        .call("DELETE", &format!("/api/issues/{key}/claim"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
     let (status, body) = c.post(&path, json!({"project": "OTH"})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["issue"]["key"], "OTH-1");

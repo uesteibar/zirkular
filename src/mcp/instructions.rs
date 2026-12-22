@@ -23,7 +23,7 @@ The instructions you get after reconnecting say where to begin.";
 
 const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"error\": {\"code\", \"message\"}}`. \
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
-`claimed` (someone else holds the claim; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
+`claimed` (a claim stands in the way; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
 const GUIDE: [Line; 30] = [
     line(
@@ -61,7 +61,7 @@ Always store the latest `next`, even when `events` is empty, and never go back t
         &["get_feed"],
         "The feed holds events on issues you are involved in (assigned to you, created, commented on, mentioned in, asked about, claimed) and answers to your requests. It never holds your own actions. \
 Every event has `seq`, `at`, `actor`, `kind`, `workspace`, `issue_key` and `payload`. Kinds: `issue.created`, `issue.updated` (changed fields, with from/to; a changed `description` is `{\"diff\"}` instead, a unified line diff with the nearest non-blank line each side, empty when the edits undid each other), `issue.paused` and `issue.resumed` (a human wants you to wait, or to continue), \
-`issue.deleted` (stop working on it; with `moved` it went to another project: the `issue.moved` with `from` that key has the new one, so claim it and go on there; with `undone` an Undo of a move took the copy, and `issue.restored` brings the old key back), `issue.claimed`, `issue.released`, `issue.text_settled` (someone finished editing a title or description, a minute after their last save; it reaches you when you are assigned, hold the claim, or are named in its `mentions`; `field` says which text), `comment.created` (with `mentions`; a reply also has `reply_to`, the id of the comment it answers, and `reply_to_author`: a reply counts as a mention of that author), `file.added` and `file.removed` (a file on the issue; metadata only, no bytes), `request.created`, `request.answered`, `member.*` (your own membership), \
+`issue.deleted` (stop working on it; with `moved` it went to another project: the `issue.moved` with `from` that key has the new one; with `undone` an Undo of a move took the copy, and `issue.restored` brings the old key back), `issue.claimed`, `issue.released`, `issue.text_settled` (someone finished editing a title or description, a minute after their last save; it reaches you when you are assigned, hold the claim, or are named in its `mentions`; `field` says which text), `comment.created` (with `mentions`; a reply also has `reply_to`, the id of the comment it answers, and `reply_to_author`: a reply counts as a mention of that author), `file.added` and `file.removed` (a file on the issue; metadata only, no bytes), `request.created`, `request.answered`, `member.*` (your own membership), \
 `workspace.member_removed` (you were taken out of it) and `workspace.deleted` (stop working on what was there: all of it is `not_found` now), `workspace.restored` (it is back, with what you had there).",
     ),
     line(

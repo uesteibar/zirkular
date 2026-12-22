@@ -452,13 +452,7 @@ def answer_summary(payload):
     return excerpt(" · ".join(parts) or "answered")
 
 
-def moves_of(events):
-    """{(workspace, old key): new key} of the moves to another project that ``events`` show."""
-    return {(e.get("workspace"), (e.get("payload") or {}).get("from")): e.get("issue_key")
-            for e in events if e.get("kind") == "issue.moved"}
-
-
-def describe(event, names, me_id=None, moves=None):
+def describe(event, names, me_id=None):
     """One digest line for a wake event."""
     kind = event.get("kind")
     p = event.get("payload") if isinstance(event.get("payload"), dict) else {}
@@ -477,9 +471,6 @@ def describe(event, names, me_id=None, moves=None):
         return f"- {who} moved the issue to {STATUS_LABELS.get(to, to)}"
     if kind == "issue.text_settled":
         return f"- {who} edited the {'title' if p.get('field') == 'title' else 'description'}"
-    if kind == "issue.deleted" and (event.get("payload") or {}).get("moved"):
-        new = (moves or {}).get((event.get("workspace"), event.get("issue_key")))
-        return f"- {who} moved it to {new or 'another project'}"
     verb = {"issue.paused": "paused the issue", "issue.resumed": "resumed the issue",
             "issue.deleted": "deleted the issue"}.get(kind, kind)
     return f"- {who} {verb}"
@@ -886,7 +877,7 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
         return result()
     events, nxt = board.feed(cursor)
     me_id = board.me()["id"]
-    added, verdicts, moves = set(), {}, moves_of(events)
+    added, verdicts = set(), {}
     for e in sorted(events, key=lambda e: e.get("seq", 0)):
         key, workspace = e.get("issue_key"), e.get("workspace")
         if not key:
@@ -894,7 +885,7 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
         ref = issue_ref(workspace, key)
         if ref in claimed:
             if is_wake_event(e, me_id) and all(p.get("seq") != e.get("seq") for p in pending[ref]):
-                pending[ref].append({"seq": e.get("seq"), "line": describe(e, board.names(), me_id, moves)})
+                pending[ref].append({"seq": e.get("seq"), "line": describe(e, board.names(), me_id)})
                 added.add(ref)
         elif is_mention_trigger(e, me_id) and (not args.project or project_key(key) == args.project):
             if ref not in verdicts:

@@ -112,7 +112,7 @@ Then **keep the claim and end your turn.** Do not poll, do not sleep, do not rep
 
 ## Pause and resume
 
-`paused: true` means a human wants you to stop. Stop now: do not start or continue the work, make no further changes to the issue, and read the comments for why. Keep or release the claim as the human asked; if unsure, keep it and say in a comment that you stopped. Continue only after an `issue.resumed` event, and read what changed first. `issue.deleted` means stop for good, unless it says `moved: true`: the issue went to another project under a new key. The `issue.moved` event with `from` equal to the old key has it in `issue_key`; claim that one and go on there.
+`paused: true` means a human wants you to stop. Stop now: do not start or continue the work, make no further changes to the issue, and read the comments for why. Keep or release the claim as the human asked; if unsure, keep it and say in a comment that you stopped. Continue only after an `issue.resumed` event, and read what changed first. `issue.deleted` means stop for good. With `moved: true` the issue went to another project: the `issue.moved` with `from` that key has the new one.
 
 ## Before you stop
 

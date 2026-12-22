@@ -976,21 +976,6 @@ class WakeTests(ZkAutoCase):
         self.assertIn('answered request r_3: approved with edits', prompt)
         self.assertIn('answered request r_4: "Neither, ship Friday"', prompt)
 
-    def test_a_move_of_the_issue_wakes_the_session_with_the_new_key(self):
-        self.board.add_event("ZIR-2", "issue.deleted", moved=True)
-        self.board.add_event("OPS-7", "issue.moved", **{"from": "ZIR-2"})
-        self.once()
-        prompt = self.wait_chats(1)[0]["prompt"]
-        self.assertIn("- Alex moved it to OPS-7", prompt)
-        self.assertNotIn("deleted the issue", prompt)
-
-    def test_a_move_the_page_does_not_show_is_still_not_told_as_a_delete(self):
-        self.board.add_event("ZIR-2", "issue.deleted", moved=True)
-        self.once()
-        prompt = self.wait_chats(1)[0]["prompt"]
-        self.assertIn("- Alex moved it to another project", prompt)
-        self.assertNotIn("deleted the issue", prompt)
-
     def test_events_wait_while_a_turn_of_that_session_is_live(self):
         run = self.live_run("ZIR-2")
         self.board.add_event("ZIR-2", "comment.created", body="One more thing")

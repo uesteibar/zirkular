@@ -18,6 +18,9 @@ pub enum Error {
     NotFound(String),
     /// Another session holds an active claim on the issue.
     Claimed(Box<crate::model::Claim>),
+    /// An active claim stops a command that would take the issue from under it,
+    /// and the message says what to do. Same code and `holder` as `Claimed`.
+    Held(Box<crate::model::Claim>, String),
     /// The issue is assigned to an agent, and only that agent moves it. Others
     /// may send it to Backlog, or from Backlog to Todo.
     Owned(String),
@@ -43,7 +46,7 @@ impl Error {
             Error::HumanOnly => "human_only",
             Error::NotRequester(_) => "not_requester",
             Error::NotFound(_) => "not_found",
-            Error::Claimed(_) => "claimed",
+            Error::Claimed(_) | Error::Held(..) => "claimed",
             Error::Owned(_) => "owned",
             Error::Conflict(_) => "conflict",
             Error::Unprocessable(_) => "unprocessable",
@@ -58,7 +61,7 @@ impl Error {
             Error::Unauthenticated(_) => 401,
             Error::Forbidden(_) | Error::HumanOnly | Error::NotRequester(_) => 403,
             Error::NotFound(_) => 404,
-            Error::Claimed(_) | Error::Owned(_) | Error::Conflict(_) => 409,
+            Error::Claimed(_) | Error::Held(..) | Error::Owned(_) | Error::Conflict(_) => 409,
             Error::Unprocessable(_) => 422,
             Error::TooLarge(_) => 413,
             Error::Internal(_) => 500,
@@ -72,7 +75,8 @@ impl Error {
                 "claimed by {} (session {}) until {}",
                 holder.member, holder.session, holder.expires_at
             ),
-            Error::Invalid(m)
+            Error::Held(_, m)
+            | Error::Invalid(m)
             | Error::Unauthenticated(m)
             | Error::Forbidden(m)
             | Error::NotRequester(m)
