@@ -34,10 +34,10 @@ class AppShortcutsTest {
     }
 
     @Test
-    fun `four workspaces at most, those last used`() {
+    fun `three workspaces at most, those last used, so that a new issue always has its row`() {
         val shortcuts = appShortcuts(session(workspaces("a", "b", "c", "d", "e"), "e", "d", "c"))
 
-        assertEquals(listOf("E", "D", "C", "A", "New issue"), shortcuts.map { it.label })
+        assertEquals(listOf("E", "D", "C", "New issue"), shortcuts.map { it.label })
     }
 
     @Test

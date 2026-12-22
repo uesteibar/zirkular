@@ -7,7 +7,8 @@ import com.uesteibar.zirkular.ui.shell.LinkTarget
 import com.uesteibar.zirkular.ui.shell.ShellLink
 import com.uesteibar.zirkular.ui.workspaces.workspaceInitial
 
-private const val MAX_WORKSPACES = 4
+/** Android's launchers show four rows: three, and [NEW_ISSUE_LABEL]. */
+private const val MAX_WORKSPACES = 3
 private const val NEW_ISSUE_ID = "new-issue"
 private const val NEW_ISSUE_LABEL = "New issue"
 
