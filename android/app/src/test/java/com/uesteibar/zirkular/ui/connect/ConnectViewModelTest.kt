@@ -49,6 +49,7 @@ class ConnectViewModelTest {
         val store = SessionStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "$file.preferences_pb") }, AesGcmBox { key })
         val repo = SessionRepository(store, OkHttpClient(), scope)
         reply(201, """{"token":"zkd_a","device":{"id":"d_1","name":"Pixel","platform":"android","created_at":1,"current":true},"member":{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL","created_at":1}}""")
+        reply(200, """{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL","created_at":1,"workspaces":[]}""")
         repo.login(base, email = "ada@example.test", password = "pw")
         reply(401, UNAUTHORIZED)
         runCatching { repo.api.me(repo.credentials()!!) }

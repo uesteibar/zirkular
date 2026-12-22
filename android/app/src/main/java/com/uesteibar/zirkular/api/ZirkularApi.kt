@@ -5,6 +5,7 @@ import com.uesteibar.zirkular.replica.MoveBody
 import com.uesteibar.zirkular.replica.Snapshot
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
@@ -31,6 +32,9 @@ val ZkJson = Json {
  * Zirkular's REST API for the phone. Signed-in calls send the device token as
  * `Authorization: Bearer zkd_…`; when one of them answers 401 the token is no longer good,
  * and [onUnauthorized] runs with the credentials that failed before the error is thrown.
+ *
+ * Every call names the workspace its [Credentials] carry, except those about the account
+ * ([Credentials.account]).
  */
 class ZirkularApi(
     private val http: OkHttpClient,
@@ -44,13 +48,25 @@ class ZirkularApi(
     suspend fun login(server: String, email: String, password: String, name: String, platform: String = PLATFORM): DeviceSession =
         session(server, post("$server/api/devices/login", LoginBody(email, password, name, platform), LoginBody.serializer()))
 
-    /** Who this device signs in as. */
-    suspend fun me(credentials: Credentials): Member =
-        ZkJson.decodeFromString(Member.serializer(), signedIn(credentials, Request.Builder().url("${credentials.server}/api/me").get()))
+    /** Who this device signs in as, and the workspaces they are in. */
+    suspend fun me(credentials: Credentials): Me {
+        val text = signedIn(credentials.account, Request.Builder().url("${credentials.server}/api/me").get())
+        return Me(
+            member = ZkJson.decodeFromString(Member.serializer(), text),
+            workspaces = ZkJson.decodeFromString(MyWorkspacesBody.serializer(), text).workspaces,
+        )
+    }
+
+    /** How much waits for the member in each of their workspaces. */
+    suspend fun workspacesWaiting(credentials: Credentials): List<WorkspaceWaiting> =
+        ZkJson.decodeFromString(
+            ListSerializer(WorkspaceWaiting.serializer()),
+            signedIn(credentials.account, Request.Builder().url("${credentials.server}/api/me/workspaces").get()),
+        )
 
     /** Revokes this device's token on the server. */
     suspend fun signOut(credentials: Credentials) {
-        signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices/current").delete())
+        signedIn(credentials.account, Request.Builder().url("${credentials.server}/api/devices/current").delete())
     }
 
     /** Full viewer-filtered replica snapshot (`GET /api/snapshot`). */
@@ -291,7 +307,7 @@ class ZirkularApi(
     // ---- Members, devices, connect & invite ----
 
     suspend fun updateMember(credentials: Credentials, id: String, patch: MemberPatch): ChangedMember =
-        patchJsonSignedIn(credentials, "/api/members/${pathPart(id)}", patch.toJsonObject(), ChangedMember.serializer())
+        patchJsonSignedIn(credentials.account, "/api/members/${pathPart(id)}", patch.toJsonObject(), ChangedMember.serializer())
 
     suspend fun revokeMember(credentials: Credentials, id: String): ChangedMember =
         postEmptySignedIn(credentials, "/api/members/${pathPart(id)}/revoke", ChangedMember.serializer())
@@ -299,7 +315,7 @@ class ZirkularApi(
     suspend fun devices(credentials: Credentials): List<Device> =
         ZkJson.decodeFromString(
             DevicesBody.serializer(),
-            signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices").get()),
+            signedIn(credentials.account, Request.Builder().url("${credentials.server}/api/devices").get()),
         ).devices
 
     // ---- Push and notification settings ----
@@ -307,7 +323,7 @@ class ZirkularApi(
     /** Registers this phone's push endpoint and keys (`PUT /api/devices/current/push`). */
     suspend fun putPush(credentials: Credentials, subscription: PushSubscription) {
         signedIn(
-            credentials,
+            credentials.account,
             Request.Builder().url("${credentials.server}/api/devices/current/push")
                 .put(json(ZkJson.encodeToString(PushSubscription.serializer(), subscription))),
         )
@@ -315,25 +331,25 @@ class ZirkularApi(
 
     /** Stops pushes to this phone (`DELETE /api/devices/current/push`). */
     suspend fun deletePush(credentials: Credentials) {
-        signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices/current/push").delete())
+        signedIn(credentials.account, Request.Builder().url("${credentials.server}/api/devices/current/push").delete())
     }
 
     /** What this person is notified about, the same on all their devices (`GET /api/me/notifications`). */
     suspend fun notificationSettings(credentials: Credentials): NotificationSettings =
         ZkJson.decodeFromString(
             NotificationSettings.serializer(),
-            signedIn(credentials, Request.Builder().url("${credentials.server}/api/me/notifications").get()),
+            signedIn(credentials.account, Request.Builder().url("${credentials.server}/api/me/notifications").get()),
         )
 
     suspend fun patchNotificationSettings(credentials: Credentials, patch: NotificationSettingsPatch): NotificationSettings =
-        patchJsonSignedIn(credentials, "/api/me/notifications", patch.toJsonObject(), NotificationSettings.serializer())
+        patchJsonSignedIn(credentials.account, "/api/me/notifications", patch.toJsonObject(), NotificationSettings.serializer())
 
     suspend fun revokeDevice(credentials: Credentials, id: String) {
-        signedIn(credentials, Request.Builder().url("${credentials.server}/api/devices/${pathPart(id)}").delete())
+        signedIn(credentials.account, Request.Builder().url("${credentials.server}/api/devices/${pathPart(id)}").delete())
     }
 
     suspend fun createPairingCode(credentials: Credentials): PairingCode =
-        postEmptySignedIn(credentials, "/api/devices/pairing-codes", PairingCode.serializer())
+        postEmptySignedIn(credentials.account, "/api/devices/pairing-codes", PairingCode.serializer())
 
     suspend fun createConnectCode(credentials: Credentials): ConnectCode =
         postEmptySignedIn(credentials, "/api/connect-codes", ConnectCode.serializer())
@@ -423,8 +439,13 @@ class ZirkularApi(
     private fun <T> post(url: String, body: T, serializer: KSerializer<T>): Request =
         Request.Builder().url(url).post(json(ZkJson.encodeToString(serializer, body))).build()
 
-    private suspend fun signedIn(credentials: Credentials, builder: Request.Builder): String =
-        call(builder.header("Authorization", "Bearer ${credentials.token}").build(), credentials)
+    /** The one door for signed-in calls: it adds the token, and the workspace the credentials name. */
+    private suspend fun signedIn(credentials: Credentials, builder: Request.Builder): String {
+        val request = builder.header("Authorization", "Bearer ${credentials.token}").build()
+        val workspace = credentials.workspace ?: return call(request, credentials)
+        val url = request.url.newBuilder().addQueryParameter(WORKSPACE_PARAM, workspace).build()
+        return call(request.newBuilder().url(url).build(), credentials)
+    }
 
     private suspend fun call(request: Request, signedIn: Credentials?): String {
         val answer = try {
@@ -443,6 +464,7 @@ class ZirkularApi(
     private companion object {
         val JSON = "application/json; charset=utf-8".toMediaType()
         const val OCTET_STREAM = "application/octet-stream"
+        const val WORKSPACE_PARAM = "workspace"
     }
 }
 

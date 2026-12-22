@@ -1,7 +1,9 @@
 package com.uesteibar.zirkular.session
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.api.ZkJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,6 +68,16 @@ class SessionStoreTest {
         store.clear()
 
         assertNull(open().load())
+    }
+
+    @Test
+    fun `a session saved before workspaces still opens, with none known`() = runBlocking {
+        val before = """{"server":"http://10.0.2.2:4000","token":"zkd_0","member":{"id":"m_1","kind":"human","name":"Ada","short":"ada","avatar":"AL"}}"""
+
+        val session = ZkJson.decodeFromString(StoredSession.serializer(), before)
+
+        assertNull(session.workspace)
+        assertEquals(Credentials("http://10.0.2.2:4000", "zkd_0", workspace = null), session.credentials)
     }
 
     @Test

@@ -117,13 +117,69 @@ class ZirkularApiTest {
     fun `me sends the device token and returns the member`() = runTest {
         reply(200, memberJson)
 
-        val member = api.me(Credentials(base, "zkd_secret"))
+        val member = api.me(Credentials(base, "zkd_secret")).member
 
         val request = server.takeRequest()
         assertEquals("/api/me", request.target)
         assertEquals("Bearer zkd_secret", request.headers["Authorization"])
         assertEquals("AL", member.avatar)
         assertFalse(member.isAgent)
+    }
+
+    @Test
+    fun `me brings the workspaces the member is in`() = runTest {
+        reply(200, memberJson.dropLast(1) + ""","workspaces":[{"id":"w_1","slug":"home","name":"Home","role":"owner","owners":["m_1"]}]}""")
+
+        val me = api.me(Credentials(base, "zkd_secret"))
+
+        assertEquals(listOf(Workspace("w_1", "home", "Home", WorkspaceRole.OWNER, listOf("m_1"))), me.workspaces)
+        assertEquals("Ada Lovelace", me.member.name)
+    }
+
+    @Test
+    fun `every signed-in call names the workspace, beside the query the call already has`() = runTest {
+        val home = Credentials(base, "zkd_secret", workspace = "home")
+        reply(200, """{"seq":1}""")
+        reply(201, """{"events":[]}""")
+        reply(200, """{"occurrences":[]}""")
+        reply(204)
+
+        api.snapshot(home)
+        api.comment(home, "APP-1", "Hello")
+        api.occurrences(home, "2026-01-01", "2026-01-02")
+        api.deleteIssue(home, "APP-1")
+
+        assertEquals(
+            listOf(
+                "/api/snapshot?workspace=home",
+                "/api/issues/APP-1/comments?workspace=home",
+                "/api/occurrences?from=2026-01-01&to=2026-01-02&workspace=home",
+                "/api/issues/APP-1?workspace=home",
+            ),
+            List(4) { server.takeRequest().target },
+        )
+    }
+
+    @Test
+    fun `a call about the account names no workspace, so it works after the open one is gone`() = runTest {
+        val gone = Credentials(base, "zkd_secret", workspace = "gone")
+        reply(200, memberJson)
+        reply(200, """{"devices":[]}""")
+        reply(204)
+        reply(200, """[{"slug":"home","name":"Home","role":"owner","unread":2,"pending":1}]""")
+        reply(204)
+
+        api.me(gone)
+        api.devices(gone)
+        api.deletePush(gone)
+        val waiting = api.workspacesWaiting(gone)
+        api.signOut(gone)
+
+        assertEquals(listOf(WorkspaceWaiting("home", "Home", WorkspaceRole.OWNER, unread = 2, pending = 1)), waiting)
+        assertEquals(
+            listOf("/api/me", "/api/devices", "/api/devices/current/push", "/api/me/workspaces", "/api/devices/current"),
+            List(5) { server.takeRequest().target },
+        )
     }
 
     @Test

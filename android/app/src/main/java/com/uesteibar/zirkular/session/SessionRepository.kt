@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.session
 
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.DeviceSession
+import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.connect.thisDeviceName
 import kotlinx.coroutines.CoroutineScope
@@ -62,17 +63,40 @@ class SessionRepository(
         if (stored != null) scope.launch { refresh() }
     }
 
-    /** Fetches `GET /api/me` again; a server that is away keeps the member already known. */
+    /**
+     * Fetches `GET /api/me` again; a server that is away keeps what is already known. When the
+     * open workspace is gone, the one used before it opens.
+     */
     suspend fun refresh() {
         val credentials = credentials() ?: return
-        val member = runCatching { api.me(credentials) }.getOrNull() ?: return
-        writes.withLock {
-            val current = (state.value as? SessionState.SignedIn)?.session ?: return
-            if (current.credentials != credentials) return
-            val updated = current.copy(member = member)
-            store.save(updated)
-            _state.value = SessionState.SignedIn(updated)
-        }
+        val me = runCatching { api.me(credentials) }.getOrNull() ?: return
+        change(credentials) { it.copy(member = me.member).inWorkspaces(me.workspaces) }
+    }
+
+    /**
+     * Opens one of the member's workspaces. One the phone has not heard of yet (just created, or
+     * just invited to) is asked for first. False when they are not in it.
+     */
+    suspend fun openWorkspace(slug: String): Boolean {
+        if (find(slug) == null) refresh()
+        val credentials = credentials() ?: return false
+        val workspace = find(slug) ?: return false
+        change(credentials) { it.opening(workspace) }
+        return true
+    }
+
+    private fun find(slug: String): Workspace? = session()?.workspaces?.find { it.slug == slug }
+
+    /** Rewrites the session of the device [on] belongs to, unless the phone has moved to another since. */
+    private suspend fun change(on: Credentials, to: (StoredSession) -> StoredSession) = writes.withLock {
+        val current = session()?.takeIf { it.credentials.isSameDevice(on) } ?: return@withLock
+        keep(to(current))
+    }
+
+    private suspend fun keep(session: StoredSession) {
+        store.save(session)
+        store.saveRecent(session)
+        _state.value = SessionState.SignedIn(session)
     }
 
     /** Drops the reason the phone was signed out, once a new attempt to connect starts. */
@@ -90,7 +114,7 @@ class SessionRepository(
     suspend fun switchTo(device: DeviceSession) {
         val old = credentials()
         adopt(device)
-        if (old != null && old != device.credentials) revoke(old)
+        if (old != null && !old.isSameDevice(device.credentials)) revoke(old)
     }
 
     /** Revokes a token this phone will not use, if its server can be reached. */
@@ -114,11 +138,15 @@ class SessionRepository(
     /** Called by any signed-in transport (REST or SSE) when the server answers 401. */
     fun onUnauthorized(failed: Credentials) = expire(failed)
 
-    private suspend fun adopt(device: DeviceSession) = writes.withLock {
-        val session = StoredSession(device.credentials.server, device.credentials.token, device.member)
-        store.save(session)
-        _state.value = SessionState.SignedIn(session)
-        _paired.tryEmit(Unit)
+    /** Opens the workspace this account used last on this phone, or its first. */
+    private suspend fun adopt(device: DeviceSession) {
+        val (server, token) = device.credentials
+        val workspaces = runCatching { api.me(device.credentials).workspaces }.getOrDefault(emptyList())
+        writes.withLock {
+            val recent = store.loadRecent(server, device.member.id)
+            keep(StoredSession(server, token, device.member, recent = recent).inWorkspaces(workspaces))
+            _paired.tryEmit(Unit)
+        }
     }
 
     private fun expire(failed: Credentials) {
@@ -126,7 +154,7 @@ class SessionRepository(
     }
 
     private suspend fun forget(reason: SignOutReason?, onlyIf: Credentials?) = writes.withLock {
-        if (onlyIf != null && credentials() != onlyIf) return@withLock
+        if (onlyIf != null && credentials()?.isSameDevice(onlyIf) != true) return@withLock
         store.clear()
         _state.value = SessionState.SignedOut(reason)
     }

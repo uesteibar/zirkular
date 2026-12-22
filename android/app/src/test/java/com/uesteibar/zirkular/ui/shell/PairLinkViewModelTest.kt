@@ -53,6 +53,10 @@ class PairLinkViewModelTest {
         """{"token":"$token","device":{"id":"d_$token","name":"Pixel","platform":"android","created_at":1,"current":true},""" +
             """"member":{"id":"$member","kind":"human","name":"$name","short":"$member","avatar":"M","created_at":1}}"""
 
+    /** What `GET /api/me` answers once a session is taken. */
+    private fun me(member: String, name: String = member) =
+        """{"id":"$member","kind":"human","name":"$name","short":"$member","avatar":"M","created_at":1,"workspaces":[]}"""
+
     private fun link(server: String, code: String) = "zirkular://pair?server=${URLEncoder.encode(server, "UTF-8")}&code=$code"
 
     private suspend fun awaitPrompt(test: (LinkPrompt?) -> Boolean) = withTimeout(5_000) {
@@ -76,7 +80,9 @@ class PairLinkViewModelTest {
         val store = SessionStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "s.preferences_pb") }, AesGcmBox { key })
         sessions = SessionRepository(store, OkHttpClient(), scope)
         here.reply(201, session("zkd_ada", member = "m_ada", name = "Ada Lovelace"))
+        here.reply(200, me("m_ada", "Ada Lovelace"))
         sessions.pair(hereBase, "ADA")
+        here.next()
         here.next()
         vm = PairLinkViewModel(sessions)
     }
@@ -97,6 +103,7 @@ class PairLinkViewModelTest {
         assertEquals(0, other.requestCount)
 
         other.reply(201, session("zkd_new", member = "m_bea"))
+        other.reply(200, me("m_bea"))
         here.reply(204)
         vm.connect()
 
@@ -149,6 +156,7 @@ class PairLinkViewModelTest {
     @Test
     fun `a link for another member of the same server signs in as them on Connect without spending a second code`() = runBlocking {
         here.reply(201, session("zkd_bea", member = "m_bea"))
+        here.reply(200, me("m_bea"))
         here.reply(204)
 
         vm.open(link(hereBase, "BEA"))
@@ -158,6 +166,7 @@ class PairLinkViewModelTest {
         awaitPrompt { it == null }
         assertEquals(Credentials(hereBase, "zkd_bea"), sessions.credentials())
         assertEquals("POST /api/devices/pair HTTP/1.1", here.next()?.requestLine)
+        assertEquals("GET /api/me HTTP/1.1", here.next()?.requestLine)
         assertEquals("zkd_ada", here.next()?.revoked())
     }
 

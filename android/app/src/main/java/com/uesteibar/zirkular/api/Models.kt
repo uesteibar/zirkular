@@ -44,9 +44,58 @@ data class Device(
     val push: Boolean = false,
 )
 
-/** Where a device talks to and the token it shows. The token never prints. */
-data class Credentials(val server: String, val token: String) {
-    override fun toString() = "Credentials(server=$server, token=…)"
+/** What a member may do in a workspace (src/model.rs `WorkspaceRole`). */
+object WorkspaceRole {
+    const val OWNER = "owner"
+    const val MEMBER = "member"
+}
+
+/** A workspace the signed-in member is in (src/model.rs `MyWorkspace`). */
+@Serializable
+data class Workspace(
+    val id: String,
+    val slug: String,
+    val name: String,
+    /** The signed-in member's own role in it. */
+    val role: String = WorkspaceRole.MEMBER,
+    /** The member ids of its owners; everyone else in it is a plain member. */
+    val owners: List<String> = emptyList(),
+) {
+    val isOwned: Boolean get() = role == WorkspaceRole.OWNER
+
+    fun roleOf(memberId: String): String = if (memberId in owners) WorkspaceRole.OWNER else WorkspaceRole.MEMBER
+}
+
+/** How much waits for the member in one workspace (`GET /api/me/workspaces`). */
+@Serializable
+data class WorkspaceWaiting(
+    val slug: String,
+    val name: String,
+    val role: String,
+    val unread: Int = 0,
+    val pending: Int = 0,
+) {
+    /** A request that waits and a mention are never counted twice, so both make the number to show. */
+    val count: Int get() = unread + pending
+}
+
+/** Who the device signs in as and where they are (`GET /api/me`). */
+data class Me(val member: Member, val workspaces: List<Workspace>)
+
+@Serializable
+internal data class MyWorkspacesBody(val workspaces: List<Workspace> = emptyList())
+
+/**
+ * Where a device talks to, the token it shows, and the slug of the workspace a call is about.
+ * No workspace means the server is not asked for one. The token never prints.
+ */
+data class Credentials(val server: String, val token: String, val workspace: String? = null) {
+    /** For a call about the account: the server refuses any call that names a workspace the member has left. */
+    val account: Credentials get() = copy(workspace = null)
+
+    fun isSameDevice(other: Credentials): Boolean = account == other.account
+
+    override fun toString() = "Credentials(server=$server, token=…, workspace=$workspace)"
 }
 
 /** What pairing or a password sign-in gives the phone. */

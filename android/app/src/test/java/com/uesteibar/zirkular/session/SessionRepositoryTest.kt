@@ -40,8 +40,16 @@ class SessionRepositoryTest {
     }
     private lateinit var base: String
 
-    private fun member(name: String) =
-        """{"id":"m_1","kind":"human","name":"$name","short":"ada","avatar":"AL","created_at":1}"""
+    private fun member(name: String, vararg workspaces: String) =
+        """{"id":"m_1","kind":"human","name":"$name","short":"ada","avatar":"AL","created_at":1,"workspaces":[${workspaces.joinToString(",", transform = ::workspace)}]}"""
+
+    private fun workspace(slug: String) = """{"id":"w_$slug","slug":"$slug","name":"$slug","role":"owner","owners":["m_1"]}"""
+
+    /** What connecting asks for: the device's token, then who it is and where. */
+    private fun replyConnected(token: String, vararg workspaces: String) {
+        reply(201, session(token))
+        reply(200, member("Ada", *workspaces))
+    }
 
     private fun session(token: String) =
         """{"token":"$token","device":{"id":"d_1","name":"Pixel","platform":"android","created_at":1,"current":true},"member":${member("Ada")}}"""
@@ -77,7 +85,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `pairing signs in and the session outlives a restart`() = runBlocking {
-        reply(201, session("zkd_a"))
+        replyConnected("zkd_a")
         repository().pair(base, code = "K7Q2-9XPM")
         reply(200, member("Ada Lovelace"))
 
@@ -92,7 +100,7 @@ class SessionRepositoryTest {
     fun `pairing and signing in announce that this phone has just been connected, a restart does not`() = runBlocking {
         val repo = repository()
         val announced = scope.async(start = CoroutineStart.UNDISPATCHED) { withTimeout(5_000) { repo.paired.first() } }
-        reply(201, session("zkd_a"))
+        replyConnected("zkd_a")
 
         repo.pair(base, code = "K7Q2-9XPM")
 
@@ -118,7 +126,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `a 401 on any signed-in call signs the phone out and says why`() = runBlocking {
-        reply(201, session("zkd_a"))
+        replyConnected("zkd_a")
         val repo = repository()
         repo.login(base, email = "ada@example.test", password = "pw")
         reply(401, """{"error":{"code":"unauthenticated","message":"sign in"}}""")
@@ -131,11 +139,11 @@ class SessionRepositoryTest {
 
     @Test
     fun `a late 401 for an older token leaves the new session alone`() = runBlocking {
-        reply(201, session("zkd_old"))
+        replyConnected("zkd_old")
         val repo = repository()
         repo.pair(base, code = "OLD")
         val old = repo.credentials()!!
-        reply(201, session("zkd_new"))
+        replyConnected("zkd_new")
         repo.pair(base, code = "NEW")
         reply(401, """{"error":{"code":"unauthenticated","message":"sign in"}}""")
 
@@ -159,7 +167,7 @@ class SessionRepositoryTest {
 
     @Test
     fun `signing out returns to Connect at once while the server is still answering`() = runBlocking {
-        reply(201, session("zkd_a"))
+        replyConnected("zkd_a")
         val repo = repository()
         repo.pair(base, code = "K7Q2-9XPM")
         server.enqueue(MockResponse.Builder().code(204).headersDelay(3, TimeUnit.SECONDS).build())
@@ -172,19 +180,19 @@ class SessionRepositoryTest {
 
     @Test
     fun `signing out revokes the token and wipes the phone, even when the server is away`() = runBlocking {
-        reply(201, session("zkd_a"))
+        replyConnected("zkd_a")
         val repo = repository()
         repo.pair(base, code = "K7Q2-9XPM")
         reply(204)
 
         repo.signOut()
 
-        val revoke = server.takeRequest().let { server.takeRequest() }
+        val revoke = server.takeRequest().let { server.takeRequest() }.let { server.takeRequest() }
         assertEquals("DELETE /api/devices/current HTTP/1.1", revoke.requestLine)
         assertEquals(SessionState.SignedOut(), repo.state.value)
         assertNull(store.load())
 
-        reply(201, session("zkd_b"))
+        replyConnected("zkd_b")
         repo.pair(base, code = "AGAIN")
         server.close()
 
@@ -192,5 +200,79 @@ class SessionRepositoryTest {
 
         assertEquals(SessionState.SignedOut(), repo.state.value)
         assertNull(store.load())
+    }
+
+    @Test
+    fun `connecting opens the first workspace, and every call names the one that is open`() = runBlocking {
+        replyConnected("zkd_a", "work", "home")
+        val repo = repository()
+
+        repo.pair(base, code = "K7Q2-9XPM")
+        assertEquals("work", repo.credentials()?.workspace)
+
+        repo.openWorkspace("home")
+        assertEquals("home", repo.credentials()?.workspace)
+        assertEquals("home", store.load()?.workspace?.slug)
+    }
+
+    @Test
+    fun `a phone that connects again as the same member opens the workspace it used last`() = runBlocking {
+        replyConnected("zkd_a", "work", "home")
+        val repo = repository()
+        repo.pair(base, code = "ONE")
+        repo.openWorkspace("home")
+        reply(204)
+        repo.signOut()
+
+        replyConnected("zkd_b", "work", "home")
+        repo.pair(base, code = "TWO")
+
+        assertEquals("home", repo.credentials()?.workspace)
+    }
+
+    @Test
+    fun `leaving the open workspace opens the one used before it, and coming back does not take over`() = runBlocking {
+        replyConnected("zkd_a", "work", "home", "club")
+        val repo = repository()
+        repo.pair(base, code = "ONE")
+        repo.openWorkspace("club")
+        repo.openWorkspace("home")
+
+        reply(200, member("Ada", "work", "club"))
+        repo.refresh()
+        assertEquals("club", repo.credentials()?.workspace)
+
+        reply(200, member("Ada", "work", "home", "club"))
+        repo.refresh()
+        assertEquals("club", repo.credentials()?.workspace)
+    }
+
+    @Test
+    fun `opening a workspace the phone does not know yet asks the server for it first`() = runBlocking {
+        replyConnected("zkd_a", "work")
+        val repo = repository()
+        repo.pair(base, code = "ONE")
+
+        reply(200, member("Ada", "work", "new"))
+        assertTrue(repo.openWorkspace("new"))
+        assertEquals("new", repo.credentials()?.workspace)
+
+        reply(200, member("Ada", "work", "new"))
+        assertEquals(false, repo.openWorkspace("nowhere"))
+        assertEquals("new", repo.credentials()?.workspace)
+    }
+
+    @Test
+    fun `a 401 on a call made in another workspace still signs the phone out`() = runBlocking {
+        replyConnected("zkd_a", "work", "home")
+        val repo = repository()
+        repo.pair(base, code = "ONE")
+        val work = repo.credentials()!!
+        repo.openWorkspace("home")
+        reply(401, """{"error":{"code":"unauthenticated","message":"sign in"}}""")
+
+        runCatching { repo.api.me(work) }
+
+        assertEquals(SessionState.SignedOut(SignOutReason.Expired), repo.awaitState { it is SessionState.SignedOut })
     }
 }
