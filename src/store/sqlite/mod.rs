@@ -139,6 +139,9 @@ impl SqliteStore {
     fn init(mut conn: Connection, files: Files) -> Result<Self> {
         configure(&conn)?;
         migrate(&mut conn)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        workspaces::repair(&tx, crate::now_ms())?;
+        tx.commit()?;
         Ok(SqliteStore {
             conn: Mutex::new(conn),
             files,
