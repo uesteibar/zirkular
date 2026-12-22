@@ -605,6 +605,172 @@ async fn get_workspace_lists_the_callers_workspaces_and_shows_the_one_it_names()
     assert_eq!(unsaid.code(), "invalid");
 }
 
+/// Tools that take `workspace`: a key, a label or a list means nothing without one.
+const WORKSPACE_TOOLS: [&str; 19] = [
+    "get_workspace",
+    "create_project",
+    "update_project",
+    "create_epic",
+    "create_recurrence",
+    "list_recurrences",
+    "list_issues",
+    "get_issue",
+    "create_issue",
+    "update_issue",
+    "move_issue",
+    "delete_issue",
+    "restore_issue",
+    "add_comment",
+    "upload_file",
+    "get_feed",
+    "claim_issue",
+    "release_issue",
+    "ask_human",
+];
+
+/// Ana and Forge in two workspaces that look the same: each has the project
+/// `APP`, the label `bug` and the issue `APP-1`.
+async fn twins(server: &Server) -> (Credential, Credential) {
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    let code = home_code(server, &ana).await;
+    server.ok(&forge, CONNECT_TOOL, json!({"code": code})).await;
+    for workspace in ["zirkular", "home"] {
+        for (path, body) in [
+            ("projects", json!({"key": "APP", "name": "App"})),
+            ("labels", json!({"name": "bug"})),
+            ("issues", json!({"project": "APP", "title": workspace})),
+        ] {
+            let path = format!("/api/{path}?workspace={workspace}");
+            let (status, answer) = server.rest(&ana, "POST", &path, Some(body)).await;
+            assert_eq!(status, StatusCode::CREATED, "{path}: {answer}");
+        }
+    }
+    (ana, forge)
+}
+
+/// Everything Ana sees of one workspace.
+async fn all_of(server: &Server, ana: &Credential, workspace: &str) -> Value {
+    let path = format!("/api/snapshot?workspace={workspace}");
+    let (status, mut all) = server.rest(ana, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    all.as_object_mut().unwrap().remove("seq");
+    all
+}
+
+#[tokio::test]
+async fn a_tool_acts_on_the_workspace_it_names_and_an_unnamed_one_is_taught() {
+    let server = Server::new();
+    let (ana, forge) = twins(&server).await;
+    let ana_id = my_id(&server, &ana).await;
+    let decision = json!([{"type": "approval"}]);
+    let writes = [
+        ("create_project", json!({"key": "SIDE", "name": "Side"})),
+        ("update_project", json!({"project": "APP", "name": "Ours"})),
+        ("create_epic", json!({"project": "APP", "name": "Ship"})),
+        (
+            "create_recurrence",
+            json!({"project": "APP", "text": "every day at 9:00", "title": "Water"}),
+        ),
+        (
+            "create_issue",
+            json!({"project": "APP", "title": "Part", "labels": ["bug"], "parent": "APP-1"}),
+        ),
+        ("update_issue", json!({"key": "APP-1", "title": "Changed"})),
+        ("move_issue", json!({"key": "APP-1", "status": "todo"})),
+        ("claim_issue", json!({"key": "APP-1", "session": "pi:1"})),
+        ("release_issue", json!({"key": "APP-1"})),
+        ("add_comment", json!({"key": "APP-1", "body": "Hello"})),
+        (
+            "upload_file",
+            json!({"key": "APP-1", "name": "a.txt", "data": "aGk="}),
+        ),
+        (
+            "ask_human",
+            json!({"key": "APP-1", "to": ana_id, "title": "Go?", "blocks": decision}),
+        ),
+        ("delete_issue", json!({"key": "APP-1"})),
+        ("restore_issue", json!({"key": "APP-1"})),
+    ];
+    let reads = [
+        ("get_issue", json!({"key": "APP-1"})),
+        ("list_issues", json!({"project": "APP"})),
+        ("list_issues", json!({"label": "bug"})),
+        ("list_recurrences", json!({"project": "APP"})),
+    ];
+    let elsewhere = all_of(&server, &ana, "zirkular").await;
+    let calls = writes.iter().map(|call| (call, true));
+    for ((tool, arguments), writes) in calls.chain(reads.iter().map(|call| (call, false))) {
+        let before = all_of(&server, &ana, "home").await;
+        let refused = server.tool(&forge, tool, arguments.clone()).await;
+        assert_eq!(refused.code(), "invalid", "{tool}: {}", refused.json);
+        assert_eq!(
+            refused.json["error"]["message"],
+            "You are in 2 workspaces, so say which one: add workspace. Yours: zirkular (Zirkular), home (Home).",
+            "{tool}"
+        );
+        assert_eq!(all_of(&server, &ana, "home").await, before, "{tool}");
+
+        let mut arguments = arguments.clone();
+        arguments["workspace"] = json!("home");
+        let answer = server.ok(&forge, tool, arguments).await;
+        assert!(
+            !answer.to_string().contains(r#""workspace":"zirkular""#),
+            "{tool}: {answer}"
+        );
+        let after = all_of(&server, &ana, "home").await;
+        assert_eq!(after != before, writes, "{tool}");
+        assert_eq!(all_of(&server, &ana, "zirkular").await, elsewhere, "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn the_lists_cover_every_workspace_and_narrow_to_the_one_they_name() {
+    let server = Server::new();
+    let (ana, forge) = twins(&server).await;
+    let forge_id = my_id(&server, &forge).await;
+    for workspace in ["zirkular", "home"] {
+        let path = format!("/api/issues/APP-1?workspace={workspace}");
+        let mine = json!({"assignee_id": forge_id});
+        let (status, _) = server.rest(&ana, "PATCH", &path, Some(mine)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    for (tool, arguments, rows) in [
+        ("list_issues", json!({"assignee": "me"}), "issues"),
+        ("get_feed", json!({}), "events"),
+    ] {
+        // An event of an account (`member.joined`) is of no workspace.
+        let from = |answer: &Value| -> std::collections::BTreeSet<String> {
+            let rows = answer[rows].as_array().unwrap();
+            rows.iter()
+                .filter(|row| row["kind"] != "member.joined")
+                .map(|row| row["workspace"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let everywhere = server.ok(&forge, tool, arguments.clone()).await;
+        assert_eq!(
+            from(&everywhere),
+            ["home", "zirkular"].map(String::from).into()
+        );
+        let mut arguments = arguments;
+        arguments["workspace"] = json!("home");
+        let narrowed = server.ok(&forge, tool, arguments).await;
+        assert_eq!(from(&narrowed), ["home".to_string()].into());
+    }
+}
+
+#[tokio::test]
+async fn the_tools_that_need_a_workspace_take_one_and_the_others_do_not() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let (tools, _) = catalogue(&server, "/mcp", &forge).await;
+    let taking: Vec<Value> = tools
+        .into_iter()
+        .filter(|tool| tool["inputSchema"]["properties"]["workspace"].is_object())
+        .collect();
+    assert_eq!(sorted(names(&taking)), sorted(WORKSPACE_TOOLS.to_vec()));
+}
+
 /// Every tool is exercised end to end by this tour. The tour records each name
 /// it calls, and the test fails when the catalogue has a tool it never called.
 #[tokio::test]

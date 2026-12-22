@@ -25,7 +25,7 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (someone else holds the claim; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 28] = [
+const GUIDE: [Line; 29] = [
     line(
         &[],
         "How to work an issue (claim, report, ask a human, pause, hand over) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
@@ -33,6 +33,11 @@ const GUIDE: [Line; 28] = [
     line(
         &["get_workspace"],
         "Start with `get_workspace`: `me` is your member id (others mention you as `@{me}`), and `workspaces` are the ones you are in. A workspace keeps its own projects, members and labels, and nobody outside it sees any of them. In one workspace, `get_workspace` shows all of it; in more, pass `workspace` (its `slug`) to see that one. Add `project` to get its epics.",
+    ),
+    line(
+        &["get_workspace"],
+        "In more than one workspace, two of them may have the same project key, issue key or label, so every tool that takes one, or makes something, needs `workspace` (the `slug`); without it the call is refused, writes nothing, and names yours. \
+Issues, projects, requests and events in results say their `workspace`: send that one back with the key. Ids (`epic`, `recurrence`, a request `id`) need none. A key in a text links only inside its own workspace.",
     ),
     line(
         &["connect_agent"],
@@ -54,7 +59,7 @@ Always store the latest `next`, even when `events` is empty, and never go back t
     line(
         &["get_feed"],
         "The feed holds events on issues you are involved in (assigned to you, created, commented on, mentioned in, asked about, claimed) and answers to your requests. It never holds your own actions. \
-Every event has `seq`, `at`, `actor`, `kind`, `issue_key` and `payload`. Kinds: `issue.created`, `issue.updated` (changed fields, with from/to), `issue.paused` and `issue.resumed` (a human wants you to wait, or to continue), \
+Every event has `seq`, `at`, `actor`, `kind`, `workspace`, `issue_key` and `payload`. Kinds: `issue.created`, `issue.updated` (changed fields, with from/to), `issue.paused` and `issue.resumed` (a human wants you to wait, or to continue), \
 `issue.deleted` (stop working on it), `issue.claimed`, `issue.released`, `issue.text_settled` (someone finished editing a title or description, a minute after their last save; it reaches you when you are assigned, hold the claim, or are named in its `mentions`; `field` says which text), `comment.created` (with `mentions`; a reply also has `reply_to`, the id of the comment it answers, and `reply_to_author`: a reply counts as a mention of that author), `file.added` and `file.removed` (a file on the issue; metadata only, no bytes), `request.created`, `request.answered`, `member.*` (your own membership).",
     ),
     line(
@@ -105,7 +110,7 @@ A comment or a status move alone reaches nobody's Decisions, so the issue would 
         "A screenshot, a result file or any evidence belongs in a comment, not in prose. Attach it with `upload_file` (`key`, `name`, `data` as base64, up to about 5 MB), which answers `id`, `name`, `size`, `type`, `url` and `markdown`. \
 Then call `add_comment` with `attachments: [id]` to put the file on that comment, and paste its `markdown` into the body to show it there. \
 A file for an issue you have not created yet: call `upload_file` without `key`, then `create_issue` with `files: [id]` and the file's `markdown` in `description` (a file that is not an image goes in `files` alone); only you can use it, and an id that is not yours refuses the create. \
-A file over 5 MB cannot go through a tool call: send the raw bytes with `POST /api/issues/{key}/files?name=<file name>` and the same credentials (optional `comment=<comment id>`; the limit is 50 MB). \
+A file over 5 MB cannot go through a tool call: send the raw bytes with `POST /api/issues/{key}/files?name=<file name>` and the same credentials (optional `comment=<comment id>`, and `workspace=<slug>` when you are in more than one; the limit is 50 MB). \
 `get_issue` lists each comment's `attachments` and the issue's loose ones (metadata, never bytes); a file is read at its `url` with the same credentials.",
     ),
     line(

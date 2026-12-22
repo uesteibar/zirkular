@@ -100,6 +100,9 @@ pub struct Zirkular {
 
 // ---- arguments ----
 
+/// What `workspace` is and when to set it, the same on every tool that acts in one.
+const WORKSPACE_FIELD: &str = "The workspace this happens in: a `slug` from `workspaces` in `get_workspace`, like `home`. Needed when you are in more than one, as each has its own projects, keys and labels; in only one, leave it out.";
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WorkspaceArgs {
@@ -112,6 +115,8 @@ struct WorkspaceArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct FeedArgs {
+    /// Only the events of this workspace: a `slug` from `workspaces` in `get_workspace`. Leave it out to follow all of yours with one `next`: each event says its `workspace`.
+    workspace: Option<String>,
     /// The `next` of your previous call. Leave out the first time.
     after: Option<i64>,
     /// Most events to return, 1 to 500 (default 100).
@@ -121,6 +126,9 @@ struct FeedArgs {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ListIssuesArgs {
+    /// Only this workspace: a `slug` from `workspaces` in `get_workspace`, like `home`. Left out, you get the issues of all of yours. In more than one, `project` (by key), `label` and `parent` need it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
     /// Project id or key (`ZIR`).
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
@@ -167,6 +175,9 @@ struct ListIssuesArgs {
 struct CreateProjectArgs {
     /// Name of the project.
     name: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    #[serde(skip_serializing)]
+    workspace: Option<String>,
     /// 2 to 8 letters or digits, starting with a letter (`ZIR`). Fixed and never reused.
     key: String,
 }
@@ -188,6 +199,8 @@ fn project_icon_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 struct UpdateProjectArgs {
     /// Project id or key.
     project: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
     /// The new name.
     name: Option<String>,
     /// The project's icon, for everyone. Empty clears it; not for a personal project.
@@ -210,6 +223,9 @@ struct CreateEpicArgs {
     /// Project id or key.
     #[serde(skip_serializing)]
     project: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    #[serde(skip_serializing)]
+    workspace: Option<String>,
     /// Name of the epic.
     name: String,
     /// What the epic is for, one or two lines.
@@ -247,6 +263,9 @@ struct CreateRecurrenceArgs {
     /// Project id or key.
     #[serde(skip_serializing)]
     project: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    #[serde(skip_serializing)]
+    workspace: Option<String>,
     #[schemars(schema_with = "rule_text_schema")]
     text: String,
     /// IANA time zone the rule reads in, such as `Europe/Madrid` (the default).
@@ -342,6 +361,8 @@ struct UpdateRecurrenceArgs {
 struct ProjectArgs {
     /// Project id or key.
     project: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -356,6 +377,8 @@ struct RecurrenceArgs {
 struct KeyArgs {
     /// The issue key, for example `ZIR-12`.
     key: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -363,6 +386,8 @@ struct KeyArgs {
 struct ClaimArgs {
     /// The issue key, for example `ZIR-12`.
     key: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
     /// Your session id, `<harness>:<id>` (1 to 200 characters), the same every time.
     session: String,
     /// What a human reads, at most 80 characters, for example `PM chat`.
@@ -380,6 +405,9 @@ struct ClaimArgs {
 struct CreateIssueArgs {
     /// Project id or key (`ZIR`).
     project: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    #[serde(skip_serializing)]
+    workspace: Option<String>,
     /// Short title.
     title: String,
     /// Markdown.
@@ -420,6 +448,9 @@ struct CreateIssueArgs {
 struct UpdateIssueArgs {
     /// The issue key, for example `ZIR-12`.
     key: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    #[serde(skip_serializing)]
+    workspace: Option<String>,
     /// New title.
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
@@ -532,6 +563,8 @@ where
 struct MoveIssueArgs {
     /// The issue key, for example `ZIR-12`.
     key: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
     /// The status to move to: backlog, todo, in_progress, waiting, in_review, done or canceled.
     /// Leave out to only reorder inside the current one. `waiting` needs `note`.
     status: Option<String>,
@@ -549,6 +582,8 @@ struct MoveIssueArgs {
 struct CommentArgs {
     /// The issue key, for example `ZIR-12`.
     key: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
     /// Markdown. Mention a member with `@{member_id}`; the braces are part of it.
     body: String,
     /// Ids of files already attached to this issue and not yet on a comment (from `upload_file`). They are linked to this comment.
@@ -565,6 +600,8 @@ struct IssueFileArgs {
     /// its `id` in `files` of `create_issue`. Only you can use it, and it is deleted after a day if
     /// no issue takes it.
     key: Option<String>,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
     /// The file's name, with its extension, like `result.png`.
     name: String,
     /// The file's bytes, base64 encoded. Up to about 5 MB; for a bigger file use `POST /api/issues/{key}/files?name=...` (or `POST /api/files?name=...` without an issue) with the raw bytes as the body.
@@ -579,6 +616,8 @@ struct AskArgs {
     /// The issue key the request is about, for example `ZIR-12`. If no issue
     /// fits, create one first.
     key: String,
+    #[schemars(description = WORKSPACE_FIELD)]
+    workspace: Option<String>,
     /// Member id of the human to ask: whoever gave you the work (the issue's
     /// creator), else an admin. Agents cannot be asked.
     to: String,
@@ -681,17 +720,13 @@ impl Zirkular {
         if let Some(project) = &args.project {
             parts.push(("epics", format!("/api/projects/{}/epics", segment(project))));
         }
-        let query = match &args.workspace {
-            Some(slug) => format!("?{WORKSPACE_PARAM}={}", segment(slug)),
-            None => String::new(),
-        };
         let mine: Vec<Value> = mine
             .iter()
             .map(|w| json!({"slug": w["slug"], "name": w["name"], "role": w["role"]}))
             .collect();
         let mut answer = json!({"me": me["id"], "workspaces": mine});
         for (name, path) in parts {
-            let path = format!("{path}{query}");
+            let path = in_workspace(&path, &args.workspace);
             let (status, value) = self.send(&headers, Method::GET, &path, None).await?;
             if !status.is_success() {
                 return Ok(into_result(status, value));
@@ -716,8 +751,8 @@ impl Zirkular {
         Parameters(args): Parameters<CreateProjectArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
-        self.rest(&ctx, Method::POST, "/api/projects".into(), Some(body))
-            .await
+        let path = in_workspace("/api/projects", &args.workspace);
+        self.rest(&ctx, Method::POST, path, Some(body)).await
     }
 
     #[tool(
@@ -735,6 +770,7 @@ impl Zirkular {
         Parameters(args): Parameters<UpdateProjectArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/projects/{}", segment(&args.project));
+        let path = in_workspace(&path, &args.workspace);
         let mut body = json!({
             "name": args.name,
             "invite": args.invite.unwrap_or_default(),
@@ -767,6 +803,7 @@ impl Zirkular {
         Parameters(args): Parameters<CreateEpicArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/projects/{}/epics", segment(&args.project));
+        let path = in_workspace(&path, &args.workspace);
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
         self.rest(&ctx, Method::POST, path, Some(body)).await
     }
@@ -809,6 +846,7 @@ impl Zirkular {
             return self.preview(&ctx, body).await;
         }
         let path = format!("/api/projects/{}/recurrences", segment(&args.project));
+        let path = in_workspace(&path, &args.workspace);
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
         self.rest(&ctx, Method::POST, path, Some(body)).await
     }
@@ -856,6 +894,7 @@ impl Zirkular {
         Parameters(args): Parameters<ProjectArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/projects/{}/recurrences", segment(&args.project));
+        let path = in_workspace(&path, &args.workspace);
         self.rest(&ctx, Method::GET, path, None).await
     }
 
@@ -912,6 +951,7 @@ impl Zirkular {
             q.push(("limit", limit.to_string()));
         }
         let path = with_query("/api/me/events", &q);
+        let path = in_workspace(&path, &args.workspace);
         // The one answer that is a list of events.
         let (status, value) = self
             .send(&caller_headers(&ctx), Method::GET, &path, None)
@@ -963,6 +1003,7 @@ impl Zirkular {
         Parameters(args): Parameters<KeyArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         let (status, mut value) = self
             .send(&caller_headers(&ctx), Method::GET, &path, None)
             .await?;
@@ -991,8 +1032,8 @@ impl Zirkular {
                 fields.insert("project_id".into(), project);
             }
         }
-        self.rest(&ctx, Method::POST, "/api/issues".into(), Some(body))
-            .await
+        let path = in_workspace("/api/issues", &args.workspace);
+        self.rest(&ctx, Method::POST, path, Some(body)).await
     }
 
     #[tool(
@@ -1010,6 +1051,7 @@ impl Zirkular {
         Parameters(args): Parameters<UpdateIssueArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         let mut body = serde_json::to_value(&args).unwrap_or(Value::Null);
         if let Some(fields) = body.as_object_mut() {
             fields.remove("key");
@@ -1032,6 +1074,7 @@ impl Zirkular {
         Parameters(args): Parameters<MoveIssueArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/move", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         let body = json!({
             "status": args.status,
             "before": args.before,
@@ -1056,6 +1099,7 @@ impl Zirkular {
         Parameters(args): Parameters<KeyArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         let headers = caller_headers(&ctx);
         let (status, value) = self.send(&headers, Method::DELETE, &path, None).await?;
         if status == StatusCode::NO_CONTENT {
@@ -1082,6 +1126,7 @@ impl Zirkular {
         Parameters(args): Parameters<KeyArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/restore", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         self.rest(&ctx, Method::POST, path, None).await
     }
 
@@ -1100,6 +1145,7 @@ impl Zirkular {
         Parameters(args): Parameters<CommentArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/comments", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         let mut body = json!({"body": args.body});
         if let (Some(ids), Some(fields)) = (args.attachments, body.as_object_mut()) {
             fields.insert("attachments".into(), json!(ids));
@@ -1135,9 +1181,12 @@ impl Zirkular {
             || "/api/files".to_string(),
             |k| format!("/api/issues/{k}/files"),
         );
+        let named = args.workspace.as_deref().map_or_else(String::new, |slug| {
+            format!("&{WORKSPACE_PARAM}={}", segment(slug))
+        });
         let too_big = || {
             let message = format!(
-                "The file is over {} MB, too big for `upload_file`. Upload the raw bytes with POST {route}?name=<file name> instead (same credentials).",
+                "The file is over {} MB, too big for `upload_file`. Upload the raw bytes with POST {route}?name=<file name>{named} instead (same credentials).",
                 issue_files::MCP_MAX_BYTES / (1024 * 1024)
             );
             CallToolResult::structured_error(
@@ -1164,6 +1213,7 @@ impl Zirkular {
             &key.map_or(route, |k| format!("/api/issues/{}/files", segment(k))),
             &query,
         );
+        let path = in_workspace(&path, &args.workspace);
         let (status, mut value) = self
             .send_body(
                 &caller_headers(&ctx),
@@ -1192,6 +1242,7 @@ impl Zirkular {
         Parameters(args): Parameters<ClaimArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/claim", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         let body = json!({
             "session": args.session,
             "label": args.label,
@@ -1216,6 +1267,7 @@ impl Zirkular {
         Parameters(args): Parameters<KeyArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/claim", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         self.rest(&ctx, Method::DELETE, path, None).await
     }
 
@@ -1234,6 +1286,7 @@ impl Zirkular {
         Parameters(args): Parameters<AskArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/requests", segment(&args.key));
+        let path = in_workspace(&path, &args.workspace);
         let mut body = json!({"to": args.to, "title": args.title, "blocks": args.blocks});
         if let Some(app) = args.app {
             body["app"] = app;
@@ -1643,7 +1696,16 @@ fn with_query(path: &str, query: &[(&str, String)]) -> String {
         return path.to_string();
     }
     let q = serde_urlencoded::to_string(query).unwrap_or_default();
-    format!("{path}?{q}")
+    let joint = if path.contains('?') { '&' } else { '?' };
+    format!("{path}{joint}{q}")
+}
+
+/// The address, in the workspace the caller named.
+fn in_workspace(path: &str, workspace: &Option<String>) -> String {
+    match workspace {
+        Some(slug) => with_query(path, &[(WORKSPACE_PARAM, slug.trim().to_string())]),
+        None => path.to_string(),
+    }
 }
 
 /// One path segment, so a value from a tool call cannot reach another endpoint.
