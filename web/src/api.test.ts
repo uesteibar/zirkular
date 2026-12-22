@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from './api'
+import { inWorkspace, setCurrentWorkspace } from './shell/workspace'
 
 const draft = { values: { free_text: { type: 'free_text' as const, text: 'Because' } } }
 
@@ -52,5 +53,49 @@ describe('recurrences', () => {
       '/api/occurrences?from=2026-12-21&to=2027-01-31',
       '/api/occurrences?from=2026-12-21&to=2026-12-27&project=p+1',
     ])
+  })
+})
+
+describe('the workspace on screen', () => {
+  beforeEach(() => setCurrentWorkspace('home'))
+  afterEach(() => {
+    setCurrentWorkspace('')
+    vi.unstubAllGlobals()
+  })
+  const pathOf = async (call: () => Promise<unknown>) => {
+    const fetch = vi.fn().mockImplementation(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    await call()
+    return fetch.mock.calls[0]![0] as string
+  }
+
+  // The same key can be in two workspaces, and a new thing has to go into one: the server refuses these without it.
+  it.each<[string, () => Promise<unknown>]>([
+    ['the snapshot', () => api.snapshot()],
+    ['the Inbox', () => api.inbox()],
+    ['Inbox marks', () => api.markInbox([])],
+    ['an issue', () => api.issue('ZIR-1')],
+    ['a change of an issue', () => api.updateIssue('ZIR-1', { title: 'New' })],
+    ['a new issue', () => api.createIssue({ project_id: 'p1', title: 'New' })],
+    ['a move', () => api.moveIssue('ZIR-1', { status: 'done' })],
+    ['a comment', () => api.comment('ZIR-1', 'Hi')],
+    ['a delete', () => api.deleteIssue('ZIR-1')],
+    ['a restore', () => api.restoreIssue('ZIR-1')],
+    ['a pause', () => api.pause('ZIR-1')],
+    ['a resume', () => api.resume('ZIR-1')],
+    ['a release', () => api.releaseClaim('ZIR-1')],
+    ['a new project', () => api.createProject({ name: 'App', key: 'APP' })],
+    ['a new label', () => api.createLabel('bug')],
+    ['an invite', () => api.createInvite()],
+    ['a connect code', () => api.createConnectCode()],
+    ['removing a member', () => api.revokeMember('m1')],
+    ['upcoming periods', () => api.occurrences('2026-12-21', '2026-12-27')],
+  ])('is named by %s', async (_, call) => {
+    expect(new URL(await pathOf(call), 'http://zirkular.test').searchParams.getAll('workspace')).toEqual(['home'])
+  })
+
+  it('is the one a waiting write was made in, not the one on screen when it goes out', async () => {
+    setCurrentWorkspace('lab')
+    expect(await pathOf(() => inWorkspace('home', () => api.restoreIssue('ZIR-1')))).toBe('/api/issues/ZIR-1/restore?workspace=home')
   })
 })

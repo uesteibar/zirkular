@@ -1,5 +1,6 @@
 import { api, ApiError, type IssuePatch } from '../api'
 import { useSession } from '../session'
+import { currentWorkspace, inWorkspace } from '../shell/workspace'
 import { showToast } from '../ui/toast'
 import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './store'
 import { standingHandler } from './standing'
@@ -351,9 +352,10 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
   const changes = delta(issue, { ...plan.patch, ...(plan.move?.status ? { status: plan.move.status } : {}) })
   if (Object.keys(changes).length) local.push(localEvent(me(), KIND.issueUpdated, key, changes))
   if (plan.move && plan.rank !== null) local.push(localEvent(me(), KIND.issueRanked, key, { rank: plan.rank }))
+  const slug = currentWorkspace()
   const send = async () => {
     const events = plan.move ? (await api.moveIssue(key, note === undefined ? plan.move : { ...plan.move, note })).events : []
-    if (plan.patch) events.push(...(await api.updateIssue(key, plan.patch)).events)
+    if (plan.patch) events.push(...(await inWorkspace(slug, () => api.updateIssue(key, plan.patch!))).events)
     return { events }
   }
   const ok = await commit(local, send)

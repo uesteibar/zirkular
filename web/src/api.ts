@@ -1,3 +1,4 @@
+import { currentWorkspace } from './shell/workspace'
 import type { InboxMark, InboxRow } from './views/inbox/rows'
 import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status } from './replica/types'
 
@@ -25,7 +26,7 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown; q
   const { json, quiet401, unread, ...rest } = init ?? {}
   const res = await fetch(path, {
     ...rest,
-    headers: { 'Content-Type': 'application/json' },
+    headers: json === undefined ? {} : { 'Content-Type': 'application/json' },
     body: json === undefined ? rest.body : JSON.stringify(json),
   })
   if (!res.ok) {
@@ -38,6 +39,17 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown; q
 
 const post = <T>(path: string, json?: unknown) => request<T>(path, { method: 'POST', json: json ?? {} })
 const patch = <T>(path: string, json: unknown) => request<T>(path, { method: 'PATCH', json })
+
+/**
+ * `path` with the workspace on screen: a key can be in two of them, and a new thing goes into one. Always said, also by a
+ * person in one workspace, so that a second one changes nothing. A route that takes an id leaves it out: the id decides.
+ */
+function here(path: string): string {
+  const slug = currentWorkspace()
+  return slug ? `${path}${path.includes('?') ? '&' : '?'}workspace=${encodeURIComponent(slug)}` : path
+}
+
+const issuePath = (key: string, rest = '') => here(`/api/issues/${encodeURIComponent(key)}${rest}`)
 
 /** Every write answers with the events it appended. */
 export type Written = { events: LogEvent[] }
@@ -191,22 +203,40 @@ export type BrowserSubscription = { endpoint: string; p256dh: string; auth: stri
 /** A one-time code a phone redeems; `url` is what the QR carries. */
 export type PairingCode = { code: string; expires_at: number; url: string }
 
+export type WorkspaceRole = 'owner' | 'member'
+
+/** A workspace of the caller's. `owners` are member ids: every other human in it is a plain member. */
+export type Workspace = { id: string; slug: string; name: string; role: WorkspaceRole; owners: string[] }
+
+/** How much waits for the caller in one workspace: unread Inbox rows and pending requests. */
+export type WorkspaceWaiting = { slug: string; name: string; role: WorkspaceRole; unread: number; pending: number }
+
+/** Who is signed in. `workspaces` is oldest first. */
+export type Me = Member & { workspaces?: Workspace[] }
+
+/** The answer to a sign-up or an accepted invite: `workspace` is the slug of the one to open. */
+export type Landed = Me & { workspace: string }
+
+type NewAccount = { name: string; email: string; password: string }
+
+const workspacePath = (slug: string, rest = '') => `/api/workspaces/${encodeURIComponent(slug)}${rest}`
+
 export const api = {
-  me: () => request<Member>('/api/me', { quiet401: true }),
+  me: () => request<Me>('/api/me', { quiet401: true }),
   version: () => request<{ version: string; sha: string; built_at: string }>('/api/version', { quiet401: true }),
   login: (email: string, password: string) =>
-    request<Member>('/api/login', { method: 'POST', json: { email, password }, quiet401: true }),
+    request<Me>('/api/login', { method: 'POST', json: { email, password }, quiet401: true }),
   logout: () => request<void>('/api/logout', { method: 'POST' }),
 
-  snapshot: () => request<Snapshot>('/api/snapshot'),
+  snapshot: () => request<Snapshot>(here('/api/snapshot')),
   /** My Inbox, newest first. Human-only: never in the snapshot, and no one else's stream carries my marks. */
-  inbox: () => request<{ rows: InboxRow[] }>('/api/me/inbox'),
+  inbox: () => request<{ rows: InboxRow[] }>(here('/api/me/inbox')),
   /** Sets read and archive marks on several issues in one event; answers the whole Inbox after it. */
-  markInbox: (marks: InboxMark[]) => post<{ rows: InboxRow[] } & Written>('/api/me/inbox/marks', { marks }),
+  markInbox: (marks: InboxMark[]) => post<{ rows: InboxRow[] } & Written>(here('/api/me/inbox/marks'), { marks }),
   issue: (key: string) =>
-    request<{ requests: AgentRequest[]; history: LogEvent[] }>(`/api/issues/${encodeURIComponent(key)}`),
+    request<{ requests: AgentRequest[]; history: LogEvent[] }>(issuePath(key)),
 
-  createProject: (body: { name: string; key: string }) => post<Written & { project: Project }>('/api/projects', body),
+  createProject: (body: { name: string; key: string }) => post<Written & { project: Project }>(here('/api/projects'), body),
   renameProject: (id: string, name: string) => patch<Written>(`/api/projects/${encodeURIComponent(id)}`, { name }),
   /** One of the project icons; empty puts the default back. A personal project refuses it. */
   setProjectIcon: (id: string, icon: string) => patch<Written>(`/api/projects/${encodeURIComponent(id)}`, { icon }),
@@ -238,37 +268,37 @@ export const api = {
   restoreRecurrence: (id: string) => post<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}/restore`).then(withEvents),
   /** The periods not created yet between two days, inclusive, at most 62 days apart. */
   occurrences: (from: string, to: string, projectId?: string) =>
-    request<{ occurrences: Occurrence[] }>(`/api/occurrences?${new URLSearchParams({ from, to, ...(projectId ? { project: projectId } : {}) })}`),
+    request<{ occurrences: Occurrence[] }>(here(`/api/occurrences?${new URLSearchParams({ from, to, ...(projectId ? { project: projectId } : {}) })}`)),
   /** `keepalive` lets the write finish while the page is closing. */
   updateIssue: (key: string, changes: IssuePatch, opts?: { keepalive?: boolean }) =>
-    request<Written>(`/api/issues/${encodeURIComponent(key)}`, { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
-  createIssue: (body: NewIssue) => post<Written & { issue: Issue }>('/api/issues', body),
-  moveIssue: (key: string, body: MoveBody) => post<Written>(`/api/issues/${encodeURIComponent(key)}/move`, body),
+    request<Written>(issuePath(key), { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
+  createIssue: (body: NewIssue) => post<Written & { issue: Issue }>(here('/api/issues'), body),
+  moveIssue: (key: string, body: MoveBody) => post<Written>(issuePath(key, '/move'), body),
   /** Everyone edits only their own profile. `avatar_image`: a `data:` URI sets the picture, `null` removes it. */
   updateMember: (id: string, body: { avatar_image: string | null }) => patch<Written>(`/api/members/${encodeURIComponent(id)}`, body),
-  createLabel: (name: string) => post<Written>('/api/labels', { name }),
+  createLabel: (name: string) => post<Written>(here('/api/labels'), { name }),
   /** `attachments`: ids of files already uploaded to this issue, which the comment takes. `replyTo`: the comment it answers. */
   comment: (key: string, body: string, attachments?: string[], replyTo?: string) =>
-    post<Written>(`/api/issues/${encodeURIComponent(key)}/comments`, {
+    post<Written>(issuePath(key, '/comments'), {
       body,
       ...(attachments?.length ? { attachments } : {}),
       ...(replyTo ? { reply_to: replyTo } : {}),
     }),
   uploadFile: (key: string, file: File, opts: UploadOptions = {}) =>
-    upload<Written & { file: IssueFile }>(`/api/issues/${encodeURIComponent(key)}/files?name=${encodeURIComponent(file.name)}`, file, opts),
+    upload<Written & { file: IssueFile }>(issuePath(key, `/files?name=${encodeURIComponent(file.name)}`), file, opts),
   /** A file for an issue not made yet: only its uploader can read or delete it, and `createIssue` takes it with `files`. */
   uploadPendingFile: (file: File, opts: UploadOptions = {}) =>
-    upload<Written & { file: IssueFile }>(`/api/files?name=${encodeURIComponent(file.name)}`, file, opts),
+    upload<Written & { file: IssueFile }>(here(`/api/files?name=${encodeURIComponent(file.name)}`), file, opts),
   /** 204. For a file in the log everyone learns of it from there; one still waiting for an issue is simply gone. */
   removeFile: (id: string) => request<void>(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   restoreFile: (id: string) => post<Written & { file: IssueFile }>(`/api/files/${encodeURIComponent(id)}/restore`),
   /** 204: nothing comes back. Everyone learns of it from the log. */
-  deleteIssue: (key: string) => request<void>(`/api/issues/${encodeURIComponent(key)}`, { method: 'DELETE' }),
-  restoreIssue: (key: string) => post<Written & { issue: Issue }>(`/api/issues/${encodeURIComponent(key)}/restore`),
-  pause: (key: string) => post<Written>(`/api/issues/${encodeURIComponent(key)}/pause`),
-  resume: (key: string) => post<Written>(`/api/issues/${encodeURIComponent(key)}/resume`),
+  deleteIssue: (key: string) => request<void>(issuePath(key), { method: 'DELETE' }),
+  restoreIssue: (key: string) => post<Written & { issue: Issue }>(issuePath(key, '/restore')),
+  pause: (key: string) => post<Written>(issuePath(key, '/pause')),
+  resume: (key: string) => post<Written>(issuePath(key, '/resume')),
   /** Humans release any claim. Claiming is for agents, through MCP or REST. */
-  releaseClaim: (key: string) => request<Written>(`/api/issues/${encodeURIComponent(key)}/claim`, { method: 'DELETE' }),
+  releaseClaim: (key: string) => request<Written>(issuePath(key, '/claim'), { method: 'DELETE' }),
 
   /** A short-lived URL that shows one HTML demo in a sandboxed frame. */
   demoTicket: (attachment: string) => post<{ url: string; expires_at: number }>(`/api/attachments/${encodeURIComponent(attachment)}/ticket`),
@@ -281,12 +311,33 @@ export const api = {
   /** The human who answered takes it back, within ten minutes. */
   reopenRequest: (id: string) => post<Written>(`/api/requests/${encodeURIComponent(id)}/reopen`),
 
-  createInvite: () => post<{ url: string; code: string; expires_at: number }>('/api/invites'),
+  createInvite: () => post<{ url: string; code: string; expires_at: number }>(here('/api/invites')),
   invite: (code: string) => request<InviteInfo>(`/api/invites/${encodeURIComponent(code)}`, { quiet401: true }),
-  acceptInvite: (code: string, body: { name: string; email: string; password: string }) =>
-    request<Member>(`/api/invites/${encodeURIComponent(code)}/accept`, { method: 'POST', json: body, quiet401: true }),
-  createConnectCode: () => post<{ code: string; expires_at: number }>('/api/connect-codes'),
-  revokeMember: (id: string) => post<Written>(`/api/members/${encodeURIComponent(id)}/revoke`),
+  /** Without a body, whoever is signed in comes in with the account they have. */
+  acceptInvite: (code: string, body?: NewAccount) =>
+    request<Landed>(`/api/invites/${encodeURIComponent(code)}/accept`, { method: 'POST', json: body, quiet401: true }),
+  /** Whether anyone may make an account here. */
+  signupOpen: () => request<{ open: boolean }>('/api/signup', { quiet401: true }).then((r) => r.open),
+  signUp: (body: NewAccount) => request<Landed>('/api/signup', { method: 'POST', json: body, quiet401: true }),
+
+  workspaces: () => request<Workspace[]>('/api/workspaces'),
+  /** Every workspace of mine with what waits for me there. */
+  waiting: () => request<WorkspaceWaiting[]>('/api/me/workspaces'),
+  createWorkspace: (body: { name: string; slug: string }) => post<Written & { workspace: Workspace }>('/api/workspaces', body),
+  updateWorkspace: (slug: string, body: { name?: string; slug?: string }) => patch<Written & { workspace: Workspace }>(workspacePath(slug), body),
+  /** 204. Refused while it holds a shared project. */
+  deleteWorkspace: (slug: string) => request<void>(workspacePath(slug), { method: 'DELETE' }),
+  /** Undo a delete within ten minutes, by an owner of it. */
+  restoreWorkspace: (slug: string) => post<Written & { workspace: Workspace }>(workspacePath(slug, '/restore')),
+  setWorkspaceRole: (slug: string, id: string, role: WorkspaceRole) =>
+    patch<Written & { workspace: Workspace }>(workspacePath(slug, `/members/${encodeURIComponent(id)}`), { role }),
+  removeFromWorkspace: (slug: string, id: string) =>
+    request<Written>(workspacePath(slug, `/members/${encodeURIComponent(id)}`), { method: 'DELETE' }),
+  /** `to` is a slug. Work of people who are not in that workspace is unassigned. */
+  transferProject: (id: string, to: string) => post<Written & { project: Project }>(`/api/projects/${encodeURIComponent(id)}/transfer`, { to }),
+
+  createConnectCode: () => post<{ code: string; expires_at: number }>(here('/api/connect-codes')),
+  revokeMember: (id: string) => post<Written>(here(`/api/members/${encodeURIComponent(id)}/revoke`)),
   createPairingCode: () => post<PairingCode>('/api/devices/pairing-codes'),
   devices: () => request<{ devices: Device[] }>('/api/devices').then((r) => r.devices),
   revokeDevice: (id: string) => request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
