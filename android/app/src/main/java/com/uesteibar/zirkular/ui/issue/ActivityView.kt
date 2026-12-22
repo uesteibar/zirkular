@@ -129,6 +129,7 @@ fun ActivityView(
                         }
                     }
                     is ActivityItem.Request -> ctx.r.requests[item.requestId]?.let { RequestCard(it, ctx) }
+                    is ActivityItem.Bundle -> item.requestIds.forEach { id -> ctx.r.requests[id]?.let { RequestCard(it, ctx) } }
                 }
             }
         }

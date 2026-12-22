@@ -1,8 +1,10 @@
 package com.uesteibar.zirkular.ui.issue
 
+import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Kind
 import com.uesteibar.zirkular.replica.LogEvent
 import com.uesteibar.zirkular.replica.Mention
+import com.uesteibar.zirkular.ui.inbox.bundlesOf
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -46,6 +48,9 @@ sealed interface ActivityItem {
     data class Line(override val ev: LogEvent, val change: Change) : ActivityItem
     data class Comment(override val ev: LogEvent, val commentId: String) : ActivityItem
     data class Request(override val ev: LogEvent, val requestId: String) : ActivityItem
+
+    /** Requests asked together, oldest first, at the place of the first one. */
+    data class Bundle(override val ev: LogEvent, val requestIds: List<String>) : ActivityItem
 }
 
 private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
@@ -134,16 +139,22 @@ private fun claimChange(ev: LogEvent, previous: LogEvent?): Change? {
 
 /**
  * One entry per thing that happened, oldest first. [held] are files waiting for a comment that is not sent yet.
- * [viewed] is the issue being read, to word a link written from the other side.
+ * [viewed] is the issue being read, to word a link written from the other side. [requests] are those known, by id:
+ * the ones asked together become one item.
  */
-fun activityItems(rawHistory: List<LogEvent>, viewed: String?, held: Set<String>): List<ActivityItem> {
+fun activityItems(
+    rawHistory: List<LogEvent>,
+    viewed: String?,
+    held: Set<String>,
+    requests: Map<String, AgentRequest> = emptyMap(),
+): List<ActivityItem> {
     val history = foldTextEdits(rawHistory)
     val claims = history.filter { it.kind == Kind.ISSUE_CLAIMED || it.kind == Kind.ISSUE_RELEASED }
     val inComments = history
         .filter { it.kind == Kind.COMMENT_CREATED }
         .flatMap { ((it.fields["attachments"] as? JsonArray).orEmpty()).mapNotNull { a -> (a as? JsonPrimitive)?.contentOrNull } }
         .toSet()
-    return history.flatMap { ev ->
+    val items = history.flatMap { ev ->
         fun line(change: Change) = listOf<ActivityItem>(ActivityItem.Line(ev, change))
         when (ev.kind) {
             Kind.FILE_ADDED, Kind.FILE_RESTORED, Kind.FILE_REMOVED -> {
@@ -177,6 +188,21 @@ fun activityItems(rawHistory: List<LogEvent>, viewed: String?, held: Set<String>
             Kind.COMMENT_CREATED -> listOf(ActivityItem.Comment(ev, ev.fields.text("id").orEmpty()))
             Kind.REQUEST_CREATED -> listOf(ActivityItem.Request(ev, ev.fields.text("id").orEmpty()))
             else -> emptyList()
+        }
+    }
+    return foldBundles(items, requests)
+}
+
+/** Each bundle takes the place of its first request, so the inbox and the Activity group by one rule. */
+private fun foldBundles(items: List<ActivityItem>, requests: Map<String, AgentRequest>): List<ActivityItem> {
+    val asked = items.mapNotNull { (it as? ActivityItem.Request)?.let { i -> requests[i.requestId] } }
+    val bundleOf = bundlesOf(asked).flatMap { bundle -> bundle.map { it.id to bundle } }.toMap()
+    return items.mapNotNull { item ->
+        val bundle = (item as? ActivityItem.Request)?.let { bundleOf[it.requestId] }
+        when {
+            bundle == null -> item
+            bundle.first().id == item.requestId -> ActivityItem.Bundle(item.ev, bundle.map { it.id })
+            else -> null
         }
     }
 }

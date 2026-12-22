@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.issue
 
+import com.uesteibar.zirkular.replica.AgentRequest
+import com.uesteibar.zirkular.replica.Answer
 import com.uesteibar.zirkular.replica.Events
 import com.uesteibar.zirkular.replica.Kind
 import com.uesteibar.zirkular.replica.LogEvent
@@ -117,5 +119,93 @@ class ActivityTest {
         assertEquals(listOf(TimelineItem.Item(ActivityItem.Line(one, Change.Created)), TimelineItem.Mentioned(mention), TimelineItem.Item(ActivityItem.Line(two, Change.Paused))), oldest)
         val newest = timeline(activityItems(listOf(one, two), null, emptySet()), listOf(mention), newestFirst = true)
         assertEquals(oldest.reversed(), newest)
+    }
+
+    // Bundles: the cases of the web's `activity.test.ts`.
+
+    private fun asks(id: String, at: Long, to: String = "u1", state: String = AgentRequest.PENDING, answeredAt: Long? = null) = AgentRequest(
+        id = id,
+        issueKey = "ZIR-1",
+        from = "a1",
+        to = to,
+        title = id,
+        state = if (answeredAt == null) state else AgentRequest.ANSWERED,
+        answer = answeredAt?.let { Answer(words = "Yes", at = it, by = to) },
+        createdAt = at,
+    )
+
+    private fun asked(r: AgentRequest) =
+        e.ev(Kind.REQUEST_CREATED, """{"id":"${r.id}"}""", issueKey = "ZIR-1", actor = r.from).copy(at = r.createdAt)
+
+    private fun said(at: Long) =
+        e.ev(Kind.COMMENT_CREATED, """{"id":"c$at","body":""}""", issueKey = "ZIR-1").copy(at = at)
+
+    /** A bundle as the list of its requests, a request as its id, the rest as what they are. */
+    private fun shape(known: List<AgentRequest>, history: List<LogEvent> = known.map(::asked)): List<Any> =
+        activityItems(history, "ZIR-1", emptySet(), known.associateBy { it.id }).map {
+            when (it) {
+                is ActivityItem.Bundle -> it.requestIds
+                is ActivityItem.Request -> it.requestId
+                is ActivityItem.Comment -> "comment"
+                is ActivityItem.Line -> it.change
+            }
+        }
+
+    @Test
+    fun `requests open together are one item, at the place of the first one asked`() {
+        val rs = listOf(asks("a", 10), asks("b", 20), asks("c", 30))
+        assertEquals(
+            listOf("comment", listOf("a", "b", "c"), "comment"),
+            shape(rs, listOf(said(5)) + rs.map(::asked) + said(40)),
+        )
+    }
+
+    @Test
+    fun `a request asked alone, for someone else or not known stays a request`() {
+        assertEquals(listOf("a"), shape(listOf(asks("a", 10))))
+        assertEquals(listOf("a", "b"), shape(listOf(asks("a", 10), asks("b", 20, to = "u2"))))
+        val two = listOf(asks("a", 10), asks("b", 20))
+        assertEquals(listOf("a", "b"), shape(two.take(1), two.map(::asked)))
+        assertEquals(listOf("a", "b"), shape(emptyList(), two.map(::asked)))
+    }
+
+    @Test
+    fun `the rows of a bundle are oldest first, whatever the order of the events`() {
+        val rs = listOf(asks("a", 10), asks("b", 20))
+        assertEquals(listOf(listOf("a", "b")), shape(rs, rs.reversed().map(::asked)))
+    }
+
+    @Test
+    fun `a withdrawn request leaves the bundle and stays where it was asked`() {
+        val withdrawn = asks("b", 20, state = AgentRequest.WITHDRAWN)
+        assertEquals(listOf(listOf("a", "c"), "b"), shape(listOf(asks("a", 10), withdrawn, asks("c", 30))))
+        assertEquals(listOf("a", "b"), shape(listOf(asks("a", 10), withdrawn)))
+    }
+
+    @Test
+    fun `an answered bundle stays together, and a request answered before the next was asked does not join it`() {
+        assertEquals(listOf(listOf("a", "b")), shape(listOf(asks("a", 10, answeredAt = 50), asks("b", 20, answeredAt = 60))))
+        assertEquals(listOf("a", "b"), shape(listOf(asks("a", 10, answeredAt = 15), asks("b", 20))))
+    }
+
+    @Test
+    fun `an answer taken back reshapes the bundle from the data`() {
+        val before = listOf(asks("a", 10, answeredAt = 20), asks("b", 15, answeredAt = 50), asks("c", 30, answeredAt = 60))
+        assertEquals(listOf(listOf("a", "b", "c")), shape(before))
+        val reopened = e.ev(Kind.REQUEST_REOPENED, """{"id":"c"}""", issueKey = "ZIR-1").copy(at = 70)
+        assertEquals(
+            listOf("a", listOf("b", "c"), Change.Reopened("c")),
+            shape(before.take(2) + asks("c", 30), before.map(::asked) + reopened),
+        )
+    }
+
+    @Test
+    fun `a bundle takes the time of its first request among the mentions`() {
+        val rs = listOf(asks("a", 10), asks("b", 20))
+        val mention = Mention(from = "ZIR-3", to = "ZIR-1", commentId = null, actor = "u1", at = 15)
+        val placed = timeline(activityItems(rs.map(::asked), "ZIR-1", emptySet(), rs.associateBy { it.id }), listOf(mention), newestFirst = false)
+        assertEquals(2, placed.size)
+        assertEquals(listOf("a", "b"), ((placed[0] as TimelineItem.Item).item as ActivityItem.Bundle).requestIds)
+        assertEquals(TimelineItem.Mentioned(mention), placed[1])
     }
 }
