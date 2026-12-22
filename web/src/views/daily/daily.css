@@ -128,5 +128,6 @@
   .row.daily-row:not(.has-sub) .st-btn{grid-row:1;align-self:center;margin:0}
   .row.daily-row:not(.has-sub) .r-title{grid-row:1;align-self:center;padding-left:0}
   .row.daily-row:not(.has-sub) .av-btn,.row.daily-row:not(.has-sub) .calbtn{grid-row:1}
-  .drow.upcoming .r-title > .r-text{flex:0 1 auto}
+  /* The title gives up its full line and leaves room, so the repeat icon stays beside it, however long it is. */
+  .row.daily-row .r-title > .r-text:has(+ .d-rep){flex:0 1 auto;max-width:calc(100% - 21px)}
 }
