@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.push
 
+import com.uesteibar.zirkular.api.Workspace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -11,7 +12,8 @@ class NotificationRulesTest {
         alert: Boolean = true,
         kind: PushKind = PushKind.Mention,
         open: PushOpen = PushOpen.Issue(issue),
-    ) = PushMessage.Show(issue, "Ship push", count, alert, PushNewest(kind, "Tenex", "Look, @Ada"), open)
+        workspace: String? = null,
+    ) = PushMessage.Show(issue, "Ship push", count, alert, PushNewest(kind, "Tenex", "Look, @Ada"), open, workspace)
 
     @Test
     fun `title is the key and the issue title, text is who said what`() {
@@ -40,6 +42,32 @@ class NotificationRulesTest {
     }
 
     @Test
+    fun `the same key in two workspaces is two notifications, each opening its own`() {
+        val home = NotificationRules.specFor(show("ZIR-12", workspace = "home"))
+        val work = NotificationRules.specFor(show("ZIR-12", workspace = "work", open = PushOpen.Request("r_9f2")))
+
+        assertNotEquals(home.tag, work.tag)
+        assertNotEquals(home.id, work.id)
+        assertEquals("zirkular://w/home/issue/ZIR-12", home.link)
+        assertEquals("zirkular://w/work/request/r_9f2", work.link)
+        assertEquals(home.tag, NotificationRules.tagFor(PushMessage.Clear("ZIR-12", "home")))
+    }
+
+    @Test
+    fun `a notification says its workspace only when another one is open`() {
+        val home = Workspace("ws_1", "home", "Home")
+        val work = Workspace("ws_2", "work", "Work")
+        val mine = listOf(home, work)
+
+        assertEquals("Work", NotificationRules.otherWorkspace("work", open = home, mine))
+        assertEquals(null, NotificationRules.otherWorkspace("home", open = home, mine))
+        assertEquals(null, NotificationRules.otherWorkspace(null, open = home, mine))
+        // Joined since this phone last asked: the slug is all it knows.
+        assertEquals("lab", NotificationRules.otherWorkspace("lab", open = home, mine))
+        assertEquals("Work", NotificationRules.specFor(show(workspace = "work"), from = "Work").workspace)
+    }
+
+    @Test
     fun `the kind of the newest item picks the channel`() {
         assertEquals(PushChannel.Requests, NotificationRules.specFor(show(kind = PushKind.Request)).channel)
         assertEquals(PushChannel.Mentions, NotificationRules.specFor(show(kind = PushKind.Mention)).channel)
@@ -57,8 +85,7 @@ class NotificationRulesTest {
 
     @Test
     fun `a tap opens the issue or the request through a link the app already handles`() {
-        assertEquals("zirkular://issue/ZIR-12", NotificationRules.linkFor(PushOpen.Issue("ZIR-12")))
-        assertEquals("zirkular://request/r_9f2", NotificationRules.linkFor(PushOpen.Request("r_9f2")))
+        assertEquals("zirkular://issue/ZIR-12", NotificationRules.specFor(show("ZIR-12")).link)
         assertEquals("zirkular://request/r_9f2", NotificationRules.specFor(show(count = 1, kind = PushKind.Request, open = PushOpen.Request("r_9f2"))).link)
     }
 

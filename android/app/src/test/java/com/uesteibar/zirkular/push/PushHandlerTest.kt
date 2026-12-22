@@ -30,8 +30,8 @@ class PushHandlerTest {
     private val handler by lazy {
         PushHandler(store, object : PushNotifications {
             override fun show(spec: NotificationSpec) { shown += spec }
-            override fun clear(issue: String) { cleared += issue }
-        })
+            override fun clear(tag: String) { cleared += tag }
+        }, otherWorkspace = { slug -> "Work".takeIf { slug == "work" } })
     }
 
     @After
@@ -52,6 +52,18 @@ class PushHandlerTest {
         assertEquals("ZIR-12 Ship push", shown.single().title)
         assertEquals("Tenex: Approve? · 2 new", shown.single().text)
         assertEquals("zirkular://request/r_9f2", shown.single().link)
+    }
+
+    @Test
+    fun `a push from another workspace carries its name, and its clear finds it again`() = runBlocking {
+        on()
+
+        handler.handle(WebPushSender.encryptBase64Url(keys, show.replace("\"title\"", "\"workspace\":\"work\",\"title\"")))
+        handler.handle(WebPushSender.encryptBase64Url(keys, """{"v":1,"type":"clear","issue":"ZIR-12","workspace":"work"}"""))
+
+        assertEquals("Work", shown.single().workspace)
+        assertEquals("zirkular://w/work/request/r_9f2", shown.single().link)
+        assertEquals(listOf(shown.single().tag), cleared)
     }
 
     @Test

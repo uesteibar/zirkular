@@ -23,7 +23,7 @@ sealed interface PushOpen {
     data class Request(val id: String) : PushOpen
 }
 
-/** A decoded push (wire section 4). */
+/** A decoded push (wire section 4). `workspace` is the slug; a server from before workspaces names none. */
 sealed interface PushMessage {
     data class Show(
         val issue: String,
@@ -32,9 +32,10 @@ sealed interface PushMessage {
         val alert: Boolean,
         val newest: PushNewest,
         val open: PushOpen,
+        val workspace: String? = null,
     ) : PushMessage
 
-    data class Clear(val issue: String) : PushMessage
+    data class Clear(val issue: String, val workspace: String? = null) : PushMessage
 }
 
 object PushPayload {
@@ -48,7 +49,7 @@ object PushPayload {
         if (root.int("v") != VERSION) return null
         return when (root.text("type")) {
             TYPE_SHOW -> show(root)
-            TYPE_CLEAR -> root.text("issue")?.let { PushMessage.Clear(it) }
+            TYPE_CLEAR -> root.text("issue")?.let { PushMessage.Clear(it, root.text("workspace")) }
             else -> null
         }
     }
@@ -66,6 +67,7 @@ object PushPayload {
             open = open?.text("request")?.let { PushOpen.Request(it) }
                 ?: open?.text("issue")?.let { PushOpen.Issue(it) }
                 ?: return null,
+            workspace = root.text("workspace"),
         )
     }
 

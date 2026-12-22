@@ -42,6 +42,18 @@ class PushPayloadTest {
     }
 
     @Test
+    fun `a payload names its workspace when the server knows more than one`() {
+        val inHome = show.replace("\"title\"", "\"workspace\":\"home\",\"title\"")
+
+        assertEquals("home", (PushPayload.parse(inHome) as PushMessage.Show).workspace)
+        assertNull((PushPayload.parse(show) as PushMessage.Show).workspace)
+        assertEquals(
+            PushMessage.Clear("ZIR-12", "home"),
+            PushPayload.parse("""{"v":1,"type":"clear","issue":"ZIR-12","workspace":"home"}"""),
+        )
+    }
+
+    @Test
     fun `an unknown version or type shows nothing`() {
         assertNull(PushPayload.parse(show.replace("\"v\":1", "\"v\":2")))
         assertNull(PushPayload.parse(show.replace("\"show\"", "\"badge\"")))

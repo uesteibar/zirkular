@@ -25,9 +25,7 @@ import kotlinx.coroutines.launch
 fun AppRoot(app: ZirkularApp) {
     val state by app.sessions.state.collectAsStateWithLifecycle()
     val link by app.pendingLink.collectAsStateWithLifecycle()
-    val issueLink by app.pendingIssue.collectAsStateWithLifecycle()
-    val shellLink by app.pendingShellLink.collectAsStateWithLifecycle()
-    val requestLink by app.pendingRequest.collectAsStateWithLifecycle()
+    val pageLink by app.links.pending.collectAsStateWithLifecycle()
     ZkOverlayHost {
         Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
             when (val s = state) {
@@ -60,13 +58,10 @@ fun AppRoot(app: ZirkularApp) {
                             onPersistShowSubIssues = app::persistShowSubIssues,
                             onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
                             onSignOut = { app.scope.launch { app.sessions.signOut() } },
-                            openIssue = issueLink,
-                            onIssueOpened = { app.pendingIssue.value = null },
-                            openLink = shellLink,
-                            onLinkOpened = { app.pendingShellLink.value = null },
+                            // The shell of the workspace being left must not take a link into the next one.
+                            openLink = pageLink?.takeIf { it.workspace == null || it.workspace == s.session.workspace?.slug },
+                            onLinkOpened = app.links::taken,
                             notices = app.notices,
-                            openRequest = requestLink,
-                            onRequestOpened = { app.pendingRequest.value = null },
                         )
                     }
                     PairLinkSheet(links)

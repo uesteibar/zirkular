@@ -130,13 +130,9 @@ fun Shell(
     onPersistLayout: (String, ProjectLayout) -> Unit = { _, _ -> },
     savedShowSubIssues: StateFlow<Boolean> = remember { MutableStateFlow(true) },
     onPersistShowSubIssues: (Boolean) -> Unit = {},
-    openIssue: String? = null,
-    onIssueOpened: () -> Unit = {},
-    openLink: ShellLink? = null,
+    openLink: AppLink? = null,
     onLinkOpened: () -> Unit = {},
     notices: Flow<String> = emptyFlow(),
-    openRequest: String? = null,
-    onRequestOpened: () -> Unit = {},
 ) {
     val nav = rememberNavController()
     val uri = LocalUriHandler.current
@@ -242,19 +238,25 @@ fun Shell(
     fun open(route: String) {
         runCatching { nav.navigate(route) }.onFailure { toastState.show("That page is not ready yet") }
     }
-    LaunchedEffect(openIssue) {
-        if (openIssue != null) {
-            open(issueRoute(openIssue))
-            onIssueOpened()
+    fun open(screen: ShellLink) {
+        if (screen == ShellLink.NewIssue) {
+            newIssue = NewIssueOrigin()
+            return
         }
-    }
-    LaunchedEffect(openLink) {
-        val link = openLink ?: return@LaunchedEffect
         val today = LocalDate.now()
         nav.goTo(Place.MyIssues)
         listsUi.selectLayout(MY_SCOPE, ProjectLayout.Daily)
         listsUi.selectDailyDay(MY_SCOPE, today)
-        if (link == ShellLink.NewIssueToday) newIssue = NewIssueOrigin(onMyIssues = true, dueDate = isoDay(today))
+        if (screen == ShellLink.NewIssueToday) newIssue = NewIssueOrigin(onMyIssues = true, dueDate = isoDay(today))
+    }
+    LaunchedEffect(openLink) {
+        when (val target = (openLink ?: return@LaunchedEffect).target) {
+            is LinkTarget.Issue -> open(issueRoute(target.key))
+            is LinkTarget.Request -> open("request/${Uri.encode(target.id)}")
+            is LinkTarget.Screen -> open(target.screen)
+            is LinkTarget.NotAMember -> toastState.show("You are not in the workspace ${target.slug}")
+            LinkTarget.Workspace -> Unit
+        }
         onLinkOpened()
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -264,12 +266,7 @@ fun Shell(
         }
     }
 
-    LaunchedEffect(openRequest) {
-        if (openRequest != null) {
-            open("request/${Uri.encode(openRequest)}")
-            onRequestOpened()
-        }
-    }
+
 
     Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
         Column(Modifier.fillMaxSize()) {

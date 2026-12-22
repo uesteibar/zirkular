@@ -6,11 +6,13 @@ import com.google.firebase.FirebaseOptions
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
 import com.uesteibar.zirkular.session.SessionRepository
+import com.uesteibar.zirkular.session.SessionState
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 
 /** Push on this phone: its config, keys, registration and notifications, made by hand like the app's other objects. */
@@ -39,7 +41,13 @@ class PushHub(
         )
     }
 
-    val handler: PushHandler by lazy { PushHandler(store, notifier) }
+    val handler: PushHandler by lazy {
+        PushHandler(store, notifier) { slug ->
+            // A push can be what starts the app, before the stored session is read.
+            val session = (sessions.state.first { it !is SessionState.Loading } as? SessionState.SignedIn)?.session
+            NotificationRules.otherWorkspace(slug, session?.workspace, session?.workspaces.orEmpty())
+        }
+    }
 
     /** Starts Firebase from this build's own values. Nothing is read from a file the app ships with. */
     fun initFirebase() {

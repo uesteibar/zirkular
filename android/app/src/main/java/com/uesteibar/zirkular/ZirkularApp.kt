@@ -26,7 +26,7 @@ import com.uesteibar.zirkular.session.WaitingStore
 import com.uesteibar.zirkular.session.layoutPrefKey
 import com.uesteibar.zirkular.session.sanitizeLayoutForPage
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
-import com.uesteibar.zirkular.ui.shell.ShellLink
+import com.uesteibar.zirkular.ui.shell.LinkDesk
 import com.uesteibar.zirkular.widget.TodayWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,18 +108,13 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     /** The text of a `zirkular://pair` link that opened the app, until Connect takes it. */
     val pendingLink = MutableStateFlow<String?>(null)
 
-    /** The key of an issue a `zirkular://issue/KEY` link asks for, until the shell opens it. */
-    val pendingIssue = MutableStateFlow<String?>(null)
-
-    /** The screen a widget's `zirkular://daily` or `zirkular://new-issue` link asks for, until the shell opens it. */
-    val pendingShellLink = MutableStateFlow<ShellLink?>(null)
+    /** The links to a page of the app: from a notification, a widget, the app icon or another app. */
+    val links: LinkDesk by lazy { LinkDesk(sessions.state, sessions::openWorkspace, scope) }
 
     /** Messages from writes made outside any screen (a widget's check), shown as a toast while the app is in front. */
     val notices = MutableSharedFlow<String>(extraBufferCapacity = NOTICE_BUFFER)
 
     val todayWidgets: TodayWidgets by lazy { TodayWidgets(this) }
-    /** The id of a request a `zirkular://request/ID` link asks for, until the shell opens it. */
-    val pendingRequest = MutableStateFlow<String?>(null)
 
     override fun onCreate() {
         super.onCreate()

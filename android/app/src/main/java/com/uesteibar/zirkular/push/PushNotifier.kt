@@ -13,8 +13,8 @@ import com.uesteibar.zirkular.MainActivity
 import com.uesteibar.zirkular.R
 
 /**
- * The phone's notifications for pushes: one per issue, tagged with its key, all under one summary. A tap opens
- * the issue or its request through the app's own `zirkular://` links.
+ * The phone's notifications for pushes: one per issue, tagged with its workspace and key, all under one summary.
+ * A tap opens the issue or its request, in its workspace, through the app's own `zirkular://` links.
  */
 class PushNotifier(private val context: Context) : PushNotifications {
     private val manager = NotificationManagerCompat.from(context)
@@ -38,6 +38,7 @@ class PushNotifier(private val context: Context) : PushNotifications {
             .setSmallIcon(R.drawable.ic_stat_zirkular)
             .setContentTitle(spec.title)
             .setContentText(spec.text)
+            .setSubText(spec.workspace)
             .setStyle(NotificationCompat.BigTextStyle().bigText(spec.text))
             .setContentIntent(open(spec))
             .setAutoCancel(true)
@@ -54,9 +55,9 @@ class PushNotifier(private val context: Context) : PushNotifications {
     }
 
     @SuppressLint("MissingPermission")
-    override fun clear(issue: String) {
-        manager.cancel(issue, NotificationRules.idFor(issue))
-        val left = NotificationRules.remainingAfterClear(issuesUp(), issue)
+    override fun clear(tag: String) {
+        manager.cancel(tag, NotificationRules.idFor(tag))
+        val left = NotificationRules.remainingAfterClear(issuesUp(), tag)
         if (NotificationRules.summaryNeeded(left)) postSummary(left, PushChannel.Mentions) else manager.cancel(NotificationRules.SUMMARY_ID)
     }
 
@@ -79,7 +80,7 @@ class PushNotifier(private val context: Context) : PushNotifications {
         manager.notify(NotificationRules.SUMMARY_ID, summary)
     }
 
-    /** The issue keys that have a notification up now: tagged ones, not the summary. */
+    /** The tags of the issues that have a notification up now: the summary has none. */
     private fun issuesUp(): List<String> =
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .activeNotifications.mapNotNull { it.tag }
