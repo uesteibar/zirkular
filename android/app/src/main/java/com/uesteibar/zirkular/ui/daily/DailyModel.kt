@@ -138,14 +138,17 @@ fun dailyHeaderSubtitle(day: LocalDate, today: LocalDate): String? = when {
     else -> null
 }
 
-/** Chip label for New Issue sheet ("Due Today", "Due Tomorrow", "Due Dec 23", "Due Dec 23, 15:00"). */
-fun newIssueDueChipLabel(due: Due, today: LocalDate): String = "Due ${nearDueLabel(due, today)}"
+/** Chip label for New Issue sheet ("Due Today", "Due Tomorrow, 15:00", "Due Dec 23", "Due Dec 23, 15:00"). */
+fun newIssueDueChipLabel(due: Due, today: LocalDate): String =
+    listOfNotNull("Due ${nearDayLabel(due.day, today)}", due.time).joinToString(", ")
 
-/** A day alone by its name when it has one ("Yesterday"), else as everywhere ("Dec 19", "Dec 19, 15:00"). */
-private fun nearDueLabel(due: Due, today: LocalDate): String {
-    val day = if (due.time == null) runCatching { LocalDate.parse(due.day) }.getOrNull() else null
-    return day?.let { relativeDayLabel(it, today) } ?: dueLabel(due, today)
-}
+/** A day by its name when it has one ("Yesterday"), else its date ("Dec 19"). */
+private fun nearDayLabel(day: String, today: LocalDate): String =
+    runCatching { LocalDate.parse(day) }.getOrNull()?.let { relativeDayLabel(it, today) } ?: dueLabel(day, today)
+
+/** An overdue day alone by its name when it has one, with a time as everywhere ("Dec 19, 15:00"). */
+private fun overdueLabel(due: Due, today: LocalDate): String =
+    if (due.time == null) nearDayLabel(due.day, today) else dueLabel(due, today)
 
 /** What a Daily row says of its due date at its end, [late] in the strong style. */
 data class DailyDue(val label: String, val late: Boolean)
@@ -153,7 +156,7 @@ data class DailyDue(val label: String, val late: Boolean)
 /** The page says the day, so a row says its time. The Overdue group holds other days, so there it says the day too ([withDay]). */
 fun dailyDue(issue: Issue, now: ZonedDateTime, withDay: Boolean = false): DailyDue? {
     val due = dueOf(issue, now.zone) ?: return null
-    val label = if (withDay) nearDueLabel(due, now.toLocalDate()) else due.time
+    val label = if (withDay) overdueLabel(due, now.toLocalDate()) else due.time
     return label?.let { DailyDue(it, late = isOverdue(issue, now)) }
 }
 

@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.ui.daily
 
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
@@ -331,6 +332,15 @@ class DailyModelTest {
         val day = buildDailyDayContent(listOf(passed, yesterday), replica, me.id, today, today, DailyGrouping.None, showDone = false, zone = madrid)
         assertEquals(listOf("ME-2"), day.overdue.map { it.key })
         assertEquals(listOf("ME-1"), day.groups.single().issues.map { it.key })
+    }
+
+    @Test
+    fun `the new issue's chip names a near day, with a time too`() {
+        assertEquals("Due Today", newIssueDueChipLabel(Due("2026-12-21"), today))
+        assertEquals("Due Today, 15:00", newIssueDueChipLabel(Due("2026-12-21", "15:00"), today))
+        assertEquals("Due Tomorrow, 09:00", newIssueDueChipLabel(Due("2026-12-22", "09:00"), today))
+        assertEquals("Due Dec 24, 15:00", newIssueDueChipLabel(Due("2026-12-24", "15:00"), today))
+        assertEquals("Due Jan 5, 2027, 15:00", newIssueDueChipLabel(Due("2027-01-05", "15:00"), today))
     }
 
     @Test
