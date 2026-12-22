@@ -234,6 +234,12 @@ Rules that no change may break. Each law has a property test in
     Something new from someone else shows. Their own actions never do, and
     agents get no pushes. Quiet hours hold a push and never drop it: when the
     window ends, every issue that still has something new open shows once.
+    A notification already up says how many items there are, which is the
+    newest and which workspace they are in. When that stops being true, its
+    push is replaced without a sound; during quiet hours it waits for them to
+    end, and nothing is sent if it is true again by then. It stays as it is
+    when only their own doing is left, and a kind switched on or off says
+    nothing by itself.
     Once nothing is open on an issue, because it was read, answered or
     archived anywhere, the last push there is a `clear`, quiet hours or not.
     When its project goes to another workspace (law 34), whoever still sees the

@@ -40,6 +40,7 @@ use zirkular::pulse::{compose, Ask, Board, Since};
 use zirkular::push::payload::{Message, Open};
 use zirkular::push::{notify, quiet};
 use zirkular::store::{IssueFilter, Snapshot, SqliteStore, Store, Tx, Viewer};
+use zirkular::workspace::FIRST_SLUG;
 use zirkular::Error;
 
 const CASES: u32 = 256;
@@ -1212,6 +1213,55 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
     (any::<bool>(), random).prop_map(|(with_setup, mut steps)| {
         if with_setup {
             steps.splice(0..0, setup());
+        }
+        steps
+    })
+}
+
+/// Quiet hours on or off for a human (every run's clock is inside the
+/// default window), and answers given and taken back.
+fn overnight_step() -> impl Strategy<Value = Step> {
+    let quiet = any::<bool>().prop_map(|on| CommandSpec::UpdateNotifications {
+        patch: NotificationsPatch {
+            quiet: Some(QuietPatch {
+                enabled: Some(on),
+                ..QuietPatch::default()
+            }),
+            ..NotificationsPatch::default()
+        },
+        as_human: true,
+    });
+    let answer =
+        (0..3usize, answer_spec()).prop_map(|(request, answer)| CommandSpec::AnswerRequest {
+            request,
+            as_addressee: true,
+            answer,
+        });
+    let take_back = (0..3usize).prop_map(|request| CommandSpec::ReopenRequest {
+        request,
+        as_answerer: true,
+    });
+    prop_oneof![3 => quiet, 3 => answer, 1 => take_back].prop_map(|command| Step {
+        actor: ActorSpec::Member(0),
+        command,
+    })
+}
+
+/// `steps`, half the time with the setup's requests and overnight steps
+/// among them, so that what is up changes while quiet hours hold.
+fn push_steps() -> impl Strategy<Value = Vec<Step>> {
+    let overnight = prop::collection::vec((any::<prop::sample::Index>(), overnight_step()), 1..12);
+    (steps(), prop::option::of(overnight)).prop_map(|(mut steps, overnight)| {
+        let Some(overnight) = overnight else {
+            return steps;
+        };
+        // A run that already began with the setup gets it twice: the second
+        // only adds more of the same.
+        let after_setup = setup().len();
+        steps.splice(0..0, setup());
+        for (at, step) in overnight {
+            let at = after_setup + at.index(steps.len() - after_setup + 1);
+            steps.insert(at, step);
         }
         steps
     })
@@ -4056,9 +4106,11 @@ proptest! {
     /// Law 28. Pushes: a push reaches a human only for what their Inbox or
     /// Needs you shows, one per issue; quiet hours hold it and never drop it;
     /// once nothing is open on the issue, the last push there is a clear. A
-    /// stream that opens is told what is up, and shown again only that.
+    /// stream that opens is told what is up, and shown again only that. Where
+    /// no quiet hours hold, what is up says what is open, and no silent show
+    /// repeats it.
     #[test]
-    fn law_28_pushes(steps in steps()) {
+    fn law_28_pushes(steps in push_steps()) {
         let mut pushes = Pushes::default();
         let mut failure: Option<String> = None;
         let store = run(&steps, |store, o| {
@@ -5039,6 +5091,9 @@ struct Pushes {
     last: BTreeMap<(String, String), Message>,
     /// The newest item the last `show` per human and issue was for.
     shown: BTreeMap<(String, String), i64>,
+    /// The kinds each human had switched on when the notifier last had a
+    /// reason to look at the issue: switching one says nothing by itself.
+    looked: BTreeMap<(String, String), [bool; 3]>,
 }
 
 impl Pushes {
@@ -5131,6 +5186,15 @@ impl Pushes {
                     if items.iter().all(|i| i.by == member) {
                         return Err(format!("showed {member} their own doing on {issue}"));
                     }
+                    if !show.alert
+                        && matches!(self.last.get(&pair), Some(Message::Show(up))
+                            if (up.count, &up.workspace) == (show.count, &show.workspace))
+                        && self.shown.get(&pair) == items.last().map(|i| &i.seq)
+                    {
+                        return Err(format!(
+                            "showed {member} what is already up on {issue}, silently"
+                        ));
+                    }
                     self.due.remove(&pair);
                     self.shown
                         .insert(pair.clone(), items.last().map_or(0, |i| i.seq));
@@ -5159,11 +5223,62 @@ impl Pushes {
                 return Err(format!("left {issue} up for {member} with nothing open"));
             }
         }
+        self.says_what_is_open(&log, &humans, now, wanted)?;
         for (member, settings) in &humans {
             let held = quiet::holds(&settings.quiet, now);
             self.reopened(store, member, held, now, |issue| wanted(member, issue))?;
         }
         self.through = head;
+        Ok(())
+    }
+
+    /// Where no quiet hours hold, every notification up says what is open:
+    /// how many, which is newest and in which workspace. Two are left as they
+    /// are: one with nothing left but the human's own doing, which no push
+    /// shows, and one of a human who switched a kind since anything happened
+    /// on its issue, which a switch alone does not update.
+    fn says_what_is_open(
+        &mut self,
+        log: &[Event],
+        humans: &BTreeMap<&str, NotificationSettings>,
+        now: i64,
+        wanted: impl Fn(&str, &str) -> Vec<Opened>,
+    ) -> Result<(), String> {
+        for ((member, issue), message) in &self.last {
+            let (Message::Show(show), Some(settings)) = (message, humans.get(member.as_str()))
+            else {
+                continue;
+            };
+            let pair = (member.clone(), issue.clone());
+            let switches = [settings.requests, settings.mentions, settings.replies];
+            let happened = log.iter().filter(|e| e.seq > self.through).any(|e| {
+                if e.kind == events::INBOX_MARKED {
+                    let marks = e.payload["marks"].as_array().unwrap();
+                    return e.actor == *member
+                        && marks.iter().any(|m| m["issue_key"] == issue.as_str());
+                }
+                match &e.issue_key {
+                    Some(key) => key == issue,
+                    None => e.kind != events::NOTIFICATIONS_UPDATED,
+                }
+            });
+            if happened || !self.looked.contains_key(&pair) {
+                self.looked.insert(pair.clone(), switches);
+            }
+            let items = wanted(member, issue);
+            let says = show.count == items.len()
+                && show.workspace == FIRST_SLUG
+                && self.shown.get(&pair) == items.last().map(|i| &i.seq);
+            let own = items.iter().all(|i| i.by == *member);
+            if says || own || self.looked[&pair] != switches {
+                continue;
+            }
+            if !quiet::holds(&settings.quiet, now) {
+                return Err(format!(
+                    "left {issue} up for {member} saying {show:?}, with {items:?} open"
+                ));
+            }
+        }
         Ok(())
     }
 
