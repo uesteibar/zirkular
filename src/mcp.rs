@@ -143,7 +143,7 @@ struct PulseArgs {
     since: Option<SinceArg>,
     /// Only these projects, by key (`ZIR`) or id. Leave out for all of them.
     projects: Option<Vec<String>>,
-    /// Only what these members did: ids from `members` in `get_workspace`, or `me`. Leave out for everyone.
+    /// For "what did X do": only what these members did, ids from `members` in `get_workspace`, or `me`. Leave out for everyone.
     members: Option<Vec<String>>,
     /// The IANA time zone of the clock times in the text, like `Europe/Madrid`. Leave out for yours.
     tz: Option<String>,
@@ -1033,7 +1033,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "What happened in one project, your own actions included: `{events, next}`, oldest first. For what is addressed to you, use `get_feed`. While a page is full, call again with `after: next`.",
+        description = "The raw event log of one project, not a summary of who did what (`get_pulse`): `{events, next}`, oldest first, your own actions included. Addressed to you: `get_feed`. While a page is full, call again with `after: next`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_project_feed(
@@ -1058,7 +1058,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "What happened, and is anything blocked? Summary of a period (default: last 24h): finished, who worked on what, blockers, who was quiet. Narrow with `projects`, `members`. Raw events of a project: `get_project_feed`. Addressed to you: `get_feed`.",
+        description = "What did each person or agent work on, and is anything blocked? Summary of a period (default: last 24h): finished, blockers, who was quiet. Narrow with `projects`, `members`. Raw events of a project: `get_project_feed`. Addressed to you: `get_feed`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_pulse(
