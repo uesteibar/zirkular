@@ -128,6 +128,8 @@ pub struct Choices {
     /// What picking no project and no member counts, under the other filter.
     pub all_projects: usize,
     pub everyone: usize,
+    /// The words for every member, as the headline says them, to label that row.
+    pub everyone_label: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -414,6 +416,14 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
         })
         .collect();
 
+    // The words for every member. What is picked does not change them.
+    let others: Vec<&Member> = board
+        .members
+        .iter()
+        .filter(|m| m.id != reader.id && (m.revoked_at.is_none() || has_said(m)))
+        .collect();
+    let everyone = everyone_words(reader, &others);
+
     let headline = {
         let said: Vec<String> = finished
             .iter()
@@ -425,7 +435,7 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
                 .iter()
                 .map(|m| if m.id == reader.id { "you" } else { &m.name })
                 .collect(),
-            "everyone",
+            &everyone,
             "member",
         );
         let which = named(
@@ -447,7 +457,11 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
             } else {
                 Piece::issues(count(said.len(), "issue"), said)
             },
-            Piece::text(" in "),
+            Piece::text(if view.in_projects.is_empty() {
+                " across "
+            } else {
+                " in "
+            }),
             Piece::slot(Slot::Projects, which),
         ];
         pieces.extend(headline_rest(&view, &decisions, &wanted, &blocked));
@@ -487,6 +501,7 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
             .collect(),
         all_projects: all_finished.iter().filter(|f| wanted(&f.by.id)).count(),
         everyone: finished.len(),
+        everyone_label: capital(&everyone),
     };
 
     let mut periods = Vec::new();
@@ -569,6 +584,23 @@ fn finished<'a>(view: &View<'a>, board: &Board, in_period: &[&Event]) -> Vec<Fin
             })
         })
         .collect()
+}
+
+/// Every member in words, from who there is besides the reader.
+fn everyone_words(reader: &Member, others: &[&Member]) -> String {
+    if let [other] = others {
+        return format!("you and {}", other.name);
+    }
+    let humans: Vec<&&Member> = others.iter().filter(|m| m.kind == Kind::Human).collect();
+    let reader_is_human = reader.kind == Kind::Human;
+    let agents = others.len() - humans.len() + usize::from(!reader_is_human);
+    match (reader_is_human, humans.as_slice(), agents) {
+        _ if others.is_empty() => "you".to_string(),
+        (true, [], 2..) => "you and your agents".to_string(),
+        (true, [_, ..], 1..) | (false, [_, _, ..], _) => "humans and agents".to_string(),
+        (false, [one], 2..) => format!("{} and the agents", one.name),
+        _ => "everyone".to_string(),
+    }
 }
 
 /// A filter in words: all of them, one or two by name, else how many.

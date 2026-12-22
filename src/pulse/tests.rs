@@ -297,7 +297,7 @@ fn the_headline_counts_what_was_finished_and_what_is_waiting_and_blocked() {
     let pulse = w.ask().get();
     assert_eq!(
         pulse.headline.text,
-        "In the last 24 hours, everyone finished 3 issues in all projects. \
+        "In the last 24 hours, humans and agents finished 3 issues across all projects. \
          1 decision is waiting for you and 1 issue is blocked."
     );
     let finished = &pulse.headline.pieces[5];
@@ -327,7 +327,7 @@ fn an_empty_workspace_is_a_normal_answer() {
     let pulse = World::new().ask().get();
     assert_eq!(
         pulse.headline.text,
-        "In the last 24 hours, everyone finished no issues in all projects."
+        "In the last 24 hours, humans and agents finished no issues across all projects."
     );
     assert!(pulse.members.is_empty());
     assert!(pulse.needs_you.is_empty());
@@ -353,7 +353,7 @@ fn one_of_a_thing_is_said_in_the_singular() {
     w.decision("r2", "WEB-3", LARK, ROBIN, "And?");
     assert_eq!(
         w.ask().headline(),
-        "In the last 24 hours, everyone finished 1 issue in all projects. \
+        "In the last 24 hours, humans and agents finished 1 issue across all projects. \
          2 decisions are waiting for you and 2 issues are blocked."
     );
 }
@@ -469,6 +469,77 @@ fn what_does_not_prove_work_is_not_activity() {
 }
 
 #[test]
+fn with_no_member_picked_the_words_say_who_there_is() {
+    const BEA: (&str, Kind) = ("bea", Kind::Human);
+    const TERN: (&str, Kind) = ("tern", Kind::Agent);
+    const R: (&str, Kind) = (ROBIN, Kind::Human);
+    const A: (&str, Kind) = (ANA, Kind::Human);
+    const L: (&str, Kind) = (LARK, Kind::Agent);
+    const W: (&str, Kind) = (WREN, Kind::Agent);
+    let cases: &[(&str, &[(&str, Kind)], &str)] = &[
+        (ROBIN, &[R], "you"),
+        (ROBIN, &[R, A], "you and Ana"),
+        (ROBIN, &[R, L], "you and Lark"),
+        (ROBIN, &[R, L, W], "you and your agents"),
+        (ROBIN, &[R, A, L], "humans and agents"),
+        (ROBIN, &[R, A, L, W], "humans and agents"),
+        (ROBIN, &[R, A, BEA], "everyone"),
+        (LARK, &[L], "you"),
+        (LARK, &[R, L], "you and Robin"),
+        (LARK, &[R, L, W], "Robin and the agents"),
+        (LARK, &[R, A, L], "humans and agents"),
+        (LARK, &[L, W, TERN], "everyone"),
+    ];
+    for (reader, there, words) in cases {
+        let mut w = World::new();
+        let like = w.board.members[0].clone();
+        w.board.members = there
+            .iter()
+            .map(|(id, kind)| Member {
+                id: id.to_string(),
+                name: capital(id),
+                kind: *kind,
+                ..like.clone()
+            })
+            .collect();
+        let pulse = w.ask().by(reader).get();
+        let case = format!("{reader} of {there:?}");
+        assert_eq!(
+            pulse.headline.text,
+            format!("In the last 24 hours, {words} finished no issues across all projects."),
+            "{case}"
+        );
+        assert_eq!(pulse.choices.everyone_label, capital(words), "{case}");
+    }
+}
+
+#[test]
+fn two_names_are_said_whole_when_they_are_all_there_is() {
+    let mut w = World::new();
+    w.board.members.truncate(2);
+    w.board.members[1].name = "Lark the longest name there is".to_string();
+    assert_eq!(
+        w.ask().get().choices.everyone_label,
+        "You and Lark the longest name there is"
+    );
+}
+
+#[test]
+fn whoever_left_counts_in_the_words_only_with_something_in_the_period() {
+    let mut w = World::new();
+    w.board.members[3].revoked_at = Some(NOW - HOUR);
+    let label = |w: &World| w.ask().members(&[ANA]).get().choices.everyone_label;
+    // Picked in the filter and no more: the words do not depend on the picks.
+    assert_eq!(label(&w), "You and your agents");
+
+    w.done("APP-1", "Icons", ANA, NOW - 3 * HOUR, NOW - 2 * HOUR);
+    assert_eq!(label(&w), "Humans and agents");
+    // Nothing of theirs under the projects filter.
+    let elsewhere = w.ask().projects(&["WEB"]).get();
+    assert_eq!(elsewhere.choices.everyone_label, "You and your agents");
+}
+
+#[test]
 fn a_member_filter_reads_as_one_name_two_names_or_a_count() {
     let mut w = a_day();
     let said = |w: &World, members: &[&str]| {
@@ -476,7 +547,7 @@ fn a_member_filter_reads_as_one_name_two_names_or_a_count() {
         let who = text.split(", ").nth(1).unwrap();
         who.split(" finished").next().unwrap().to_string()
     };
-    assert_eq!(said(&w, &[]), "everyone");
+    assert_eq!(said(&w, &[]), "humans and agents");
     assert_eq!(said(&w, &[LARK]), "Lark");
     assert_eq!(said(&w, &["me"]), "you");
     assert_eq!(said(&w, &[ROBIN]), "you");
@@ -500,7 +571,8 @@ fn a_project_filter_reads_as_one_name_two_names_or_a_count() {
     });
     let said = |w: &World, projects: &[&str]| {
         let text = w.ask().projects(projects).headline();
-        let which = text.split(" in ").last().unwrap();
+        let across = text.split(" across ").nth(1);
+        let which = across.unwrap_or_else(|| text.split(" in ").last().unwrap());
         which.trim_end_matches('.').to_string()
     };
     assert_eq!(said(&w, &[]), "all projects");
@@ -632,7 +704,7 @@ fn since_you_left_starts_at_that_time_and_is_offered_only_then() {
     assert_eq!(pulse.period.text, "you left at 08:30");
     assert_eq!(
         pulse.headline.text,
-        "Since you left at 08:30, everyone finished 2 issues in all projects."
+        "Since you left at 08:30, humans and agents finished 2 issues across all projects."
     );
     assert_eq!(pulse.periods[0].text, "Since you left at 08:30");
     let offered: Vec<&str> = pulse.periods.iter().map(|p| p.id.as_str()).collect();

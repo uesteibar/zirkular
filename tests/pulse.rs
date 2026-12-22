@@ -213,8 +213,9 @@ async fn pulse_says_what_was_finished_and_by_whom() {
     assert!(pulse["since"].as_i64() < pulse["until"].as_i64(), "{pulse}");
     assert_eq!(
         pulse["headline"]["text"],
-        "In the last 24 hours, everyone finished 1 issue in all projects."
+        "In the last 24 hours, you and Tenex finished 1 issue across all projects."
     );
+    assert_eq!(pulse["choices"]["everyone_label"], "You and Tenex");
     assert_eq!(list(&pulse["periods"], "id"), ["24h", "7d"]);
     // The reader made the issue, so they have a section, and theirs is first.
     assert_eq!(pulse["members"][0]["id"], w.ana.id.as_str());
@@ -370,7 +371,7 @@ async fn pulse_is_of_one_workspace() {
     assert!(!first.to_string().contains("plants"), "{first}");
     assert_eq!(
         first["headline"]["text"],
-        "In the last 24 hours, everyone finished 1 issue in all projects."
+        "In the last 24 hours, you and Tenex finished 1 issue across all projects."
     );
 }
 
@@ -380,7 +381,7 @@ async fn pulse_of_a_workspace_where_nothing_happened_is_not_an_error() {
     let pulse = ana.pulse("").await;
     assert_eq!(
         pulse["headline"]["text"],
-        "In the last 24 hours, everyone finished no issues in all projects."
+        "In the last 24 hours, you and Tenex finished no issues across all projects."
     );
     assert_eq!(pulse["members"], json!([]));
 }
