@@ -1039,7 +1039,6 @@ button.rep-row:hover,button.rep-row:focus-visible{background:var(--hover)}
 .due-when{display:flex;align-items:center;gap:8px;height:38px;margin-top:6px;padding:0 4px 0 8px;border-top:1px solid var(--line2);color:var(--t3)}
 .due-when .i{width:14px;height:14px}
 .due-add{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;height:30px;margin-left:-8px;padding:0 10px 0 8px;border-radius:7px;font-size:var(--fs-sm);color:var(--t2);cursor:pointer}
-.due-add .i{color:var(--t3)}
 .due-add:hover{background:var(--hover);color:var(--t1)}
 .due-unset{all:unset;box-sizing:border-box;flex:none;display:grid;place-items:center;width:28px;height:28px;margin-left:auto;border-radius:7px;cursor:pointer}
 .due-unset:hover{background:var(--hover);color:var(--t1)}
