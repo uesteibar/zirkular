@@ -54,21 +54,32 @@ export function repeatPresets(today: Date): { label: string; text: string }[] {
 
 const ISO_DAY_LOCALE = 'en-CA'
 
+/** The zone a recurrence is read in. A zone this browser's `Intl` does not know reads in UTC, as Android does. */
+const zoneOf = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat(ISO_DAY_LOCALE, { timeZone: tz })
+    return tz
+  } catch {
+    return 'UTC'
+  }
+}
+
 /** The calendar day (`YYYY-MM-DD`) of a moment in a zone: how the server dates a period. */
 export const dayIn = (at: number, tz: string) =>
-  new Intl.DateTimeFormat(ISO_DAY_LOCALE, { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
+  new Intl.DateTimeFormat(ISO_DAY_LOCALE, { timeZone: zoneOf(tz), year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
 
 export type NextRow = { at: number; weekday: string; day: string; time: string }
 
 /** The next periods as the app writes days and times, read in the rule's zone: the zone the sentence speaks in. */
 export function nextRows(next: number[], tz: string): NextRow[] {
+  const zone = zoneOf(tz)
   return next.map((at) => {
     const d = new Date(at)
     return {
       at,
-      weekday: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: tz }),
-      day: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz }),
-      time: d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz }),
+      weekday: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: zone }),
+      day: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: zone }),
+      time: d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: zone }),
     }
   })
 }

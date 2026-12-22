@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type RecurrencePreview } from '../api'
-import { canSet, createPreviewer, formOf, nextRows, PREVIEW_DEBOUNCE_MS, readTeaching, repeatPresets, type PreviewState } from './repeat'
+import { canSet, createPreviewer, dayIn, formOf, nextRows, PREVIEW_DEBOUNCE_MS, readTeaching, repeatPresets, type PreviewState } from './repeat'
 
 const EXAMPLES =
   'Write it in English, such as "every weekday at 9"; as cron, such as "0 9 * * 1-5"; or as an RRULE, such as "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9".'
@@ -66,6 +66,22 @@ describe('the next periods', () => {
   it("read in the rule's zone: weekday, day and time", () => {
     expect(nextRows([Date.UTC(2026, 11, 22, 8, 0)], 'Europe/Madrid')).toEqual([{ at: Date.UTC(2026, 11, 22, 8, 0), weekday: 'Tue', day: 'Dec 22', time: '09:00' }])
     expect(nextRows([Date.UTC(2026, 11, 22, 8, 0)], 'America/New_York')[0]).toMatchObject({ weekday: 'Tue', day: 'Dec 22', time: '03:00' })
+  })
+
+  describe('a zone this browser does not know', () => {
+    const home = process.env.TZ
+    afterEach(() => {
+      if (home === undefined) delete process.env.TZ
+      else process.env.TZ = home
+    })
+
+    it('is read in UTC, not in the reader zone', () => {
+      process.env.TZ = 'America/New_York'
+      const at = Date.UTC(2026, 11, 22, 2, 0) // Dec 22 02:00 UTC; Dec 21 21:00 in New York
+      expect(dayIn(at, 'Mars/Olympus')).toBe('2026-12-22')
+      expect(nextRows([at], 'Mars/Olympus')).toEqual(nextRows([at], 'UTC'))
+      expect(nextRows([at], 'Mars/Olympus')).toEqual([{ at, weekday: 'Tue', day: 'Dec 22', time: '02:00' }])
+    })
   })
 })
 

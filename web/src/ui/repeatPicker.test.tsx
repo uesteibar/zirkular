@@ -49,6 +49,17 @@ describe('the Repeat form', () => {
     expect(setButton(html)).toContain('disabled')
   })
 
+  it("names a zone this browser does not know as the rule's own, and reads its next days in UTC", () => {
+    const state: PreviewState = {
+      ...NO_PREVIEW,
+      text: 'every day at 2',
+      preview: { rule: 'FREQ=DAILY;BYHOUR=2', rule_kind: 'rrule', sentence: 'Every day at 02:00', tz: 'Mars/Olympus', next: [Date.UTC(2026, 11, 22, 2, 0)] },
+    }
+    const shown = text(render(state))
+    expect(shown).toContain('Mars/Olympus')
+    expect(shown).toContain('Tue Dec 22 02:00')
+  })
+
   it('lists what else the opener offers, such as removing the rule', () => {
     const html = render(read('every weekday at 9'), [{ icon: 'x', label: 'Remove repeat', run: () => {} }])
     expect(text(html)).toContain('Remove repeat')
