@@ -15,9 +15,10 @@ export function usePulseFeed() {
       if (!inBack()) void refreshPulse()
     }
     const offLog = onLogEvents(pulseEvents)
+    const troubled = () => usePulse.getState().offline || usePulse.getState().failed
     // The stream drops when the server goes away: asking says whether it is gone. When it is back, the page is no longer offline.
     const offLive = useReplica.subscribe((s, before) => {
-      if (s.live !== before.live && (!s.live || usePulse.getState().offline)) refresh()
+      if (s.live !== before.live && (!s.live || troubled())) refresh()
     })
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('online', refresh)

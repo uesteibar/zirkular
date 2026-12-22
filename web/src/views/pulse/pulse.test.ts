@@ -48,6 +48,10 @@ describe('pulseQuery', () => {
     })
   })
 
+  it('names every pick while the data is not here yet', () => {
+    expect(pulseQuery(picks({ projects: ['p1'], members: ['m1'] }), { projects: {}, members: {} }, 'UTC')).toEqual({ since: '24h', tz: 'UTC', projects: 'p1', members: 'm1' })
+  })
+
   it('asks for all when every pick is gone', () => {
     expect(pulseQuery(picks({ projects: ['gone'] }), data, 'UTC')).toEqual({ since: '24h', tz: 'UTC' })
   })

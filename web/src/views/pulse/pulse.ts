@@ -63,8 +63,10 @@ export const only = (picked: readonly string[], id: string): string[] => (picked
 
 /** The query of the request. Picks that are gone are left out, as the server refuses an id it does not know. */
 export function pulseQuery(picks: Picks, data: Known, tz: string): Record<string, string> {
-  const projects = known(picks.projects, data.projects)
-  const members = known(picks.members, data.members)
+  // Everyone has members: without any, the data is not here yet, and no pick is known to be gone.
+  const loaded = Object.keys(data.members).length > 0
+  const projects = loaded ? known(picks.projects, data.projects) : picks.projects
+  const members = loaded ? known(picks.members, data.members) : picks.members
   return {
     since: picks.period,
     tz,
