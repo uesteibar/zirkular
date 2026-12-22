@@ -7,7 +7,7 @@ use super::workspaces::{self, member_added};
 use super::{glyph, join_agent, join_human, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, MemberRevoked};
-use crate::model::{Code, CodeKind, CodeProblem, Effect, Kind, WorkspaceId, SYSTEM_ACTOR};
+use crate::model::{Code, CodeKind, CodeProblem, Effect, Kind, WorkspaceId};
 use crate::store::Tx;
 
 pub(super) fn create_code(
@@ -48,27 +48,17 @@ fn redeemable(tx: &mut dyn Tx, kind: CodeKind, code_hash: &str, now: i64) -> Res
     let code = tx
         .code(kind, code_hash)?
         .ok_or_else(|| Error::NotFound(format!("{name} code not found")))?;
-    match code.problem(now) {
-        None => {}
-        Some(CodeProblem::Used) => {
-            return Err(Error::Conflict(format!(
-                "this {name} code was already used"
-            )))
-        }
-        Some(_) => return Err(Error::Conflict(format!("this {name} code has expired"))),
-    }
-    let workspace = code
-        .workspace_id
-        .ok_or_else(|| Error::Internal(format!("{name} code without a workspace")))?;
-    let maker_stays = code.created_by == SYSTEM_ACTOR
-        || (tx.memberships(&workspace)?.iter())
-            .any(|m| m.member_id == code.created_by && m.ended_at.is_none());
-    if !maker_stays {
-        return Err(Error::Conflict(format!(
-            "whoever made this {name} code left the workspace: ask for a new one"
-        )));
-    }
-    Ok(workspace)
+    let there = match &code.workspace_id {
+        Some(workspace) => tx.memberships(workspace)?,
+        None => vec![],
+    };
+    let why = match (code.entry_problem(&there, now), code.workspace_id) {
+        (None, Some(workspace)) => return Ok(workspace),
+        (Some(CodeProblem::Used), _) => format!("this {name} code was already used"),
+        (Some(CodeProblem::Expired), _) => format!("this {name} code has expired"),
+        _ => format!("whoever made this {name} code left the workspace: ask for a new one"),
+    };
+    Err(Error::Conflict(why))
 }
 
 pub(super) fn accept_invite(

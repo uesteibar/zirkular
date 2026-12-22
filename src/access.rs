@@ -147,7 +147,11 @@ pub fn invite_status(store: &dyn Store, code: &str, now: i64) -> Result<InviteSt
             expires_at: None,
         });
     };
-    let reason = found.problem(now);
+    let there = match &found.workspace_id {
+        Some(workspace) => store.memberships(workspace)?,
+        None => vec![],
+    };
+    let reason = found.entry_problem(&there, now);
     Ok(InviteStatus {
         valid: reason.is_none(),
         reason,
@@ -382,6 +386,35 @@ mod tests {
         assert_eq!(
             invite_status(&store, "nonsense", now).unwrap().reason,
             Some(CodeProblem::Unknown)
+        );
+    }
+
+    #[test]
+    fn an_invite_is_no_longer_valid_once_whoever_made_it_left_the_workspace() {
+        let (store, ana) = store_with_human();
+        let from_ana = create_invite(&store, &ana, None).unwrap();
+        let (bo, _) = accept_invite(
+            &store,
+            &from_ana.code,
+            "Bo Lee",
+            "bo@example.com",
+            "long enough",
+        )
+        .unwrap();
+        let from_bo = create_invite(&store, &Actor::Member(bo.id.clone()), None).unwrap();
+        let from_operator = create_invite(&store, &Actor::System, None).unwrap();
+        apply(&store, &ana, Command::RemoveMember { member: bo.id }).unwrap();
+
+        let now = crate::now_ms();
+        let status = invite_status(&store, &from_bo.code, now).unwrap();
+        assert_eq!(
+            (status.valid, status.reason),
+            (false, Some(CodeProblem::Revoked))
+        );
+        assert!(
+            invite_status(&store, &from_operator.code, now)
+                .unwrap()
+                .valid
         );
     }
 

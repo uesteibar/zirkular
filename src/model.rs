@@ -652,6 +652,8 @@ pub enum CodeProblem {
     Unknown,
     Used,
     Expired,
+    /// Whoever made it left the workspace it lets in to, or it lets in to none.
+    Revoked,
 }
 
 impl Code {
@@ -663,6 +665,16 @@ impl Code {
         } else {
             None
         }
+    }
+
+    /// `problem` for a code that lets in to a workspace, given `there`, the
+    /// memberships of it.
+    pub fn entry_problem(&self, there: &[Membership], now: i64) -> Option<CodeProblem> {
+        let maker_stays = self.created_by == SYSTEM_ACTOR
+            || (there.iter()).any(|m| m.member_id == self.created_by && m.ended_at.is_none());
+        self.problem(now).or_else(|| {
+            (self.workspace_id.is_none() || !maker_stays).then_some(CodeProblem::Revoked)
+        })
     }
 }
 
