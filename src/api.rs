@@ -798,6 +798,8 @@ struct IssueChanges {
     note: Option<String>,
 }
 
+/// Links to add and to remove, by URL. Adding one that is linked and removing
+/// one that is not change nothing.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct PullRequestChanges {
@@ -912,9 +914,6 @@ async fn preview_move(
     });
     Ok(Json(outcome.await?))
 }
-
-/// Links to add and to remove, by URL. Adding one that is linked and removing
-/// one that is not change nothing.
 
 async fn move_issue(
     Auth(me): Auth,
