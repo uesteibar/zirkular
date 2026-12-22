@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Notifications, NotificationsPatch } from '../api'
 import { readBrowserPush, turnOffBrowserPush, turnOnBrowserPush, whyUnsupported, type BrowserPush, type Unsupported } from '../push/browser'
+import { inDesktopApp, readDesktopNotifications, switchDesktopNotifications, type DesktopNotifications } from '../push/desktop'
 import { followNotificationSettings, loadNotificationSettings, resetNotificationSettings, saveNotificationSettings, useNotificationSettings } from '../push/settings'
 import { Icon } from '../ui/icons'
 import { Switch } from '../ui/Switch'
@@ -23,6 +24,42 @@ function browserNote(browser: BrowserPush | 'loading', why: Unsupported | null):
   }
 }
 
+/** `loading` while the desktop app is asked. */
+type Computer = DesktopNotifications | 'loading'
+
+/** What the computer row says under its name, inside the desktop app. */
+function computerNote(computer: Computer): string {
+  if (computer === 'loading') return 'Checking this computer…'
+  switch (computer.state) {
+    case 'on':
+      return 'On: this computer shows a notification for each issue that needs you, while Zirkular is open.'
+    case 'blocked':
+      return 'Blocked by macOS. To allow it, open System Settings, Notifications, Zirkular, and turn on Allow notifications.'
+    case 'unavailable':
+      return computer.reason
+    default:
+      return 'Off.'
+  }
+}
+
+/** The row for this device: this browser, or this computer inside the desktop app. */
+function deviceRow(browser: BrowserPush | 'loading', why: Unsupported | null, computer: Computer | null) {
+  if (computer) {
+    return {
+      label: 'Notifications on this computer',
+      on: computer !== 'loading' && computer.state === 'on',
+      fixed: computer === 'loading' || computer.state === 'blocked' || computer.state === 'unavailable',
+      note: computerNote(computer),
+    }
+  }
+  return {
+    label: 'Notifications on this browser',
+    on: browser === 'on',
+    fixed: browser === 'loading' || browser === 'blocked' || browser === 'unsupported',
+    note: browserNote(browser, why),
+  }
+}
+
 export type NotificationsViewProps = {
   settings: Notifications | null
   /** Why the settings could not load. */
@@ -31,10 +68,13 @@ export type NotificationsViewProps = {
   saveProblem: string | null
   browser: BrowserPush | 'loading'
   why: Unsupported | null
+  /** Set inside a desktop app that shows notifications: it takes the browser's place. */
+  computer: Computer | null
+  /** Why the switch of this browser or computer did not move. */
   browserProblem: string | null
-  /** A change of this browser's subscription is on its way. */
+  /** A change of this browser or computer is on its way. */
   busy: boolean
-  onBrowser: (on: boolean) => void
+  onSwitch: (on: boolean) => void
   onChange: (change: NotificationsPatch) => void
 }
 
@@ -47,10 +87,11 @@ function TimeField({ label, value, onChange }: { label: string; value: string; o
   )
 }
 
-/** The Notifications section: this browser, what to notify, quiet hours. */
+/** The Notifications section: this device, what to notify, quiet hours. */
 export function NotificationsView(p: NotificationsViewProps) {
-  const { settings, browser } = p
+  const { settings } = p
   const quiet = settings?.quiet
+  const device = deviceRow(p.browser, p.why, p.computer)
   return (
     <div className="box">
       <div className="box-h">Notifications</div>
@@ -58,13 +99,13 @@ export function NotificationsView(p: NotificationsViewProps) {
         <Icon name="bell" size="sm" />
         <div className="nf-text">
           <Switch
-            label="Notifications on this browser"
-            on={browser === 'on'}
-            disabled={p.busy || browser === 'loading' || browser === 'blocked' || browser === 'unsupported'}
-            onChange={() => p.onBrowser(browser !== 'on')}
+            label={device.label}
+            on={device.on}
+            disabled={p.busy || device.fixed}
+            onChange={() => p.onSwitch(!device.on)}
             className="nf-switch nf-head"
           />
-          <div className="nf-note">{browserNote(browser, p.why)}</div>
+          <div className="nf-note">{device.note}</div>
         </div>
       </div>
       {p.browserProblem && (
@@ -113,6 +154,7 @@ const messageOf = (e: unknown, fallback: string) => (e instanceof Error ? e.mess
 export function NotificationsSection() {
   const { settings, problem, saveProblem } = useNotificationSettings()
   const [browser, setBrowser] = useState<BrowserPush | 'loading'>('loading')
+  const [computer, setComputer] = useState<Computer | null>(() => (inDesktopApp() ? 'loading' : null))
   const [browserProblem, setBrowserProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -121,18 +163,38 @@ export function NotificationsSection() {
     void loadNotificationSettings()
     const off = followNotificationSettings()
     let live = true
-    readBrowserPush({ refresh: true })
-      .then((state) => live && setBrowser(state))
-      .catch(() => live && setBrowser('off'))
+    const readBrowser = () =>
+      readBrowserPush({ refresh: true })
+        .then((state) => live && setBrowser(state))
+        .catch(() => live && setBrowser('off'))
+    const read = () =>
+      readDesktopNotifications().then((offered) => {
+        if (!live) return
+        setComputer(offered)
+        if (!offered) void readBrowser()
+      })
+    void read()
+    // Allowed in the system's settings meanwhile: seen as the window gets the focus back.
+    const again = () => void read()
+    if (inDesktopApp()) window.addEventListener('focus', again)
     return () => {
       live = false
       off()
+      window.removeEventListener('focus', again)
     }
   }, [])
 
-  const switchBrowser = (on: boolean) => {
+  const switchDevice = (on: boolean) => {
     setBusy(true)
     setBrowserProblem(null)
+    if (computer) {
+      switchDesktopNotifications(on)
+        .then(setComputer)
+        // The app answers a failure with its sentence.
+        .catch((e) => setBrowserProblem(String(e)))
+        .finally(() => setBusy(false))
+      return
+    }
     ;(on ? turnOnBrowserPush() : turnOffBrowserPush())
       .then(setBrowser)
       .catch((e) => {
@@ -150,9 +212,10 @@ export function NotificationsSection() {
       saveProblem={saveProblem}
       browser={browser}
       why={whyUnsupported()}
+      computer={computer}
       browserProblem={browserProblem}
       busy={busy}
-      onBrowser={switchBrowser}
+      onSwitch={switchDevice}
       onChange={(change) => void saveNotificationSettings(change)}
     />
   )
