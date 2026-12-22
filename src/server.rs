@@ -600,7 +600,8 @@ async fn login(
     let (member, secret) =
         blocking(move || auth::login(&*store, &email, &password, crate::now_ms())).await?;
     let cookie = session_cookie(&secret, auth::SESSION_TTL_MS / 1000, is_https(&headers));
-    Ok(([(SET_COOKIE, cookie)], Json(member)).into_response())
+    let me = Me::load(&state, member).await?;
+    Ok(([(SET_COOKIE, cookie)], Json(me)).into_response())
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response> {

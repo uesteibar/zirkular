@@ -282,6 +282,18 @@ async fn whoever_makes_a_workspace_owns_it_and_has_a_personal_project_in_it() {
 }
 
 #[tokio::test]
+async fn signing_in_answers_with_the_workspaces_as_me_does() {
+    let ada = ada().await;
+    ada.make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
+        .await;
+    let body = json!({"email": "ada@example.com", "password": PASSWORD});
+    let (status, answer) = ada.visitor().call("POST", "/api/login", Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(all(&answer["workspaces"], "slug"), ["home", "zirkular"]);
+    assert_eq!(answer, ada.read("/api/me").await);
+}
+
+#[tokio::test]
 async fn an_accepted_invite_says_where_to_land_and_lists_the_persons_own_workspace_too() {
     let ada = ada().await;
     ada.make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
