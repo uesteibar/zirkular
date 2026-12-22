@@ -19,6 +19,7 @@ pub mod model;
 pub mod personal;
 pub mod placed;
 pub mod pull_request;
+pub mod pulse;
 pub mod push;
 pub mod rank;
 pub mod reader;

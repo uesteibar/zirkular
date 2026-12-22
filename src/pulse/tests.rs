@@ -1,0 +1,950 @@
+//! The rules of Pulse on an invented board: two humans, two agents, two
+//! projects.
+
+use std::collections::HashMap;
+
+use serde_json::{json, Value};
+
+use super::text::{DAY, HOUR, MINUTE};
+use super::*;
+use crate::events;
+use crate::model::{
+    AgentAccess, Event, Issue, IssueId, IssueLink, Kind, LinkKind, Member, Project, Request,
+    RequestState, Status,
+};
+
+// Tuesday 2026-12-22 12:00 in Madrid.
+const NOW: i64 = 1_797_937_200_000;
+const MADRID: &str = "Europe/Madrid";
+
+/// The members, by name. Their ids are their names in lower case.
+const ROBIN: &str = "robin";
+const LARK: &str = "lark";
+const WREN: &str = "wren";
+const ANA: &str = "ana";
+
+struct World {
+    board: Board,
+    seq: i64,
+}
+
+impl World {
+    fn new() -> World {
+        let member = |id: &str, name: &str, kind: Kind| Member {
+            id: id.to_string(),
+            kind,
+            name: name.to_string(),
+            short: name[..1].to_string(),
+            avatar: String::new(),
+            avatar_image: None,
+            email: None,
+            role: None,
+            created_at: 0,
+            revoked_at: None,
+        };
+        let project = |id: &str, key: &str, name: &str| Project {
+            id: id.to_string(),
+            key: key.to_string(),
+            name: name.to_string(),
+            next_number: 1,
+            created_at: 0,
+            owner_id: None,
+            agent_access: AgentAccess::All,
+            agents: Vec::new(),
+            icon: None,
+            workspace_id: "w".to_string(),
+        };
+        let board = Board {
+            members: vec![
+                member(ROBIN, "Robin", Kind::Human),
+                member(LARK, "Lark", Kind::Agent),
+                member(WREN, "Wren", Kind::Agent),
+                member(ANA, "Ana", Kind::Human),
+            ],
+            projects: vec![
+                project("p_web", "WEB", "Website"),
+                project("p_app", "APP", "Mobile"),
+            ],
+            ..Board::default()
+        };
+        World { board, seq: 0 }
+    }
+
+    /// An issue made long ago.
+    fn issue(&mut self, key: &str, title: &str, status: Status, assignee: Option<&str>) {
+        let project = self
+            .board
+            .projects
+            .iter()
+            .find(|p| key.starts_with(&format!("{}-", p.key)))
+            .unwrap()
+            .id
+            .clone();
+        self.board.issues.push(Issue {
+            key: key.to_string(),
+            number: key.rsplit_once('-').unwrap().1.parse().unwrap(),
+            project_id: project,
+            epic_id: None,
+            title: title.to_string(),
+            description: String::new(),
+            status,
+            assignee_id: assignee.map(str::to_string),
+            due_date: None,
+            complexity: None,
+            labels: Vec::new(),
+            pull_requests: Vec::new(),
+            rank: "a".to_string(),
+            creator_id: ROBIN.to_string(),
+            created_at: NOW - 60 * DAY,
+            updated_at: NOW - 60 * DAY,
+            paused_by: None,
+            paused_at: None,
+            claim: None,
+            recurrence_id: None,
+            occurrence_at: None,
+        });
+    }
+
+    fn id_of(&self, key: &str) -> IssueId {
+        self.board
+            .issues
+            .iter()
+            .find(|i| i.key == key)
+            .unwrap()
+            .id()
+    }
+
+    fn event(&mut self, at: i64, actor: &str, kind: &str, key: &str, payload: Value) {
+        self.seq += 1;
+        let event = Event {
+            seq: self.seq,
+            at,
+            actor: actor.to_string(),
+            kind: kind.to_string(),
+            issue_key: Some(key.to_string()),
+            issue: Some(self.id_of(key)),
+            payload,
+            workspace_id: None,
+        };
+        self.board.events.push(event);
+    }
+
+    fn comment(&mut self, at: i64, actor: &str, key: &str) {
+        self.event(at, actor, events::COMMENT_CREATED, key, json!({}));
+    }
+
+    /// A status change, in the window and in the history.
+    fn moved(&mut self, at: i64, actor: &str, key: &str, from: Status, to: Status) {
+        let payload = json!({"status": {"from": from, "to": to}});
+        self.event(at, actor, events::ISSUE_UPDATED, key, payload);
+        let moved = self.board.events.last().unwrap().clone();
+        self.board.moves.push(moved);
+    }
+
+    /// An issue that is done: started and finished at those times.
+    fn done(&mut self, key: &str, title: &str, who: &str, started: i64, finished: i64) {
+        self.issue(key, title, Status::Done, Some(who));
+        self.moved(started, who, key, Status::Todo, Status::InProgress);
+        self.moved(finished, who, key, Status::InProgress, Status::Done);
+    }
+
+    fn link(&mut self, kind: LinkKind, from: &str, to: &str) {
+        let project_id = self.id_of(from).project().to_string();
+        self.board.links.push(IssueLink {
+            kind,
+            from: from.to_string(),
+            to: to.to_string(),
+            project_id,
+        });
+    }
+
+    fn decision(&mut self, id: &str, key: &str, from: &str, to: &str, title: &str) {
+        self.board.requests.push(Request {
+            id: id.to_string(),
+            issue_key: key.to_string(),
+            issue_id: self.id_of(key),
+            from: from.to_string(),
+            to: to.to_string(),
+            title: title.to_string(),
+            app: None,
+            blocks: Vec::new(),
+            state: RequestState::Pending,
+            answer: None,
+            withdrawal: None,
+            created_at: NOW - HOUR,
+        });
+    }
+
+    fn ask(&self) -> Question<'_> {
+        Question {
+            world: self,
+            ask: Ask {
+                workspace: "acme".to_string(),
+                reader: ROBIN.to_string(),
+                now: NOW,
+                tz: MADRID.to_string(),
+                since: Since::Span(DAY),
+                projects: Vec::new(),
+                members: Vec::new(),
+            },
+        }
+    }
+}
+
+struct Question<'a> {
+    world: &'a World,
+    ask: Ask,
+}
+
+impl Question<'_> {
+    fn by(mut self, reader: &str) -> Self {
+        self.ask.reader = reader.to_string();
+        self
+    }
+
+    fn since(mut self, since: Since) -> Self {
+        self.ask.since = since;
+        self
+    }
+
+    fn projects(mut self, projects: &[&str]) -> Self {
+        self.ask.projects = projects.iter().map(|p| p.to_string()).collect();
+        self
+    }
+
+    fn members(mut self, members: &[&str]) -> Self {
+        self.ask.members = members.iter().map(|m| m.to_string()).collect();
+        self
+    }
+
+    fn zone(mut self, tz: &str) -> Self {
+        self.ask.tz = tz.to_string();
+        self
+    }
+
+    fn get(&self) -> Pulse {
+        let mut board = self.world.board.clone();
+        board.events.sort_by_key(|e| e.at);
+        compose(&board, &self.ask).unwrap()
+    }
+
+    fn headline(&self) -> String {
+        self.get().headline.text
+    }
+
+    fn refusal(&self) -> String {
+        compose(&self.world.board, &self.ask)
+            .unwrap_err()
+            .to_string()
+    }
+}
+
+fn section<'a>(pulse: &'a Pulse, id: &str) -> &'a Section {
+    pulse
+        .members
+        .iter()
+        .find(|m| m.id == id)
+        .unwrap_or_else(|| panic!("no section for {id}: {:?}", ids(pulse)))
+}
+
+fn ids(pulse: &Pulse) -> Vec<&str> {
+    pulse.members.iter().map(|m| m.id.as_str()).collect()
+}
+
+fn facts(section: &Section) -> Vec<(FactKind, &str)> {
+    section
+        .facts
+        .iter()
+        .map(|f| (f.kind, f.line.text.as_str()))
+        .collect()
+}
+
+/// Lark finished two issues of Website, Wren one of Mobile, today.
+fn a_day() -> World {
+    let mut w = World::new();
+    w.done(
+        "WEB-1",
+        "Ship the login page",
+        LARK,
+        NOW - 5 * HOUR,
+        NOW - 4 * HOUR,
+    );
+    w.done(
+        "WEB-2",
+        "Fix the footer",
+        LARK,
+        NOW - 3 * HOUR,
+        NOW - 2 * HOUR,
+    );
+    w.done("APP-1", "Dark mode", WREN, NOW - 2 * HOUR, NOW - HOUR);
+    w
+}
+
+#[test]
+fn the_headline_counts_what_was_finished_and_what_is_waiting_and_blocked() {
+    let mut w = a_day();
+    w.issue("WEB-3", "Choose a font", Status::Todo, None);
+    w.issue("WEB-4", "Restyle", Status::Todo, Some(LARK));
+    w.link(LinkKind::Blocks, "WEB-3", "WEB-4");
+    w.decision("r1", "WEB-3", LARK, ROBIN, "Which font?");
+
+    let pulse = w.ask().get();
+    assert_eq!(
+        pulse.headline.text,
+        "In the last 24 hours, everyone finished 3 issues in all projects. \
+         1 decision is waiting for you and 1 issue is blocked."
+    );
+    let finished = &pulse.headline.pieces[5];
+    assert_eq!(finished.text, "3 issues");
+    assert_eq!(
+        finished.issues.as_deref().unwrap(),
+        ["APP-1", "WEB-1", "WEB-2"]
+    );
+    let slots: Vec<Slot> = pulse
+        .headline
+        .pieces
+        .iter()
+        .filter_map(|p| p.slot)
+        .collect();
+    assert_eq!(slots, [Slot::Period, Slot::Members, Slot::Projects]);
+    assert_eq!(pulse.needs_you.len(), 1);
+    assert_eq!(pulse.needs_you[0].title, "Which font?");
+    assert_eq!(pulse.needs_you[0].from, LARK);
+    assert_eq!(pulse.blocked[0].issue, "WEB-4");
+    assert_eq!(pulse.blocked[0].by, ["WEB-3"]);
+    assert_eq!(pulse.period.id, "24h");
+    assert_eq!((pulse.since, pulse.until), (NOW - DAY, NOW));
+}
+
+#[test]
+fn an_empty_workspace_is_a_normal_answer() {
+    let pulse = World::new().ask().get();
+    assert_eq!(
+        pulse.headline.text,
+        "In the last 24 hours, everyone finished no issues in all projects."
+    );
+    assert!(pulse.members.is_empty());
+    assert!(pulse.needs_you.is_empty());
+    assert!(pulse.blocked.is_empty());
+    assert!(pulse.quiet.is_empty());
+    assert!(pulse.choices.projects.is_empty());
+    assert!(pulse.choices.members.is_empty());
+}
+
+#[test]
+fn one_of_a_thing_is_said_in_the_singular() {
+    let mut w = World::new();
+    w.done("WEB-1", "Ship it", LARK, NOW - 5 * HOUR, NOW - 4 * HOUR);
+    w.issue("WEB-2", "Font", Status::Todo, None);
+    w.issue("WEB-3", "Style", Status::Todo, None);
+    w.issue("WEB-4", "More", Status::Todo, None);
+    w.link(LinkKind::Blocks, "WEB-2", "WEB-3");
+    w.link(LinkKind::Blocks, "WEB-2", "WEB-4");
+    w.decision("r1", "WEB-2", LARK, ROBIN, "Which?");
+    w.decision("r2", "WEB-3", LARK, ROBIN, "And?");
+    assert_eq!(
+        w.ask().headline(),
+        "In the last 24 hours, everyone finished 1 issue in all projects. \
+         2 decisions are waiting for you and 2 issues are blocked."
+    );
+}
+
+#[test]
+fn finished_means_done_now_and_not_done_when_the_period_started() {
+    let mut w = World::new();
+    let before = NOW - 30 * HOUR;
+    // Reopened: done during the period, not done now.
+    w.issue("WEB-1", "Reopened", Status::InProgress, Some(LARK));
+    w.moved(
+        NOW - 3 * HOUR,
+        LARK,
+        "WEB-1",
+        Status::InProgress,
+        Status::Done,
+    );
+    w.moved(
+        NOW - 2 * HOUR,
+        LARK,
+        "WEB-1",
+        Status::Done,
+        Status::InProgress,
+    );
+    // Done before the period, reopened and done again: it was done at `since`.
+    w.issue("WEB-2", "Done already", Status::Done, Some(LARK));
+    w.moved(
+        NOW - 3 * HOUR,
+        LARK,
+        "WEB-2",
+        Status::Done,
+        Status::InReview,
+    );
+    w.moved(
+        NOW - 2 * HOUR,
+        LARK,
+        "WEB-2",
+        Status::InReview,
+        Status::Done,
+    );
+    // Canceled is not finished.
+    w.issue("WEB-3", "Dropped", Status::Canceled, Some(LARK));
+    w.moved(NOW - HOUR, LARK, "WEB-3", Status::Todo, Status::Canceled);
+    // Done long ago, only commented on now.
+    w.issue("WEB-4", "Old", Status::Done, Some(LARK));
+    w.moved(before, LARK, "WEB-4", Status::InProgress, Status::Done);
+    w.comment(NOW - HOUR, LARK, "WEB-4");
+    let pulse = w.ask().get();
+    assert!(section(&pulse, LARK).finished.is_empty());
+    assert!(pulse.headline.text.contains("finished no issues"));
+}
+
+#[test]
+fn the_credit_goes_to_the_assignee_and_else_to_who_moved_it() {
+    let mut w = World::new();
+    // Ana closed Wren's issue, and one nobody had.
+    w.issue("WEB-1", "Wren's", Status::Done, Some(WREN));
+    w.moved(NOW - HOUR, ANA, "WEB-1", Status::InReview, Status::Done);
+    w.issue("WEB-2", "Nobody's", Status::Done, None);
+    w.moved(NOW - HOUR, ANA, "WEB-2", Status::Todo, Status::Done);
+
+    let pulse = w.ask().get();
+    // Wren did nothing and still has a section, so the counts add up.
+    let wren = section(&pulse, WREN);
+    assert_eq!(wren.finished, ["WEB-1"]);
+    assert_eq!(wren.last_at, None);
+    assert_eq!(wren.result.text, "finished WEB-1 \"Wren's\"");
+    assert_eq!(section(&pulse, ANA).finished, ["WEB-2"]);
+    assert!(pulse.headline.text.contains("finished 2 issues"));
+}
+
+#[test]
+fn the_reader_comes_first_then_agents_then_other_humans() {
+    let mut w = a_day();
+    w.comment(NOW - HOUR, ANA, "WEB-1");
+    w.comment(NOW - HOUR, ROBIN, "WEB-1");
+    assert_eq!(ids(&w.ask().get()), [ROBIN, LARK, WREN, ANA]);
+    assert_eq!(ids(&w.ask().by(ANA).get()), [ANA, LARK, WREN, ROBIN]);
+    let pulse = w.ask().get();
+    assert!(section(&pulse, ROBIN).you);
+    assert!(!section(&pulse, ANA).you);
+}
+
+#[test]
+fn what_does_not_prove_work_is_not_activity() {
+    let mut w = World::new();
+    w.issue("WEB-1", "Held", Status::Todo, None);
+    for kind in [
+        events::ISSUE_RANKED,
+        events::ISSUE_CLAIMED,
+        events::ISSUE_RELEASED,
+        events::ISSUE_TEXT_SETTLED,
+    ] {
+        w.event(NOW - HOUR, LARK, kind, "WEB-1", json!({}));
+    }
+    assert!(w.ask().get().members.is_empty());
+}
+
+#[test]
+fn a_member_filter_reads_as_one_name_two_names_or_a_count() {
+    let mut w = a_day();
+    let said = |w: &World, members: &[&str]| {
+        let text = w.ask().members(members).headline();
+        let who = text.split(", ").nth(1).unwrap();
+        who.split(" finished").next().unwrap().to_string()
+    };
+    assert_eq!(said(&w, &[]), "everyone");
+    assert_eq!(said(&w, &[LARK]), "Lark");
+    assert_eq!(said(&w, &["me"]), "you");
+    assert_eq!(said(&w, &[ROBIN]), "you");
+    assert_eq!(said(&w, &[LARK, WREN]), "Lark and Wren");
+    assert_eq!(said(&w, &["me", LARK]), "you and Lark");
+    assert_eq!(said(&w, &[LARK, WREN, ANA]), "3 members");
+    // Two names are said while they fit in 24 characters.
+    w.board.members[1].name = "Lark the longest".to_string();
+    assert_eq!(said(&w, &[LARK, ANA]), "Lark the longest and Ana");
+    assert_eq!(said(&w, &[LARK, WREN]), "2 members");
+}
+
+#[test]
+fn a_project_filter_reads_as_one_name_two_names_or_a_count() {
+    let mut w = a_day();
+    w.board.projects.push(Project {
+        id: "p_ops".to_string(),
+        key: "OPS".to_string(),
+        name: "Operations".to_string(),
+        ..w.board.projects[0].clone()
+    });
+    let said = |w: &World, projects: &[&str]| {
+        let text = w.ask().projects(projects).headline();
+        let which = text.split(" in ").last().unwrap();
+        which.trim_end_matches('.').to_string()
+    };
+    assert_eq!(said(&w, &[]), "all projects");
+    assert_eq!(said(&w, &["WEB"]), "Website");
+    assert_eq!(said(&w, &["p_app"]), "Mobile");
+    assert_eq!(said(&w, &["web", "APP"]), "Mobile and Website");
+    assert_eq!(said(&w, &["WEB", "APP", "OPS"]), "3 projects");
+    w.board.projects[0].name = "Website and storefront".to_string();
+    assert_eq!(said(&w, &["WEB", "APP"]), "2 projects");
+}
+
+#[test]
+fn the_two_filters_cut_together_and_each_choice_counts_under_the_other() {
+    let mut w = a_day();
+    w.done("APP-2", "Icons", LARK, NOW - 2 * HOUR, NOW - HOUR);
+    w.issue("APP-3", "Blocker", Status::Todo, None);
+    w.issue("APP-4", "Stuck", Status::Todo, Some(LARK));
+    w.issue("WEB-9", "Stuck too", Status::Todo, Some(WREN));
+    w.issue("WEB-8", "Blocker too", Status::Todo, None);
+    w.link(LinkKind::Blocks, "APP-3", "APP-4");
+    w.link(LinkKind::Blocks, "WEB-8", "WEB-9");
+    w.decision("r1", "APP-3", LARK, ROBIN, "One?");
+    w.decision("r2", "WEB-8", WREN, ROBIN, "Two?");
+
+    let pulse = w.ask().projects(&["APP"]).members(&[LARK]).get();
+    assert_eq!(ids(&pulse), [LARK]);
+    assert_eq!(section(&pulse, LARK).finished, ["APP-2"]);
+    assert_eq!(pulse.blocked.len(), 1);
+    assert_eq!(pulse.blocked[0].issue, "APP-4");
+    assert_eq!(pulse.needs_you.len(), 1);
+    assert_eq!(pulse.needs_you[0].request, "r1");
+    assert_eq!(pulse.selected.projects, ["p_app"]);
+    assert_eq!(pulse.selected.members, [LARK]);
+    assert!(pulse.quiet.is_empty());
+
+    // Projects count under the members filter, members under the projects one.
+    let projects: Vec<(&str, usize)> = (pulse.choices.projects.iter())
+        .map(|p| (p.key.as_str(), p.finished))
+        .collect();
+    assert_eq!(projects, [("APP", 1), ("WEB", 2)]);
+    let members: Vec<(&str, usize)> = (pulse.choices.members.iter())
+        .map(|m| (m.id.as_str(), m.finished))
+        .collect();
+    assert_eq!(members, [(LARK, 1), (WREN, 1)]);
+    assert_eq!(pulse.choices.all_projects, 3);
+    assert_eq!(pulse.choices.everyone, 2);
+
+    // What is selected does not move a row.
+    let order = |p: &Pulse| {
+        let projects: Vec<String> = p.choices.projects.iter().map(|c| c.id.clone()).collect();
+        let members: Vec<String> = p.choices.members.iter().map(|c| c.id.clone()).collect();
+        (projects, members)
+    };
+    let other = w.ask().projects(&["APP"]).members(&[WREN]).get();
+    assert_eq!(order(&other).1, order(&pulse).1);
+}
+
+#[test]
+fn a_selected_member_with_nothing_to_say_is_still_a_choice() {
+    let w = a_day();
+    let pulse = w.ask().members(&[ANA]).get();
+    assert!(pulse.members.is_empty());
+    assert!(pulse.headline.text.contains("Ana finished no issues"));
+    assert!(pulse.choices.members.iter().any(|m| m.id == ANA));
+}
+
+#[test]
+fn an_unknown_project_or_member_is_not_found() {
+    let w = a_day();
+    assert_eq!(
+        w.ask().projects(&["NOPE"]).refusal(),
+        "not_found: project NOPE not found"
+    );
+    assert_eq!(
+        w.ask().members(&["m_gone"]).refusal(),
+        "not_found: member m_gone not found"
+    );
+}
+
+#[test]
+fn an_unknown_zone_is_refused() {
+    let w = a_day();
+    assert!(w.ask().zone("Europe/Nowhere").refusal().contains("IANA"));
+}
+
+#[test]
+fn a_member_who_did_nothing_lately_is_quiet_and_only_without_a_filter() {
+    let mut w = a_day();
+    w.board.last_seen = HashMap::from([
+        (ANA.to_string(), NOW - 3 * DAY),
+        (LARK.to_string(), NOW - HOUR),
+        (ROBIN.to_string(), NOW - 2 * DAY),
+    ]);
+    let pulse = w.ask().get();
+    let quiet: Vec<(&str, i64)> = pulse
+        .quiet
+        .iter()
+        .map(|q| (q.id.as_str(), q.last_at))
+        .collect();
+    // Not the reader, not who has a section, not who never did anything.
+    assert_eq!(quiet, [(ANA, NOW - 3 * DAY)]);
+    assert!(w.ask().projects(&["WEB"]).get().quiet.is_empty());
+    assert!(w.ask().members(&[LARK]).get().quiet.is_empty());
+    w.board.members[3].revoked_at = Some(NOW - DAY);
+    assert!(w.ask().get().quiet.is_empty());
+}
+
+#[test]
+fn since_you_left_starts_at_that_time_and_is_offered_only_then() {
+    let mut w = a_day();
+    let pulse = w.ask().since(Since::Left).get();
+    assert_eq!(pulse.period.id, "24h");
+    let offered: Vec<&str> = pulse.periods.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(offered, ["24h", "7d"]);
+
+    // 08:30 in Madrid: WEB-1 was finished before, the others after.
+    w.board.left = Some(NOW - 3 * HOUR - 30 * MINUTE);
+    let pulse = w.ask().since(Since::Left).get();
+    assert_eq!(pulse.period.id, "left");
+    assert_eq!(pulse.period.text, "you left at 08:30");
+    assert_eq!(
+        pulse.headline.text,
+        "Since you left at 08:30, everyone finished 2 issues in all projects."
+    );
+    assert_eq!(pulse.periods[0].text, "Since you left at 08:30");
+    let offered: Vec<&str> = pulse.periods.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(offered, ["left", "24h", "7d"]);
+}
+
+#[test]
+fn the_periods_are_named_after_how_far_back_they_go() {
+    let w = a_day();
+    let said = |since: Since| {
+        let pulse = w.ask().since(since).get();
+        (
+            pulse.period.id,
+            pulse.headline.text.split(',').next().unwrap().to_string(),
+        )
+    };
+    assert_eq!(
+        said(Since::Span(7 * DAY)),
+        ("7d".into(), "In the last 7 days".into())
+    );
+    assert_eq!(
+        said(Since::Span(36 * HOUR)),
+        ("36h".into(), "In the last 36 hours".into())
+    );
+    assert_eq!(
+        said(Since::Span(HOUR)),
+        ("1h".into(), "In the last hour".into())
+    );
+    assert_eq!(
+        said(Since::Span(3 * DAY)),
+        ("3d".into(), "In the last 3 days".into())
+    );
+    assert_eq!(
+        said(Since::At(NOW - 2 * HOUR)),
+        ("since".into(), "Since 10:00".into())
+    );
+    assert_eq!(
+        said(Since::At(NOW - DAY)),
+        ("since".into(), "Since Monday at 12:00".into())
+    );
+}
+
+#[test]
+fn a_result_names_one_issue_and_counts_several() {
+    let mut w = World::new();
+    w.done("WEB-1", "Login: form", LARK, NOW - 5 * HOUR, NOW - 4 * HOUR);
+    let pulse = w.ask().get();
+    let lark = section(&pulse, LARK);
+    assert_eq!(lark.result.text, "finished WEB-1 \"Login: form\"");
+    assert_eq!(lark.result.pieces[1].text, "Login: form");
+
+    // Two of the three share a topic: the result says where most of it was.
+    w.done(
+        "WEB-2",
+        "Login: errors",
+        LARK,
+        NOW - 3 * HOUR,
+        NOW - 2 * HOUR,
+    );
+    w.done("APP-1", "Dark mode", LARK, NOW - 2 * HOUR, NOW - HOUR);
+    let pulse = w.ask().get();
+    assert_eq!(
+        section(&pulse, LARK).result.text,
+        "finished 3 issues, mostly on Login"
+    );
+}
+
+#[test]
+fn a_topic_is_the_parent_issue_named_as_its_children_start() {
+    let mut w = World::new();
+    w.done(
+        "WEB-1",
+        "Make the test suite faster",
+        LARK,
+        NOW - 9 * HOUR,
+        NOW - 8 * HOUR,
+    );
+    w.done(
+        "WEB-2",
+        "Tests: share the server",
+        LARK,
+        NOW - 7 * HOUR,
+        NOW - 6 * HOUR,
+    );
+    w.done(
+        "WEB-3",
+        "Tests: drop the sleeps",
+        LARK,
+        NOW - 5 * HOUR,
+        NOW - 4 * HOUR,
+    );
+    w.link(LinkKind::Parent, "WEB-2", "WEB-1");
+    w.link(LinkKind::Parent, "WEB-3", "WEB-1");
+    let pulse = w.ask().get();
+    assert_eq!(
+        section(&pulse, LARK).result.text,
+        "finished 3 issues, all on Tests"
+    );
+}
+
+#[test]
+fn who_finished_nothing_says_what_they_touched() {
+    let mut w = World::new();
+    w.issue(
+        "WEB-1",
+        "Website: Copy the header",
+        Status::InReview,
+        Some(LARK),
+    );
+    w.issue("WEB-2", "Footer", Status::Todo, None);
+    w.issue("WEB-3", "Sidebar", Status::Todo, None);
+    w.comment(NOW - HOUR, LARK, "WEB-1");
+    let pulse = w.ask().get();
+    let lark = section(&pulse, LARK);
+    // The project's own name in front of a title says nothing: it goes.
+    assert_eq!(lark.result.pieces[1].text, "Copy the header");
+    assert_eq!(
+        lark.result.text,
+        "updated WEB-1 \"Website: Copy the header\", now in review"
+    );
+    // One issue in review, the one touched: the result already said it.
+    assert!(lark.facts.is_empty(), "{:?}", lark.facts);
+
+    w.comment(NOW - HOUR, LARK, "WEB-2");
+    w.comment(NOW - HOUR, LARK, "WEB-3");
+    let pulse = w.ask().get();
+    assert_eq!(section(&pulse, LARK).result.text, "worked on 3 issues");
+}
+
+#[test]
+fn the_reader_and_a_filer_say_what_they_answered_and_filed() {
+    let mut w = World::new();
+    for key in ["WEB-1", "WEB-2", "WEB-3"] {
+        w.issue(key, key, Status::Todo, None);
+    }
+    for (i, key) in ["WEB-1", "WEB-2", "WEB-3"].into_iter().enumerate() {
+        let at = NOW - HOUR + i as i64 * MINUTE;
+        w.event(at, LARK, events::ISSUE_CREATED, key, json!({}));
+    }
+    w.event(
+        NOW - HOUR,
+        ROBIN,
+        events::REQUEST_ANSWERED,
+        "WEB-1",
+        json!({}),
+    );
+    let pulse = w.ask().get();
+    assert_eq!(
+        section(&pulse, LARK).result.text,
+        "filed 3 issues in Website, all in one go at 11:00"
+    );
+    assert_eq!(section(&pulse, ROBIN).result.text, "answered 1 question");
+    // Under one project its name goes without saying.
+    let pulse = w.ask().projects(&["WEB"]).get();
+    assert_eq!(
+        section(&pulse, LARK).result.text,
+        "filed 3 issues, all in one go at 11:00"
+    );
+}
+
+#[test]
+fn the_parts_of_a_day_each_say_their_main_topic() {
+    let mut w = World::new();
+    w.issue("WEB-1", "Login", Status::Todo, None);
+    w.issue("APP-1", "Dark mode", Status::Todo, None);
+    // Six updates this morning and six last night at eleven, Madrid time.
+    for i in 0..6 {
+        w.comment(NOW - 3 * HOUR + i * MINUTE, LARK, "WEB-1");
+        w.comment(NOW - 13 * HOUR + i * MINUTE, LARK, "APP-1");
+    }
+    let pulse = w.ask().get();
+    let lark = section(&pulse, LARK);
+    assert_eq!(
+        facts(lark),
+        [(
+            FactKind::Activity,
+            "Mostly APP-1 \"Dark mode\" overnight and WEB-1 \"Login\" in the morning"
+        )]
+    );
+    // The same events, nine hours further east.
+    let pulse = w.ask().zone("Asia/Tokyo").get();
+    assert_eq!(
+        facts(section(&pulse, LARK)),
+        [(
+            FactKind::Activity,
+            "Mostly APP-1 \"Dark mode\" in the morning and WEB-1 \"Login\" in the afternoon"
+        )]
+    );
+    // Over a week the parts are days.
+    let pulse = w.ask().since(Since::Span(7 * DAY)).get();
+    assert_eq!(
+        facts(section(&pulse, LARK)),
+        [(
+            FactKind::Activity,
+            "Mostly APP-1 \"Dark mode\" on Monday and WEB-1 \"Login\" on Tuesday"
+        )]
+    );
+}
+
+#[test]
+fn what_is_open_and_stuck_comes_in_facts() {
+    let mut w = World::new();
+    w.done("WEB-1", "Ship it", LARK, NOW - 5 * HOUR, NOW - 4 * HOUR);
+    w.issue("WEB-2", "Build", Status::InProgress, Some(LARK));
+    w.issue("WEB-3", "Review me", Status::InReview, Some(LARK));
+    w.issue("WEB-4", "Wait", Status::Waiting, Some(LARK));
+    w.issue("WEB-5", "The blocker", Status::Todo, None);
+    w.link(LinkKind::Blocks, "WEB-5", "WEB-3");
+    for _ in 0..2 {
+        w.moved(
+            NOW - 3 * HOUR,
+            ANA,
+            "WEB-2",
+            Status::InReview,
+            Status::InProgress,
+        );
+    }
+    w.decision("r1", "WEB-4", LARK, ROBIN, "Now?");
+    w.decision("r2", "WEB-4", LARK, ANA, "Sure?");
+
+    let pulse = w.ask().get();
+    let lark = section(&pulse, LARK);
+    assert_eq!(
+        facts(lark),
+        [
+            (
+                FactKind::Review,
+                "WEB-2 \"Build\" came back from review twice"
+            ),
+            (FactKind::Now, "1 issue in progress and 1 in review"),
+            (
+                FactKind::Blocked,
+                "1 issue blocked by WEB-5 \"The blocker\""
+            ),
+            (FactKind::Waiting, "1 issue is waiting on someone else"),
+            (FactKind::Waiting, "1 decision waiting for Ana"),
+            (FactKind::NeedsYou, "1 decision waiting for you"),
+        ]
+    );
+    assert_eq!(lark.in_progress, ["WEB-2"]);
+    assert_eq!(lark.in_review, ["WEB-3"]);
+    assert_eq!(lark.waiting, ["WEB-4"]);
+    assert_eq!(pulse.needs_you.len(), 1);
+}
+
+#[test]
+fn an_agent_is_told_who_a_decision_waits_for_and_never_that_it_needs_them() {
+    let mut w = a_day();
+    w.decision("r1", "WEB-1", LARK, ROBIN, "Which?");
+    let pulse = w.ask().by(WREN).get();
+    assert!(pulse.needs_you.is_empty());
+    assert!(pulse
+        .headline
+        .text
+        .ends_with("1 decision is waiting for Robin."));
+    assert_eq!(
+        facts(section(&pulse, LARK)),
+        [(FactKind::Waiting, "1 decision waiting for Robin")]
+    );
+    // Two humans are asked.
+    w.decision("r2", "WEB-2", LARK, ANA, "And?");
+    let pulse = w.ask().by(WREN).get();
+    assert!(pulse
+        .headline
+        .text
+        .ends_with("2 decisions are waiting for a human."));
+    assert_eq!(
+        facts(section(&pulse, LARK)),
+        [(FactKind::Waiting, "2 decisions waiting for a human")]
+    );
+    // Ana sees hers as hers and Robin's as Robin's.
+    let pulse = w.ask().by(ANA).get();
+    assert_eq!(pulse.needs_you.len(), 1);
+    assert_eq!(pulse.needs_you[0].request, "r2");
+    assert!(pulse
+        .headline
+        .text
+        .ends_with("1 decision is waiting for you."));
+}
+
+#[test]
+fn something_far_slower_than_the_rest_is_said() {
+    let mut w = World::new();
+    for (i, key) in ["WEB-1", "WEB-2", "WEB-3"].into_iter().enumerate() {
+        let started = NOW - (10 + i as i64) * HOUR;
+        w.done(key, key, LARK, started, started + 30 * MINUTE);
+    }
+    w.done("WEB-4", "Slow one", LARK, NOW - 3 * DAY, NOW - HOUR);
+    let pulse = w.ask().get();
+    assert_eq!(
+        facts(section(&pulse, LARK)),
+        [(
+            FactKind::Slow,
+            "WEB-4 \"Slow one\" took 3 days; most took about 30 min"
+        )]
+    );
+}
+
+#[test]
+fn the_readers_own_section_says_what_is_still_theirs() {
+    let mut w = World::new();
+    w.issue("WEB-1", "Plan", Status::InProgress, Some(ROBIN));
+    w.issue("WEB-2", "Budget", Status::InProgress, Some(ROBIN));
+    w.issue("WEB-3", "Sign", Status::Waiting, Some(ROBIN));
+    w.comment(NOW - HOUR, ROBIN, "WEB-1");
+    let pulse = w.ask().get();
+    assert_eq!(
+        facts(section(&pulse, ROBIN)),
+        [
+            (
+                FactKind::Now,
+                "You still have WEB-1 \"Plan\" and WEB-2 \"Budget\" in progress"
+            ),
+            (
+                FactKind::Waiting,
+                "1 issue of yours is waiting on someone else"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn every_line_is_its_pieces_and_every_headline_has_the_three_slots_once() {
+    let mut w = a_day();
+    w.issue("WEB-3", "Font", Status::Todo, None);
+    w.issue("WEB-4", "Style", Status::InProgress, Some(LARK));
+    w.link(LinkKind::Blocks, "WEB-3", "WEB-4");
+    w.decision("r1", "WEB-3", LARK, ROBIN, "Which?");
+    for since in [Since::Span(DAY), Since::Span(7 * DAY), Since::At(NOW)] {
+        let pulse = w.ask().since(since).get();
+        let slots: Vec<Slot> = pulse
+            .headline
+            .pieces
+            .iter()
+            .filter_map(|p| p.slot)
+            .collect();
+        assert_eq!(slots, [Slot::Period, Slot::Members, Slot::Projects]);
+        let lines = std::iter::once(&pulse.headline).chain(
+            (pulse.members.iter())
+                .flat_map(|m| std::iter::once(&m.result).chain(m.facts.iter().map(|f| &f.line))),
+        );
+        for line in lines {
+            let shown: String = line.pieces.iter().map(|p| p.text.as_str()).collect();
+            let named = line.text.contains('"');
+            assert!(named || shown == line.text, "{shown} / {}", line.text);
+            assert!(line.pieces.iter().all(|p| !p.text.is_empty()));
+        }
+    }
+}
