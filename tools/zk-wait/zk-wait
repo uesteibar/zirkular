@@ -338,10 +338,12 @@ def answer_text(payload):
     return excerpt(" · ".join(parts) or "answered")
 
 
-def format_event_lines(event, me, names):
+def format_event_lines(event, me, names, several=False):
     kind = event.get("kind")
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-    key = event.get("issue_key") or payload.get("key") or "?"
+    key = event_issue_key(event) or "?"
+    if several and event.get("workspace"):  # a key means one issue only inside a workspace
+        key = "%s in workspace %s" % (key, event["workspace"])
     name = names.get(event.get("actor"))
     me_id = me.get("id")
     if kind == "comment.created":
@@ -380,11 +382,21 @@ def format_event_lines(event, me, names):
     return []
 
 
-def fetch_claimed_keys(api, session):
+def issue_ref(workspace, key):
+    """`<workspace slug>/<KEY>`: what names one issue, as two workspaces may both have a KEY."""
+    return "%s/%s" % (workspace, key)
+
+
+def is_among(ref, key, wanted):
+    """``wanted`` holds refs, and bare keys, which mean that key in any workspace."""
+    return ref in wanted or key in wanted
+
+
+def fetch_claimed_refs(api, session):
     data = api.get("/api/issues?claimed=true")
     if not isinstance(data, list):
         raise NetworkError("unexpected issues response")
-    keys = set()
+    refs = set()
     for issue in data:
         if not isinstance(issue, dict):
             continue
@@ -396,8 +408,8 @@ def fetch_claimed_keys(api, session):
             and isinstance(claim, dict)
             and claim.get("session") == session
         ):
-            keys.add(key)
-    return keys
+            refs.add(issue_ref(issue.get("workspace"), key))
+    return refs
 
 
 def event_issue_key(event):
@@ -406,20 +418,32 @@ def event_issue_key(event):
     return key if isinstance(key, str) and key else None
 
 
+def in_several_workspaces(api):
+    """Read when there is something to say: the agent may have joined one while this waited."""
+    me = api.get("/api/me")
+    return isinstance(me, dict) and len(me.get("workspaces") or []) > 1
+
+
 def poll_once(api, names, me, cursor, session, known, issue_filter=None):
-    snapshot = fetch_claimed_keys(api, session)
+    snapshot = fetch_claimed_refs(api, session)
     gate = set(known) | snapshot
-    if issue_filter:
-        gate &= issue_filter
     events, next_cursor = fetch_feed(api, cursor)
     events.sort(key=lambda e: e.get("seq", 0))
-    lines = []
+    waking = []
     for event in events:
         key = event_issue_key(event)
-        if key is None or key not in gate:
+        if key is None:
+            continue
+        ref = issue_ref(event.get("workspace"), key)
+        if not is_among(ref, key, gate) or (issue_filter and not is_among(ref, key, issue_filter)):
             continue
         if is_wake_event(event, me["id"]):
-            lines.extend(format_event_lines(event, me, names))
+            waking.append(event)
+    lines = []
+    if waking:
+        several = in_several_workspaces(api)
+        for event in waking:
+            lines.extend(format_event_lines(event, me, names, several))
     return lines[-MAX_DIGEST_LINES:], next_cursor, snapshot
 
 
@@ -473,8 +497,8 @@ def main(argv=None):
         default=None,
         metavar="KEY",
         help=(
-            "Narrow to this issue key (repeatable): only those keys, and still only "
-            "when claimed by --session."
+            "Narrow to this issue (repeatable), and still only when claimed by --session. "
+            "KEY means it in any workspace, WORKSPACE/KEY in that one."
         ),
     )
     parser.add_argument("--interval", type=float, default=20.0)
@@ -499,7 +523,8 @@ def main(argv=None):
         return EXIT_LOCAL
 
     cursor_path = args.cursor_file or os.path.expanduser(
-        "~/.cache/zk-wait/%s.cursor" % args.session
+        # A session like hermes:home/ZIR-1 must not read as a folder.
+        "~/.cache/zk-wait/%s.cursor" % args.session.replace("/", "%2F")
     )
     cursor_path = os.path.expanduser(cursor_path)
     claims_path = cursor_path + ".claims"

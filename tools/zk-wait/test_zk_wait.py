@@ -20,6 +20,13 @@ ZK_WAIT = pathlib.Path(__file__).resolve().with_name("zk-wait")
 # A run that must wake exits on the event, so a long limit costs nothing; it only keeps a loaded
 # machine from reaching the timeout before the test has produced the event.
 WAKE_WAIT = 30
+FIRST = "zirkular"  # the workspace of a ref that names none
+
+
+def split_ref(ref):
+    """("home", "T-1") of "home/T-1"; a bare key is in the first workspace."""
+    slug, _, key = ref.rpartition("/")
+    return slug or FIRST, key
 
 
 class FakeZirkular:
@@ -63,8 +70,9 @@ class FakeZirkular:
                 "revoked_at": None,
             },
         ]
+        self.workspaces = [FIRST]
         self.feed = []
-        self.claims = {}
+        self.claims = {}  # (workspace slug, key) -> claim
         self.seq = 0
         self.now = 1_000_000
         self.forced_error = None
@@ -72,7 +80,8 @@ class FakeZirkular:
         self.httpd = None
         self.thread = None
 
-    def _add_event(self, actor, kind, issue_key, payload):
+    def _add_event(self, actor, kind, ref, payload):
+        slug, issue_key = split_ref(ref)
         with self.lock:
             self.seq += 1
             self.now += 1000
@@ -82,6 +91,7 @@ class FakeZirkular:
                 "actor": actor,
                 "kind": kind,
                 "issue_key": issue_key,
+                "workspace": slug,
                 "payload": copy.deepcopy(payload),
             }
             self.feed.append(event)
@@ -89,18 +99,19 @@ class FakeZirkular:
 
     def claim(self, key, session, member=None):
         with self.lock:
-            self.claims[key] = {"member": member or self.me_id, "session": session}
+            self.claims[split_ref(key)] = {"member": member or self.me_id, "session": session}
             return key
 
     def unclaim(self, key):
         with self.lock:
-            self.claims.pop(key, None)
+            self.claims.pop(split_ref(key), None)
 
     def claimed_issues(self):
         with self.lock:
             return [
                 {
                     "key": key,
+                    "workspace": slug,
                     "claim": {
                         "member": claim.get("member", self.me_id),
                         "session": claim["session"],
@@ -111,12 +122,12 @@ class FakeZirkular:
                         "stale": False,
                     },
                 }
-                for key, claim in sorted(self.claims.items())
+                for (slug, key), claim in sorted(self.claims.items())
             ]
 
     def move_to_done(self, key, actor="u_unai"):
         with self.lock:
-            self.claims.pop(key, None)
+            self.claims.pop(split_ref(key), None)
         self._add_event(
             actor,
             "issue.released",
@@ -252,7 +263,9 @@ class FakeZirkular:
                         )
                         return
                     if parsed.path == "/api/me":
-                        self._send(200, copy.deepcopy(fake.members[0]))
+                        mine = [{"id": "w_" + slug, "slug": slug, "name": slug.title(), "role": "member", "owners": []}
+                                for slug in fake.workspaces]
+                        self._send(200, {**fake.members[0], "workspaces": mine})
                         return
                     if parsed.path == "/api/members":
                         self._send(200, copy.deepcopy(fake.members))
@@ -850,7 +863,7 @@ class ZkWaitTests(unittest.TestCase):
             self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
             self.assertTrue(wait_until(lambda: os.path.exists(sidecar)))
             with open(sidecar, "r", encoding="utf-8") as handle:
-                self.assertEqual(json.load(handle), ["ZIR-1"])
+                self.assertEqual(json.load(handle), ["zirkular/ZIR-1"])
             server.move_to_done("ZIR-1")
             code, out, err = self.finish(proc)
             self.assertEqual(code, 0, err)
@@ -932,7 +945,90 @@ class ZkWaitTests(unittest.TestCase):
                     ],
                 )
                 with open(sidecar, "r", encoding="utf-8") as handle:
-                    self.assertEqual(json.load(handle), ["ZIR-1"])
+                    self.assertEqual(json.load(handle), ["zirkular/ZIR-1"])
+
+
+    def two_workspaces(self, server):
+        server.workspaces = [FIRST, "home"]
+
+    def test_the_same_key_in_two_workspaces_is_reported_with_each_workspace(self):
+        with FakeZirkular() as server:
+            self.two_workspaces(server)
+            server.claim("zirkular/T-1", "s1")
+            server.claim("home/T-1", "s1")
+            cursor = self.cursor_path()
+            proc = self.spawn(server, cursor=cursor, interval=0.3)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            with server.lock:  # both land in one poll
+                server.comment("zirkular/T-1", "u_unai", "at work")
+                server.comment("home/T-1", "u_ane", "at home")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out.strip().splitlines(), [
+                'T-1 in workspace zirkular · Unai commented: "at work"',
+                'T-1 in workspace home · Ane commented: "at home"',
+                "next: act, then run zk-wait again",
+            ])
+
+    def test_a_claim_in_one_workspace_never_wakes_for_the_same_key_in_another(self):
+        with FakeZirkular() as server:
+            self.two_workspaces(server)
+            server.claim("zirkular/T-1", "s1")
+            server.claim("home/T-1", "another-session")
+            cursor = self.cursor_path()
+            proc = self.spawn(server, cursor=cursor)
+            self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+            server.comment("home/T-1", "u_unai", "for another session")
+            server.release("home/T-1")
+            self.assert_read_all_without_waking(proc, server, cursor, "the other workspace's T-1 woke it")
+            server.unclaim("zirkular/T-1")
+            server.release("zirkular/T-1")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out.strip().splitlines(), [
+                "T-1 in workspace zirkular · claim released by Unai",
+                "next: act, then run zk-wait again",
+            ])
+
+    def test_issue_option_takes_a_key_of_any_workspace_or_one_of_a_workspace(self):
+        for given, expected in (("home/T-1", ["home"]), ("T-1", ["zirkular", "home"])):
+            with self.subTest(given), FakeZirkular() as server:
+                self.two_workspaces(server)
+                for ref in ("zirkular/T-1", "home/T-1", "home/T-2"):
+                    server.claim(ref, "s1")
+                cursor = self.cursor_path(given.replace("/", "-"))
+                proc = self.spawn(server, cursor=cursor, interval=0.3, extra_args=["--issue", given])
+                self.assertTrue(wait_until(lambda: os.path.exists(cursor)))
+                with server.lock:
+                    server.pause("home/T-2")
+                    server.pause("zirkular/T-1")
+                    server.pause("home/T-1")
+                code, out, err = self.finish(proc)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(out.strip().splitlines()[:-1],
+                                 [f"T-1 in workspace {slug} · paused by Unai" for slug in expected])
+
+    def test_claims_saved_before_workspaces_still_wake_on_their_release(self):
+        with FakeZirkular() as server:
+            cursor = self.cursor_path()
+            os.makedirs(os.path.dirname(cursor))
+            pathlib.Path(cursor).write_text("0\n")
+            pathlib.Path(cursor + ".claims").write_text('["T-1"]\n')
+            server.release("T-1")
+            code, out, err = self.finish(self.spawn(server, cursor=cursor))
+            self.assertEqual(code, 0, err)
+            self.assertIn("T-1 · claim released by Unai", out)
+
+    def test_a_session_with_a_workspace_in_it_keeps_one_cursor_file_in_the_cache(self):
+        with FakeZirkular() as server:
+            home = os.path.join(self.tmp.name, "home")
+            os.makedirs(home)
+            env = {**os.environ, "HOME": home, "ZIRKULAR_URL": server.base_url, "ZIRKULAR_TOKEN": server.token}
+            cmd = [str(ZK_WAIT), "--session", "hermes:home/T-1", "--interval", "0.05", "--timeout", "0.3"]
+            proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=WAKE_WAIT)
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            files = os.listdir(os.path.join(home, ".cache", "zk-wait"))
+            self.assertIn("hermes:home%2FT-1.cursor", files)
 
 
 if __name__ == "__main__":
