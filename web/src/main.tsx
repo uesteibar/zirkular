@@ -14,6 +14,7 @@ import './styles/inboxGroup.css'
 import './styles/bundle.css'
 import './styles/requests.css'
 import './views/daily/daily.css'
+import './views/pulse/pulse.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

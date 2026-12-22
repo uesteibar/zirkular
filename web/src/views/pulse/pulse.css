@@ -1,0 +1,81 @@
+/* Pulse: the page is one sentence, and what each member did under it */
+.pu{max-width:720px;margin:0 auto;padding:56px 24px 72px;overflow-wrap:break-word}
+.pu button{appearance:none;border:0;background:none;padding:0;margin:0;color:inherit;font:inherit;letter-spacing:inherit;text-align:inherit;cursor:pointer}
+.pu-offline{font-size:var(--fs-sm);color:var(--t3);white-space:nowrap}
+.pu-offline:not(:empty){margin-left:10px}
+
+.pu-headline{margin:0;font-size:30px;line-height:1.56;font-weight:500;letter-spacing:-.024em;color:#85858f;text-wrap:pretty}
+/* A selector or a linked word, with the comma that belongs to it. */
+.pu-nb{white-space:nowrap}
+
+/* Pictures and chevron are centred on the line of the words, and the words sit on the line of the text around them. */
+.pu-headline .pu-sel{display:inline-flex;align-items:center;max-width:calc(100% - .3em);color:var(--t1);border-radius:.24em;-webkit-tap-highlight-color:transparent}
+.pu-sel:focus-visible{outline-offset:1px}
+.pu-face{display:inline-flex;align-items:center;align-self:baseline;min-width:0}
+.pu-face.enters{animation:pu-in .22s var(--ease)}
+/* It starts readable: a pick must not leave a hole in the sentence. */
+@keyframes pu-in{from{opacity:.45;transform:translateY(.14em)}}
+.pu-words{align-self:baseline;min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* The arrow fills half of its box: the margins take the empty sides away, so what follows stays close. */
+.pu-sel > .i{width:.5em;height:.5em;margin:0 -.09em 0 .08em;stroke-width:2.6;color:#85858f;transition:color .15s,transform .2s var(--ease)}
+@media (hover:hover){.pu-sel:hover > .i{color:var(--t1)}}
+.pu-sel[data-menu-open] > .i{color:var(--t1);transform:rotate(180deg)}
+
+.pu-tiles{display:inline-flex;flex:none;margin-right:.24em}
+.pu-tiles:empty{display:none}
+.pu-tile{position:relative;flex:none;width:1.12em;height:1.12em;display:grid;border-radius:28%}
+.pu-tile + .pu-tile{margin-left:-.06em}
+.pu-tile:has(.av:not(.agent)){border-radius:50%}
+.pu-tiles .pu-tile{box-shadow:0 0 0 max(1.5px,.055em) #fff}
+.pu-tile > *{width:100%;height:100%;border-radius:inherit}
+.pu-tile > .av{font-size:.38em;letter-spacing:0}
+.pu-proj{display:grid;place-items:center;color:#fff;background:linear-gradient(#5a5a63,#2c2c30)}
+.pu-proj .i{width:60%;height:60%}
+.pu-clock{background:linear-gradient(#f7f7f8,#e2e2e6);box-shadow:inset 0 0 0 .5px rgba(24,24,27,.16);fill:none;stroke:#27272a;stroke-width:1.9;stroke-linecap:round}
+.pu-week{display:grid;place-items:center;padding-top:22%;font-size:.56em;line-height:1;font-weight:600;letter-spacing:0;color:#27272a;background:linear-gradient(#3f3f46 27%,#f1f1f3 27%);box-shadow:inset 0 0 0 .5px rgba(24,24,27,.16)}
+
+/* Words that open the issues they are about. */
+.pu .pu-link{color:var(--t1);font-weight:500;text-decoration:none;text-decoration-color:#b9b9c1;text-decoration-thickness:1px;text-underline-offset:.2em}
+.pu .pu-link[aria-expanded='true']{text-decoration-line:underline}
+@media (hover:hover){.pu .pu-link:hover{text-decoration-line:underline}}
+
+.pu-person{display:grid;grid-template-columns:28px minmax(0,1fr);gap:14px;margin-top:26px}
+.pu-person:first-of-type{margin-top:40px}
+.pu-result{font-size:17px;line-height:28px;color:#71717a}
+.pu .pu-name{font-weight:600;color:var(--t1)}
+@media (hover:hover){.pu .pu-name:hover{text-decoration:underline;text-decoration-color:#b9b9c1;text-decoration-thickness:1px;text-underline-offset:.2em}}
+.pu-gap{word-spacing:.3em}
+.pu-result time{font-size:var(--fs-sm);color:var(--t3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pu-facts{display:grid;gap:7px;margin:7px 0 0;padding:0;list-style:none;max-width:610px;font-size:15px;line-height:1.5;color:#71717a}
+.pu-facts li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px}
+.pu-facts li > .i{width:15px;height:15px;margin-top:4px;color:#8e8e98}
+.pu-facts .hot,.pu-facts .hot > .i{color:var(--t1)}
+.pu-empty{margin:36px 0 0;font-size:17px;color:var(--t3)}
+.pu-quiet{margin:36px 0 0;padding-top:18px;border-top:1px solid var(--line);color:var(--t3)}
+
+/* The issues behind some words. */
+.pu-issues{margin:10px 0 4px;padding-left:10px;border-left:2px solid var(--line);font-size:var(--fs-md);line-height:20px;letter-spacing:0;font-weight:400}
+.pu-issue{display:flex;align-items:center;gap:9px;height:30px;padding:0 8px;border-radius:6px;color:var(--t1);text-decoration:none}
+.pu-key{flex:none;color:var(--t3);font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
+.pu-title{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pu-of{flex:none;max-width:36%;margin-left:auto;color:var(--t3);font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pu .pu-more{height:30px;padding:0 8px;border-radius:6px;color:var(--t3);font-size:var(--fs-sm)}
+@media (hover:hover){.pu-issue:hover,.pu .pu-more:hover{background:var(--hover);color:var(--t1)}}
+.pu-sheet:focus{outline:none}
+.pu-sheet .sheet-h .icon-btn{margin-left:auto}
+
+/* The menus: a picture and two lines in each row. */
+.mi.two{height:46px}
+.mi.two .mi-lead{width:24px}
+.mi-lead .pu-tile{width:18px;height:18px;font-size:16px}
+.mi.two .mi-lead .pu-tile{width:24px;height:24px;font-size:21px}
+.mi-sub{display:block;margin-top:2px;font-size:var(--fs-xs);line-height:16px;color:var(--t3)}
+
+@media (max-width:760px){
+  .pu{padding:10px 20px 120px}
+  .pu-headline{font-size:25px}
+  .pu-person{gap:12px;margin-top:24px}
+  .pu-person:first-of-type{margin-top:30px}
+  .pu-issue{height:44px;padding:0}
+  .mi.two{height:54px}
+}

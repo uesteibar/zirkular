@@ -16,6 +16,7 @@ import { ArchivedEpics } from './views/ArchivedEpics'
 import { RecurrencePage } from './views/recurring/RecurrencePage'
 import { RecurringList } from './views/recurring/RecurringList'
 import { Project } from './views/Project'
+import { Pulse } from './views/pulse/Pulse'
 import { Member, Members } from './views/Members'
 import { NotFound } from './views/NotFound'
 import { WorkspaceSettings } from './views/WorkspaceSettings'
@@ -43,6 +44,7 @@ export function App() {
               <Route index element={<Navigate to={path.decisions()} replace />} />
               <Route path="decisions/:id?" element={<Decisions />} />
               <Route path="inbox/:key?" element={<Inbox />} />
+              <Route path="pulse" element={<Pulse />} />
               <Route path="my" element={<MyIssues />} />
               <Route path="all" element={<AllProjects />} />
               <Route path="projects" element={<Projects />} />
