@@ -128,6 +128,9 @@ class PulseStore(
         saved.clear()
     }.join()
 
+    /** The phone is [next]'s: another member can sign in without the one before signing out. */
+    suspend fun keepOnly(next: StoredSession) = saved.keepOnlyAccountOf(next.replicaKey)
+
     fun retry() = refresh()
 
     /** [slot] is one of the two that take several picks: [PulseSlot.PROJECTS] or [PulseSlot.MEMBERS]. */

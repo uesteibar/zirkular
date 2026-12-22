@@ -78,7 +78,7 @@ lays them out.
   how a time is said.
 - **The data** (`PulseStore`): the last answer and the picks are kept per server, member and workspace, so the page
   opens at once and offline. An answer to an older question never replaces a newer one. The page asks again when the
-  workspace changes, at most every 5 seconds. Sign out removes the answers.
+  workspace changes, at most every 5 seconds. Signing out, or in as another member, removes the answers.
 - **An older server** has no Pulse and answers 404: the page says *Pulse needs a newer server.*
 
 ## Push

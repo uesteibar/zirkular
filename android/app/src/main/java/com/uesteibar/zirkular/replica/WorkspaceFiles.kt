@@ -39,7 +39,7 @@ class WorkspaceFiles<T>(
 
     suspend fun load(key: ReplicaKey): T? = lock.withLock {
         withContext(io) {
-            deleteAll { !it.name.startsWith(accountPrefix(key)) }
+            deleteOtherAccounts(key)
             val file = fileOf(key)
             if (!file.exists()) return@withContext null
             val found = runCatching { ZkJson.decodeFromString(stored, file.readText()) }.getOrNull()
@@ -74,10 +74,17 @@ class WorkspaceFiles<T>(
         }
     }
 
+    /** Forgets those of every account but the one of [key]. */
+    suspend fun keepOnlyAccountOf(key: ReplicaKey) = lock.withLock {
+        withContext(io) { deleteOtherAccounts(key) }
+    }
+
     /** Forgets them all. */
     suspend fun clear() = lock.withLock {
         withContext(io) { deleteAll { true } }
     }
+
+    private fun deleteOtherAccounts(key: ReplicaKey) = deleteAll { !it.name.startsWith(accountPrefix(key)) }
 
     private fun deleteAll(which: (File) -> Boolean) {
         directory.listFiles().orEmpty().filter(which).forEach { it.delete() }

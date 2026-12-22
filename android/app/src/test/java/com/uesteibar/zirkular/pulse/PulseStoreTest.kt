@@ -133,6 +133,18 @@ class PulseStoreTest {
         assertEquals(emptyList<String>(), File(folder.root, "pulse").list().orEmpty().toList())
     }
 
+    @Test fun `a phone that moves to another member keeps nothing of the one before, without opening the page`() = runTest {
+        val store = phone()
+        val saved = { File(folder.root, "pulse").list().orEmpty().size }
+        open(store)
+        reply(0, "mine")
+        store.leave()
+        store.keepOnly(inLab)
+        assertEquals("a switch of workspace", 1, saved())
+        store.keepOnly(inHome.copy(member = inHome.member.copy(id = "u2")))
+        assertEquals("another member", 0, saved())
+    }
+
     @Test fun `the answer is still there when the page opens again, and not in another workspace`() = runTest {
         val store = phone()
         open(store)

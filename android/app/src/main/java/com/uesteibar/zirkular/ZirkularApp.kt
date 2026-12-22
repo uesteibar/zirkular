@@ -173,6 +173,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
                     SessionState.Loading -> Unit
                     is SessionState.SignedIn -> {
                         replica.start(state.session)
+                        pulse.keepOnly(state.session)
                         if (push.config.available) runCatching { push.registrar.ensureRegistered() }
                     }
                     is SessionState.SignedOut -> {
