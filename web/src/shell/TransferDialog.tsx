@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { api, type Workspace } from '../api'
 import { clearCache } from '../replica/idb'
-import { leftBehind, type LeftBehind } from '../replica/leftBehind'
+import { leftBehind } from '../replica/leftBehind'
 import { useReplica } from '../replica/store'
 import type { Project } from '../replica/types'
 import { openMenu } from '../ui/menu'
@@ -10,7 +10,7 @@ import { isMobile, useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { goTo } from './navigator'
 import { pathIn } from './routes'
-import { transferTargets } from './transfer'
+import { transferLosses, transferTargets } from './transfer'
 import { ConfirmDialog } from './WorkspaceDialogs'
 import { WorkspaceChip } from './WorkspaceChip'
 import { useWorkspaces } from './workspaces'
@@ -40,16 +40,6 @@ export function TransferHost() {
   const project = useReplica((s) => (transfer ? s.view.projects[transfer.project] : undefined))
   const to = useWorkspaces((s) => s.list.find((w) => w.id === transfer?.to))
   return project && to ? <Transfer key={project.id + to.id} project={project} to={to} /> : null
-}
-
-/** What the move clears, in words. */
-function losses({ assigned, requests }: LeftBehind, target: string): string[] {
-  const lines = []
-  if (assigned === 1) lines.push(`1 assigned issue is assigned to someone who is not in ${target}; it will be unassigned.`)
-  if (assigned > 1) lines.push(`${assigned} assigned issues are assigned to people who are not in ${target}; they will be unassigned.`)
-  if (requests === 1) lines.push('1 open request to someone who is not there will be withdrawn.')
-  if (requests > 1) lines.push(`${requests} open requests to people who are not there will be withdrawn.`)
-  return lines
 }
 
 function Transfer({ project, to }: { project: Project; to: Workspace }) {
@@ -102,7 +92,7 @@ function Transfer({ project, to }: { project: Project; to: Workspace }) {
         <b>{project.key}</b> {issues > 0 && `and its ${issues} ${issues === 1 ? 'issue' : 'issues'} `}
         {issues > 0 ? 'go' : 'goes'} to {to.name}, where only its members see {issues > 0 ? 'them' : 'it'}.
       </p>
-      {there && losses(left, to.name).map((line) => <p key={line}>{line}</p>)}
+      {there && transferLosses(left, to.name).map((line) => <p key={line}>{line}</p>)}
     </ConfirmDialog>
   )
 }
