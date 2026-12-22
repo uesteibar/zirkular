@@ -48,6 +48,7 @@ import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.Device
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.ZirkularApi
+import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.Issue
@@ -394,7 +395,8 @@ fun MemberScreen(
                         item(key = "account-zone") {
                             ZoneBlock(
                                 title = "Account",
-                                description = "Signs you out on this phone. To sign in again, pair it from the web.",
+                                description = "This phone is signed in to ${ServerUrl.display(credentials.server)}. " +
+                                    "To sign in again after signing out, pair it from the web.",
                             ) {
                                 PillActionButton(
                                     label = "Sign out",
