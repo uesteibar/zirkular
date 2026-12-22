@@ -1,0 +1,47 @@
+# Zirkular desktop
+
+A window around a Zirkular server, for macOS (arm64) and Linux (Wayland, webkit2gtk-4.1).
+The page comes from the server you choose. The web app is the only interface.
+
+## Build and install
+
+- Needs Rust and `just`, and:
+  - Linux (Arch): `webkit2gtk-4.1 base-devel openssl`
+  - macOS: the Xcode command line tools
+- `just desktop-install`
+  - Linux: `~/.local/bin/zirkular-desktop`, plus a launcher entry and icon under `~/.local/share`
+  - macOS: `/Applications/Zirkular.app`, replacing the one there
+- macOS signing is ad hoc. To use your own identity, set `APPLE_SIGNING_IDENTITY`.
+- `just desktop-dev` runs it from source. `just desktop-test` checks it.
+
+## Update
+
+- Quit the app, `git pull`, `just desktop-install`.
+- The server updates the web app by itself; reinstall only when `desktop/` changes.
+
+## Server address
+
+- The first start asks for it. `https` is required, except `http` on this machine.
+- Change it from the menu: **Zirkular → Change server…**
+  - Linux: the menu bar at the top of the window
+  - macOS: the menu bar at the top of the screen
+- The same menu has Back (Alt+Left), Reload (Ctrl+R) and Quit (Ctrl+Q); macOS uses ⌘.
+
+## Where it keeps things
+
+- Linux: `~/.config/com.uesteibar.zirkular.desktop/` (address, window size) and
+  `~/.local/share/com.uesteibar.zirkular.desktop/` (sign-in and site data)
+- macOS: under `~/Library`, in folders named `com.uesteibar.zirkular.desktop`
+- Delete them to start over.
+
+## Known limits
+
+- **Linux: dropping a file from a file manager does not upload it.** WebKitGTK hands the page
+  no file ([bug 323277](https://bugs.webkit.org/show_bug.cgi?id=323277)). Paste it, or use the paperclip.
+- Wayland does not let an app place its window: the size comes back, the position does not.
+- A second start asks the compositor to focus the running window. Hyprland should, with
+  `misc:focus_on_activate = true` (Omarchy's default). Sway does not.
+- Downloads go to the Downloads folder without a notice.
+- No zoom shortcuts: Tauri's would need the server's page to call into the app.
+- No notifications yet.
+- No auto-update, tray icon or offline use.
