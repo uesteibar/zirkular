@@ -15,6 +15,8 @@ use crate::model::{
     WorkspaceId,
 };
 
+use crate::placed::Places;
+
 pub use sqlite::SqliteStore;
 
 /// A write transaction. Dropped without commit means rolled back.
@@ -195,6 +197,10 @@ pub trait Store: Send + Sync + 'static {
     fn hidden_in(&self, viewer: Viewer) -> Result<Hidden>;
     /// The workspace of a project, a deleted one included.
     fn workspace_of_project(&self, id: &str) -> Result<Option<WorkspaceId>>;
+    fn places(&self) -> Result<Places>;
+    /// The same events with their workspace said wherever they have one, as
+    /// every reader query gives them.
+    fn events_as_read(&self, events: Vec<Event>) -> Result<Vec<Event>>;
     /// Events with `seq > after` that `viewer` may see, and the cursor to read
     /// on from, which also passes the ones they may not.
     fn events_after_in(

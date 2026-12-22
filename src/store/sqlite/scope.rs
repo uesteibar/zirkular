@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::error::Result;
 use crate::events::{self, MEMBER_KINDS, PROJECT_KINDS};
 use crate::model::{Event, IssueId, Member, NewEvent, SYSTEM_ACTOR};
+use crate::placed::Places;
 use crate::store::{Hidden, Snapshot, Viewer};
 
 use super::append_event;
@@ -285,6 +286,32 @@ pub fn members_in(conn: &Connection, viewer: Viewer) -> Result<Vec<Member>> {
         Ok(member)
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn places(conn: &Connection) -> Result<Places> {
+    let map = |sql: &str| -> Result<HashMap<String, String>> {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    };
+    Ok(Places {
+        slugs: map("SELECT id, slug FROM workspaces")?,
+        projects: map(&format!(
+            "SELECT id, workspace_id FROM {ALL_PROJECTS} WHERE workspace_id IS NOT NULL"
+        ))?,
+    })
+}
+
+/// Written events, with the workspace `placed_event_columns` gives them.
+pub fn events_as_read(conn: &Connection, mut events: Vec<Event>) -> Result<Vec<Event>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM events e WHERE e.seq = ?1",
+        placed_event_columns()
+    ))?;
+    for event in &mut events {
+        *event = stmt.query_row([event.seq], super::event_from_row)?;
+    }
+    Ok(events)
 }
 
 /// The workspace of a project, a deleted one included.

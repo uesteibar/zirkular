@@ -14,6 +14,7 @@ pub use attachments::{DEMO_CSP, DEMO_PATH};
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Deserializer};
@@ -23,13 +24,15 @@ use crate::coalesce;
 use crate::error::{Error, Result};
 use crate::issue_files::view as file_view;
 use crate::model::{
-    AgentAccess, Command, Event, InboxMark, Issue, IssueDraft, IssueId, IssuePatch, Kind, Label,
-    LinkRef, Member, Project, Status,
+    AgentAccess, Command, Comment, Epic, Event, InboxMark, Issue, IssueDraft, IssueId, IssueLink,
+    IssuePatch, Kind, Label, LinkRef, Member, Mention, MyWorkspace, Project, Recurrence, Request,
+    Status,
 };
-use crate::reader::{Reader, WORKSPACE_PARAM};
+use crate::placed::{Placed, Places};
+use crate::reader::Reader;
 use crate::relations;
 use crate::server::{blocking, json_body, AppState, Auth};
-use crate::store::{AssigneeFilter, Feed, IssueFilter, ParentFilter, Snapshot};
+use crate::store::{AssigneeFilter, IssueFilter, ParentFilter};
 
 const DEFAULT_FEED_LIMIT: usize = 100;
 const MAX_FEED_LIMIT: usize = 500;
@@ -95,6 +98,7 @@ fn normalized_key(key: &str) -> String {
 
 /// `{ <name>: value, "events": [...] }`, 201 when something was written.
 fn written(
+    places: &Places,
     name: &str,
     value: impl serde::Serialize,
     events: &[Event],
@@ -104,11 +108,17 @@ fn written(
     } else {
         StatusCode::CREATED
     };
+    let events = places.all(events);
     (status, Json(json!({ name: value, "events": events })))
 }
 
-fn changed(name: &str, value: impl serde::Serialize, events: &[Event]) -> Json<Value> {
-    Json(json!({ name: value, "events": events }))
+fn changed(
+    places: &Places,
+    name: &str,
+    value: impl serde::Serialize,
+    events: &[Event],
+) -> Json<Value> {
+    Json(json!({ name: value, "events": places.all(events) }))
 }
 
 /// Reorders are quiet (law 5): they stay in the log but not in a move's result.
@@ -145,23 +155,12 @@ async fn projects(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<
     let store = state.store.clone();
     let found = blocking(move || {
         let hidden = store.hidden_in(me.viewer())?;
-        (store.projects()?.iter())
-            .filter(|p| !hidden.project(&p.id))
-            .map(|p| project_view(&me, p))
-            .collect::<Result<Vec<_>>>()
+        let mut found = store.projects()?;
+        found.retain(|p| !hidden.project(&p.id));
+        Ok(json!(store.places()?.all(&found)))
     })
     .await?;
-    Ok(Json(json!(found)))
-}
-
-/// A project as its reader gets it: with the slug of its workspace.
-fn project_view(me: &Reader, project: &Project) -> Result<Value> {
-    let mut view = serde_json::to_value(project).map_err(|e| Error::Internal(e.to_string()))?;
-    if let Some(fields) = view.as_object_mut() {
-        let slug = me.slug_of(&project.workspace_id);
-        fields.insert(WORKSPACE_PARAM.into(), json!(slug));
-    }
-    Ok(view)
+    Ok(Json(found))
 }
 
 #[derive(Deserialize)]
@@ -181,7 +180,8 @@ async fn create_project(
         .apply(&me, Command::CreateProject { key, name })
         .await?;
     let project = read_project(&state, &me, &payload_id(&events)?).await?;
-    Ok(written("project", project_view(&me, &project)?, &events))
+    let places = state.places().await?;
+    Ok(written(&places, "project", places.of(&project), &events))
 }
 
 #[derive(Deserialize)]
@@ -272,7 +272,8 @@ async fn update_project(
         events.extend(state.apply(&me, command).await?);
     }
     let project = read_project(&state, &me, &id).await?;
-    Ok(changed("project", project_view(&me, &project)?, &events))
+    let places = state.places().await?;
+    Ok(changed(&places, "project", places.of(&project), &events))
 }
 
 async fn delete_project(
@@ -291,11 +292,12 @@ async fn restore_project(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let events = state.apply(&me, Command::RestoreProject { id }).await?;
-    Ok(restored(&events))
+    Ok(restored(&state.places().await?, &events))
 }
 
 /// `{ "events": [...] }`: what a restore wrote.
-fn restored(events: &[Event]) -> (StatusCode, Json<Value>) {
+fn restored(places: &Places, events: &[Event]) -> (StatusCode, Json<Value>) {
+    let events = places.all(events);
     (StatusCode::CREATED, Json(json!({ "events": events })))
 }
 
@@ -391,7 +393,7 @@ async fn create_epic(
     let id = payload_id(&events)?;
     let store = state.store.clone();
     let epic = blocking(move || store.epic(&id)).await?;
-    Ok(written("epic", epic, &events))
+    Ok(written(&state.places().await?, "epic", epic, &events))
 }
 
 async fn update_epic(
@@ -418,7 +420,7 @@ async fn update_epic(
         .await?;
     let store = state.store.clone();
     let epic = blocking(move || store.epic(&id)).await?;
-    Ok(changed("epic", epic, &events))
+    Ok(changed(&state.places().await?, "epic", epic, &events))
 }
 
 /// Human-only. The epic's issues stay in the project, without an epic.
@@ -438,7 +440,7 @@ async fn restore_epic(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let events = state.apply(&me, Command::RestoreEpic { id }).await?;
-    Ok(restored(&events))
+    Ok(restored(&state.places().await?, &events))
 }
 
 fn payload_id(events: &[Event]) -> Result<String> {
@@ -480,7 +482,7 @@ async fn create_label(
         .and_then(|e| e.payload.get("name"))
         .cloned()
         .unwrap_or(Value::Null);
-    Ok(written("label", label, &events))
+    Ok(written(&state.places().await?, "label", label, &events))
 }
 
 // ---- issues ----
@@ -602,7 +604,7 @@ async fn issues(
             .collect::<Vec<_>>())
     })
     .await?;
-    Ok(Json(json!(issues)))
+    Ok(Json(json!(state.places().await?.all(&issues))))
 }
 
 #[derive(Deserialize)]
@@ -662,7 +664,8 @@ async fn create_issue(
         Ok((issue, store.issue_files(&id)?))
     })
     .await?;
-    let (status, mut answer) = written("issue", issue, &events);
+    let places = state.places().await?;
+    let (status, mut answer) = written(&places, "issue", places.of(&issue), &events);
     if let Some(fields) = answer.0.as_object_mut() {
         fields.insert("attachments".into(), files.iter().map(file_view).collect());
     }
@@ -701,12 +704,13 @@ async fn issue(
         Ok((issue, comments, requests, history, relations, files))
     })
     .await?;
+    let places = state.places().await?;
     let mut page = json!({
-        "issue": issue,
+        "issue": places.of(&issue),
         "comments": comments,
         "attachments": files.iter().map(file_view).collect::<Vec<_>>(),
-        "requests": requests,
-        "history": history,
+        "requests": places.all(&requests),
+        "history": places.all(&history),
     });
     if let (Some(page), Value::Object(links)) = (page.as_object_mut(), relations) {
         page.extend(links);
@@ -812,7 +816,8 @@ async fn update_issue(
         Ok((issue, relations, files))
     })
     .await?;
-    let mut answer = changed("issue", issue, &events);
+    let places = state.places().await?;
+    let mut answer = changed(&places, "issue", places.of(&issue), &events);
     if let (Some(fields), Value::Object(links)) = (answer.0.as_object_mut(), relations) {
         fields.extend(links);
     }
@@ -857,11 +862,10 @@ async fn move_issue(
             },
         )
         .await?;
-    Ok(changed(
-        "issue",
-        read_issue(&state, &me, &key).await?,
-        &without_reorders(events),
-    ))
+    let issue = read_issue(&state, &me, &key).await?;
+    let places = state.places().await?;
+    let events = without_reorders(events);
+    Ok(changed(&places, "issue", places.of(&issue), &events))
 }
 
 #[derive(Deserialize)]
@@ -898,10 +902,9 @@ async fn restore_issue(
         .apply(&me, Command::RestoreIssue { key: key.clone() })
         .await?;
     let issue = read_issue(&state, &me, &key).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "issue": issue, "events": events })),
-    ))
+    let places = state.places().await?;
+    let (_, answer) = written(&places, "issue", places.of(&issue), &events);
+    Ok((StatusCode::CREATED, answer))
 }
 
 #[derive(Deserialize)]
@@ -938,11 +941,9 @@ async fn claim_issue(
             },
         )
         .await?;
-    Ok(changed(
-        "issue",
-        read_issue(&state, &me, &key).await?,
-        &events,
-    ))
+    let issue = read_issue(&state, &me, &key).await?;
+    let places = state.places().await?;
+    Ok(changed(&places, "issue", places.of(&issue), &events))
 }
 
 async fn release_issue(
@@ -954,11 +955,9 @@ async fn release_issue(
     let events = state
         .apply(&me, Command::ReleaseIssue { key: key.clone() })
         .await?;
-    Ok(changed(
-        "issue",
-        read_issue(&state, &me, &key).await?,
-        &events,
-    ))
+    let issue = read_issue(&state, &me, &key).await?;
+    let places = state.places().await?;
+    Ok(changed(&places, "issue", places.of(&issue), &events))
 }
 
 async fn create_comment(
@@ -1002,7 +1001,7 @@ async fn create_comment(
             .collect();
         fields.insert("attachments".into(), on_it.into());
     }
-    Ok(written("comment", comment, &events))
+    Ok(written(&state.places().await?, "comment", comment, &events))
 }
 
 // ---- inbox ----
@@ -1018,8 +1017,9 @@ fn require_human(me: &Member) -> Result<()> {
 async fn my_inbox(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
     require_human(&me)?;
     let store = state.store.clone();
-    let rows = blocking(move || store.inbox_in(me.viewer())).await?;
-    Ok(Json(json!({ "rows": rows })))
+    let (rows, places) =
+        blocking(move || Ok((store.inbox_in(me.viewer())?, store.places()?))).await?;
+    Ok(Json(json!({ "rows": places.all(&rows) })))
 }
 
 #[derive(Deserialize)]
@@ -1056,7 +1056,8 @@ async fn mark_inbox(
     let events = state.apply(&me, Command::MarkInbox { marks }).await?;
     let store = state.store.clone();
     let rows = blocking(move || store.inbox_in(me.viewer())).await?;
-    Ok(changed("rows", rows, &events))
+    let places = state.places().await?;
+    Ok(changed(&places, "rows", places.all(&rows), &events))
 }
 
 // ---- feed and snapshot ----
@@ -1072,7 +1073,7 @@ async fn my_events(
     Auth(me): Auth,
     State(state): State<AppState>,
     params: Params<FeedQuery>,
-) -> Result<Json<Feed>> {
+) -> Result<Json<Value>> {
     let q = query(params)?;
     let after = q.after.unwrap_or(0).max(0);
     let limit = q
@@ -1087,26 +1088,53 @@ async fn my_events(
             payload.remove(AVATAR_IMAGE);
         }
     }
-    Ok(Json(feed))
+    let places = state.places().await?;
+    Ok(Json(
+        json!({ "events": places.all(&feed.events), "next": feed.next }),
+    ))
 }
 
-async fn snapshot(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
+/// What `GET /api/snapshot` answers: the read model, every row of a workspace
+/// with its slug, and each file with its address.
+#[derive(serde::Serialize)]
+struct SnapshotView<'a> {
+    seq: i64,
+    workspaces: &'a [MyWorkspace],
+    members: &'a [Member],
+    projects: Vec<Placed<'a, &'a Project>>,
+    epics: &'a [Epic],
+    labels: &'a [String],
+    workspace_labels: &'a [Label],
+    issues: Vec<Placed<'a, &'a Issue>>,
+    comments: Vec<Placed<'a, &'a Comment>>,
+    requests: Vec<Placed<'a, &'a Request>>,
+    links: Vec<Placed<'a, &'a IssueLink>>,
+    mentions: Vec<Placed<'a, &'a Mention>>,
+    files: Vec<Placed<'a, Value>>,
+    recurrences: &'a [Recurrence],
+}
+
+async fn snapshot(Auth(me): Auth, State(state): State<AppState>) -> Result<Response> {
     let store = state.store.clone();
-    let (me, snapshot): (Reader, Snapshot) = blocking(move || {
-        let snapshot = store.snapshot_in(me.viewer())?;
-        Ok((me, snapshot))
-    })
-    .await?;
-    let files: Vec<Value> = snapshot.files.iter().map(file_view).collect();
-    let projects = (snapshot.projects.iter())
-        .map(|p| project_view(&me, p))
-        .collect::<Result<Vec<_>>>()?;
-    let mut snapshot =
-        serde_json::to_value(snapshot).map_err(|e| Error::Internal(e.to_string()))?;
-    // The web needs each file's address, not only its metadata.
-    if let Some(fields) = snapshot.as_object_mut() {
-        fields.insert("files".into(), files.into());
-        fields.insert("projects".into(), projects.into());
-    }
-    Ok(Json(snapshot))
+    let (snapshot, places) =
+        blocking(move || Ok((store.snapshot_in(me.viewer())?, store.places()?))).await?;
+    let view = SnapshotView {
+        seq: snapshot.seq,
+        workspaces: &snapshot.workspaces,
+        members: &snapshot.members,
+        projects: places.all(&snapshot.projects),
+        epics: &snapshot.epics,
+        labels: &snapshot.labels,
+        workspace_labels: &snapshot.workspace_labels,
+        issues: places.all(&snapshot.issues),
+        comments: places.all(&snapshot.comments),
+        requests: places.all(&snapshot.requests),
+        links: places.all(&snapshot.links),
+        mentions: places.all(&snapshot.mentions),
+        files: (snapshot.files.iter())
+            .map(|file| places.shown(file, file_view(file)))
+            .collect(),
+        recurrences: &snapshot.recurrences,
+    };
+    Ok(Json(view).into_response())
 }

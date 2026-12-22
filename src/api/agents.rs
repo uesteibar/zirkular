@@ -21,8 +21,8 @@ use crate::decision::visual_hint;
 use crate::error::{Error, Result};
 use crate::events::ResolveOutcome;
 use crate::model::{
-    Actor, AnswerDraft, App, Block, BlockValue, CodeKind, Command, Member, MyWorkspace, Request,
-    RequestState, Resolution,
+    Actor, AnswerDraft, App, Block, BlockValue, CodeKind, Command, Event, Member, MyWorkspace,
+    Request, RequestState, Resolution,
 };
 use crate::reader::Reader;
 use crate::server::{
@@ -289,7 +289,8 @@ async fn update_member(
             },
         )
         .await?;
-    Ok(changed("member", read_member(&state, &id).await?, &events))
+    let member = read_member(&state, &id).await?;
+    Ok(changed(&state.places().await?, "member", member, &events))
 }
 
 /// Today's apps call this one: it takes a member out of the workspace.
@@ -319,6 +320,12 @@ async fn read_request(state: &AppState, id: &str) -> Result<Request> {
     blocking(move || store.request(&id)?.ok_or_else(|| not_found("request", &id))).await
 }
 
+async fn request_changed(state: &AppState, id: &str, events: &[Event]) -> Result<Json<Value>> {
+    let request = read_request(state, id).await?;
+    let places = state.places().await?;
+    Ok(changed(&places, "request", places.of(&request), events))
+}
+
 async fn create_request(
     Auth(me): Auth,
     State(state): State<AppState>,
@@ -345,7 +352,8 @@ async fn create_request(
         )
         .await?;
     let request = read_request(&state, &payload_id(&events)?).await?;
-    let (status, Json(mut body)) = written("request", request, &events);
+    let places = state.places().await?;
+    let (status, Json(mut body)) = written(&places, "request", places.of(&request), &events);
     if let Some(hint) = hint {
         body["hint"] = json!(hint);
     }
@@ -365,7 +373,7 @@ async fn requests(
     Auth(me): Auth,
     State(state): State<AppState>,
     params: Params<RequestQuery>,
-) -> Result<Json<Vec<Request>>> {
+) -> Result<Json<Value>> {
     let q = query(params)?;
     let member = |value: String| {
         if value == FILTER_ME {
@@ -390,11 +398,9 @@ async fn requests(
     Ok(Json(
         blocking(move || {
             let hidden = store.hidden_in(me.viewer())?;
-            Ok(store
-                .requests(&filter)?
-                .into_iter()
-                .filter(|r| !hidden.issue(&r.issue_id))
-                .collect::<Vec<_>>())
+            let mut found = store.requests(&filter)?;
+            found.retain(|r| !hidden.issue(&r.issue_id));
+            Ok(json!(store.places()?.all(&found)))
         })
         .await?,
     ))
@@ -500,11 +506,7 @@ async fn answer_request(
                 },
             )
             .await?;
-        return Ok(changed(
-            "request",
-            read_request(&state, &id).await?,
-            &events,
-        ));
+        return request_changed(&state, &id, &events).await;
     }
     // Nothing is written yet: the answer goes into the log at `held_until`,
     // unless the request is reopened first.
@@ -515,7 +517,7 @@ async fn answer_request(
         crate::apply::queue::hold(&*store, &actor, me.slug(), &target, answer)
     })
     .await?;
-    let mut written = changed("request", read_request(&state, &id).await?, &[]);
+    let mut written = request_changed(&state, &id, &[]).await?;
     if let Some(fields) = written.0.as_object_mut() {
         fields.insert("held_until".into(), json!(due_at));
     }
@@ -532,11 +534,7 @@ async fn reopen_request(
     let events = state
         .apply(&me, Command::ReopenRequest { id: id.clone() })
         .await?;
-    Ok(changed(
-        "request",
-        read_request(&state, &id).await?,
-        &events,
-    ))
+    request_changed(&state, &id, &events).await
 }
 
 /// `note` says where the human answered (`answered_elsewhere`, required) or why
@@ -584,11 +582,7 @@ async fn resolve_request(
             },
         )
         .await?;
-    Ok(changed(
-        "request",
-        read_request(&state, &id).await?,
-        &events,
-    ))
+    request_changed(&state, &id, &events).await
 }
 
 // ---- pausing ----
@@ -602,7 +596,8 @@ async fn set_paused(me: Reader, state: AppState, key: String, paused: bool) -> R
     };
     let events = state.apply(&me, command).await?;
     let issue = read_issue(&state, &me, &key).await?;
-    Ok(changed("issue", issue, &events))
+    let places = state.places().await?;
+    Ok(changed(&places, "issue", places.of(&issue), &events))
 }
 
 async fn pause(

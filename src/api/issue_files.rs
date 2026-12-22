@@ -165,7 +165,12 @@ async fn upload(
     let events = state.apply(&me, command).await?;
     let id = payload_id(&events)?;
     let record = read_file(&state, &id).await?;
-    Ok(written("file", issue_files::view(&record), &events))
+    Ok(written(
+        &state.places().await?,
+        "file",
+        issue_files::view(&record),
+        &events,
+    ))
 }
 
 async fn read_file(state: &AppState, id: &str) -> Result<IssueFile> {
@@ -312,5 +317,10 @@ async fn restore(
         .apply(&me, Command::RestoreAttachment { id: id.clone() })
         .await?;
     let record = read_file(&state, &id).await?;
-    Ok(written("file", issue_files::view(&record), &events))
+    Ok(written(
+        &state.places().await?,
+        "file",
+        issue_files::view(&record),
+        &events,
+    ))
 }

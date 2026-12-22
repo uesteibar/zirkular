@@ -14,7 +14,10 @@ use serde_json::{json, Value};
 use super::{changed, not_found, nullable, payload_id, query, visible_project, Body, Params};
 use crate::apply::recurrences as copies;
 use crate::error::{Error, Result};
-use crate::model::{Command, IssueKey, Kind, Recurrence, RecurrenceDraft, RecurrencePatch, Status};
+use crate::model::{
+    Command, Event, IssueKey, Kind, Recurrence, RecurrenceDraft, RecurrencePatch, Status,
+};
+use crate::placed::Places;
 use crate::reader::Reader;
 use crate::recur::{self, RuleKind};
 use crate::server::{blocking, json_body, AppState, Auth};
@@ -91,10 +94,10 @@ async fn read_view(state: &AppState, me: &Reader, id: String) -> Result<View> {
 }
 
 /// `{ "recurrence": ..., "events": [...] }`, the answer of every write.
-fn answer(status: StatusCode, recurrence: View, events: &[crate::model::Event]) -> Response {
+fn answer(places: &Places, status: StatusCode, recurrence: View, events: &[Event]) -> Response {
     (
         status,
-        Json(json!({ "recurrence": recurrence, "events": events })),
+        Json(json!({ "recurrence": recurrence, "events": places.all(events) })),
     )
 }
 
@@ -222,7 +225,12 @@ async fn create_recurrence(
     };
     let events = state.apply(&me, Command::CreateRecurrence(draft)).await?;
     let made = read_view(&state, &me, payload_id(&events)?).await?;
-    Ok(answer(StatusCode::CREATED, made, &events))
+    Ok(answer(
+        &state.places().await?,
+        StatusCode::CREATED,
+        made,
+        &events,
+    ))
 }
 
 /// A copy as a recurrence's read lists it.
@@ -324,7 +332,12 @@ async fn update_recurrence(
         )
         .await?;
     let changed_view = read_view(&state, &me, id).await?;
-    Ok(changed("recurrence", changed_view, &events))
+    Ok(changed(
+        &state.places().await?,
+        "recurrence",
+        changed_view,
+        &events,
+    ))
 }
 
 /// Stops its copies and drops what is queued; the copies stay.
@@ -334,7 +347,8 @@ async fn delete_recurrence(
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
     let events = state.apply(&me, Command::DeleteRecurrence { id }).await?;
-    Ok(Json(json!({ "events": events })))
+    let places = state.places().await?;
+    Ok(Json(json!({ "events": places.all(&events) })))
 }
 
 /// Undo a delete, once, within ten minutes (law 17). It counts from now.
@@ -347,7 +361,12 @@ async fn restore_recurrence(
         .apply(&me, Command::RestoreRecurrence { id: id.clone() })
         .await?;
     let restored = read_view(&state, &me, id).await?;
-    Ok(answer(StatusCode::OK, restored, &events))
+    Ok(answer(
+        &state.places().await?,
+        StatusCode::OK,
+        restored,
+        &events,
+    ))
 }
 
 // ---- upcoming periods ----

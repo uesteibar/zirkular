@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod mentions;
 pub mod model;
 pub mod personal;
+pub mod placed;
 pub mod pull_request;
 pub mod push;
 pub mod rank;

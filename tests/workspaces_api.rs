@@ -665,3 +665,184 @@ async fn an_accounts_own_routes_take_no_notice_of_a_workspace() {
         }
     }
 }
+
+// ---- the same keys and labels in two workspaces ----
+
+/// A project `APP`, a label `bug` and an issue `APP-1`, in both workspaces.
+async fn twins() -> World {
+    let world = world().await;
+    for workspace in ["zirkular", "home"] {
+        let there = |path: &str| format!("{path}?workspace={workspace}");
+        let name = format!("App in {workspace}");
+        let app = json!({"key": "APP", "name": name});
+        world.ada.make(&there("/api/projects"), app).await;
+        world
+            .ada
+            .make(&there("/api/labels"), json!({"name": "bug"}))
+            .await;
+        let issue = json!({"project": "APP", "title": name, "labels": ["bug"]});
+        world.ada.make(&there("/api/issues"), issue).await;
+    }
+    world
+}
+
+#[tokio::test]
+async fn a_key_or_a_label_means_the_one_of_the_workspace_that_is_named() {
+    let World { ada, kit, .. } = twins().await;
+    for workspace in ["zirkular", "home"] {
+        let name = format!("App in {workspace}");
+        let hello = format!("Hello {workspace}");
+        for path in ["/api/issues?project=APP", "/api/issues?label=BUG"] {
+            let issues = kit.read(&format!("{path}&workspace={workspace}")).await;
+            assert_eq!(all(&issues, "title"), [name.as_str()], "{path}");
+        }
+        let issue = format!("/api/issues/APP-1?workspace={workspace}");
+        assert_eq!(kit.read(&issue).await["issue"]["title"], name);
+        kit.make(
+            &format!("/api/issues/APP-1/comments?workspace={workspace}"),
+            json!({"body": hello}),
+        )
+        .await;
+        let comments = kit.read(&issue).await["comments"].clone();
+        assert_eq!(all(&comments, "body"), [hello]);
+        for (path, body) in [
+            ("/api/projects", json!({"key": "APP", "name": "Again"})),
+            ("/api/labels", json!({"name": "Bug"})),
+        ] {
+            let path = format!("{path}?workspace={workspace}");
+            let (status, answer) = ada.call("POST", &path, Some(body)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{path}: {answer}");
+        }
+    }
+    let closed = json!({"status": "done"});
+    let (status, _) = kit
+        .call("PATCH", "/api/issues/APP-1?workspace=home", Some(closed))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let other = kit.read("/api/issues/APP-1?workspace=zirkular").await;
+    assert_eq!(other["issue"]["status"], "backlog");
+}
+
+/// The issues, projects, events and requests in a result, at any depth.
+fn placed_rows<'a>(value: &'a Value, found: &mut Vec<&'a Value>) {
+    const SHAPES: [&[&str]; 4] = [
+        &["project_id", "title", "status"],
+        &["key", "owner_id"],
+        &["seq", "actor", "payload"],
+        &["issue_key", "blocks"],
+    ];
+    if let Some(row) = value.as_object() {
+        if (SHAPES.iter()).any(|shape| shape.iter().all(|field| row.contains_key(*field))) {
+            found.push(value);
+        }
+        // What an event carries is as it was written.
+        (row.iter().filter(|(field, _)| *field != "payload"))
+            .for_each(|(_, child)| placed_rows(child, found));
+    }
+    (value.as_array().into_iter().flatten()).for_each(|child| placed_rows(child, found));
+}
+
+/// What happened to an account is in no workspace.
+fn of_an_account(row: &Value) -> bool {
+    let kind = row["kind"].as_str();
+    kind.is_some_and(|kind| kind.starts_with("member."))
+}
+
+#[tokio::test]
+async fn whatever_a_result_holds_says_its_workspace() {
+    let World { ada, kit, .. } = twins().await;
+    let human = ada.id().await;
+    let home = |path: &str| format!("{path}?workspace=home");
+    let ask = json!({
+        "to": human,
+        "title": "Which?",
+        "blocks": [{"type": "free_text", "label": "Say"}],
+    });
+    let writes = [
+        ("POST", "/api/projects", json!({"key": "NEW", "name": "N"})),
+        ("PATCH", "/api/projects/NEW", json!({"name": "M"})),
+        ("POST", "/api/projects/APP/epics", json!({"name": "E"})),
+        (
+            "POST",
+            "/api/issues",
+            json!({"project": "APP", "title": "T"}),
+        ),
+        ("PATCH", "/api/issues/APP-2", json!({"title": "U"})),
+        ("POST", "/api/issues/APP-2/move", json!({"status": "todo"})),
+        ("POST", "/api/issues/APP-2/claim", json!({"session": "s"})),
+        ("DELETE", "/api/issues/APP-2/claim", json!({"session": "s"})),
+        (
+            "POST",
+            "/api/issues/APP-1/comments",
+            json!({"body": "APP-2"}),
+        ),
+        ("POST", "/api/issues/APP-1/requests", ask),
+        ("POST", "/api/labels", json!({"name": "new"})),
+        ("DELETE", "/api/issues/APP-2", json!({})),
+        ("POST", "/api/issues/APP-2/restore", json!({})),
+    ];
+    for (method, path, body) in writes {
+        let (status, answer) = kit.call(method, &home(path), Some(body)).await;
+        assert!(status.is_success(), "{method} {path}: {status} {answer}");
+        let mut rows = vec![];
+        placed_rows(&answer, &mut rows);
+        let empty = rows.is_empty();
+        assert_eq!(
+            empty,
+            method == "DELETE" && answer.is_null(),
+            "{path}: {answer}"
+        );
+        for row in rows {
+            assert_eq!(row["workspace"], "home", "{method} {path}: {row}");
+        }
+    }
+
+    let hi = format!("Hi @{{{human}}}");
+    for workspace in ["zirkular", "home"] {
+        let path = format!("/api/issues/APP-1/comments?workspace={workspace}");
+        kit.make(&path, json!({"body": hi})).await;
+    }
+    for path in [
+        "/api/issues/APP-1",
+        "/api/issues",
+        "/api/projects",
+        "/api/requests",
+        "/api/snapshot",
+        "/api/me/events",
+    ] {
+        let answer = kit.read(&home(path)).await;
+        let mut found = vec![];
+        placed_rows(&answer, &mut found);
+        assert!(!found.is_empty(), "{path}: {answer}");
+        for row in found {
+            let account = of_an_account(row);
+            let expected = if account { Value::Null } else { json!("home") };
+            assert_eq!(row["workspace"], expected, "{path}: {row}");
+        }
+    }
+
+    // Without a workspace, the rows of both say which one each is of.
+    let titles = kit.read("/api/issues?status=backlog").await;
+    for issue in titles.as_array().unwrap() {
+        let workspace = text(&issue["workspace"]);
+        assert!(text(&issue["title"]).contains(&workspace), "{issue}");
+    }
+    let snapshot = kit.read("/api/snapshot").await;
+    for kind in ["comments", "mentions", "issues", "labels"] {
+        let kind = if kind == "labels" {
+            "workspace_labels"
+        } else {
+            kind
+        };
+        let said = all(&snapshot[kind], "workspace");
+        assert!(said.iter().any(|w| w == "home"), "{kind}: {said:?}");
+    }
+    let inbox = ada.read("/api/me/inbox").await;
+    let mut said = all(&inbox["rows"], "workspace");
+    said.sort();
+    assert_eq!(said, ["home", "zirkular"], "{inbox}");
+    for event in kit.stream("/api/sync?after=0").await {
+        let account = of_an_account(&event);
+        assert_eq!(event["workspace"].is_null(), account, "{event}");
+    }
+}

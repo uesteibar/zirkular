@@ -18,6 +18,7 @@ use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::issue_files::{self, IssueFiles};
 use crate::model::{Actor, Command, Event, Member, MyWorkspace};
+use crate::placed::Places;
 use crate::reader::{Named, Reader};
 use crate::store::Store;
 
@@ -178,6 +179,12 @@ impl AppState {
         self.apply_to(me, me.slug(), command).await
     }
 
+    /// To say the workspace of what an answer holds.
+    pub(crate) async fn places(&self) -> Result<Places> {
+        let store = self.store.clone();
+        blocking(move || store.places()).await
+    }
+
     /// Run a command as `actor` off the async threads, then wake the streams.
     pub(crate) async fn apply_to(
         &self,
@@ -189,7 +196,8 @@ impl AppState {
         let actor = Actor::Member(actor.id.clone());
         let workspace = workspace.map(str::to_string);
         let events = blocking(move || {
-            crate::apply::apply_to(&*store, &actor, workspace.as_deref(), command)
+            let events = crate::apply::apply_to(&*store, &actor, workspace.as_deref(), command)?;
+            store.events_as_read(events)
         })
         .await?;
         if !events.is_empty() {

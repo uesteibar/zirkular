@@ -56,7 +56,7 @@ async fn create_workspace(
         .apply_to(&me, None, Command::CreateWorkspace { name, slug })
         .await?;
     let made = mine(&state, &me, &payload_id(&events)?).await?;
-    Ok(written("workspace", made, &events))
+    Ok(written(&state.places().await?, "workspace", made, &events))
 }
 
 #[derive(Deserialize)]
@@ -78,7 +78,12 @@ async fn update_workspace(
         .apply(&me, Command::UpdateWorkspace { name, slug })
         .await?;
     let id = &me.here()?.id;
-    Ok(changed("workspace", mine(&state, &me, id).await?, &events))
+    Ok(changed(
+        &state.places().await?,
+        "workspace",
+        mine(&state, &me, id).await?,
+        &events,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -99,7 +104,12 @@ async fn set_role(
         .apply(&me, Command::SetWorkspaceRole { member, role })
         .await?;
     let id = &me.here()?.id;
-    Ok(changed("workspace", mine(&state, &me, id).await?, &events))
+    Ok(changed(
+        &state.places().await?,
+        "workspace",
+        mine(&state, &me, id).await?,
+        &events,
+    ))
 }
 
 async fn remove_member(
@@ -129,7 +139,7 @@ pub(super) async fn remove(state: &AppState, me: &Reader, id: String) -> Result<
         .into_iter()
         .filter(|e| e.kind == WORKSPACE_MEMBER_REMOVED)
         .collect();
-    Ok(changed("member", member, &left))
+    Ok(changed(&state.places().await?, "member", member, &left))
 }
 
 /// The caller in the workspace the path names.

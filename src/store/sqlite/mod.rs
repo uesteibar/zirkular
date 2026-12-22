@@ -27,6 +27,7 @@ use crate::model::{
     NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Platform,
     Project, PushIssue, PushSubscription, Recurrence, Request, Status, Workspace, WorkspaceId,
 };
+use crate::placed::Places;
 
 /// The migration after which every member has a personal project.
 const PERSONAL_PROJECTS: i64 = 8;
@@ -799,6 +800,14 @@ impl Store for SqliteStore {
 
     fn workspace_of_project(&self, id: &str) -> Result<Option<WorkspaceId>> {
         scope::workspace_of_project(&self.conn(), id)
+    }
+
+    fn places(&self) -> Result<Places> {
+        scope::places(&self.conn())
+    }
+
+    fn events_as_read(&self, events: Vec<Event>) -> Result<Vec<Event>> {
+        scope::events_as_read(&self.conn(), events)
     }
 
     fn hidden_in(&self, viewer: Viewer) -> Result<Hidden> {

@@ -74,18 +74,32 @@ struct Follower {
     me: Reader,
     /// The seq of the last event handed out.
     after: i64,
-    pending: VecDeque<Event>,
+    /// Read, not handed out yet: the seq and the message of each.
+    pending: VecDeque<(i64, Message)>,
+}
+
+/// Every event as the stream sends it, with its seq.
+fn messages(store: &dyn Store, events: &[Event]) -> Result<VecDeque<(i64, Message)>> {
+    if events.is_empty() {
+        return Ok(VecDeque::new());
+    }
+    let places = store.places()?;
+    let message = |event: &Event| {
+        Message::default()
+            .id(event.seq.to_string())
+            .json_data(places.of(event))
+            .unwrap_or_else(|_| Message::default().comment("unserializable event"))
+    };
+    Ok((events.iter())
+        .map(|event| (event.seq, message(event)))
+        .collect())
 }
 
 impl Follower {
     async fn next_message(mut self) -> Option<(std::result::Result<Message, Infallible>, Self)> {
         loop {
-            if let Some(event) = self.pending.pop_front() {
-                self.after = event.seq;
-                let message = Message::default()
-                    .id(event.seq.to_string())
-                    .json_data(&event)
-                    .unwrap_or_else(|_| Message::default().comment("unserializable event"));
+            if let Some((seq, message)) = self.pending.pop_front() {
+                self.after = seq;
                 return Some((Ok(message), self));
             }
             if *self.closing.borrow() {
@@ -98,8 +112,12 @@ impl Follower {
             written.as_mut().enable();
 
             let (store, after, me) = (self.store.clone(), self.after, self.me.clone());
-            match blocking(move || store.events_after_in(me.viewer(), after, REPLAY_CHUNK)).await {
-                Ok((batch, _)) if !batch.is_empty() => self.pending = batch.into(),
+            let batch = blocking(move || {
+                let (events, next) = store.events_after_in(me.viewer(), after, REPLAY_CHUNK)?;
+                Ok((messages(&*store, &events)?, next))
+            });
+            match batch.await {
+                Ok((batch, _)) if !batch.is_empty() => self.pending = batch,
                 // Nothing to show, but the log went on: do not read it again.
                 Ok((_, next)) if next > self.after => self.after = next,
                 Ok(_) => {

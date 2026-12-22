@@ -166,6 +166,7 @@ async fn a_human_reads_their_inbox_rows() {
         row,
         &json!({
             "issue_key": w.issue,
+            "workspace": "zirkular",
             "latest": notification,
             "text": format!("Look, @{{{}}}", w.ana.id),
             "count": 1,
