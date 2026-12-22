@@ -176,6 +176,8 @@ export type InviteInfo = {
   reason?: string
   invited_by?: { id: string; name: string } | string | null
   expires_at?: number
+  /** Where it lets in to, while it is valid. */
+  workspace?: { slug: string; name: string }
 }
 
 /** A phone a human signed in (`zkd_` token). `current` is true only for the device making the request, never for a browser. */
@@ -217,7 +219,7 @@ export type Me = Member & { workspaces?: Workspace[] }
 /** The answer to a sign-up or an accepted invite: `workspace` is the slug of the one to open. */
 export type Landed = Me & { workspace: string }
 
-type NewAccount = { name: string; email: string; password: string }
+export type NewAccount = { name: string; email: string; password: string }
 
 const workspacePath = (slug: string, rest = '') => `/api/workspaces/${encodeURIComponent(slug)}${rest}`
 

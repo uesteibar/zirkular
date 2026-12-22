@@ -1,27 +1,32 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
-import { api, ApiError } from '../api'
+import { api, ApiError, type InviteInfo, type NewAccount } from '../api'
 import { useSession } from '../session'
 import { AccountForm, useLanding } from './AccountForm'
 import { AuthFrame, Login } from './Login'
 
 type Check = 'checking' | 'valid' | 'invalid'
+type Target = InviteInfo['workspace']
 
 const FALLBACK = 'Could not accept the invite'
+const joinTitle = (workspace: Target) => `Join ${workspace?.name ?? 'a workspace'}`
 
 /** `/invite/:code`: a person joins the invite's workspace, with a new account or with the one they have. */
 export function Invite() {
   const { code = '' } = useParams()
-  const signedIn = useSession((s) => s.status === 'signed-in')
   const [check, setCheck] = useState<Check>('checking')
-  const [hasAccount, setHasAccount] = useState(false)
+  const [workspace, setWorkspace] = useState<Target>()
   const { landed, land } = useLanding()
 
   useEffect(() => {
     let live = true
     api
       .invite(code)
-      .then((i) => live && setCheck(i.valid === false ? 'invalid' : 'valid'))
+      .then((i) => {
+        if (!live) return
+        setWorkspace(i.workspace)
+        setCheck(i.valid === false ? 'invalid' : 'valid')
+      })
       .catch((e) => live && setCheck(e instanceof ApiError && e.status < 500 ? 'invalid' : 'valid'))
     return () => {
       live = false
@@ -38,7 +43,14 @@ export function Invite() {
       </AuthFrame>
     )
   }
-  if (signedIn) return <JoinAsMe onJoin={async () => land(await api.acceptInvite(code))} />
+  return <Join workspace={workspace} accept={async (account) => land(await api.acceptInvite(code, account))} />
+}
+
+/** Whoever is signed in joins as they are; anyone else makes an account or signs in first. */
+export function Join({ workspace, accept }: { workspace: Target; accept: (account?: NewAccount) => Promise<void> }) {
+  const signedIn = useSession((s) => s.status === 'signed-in')
+  const [hasAccount, setHasAccount] = useState(false)
+  if (signedIn) return <JoinAsMe title={joinTitle(workspace)} onJoin={() => accept()} />
   if (hasAccount) {
     return (
       <Login>
@@ -49,8 +61,8 @@ export function Invite() {
     )
   }
   return (
-    <AuthFrame title="Join Zirkular">
-      <AccountForm action="Join" busyAction="Joining…" fallback={FALLBACK} onSubmit={async (account) => land(await api.acceptInvite(code, account))} />
+    <AuthFrame title={joinTitle(workspace)}>
+      <AccountForm action="Join" busyAction="Joining…" fallback={FALLBACK} onSubmit={accept} />
       <button className="btn lg" onClick={() => setHasAccount(true)}>
         I have an account
       </button>
@@ -59,7 +71,7 @@ export function Invite() {
 }
 
 /** Whoever is signed in only says yes. */
-function JoinAsMe({ onJoin }: { onJoin: () => Promise<void> }) {
+function JoinAsMe({ title, onJoin }: { title: string; onJoin: () => Promise<void> }) {
   const me = useSession((s) => s.member!)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -74,7 +86,7 @@ function JoinAsMe({ onJoin }: { onJoin: () => Promise<void> }) {
     }
   }
   return (
-    <AuthFrame title="Join a workspace">
+    <AuthFrame title={title}>
       <p className="auth-text">
         You are signed in as {me.name}
         {me.email && ` (${me.email})`}.
