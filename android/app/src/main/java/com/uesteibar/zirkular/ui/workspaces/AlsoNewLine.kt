@@ -29,7 +29,10 @@ import com.uesteibar.zirkular.api.WorkspaceWaiting
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.theme.Zk
 
-/** [WorkspaceIndicator.Line]: over the Inbox, the [others] with something new. Tapping one goes there. */
+/**
+ * [WorkspaceIndicator.Line]: over the Inbox, the [others] with something new. Tapping one goes there;
+ * when there is only one, the whole line does.
+ */
 @Composable
 fun AlsoNewLine(
     others: List<WorkspaceWaiting>,
@@ -39,12 +42,16 @@ fun AlsoNewLine(
 ) {
     if (others.isEmpty()) return
     val c = Zk.colors
+    fun Modifier.opens(other: WorkspaceWaiting) =
+        clickable(role = Role.Button, onClickLabel = "Switch to ${other.name}") { onOpen(other) }
+    val only = others.singleOrNull()
     FlowRow(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(c.hover)
+            .then(if (only != null) Modifier.opens(only) else Modifier)
             .padding(horizontal = 10.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
@@ -55,7 +62,7 @@ fun AlsoNewLine(
                 Modifier
                     .height(36.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button, onClickLabel = "Switch to ${other.name}") { onOpen(other) }
+                    .then(if (only == null) Modifier.opens(other) else Modifier)
                     .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
