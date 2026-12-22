@@ -472,6 +472,7 @@ struct UpdateIssueArgs {
     description: Option<String>,
     /// backlog, todo, in_progress, waiting, in_review, done or canceled. `waiting` means blocked by
     /// something that is not you and needs `note`; `in_review` is for something a human must check.
+    /// When the wait ends and you work again, move it back to `in_progress` first.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
     /// Only with `status: "waiting"`: what you wait for, and from whom. Posted as a comment.
@@ -579,7 +580,8 @@ struct MoveIssueArgs {
     #[schemars(description = WORKSPACE_FIELD)]
     workspace: Option<String>,
     /// The status to move to: backlog, todo, in_progress, waiting, in_review, done or canceled.
-    /// Leave out to only reorder inside the current one. `waiting` needs `note`.
+    /// Leave out to only reorder inside the current one. `waiting` needs `note`. When the answer or
+    /// event you waited for arrives and you work again, move to `in_progress` first.
     status: Option<String>,
     /// Required with `status: "waiting"`, refused otherwise: what you wait for, and from whom (for
     /// example "the staging deploy, from ops"). Posted as a comment by you.

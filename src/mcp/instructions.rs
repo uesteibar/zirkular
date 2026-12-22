@@ -99,6 +99,7 @@ The raw log: every text save and every reorder (`issue.ranked`) is there. Oldest
     line(
         &["move_issue"],
         "When you start an issue, move it to `in_progress` with `move_issue`; move it to `in_review` when a human must check your result or decide the next step, and to `done` when the work is done and nothing is left to check, or when a human tells you to. \
+The status says what happens now: when what you waited for arrives (an answer, a comment, an approval, the end of a blocker) and you work again, first move it from `in_review` or `waiting` back to `in_progress`. If you only reply and still wait, leave it. \
 Statuses: backlog, todo, in_progress, waiting, in_review, done, canceled. \
 `waiting` means you are blocked by something that is not you (another PR, a third party, a deploy, a date, a quota): move to it with a `note` saying what you wait for and from whom, which is posted as a comment (`move_issue` or `update_issue`; no note, or a note with any other status, is refused). \
 It is not `in_review`, which is for a human to decide or check. Nothing leaves `waiting` by itself when the blocker closes: you move it back. A waiting issue is not ready to start. `before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \

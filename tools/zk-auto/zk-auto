@@ -156,7 +156,7 @@ zk-auto resumed this session: something happened on Zirkular issue {key} after y
 - Board: {board}
 - Your claim on {key} is still live: session `{session}`, label `{label}`.
 
-Read the full current state first (the issue, and the answers to your requests): you may already have handled some of these events. Then continue the issue as the Zirkular skill says. A question about how something looks, moves or reads goes to the human as `variants` with an `image` or a `demo` per option, not a plain `choice`; without `ask_human` or `attach_file`, use REST (`POST /api/attachments?workspace={workspace}` with `{{"html": ..., "name": ...}}`, then `POST /api/issues/{key}/requests?workspace={workspace}` with `{{to, title, blocks}}`). When you must wait on a person again, send them a request (a comment or a status move alone never reaches them), keep the claim and end your turn; zk-auto wakes you again.
+Read the full current state first (the issue, and the answers to your requests): you may already have handled some of these events. Then continue the issue as the Zirkular skill says. If {key} is in In review or Waiting, what you waited for has arrived and you are going to work: move it to `in_progress` before you do anything else on it. Leave the status only if you have no work to do (a reply to a question, or you still wait for the same thing). A question about how something looks, moves or reads goes to the human as `variants` with an `image` or a `demo` per option, not a plain `choice`; without `ask_human` or `attach_file`, use REST (`POST /api/attachments?workspace={workspace}` with `{{"html": ..., "name": ...}}`, then `POST /api/issues/{key}/requests?workspace={workspace}` with `{{to, title, blocks}}`). When you must wait on a person again, send them a request (a comment or a status move alone never reaches them), keep the claim and end your turn; zk-auto wakes you again.
 """
 
 MENTION_PROMPT = """\
@@ -168,7 +168,7 @@ zk-auto started this turn because a comment on Zirkular issue {key} is addressed
 - zk-auto did not claim {key} for you. If you take on work here, the claim is yours to make: session `{session}`, label `{label}`, TTL 24 h.
 
 Read the issue and its comments first, and the Zirkular skill served by the zirkular MCP server. Answer with `add_comment` on {key} and `reply_to` set to the id of the comment that addressed you (named above), even if the answer is "not now". Without `add_comment`, use REST: `POST {board}/api/issues/{key}/comments?workspace={workspace}` with `{{"body": "...", "reply_to": "<comment id>"}}`.
-The comment may ask for work. You may do it as after a normal start. Claim {key} only if you take it on; if the claim is refused (409), someone else holds it: still answer the comment and leave the work to them. A decision only a human can take goes to that human's Zirkular inbox as a request on {key}. When you must wait on a person, keep your claim (if any) and end your turn.
+The comment may ask for work. You may do it as after a normal start: move {key} to `in_progress` while you work. Claim {key} only if you take it on; if the claim is refused (409), someone else holds it: still answer the comment and leave the work to them. A decision only a human can take goes to that human's Zirkular inbox as a request on {key}. When you must wait on a person, keep your claim (if any) and end your turn.
 """
 
 # Put before every prompt of an agent in two or more workspaces.
