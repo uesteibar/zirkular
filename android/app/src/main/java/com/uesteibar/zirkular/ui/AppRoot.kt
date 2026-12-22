@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -18,7 +19,6 @@ import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.ui.components.ZkOverlayHost
-
 import com.uesteibar.zirkular.ui.connect.ConnectScreen
 import com.uesteibar.zirkular.ui.shell.PairLinkSheet
 import com.uesteibar.zirkular.ui.shell.PairLinkViewModel
@@ -28,8 +28,6 @@ import com.uesteibar.zirkular.ui.shell.rememberShellCarry
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.workspaces.NoWorkspacePage
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceActions
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Connect while signed out (first launch, Sign out, any 401); the shell while signed in. */
@@ -38,8 +36,8 @@ fun AppRoot(app: ZirkularApp) {
     val state by app.sessions.state.collectAsStateWithLifecycle()
     val link by app.pendingLink.collectAsStateWithLifecycle()
     val pageLink by app.links.pending.collectAsStateWithLifecycle()
-    val replicaKey by remember { app.replica.state.map { it.key }.distinctUntilChanged() }
-        .collectAsStateWithLifecycle(app.replica.state.value.key)
+    val replica = app.replica.state.collectAsStateWithLifecycle()
+    val replicaKey by remember { derivedStateOf { replica.value.key } }
     ZkOverlayHost {
         Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
             when (val s = state) {
