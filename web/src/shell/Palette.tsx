@@ -5,7 +5,9 @@ import { Icon, StatusIcon } from '../ui/icons'
 import { AvById, Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { paletteResults, type Command } from './paletteItems'
+import { roleLine } from './roles'
 import { issueAt, path, projectAt } from './routes'
+import { useWorkspace } from './workspaces'
 import { startEditing } from '../editor/editing'
 import { openNewEpic } from './epics'
 import { startSubIssue } from '../views/issue/SubIssues'
@@ -22,6 +24,7 @@ export function Palette() {
   const projectId = projectAt(here) ?? (openIssue ? useReplica.getState().view.issues[openIssue]?.project_id : null) ?? null
   const close = () => useUi.getState().setPalette(false)
   const view = useReplica((s) => s.view)
+  const workspace = useWorkspace()
   const [query, setQuery] = useState('')
   const [sel, setSel] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -87,7 +90,7 @@ export function Palette() {
             <Av member={m} />
             <span>{m.name}</span>
             <span className="muted" style={{ marginLeft: 'auto' }}>
-              {m.kind === 'agent' ? 'Agent' : m.role}
+              {roleLine(workspace, m)}
             </span>
           </>
         ),

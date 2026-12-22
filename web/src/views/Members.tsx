@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
-import { revokeMember } from '../replica/actions'
 import { activeMembers, openCount } from '../replica/select'
 import { useReplica } from '../replica/store'
 import type { Member as MemberT } from '../replica/types'
 import { useSession } from '../session'
 import { Topbar } from '../shell/Topbar'
+import { OWNER, roleLine } from '../shell/roles'
 import { path } from '../shell/routes'
+import { RemoveMemberDialog } from '../shell/WorkspaceDialogs'
+import { useWorkspace } from '../shell/workspaces'
 import { Icon } from '../ui/icons'
 import { Av, AvById, useMember } from '../ui/people'
 import { useUi } from '../ui/state'
@@ -19,6 +21,7 @@ import { NotificationsSection } from './Notifications'
 import { kindOf } from './decision/kind'
 
 function MemberRow({ m }: { m: MemberT }) {
+  const workspace = useWorkspace()
   const open = useReplica((s) => openCount(s.view, m.id))
   const waiting = useReplica(
     (s) => Object.values(s.view.requests).filter((r) => r.from === m.id && r.state === 'pending').length,
@@ -28,7 +31,7 @@ function MemberRow({ m }: { m: MemberT }) {
       <Av member={m} size="s28" />
       <span>
         <span className="m-name">{m.name}</span>
-        <div className="m-role">{m.kind === 'agent' ? 'Agent' : m.role}</div>
+        <div className="m-role">{roleLine(workspace, m)}</div>
       </span>
       <span className="m-stat m-open">{open} open</span>
       <span className="m-stat m-wait">{m.kind === 'agent' && waiting ? `${waiting} waiting` : ''}</span>
@@ -96,13 +99,14 @@ export function Member() {
       ),
     ),
   )
-  const [confirming, setConfirming] = useState(false)
+  const workspace = useWorkspace()
+  const [removing, setRemoving] = useState(false)
   if (!p) return <NotFound />
   const agent = p.kind === 'agent'
   const chip = (
     <span className="chip">
       {agent ? <Icon name="sparkles" /> : <Icon name="user-round" />}
-      <span>{agent ? 'Agent' : p.role}</span>
+      <span>{roleLine(workspace, p)}</span>
     </span>
   )
   return (
@@ -176,30 +180,17 @@ export function Member() {
               </button>
             </div>
           )}
-          {agent && (
+          {workspace?.role === OWNER && p.id !== me && !p.revoked_at && (
             <div className="danger-zone">
               <div>
-                <b>Token</b>
-                <p>Revoking signs {p.short} out. Its issues and history stay.</p>
+                <b>Remove from {workspace.name}</b>
+                <p>Issues here are unassigned. Comments and history stay.</p>
               </div>
-              {confirming ? (
-                <span style={{ display: 'flex', gap: 8 }}>
-                  <button className="btn" onClick={() => setConfirming(false)}>
-                    Keep
-                  </button>
-                  <button
-                    className="btn primary"
-                    onClick={() => {
-                      void revokeMember(p.id).then(() => navigate(path.members))
-                    }}
-                  >
-                    Revoke now
-                  </button>
-                </span>
-              ) : (
-                <button className="btn" onClick={() => setConfirming(true)}>
-                  Revoke token
-                </button>
+              <button className="btn" onClick={() => setRemoving(true)}>
+                Remove…
+              </button>
+              {removing && (
+                <RemoveMemberDialog workspace={workspace} member={p} onClose={() => setRemoving(false)} onRemoved={() => void navigate(path.members)} />
               )}
             </div>
           )}

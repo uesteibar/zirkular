@@ -333,11 +333,12 @@ export const api = {
     patch<Written & { workspace: Workspace }>(workspacePath(slug, `/members/${encodeURIComponent(id)}`), { role }),
   removeFromWorkspace: (slug: string, id: string) =>
     request<Written>(workspacePath(slug, `/members/${encodeURIComponent(id)}`), { method: 'DELETE' }),
+  /** Who a workspace has, and had: whoever left it has a `revoked_at`. */
+  membersOf: (slug: string) => request<Member[]>(`/api/members?workspace=${encodeURIComponent(slug)}`),
   /** `to` is a slug. Work of people who are not in that workspace is unassigned. */
   transferProject: (id: string, to: string) => post<Written & { project: Project }>(`/api/projects/${encodeURIComponent(id)}/transfer`, { to }),
 
   createConnectCode: () => post<{ code: string; expires_at: number }>(here('/api/connect-codes')),
-  revokeMember: (id: string) => post<Written>(here(`/api/members/${encodeURIComponent(id)}/revoke`)),
   createPairingCode: () => post<PairingCode>('/api/devices/pairing-codes'),
   devices: () => request<{ devices: Device[] }>('/api/devices').then((r) => r.devices),
   revokeDevice: (id: string) => request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),

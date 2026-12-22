@@ -83,3 +83,43 @@
   .also button{height:36px}
   .also .ws-chip{width:18px;height:18px;border-radius:5px;font-size:10px}
 }
+
+/* ZIR-188: a workspace's address, its settings, and the ways in. */
+.slug-f{display:inline-flex;align-items:center;min-width:0;height:30px;padding:0 8px;border:1px solid var(--line2);border-radius:7px;background:#fff;font-size:var(--fs-md)}
+.slug-f:focus-within{outline:2px solid #8e8e98;outline-offset:1px}
+.slug-host{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t3)}
+.slug-f input{flex:1 1 9ch;min-width:9ch;width:9ch;height:100%;padding:0;border:0;outline:0;background:none;font:inherit;color:var(--t1)}
+.key-row .slug-f{flex:1}
+.key-note[role=alert]{color:#b42318}
+.ws-set{border-bottom:1px solid var(--line)}
+.ws-set:last-child{border-bottom:0}
+.ws-set > span:first-child{flex:none}
+.ws-in,.ws-set .slug-f{box-sizing:border-box;width:300px;height:34px}
+.ws-in{min-width:0;padding:0 8px;border:1px solid var(--line2);border-radius:7px;background:#fff;color:var(--t1);font:inherit}
+.ws-in:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
+.ws-val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t2)}
+.ws-save{display:flex;align-items:center;gap:8px;padding:10px 14px}
+.ws-save-note{flex:1;min-width:0;color:var(--t3);font-size:var(--fs-sm)}
+.ws-save-note.nf-error{color:#b42318}
+.m-row.ws-m{grid-template-columns:28px minmax(0,1fr) auto}
+.m-row.ws-m:hover{background:none}
+.ws-role{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px 0 8px;margin-right:-6px;border-radius:6px;color:var(--t2);cursor:pointer}
+.ws-role:hover,.ws-role[data-menu-open]{background:var(--hover)}
+.ws-role:focus-visible{outline:2px solid var(--t4);outline-offset:-2px}
+.ws-role .i{color:var(--t3)}
+.ws-end{margin-top:22px}
+.auth-card a.btn{text-decoration:none}
+.auth-card form ~ .btn,.auth-card .btn + .btn{margin-top:8px}
+.confirm-body p + p{margin-top:8px}
+.confirm-body .confirm-problem{color:#b42318}
+@media (max-width:760px){
+  .ws-in,.ws-set .slug-f{flex:1;width:auto;height:44px;font-size:16px}
+  .ws-set > span:first-child{width:58px}
+  .slug-f input{font-size:16px}
+  .key-row .slug-f{height:44px;font-size:16px}
+  .ws-save{flex-wrap:wrap}
+  .ws-save-note{flex-basis:100%}
+  .ws-save-note:empty{display:none}
+  .ws-save .btn{flex:1;height:44px;font-size:15px}
+  .ws-role{height:44px}
+}

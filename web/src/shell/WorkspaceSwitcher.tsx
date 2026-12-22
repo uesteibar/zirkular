@@ -1,10 +1,10 @@
-import type { WorkspaceRole } from '../api'
 import { Icon } from '../ui/icons'
 import { openMenu, type MenuItem } from '../ui/menu'
 import { isMobile, useUi } from '../ui/state'
 import { goTo } from './navigator'
 import { NewsCount } from './NewsCount'
 import { NewsDot } from './NewsLine'
+import { ROLE_NAMES } from './roles'
 import { path, samePageIn } from './routes'
 import { elsewhere, useWaiting } from './waiting'
 import { WorkspaceChip } from './WorkspaceChip'
@@ -17,8 +17,6 @@ const INVITE = 'invite'
 const CONNECT = 'connect'
 const NEW_PROJECT = 'new-project'
 const CREATE = 'create'
-
-export const ROLE_NAMES: Record<WorkspaceRole, string> = { owner: 'Owner', member: 'Member' }
 
 const icon = (name: string) => <Icon name={name} size="sm" />
 

@@ -17,6 +17,8 @@ import { useGlobalKeys } from './keys'
 import { NewIssue } from './NewIssue'
 import { DeleteProjectDialog, NewProjectDialog } from './ProjectDialogs'
 import { Palette } from './Palette'
+import { offerRestore } from './deletedWorkspace'
+import { NewWorkspaceDialog } from './WorkspaceDialogs'
 import { Sidebar, Tabbar } from './Sidebar'
 import { CloseHost } from '../views/issue/CloseConfirm'
 import { WaitingHost } from '../views/issue/WaitingPrompt'
@@ -43,10 +45,16 @@ export function Shell() {
     useUi.getState().closeNewIssue()
     useUi.getState().setNewProject(false)
     useUi.getState().setConfirmDelete(null)
+    useUi.getState().setNewWorkspace(false)
     closeMenu()
     closeDuePicker()
     closeRepeat()
   }, [pathname])
+
+  // The page of a deleted workspace is gone with it, so the one that opens next offers the Undo.
+  useEffect(() => {
+    if (phase === 'ready') offerRestore()
+  }, [phase])
 
   if (phase === 'failed') return <Failed />
   if (phase !== 'ready') return null
@@ -69,6 +77,7 @@ export function Shell() {
       <NewIssue />
       <NewProjectDialog />
       <DeleteProjectDialog />
+      <NewWorkspaceDialog />
       <NewEpicHost />
       <DeleteEpicHost />
       <CloseHost />

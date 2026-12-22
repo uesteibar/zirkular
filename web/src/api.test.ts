@@ -88,7 +88,6 @@ describe('the workspace on screen', () => {
     ['a new label', () => api.createLabel('bug')],
     ['an invite', () => api.createInvite()],
     ['a connect code', () => api.createConnectCode()],
-    ['removing a member', () => api.revokeMember('m1')],
     ['upcoming periods', () => api.occurrences('2026-12-21', '2026-12-27')],
   ])('is named by %s', async (_, call) => {
     expect(new URL(await pathOf(call), 'http://zirkular.test').searchParams.getAll('workspace')).toEqual(['home'])

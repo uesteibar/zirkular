@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { api, ApiError, setUnauthenticatedHandler, type Me, type Member } from './api'
 import { wipeReplica } from './replica/store'
+import { forgetDeleted } from './shell/deletedWorkspace'
 import { forgetWorkspaces, setWorkspaces } from './shell/workspaces'
 
 type Session = {
@@ -58,6 +59,7 @@ export const useSession = create<Session>((set, get) => ({
 
 function signedOut() {
   forgetWorkspaces()
+  forgetDeleted()
   useSession.setState({ ...SIGNED_OUT, error: null })
 }
 

@@ -17,6 +17,7 @@ import { RecurringList } from './views/recurring/RecurringList'
 import { Project } from './views/Project'
 import { Member, Members } from './views/Members'
 import { NotFound } from './views/NotFound'
+import { WorkspaceSettings } from './views/WorkspaceSettings'
 
 export function App() {
   const status = useSession((s) => s.status)
@@ -47,6 +48,7 @@ export function App() {
               <Route path="issue/:key" element={<Issue />} />
               <Route path="members" element={<Members />} />
               <Route path="member/:id" element={<Member />} />
+              <Route path="settings" element={<WorkspaceSettings />} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Route>

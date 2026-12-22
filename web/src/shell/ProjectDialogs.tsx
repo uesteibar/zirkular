@@ -4,22 +4,10 @@ import { createProject } from "../replica/actions";
 import { useReplica } from "../replica/store";
 import { useUi } from "../ui/state";
 import { showToast } from "../ui/toast";
+import { useEscape } from "../ui/useEscape";
 import { removeProject } from "../views/removeProject";
 import { cleanKey, KEY_MAX, KEY_MIN, suggestKey, validKey } from "./projectKey";
 import { path } from "./routes";
-
-/** Escape closes a dialog, unless a menu floating over it wants the key. */
-function useEscape(close: () => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      close();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [close]);
-}
 
 export function NewProjectDialog() {
   const open = useUi((s) => s.newProject);

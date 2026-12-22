@@ -5,11 +5,14 @@ import { startReplica, stopReplica } from '../replica/store'
 import { AuthFrame } from '../screens/Login'
 import { sessionLost, useSession } from '../session'
 import { dismissToast, useToast } from '../ui/toast'
+import { ToastView } from '../ui/toast-view'
 import { useUi } from '../ui/state'
 import { useReply } from '../views/replyTarget'
+import { lastDeleted, restoreDeleted } from './deletedWorkspace'
 import { pathIn, redirectTo } from './routes'
 import { Shell } from './Shell'
 import { useWaitingFeed } from './waiting'
+import { NewWorkspaceDialog } from './WorkspaceDialogs'
 import { closeWorkspace, lastWorkspace, openWorkspace, slugNow, useWorkspaces } from './workspaces'
 
 /** Opens the workspace that the address names. An address without one, or with an old slug, goes where it leads now. */
@@ -47,7 +50,7 @@ function leave() {
   if (useToast.getState().toast?.undo) dismissToast()
   useReply.getState().cancel()
   useUploads.setState({ items: [], held: {}, pending: {} })
-  useUi.setState({ connect: false, invite: false, renaming: null, flash: null })
+  useUi.setState({ connect: false, invite: false, renaming: null, flash: null, newWorkspace: false })
   stopReplica()
   closeWorkspace()
 }
@@ -57,13 +60,26 @@ function NoWorkspace({ slug }: { slug: string }) {
   const { list } = useWorkspaces()
   const home = list.find((w) => w.slug === lastWorkspace()) ?? list[0]
   if (!home) {
+    const deleted = lastDeleted()
     return (
-      <AuthFrame title="You are in no workspace">
-        <p className="auth-text">Create one, or ask someone for an invite link.</p>
-        <button className="btn lg" onClick={() => void useSession.getState().logout()}>
-          Sign out
-        </button>
-      </AuthFrame>
+      <>
+        <AuthFrame title="You are in no workspace">
+          <p className="auth-text">Create one, or ask someone for an invite link.</p>
+          <button className="btn primary lg" onClick={() => useUi.getState().setNewWorkspace(true)}>
+            Create a workspace
+          </button>
+          {deleted && (
+            <button className="btn lg" onClick={() => void restoreDeleted(deleted)}>
+              Restore {deleted.name}
+            </button>
+          )}
+          <button className="btn lg" onClick={() => void useSession.getState().logout()}>
+            Sign out
+          </button>
+        </AuthFrame>
+        <NewWorkspaceDialog />
+        <ToastView />
+      </>
     )
   }
   return (

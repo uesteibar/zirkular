@@ -296,11 +296,13 @@ export function deleteIssue(key: string): Undoable | null {
   return undoable(sent, (sent) => commitAfter(sent, [localEvent(me(), KIND.issueRestored, key, was)], () => api.restoreIssue(key)))
 }
 
-export async function revokeMember(id: string) {
+/** Take a member out of the workspace on screen. What was theirs in it is unassigned; what they wrote stays. */
+export async function removeMember(id: string): Promise<boolean> {
   const m = view().members[id]
-  if (!m) return
-  const ok = await commit([localEvent(me(), KIND.memberRevoked, null, { id })], () => api.revokeMember(id))
-  if (ok) showToast(`${m.short} revoked`, 'x')
+  if (!m) return false
+  const ok = await commit([localEvent(me(), KIND.workspaceMemberRemoved, null, { member: id })], () => api.removeFromWorkspace(currentWorkspace(), id))
+  if (ok) showToast(`${m.short} removed`, 'x')
+  return ok
 }
 
 /** The text the person sees for a write the server refused, kept for the control that asked. */
