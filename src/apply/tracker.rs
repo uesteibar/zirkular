@@ -594,10 +594,15 @@ fn close_events(
 /// Ranks above everything in a status, for several issues arriving in it in one
 /// command: each lands above the one before, as the events are not applied yet.
 #[derive(Default)]
-struct LaneTops(Vec<((String, Status), String)>);
+pub(super) struct LaneTops(Vec<((String, Status), String)>);
 
 impl LaneTops {
-    fn next(&mut self, tx: &mut dyn Tx, project_id: &str, status: Status) -> Result<String> {
+    pub(super) fn next(
+        &mut self,
+        tx: &mut dyn Tx,
+        project_id: &str,
+        status: Status,
+    ) -> Result<String> {
         let at = self
             .0
             .iter()
@@ -711,14 +716,9 @@ pub(super) fn move_issue(
 
 pub(super) fn delete_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> Result<Decision> {
     let issue = find_issue(tx, who, key)?;
-    let payload = IssueDeleted {
-        key: issue.key.clone(),
-        title: issue.title.clone(),
-        project_id: issue.project_id.clone(),
-        slice: unclaimed_slice(tx, &issue.id())?.map(Box::new),
-    };
+    let deleted = deleted_event(tx, who, now, &issue)?;
     Ok(Decision {
-        events: vec![who.event_on(now, events::ISSUE_DELETED, Some(&issue.id()), &payload)?],
+        events: vec![deleted],
         ..Decision::default()
     })
 }
@@ -815,7 +815,23 @@ pub(super) fn mentioned_ids(body: &str) -> Vec<&str> {
 }
 
 /// What a delete takes, for a restore to put back. A claim never comes back.
-fn unclaimed_slice(tx: &mut dyn Tx, id: &IssueId) -> Result<Option<IssueSlice>> {
+/// The delete of an issue, with all a restore puts back.
+pub(super) fn deleted_event(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    issue: &Issue,
+) -> Result<NewEvent> {
+    let payload = IssueDeleted {
+        key: issue.key.clone(),
+        title: issue.title.clone(),
+        project_id: issue.project_id.clone(),
+        slice: unclaimed_slice(tx, &issue.id())?.map(Box::new),
+    };
+    who.event_on(now, events::ISSUE_DELETED, Some(&issue.id()), &payload)
+}
+
+pub(super) fn unclaimed_slice(tx: &mut dyn Tx, id: &IssueId) -> Result<Option<IssueSlice>> {
     Ok(tx.issue_slice(id)?.map(|mut slice| {
         slice.issue.claim = None;
         slice

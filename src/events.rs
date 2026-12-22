@@ -41,6 +41,8 @@ pub const ISSUE_PAUSED: &str = "issue.paused";
 pub const ISSUE_RESUMED: &str = "issue.resumed";
 pub const ISSUE_DELETED: &str = "issue.deleted";
 pub const ISSUE_RESTORED: &str = "issue.restored";
+/// An issue arrived from another project, under a new key (law 37).
+pub const ISSUE_MOVED: &str = "issue.moved";
 pub const ISSUE_CLAIMED: &str = "issue.claimed";
 pub const ISSUE_RELEASED: &str = "issue.released";
 pub const ISSUE_LINKED: &str = "issue.linked";
@@ -513,6 +515,18 @@ pub struct IssueDeleted {
     /// What a restore puts back. Absent in events written before restores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slice: Option<Box<IssueSlice>>,
+}
+
+/// The issue as it is in its new project, all it took with it, and the key it
+/// had. The issue with that key is deleted just before, by the same command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueMoved {
+    pub from: String,
+    /// The old key of the issue the move named: its sub-issues went with it,
+    /// and an Undo brings all of them back.
+    pub root: String,
+    #[serde(flatten)]
+    pub slice: IssueSlice,
 }
 
 /// An answer taken back: the request is pending again.

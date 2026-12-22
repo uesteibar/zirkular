@@ -20,6 +20,7 @@ mod personal;
 mod project_icon_tests;
 pub mod queue;
 pub mod recurrences;
+mod relocate;
 mod requests;
 pub mod restore;
 mod settle;
@@ -235,6 +236,7 @@ fn names_by_key(command: &Command) -> bool {
         command,
         Command::UpdateIssue { .. }
             | Command::MoveIssue { .. }
+            | Command::MoveToProject { .. }
             | Command::DeleteIssue { .. }
             | Command::RestoreIssue { .. }
             | Command::ClaimIssue { .. }
@@ -427,6 +429,9 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             after.as_deref(),
             note.as_deref(),
         ),
+        Command::MoveToProject { key, project } => {
+            relocate::move_to_project(tx, who, now, key, project)
+        }
         Command::SettleText => settle::settle_text(tx, who, now),
         Command::DeleteIssue { key } => tracker::delete_issue(tx, who, now, key),
         Command::RestoreIssue { key } => restore::restore_issue(tx, who, now, key),

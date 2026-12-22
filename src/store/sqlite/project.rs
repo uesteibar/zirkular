@@ -6,12 +6,12 @@ use super::links;
 use crate::error::{Error, Result};
 use crate::events::{
     self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, ImageChange, InboxMarked,
-    IssueClaimed, IssueCreated, IssueRanked, IssueSlice, IssueUpdated, LabelCreated, MemberJoined,
-    MemberRevoked, MemberUpdated, ProjectAgent, ProjectAgentAccess, ProjectCreated, ProjectDeleted,
-    ProjectRestored, ProjectTransferred, ProjectUpdated, RecurrenceCreated, RecurrenceUpdated,
-    RequestAnswered, RequestCreated, RequestReopened, RequestResolved, ResolveOutcome, TextSettled,
-    WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved, WorkspaceRoleChanged,
-    WorkspaceSeat, WorkspaceStanding, WorkspaceUpdated,
+    IssueClaimed, IssueCreated, IssueMoved, IssueRanked, IssueSlice, IssueUpdated, LabelCreated,
+    MemberJoined, MemberRevoked, MemberUpdated, ProjectAgent, ProjectAgentAccess, ProjectCreated,
+    ProjectDeleted, ProjectRestored, ProjectTransferred, ProjectUpdated, RecurrenceCreated,
+    RecurrenceUpdated, RequestAnswered, RequestCreated, RequestReopened, RequestResolved,
+    ResolveOutcome, TextSettled, WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved,
+    WorkspaceRoleChanged, WorkspaceSeat, WorkspaceStanding, WorkspaceUpdated,
 };
 use crate::model::{
     AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, IssueId,
@@ -313,6 +313,10 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         events::ISSUE_RESTORED => {
             let slice: IssueSlice = serde_json::from_value(event.payload.clone())?;
             restore_issue(conn, &slice, event.seq)?;
+        }
+        events::ISSUE_MOVED => {
+            let moved: IssueMoved = serde_json::from_value(event.payload.clone())?;
+            arrive(conn, &moved, event.seq)?;
         }
         events::REQUEST_REOPENED => {
             let p: RequestReopened = serde_json::from_value(event.payload.clone())?;
@@ -945,6 +949,35 @@ fn insert_epic(conn: &Connection, epic: &Epic) -> Result<()> {
             epic.description,
             epic.created_at,
             epic.archived
+        ],
+    )?;
+    Ok(())
+}
+
+/// A moved issue comes in as a restored one does. Its number is taken from
+/// then on, and whoever was involved in the issue it was stays involved.
+fn arrive(conn: &Connection, moved: &IssueMoved, seq: i64) -> Result<()> {
+    let issue = &moved.slice.issue;
+    restore_issue(conn, &moved.slice, seq)?;
+    conn.execute(
+        "UPDATE projects SET next_number = MAX(next_number, ?1 + 1) WHERE id = ?2",
+        params![issue.number, issue.project_id],
+    )?;
+    // The issue it was is gone already: its key says which project it was in.
+    let was = moved.from.rsplit_once('-').map_or("", |(prefix, _)| prefix);
+    conn.execute(
+        "INSERT OR IGNORE INTO involvement (issue_key, member_id, reason, from_seq, issue_id)
+         SELECT ?1, i.member_id, 'permanent', ?2, ?3 FROM involvement i
+         WHERE i.reason = 'permanent' AND i.issue_id = (
+           SELECT p.id || '/' || ?4 FROM projects p WHERE p.key = ?5
+             AND p.workspace_id IS (SELECT workspace_id FROM projects WHERE id = ?6))",
+        params![
+            issue.key,
+            seq,
+            issue.id(),
+            moved.from,
+            was,
+            issue.project_id
         ],
     )?;
     Ok(())

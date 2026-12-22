@@ -1489,6 +1489,13 @@ pub enum Command {
         /// What a move into Waiting waits for, and from whom. Posted as a comment.
         note: Option<String>,
     },
+    /// Move an issue and its sub-issues to another project of the workspace.
+    /// They are new issues there, with new keys (law 37).
+    MoveToProject {
+        key: IssueKey,
+        /// The id or the key of the project.
+        project: String,
+    },
     CreateComment {
         issue_key: IssueKey,
         body: String,
