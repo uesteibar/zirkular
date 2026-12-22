@@ -8101,7 +8101,11 @@ impl Town {
             return only.is_none_or(|o| o == home);
         }
         if event.kind == events::PROJECT_AGENT_REMOVED && event.payload["member"] == me {
-            return only.is_none_or(|o| o == home) && self.role(home, account).is_some();
+            // It says that the project is closed to them there. Else they read it
+            // as the rest of the project's history, where the project is now.
+            if only.is_none_or(|o| o == home) && self.role(home, account).is_some() {
+                return true;
+            }
         }
         let human = self.accounts[account].kind == Kind::Human;
         if event.kind == events::PROJECT_TRANSFERRED && human && self.role(home, account).is_some()
