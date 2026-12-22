@@ -32,6 +32,7 @@ TOKEN = "zkt_test_secret_token"
 ME = "m_agent"
 HUMAN = "u_human"
 OTHER = "u_other"
+FIRST = "zirkular"  # the workspace of a ref that names none
 # A detached _run starts python and calls the fake hermes several times; under load that took over
 # 15 s. The wait ends as soon as the condition holds, so a long limit costs nothing when it is quick.
 SESSION_PROMPT_WAIT = 60
@@ -164,11 +165,24 @@ elif argv[:2] == ["--user", "disable"]:
 '''
 
 
+def split_ref(ref):
+    """("home", "T-1") of "home/T-1"; a bare key is in the first workspace."""
+    slug, _, key = ref.rpartition("/")
+    return slug or FIRST, key
+
+
+def stored(ref):
+    """What the fake board files an issue under: the bare key in the first workspace."""
+    slug, key = split_ref(ref)
+    return key if slug == FIRST else f"{slug}/{key}"
+
+
 class FakeBoard:
     """The few Zirkular endpoints zk-auto uses, with a request log."""
 
     def __init__(self):
         self.lock = threading.RLock()
+        self.workspaces = [FIRST]
         self.projects = [{"key": "ZIR", "name": "Zirkular"}, {"key": "BLD", "name": "Building Admin"}]
         self.issues = {}
         self.events = []
@@ -195,7 +209,8 @@ class FakeBoard:
                 length = int(self.headers.get("content-length") or 0)
                 body = json.loads(self.rfile.read(length)) if length else None
                 with board.lock:
-                    board.requests.append({"ts": time.time_ns(), "method": method, "path": url.path, "body": body})
+                    board.requests.append({"ts": time.time_ns(), "method": method, "path": url.path, "body": body,
+                                           "workspace": q.get("workspace")})
                     if self.headers.get("authorization") != "Bearer " + board.token:
                         return self.reply(401, {"error": "unauthorized"})
                     status, out = board.route(method, url.path, q, body)
@@ -218,28 +233,46 @@ class FakeBoard:
         self.server.shutdown()
         self.server.server_close()
 
-    def add_issue(self, key, status="todo", claim=None, rank=None, title=None, **more):
+    def add_issue(self, ref, status="todo", claim=None, rank=None, title=None, **more):
+        slug, key = split_ref(ref)
         number = int(key.rsplit("-", 1)[1])
-        self.issues[key] = {"key": key, "number": number, "title": title or f"Issue {key}", "status": status,
-                            "rank": rank or f"a{number:03}", "paused_at": None, "claim": claim, **more}
+        self.issues[stored(ref)] = {"key": key, "workspace": slug, "number": number, "title": title or f"Issue {key}",
+                                    "status": status, "rank": rank or f"a{number:03}", "paused_at": None,
+                                    "claim": claim, **more}
 
-    def add_event(self, key, kind, actor=HUMAN, **payload):
-        self.events.append({"seq": len(self.events) + 1, "issue_key": key, "kind": kind, "actor": actor,
-                            "payload": payload})
+    def add_event(self, ref, kind, actor=HUMAN, **payload):
+        slug, key = split_ref(ref)
+        self.events.append({"seq": len(self.events) + 1, "issue_key": key, "workspace": slug, "kind": kind,
+                            "actor": actor, "payload": payload})
 
     def calls(self, method, suffix):
         return [r for r in self.requests if r["method"] == method and r["path"].endswith(suffix)]
 
+    def which_workspace(self):
+        """The server's answer to an agent in two or more that does not say which."""
+        names = ", ".join(f"{slug} ({slug.title()})" for slug in self.workspaces)
+        return 400, {"error": {"code": "bad_request", "message": (
+            f"You are in {len(self.workspaces)} workspaces, so say which one: add workspace. Yours: {names}.")}}
+
     def route(self, method, path, q, body):
+        slug = q.get("workspace")
+        several = len(self.workspaces) > 1
+        if slug is not None and slug not in self.workspaces:
+            return 404, {"error": "not found"}
         if path == "/api/me":
-            return 200, {"id": ME, "name": "Agent"}
+            return 200, {"id": ME, "name": "Agent", "workspaces": [
+                {"id": f"w_{w}", "slug": w, "name": w.title(), "role": "member", "owners": []} for w in self.workspaces]}
         if path == "/api/projects":
-            return 200, self.projects
+            return 200, [{"workspace": FIRST, **p} for p in self.projects
+                         if slug in (None, p.get("workspace", FIRST))]
         if path == "/api/members":
             return 200, [{"id": HUMAN, "name": "Alex", "short": "Alex"}, {"id": OTHER, "name": "Sam", "short": "Sam"}]
         if path == "/api/issues" and method == "GET":
+            if "project" in q and slug is None and several:
+                return self.which_workspace()
             found = [i for i in self.issues.values()
-                     if (q.get("status") in (None, i["status"]))
+                     if slug in (None, i["workspace"])
+                     and (q.get("status") in (None, i["status"]))
                      and (q.get("project") in (None, i["key"].rsplit("-", 1)[0]))
                      and (q.get("claimed") is None or (q["claimed"] == "true") == bool(i["claim"]))]
             return 200, found
@@ -247,7 +280,11 @@ class FakeBoard:
             after = int(q.get("after", 0))
             page = [e for e in self.events if e["seq"] > after]
             return 200, {"events": page, "next": max([after] + [e["seq"] for e in page])}
-        key = path.split("/")[3] if path.startswith("/api/issues/") else None
+        if not path.startswith("/api/issues/"):
+            return 404, {"error": "not found"}
+        if slug is None and several:
+            return self.which_workspace()
+        key = stored(f"{slug or self.workspaces[0]}/{path.split('/')[3]}")
         if key in self.issues:
             issue = self.issues[key]
             if path.endswith("/claim") and method == "POST":
@@ -264,7 +301,7 @@ class FakeBoard:
                 return 200, {"issue": issue}
             if path.endswith("/comments") and method == "POST":
                 return 201, {"ok": True}
-            if method == "GET" and path == f"/api/issues/{key}":
+            if method == "GET" and path.count("/") == 3:
                 return 200, {"issue": issue}
         return 404, {"error": "not found"}
 
@@ -586,6 +623,172 @@ class StartTests(ZkAutoCase):
         self.assertEqual(self.board.calls("POST", "/claim"), [])
         self.assertFalse((self.home / "projects.json").exists())
         self.assertFalse((self.home / "zk-projects").exists())
+
+
+class WorkspaceTests(ZkAutoCase):
+    """One watcher for an agent in two workspaces that both have a T-1."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        self.board.projects = [{"key": "T", "name": "Zirkular", "workspace": slug} for slug in (FIRST, "home")]
+        self.board.workspaces = [FIRST, "home"]
+
+    def by_workspace(self, chats):
+        return {("home" if "workspace home" in c["prompt"] else FIRST): c for c in chats}
+
+    def issue_calls(self):
+        return [r for r in self.board.requests if r["path"].startswith("/api/issues/")]
+
+    def titles(self):
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
+        try:
+            return sorted(t for (t,) in con.execute("SELECT title FROM sessions WHERE title IS NOT NULL"))
+        finally:
+            con.close()
+
+    def baseline(self):
+        """The first pass only records the end of the feed."""
+        self.once()
+
+    def test_the_same_key_in_two_workspaces_gets_a_claim_a_session_and_a_link_each(self):
+        self.board.add_issue("zirkular/T-1")
+        self.board.add_issue("home/T-1")
+        run = self.once("--max-running", "2")
+        self.assertEqual(len(run.pids), 2, run.stdout)
+        chats = self.by_workspace(self.wait_chats(2))
+        self.assertEqual(sorted((c["workspace"], c["body"]["session"]) for c in self.first_claims()),
+                         [("home", "hermes:home/T-1"), (FIRST, "hermes:zirkular/T-1")])
+        for slug, chat in chats.items():
+            with self.subTest(slug):
+                self.assertIn(f"T-1 in workspace {slug}", chat["prompt"])
+                self.assertIn(f'workspace: "{slug}"', chat["prompt"])
+                self.assertIn(f"Link: {self.board.url}/{slug}/issue/T-1", chat["prompt"])
+                self.assertIn(f"session `hermes:{slug}/T-1`", chat["prompt"])
+                self.assertIn(f"/api/issues/T-1/requests?workspace={slug}", chat["prompt"])
+        self.assertTrue(wait_for(lambda: self.titles() == ["home/T-1", "zirkular/T-1"]), self.titles())
+        self.assertTrue(wait_for(lambda: all((self.board.issues[r]["claim"] or {}).get("url")
+                                             for r in ("T-1", "home/T-1"))))
+        self.assertEqual({r["workspace"] for r in self.issue_calls()}, {FIRST, "home"})
+
+    def test_one_workspace_names_it_on_every_call_and_leaves_the_prompt_as_it_was(self):
+        self.board.workspaces = [FIRST]
+        self.board.projects = [{"key": "T", "name": "Zirkular"}]
+        self.board.add_issue("T-1")
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertTrue(wait_for(lambda: (self.board.issues["T-1"]["claim"] or {}).get("url")))
+        self.assertTrue(chat["prompt"].startswith("Zirkular issue T-1 is assigned to you"), chat["prompt"][:80])
+        self.assertEqual({r["workspace"] for r in self.issue_calls()}, {FIRST})
+
+    def test_an_event_wakes_the_session_of_the_workspace_it_happened_in(self):
+        for slug in (FIRST, "home"):
+            self.seed_session(f"sess-{slug}", f"{slug}/T-1")
+            self.board.add_issue(f"{slug}/T-1", status="in_progress", claim=self.claim(f"{slug}/T-1"))
+        self.baseline()
+        self.board.add_event("home/T-1", "comment.created", body="only at home")
+        run = self.once()
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        chat = self.wait_chats(1)[0]
+        self.assertEqual(chat["title"], "home/T-1")
+        self.assertIn("only at home", chat["prompt"])
+        self.assertIn("T-1 in workspace home", chat["prompt"])
+
+    def test_a_claim_and_a_session_from_before_workspaces_are_its_own(self):
+        self.seed_session("sess-old", "T-1")
+        self.board.add_issue("T-1", status="in_progress", claim=self.claim("T-1"))
+        self.baseline()
+        self.board.add_event("T-1", "comment.created", body="carry on")
+        run = self.once()
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        chat = self.wait_chats(1)[0]
+        self.assertEqual((chat["resume"], chat["title"]), (True, "T-1"))
+        self.assertIn("session `hermes:T-1`", chat["prompt"])
+        renewed = lambda: self.board.calls("POST", "/claim")
+        self.assertTrue(wait_for(lambda: renewed()), "the claim never got its link")
+        self.assertEqual([(r["workspace"], r["body"]["session"]) for r in renewed()], [(FIRST, "hermes:T-1")])
+        self.assertEqual(self.titles(), ["T-1"])
+
+    def test_a_failed_turn_releases_a_claim_from_before_workspaces(self):
+        self.seed_session("sess-old", "T-1")
+        self.board.add_issue("T-1", status="in_progress", claim=self.claim("T-1"))
+        self.baseline()
+        self.board.add_event("T-1", "comment.created", body="carry on")
+        self.once(env={"FAKE_HERMES_CHAT_EXIT": "1"})
+        self.assertTrue(wait_for(lambda: self.board.calls("POST", "/comments")))
+        self.assertEqual([r["workspace"] for r in self.board.calls("DELETE", "/claim")], [FIRST])
+
+    def test_a_new_start_of_an_issue_with_an_old_session_resumes_it_and_claims_the_new_way(self):
+        self.seed_session("sess-old", "T-1")
+        self.board.add_issue("T-1")
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertEqual((chat["resume"], chat["title"]), (True, "T-1"))
+        self.assertEqual([c["body"]["session"] for c in self.first_claims()], ["hermes:zirkular/T-1"])
+        self.assertTrue(wait_for(lambda: (self.board.issues["T-1"]["claim"] or {}).get("url")))
+        self.assertEqual(self.titles(), ["T-1"])
+
+    def test_an_old_session_is_only_of_the_workspace_that_was_first(self):
+        self.seed_session("sess-old", "T-1")
+        self.board.add_issue("home/T-1")
+        self.once()
+        chat = self.wait_chats(1)[0]
+        self.assertEqual(chat["resume"], False)
+        self.assertTrue(wait_for(lambda: self.titles() == ["T-1", "home/T-1"]), self.titles())
+
+    def test_leaving_the_first_workspace_never_hands_its_old_sessions_to_another(self):
+        self.seed_session("sess-old", "T-1")
+        self.baseline()
+        self.board.workspaces = ["home"]
+        self.board.projects = [{"key": "T", "name": "Zirkular", "workspace": "home"}]
+        self.board.add_issue("home/T-1")
+        self.once()
+        self.assertEqual(self.wait_chats(1)[0]["resume"], False)
+
+    def test_a_done_issue_archives_only_the_session_of_its_own_workspace(self):
+        self.seed_session("sess-old", "T-1", started=int(time.time()) - 7200)
+        self.seed_session("sess-home", "home/T-1")
+        self.board.add_issue("zirkular/T-1", status="in_review")
+        self.board.add_issue("home/T-1", status="done")
+        self.once()
+        self.assertEqual((self.archived("sess-home"), self.archived("sess-old")), (True, False))
+        self.board.issues["T-1"]["status"] = "done"
+        self.once()
+        self.assertTrue(self.archived("sess-old"))
+
+    def test_a_mention_in_the_second_workspace_is_answered_there(self):
+        self.seed_session("sess-first", "T-1")
+        self.board.add_issue("zirkular/T-1", status="in_review")
+        self.board.add_issue("home/T-1", status="in_review")
+        self.baseline()
+        self.board.add_event("home/T-1", "comment.created", body="@agent look", mentions=[ME], id="c_1")
+        run = self.once()
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        chat = self.wait_chats(1)[0]
+        self.assertEqual(chat["resume"], False)
+        self.assertIn("T-1 in workspace home", chat["prompt"])
+        self.assertIn(f"POST {self.board.url}/api/issues/T-1/comments?workspace=home", chat["prompt"])
+        self.assertTrue(wait_for(lambda: "home/T-1" in self.titles()), self.titles())
+
+    def test_a_turn_stopped_by_a_usage_limit_runs_again_in_its_workspace(self):
+        self.board.add_issue("home/T-1")
+        self.once(env=limit_env())
+        limit_file = self.state_dir / "limit.json"
+        retry = self.state_dir / "home" / "T-1" / "retry.json"
+        self.assertTrue(wait_for(lambda: retry.is_file() and limit_file.is_file()))
+        limit_file.write_text(json.dumps({**json.loads(limit_file.read_text()), "until": time.time() - 1}))
+        run = self.once()
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        again = self.wait_chats(2)[1]
+        self.assertEqual(again["title"], "home/T-1")
+        self.assertIn("T-1 in workspace home", again["prompt"])
+
+    def test_the_project_option_works_with_two_workspaces(self):
+        self.board.add_issue("home/T-1")
+        self.board.add_issue("zirkular/ZIR-1")
+        run = self.once("--project", "T")
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        self.assertEqual([(c["workspace"], c["path"]) for c in self.first_claims()], [("home", "/api/issues/T-1/claim")])
 
 
 class RouterTests(ZkAutoCase):

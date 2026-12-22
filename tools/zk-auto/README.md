@@ -16,23 +16,35 @@ Follow it with `journalctl --user -u zk-auto@NAME -f`; add `loginctl enable-ling
 `zk-auto uninstall --profile NAME` stops it and removes the template when no profile uses it.
 Without `systemctl --user`, install prints the command to run in the foreground.
 
-Each issue is claimed first (session `hermes:KEY`, label `zk-auto`, 24 h; another harness has its own prefix), then a detached run starts the session titled `KEY`. If another watcher claimed it first, it is skipped. Once the harness names its session, zk-auto renews the claim with the link to it, which the issue panel shows as an "Open" link. Later renewals omit it and the server keeps it.
+Each issue is claimed first (session `hermes:SLUG/KEY`, where `SLUG` is the workspace; label `zk-auto`, 24 h; another harness has its own prefix), then a detached run starts the session titled `SLUG/KEY`. If another watcher claimed it first, it is skipped. Once the harness names its session, zk-auto renews the claim with the link to it, which the issue panel shows as an "Open" link. Later renewals omit it and the server keeps it.
 While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn wait for it to end.
 `--max-running N` (default 2) counts sessions on a turn plus sessions with a live background process that will notify them.
 An issue in Done has its session archived once it is quiet.
 If a turn fails, zk-auto releases the claim and comments on the issue.
 The prompt names no one: it gives the claim, says to read the Zirkular skill from the zirkular MCP server, and sends decisions only a human can take to that human's Decisions as a request. It also carries one rule for how to ask: a question about how something looks, moves or reads is shown (`variants` with an `image` or a `demo`, `compare`, `draft`), not asked as a plain `choice`, with the REST routes (`POST /api/attachments`, `POST /api/issues/{key}/requests`) for a session whose tool list lacks `ask_human` or `attach_file`. The wake prompt repeats it in one sentence.
-Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {title} {project} {link} {board} {session} {label}`).
+Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {workspace} {title} {project} {link} {board} {session} {label}`). `{link}` is `<board>/<workspace>/issue/<KEY>`.
+
+## Several workspaces
+
+One watcher serves every workspace its token's member is in: one feed, one state folder, one `--max-running`. Two workspaces may both have a `ZIR-1`, so zk-auto keeps each issue with its workspace.
+
+- Every issue call names it (`?workspace=<slug>`), also when there is only one.
+- New claims are `hermes:<slug>/<KEY>`, and the session title and the state folder are `<slug>/<KEY>`; logs and `status` name issues the same way.
+- With two or more workspaces each prompt starts with `ZIR-12 in workspace zirkular` and tells the session to pass `workspace` to every Zirkular issue tool.
+- Claims (`hermes:KEY`), sessions (`KEY`) and state folders (`KEY/`) from before workspaces keep working under those names. A claim keeps its id until it ends; the next claim of that issue is `hermes:<slug>/<KEY>` and resumes the same session. A bare `KEY` only ever means the workspace that was the agent's oldest at the first pass (`first-workspace` in the state dir).
+- `--project KEY` and the adapter's `projects` match that key in every workspace.
+- A renamed workspace slug is a new name: a released issue of that workspace gets a new session.
+- zk-auto needs a server that has workspaces.
 
 ## Mentions and replies
 
 A comment by someone else that mentions the agent, or replies to one of its comments (`mentions` or `reply_to_author` in the event), is answered. Description mentions are not comments and do not count.
-- The agent holds the issue for its session `KEY`: the session wakes with a digest line that says who mentioned or replied and to answer with `reply_to`. Same as any wake, so a comment is never delivered twice.
+- The agent holds the issue for its zk-auto session: the session wakes with a digest line that says who mentioned or replied and to answer with `reply_to`. Same as any wake, so a comment is never delivered twice.
 - This member holds it for another session (`chat:...`): left alone, one log line.
-- No claim, a stale one, or another member's: zk-auto starts the issue's session, or resumes the one titled `KEY`. It makes no claim. The session makes the claim itself only if it takes on the work, and answers even when the claim is refused (409).
+- No claim, a stale one, or another member's: zk-auto starts the issue's session, or resumes it. It makes no claim. The session makes the claim itself only if it takes on the work, and answers even when the claim is refused (409).
 - If such a turn fails and the session holds no claim, zk-auto posts one short comment on the issue (it could not answer, the exit code, where the log is), so the person who asked knows. A turn that does hold the claim keeps the older behaviour: release it and comment.
-- These turns run outside `--max-running`. A mention that arrives during a live turn of that issue waits in `KEY/pending.json`. If the issue is started while a mention waits, the mention goes out as a wake after that turn.
-- `status` lists `would answer mention KEY (by Name)`. When the issue later goes to Todo for the agent, the normal start resumes the same session by title. Done archives it as before.
+- These turns run outside `--max-running`. A mention that arrives during a live turn of that issue waits in `SLUG/KEY/pending.json`. If the issue is started while a mention waits, the mention goes out as a wake after that turn.
+- `status` lists `would answer mention SLUG/KEY (by Name)`. When the issue later goes to Todo for the agent, the normal start resumes the same session by title. Done archives it as before.
 
 ## Router: a model and effort per issue
 
@@ -89,7 +101,7 @@ What the harness is. Called once when zk-auto starts, and by `install`: fail her
 {"name": "Toy", "claim_prefix": "toy", "home": "/path", "env_file": "/path/.env", "parallel_safe": true, "can_archive": true}
 ```
 
-- `claim_prefix`: claims are `<claim_prefix>:KEY`. Do not change it later, or zk-auto no longer knows its own claims.
+- `claim_prefix`: claims are `<claim_prefix>:SLUG/KEY` (`<claim_prefix>:KEY` from before workspaces). Do not change it later, or zk-auto no longer knows its own claims.
 - `home` (optional): the profile's folder. Without it, `~/.config/zk-auto/NAME/` (`$XDG_CONFIG_HOME` counts).
 - `env_file` (optional): the file with `ZIRKULAR_URL` and `ZIRKULAR_TOKEN`. Without it, `.env` in the home.
 - `parallel_safe`: `false` when two sessions would get in each other's way, for example in one shared folder. Then `--max-running` is 1, and a mention answer waits until no other turn runs.
@@ -98,10 +110,10 @@ What the harness is. Called once when zk-auto starts, and by `install`: fail her
 
 ### `sessions`
 
-The live sessions, archived ones left out. zk-auto asks for exact titles, `{"titles": ["ZIR-1"]}`, or for all that match, `{"prefix": "", "key_re": "[A-Za-z0-9]+-\\d+"}`: the prefix as plain text, then the regular expression, over the whole title.
+The live sessions, archived ones left out. zk-auto asks for exact titles, `{"titles": ["zirkular/ZIR-1"]}`, or for all that match, `{"prefix": "", "key_re": "(?:[a-z0-9-]+/)?[A-Za-z0-9]+-\\d+"}`: the prefix as plain text, then the regular expression, over the whole title.
 
 ```json
-{"sessions": [{"id": "abc", "title": "ZIR-1", "started": 1766400000, "cwd": "/path", "background": false, "asking": false}]}
+{"sessions": [{"id": "abc", "title": "zirkular/ZIR-1", "started": 1766400000, "cwd": "/path", "background": false, "asking": false}]}
 ```
 
 - `started`: seconds since 1970. When two sessions share a title, the newest wins.
@@ -114,7 +126,7 @@ The live sessions, archived ones left out. zk-auto asks for exact titles, `{"tit
 One turn, from start to end. The adapter stays alive until the turn is over.
 
 ```json
-{"key": "ZIR-1", "title": "ZIR-1", "session": null, "project": {"key": "ZIR", "name": "Zirkular"}, "prompt": "...", "model": "big", "provider": "acme", "reasoning": "high"}
+{"key": "ZIR-1", "title": "zirkular/ZIR-1", "session": null, "project": {"key": "ZIR", "name": "Zirkular"}, "prompt": "...", "model": "big", "provider": "acme", "reasoning": "high"}
 ```
 
 - `session` is the id to go on with, or `null` for a new session, which must get the title `title`.
@@ -144,7 +156,7 @@ If the harness cannot run a project, answer `failed` with the reason.
 
 ### `archive`
 
-Input: `{"session": {"id": "abc", "title": "ZIR-1", "started": 1766400000, "cwd": "/path"}, "title": "ZIR-1"}`.
+Input: `{"session": {"id": "abc", "title": "zirkular/ZIR-1", "started": 1766400000, "cwd": "/path"}, "title": "zirkular/ZIR-1"}`.
 Archive exactly that session, and answer `{"archived": true}`, or `false` if it was not possible now.
 
 ### `where`
@@ -235,13 +247,13 @@ The adapter says so with the outcome `usage_limit`. A `failed` turn keeps the ru
 - The issue keeps its claim. zk-auto comments once: `Usage limit reached (resets HH:MM). zk-auto keeps the claim and runs this turn again then.` With no reset time known: `... and tries again in 15 min.` A retry that hits the limit again posts nothing.
 - zk-auto adds one minute to a reset time it was given, so the first retry does not meet a provider whose reset lags. The comment shows the provider's time. With no reset time the wait is 15 min, then 30, 60, then 120 min each time.
 - The whole profile waits. Until the wait ends zk-auto starts nothing, wakes nothing and answers no mention, because those turns would hit the same limit. It still reads the feed (events pile up in each issue's `pending.json`), archives Done sessions and renews the claim of a waiting issue once it has less than half of its 24 h left (each renewal is an event on the issue), so a limit that lasts days never lets the claim lapse.
-- The prompt of the turn is saved as `KEY/retry-prompt.md`, with `KEY/retry.json`. When the wait ends, the first pass runs that turn again before any wake or new start. It takes a slot like a wake, resumes the same session (or starts it, if the first turn never got one) and adds a digest of the events that came in meanwhile. If it hits the limit again, the wait is extended.
+- The prompt of the turn is saved as `SLUG/KEY/retry-prompt.md`, with `SLUG/KEY/retry.json`. When the wait ends, the first pass runs that turn again before any wake or new start. It takes a slot like a wake, resumes the same session (or starts it, if the first turn never got one) and adds a digest of the events that came in meanwhile. If it hits the limit again, the wait is extended.
 - A turn that only answers a mention (no claim) waits the same way, with no claim and no slot. Its mention is answered after the wait.
 - A paused issue keeps its retry until it is resumed. An issue moved to Done, Canceled or Backlog, or one that no longer holds this session's claim, loses it, with one log line. The profile wait still lasts until its time.
 - `limit.json` in the state dir holds the wait (`until`, `reason`, `attempt`, `key`, who was told). It survives a watcher restart. It goes away once the retried turns ended without a new limit.
-- The log has one line when a wait starts, when it is extended and when it ends. `zk-auto status` shows `usage limit: waits until HH:MM (attempt N, hit on KEY)` and the retries it would run, and changes nothing.
+- The log has one line when a wait starts, when it is extended and when it ends. `zk-auto status` shows `usage limit: waits until HH:MM (attempt N, hit on SLUG/KEY)` and the retries it would run, and changes nothing.
 
-State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `limit.json` during a usage limit, and for each issue `prompt.md`, `pending.json`, `retry.json`, `retry-prompt.md`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
+State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `first-workspace`, `limit.json` during a usage limit, and in a folder `SLUG/KEY/` per issue `prompt.md`, `pending.json`, `retry.json`, `retry-prompt.md`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
 To try another board without touching the profile: `--url`, `--token-var NAME`, `--state-dir DIR`, `--title-prefix PREFIX`.
 Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--harness-cmd`.
 Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error. The token is never printed or logged.
