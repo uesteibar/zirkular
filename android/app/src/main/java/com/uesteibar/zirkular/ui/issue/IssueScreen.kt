@@ -346,7 +346,7 @@ fun IssueScreen(
                             onDownload = ::download,
                             forYouComments = forYouComments,
                             focusCommentId = focusCommentId,
-                            viewport = { scroll.viewportSize },
+                            page = scroll,
                             newestFirst = timelineNewestFirst,
                             onToggleOrder = onToggleTimelineOrder,
                         )

@@ -1,7 +1,9 @@
 package com.uesteibar.zirkular.ui.issue
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
@@ -46,8 +48,8 @@ fun ActivityView(
     onDownload: (IssueFile) -> Unit,
     forYouComments: Set<String> = emptySet(),
     focusCommentId: String? = null,
-    /** The height of the page in pixels, to centre the comment a jump goes to. */
-    viewport: () -> Int,
+    /** The page the activity is on, which a jump scrolls. */
+    page: ScrollState,
     newestFirst: Boolean,
     onToggleOrder: () -> Unit,
 ) {
@@ -90,7 +92,7 @@ fun ActivityView(
         jump = { id ->
             spots[id]?.let { spot ->
                 scope.launch {
-                    spot.scrollTo(viewport())
+                    spot.scrollTo(page.viewportSize)
                     spot.flash()
                 }
             }
@@ -103,31 +105,34 @@ fun ActivityView(
         if (arrived || !focusIsHere) return@LaunchedEffect
         delay(SETTLE_MS)
         arrived = true
-        spots[focusCommentId]?.scrollTo(viewport())
+        spots[focusCommentId]?.scrollTo(page.viewportSize)
         (forYouComments + setOfNotNull(focusCommentId)).forEach { id -> spots[id]?.let { launch { it.flash() } } }
     }
-    Column {
+    val near = remember(page) { NearScreen(page) }
+    Column(near.list) {
         shown.forEachIndexed { i, entry ->
             key(entry.key) {
                 val ends = LineEnds(first = i == 0, last = i == shown.lastIndex)
-                when (entry) {
-                    is TimelineItem.Mentioned -> MentionLine(entry.mention, ends, ctx)
-                    is TimelineItem.Item -> when (val item = entry.item) {
-                        is ActivityItem.Line -> ChangeLine(item, ends, ctx, names)
-                        is ActivityItem.Comment -> {
-                            val comment = comments.getValue(item.commentId)
-                            CommentCard(
-                                comment = comment,
-                                quoted = comments[comment.replyTo],
-                                ends = ends,
-                                ctx = ctx,
-                                spot = remember { spots.getOrPut(comment.id, ::CommentSpot) },
-                                forYou = comment.id in forYouComments,
-                                actions = actions,
-                            )
+                Box(Modifier.drawnWhen(near)) {
+                    when (entry) {
+                        is TimelineItem.Mentioned -> MentionLine(entry.mention, ends, ctx)
+                        is TimelineItem.Item -> when (val item = entry.item) {
+                            is ActivityItem.Line -> ChangeLine(item, ends, ctx, names)
+                            is ActivityItem.Comment -> {
+                                val comment = comments.getValue(item.commentId)
+                                CommentCard(
+                                    comment = comment,
+                                    quoted = comments[comment.replyTo],
+                                    ends = ends,
+                                    ctx = ctx,
+                                    spot = remember { spots.getOrPut(comment.id, ::CommentSpot) },
+                                    forYou = comment.id in forYouComments,
+                                    actions = actions,
+                                )
+                            }
+                            is ActivityItem.Request -> RequestCard(ctx.r.requests.getValue(item.requestId), ends, ctx, names)
+                            is ActivityItem.Bundle -> BundleCard(item.requestIds.mapNotNull { ctx.r.requests[it] }, ends, ctx, names)
                         }
-                        is ActivityItem.Request -> RequestCard(ctx.r.requests.getValue(item.requestId), ends, ctx, names)
-                        is ActivityItem.Bundle -> BundleCard(item.requestIds.mapNotNull { ctx.r.requests[it] }, ends, ctx, names)
                     }
                 }
             }
