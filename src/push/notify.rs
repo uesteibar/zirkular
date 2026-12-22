@@ -811,6 +811,21 @@ mod tests {
     }
 
     #[test]
+    fn who_leaves_the_workspace_has_its_issues_cleared_and_gets_nothing_more() {
+        let team = Team::new();
+        comment(&team, &team.ana, &mention(&team.bo), None, T0);
+        assert_eq!(shows(&team, T0).len(), 1);
+        let leave = Command::RemoveMember {
+            member: team.bo.clone(),
+        };
+        team.run(&team.human(), leave, T0).unwrap();
+
+        assert_eq!(sent(&team, T0), [clear(&team, &team.bo)]);
+        comment(&team, &team.ana, &mention(&team.bo), None, T0);
+        assert_eq!(sent(&team, T0), []);
+    }
+
+    #[test]
     fn answering_or_withdrawing_the_request_clears_the_issue() {
         let team = Team::new();
         let id = ask(&team, &team.ana, "Which name?", T0);

@@ -21,9 +21,9 @@ use http_body_util::BodyExt;
 use proptest::prelude::*;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use zirkular::apply::apply_in;
 use zirkular::apply::queue::{ANSWERED as HELD_ANSWER, HOLD_MS};
 use zirkular::apply::restore::RESTORE_WINDOW_MS;
+use zirkular::apply::{apply_in, apply_to_in};
 use zirkular::attachments::{self, Attachment};
 use zirkular::auth::hash_secret;
 use zirkular::decision::{self, attachment_uses};
@@ -33,8 +33,8 @@ use zirkular::model::{
     InboxRow, Issue, IssueDraft, IssuePatch, Kind, LinkKind, LinkRef, Member, Membership,
     NotificationSettings, NotificationsPatch, PendingAction, PendingFile, Platform, Project,
     QuietPatch, RecurrenceDraft, RecurrencePatch, Relation, Request, RequestState, Resolution,
-    Status, Workspace, DEFAULT_CLAIM_TTL_SECS, DEFAULT_TZ, GLYPHS, MAX_CLAIM_TTL_SECS,
-    MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
+    Status, Workspace, WorkspaceRole, DEFAULT_CLAIM_TTL_SECS, DEFAULT_TZ, GLYPHS,
+    MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
 };
 use zirkular::push::payload::{Message, Open};
 use zirkular::push::{notify, quiet};
@@ -6100,4 +6100,1337 @@ fn update(
         }
     }
     Some((updated, expected))
+}
+
+// ---------------------------------------------------------------------------
+// Several workspaces
+// ---------------------------------------------------------------------------
+
+/// Who a town starts with, all in the first workspace, which Ada owns.
+const TOWN_START: [(&str, Kind); 5] = [
+    ("Ada", Kind::Human),
+    ("Cy", Kind::Human),
+    ("Bot", Kind::Agent),
+    ("Eve", Kind::Human),
+    ("Kit", Kind::Agent),
+];
+/// The slugs a workspace asks for: some are taken, one is malformed.
+const TOWN_SLUGS: [&str; 5] = ["zirkular", "home", "club", "Not A Slug", "attic"];
+/// A workspace nobody made.
+const NOWHERE: &str = "nowhere";
+
+/// The workspace a call names.
+#[derive(Debug, Clone, Copy)]
+enum At {
+    Unnamed,
+    Nowhere,
+    /// By index into the workspaces there are, the caller's or not.
+    Home(usize),
+    /// The one the thing named is in, or else one the caller owns or is in.
+    Right,
+}
+
+/// What a member makes or changes inside a workspace.
+#[derive(Debug, Clone)]
+enum Work {
+    Project,
+    Label,
+    /// The project opens to one agent, or to all of its workspace. A personal
+    /// one is opened by its owner.
+    Open {
+        project: usize,
+        to: Option<usize>,
+    },
+    /// Named by the id of its project, so no workspace has to be.
+    Issue {
+        project: usize,
+    },
+    Comment {
+        issue: usize,
+        about: usize,
+    },
+    Assign {
+        issue: usize,
+        to: usize,
+    },
+    Ask {
+        issue: usize,
+        to: usize,
+    },
+    Claim {
+        issue: usize,
+    },
+    Read {
+        issue: usize,
+    },
+}
+
+/// One step of a town. Accounts, workspaces and codes are indexes into what
+/// there is, wrapping around.
+#[derive(Debug, Clone)]
+enum TownOp {
+    Create {
+        by: usize,
+        slug: usize,
+    },
+    Rename {
+        by: usize,
+        at: At,
+        slug: usize,
+    },
+    SetRole {
+        by: usize,
+        at: At,
+        who: usize,
+        role: WorkspaceRole,
+    },
+    Remove {
+        by: usize,
+        at: At,
+        who: usize,
+    },
+    MakeCode {
+        by: usize,
+        at: At,
+        kind: CodeKind,
+    },
+    /// Someone with an account redeems a code.
+    Redeem {
+        by: usize,
+        code: usize,
+    },
+    /// Someone without one does.
+    Arrive {
+        code: usize,
+    },
+    /// `None` is the operator.
+    EndAccount {
+        by: Option<usize>,
+        who: usize,
+    },
+    Work {
+        by: usize,
+        at: At,
+        what: Work,
+    },
+    Wait {
+        minutes: i64,
+    },
+}
+
+fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
+    let who = || 0..7usize;
+    let at = || {
+        prop_oneof![
+            4 => Just(At::Unnamed),
+            1 => Just(At::Nowhere),
+            4 => (0..4usize).prop_map(At::Home),
+            8 => Just(At::Right),
+        ]
+    };
+    let slug = || 0..TOWN_SLUGS.len();
+    let role = prop_oneof![Just(WorkspaceRole::Owner), Just(WorkspaceRole::Member)];
+    let kind = prop_oneof![3 => Just(CodeKind::Invite), 2 => Just(CodeKind::Connect)];
+    let issue = || 0..12usize;
+    let what = prop_oneof![
+        2 => Just(Work::Project),
+        1 => Just(Work::Label),
+        2 => (0..12usize, prop::option::of(who()))
+            .prop_map(|(project, to)| Work::Open { project, to }),
+        4 => (0..12usize).prop_map(|project| Work::Issue { project }),
+        3 => (issue(), who()).prop_map(|(issue, about)| Work::Comment { issue, about }),
+        2 => (issue(), who()).prop_map(|(issue, to)| Work::Assign { issue, to }),
+        2 => (issue(), who()).prop_map(|(issue, to)| Work::Ask { issue, to }),
+        1 => issue().prop_map(|issue| Work::Claim { issue }),
+        1 => issue().prop_map(|issue| Work::Read { issue }),
+    ];
+    let op = prop_oneof![
+        3 => (who(), slug()).prop_map(|(by, slug)| TownOp::Create { by, slug }),
+        1 => (who(), at(), slug()).prop_map(|(by, at, slug)| TownOp::Rename { by, at, slug }),
+        3 => (who(), at(), who(), role)
+            .prop_map(|(by, at, who, role)| TownOp::SetRole { by, at, who, role }),
+        3 => (who(), at(), who()).prop_map(|(by, at, who)| TownOp::Remove { by, at, who }),
+        5 => (who(), at(), kind).prop_map(|(by, at, kind)| TownOp::MakeCode { by, at, kind }),
+        6 => (who(), 0..5usize).prop_map(|(by, code)| TownOp::Redeem { by, code }),
+        1 => (0..5usize).prop_map(|code| TownOp::Arrive { code }),
+        1 => (prop::option::weighted(0.3, who()), who())
+            .prop_map(|(by, who)| TownOp::EndAccount { by, who }),
+        12 => (who(), at(), what).prop_map(|(by, at, what)| TownOp::Work { by, at, what }),
+        1 => (1..8i64).prop_map(|minutes| TownOp::Wait { minutes }),
+    ];
+    // Two workspaces with work in both and Bot and Eve in the two of them, so
+    // that a short run already crosses them.
+    let work = |by, home, what| TownOp::Work {
+        by,
+        at: At::Home(home),
+        what,
+    };
+    let code = |kind| TownOp::MakeCode {
+        by: 1,
+        at: At::Home(1),
+        kind,
+    };
+    let start = vec![
+        TownOp::Create { by: 1, slug: 1 },
+        code(CodeKind::Connect),
+        TownOp::Redeem { by: 2, code: 0 },
+        code(CodeKind::Invite),
+        TownOp::Redeem { by: 3, code: 0 },
+        work(0, 0, Work::Project),
+        work(1, 1, Work::Project),
+        work(0, 0, Work::Issue { project: 0 }),
+        work(1, 1, Work::Issue { project: 1 }),
+    ];
+    prop::collection::vec(op, 1..40).prop_map(move |ops| [start.clone(), ops].concat())
+}
+
+struct TownAccount {
+    id: String,
+    kind: Kind,
+    ended: bool,
+}
+
+struct TownHome {
+    id: String,
+    slug: String,
+    name: String,
+    /// Everyone who ever came in, by account: their role, or `None` once they left.
+    roles: BTreeMap<usize, Option<WorkspaceRole>>,
+    labels: BTreeSet<String>,
+}
+
+struct TownProject {
+    id: String,
+    home: usize,
+    owner: Option<usize>,
+    /// The agents it is open to, when that is not every one of the workspace.
+    agents: Option<BTreeSet<usize>>,
+    /// Text that only what is in this project contains.
+    marks: Vec<String>,
+}
+
+struct TownCode {
+    hash: String,
+    kind: CodeKind,
+    home: usize,
+    maker: usize,
+    at: i64,
+    used: bool,
+}
+
+/// What the laws say of several workspaces, kept without asking the store.
+struct Town {
+    store: SqliteStore,
+    now: i64,
+    accounts: Vec<TownAccount>,
+    homes: Vec<TownHome>,
+    projects: Vec<TownProject>,
+    /// Every issue made: its key and its project.
+    issues: Vec<(String, usize)>,
+    codes: Vec<TownCode>,
+    /// The workspace of every event that has one, by `seq`.
+    home_of: BTreeMap<i64, usize>,
+}
+
+/// How a step went, with what the model said it should do: the code of the
+/// refusal, or `None` for work whose own rules are other laws'.
+struct Told {
+    op: TownOp,
+    expected: Option<Result<(), &'static str>>,
+    result: Result<Vec<Event>, Error>,
+    /// The log before the step.
+    before: usize,
+    after: usize,
+}
+
+impl Town {
+    fn new() -> Town {
+        let mut town = Town {
+            store: SqliteStore::open_in_memory_copy().unwrap(),
+            now: CLOCK_START,
+            accounts: vec![],
+            homes: vec![],
+            projects: vec![],
+            issues: vec![],
+            codes: vec![],
+            home_of: BTreeMap::new(),
+        };
+        let first = town.store.workspaces().unwrap().remove(0);
+        town.homes.push(TownHome {
+            id: first.id,
+            slug: first.slug,
+            name: first.name,
+            roles: BTreeMap::new(),
+            labels: BTreeSet::new(),
+        });
+        for (name, kind) in TOWN_START {
+            let events = town.give(&Actor::System, None, &join(name, kind)).unwrap();
+            town.arrived(&events, kind, 0);
+        }
+        // What opening the store and each arrival wrote.
+        for event in log(&town.store) {
+            if !event.kind.starts_with("member.") {
+                town.home_of.insert(event.seq, 0);
+            }
+        }
+        town
+    }
+
+    fn give(
+        &self,
+        actor: &Actor,
+        workspace: Option<&str>,
+        command: &Command,
+    ) -> Result<Vec<Event>, Error> {
+        self.store
+            .transact(&mut |tx| apply_to_in(tx, actor, workspace, command, self.now))
+    }
+
+    fn actor(&self, account: usize) -> Actor {
+        Actor::Member(self.accounts[account].id.clone())
+    }
+
+    /// The workspaces an account is in now, the oldest first.
+    fn homes_of(&self, account: usize) -> Vec<usize> {
+        (0..self.homes.len())
+            .filter(|h| self.role(*h, account).is_some())
+            .collect()
+    }
+
+    fn role(&self, home: usize, account: usize) -> Option<WorkspaceRole> {
+        self.homes[home].roles.get(&account).copied().flatten()
+    }
+
+    fn owners(&self, home: usize) -> Vec<usize> {
+        let roles = self.homes[home].roles.iter();
+        roles
+            .filter(|(_, role)| **role == Some(WorkspaceRole::Owner))
+            .map(|(account, _)| *account)
+            .collect()
+    }
+
+    fn slug(&self, at: At) -> Option<String> {
+        match at {
+            At::Unnamed => None,
+            At::Nowhere => Some(NOWHERE.into()),
+            At::Home(n) => Some(self.homes[n % self.homes.len()].slug.clone()),
+            At::Right => unreachable!("aimed at a workspace first"),
+        }
+    }
+
+    /// The step with the workspace that `At::Right` stands for.
+    fn aimed(&self, op: &TownOp) -> TownOp {
+        let mut op = op.clone();
+        let owner = match &op {
+            TownOp::Work {
+                what: Work::Open { project, .. },
+                ..
+            } => self.projects[self.project_at(*project)].owner,
+            _ => None,
+        };
+        let place = match &op {
+            TownOp::Work { what, .. } => match what {
+                Work::Issue { project } | Work::Open { project, .. } => {
+                    Some(self.projects[self.project_at(*project)].home)
+                }
+                Work::Comment { issue, .. }
+                | Work::Assign { issue, .. }
+                | Work::Ask { issue, .. }
+                | Work::Claim { issue }
+                | Work::Read { issue } => {
+                    let (_, project) = self.issues[issue % self.issues.len().max(1)];
+                    Some(self.projects[project].home)
+                }
+                Work::Project | Work::Label => None,
+            },
+            _ => None,
+        };
+        if let TownOp::Rename { by, at, .. }
+        | TownOp::SetRole { by, at, .. }
+        | TownOp::Remove { by, at, .. }
+        | TownOp::MakeCode { by, at, .. }
+        | TownOp::Work { by, at, .. } = &mut op
+        {
+            *by = owner.unwrap_or(*by);
+            if matches!(at, At::Right) {
+                let by = *by % self.accounts.len();
+                let homes = self.homes_of(by);
+                let owned = homes.iter().find(|h| self.owners(**h).contains(&by));
+                let home = place.or(owned.copied()).or(homes.first().copied());
+                *at = At::Home(home.unwrap_or(0));
+            }
+        }
+        op
+    }
+
+    /// The projects open to all come first, then the personal ones.
+    fn project_at(&self, project: usize) -> usize {
+        let (mut all, personal): (Vec<usize>, Vec<usize>) =
+            (0..self.projects.len()).partition(|p| self.projects[*p].owner.is_none());
+        all.extend(personal);
+        all[project % all.len()]
+    }
+
+    /// Law 33: whether a call may come from this account and name this workspace.
+    fn admitted(&self, by: usize, at: At) -> Result<(), &'static str> {
+        if self.accounts[by].ended {
+            return Err("unauthenticated");
+        }
+        match at {
+            At::Unnamed => Ok(()),
+            At::Nowhere => Err("not_found"),
+            At::Right => unreachable!("aimed at a workspace first"),
+            At::Home(n) => (self.role(n % self.homes.len(), by))
+                .map(|_| ())
+                .ok_or("not_found"),
+        }
+    }
+
+    /// Law 33: the workspace a call that needs one runs in.
+    fn lands(&self, by: usize, at: At) -> Result<usize, &'static str> {
+        self.admitted(by, at)?;
+        match (at, self.homes_of(by).as_slice()) {
+            (At::Home(n), _) => Ok(n % self.homes.len()),
+            (_, [only]) => Ok(*only),
+            (_, []) => Err("forbidden"),
+            (_, _) => Err("invalid"),
+        }
+    }
+
+    /// Laws 6 and 31: the same, for what only an owner does.
+    fn owned(&self, by: usize, at: At) -> Result<usize, &'static str> {
+        self.admitted(by, at)?;
+        if self.accounts[by].kind == Kind::Agent {
+            return Err("human_only");
+        }
+        let home = self.lands(by, at)?;
+        match self.role(home, by) {
+            Some(WorkspaceRole::Owner) => Ok(home),
+            _ => Err("forbidden"),
+        }
+    }
+
+    /// Law 32: the workspace a code lets in to.
+    fn opens(&self, code: Option<usize>) -> Result<usize, &'static str> {
+        let code = &self.codes[code.ok_or("not_found")?];
+        let good = !code.used
+            && self.now < code.at + code.kind.ttl_ms()
+            && self.role(code.home, code.maker).is_some();
+        good.then_some(code.home).ok_or("conflict")
+    }
+
+    fn slug_problem(&self, slug: &str) -> Option<&'static str> {
+        if slug.contains(' ') {
+            return Some("invalid");
+        }
+        let taken = self.homes.iter().any(|h| h.slug == slug);
+        taken.then_some("conflict")
+    }
+
+    /// Whether an account sees a project, in a workspace or in all of theirs.
+    fn sees(&self, account: usize, project: usize, only: Option<usize>) -> bool {
+        let project = &self.projects[project];
+        let home = project.home;
+        let open = match self.accounts[account].kind {
+            Kind::Human => project.owner.is_none(),
+            Kind::Agent => (project.agents.as_ref()).is_none_or(|some| some.contains(&account)),
+        };
+        only.is_none_or(|o| o == home)
+            && self.role(home, account).is_some()
+            && match project.owner {
+                Some(owner) => self.role(home, owner).is_some() && (owner == account || open),
+                None => open,
+            }
+    }
+
+    /// An account leaves a workspace: no project there lists it any more.
+    fn left(&mut self, account: usize, home: usize) {
+        self.homes[home].roles.insert(account, None);
+        for project in self.projects.iter_mut().filter(|p| p.home == home) {
+            if let Some(agents) = &mut project.agents {
+                agents.remove(&account);
+            }
+        }
+    }
+
+    /// Everyone an account knows of: itself, and who is or was in its workspaces.
+    fn knows(&self, account: usize, only: Option<usize>) -> BTreeSet<usize> {
+        let homes = self.homes_of(account).into_iter();
+        homes
+            .filter(|h| only.is_none_or(|o| o == *h))
+            .flat_map(|h| self.homes[h].roles.keys().copied())
+            .chain([account])
+            .collect()
+    }
+
+    /// A new account came in to `home`.
+    fn arrived(&mut self, events: &[Event], kind: Kind, home: usize) {
+        self.accounts.push(TownAccount {
+            id: events[0].payload["id"].as_str().unwrap().to_string(),
+            kind,
+            ended: false,
+        });
+        self.came_in(events, self.accounts.len() - 1, home);
+    }
+
+    /// An account came in to `home`: with a first owner if there is none, and
+    /// with the personal project it has there if it is its first time.
+    fn came_in(&mut self, events: &[Event], account: usize, home: usize) {
+        let first = self.accounts[account].kind == Kind::Human && self.owners(home).is_empty();
+        let role = if first {
+            WorkspaceRole::Owner
+        } else {
+            WorkspaceRole::Member
+        };
+        self.homes[home].roles.insert(account, Some(role));
+        for made in events.iter().filter(|e| e.kind == events::PROJECT_CREATED) {
+            self.projects.push(TownProject {
+                id: made.payload["id"].as_str().unwrap().to_string(),
+                home,
+                owner: Some(account),
+                agents: Some(BTreeSet::new()),
+                marks: vec![],
+            });
+        }
+    }
+
+    fn step(&mut self, n: usize, op: &TownOp) -> Told {
+        self.now += CLOCK_TICK;
+        let op = self.aimed(op);
+        let before = self.store.head_seq().unwrap();
+        let count = self.accounts.len();
+        let word = format!("word{n}x");
+        // The workspace whose events these are, when they are all of one.
+        let mut home = None;
+        let (expected, result) = match op.clone() {
+            TownOp::Wait { minutes } => {
+                self.now += minutes * MINUTE;
+                (Some(Ok(())), Ok(vec![]))
+            }
+            TownOp::Create { by, slug } => {
+                let (by, slug) = (by % count, TOWN_SLUGS[slug]);
+                let expected = self.admitted(by, At::Unnamed).and_then(|()| {
+                    if self.accounts[by].kind == Kind::Agent {
+                        return Err("human_only");
+                    }
+                    self.slug_problem(slug).map_or(Ok(()), Err)
+                });
+                let command = Command::CreateWorkspace {
+                    name: word.clone(),
+                    slug: slug.into(),
+                };
+                let result = self.give(&self.actor(by), None, &command);
+                if let Ok(events) = &result {
+                    home = Some(self.homes.len());
+                    self.homes.push(TownHome {
+                        id: events[0].payload["id"].as_str().unwrap().to_string(),
+                        slug: slug.into(),
+                        name: word,
+                        roles: BTreeMap::new(),
+                        labels: BTreeSet::new(),
+                    });
+                    self.came_in(events, by, self.homes.len() - 1);
+                }
+                (Some(expected), result)
+            }
+            TownOp::Rename { by, at, slug } => {
+                let (by, slug) = (by % count, TOWN_SLUGS[slug]);
+                let expected = self.owned(by, at).and_then(|h| {
+                    if self.homes[h].slug == slug {
+                        return Ok(h);
+                    }
+                    self.slug_problem(slug).map_or(Ok(h), Err)
+                });
+                let command = Command::UpdateWorkspace {
+                    name: Some(word.clone()),
+                    slug: Some(slug.into()),
+                };
+                let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
+                home = expected.ok();
+                if let (Some(h), Ok(_)) = (home, &result) {
+                    self.homes[h].name = word;
+                    self.homes[h].slug = slug.into();
+                }
+                (Some(expected.map(|_| ())), result)
+            }
+            TownOp::SetRole { by, at, who, role } => {
+                let (by, who) = (by % count, who % count);
+                let expected = self.owned(by, at).and_then(|h| match self.role(h, who) {
+                    None => Err("not_found"),
+                    Some(now) if now == role => Ok(h),
+                    Some(WorkspaceRole::Owner) if self.owners(h) == [who] => Err("unprocessable"),
+                    Some(WorkspaceRole::Member) if self.accounts[who].kind == Kind::Agent => {
+                        Err("unprocessable")
+                    }
+                    Some(_) => Ok(h),
+                });
+                let member = self.accounts[who].id.clone();
+                let command = Command::SetWorkspaceRole { member, role };
+                let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
+                home = expected.ok();
+                if let (Some(h), Ok(_)) = (home, &result) {
+                    self.homes[h].roles.insert(who, Some(role));
+                }
+                (Some(expected.map(|_| ())), result)
+            }
+            TownOp::Remove { by, at, who } => {
+                let (by, who) = (by % count, who % count);
+                let expected = self.owned(by, at).and_then(|h| {
+                    if !self.homes[h].roles.contains_key(&who) {
+                        return Err("not_found");
+                    }
+                    if self.owners(h) == [who] {
+                        return Err("unprocessable");
+                    }
+                    Ok(h)
+                });
+                let member = self.accounts[who].id.clone();
+                let command = Command::RemoveMember { member };
+                let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
+                home = expected.ok();
+                if let (Some(h), Ok(_)) = (home, &result) {
+                    self.left(who, h);
+                }
+                (Some(expected.map(|_| ())), result)
+            }
+            TownOp::MakeCode { by, at, kind } => {
+                let by = by % count;
+                let expected = self.admitted(by, at).and_then(|()| {
+                    if self.accounts[by].kind == Kind::Agent {
+                        return Err("human_only");
+                    }
+                    self.lands(by, at)
+                });
+                let hash = hash_secret(&word);
+                let code_hash = hash.clone();
+                let command = match kind {
+                    CodeKind::Invite => Command::CreateInvite { code_hash },
+                    _ => Command::CreateConnectCode { code_hash },
+                };
+                let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
+                if let (Ok(home), Ok(_)) = (expected, &result) {
+                    self.codes.push(TownCode {
+                        hash,
+                        kind,
+                        home,
+                        maker: by,
+                        at: self.now,
+                        used: false,
+                    });
+                }
+                (Some(expected.map(|_| ())), result)
+            }
+            TownOp::Redeem { by, code } => {
+                let by = by % count;
+                let picked = self.picked(code);
+                // Whoever holds the wrong kind of code asks for it as their own.
+                let kind = match self.accounts[by].kind {
+                    Kind::Human => CodeKind::Invite,
+                    Kind::Agent => CodeKind::Connect,
+                };
+                let fits = picked.filter(|c| self.codes[*c].kind == kind);
+                let expected = self.admitted(by, At::Unnamed).and_then(|()| {
+                    let home = self.opens(fits)?;
+                    if self.role(home, by).is_some() {
+                        return Err("conflict");
+                    }
+                    Ok(home)
+                });
+                let code_hash = self.hash_of(picked);
+                let command = Command::JoinWorkspace { kind, code_hash };
+                let result = self.give(&self.actor(by), None, &command);
+                home = expected.ok();
+                if let (Some(h), Some(code), Ok(events)) = (home, fits, &result) {
+                    self.codes[code].used = true;
+                    self.came_in(events, by, h);
+                }
+                (Some(expected.map(|_| ())), result)
+            }
+            TownOp::Arrive { code } => {
+                let picked = self.picked(code);
+                let expected = self.opens(picked);
+                let kind = picked.map_or(CodeKind::Invite, |c| self.codes[c].kind);
+                let code_hash = self.hash_of(picked);
+                let (kind, command) = match kind {
+                    CodeKind::Invite => (
+                        Kind::Human,
+                        Command::AcceptInvite {
+                            code_hash,
+                            name: word.clone(),
+                            email: format!("{word}@x.io"),
+                            password_hash: "hash".into(),
+                        },
+                    ),
+                    _ => (
+                        Kind::Agent,
+                        Command::Connect {
+                            code_hash,
+                            name: word.clone(),
+                            avatar: GLYPHS[0].into(),
+                            avatar_image: None,
+                            token_hash: hash_secret(&format!("zkt_{word}")),
+                        },
+                    ),
+                };
+                let result = self.give(&Actor::System, None, &command);
+                home = expected.ok();
+                if let (Some(h), Some(code), Ok(events)) = (home, picked, &result) {
+                    self.codes[code].used = true;
+                    self.arrived(events, kind, h);
+                }
+                (Some(expected.map(|_| ())), result)
+            }
+            TownOp::EndAccount { by, who } => {
+                let who = who % count;
+                let by = by.map(|by| by % count);
+                let expected = match by {
+                    Some(by) if self.accounts[by].ended => Err("unauthenticated"),
+                    Some(by) if self.accounts[by].kind == Kind::Agent => Err("human_only"),
+                    Some(_) => Err("forbidden"),
+                    None if (0..self.homes.len()).any(|h| self.owners(h) == [who]) => {
+                        Err("unprocessable")
+                    }
+                    None => Ok(()),
+                };
+                let id = self.accounts[who].id.clone();
+                let actor = by.map_or(Actor::System, |by| self.actor(by));
+                let result = self.give(&actor, None, &Command::EndAccount { id });
+                if result.is_ok() {
+                    self.accounts[who].ended = true;
+                    for home in self.homes_of(who) {
+                        self.left(who, home);
+                    }
+                }
+                (Some(expected), result)
+            }
+            TownOp::Work { by, at, what } => {
+                let by = by % count;
+                let (expected, command) = self.work(n, by, at, &what, &word);
+                let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
+                if let Ok(events) = &result {
+                    home = self.worked(by, at, &what, &word, events);
+                }
+                (expected, result)
+            }
+        };
+        for event in result.iter().flatten() {
+            let named = |id: &str| {
+                self.homes
+                    .iter()
+                    .position(|h| event.payload[id] == h.id.as_str())
+            };
+            let of_issue = || {
+                let key = event.issue_key.as_deref()?;
+                let (_, project) = self.issues.iter().find(|(k, _)| k == key)?;
+                Some(self.projects[*project].home)
+            };
+            let home = match event.kind.as_str() {
+                kind if kind.starts_with("member.") => None,
+                kind if kind.starts_with("workspace.") => named("id"),
+                kind if kind.starts_with("project.") => {
+                    let project = |p: &&TownProject| event.payload["id"] == p.id.as_str();
+                    self.projects.iter().find(project).map(|p| p.home)
+                }
+                _ => of_issue().or(home),
+            };
+            if let Some(home) = home {
+                self.home_of.insert(event.seq, home);
+            }
+        }
+        Told {
+            op,
+            expected,
+            result,
+            before: usize::try_from(before).unwrap(),
+            after: usize::try_from(self.store.head_seq().unwrap()).unwrap(),
+        }
+    }
+
+    fn picked(&self, code: usize) -> Option<usize> {
+        // The newest first, so that a code is often still good.
+        let last = self.codes.len().checked_sub(1)?;
+        Some(last - code.min(last))
+    }
+
+    fn hash_of(&self, code: Option<usize>) -> String {
+        code.map_or_else(|| hash_secret("no code"), |c| self.codes[c].hash.clone())
+    }
+
+    /// The command of a piece of work, with what laws 30 and 33 say of it.
+    #[allow(clippy::type_complexity)]
+    fn work(
+        &self,
+        n: usize,
+        by: usize,
+        at: At,
+        what: &Work,
+        word: &str,
+    ) -> (Option<Result<(), &'static str>>, Command) {
+        let landed = self.lands(by, at);
+        let only = match at {
+            At::Home(h) => Some(h % self.homes.len()),
+            _ => None,
+        };
+        // An issue is named by key: in a workspace, and one of its own.
+        let issue = |issue: usize| match self.issues.len() {
+            0 => ("P0-1".to_string(), landed.and(Err("not_found"))),
+            made => {
+                let (key, project) = &self.issues[issue % made];
+                let seen = landed.and_then(|home| {
+                    let sees = self.sees(by, *project, Some(home));
+                    sees.then_some(()).ok_or("not_found")
+                });
+                (key.clone(), seen)
+            }
+        };
+        // Whatever else may refuse it is another law's.
+        let unless_refused = |seen: Result<(), &'static str>| seen.err().map(Err);
+        let id_of = |account: usize| self.accounts[account % self.accounts.len()].id.clone();
+        match *what {
+            Work::Project => {
+                let command = Command::CreateProject {
+                    key: format!("P{n}"),
+                    name: word.into(),
+                };
+                (Some(landed.map(|_| ())), command)
+            }
+            Work::Label => {
+                let command = Command::CreateLabel { name: word.into() };
+                (Some(landed.map(|_| ())), command)
+            }
+            Work::Open { project, to } => {
+                let project = self.project_at(project);
+                let seen = self.admitted(by, at).and_then(|()| {
+                    let sees = self.sees(by, project, only);
+                    sees.then_some(()).ok_or("not_found")
+                });
+                let command = Command::SetProjectAgentAccess {
+                    project_id: self.projects[project].id.clone(),
+                    access: to.map_or(AgentAccess::All, |_| AgentAccess::Selected),
+                    agents: to.map(id_of).into_iter().collect(),
+                };
+                (unless_refused(seen), command)
+            }
+            Work::Issue { project } => {
+                let project = self.project_at(project);
+                let expected = self.admitted(by, at).and_then(|()| {
+                    if self.sees(by, project, only) {
+                        return Ok(());
+                    }
+                    // Like the id of a project nobody made: it may be a key,
+                    // and those are named in a workspace.
+                    landed.and(Err("unprocessable"))
+                });
+                let command = Command::CreateIssue(IssueDraft {
+                    project_id: self.projects[project].id.clone(),
+                    title: word.into(),
+                    description: None,
+                    status: Some(Status::Todo),
+                    assignee_id: None,
+                    epic_id: None,
+                    due_date: None,
+                    complexity: None,
+                    labels: vec![],
+                    parent: None,
+                    files: vec![],
+                });
+                (Some(expected), command)
+            }
+            Work::Comment { issue: at, about } => {
+                let (issue_key, seen) = issue(at);
+                // They only know the id of who they know.
+                let about = about % self.accounts.len();
+                let body = if landed.is_ok_and(|h| self.knows(by, Some(h)).contains(&about)) {
+                    format!("{word} @{{{}}}", id_of(about))
+                } else {
+                    word.into()
+                };
+                let command = Command::CreateComment {
+                    issue_key,
+                    body,
+                    attachments: vec![],
+                    reply_to: None,
+                };
+                (Some(seen), command)
+            }
+            Work::Assign { issue: at, to } => {
+                let (key, seen) = issue(at);
+                let patch = IssuePatch {
+                    assignee_id: Some(Some(id_of(to))),
+                    ..IssuePatch::default()
+                };
+                (unless_refused(seen), Command::UpdateIssue { key, patch })
+            }
+            Work::Ask { issue: at, to } => {
+                let (issue_key, seen) = issue(at);
+                let command = Command::CreateRequest {
+                    issue_key,
+                    to: id_of(to),
+                    title: word.into(),
+                    app: None,
+                    blocks: vec![Block::FreeText {
+                        id: String::new(),
+                        label: None,
+                        placeholder: None,
+                        optional: false,
+                    }],
+                };
+                (unless_refused(seen), command)
+            }
+            Work::Claim { issue: at } => {
+                let (key, seen) = issue(at);
+                let command = Command::ClaimIssue {
+                    key,
+                    session: word.into(),
+                    label: None,
+                    url: None,
+                    ttl_secs: None,
+                };
+                (unless_refused(seen), command)
+            }
+            Work::Read { issue: at } => {
+                let (issue_key, _) = issue(at);
+                let head = self.store.head_seq().unwrap();
+                let mark = InboxMark {
+                    issue_key,
+                    read_through: head,
+                    archived_through: 0,
+                };
+                (None, Command::MarkInbox { marks: vec![mark] })
+            }
+        }
+    }
+
+    /// Keeps what a piece of work made, and says in which workspace it did.
+    fn worked(
+        &mut self,
+        by: usize,
+        at: At,
+        what: &Work,
+        word: &str,
+        events: &[Event],
+    ) -> Option<usize> {
+        let landed = self.lands(by, at).ok();
+        let touched = |town: &mut Town, issue: usize| {
+            let (_, project) = town.issues[issue % town.issues.len()];
+            town.projects[project].marks.push(word.into());
+            Some(town.projects[project].home)
+        };
+        match *what {
+            Work::Project => self.projects.push(TownProject {
+                id: events[0].payload["id"].as_str().unwrap().to_string(),
+                home: landed?,
+                owner: None,
+                agents: None,
+                marks: vec![word.into()],
+            }),
+            Work::Label => {
+                self.homes[landed?].labels.insert(word.into());
+            }
+            Work::Open { project, to } => {
+                let project = self.project_at(project);
+                let listed = to.map(|to| BTreeSet::from([to % self.accounts.len()]));
+                self.projects[project].agents = listed;
+                return Some(self.projects[project].home);
+            }
+            Work::Issue { project } => {
+                let project = self.project_at(project);
+                let key = events[0].issue_key.clone().unwrap();
+                self.issues.push((key, project));
+                return touched(self, self.issues.len() - 1);
+            }
+            Work::Comment { issue, .. }
+            | Work::Assign { issue, .. }
+            | Work::Ask { issue, .. }
+            | Work::Claim { issue } => return touched(self, issue),
+            Work::Read { .. } => {}
+        }
+        landed
+    }
+
+    /// Whether an account may read an event, in one of its workspaces or in all.
+    fn reads(&self, account: usize, event: &Event, only: Option<usize>) -> bool {
+        let me = self.accounts[account].id.as_str();
+        let Some(home) = self.home_of.get(&event.seq).copied() else {
+            let about = self
+                .accounts
+                .iter()
+                .position(|a| event.payload["id"] == a.id.as_str());
+            return self.knows(account, only).contains(&about.unwrap());
+        };
+        if event.kind == events::WORKSPACE_MEMBER_REMOVED && event.payload["member"] == me {
+            return only.is_none_or(|o| o == home);
+        }
+        if event.kind == events::PROJECT_AGENT_REMOVED && event.payload["member"] == me {
+            return only.is_none_or(|o| o == home) && self.role(home, account).is_some();
+        }
+        let project = match (&event.issue_key, event.kind.starts_with("project.")) {
+            (Some(key), _) => (self.issues.iter())
+                .find(|(k, _)| k == key)
+                .map(|(_, p)| *p),
+            (None, true) => {
+                (self.projects.iter()).position(|p| event.payload["id"] == p.id.as_str())
+            }
+            (None, false) => None,
+        };
+        match project {
+            Some(project) => self.sees(account, project, only),
+            None => {
+                only.is_none_or(|o| o == home)
+                    && self.role(home, account).is_some()
+                    && (event.kind != events::INBOX_MARKED || event.actor == me)
+            }
+        }
+    }
+
+    /// Law 30, for one account and one way of reading.
+    fn leak(&self, account: usize, only: Option<usize>) -> Result<(), String> {
+        let me = self.accounts[account].id.as_str();
+        let viewer = Viewer {
+            member: me,
+            workspace: only.map(|h| self.homes[h].id.as_str()),
+        };
+        let wants = |what: &str, got: BTreeSet<String>, want: BTreeSet<String>| {
+            if got == want {
+                return Ok(());
+            }
+            Err(format!(
+                "{me} in {only:?} reads {what} {got:?} and should {want:?}"
+            ))
+        };
+        let all = log(&self.store);
+        let mine = || all.iter().filter(|e| self.reads(account, e, only));
+        let named = |events: &mut dyn Iterator<Item = &Event>| -> BTreeSet<String> {
+            events.map(|e| format!("{} {}", e.seq, e.kind)).collect()
+        };
+        let (streamed, _) = self.store.events_after_in(viewer, 0, ALL).unwrap();
+        wants("events", named(&mut streamed.iter()), named(&mut mine()))?;
+        let fed = self.store.feed_in(viewer, 0, ALL).unwrap().events;
+        let readable: BTreeSet<i64> = mine().map(|e| e.seq).collect();
+        if let Some(extra) = fed.iter().find(|e| !readable.contains(&e.seq)) {
+            return Err(format!("{me} in {only:?} is fed {extra:?}"));
+        }
+
+        let seen = self.store.snapshot_in(viewer).unwrap();
+        let homes: Vec<usize> = (self.homes_of(account).into_iter())
+            .filter(|h| only.is_none_or(|o| o == *h))
+            .collect();
+        let ids = |accounts: BTreeSet<usize>| -> BTreeSet<String> {
+            (accounts.into_iter())
+                .map(|a| self.accounts[a].id.clone())
+                .collect()
+        };
+        wants(
+            "workspaces",
+            (seen.workspaces.iter())
+                .map(|w| {
+                    let mut owners = w.owners.clone();
+                    owners.sort_unstable();
+                    format!("{} {} {} {:?} {owners:?}", w.id, w.slug, w.name, w.role)
+                })
+                .collect(),
+            (homes.iter())
+                .map(|h| {
+                    let home = &self.homes[*h];
+                    let role = self.role(*h, account).unwrap();
+                    let mut owners: Vec<&str> = (self.owners(*h).into_iter())
+                        .map(|o| self.accounts[o].id.as_str())
+                        .collect();
+                    owners.sort_unstable();
+                    format!(
+                        "{} {} {} {role:?} {owners:?}",
+                        home.id, home.slug, home.name
+                    )
+                })
+                .collect(),
+        )?;
+        let knows = self.knows(account, only);
+        wants(
+            "members",
+            seen.members.iter().map(|m| m.id.clone()).collect(),
+            ids(knows.clone()),
+        )?;
+        // Whoever left every workspace they shared is gone; oneself only with the account.
+        let gone = knows.into_iter().filter(|a| {
+            self.accounts[*a].ended
+                || (*a != account && !homes.iter().any(|h| self.role(*h, *a).is_some()))
+        });
+        wants(
+            "members who left",
+            (seen.members.iter())
+                .filter(|m| m.revoked_at.is_some())
+                .map(|m| m.id.clone())
+                .collect(),
+            ids(gone.collect()),
+        )?;
+        wants(
+            "projects",
+            seen.projects.iter().map(|p| p.id.clone()).collect(),
+            (0..self.projects.len())
+                .filter(|p| self.sees(account, *p, only))
+                .map(|p| self.projects[p].id.clone())
+                .collect(),
+        )?;
+        wants(
+            "issues",
+            seen.issues.iter().map(|i| i.key.clone()).collect(),
+            (self.issues.iter())
+                .filter(|(_, p)| self.sees(account, *p, only))
+                .map(|(key, _)| key.clone())
+                .collect(),
+        )?;
+        wants(
+            "labels",
+            (seen.workspace_labels.iter())
+                .map(|l| format!("{} {}", l.workspace, l.name))
+                .collect(),
+            (homes.iter())
+                .flat_map(|h| {
+                    let home = &self.homes[*h];
+                    home.labels.iter().map(|l| format!("{} {l}", home.slug))
+                })
+                .collect(),
+        )?;
+
+        // And whatever the shape of a read, no word of a project they cannot
+        // see, but in the event that says it is closed to them.
+        let puts_out =
+            |e: &&Event| e.kind == events::PROJECT_AGENT_REMOVED && e.payload["member"] == me;
+        let rest = |read: &[Event]| -> Vec<Event> {
+            read.iter().filter(|e| !puts_out(e)).cloned().collect()
+        };
+        let inbox = self.store.inbox_in(viewer).unwrap();
+        let read = json!([rest(&streamed), rest(&fed), seen, inbox]).to_string();
+        let hidden = (0..self.projects.len()).filter(|p| !self.sees(account, *p, only));
+        for project in hidden.map(|p| &self.projects[p]) {
+            for word in project.marks.iter().chain([&project.id]) {
+                if read.contains(word.as_str()) {
+                    return Err(format!("{me} in {only:?} reads {word}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn join(name: &str, kind: Kind) -> Command {
+    match kind {
+        Kind::Human => Command::JoinHuman {
+            name: name.into(),
+            email: format!("{name}@x.io"),
+            role: None,
+            password_hash: "hash".into(),
+        },
+        Kind::Agent => Command::JoinAgent {
+            name: name.into(),
+            avatar: GLYPHS[0].into(),
+            avatar_image: None,
+        },
+    }
+}
+
+/// Runs a town and checks each step against the model: it works exactly when
+/// the laws say so, and a refused one writes nothing (law 3).
+fn town(ops: &[TownOp], mut after_each: impl FnMut(&Town, &Told) -> Result<(), String>) -> Town {
+    let mut town = Town::new();
+    for (n, op) in ops.iter().enumerate() {
+        let told = town.step(n, op);
+        let got = told.result.as_ref().map(|_| ()).map_err(Error::code);
+        if let Some(expected) = told.expected {
+            assert_eq!(got, expected, "step {n}, {op:?}: {:?}", told.result);
+        }
+        if got.is_err() {
+            assert_eq!(told.before, told.after, "a refused {op:?} wrote");
+        }
+        if let Err(broken) = after_each(&town, &told) {
+            panic!("after step {n}, {op:?}: {broken}");
+        }
+    }
+    town
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    /// Law 1, over a log with several workspaces: replay gives the same state,
+    /// and every member reads the same.
+    #[test]
+    fn law_1_replay_of_several_workspaces(ops in town_ops()) {
+        let town = town(&ops, |_, _| Ok(()));
+        let read = || -> Vec<Snapshot> {
+            let accounts = town.accounts.iter();
+            accounts.map(|a| town.store.snapshot_for(&a.id).unwrap()).collect()
+        };
+        let live = (state(&town.store), read());
+
+        town.store.rebuild_projections().unwrap();
+
+        prop_assert_eq!((state(&town.store), read()), live);
+    }
+
+    /// Law 15. Whoever is or was in a workspace has exactly one personal
+    /// project there, made when they first came in; coming back makes none.
+    #[test]
+    fn law_15_one_personal_project_per_membership(ops in town_ops()) {
+        let town = town(&ops, |_, _| Ok(()));
+        let projects = town.store.projects().unwrap();
+        for home in &town.homes {
+            for account in home.roles.keys() {
+                let owner = town.accounts[*account].id.as_str();
+                let personal = projects
+                    .iter()
+                    .filter(|p| p.workspace_id == home.id && p.owner_id.as_deref() == Some(owner));
+                prop_assert_eq!(personal.count(), 1, "{} in {}", owner, &home.slug);
+            }
+        }
+        let memberships: usize = town.homes.iter().map(|h| h.roles.len()).sum();
+        prop_assert_eq!(projects.iter().filter(|p| p.owner_id.is_some()).count(), memberships);
+    }
+
+    /// Law 30. A member reads exactly what the workspaces they are in now hold,
+    /// all of them or the one they name; what they read before leaving is gone
+    /// but for the event that took them out, and so is, for everyone, the
+    /// personal project of who left. No push shows them an issue of
+    /// another one, and nothing in a workspace stays in the name of who left.
+    #[test]
+    fn law_30_workspaces(ops in town_ops()) {
+        let town = town(&ops, |town, _| {
+            for push in notify::step(&town.store, town.now).unwrap() {
+                let Message::Show(show) = push.message else { continue };
+                let to = town.accounts.iter().position(|a| a.id == push.member).unwrap();
+                let (_, project) = town.issues.iter().find(|(key, _)| *key == show.issue).unwrap();
+                if !town.sees(to, *project, None) {
+                    return Err(format!("a push shows {} {}", push.member, show.issue));
+                }
+            }
+            Ok(())
+        });
+        for account in 0..town.accounts.len() {
+            let homes = town.homes_of(account).into_iter().map(Some);
+            for only in homes.chain([None]) {
+                let leak = town.leak(account, only);
+                prop_assert!(leak.is_ok(), "{}", leak.unwrap_err());
+            }
+        }
+        for issue in town.store.snapshot().unwrap().issues {
+            let (_, project) = town.issues.iter().find(|(key, _)| *key == issue.key).unwrap();
+            let home = town.projects[*project].home;
+            let holders = issue.assignee_id.iter().chain(issue.claim.as_ref().map(|c| &c.member));
+            for holder in holders {
+                let holder = town.accounts.iter().position(|a| a.id == *holder).unwrap();
+                prop_assert!(town.role(home, holder).is_some(), "{} is held by who left", issue.key);
+            }
+        }
+    }
+
+    /// Laws 6 and 31. Only an owner renames a workspace, changes a role or
+    /// removes a member, no agent makes or owns one, and only the operator ends
+    /// an account (the model of `town` says who may). Whatever happens, a
+    /// workspace keeps an owner, and its owners are human members of it.
+    #[test]
+    fn law_31_owners(ops in town_ops()) {
+        town(&ops, |town, _| {
+            for (h, home) in town.homes.iter().enumerate() {
+                let there: BTreeMap<String, Option<WorkspaceRole>> = (town.store)
+                    .memberships(&home.id)
+                    .unwrap()
+                    .into_iter()
+                    .map(|m| (m.member_id, m.ended_at.is_none().then_some(m.role)))
+                    .collect();
+                let expected = home.roles.iter().map(|(a, role)| (town.accounts[*a].id.clone(), *role));
+                if there != expected.collect() {
+                    return Err(format!("{} has {there:?}", home.slug));
+                }
+                let owners = town.owners(h);
+                if owners.is_empty() || owners.iter().any(|o| town.accounts[*o].kind == Kind::Agent) {
+                    return Err(format!("{} is owned by {owners:?}", home.slug));
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// Law 32. A code works once, in its time and while its maker is in its
+    /// workspace, and lets in to that one alone (the model of `town` says
+    /// when). Redeemed by someone with an account it makes no other, and a
+    /// refused one stays as it was.
+    #[test]
+    fn law_32_codes(ops in town_ops()) {
+        let mut accounts = TOWN_START.len();
+        town(&ops, |town, told| {
+            let made = usize::from(matches!(told.op, TownOp::Arrive { .. }) && told.result.is_ok());
+            accounts += made;
+            let now = town.store.members().unwrap().len();
+            if now != accounts {
+                return Err(format!("{now} accounts and not {accounts}"));
+            }
+            let codes: BTreeMap<String, Code> = town.store.codes().unwrap().into_iter().collect();
+            for code in &town.codes {
+                let kept = &codes[&code.hash];
+                let home = &town.homes[code.home].id;
+                if kept.used_at.is_some() != code.used || kept.workspace_id.as_ref() != Some(home) {
+                    return Err(format!("{kept:?} and used should be {}", code.used));
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// Law 33. Who is in several workspaces and names none is refused with the
+    /// list of theirs and no other (the model of `town` says when, and that
+    /// with one workspace nothing has to be named). A workspace they are not
+    /// in, and an issue in it, answer like ones that do not exist.
+    #[test]
+    fn law_33_naming_the_workspace(ops in town_ops()) {
+        town(&ops, |town, told| {
+            let Err(refusal) = &told.result else { return Ok(()) };
+            let said = refusal.message();
+            let (by, at) = match &told.op {
+                TownOp::Rename { by, at, .. }
+                | TownOp::SetRole { by, at, .. }
+                | TownOp::Remove { by, at, .. }
+                | TownOp::MakeCode { by, at, .. }
+                | TownOp::Work { by, at, .. } => (*by, *at),
+                _ => return Ok(()),
+            };
+            let by = by % town.accounts.len();
+            let slug = town.slug(at);
+            let answer = if town.admitted(by, at) == Err("not_found") {
+                format!("workspace {} not found", slug.unwrap())
+            } else if town.lands(by, at) == Err("invalid") && refusal.code() == "invalid" {
+                let homes = town.homes_of(by);
+                let mine: Vec<String> = (homes.iter())
+                    .map(|h| format!("{} ({})", town.homes[*h].slug, town.homes[*h].name))
+                    .collect();
+                format!(
+                    "You are in {} workspaces, so say which one: add workspace. Yours: {}.",
+                    mine.len(),
+                    mine.join(", ")
+                )
+            } else if let (TownOp::Work { what: Work::Comment { issue, .. }, .. }, "not_found") =
+                (&told.op, refusal.code())
+            {
+                // The same call for an issue nobody ever made.
+                let missing = Command::CreateComment {
+                    issue_key: "P0-1".into(),
+                    body: "hello".into(),
+                    attachments: vec![],
+                    reply_to: None,
+                };
+                let answer = town.give(&town.actor(by), slug.as_deref(), &missing).unwrap_err();
+                let key = match town.issues.len() {
+                    0 => "P0-1",
+                    made => &town.issues[issue % made].0,
+                };
+                answer.message().replace("P0-1", key)
+            } else {
+                return Ok(());
+            };
+            if said == answer {
+                Ok(())
+            } else {
+                Err(format!("said {said:?} and not {answer:?}"))
+            }
+        });
+    }
 }

@@ -14,9 +14,11 @@ Rules that no change may break. Each law has a property test in
    when writes happen between pages.
 5. **Feed relevance.** An actor's feed never contains events the actor caused, nor `issue.ranked`.
 6. **Human-only.** Answering a request or taking the answer back, pausing/resuming,
-   inviting, creating connect codes, revoking, deleting or restoring a project
-   or an epic, and marking an Inbox succeed only for humans. Requests only go
-   to humans.
+   inviting, creating connect codes, creating a workspace, deleting or
+   restoring a project or an epic, and marking an Inbox succeed only for
+   humans. Renaming a workspace, changing a role there and removing a member
+   succeed only for its owners (law 31). Ending an account is the operator's,
+   never a member's. Requests only go to humans.
 7. **Parity.** Every other command gives the same result for an agent as for a
    human.
 8. **Order.** Within one status of one project, issue ranks are unique and
@@ -67,8 +69,10 @@ Rules that no change may break. Each law has a property test in
     and the holder of a live claim; never the editor), and is not part of the
     issue's history. A mention counts when the run's last text has it and the
     text before the run did not. Giving the command again writes nothing.
-15. **Personal projects.** Every member has exactly one personal project, which
-    is never deleted. Its owner is the only human who sees it or anything in
+15. **Personal projects.** Every member of a workspace has exactly one personal
+    project there, which is never deleted. When its owner leaves the workspace
+    nobody sees it, and when they come back it is the same one. Its owner is
+    the only human who sees it or anything in
     it: its events and everything built on them (stream, feed, snapshot,
     inbox, search, mentions) never reach another human, and neither assignees
     nor requests point at one. It keeps its lock: it never has an icon, and
@@ -90,11 +94,11 @@ Rules that no change may break. Each law has a property test in
     Restoring an issue is open to agents (law 7). Outside the window, for
     something that is not deleted, or when its project is gone, the restore
     is refused and writes nothing.
-18. **Agent access.** Every project is open to all agents or only to the
-    agents it lists; a shared project starts open, a personal one listing
-    none. Nothing of a project reaches an agent it is closed to, what it read
-    before included, except the `project.agent_removed` that took it out:
-    not in the stream, the feed or the snapshot, deleted projects too. No
+18. **Agent access.** Every project is open to all agents of its workspace or
+    only to the ones it lists; a shared project starts open, a personal one
+    listing none. Nothing of a project reaches an agent it is closed to, what it read
+    before included, except the `project.agent_removed` that took it out,
+    while it is still in the workspace: not in the stream, the feed or the snapshot, deleted projects too. No
     active agent it is closed to is assigned, asked or holds a claim in it.
     Humans see every shared project whatever its agents.
 19. **Archived epics.** An epic can be archived and unarchived, by humans and
@@ -128,7 +132,7 @@ Rules that no change may break. Each law has a property test in
     on its issue or is already on a comment is refused whole and writes nothing
     (law 3). Deleting an issue or a project keeps its files in the delete
     event, and the restore brings them back with their comments. Who may read a
-    file, or its events, is who may read its issue (laws 15 and 18): to anybody
+    file, or its events, is who may read its issue (laws 15, 18 and 30): to anybody
     else it is `not_found`, not `forbidden`. The events route like
     `comment.created`. A file on disk is removed only when no live attachment
     and no delete or removal inside the restore window names it.
@@ -182,8 +186,9 @@ Rules that no change may break. Each law has a property test in
     minutes) or with their email and password. The token acts as that human
     wherever a session does (REST, the sync stream, files, MCP) and as no one
     else. The device is kept beside the log, never in it, and its token only as
-    a hash. Revoking the device, or its human, ends the token at once: the next
-    request with it is `unauthenticated`. Only its human sees or revokes a
+    a hash. Revoking the device, or ending its human's account, ends the token
+    at once: the next request with it is `unauthenticated`. Leaving a workspace
+    does not. Only its human sees or revokes a
     device. An agent never holds a device and cannot make a pairing code
     (law 6).
 
@@ -199,8 +204,8 @@ Rules that no change may break. Each law has a property test in
     transaction that removes its row; a restart applies the rows that came due
     while the server was down, once. Never: when it is taken back before that,
     or when it no longer fits when due (for an answer: its request was
-    answered elsewhere, withdrawn or deleted, or its human was revoked); its
-    row goes and nothing is written. An answer is held by the human the
+    answered elsewhere, withdrawn or deleted, or its human left the
+    workspace); its row goes and nothing is written. An answer is held by the human the
     request is addressed to (laws 6 and 10), and only that human takes it
     back. While an answer is held, its human cannot answer the request again,
     held or not.
@@ -228,7 +233,7 @@ Rules that no change may break. Each law has a property test in
     the earliest period not made yet whose time has come, so periods that
     came while a copy was open each get theirs, one after another, as the
     copies close. A pause, a delete, a change of `text`, `tz` or `starts_at`,
-    and a maker who leaves (revoked, or no longer seeing the project) skip
+    and a maker who leaves (the workspace, or no longer seeing the project) skip
     the periods they cover: periods count again from the resume, the change,
     the restore or the member who takes it over, and no copy is ever made
     late for one skipped. Making a copy writes no Inbox row and no push.
@@ -236,6 +241,32 @@ Rules that no change may break. Each law has a property test in
     skipped, from the log alone, without running the scheduler; after a
     restart the next pass makes the copies that came due while it was down,
     once.
+
+30. **Workspaces.** Everything is in one workspace, and nothing of it reaches
+    someone who is not in it now, what they read before included: not by the
+    stream, the feed, the snapshot, the Inbox, a push or an error, which reads
+    like the one for something that does not exist. The one exception is the
+    `workspace.member_removed` that took them out. A read that names one of
+    the reader's workspaces holds that one alone, and one that names none
+    holds all of theirs. The events of an account itself, and its name, reach
+    only that account and who is in a workspace it is or was in. Nothing in a
+    workspace is assigned to, or claimed by, someone who left it.
+
+31. **Owners.** A workspace always has an owner once a human has joined it, and
+    its owners are human members of it. What would leave it without one (a
+    role change, a removal, the end of an account) is refused.
+
+32. **Codes.** An invite or a connect code works once, in its time and while
+    whoever made it is in its workspace, and lets in to that workspace alone.
+    Someone with an account who redeems one gets a membership, and no other
+    account or token. When they are already in, or the code is of the other
+    kind, the call is refused and the code stays as it was.
+
+33. **Naming the workspace.** In one workspace, leaving `workspace` out changes
+    nothing. In several, a call that needs one (it names something by key, or
+    makes something that belongs to a workspace) and does not say which is
+    refused, writes nothing and lists the caller's workspaces and no others. A
+    workspace the caller is not in answers like one that does not exist.
 
 ## Reads that fold the log
 
