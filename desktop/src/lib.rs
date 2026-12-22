@@ -7,6 +7,7 @@ mod answer;
 mod downloads;
 mod links;
 mod menu;
+mod notifications;
 mod saved;
 
 use std::{
