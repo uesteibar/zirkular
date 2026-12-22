@@ -12,6 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::mpsc;
 
 use crate::auth;
 use crate::error::{Error, Result};
@@ -351,22 +352,42 @@ async fn apply_due_actions_forever(state: AppState) {
 const PUSH_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Sends on the notifier's own cursor, so a slow push service never holds up
-/// a write.
+/// a write, and apart from the notifier, so it never holds up a stream.
 async fn send_pushes_forever(state: AppState) {
-    let mut tick = tokio::time::interval(PUSH_TICK);
-    loop {
-        tick.tick().await;
+    let (send, mut queued) = mpsc::unbounded_channel::<Vec<Outgoing>>();
+    let notify = async {
+        let mut tick = tokio::time::interval(PUSH_TICK);
         loop {
-            match state.send_pushes().await {
-                Ok(true) => {}
-                Ok(false) => break,
-                Err(e) => {
-                    tracing::warn!("sending pushes failed: {e}");
-                    break;
+            tick.tick().await;
+            loop {
+                match state.notify().await {
+                    Ok((outgoing, behind)) => {
+                        // The receiver lives as long as this loop.
+                        let _ = send.send(outgoing);
+                        if !behind {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("working out pushes failed: {e}");
+                        break;
+                    }
                 }
             }
         }
-    }
+    };
+    let deliver = async {
+        while let Some(mut outgoing) = queued.recv().await {
+            while let Ok(more) = queued.try_recv() {
+                outgoing.extend(more);
+            }
+            let outgoing = crate::push::send::coalesce(outgoing);
+            if let Err(e) = state.deliver_pushes(outgoing).await {
+                tracing::warn!("sending pushes failed: {e}");
+            }
+        }
+    };
+    tokio::join!(notify, deliver);
 }
 
 async fn settle_text_forever(state: AppState) {

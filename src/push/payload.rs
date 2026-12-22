@@ -74,6 +74,13 @@ impl Message {
         }
     }
 
+    pub fn workspace(&self) -> &str {
+        match self {
+            Message::Show(show) => &show.workspace,
+            Message::Clear { workspace, .. } => workspace,
+        }
+    }
+
     /// What the relay replaces an undelivered push by: one per issue. A topic
     /// takes 32 characters that are safe in a URL, which an id is not.
     pub fn topic(&self) -> String {

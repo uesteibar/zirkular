@@ -42,6 +42,29 @@ const OCTET_STREAM: &str = "application/octet-stream";
 const URGENT: &str = "high";
 const NOT_URGENT: &str = "normal";
 
+/// What waited while an earlier delivery ran, as one message for each human
+/// and notification: the newest, which alerts if one it replaces was to.
+pub fn coalesce(outgoing: Vec<Outgoing>) -> Vec<Outgoing> {
+    let mut newest: Vec<Outgoing> = vec![];
+    for next in outgoing {
+        let same = newest.iter_mut().find(|last| {
+            last.member == next.member
+                && last.message.issue() == next.message.issue()
+                && last.message.workspace() == next.message.workspace()
+        });
+        let Some(last) = same else {
+            newest.push(next);
+            continue;
+        };
+        let was_to_alert = matches!(&last.message, Message::Show(show) if show.alert);
+        *last = next;
+        if let Message::Show(show) = &mut last.message {
+            show.alert |= was_to_alert;
+        }
+    }
+    newest
+}
+
 /// Each message for each subscription its human has now.
 pub fn jobs(store: &dyn Store, outgoing: Vec<Outgoing>, now: i64) -> Result<Vec<Job>> {
     let mut subscriptions: HashMap<MemberId, Vec<PushSubscription>> = HashMap::new();
@@ -304,6 +327,51 @@ mod tests {
             },
             open: Open::Issue(ISSUE.into()),
         })
+    }
+
+    #[test]
+    fn what_queued_up_goes_out_as_one_message_for_each_human_and_issue() {
+        let show_of = |issue: &str, title: &str, alert| {
+            let Message::Show(mut show) = show() else {
+                unreachable!()
+            };
+            (show.issue, show.title, show.alert) = (IssueId::new("p", issue), title.into(), alert);
+            Message::Show(show)
+        };
+        let clear_in = |issue: &str, workspace: &str| Message::Clear {
+            issue: IssueId::new("p", issue),
+            workspace: workspace.into(),
+        };
+        let out = |member: &str, message| Outgoing {
+            member: member.into(),
+            message,
+        };
+
+        let queued = vec![
+            out("ada", show_of("ZIR-1", "first", true)),
+            out("ada", show_of("ZIR-2", "gone", true)),
+            out("bo", show_of("ZIR-1", "his", false)),
+            out("ada", show_of("ZIR-1", "second", false)),
+            out("ada", clear_in("ZIR-2", WORKSPACE)),
+            out("ada", clear_in("ZIR-3", WORKSPACE)),
+            out("ada", show_of("ZIR-3", "back", false)),
+            // Moved: the old workspace's notification still has to come down.
+            out("ada", clear_in("ZIR-4", "old")),
+            out("ada", show_of("ZIR-4", "moved", false)),
+        ];
+
+        // The newest of each, and the sound an unsent one was to make.
+        assert_eq!(
+            coalesce(queued),
+            [
+                out("ada", show_of("ZIR-1", "second", true)),
+                out("ada", clear_in("ZIR-2", WORKSPACE)),
+                out("bo", show_of("ZIR-1", "his", false)),
+                out("ada", show_of("ZIR-3", "back", false)),
+                out("ada", clear_in("ZIR-4", "old")),
+                out("ada", show_of("ZIR-4", "moved", false)),
+            ]
+        );
     }
 
     fn header<'a>(received: &'a Received, name: &str) -> &'a str {

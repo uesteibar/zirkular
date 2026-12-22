@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use axum::body::BodyDataStream;
 use futures_util::StreamExt;
+use tokio::net::TcpListener;
 use tokio::time::timeout;
 use zirkular::push::stream::BACKLOG;
 
@@ -613,4 +614,49 @@ async fn someone_removed_from_a_workspace_gets_only_the_clear_of_what_is_up() {
     bo.notifier_runs().await;
     assert_eq!(feed.message().await, clear(&issue));
     assert_eq!(reopened.message().await, clear(&issue));
+}
+
+#[tokio::test]
+async fn a_push_service_that_never_answers_does_not_hold_the_stream() {
+    let (ada, bo) = two_humans().await;
+    // It takes the connection and says nothing.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let phone = ada.phone(PHONE).await;
+    let (_, devices) = phone.get("/api/devices").await;
+    let device = devices["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["current"] == true)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let receiver = Receiver::generate();
+    let sub = NewPushSubscription {
+        endpoint: format!("http://{}/wpush/ada", silent.local_addr().unwrap()),
+        p256dh: receiver.public_key(),
+        auth: receiver.auth.to_vec(),
+    };
+    ada.store
+        .put_device_push(&ada.id().await, &device, &sub, zirkular::now_ms())
+        .unwrap();
+    let one = bo.files("One").await;
+    let two = bo.files("Two").await;
+    let mut feed = ada.listen().await;
+    feed.up().await;
+
+    // The server with its own loops, sharing this state.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    tokio::spawn(zirkular::server::serve(ada.state.clone(), listener));
+    bo.mentions(&ada, &one).await;
+    assert_eq!(told(&feed.message().await), shows(&one));
+    let held = timeout(WAIT, silent.accept())
+        .await
+        .expect("the phone's push was tried")
+        .unwrap();
+    bo.mentions(&ada, &two).await;
+
+    assert_eq!(told(&feed.message().await), shows(&two));
+    drop(held);
 }
