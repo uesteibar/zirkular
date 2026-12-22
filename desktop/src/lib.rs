@@ -1,6 +1,7 @@
 //! A window on one Zirkular server. The page comes from the server; this crate
-//! picks the address, keeps the window on it and sends other links out. The
-//! server's pages get no command: see `capabilities/local.json`.
+//! picks the address, keeps the window on it, sends other links out and shows
+//! notifications. The chosen server's pages get the notification commands and no
+//! other: see `grant` and `capabilities/local.json`.
 
 mod address;
 mod answer;
@@ -11,18 +12,22 @@ mod notifications;
 mod saved;
 
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{Mutex, MutexGuard},
 };
 
 use serde::Serialize;
 use tauri::{
+    ipc::CapabilityBuilder,
+    utils::config::BackgroundThrottlingPolicy,
     webview::{DownloadEvent, NewWindowResponse},
-    AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Manager, RunEvent, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_window_state::StateFlags;
 
 use links::{NewWindow, Place};
+use notifications::Notifications;
 
 const MAIN_WINDOW: &str = "main";
 const LOCAL_PAGE: &str = "index.html";
@@ -46,6 +51,8 @@ struct View {
     change: bool,
     /// Counts "Change server…", so that a slow answer does not take the window back.
     turn: u64,
+    /// The servers a capability was added for, as URL patterns.
+    granted: HashSet<String>,
 }
 
 impl View {
@@ -65,6 +72,23 @@ fn config_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         .map_err(|e| format!("Cannot find the settings folder: {e}."))
 }
 
+/// Lets the server's pages call the notification commands. It cannot be taken
+/// back: each command also checks that the server is still the chosen one.
+fn grant<R: Runtime>(app: &AppHandle<R>, server: &Url) -> tauri::Result<()> {
+    let pattern = links::remote_pattern(server);
+    if !lock(app).granted.insert(pattern.clone()) {
+        return Ok(());
+    }
+    let capability = CapabilityBuilder::new(format!("server {pattern}"))
+        .local(false)
+        .remote(pattern)
+        .window(MAIN_WINDOW);
+    let capability = notifications::PERMISSIONS
+        .into_iter()
+        .fold(capability, CapabilityBuilder::permission);
+    app.add_capability(capability)
+}
+
 /// Puts the server in the window, unless "Change server…" was chosen since `turn`.
 fn show<R: Runtime>(app: &AppHandle<R>, turn: u64, server: Url) -> Result<(), String> {
     {
@@ -74,6 +98,10 @@ fn show<R: Runtime>(app: &AppHandle<R>, turn: u64, server: Url) -> Result<(), St
         }
         view.server = Some(server.clone());
         view.change = false;
+    }
+    if let Err(e) = grant(app, &server) {
+        // The server is usable without notifications.
+        eprintln!("notifications are not available to this server: {e}");
     }
     navigate(app, server).map_err(|e| format!("Cannot open the server: {e}."))
 }
@@ -93,6 +121,7 @@ fn change_server<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         view.change = true;
         view.turn += 1;
     }
+    app.state::<Notifications>().clear_all();
     navigate(app, Url::parse(LOCAL_URL).expect("LOCAL_URL is a URL"))
 }
 
@@ -163,6 +192,8 @@ fn open_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>
         .min_inner_size(WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1)
         // Tauri's own handler would swallow files dropped on the editor.
         .disable_drag_drop_handler()
+        // macOS 14 and later: a hidden page keeps following what needs you.
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .initialization_script(LINKS_SCRIPT)
         .on_navigation(move |url| links::may_navigate(lock(&navigation).place(), url))
         .on_new_window(move |url, _features| {
@@ -207,6 +238,51 @@ fn focus<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// A click on a notification: the window to the front, then the page it is about.
+fn open_notification<R: Runtime>(app: &AppHandle<R>, path: String, token: Option<String>) {
+    let handle = app.clone();
+    let done = app.run_on_main_thread(move || {
+        let server = lock(&handle).server.clone();
+        let window = handle.get_webview_window(MAIN_WINDOW);
+        let (Some(server), Some(window)) = (server, window) else {
+            return;
+        };
+        activate(&window, token);
+        focus(&handle);
+        let opened = server
+            .join(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|address| {
+                let script = notifications::open_script(address.as_str(), &path);
+                window.eval(script).map_err(|e| e.to_string())
+            });
+        if let Err(e) = opened {
+            eprintln!("cannot open a notification: {e}");
+        }
+    });
+    if let Err(e) = done {
+        eprintln!("cannot open a notification: {e}");
+    }
+}
+
+/// Wayland gives the focus only to who holds the token of the click.
+#[cfg(target_os = "linux")]
+fn activate<R: Runtime>(window: &WebviewWindow<R>, token: Option<String>) {
+    use gtk::prelude::GtkWindowExt;
+    let Ok(window) = window.gtk_window() else {
+        return;
+    };
+    if let Some(token) = token {
+        window.set_startup_id(&token);
+    }
+    // Tauri's `set_focus` does nothing for a window it still holds as minimized.
+    window.present();
+}
+
+/// macOS activates the app of a clicked notification itself.
+#[cfg(not(target_os = "linux"))]
+fn activate<R: Runtime>(_window: &WebviewWindow<R>, _token: Option<String>) {}
+
 fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
     let window = app.get_webview_window(MAIN_WINDOW);
     let done = match (id, window) {
@@ -228,7 +304,9 @@ pub fn run() {
     // What a browser would remember; not whether the window is visible or decorated.
     let remembered =
         StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN;
-    tauri::Builder::default()
+    // Before the app launches: see `Notifications::open`.
+    let (notifications, inbox) = Notifications::open();
+    let app = tauri::Builder::default()
         // First, so that a second start ends before it opens anything.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus(app)
@@ -239,14 +317,34 @@ pub fn run() {
                 .build(),
         )
         .manage(Shell::default())
-        .invoke_handler(tauri::generate_handler![screen, connect, use_server])
+        .manage(notifications)
+        .invoke_handler(tauri::generate_handler![
+            screen,
+            connect,
+            use_server,
+            notifications::notifications_state,
+            notifications::set_notifications,
+            notifications::show_notification,
+            notifications::clear_notification,
+            notifications::notifications_up
+        ])
         .menu(menu::build)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .setup(|app| {
+            let handle = app.handle().clone();
+            let on = config_dir(&handle).map_or(true, |dir| saved::notify(&dir));
+            notifications::run(inbox, on, move |path, token| {
+                open_notification(&handle, path, token)
+            });
             open_window(app.handle())?;
             Ok(())
         })
-        // Closing the only window ends the process, on macOS too.
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("cannot start Zirkular");
+    // Closing the only window ends the process, on macOS too.
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<Notifications>().clear_all_now();
+        }
+    });
 }
