@@ -385,6 +385,16 @@ def story(base: str, ada: Client, operator: list) -> None:
     ada.delete(f"/api/projects/{dock}")
     ada.post(f"/api/projects/{dock}/restore")
 
+    # To another project: an issue with a time and its sub-issue go, get another time there, come back as they
+    # left, and go for good.
+    hatch = issue(ada, orbit, "Grease the hatch", due_date="2031-07-08", due_time="15:00", due_tz="America/New_York")
+    hinge = issue(bo, orbit, "Oil the hinge", parent=hatch, due_date="2031-07-07", due_time="09:30", due_tz="Europe/Madrid")
+    comment(bo, hinge, "The left one squeaks.")
+    there = ada.post(f"/api/issues/{hatch}/move", {"project": dock})["issue"]["key"]
+    ada.patch(f"/api/issues/{there}", {"due_time": "16:45", "due_tz": "Europe/Madrid"})
+    ada.post(f"/api/issues/{hatch}/restore")
+    ada.post(f"/api/issues/{hatch}/move", {"project": dock})
+
     scrap = ada.post("/api/projects", {"key": "SCRAP", "name": "Scrap"})["project"]["id"]
     issue(ada, scrap, "Sort the scrap")
     ada.delete(f"/api/projects/{scrap}")

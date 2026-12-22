@@ -81,12 +81,12 @@ class ParityTest {
 
     private companion object {
         /**
-         * The story makes a workspace and people join and leave it. Nothing else happens to one, no project is
-         * transferred, and a move between projects is held by the reducer's own tests.
+         * The story makes a workspace and people join and leave it. Nothing else happens to one, and no project is
+         * transferred.
          */
         val NOT_RECORDED = Kind.OF_WORKSPACE -
             setOf(Kind.WORKSPACE_CREATED, Kind.WORKSPACE_MEMBER_ADDED, Kind.WORKSPACE_MEMBER_REMOVED) +
-            Kind.PROJECT_TRANSFERRED + Kind.ISSUE_MOVED
+            Kind.PROJECT_TRANSFERRED
 
         /** What only the phone keeps. */
         const val PHONE_ONLY = "comments"
