@@ -1,22 +1,21 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useEffect, useState } from 'react'
+import { useParams } from 'react-router'
 import { api, ApiError } from '../api'
 import { useSession } from '../session'
-import { path } from '../shell/routes'
-import { AuthFrame } from './Login'
+import { AccountForm, useLanding } from './AccountForm'
+import { AuthFrame, Login } from './Login'
 
 type Check = 'checking' | 'valid' | 'invalid'
 
-/** `/invite/:code`: a person picks a name and a password and is signed in. */
+const FALLBACK = 'Could not accept the invite'
+
+/** `/invite/:code`: a person joins the invite's workspace, with a new account or with the one they have. */
 export function Invite() {
   const { code = '' } = useParams()
-  const navigate = useNavigate()
+  const signedIn = useSession((s) => s.status === 'signed-in')
   const [check, setCheck] = useState<Check>('checking')
-  const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [hasAccount, setHasAccount] = useState(false)
+  const { landed, land } = useLanding()
 
   useEffect(() => {
     let live = true
@@ -29,21 +28,7 @@ export function Invite() {
     }
   }, [code])
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setError(null)
-    try {
-      const member = await api.acceptInvite(code, { name: name.trim(), email: email.trim(), password })
-      useSession.getState().adopt(member)
-      void navigate(path.decisions(), { replace: true })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not accept the invite')
-      setBusy(false)
-    }
-  }
-
-  if (check === 'checking') return null
+  if (check === 'checking' || landed) return null
   if (check === 'invalid') {
     return (
       <AuthFrame title="This invite does not work">
@@ -53,43 +38,58 @@ export function Invite() {
       </AuthFrame>
     )
   }
+  if (signedIn) return <JoinAsMe onJoin={async () => land(await api.acceptInvite(code))} />
+  if (hasAccount) {
+    return (
+      <Login>
+        <button className="btn lg" onClick={() => setHasAccount(false)}>
+          Create a new account
+        </button>
+      </Login>
+    )
+  }
   return (
     <AuthFrame title="Join Zirkular">
-      <form onSubmit={(e) => void submit(e)} style={{ display: 'contents' }}>
-        <label className="field-l" htmlFor="name">
-          Name
-        </label>
-        <input id="name" autoComplete="name" autoFocus required value={name} onChange={(e) => setName(e.target.value)} />
-        <label className="field-l" htmlFor="email">
-          Email
-        </label>
-        <input
-          id="email"
-          type="email"
-          autoComplete="username"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-        <label className="field-l" htmlFor="password">
-          Password
-        </label>
-        <input
-          id="password"
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={8}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
+      <AccountForm action="Join" busyAction="Joining…" fallback={FALLBACK} onSubmit={async (account) => land(await api.acceptInvite(code, account))} />
+      <button className="btn lg" onClick={() => setHasAccount(true)}>
+        I have an account
+      </button>
+    </AuthFrame>
+  )
+}
+
+/** Whoever is signed in only says yes. */
+function JoinAsMe({ onJoin }: { onJoin: () => Promise<void> }) {
+  const me = useSession((s) => s.member!)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const join = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await onJoin()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : FALLBACK)
+      setBusy(false)
+    }
+  }
+  return (
+    <AuthFrame title="Join a workspace">
+      <p className="auth-text">
+        You are signed in as {me.name}
+        {me.email && ` (${me.email})`}.
+      </p>
+      {error && (
         <p className="auth-error" role="alert">
           {error}
         </p>
-        <button className="btn primary lg" type="submit" disabled={busy}>
-          {busy ? 'Joining…' : 'Join'}
-        </button>
-      </form>
+      )}
+      <button className="btn primary lg" disabled={busy} onClick={() => void join()}>
+        {busy ? 'Joining…' : 'Join'}
+      </button>
+      <button className="btn lg" onClick={() => void useSession.getState().logout()}>
+        Use another account
+      </button>
     </AuthFrame>
   )
 }

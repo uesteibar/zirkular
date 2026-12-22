@@ -3,8 +3,8 @@ import { NavigatorBridge } from './shell/navigator'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { useSession } from './session'
 import { Invite } from './screens/Invite'
-import { Login } from './screens/Login'
-import { path } from './shell/routes'
+import { SignIn, Signup } from './screens/Signup'
+import { outside, path } from './shell/routes'
 import { WorkspaceGate } from './shell/WorkspaceGate'
 import { AllProjects } from './views/AllProjects'
 import { Decisions } from './views/Decisions'
@@ -30,6 +30,7 @@ export function App() {
       <NavigatorBridge />
       <Routes>
         <Route path="/invite/:code" element={<Invite />} />
+        <Route path={outside.signup} element={<Signup />} />
         {status === 'signed-in' ? (
           <Route element={<WorkspaceGate />}>
             <Route index />
@@ -53,7 +54,7 @@ export function App() {
             </Route>
           </Route>
         ) : (
-          <Route path="*" element={<Login />} />
+          <Route path="*" element={<SignIn />} />
         )}
       </Routes>
     </BrowserRouter>

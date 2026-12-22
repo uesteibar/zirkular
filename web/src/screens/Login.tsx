@@ -19,7 +19,8 @@ export function AuthFrame({ title, children }: { title: string; children: React.
   )
 }
 
-export function Login() {
+/** `children` go under the form: another way in. */
+export function Login({ children }: { children?: React.ReactNode }) {
   const { busy, error, login } = useSession()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -60,6 +61,7 @@ export function Login() {
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
+      {children}
     </AuthFrame>
   )
 }
