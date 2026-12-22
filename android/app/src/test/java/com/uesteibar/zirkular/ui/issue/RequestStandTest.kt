@@ -86,6 +86,13 @@ class RequestStandTest {
     }
 
     @Test
+    fun `who ended a request comes with their avatar, as the one on the line is the asker's`() {
+        val withdrawn = request(AgentRequest.WITHDRAWN).copy(withdrawal = Withdrawal(at = 3, by = "a1"))
+        assertEquals(Part.Person("u1", "Member u1"), endParts(answered(values = "{}"), names).first())
+        assertEquals(Part.Person("a1", "Member a1"), endParts(withdrawn, names).first())
+    }
+
+    @Test
     fun `requests asked together say how far along they are`() {
         val open = request(AgentRequest.PENDING)
         val done = answered(values = "{}")

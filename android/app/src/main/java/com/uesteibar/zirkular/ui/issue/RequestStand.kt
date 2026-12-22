@@ -78,12 +78,12 @@ fun askParts(rs: List<AgentRequest>, names: ChangeNames): List<Part> = buildList
 
 /** Who ended a request and how; nothing while it waits. */
 fun endParts(r: AgentRequest, names: ChangeNames): List<Part> {
-    fun by(id: String) = Part.Actor(id, names.member(id))
+    fun by(id: String) = Part.Person(id, names.member(id))
     val answer = r.answer
     val withdrawal = r.withdrawal
     return when {
         answer != null && answer.via == Answer.VIA_ELSEWHERE ->
-            listOf(by(answer.by), Part.Quiet(" recorded "), Part.Actor(r.to, names.member(r.to)), Part.Quiet("’s answer"))
+            listOf(by(answer.by), Part.Quiet(" recorded "), by(r.to), Part.Quiet("’s answer"))
         answer != null -> listOf(by(answer.by), Part.Quiet(if (answer.words.isNullOrEmpty()) " answered" else " answered in their own words"))
         withdrawal != null -> listOf(by(withdrawal.by), Part.Quiet(" withdrew the request"))
         else -> emptyList()
