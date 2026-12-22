@@ -84,14 +84,15 @@ export function waitingEvents(events: LogEvent[]) {
   timer = setTimeout(() => void read(), WAITING_REFETCH_MS)
 }
 
-export type News = { workspace: Workspace; count: number }
+export type News = { workspace: Workspace; unread: number; pending: number; count: number }
 
 /** The workspaces with something new for me that is not on screen. */
 export function elsewhere(list: Workspace[], rows: WorkspaceWaiting[], open: string | null): News[] {
   return list.flatMap((workspace) => {
     const row = rows.find((r) => r.slug === workspace.slug)
-    const count = row ? row.unread + row.pending : 0
-    return count > 0 && workspace.id !== open ? [{ workspace, count }] : []
+    if (!row || workspace.id === open) return []
+    const { unread, pending } = row
+    return unread + pending ? [{ workspace, unread, pending, count: unread + pending }] : []
   })
 }
 

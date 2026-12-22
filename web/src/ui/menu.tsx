@@ -19,6 +19,8 @@ export type MenuItem = {
   reason?: string
   /** A short gray line at the right of the row, where a touch screen has no tooltip to read. */
   note?: string
+  /** How much waits behind the row. It takes the place of the note. */
+  count?: number
   /** A thin line above the row, between two sets of actions. */
   divided?: boolean
   /** Extra text the filter matches besides the label, like a project key. */
@@ -333,7 +335,7 @@ export function MenuRow({
       {multi && <span className={'mcheck' + (on ? ' on' : '')}>{on && <Icon name="check" />}</span>}
       {x.lead && <span className="mi-lead">{x.lead}</span>}
       <span className="mi-l">{x.label}</span>
-      {x.note && (multi || !on) && <span className="mi-note">{x.note}</span>}
+      {x.count ? <span className="mi-n">{x.count}</span> : x.note && (multi || !on) && <span className="mi-note">{x.note}</span>}
       {!multi && on ? (
         <Icon name="check" size="sm" className="mi-on" />
       ) : x.hint && showHint ? (

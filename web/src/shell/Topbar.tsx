@@ -3,12 +3,14 @@ import { Link } from 'react-router'
 import { Icon } from '../ui/icons'
 import { useUi } from '../ui/state'
 import type { Status } from '../replica/types'
+import { WorkspacePill } from './WorkspaceSwitcher'
 
-type Props = { crumbs: ReactNode; right?: ReactNode; back?: string; /** A root tab: on a phone it gets the search button. */ root?: boolean }
+type Props = { crumbs: ReactNode; right?: ReactNode; back?: string; /** A root tab: on a phone it gets the workspace and the search button. */ root?: boolean }
 
 export function Topbar({ crumbs, right, back, root }: Props) {
   return (
-    <header className="top">
+    <header className={'top' + (root ? ' root' : '')}>
+      {root && <WorkspacePill />}
       {back && (
         <Link className="back" to={back} aria-label="Back">
           <Icon name="arrow-left" />

@@ -32,3 +32,54 @@
 .ProseMirror .react-renderer.node-issueFile,.ProseMirror .react-renderer.node-issueFile > span{display:block}
 .ProseMirror .react-renderer.node-fileUpload{display:block}
 .ProseMirror img.ProseMirror-separator{display:none!important}
+
+/* ZIR-188: workspaces. Each one has its own gray, in the switcher and wherever it is named. */
+.ws-chip[data-shade="1"]{background:#71717a}
+.ws-chip[data-shade="2"]{background:#a1a1aa}
+.ws-btn{gap:6px;padding:0 4px 0 6px;margin-right:94px}
+.ws-btn .ws-name{margin-left:2px}
+.ws-btn .ws-caret{flex:none;margin-left:-3px}
+.mi-lead .ws-chip{width:18px;height:18px;font-size:10px}
+.menu:not(.msheet):has(.ws-chip) .menu-list{max-height:min(620px,calc(100dvh - 72px))}
+.mi-n{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--ink);color:#fff;font:600 11px/18px var(--font);text-align:center;font-variant-numeric:tabular-nums}
+.ws-pill{all:unset;box-sizing:border-box;position:relative;align-items:center;gap:7px;min-width:0;max-width:200px;height:32px;padding:0 9px 0 6px;border-radius:16px;background:var(--hover);color:var(--t1);cursor:pointer}
+.ws-pill:focus-visible{outline:2px solid var(--t4);outline-offset:1px}
+.ws-pill .i{flex:none;color:var(--t3)}
+.ws-pill[data-menu-open]{background:var(--sel)}
+@media (max-width:760px){
+  .ws-pill.show-m{display:inline-flex!important}
+  /* A root page has the workspace over its title, on the row of the buttons. */
+  .top.root{display:grid;grid-template-columns:minmax(0,1fr) auto;height:auto;padding:8px 10px 0 12px;row-gap:0}
+  .top.root .ws-pill{justify-self:start;max-width:100%}
+  .top.root .right{grid-column:2;grid-row:1}
+  .top.root .crumb{grid-column:1/-1;grid-row:2;height:40px;padding-left:2px}
+  .top.root .crumb b{font-size:20px;font-weight:600;letter-spacing:-.015em}
+  .msheet .mi-lead .ws-chip{width:26px;height:26px;border-radius:7px;font-size:13px}
+  .msheet:has(.ws-chip) .mi-lead{width:26px}
+  .msheet:has(.ws-chip) .mi{height:48px}
+  .msheet .mi-n{min-width:22px;height:22px;line-height:22px;border-radius:11px;font-size:12px}
+}
+@media (hover:none) and (pointer:coarse){.ws-pill::after{content:"";position:absolute;inset:-6px 0}}
+
+/* ZIR-188, version "count": what waits elsewhere, as a number on the switcher. */
+.ws-n{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font:600 11px/18px var(--font)}
+.ws-btn:has(.ws-n) .ws-caret{display:none} /* the room of the name, in a sidebar of the default width */
+.ws-pill .ws-n{position:absolute;right:-9px;top:-7px;height:22px;min-width:22px;line-height:18px;border:2px solid var(--bg);border-radius:11px}
+.app.rail .ws-n{position:absolute;left:22px;top:0;min-width:16px;height:16px;padding:0 4px;font-size:10px;line-height:16px;box-shadow:0 0 0 2px var(--side)}
+
+/* ZIR-188, version "line": the names over the Inbox and Decisions, and a dot on the switcher. */
+.ws-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ink)}
+.ws-pill .ws-dot{position:absolute;right:-1px;top:-2px;width:11px;height:11px;border:2px solid var(--bg)}
+.app.rail .ws-dot{position:absolute;left:22px;top:3px;width:8px;height:8px;box-shadow:0 0 0 2px var(--side)}
+.also{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-height:40px;padding:4px 18px;border-bottom:1px solid var(--line);background:var(--wash);color:var(--t3);font-size:var(--fs-sm)}
+.also button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:220px;height:26px;padding:0 6px;border-radius:6px;cursor:pointer}
+.also button:hover{background:var(--hover)}
+.also button:focus-visible{outline:2px solid var(--t4);outline-offset:-2px}
+.also .ws-chip{width:16px;height:16px;border-radius:4px;font-size:9px}
+.also-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1);font-weight:500}
+.also-n{color:var(--t2)}
+@media (max-width:760px){
+  .also{margin:8px 12px 4px;padding:4px 10px;border:0;border-radius:12px;background:var(--hover)}
+  .also button{height:36px}
+  .also .ws-chip{width:18px;height:18px;border-radius:5px;font-size:10px}
+}

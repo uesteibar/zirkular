@@ -23,6 +23,7 @@ import { personalProject } from '../replica/personal'
 import { PersonalProjectRow } from './personalProject'
 import { SidebarHandle } from './SidebarHandle'
 import { railTip } from './railTip'
+import { WorkspaceButton } from './WorkspaceSwitcher'
 
 /** A counter that nudges whenever its number changes. */
 export function Count({ n }: { n: number }) {
@@ -69,11 +70,6 @@ function useBuild() {
 const ACCOUNT_PROFILE = 'profile'
 const ACCOUNT_SIGN_OUT = 'sign-out'
 const ACCOUNT_BUILD = 'build'
-const WORKSPACE_NAME = 'Zirkular'
-const WS_MEMBERS = 'members'
-const WS_INVITE = 'invite'
-const WS_CONNECT = 'connect'
-const WS_NEW_PROJECT = 'new-project'
 const SECTION_PROJECTS = 'projects'
 const SECTION_WORKSPACE = 'workspace'
 
@@ -109,41 +105,6 @@ function AccountButton({ active }: { active: boolean }) {
       <span className="end">
         <Icon name="chevron-down" size="sm" />
       </span>
-    </button>
-  )
-}
-
-/** The workspace name with its initials chip; it opens the workspace menu. */
-function WorkspaceButton() {
-  const navigate = useNavigate()
-  const open = (anchor: Element) =>
-    openMenu(anchor, {
-      sig: 'workspace',
-      kind: 'pick',
-      title: WORKSPACE_NAME,
-      search: false,
-      items: [
-        { id: WS_MEMBERS, label: 'Members', lead: <Icon name="users" size="sm" /> },
-        { id: WS_INVITE, label: 'Invite a human', lead: <Icon name="plus" size="sm" /> },
-        { id: WS_CONNECT, label: 'Connect an agent', lead: <Icon name="plug" size="sm" /> },
-        { id: WS_NEW_PROJECT, label: 'New project', lead: <Icon name="box" size="sm" /> },
-      ],
-      selected: () => [],
-      onPick: (id) => {
-        const ui = useUi.getState()
-        if (id === WS_MEMBERS) void navigate(path.members)
-        else if (id === WS_INVITE) ui.setInvite(true)
-        else if (id === WS_CONNECT) ui.setConnect(true)
-        else ui.setNewProject(true)
-      },
-    })
-  return (
-    <button className="ws-btn" aria-haspopup="menu" aria-label={WORKSPACE_NAME} onClick={(e) => open(e.currentTarget)}>
-      <span className="ws-chip" aria-hidden="true">
-        {WORKSPACE_NAME.slice(0, 1)}
-      </span>
-      <span className="ws-name">{WORKSPACE_NAME}</span>
-      <Icon name="chevron-down" size="sm" className="ws-caret" />
     </button>
   )
 }

@@ -166,6 +166,9 @@ type UiState = {
   setConnect: (open: boolean) => void
   invite: boolean
   setInvite: (open: boolean) => void
+  /** The new-workspace dialog. */
+  newWorkspace: boolean
+  setNewWorkspace: (open: boolean) => void
 }
 
 export const useUi = create<UiState>((set, get) => ({
@@ -254,6 +257,8 @@ export const useUi = create<UiState>((set, get) => ({
   setConnect: (connect) => set({ connect }),
   invite: false,
   setInvite: (invite) => set({ invite }),
+  newWorkspace: false,
+  setNewWorkspace: (newWorkspace) => set({ newWorkspace }),
 }))
 
 /** The layout a page shows: chosen in this visit, else stored for it, else the old shared value, else its default. */
