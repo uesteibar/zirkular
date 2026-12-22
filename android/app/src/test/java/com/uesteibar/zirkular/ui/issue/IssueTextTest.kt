@@ -64,10 +64,24 @@ class IssueTextTest {
         assertEquals("added the label Bug", say(Change.Label("Bug", removed = false)))
         assertEquals("linked PR o/r #1", say(Change.Pr("https://github.com/o/r/pull/1", removed = false)))
         assertEquals("renamed it from “Old”", say(Change.Title("Old")))
-        assertEquals("claimed this · PM chat", say(Change.Claimed("s", "PM chat")))
+        assertEquals("claimed this ·${NBSP}PM chat", say(Change.Claimed("s", "PM chat")))
         assertEquals("attached shot.png", say(Change.File("f1", "shot.png", FileHow.Added)))
         assertEquals("took back the answer to “Ship it?”", say(Change.Reopened("r1")))
         assertEquals("took back the answer", say(Change.Reopened("r9")))
+    }
+
+    @Test
+    fun aDateAndWhatFollowsADotStayOnOneLine() {
+        val dated = ChangeNames(member = { it }, epic = { null }, request = { null }, due = { "Apr 2, 2031" })
+        assertEquals("set the due date to Apr${NBSP}2,${NBSP}2031", changeSentence(Change.Due(null, "2031-04-02"), "u1", dated))
+        assertEquals(
+            "changed the due date from Apr${NBSP}2,${NBSP}2031 to Apr${NBSP}2,${NBSP}2031",
+            changeSentence(Change.Due("2031-04-02", "2031-04-02"), "u1", dated),
+        )
+        assertEquals(
+            "linked PR gitlab.com ·${NBSP}proj !7",
+            changeSentence(Change.Pr("https://gitlab.com/group/sub/proj/-/merge_requests/7", removed = false), "u1", dated),
+        )
     }
 
     @Test

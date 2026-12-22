@@ -73,7 +73,7 @@ fun askParts(rs: List<AgentRequest>, names: ChangeNames): List<Part> = buildList
     }
     add(Part.Quiet(if (from.size > 1) " ask " else " asks "))
     rs.first().to.let { add(Part.Person(it, names.member(it))) }
-    if (rs.size > 1) add(Part.Quiet(" · ${rs.size}${NBSP}requests"))
+    if (rs.size > 1) add(Part.Quiet("$DOT${rs.size}${NBSP}requests"))
 }
 
 /** Who ended a request and how; nothing while it waits. */

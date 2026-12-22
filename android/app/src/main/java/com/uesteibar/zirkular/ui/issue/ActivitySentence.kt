@@ -124,7 +124,7 @@ private fun Flow(parts: List<Part>, time: String?, ctx: IssueContext, chipRoom: 
                     }
                 }
             }
-            if (time != null) append(" ·$NBSP$time")
+            if (time != null) append("$DOT$time")
         }
     }
     val placed = remember { PlacedText() }

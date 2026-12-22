@@ -14,6 +14,9 @@ private const val WEEK = 7 * DAY
 /** Keeps two words on one line. */
 internal const val NBSP = "\u00A0"
 
+/** A dot between two things, on the line of the second. */
+internal const val DOT = " ·$NBSP"
+
 /** Compact age: now, 5m, 3h, 2d, 1w. */
 fun rel(at: Long, now: Long): String {
     val ms = maxOf(0L, now - at)
@@ -117,6 +120,9 @@ sealed interface Part {
 
 private fun quiet(text: String): List<Part> = listOf(Part.Quiet(text))
 
+/** A due date, on one line whole. */
+private fun ChangeNames.day(due: String) = due(due).replace(" ", NBSP)
+
 /** What a line of Activity says after the name of who did it, in the web's words. */
 fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> = when (change) {
     Change.Created -> quiet("created the issue")
@@ -130,8 +136,8 @@ fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> =
     is Change.Epic -> change.to?.let { quiet("set the epic to ") + Part.Value(names.epic(it).orEmpty()) } ?: quiet("removed the epic")
     is Change.Due -> when {
         change.to == null -> quiet("removed the due date")
-        change.from != null -> quiet("changed the due date from ${names.due(change.from)} to ") + Part.Value(names.due(change.to))
-        else -> quiet("set the due date to ") + Part.Value(names.due(change.to))
+        change.from != null -> quiet("changed the due date from ${names.day(change.from)} to ") + Part.Value(names.day(change.to))
+        else -> quiet("set the due date to ") + Part.Value(names.day(change.to))
     }
     is Change.Complexity -> when {
         change.to == null -> quiet("removed complexity")
@@ -139,7 +145,7 @@ fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> =
         else -> quiet("set complexity to ") + Part.Value(complexityName(change.to))
     }
     is Change.Label -> quiet("${if (change.removed) "removed" else "added"} the label ") + Part.Label(change.label)
-    is Change.Pr -> quiet("${if (change.removed) "unlinked" else "linked"} PR ") + Part.Url(change.url, describePullRequest(change.url).label)
+    is Change.Pr -> quiet("${if (change.removed) "unlinked" else "linked"} PR ") + Part.Url(change.url, describePullRequest(change.url).label.replace(" · ", DOT))
     is Change.Link ->
         if (change.incoming) incomingLink(change.kind, change.removed, change.to)
         else quiet("${linkVerb(change.kind, change.removed)} ") + Part.Issue(change.to)
@@ -147,7 +153,7 @@ fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> =
     is Change.Description -> quiet("edited the ") + Part.Edit("description")
     Change.Paused -> quiet("paused the issue")
     Change.Resumed -> quiet("resumed the issue")
-    is Change.Claimed -> quiet("claimed this${change.label?.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()}")
+    is Change.Claimed -> quiet("claimed this${change.label?.takeIf { it.isNotEmpty() }?.let { "$DOT$it" }.orEmpty()}")
     Change.Released -> quiet("released the claim")
     Change.Restored -> quiet("restored the issue after deleting it")
     is Change.Reopened -> names.request(change.requestId)?.let { quiet("took back the answer to ") + Part.Name("“$it”") } ?: quiet("took back the answer")
