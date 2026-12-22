@@ -1,9 +1,11 @@
 package com.uesteibar.zirkular.ui.issue
 
 import com.uesteibar.zirkular.replica.AgentRequest
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Kind
 import com.uesteibar.zirkular.replica.LogEvent
 import com.uesteibar.zirkular.replica.Mention
+import com.uesteibar.zirkular.replica.dueAt
 import com.uesteibar.zirkular.ui.inbox.bundlesOf
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -11,11 +13,17 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import java.time.ZoneId
 
 /** Saves of the same text field by the same member this close to each other read as one edit. Same rule as the server and the web. */
 const val COALESCE_WINDOW_MS = 10 * 60 * 1000L
 
 private val TEXT_FIELDS = setOf("title", "description")
+
+/** The two sides of a changed field in an event. */
+private const val FROM = "from"
+private const val TO = "to"
 
 enum class FileHow { Added, Removed, Restored }
 
@@ -25,7 +33,7 @@ sealed interface Change {
     data class Status(val from: String, val to: String) : Change
     data class Assign(val to: String?) : Change
     data class Epic(val to: String?) : Change
-    data class Due(val from: String?, val to: String?) : Change
+    data class DueDate(val from: Due?, val to: Due?) : Change
     data class Complexity(val from: String?, val to: String?) : Change
     data class Label(val label: String, val removed: Boolean) : Change
     data class Pr(val url: String, val removed: Boolean) : Change
@@ -69,7 +77,30 @@ private fun JsonObject.sideList(name: String, side: String): List<String> =
 
 private fun JsonArray?.orEmpty(): List<kotlinx.serialization.json.JsonElement> = this?.toList() ?: emptyList()
 
-private fun changesOf(e: LogEvent): List<Change> {
+/**
+ * What happened to when the issue is due, in the reader's own day and time. The event tells a time in the zone it was
+ * written in, and names only the fields that changed; its moment is what every reader shares.
+ */
+private fun dueChange(p: JsonObject, zone: ZoneId): Change? {
+    val moment = p.pair("due_at")
+    if (moment == null) {
+        // The same moment, written in another zone: nobody sees a difference.
+        if (p.pair("due_date") == null || p.pair("due_tz") != null) return null
+        return Change.DueDate(p.side("due_date", FROM)?.let { Due(it) }, p.side("due_date", TO)?.let { Due(it) })
+    }
+    fun momentOf(side: String): Long? = (moment[side] as? JsonPrimitive)?.longOrNull
+    // The time came or went on a day that stayed, which the event leaves out.
+    fun keptDay(): String? {
+        val at = momentOf(FROM) ?: momentOf(TO) ?: return null
+        val writtenIn = p.side("due_tz", FROM) ?: p.side("due_tz", TO) ?: return null
+        return dueAt(at, ZoneId.of(writtenIn)).day
+    }
+    fun side(which: String): Due? = momentOf(which)?.let { dueAt(it, zone) }
+        ?: (if (p.pair("due_date") != null) p.side("due_date", which) else keptDay())?.let { Due(it) }
+    return Change.DueDate(side(FROM), side(TO))
+}
+
+private fun changesOf(e: LogEvent, zone: ZoneId): List<Change> {
     val p = e.fields
     val out = mutableListOf<Change>()
     p.pair("title")?.let { out += Change.Title(p.side("title", "from").orEmpty()) }
@@ -77,7 +108,7 @@ private fun changesOf(e: LogEvent): List<Change> {
     p.pair("status")?.let { out += Change.Status(p.side("status", "from").orEmpty(), p.side("status", "to").orEmpty()) }
     p.pair("assignee")?.let { out += Change.Assign(p.side("assignee", "to")) }
     p.pair("epic")?.let { out += Change.Epic(p.side("epic", "to")) }
-    p.pair("due_date")?.let { out += Change.Due(p.side("due_date", "from"), p.side("due_date", "to")) }
+    dueChange(p, zone)?.let { out += it }
     p.pair("complexity")?.let { out += Change.Complexity(p.side("complexity", "from"), p.side("complexity", "to")) }
     p.pair("labels")?.let {
         val from = p.sideList("labels", "from")
@@ -145,13 +176,14 @@ private fun claimChange(ev: LogEvent, previous: LogEvent?): Change? {
 /**
  * One entry per thing that happened, oldest first. [held] are files waiting for a comment that is not sent yet.
  * [viewed] is the issue being read, to word a link written from the other side. [requests] are those known, by id:
- * the ones asked together become one item.
+ * the ones asked together become one item. A due time reads as the clock in [zone] says it.
  */
 fun activityItems(
     rawHistory: List<LogEvent>,
     viewed: String?,
     held: Set<String>,
     requests: Map<String, AgentRequest> = emptyMap(),
+    zone: ZoneId,
 ): List<ActivityItem> {
     val history = foldTextEdits(rawHistory)
     val claims = history.filter { it.kind == Kind.ISSUE_CLAIMED || it.kind == Kind.ISSUE_RELEASED }
@@ -187,7 +219,7 @@ fun activityItems(
                 line(if (incoming) Change.Link(kind, from, removed, incoming = true) else Change.Link(kind, to, removed, incoming = false))
             }
             Kind.ISSUE_CREATED -> line(Change.Created)
-            Kind.ISSUE_UPDATED -> changesOf(ev).map { ActivityItem.Line(ev, it) }
+            Kind.ISSUE_UPDATED -> changesOf(ev, zone).map { ActivityItem.Line(ev, it) }
             Kind.ISSUE_PAUSED -> line(Change.Paused)
             Kind.ISSUE_RESUMED -> line(Change.Resumed)
             Kind.ISSUE_DELETED -> {

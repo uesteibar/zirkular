@@ -37,11 +37,13 @@ import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.dueLabel
+import com.uesteibar.zirkular.replica.dueOf
 import com.uesteibar.zirkular.replica.pauseOffered
 import com.uesteibar.zirkular.replica.parentOf
 import com.uesteibar.zirkular.replica.waitingOn
 import com.uesteibar.zirkular.ui.components.ZkChip
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -51,7 +53,6 @@ import com.uesteibar.zirkular.ui.repeat.RepeatTarget
 import com.uesteibar.zirkular.ui.repeat.repeatOf
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
-import java.time.LocalDate
 
 private const val MAX_LABELS_SHOWN = 2
 private const val REPEAT_LABEL = "Repeat"
@@ -121,7 +122,8 @@ fun PropertyPanel(
     val assignee = issue.assigneeId?.let { r.members[it] }
     val epic = issue.epicId?.let { r.epics[it] }
     val parent = parentOf(r, issue.key)
-    val today = LocalDate.now()
+    val now = rememberNow()
+    val due = dueOf(issue, now.zone)
     Box(modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.wash).padding(8.dp)) {
       Column {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -138,8 +140,8 @@ fun PropertyPanel(
             ZkChip({ onOpen(Property.Labels) }, label = labelsText(issue.labels), placeholder = issue.labels.isEmpty(), icon = ZkIcons.Tag)
             ZkChip(
                 { onOpen(Property.Due) },
-                label = issue.dueDate?.let { dueLabel(it, today) } ?: "Due date",
-                placeholder = issue.dueDate == null,
+                label = due?.let { "Due ${dueLabel(it, now.toLocalDate())}" } ?: "Due date",
+                placeholder = due == null,
                 icon = ZkIcons.Calendar,
             )
             val repeat = repeatOf(issue, r.recurrences)

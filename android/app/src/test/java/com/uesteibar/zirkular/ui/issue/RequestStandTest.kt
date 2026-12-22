@@ -57,7 +57,7 @@ class RequestStandTest {
         assertNull(recommendedLabel(request(AgentRequest.PENDING, blocks = """[{"type":"approval","id":"ok"}]""")))
     }
 
-    private val names = ChangeNames(member = { "Member $it" }, epic = { null }, request = { null }, due = { it })
+    private val names = ChangeNames(member = { "Member $it" }, epic = { null }, request = { null }, due = { it.day })
 
     private fun List<Part>.sentence() = joinToString("") { it.text }
 

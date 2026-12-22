@@ -32,10 +32,10 @@ import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.dueLabel
 import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
-import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -77,12 +77,13 @@ fun ActivityView(
             }
         },
     )
-    val names = remember(ctx.r) {
+    val today = rememberToday()
+    val names = remember(ctx.r, today) {
         ChangeNames(
             member = { id -> ctx.r.members[id]?.short ?: "someone" },
             epic = { id -> ctx.r.epics[id]?.name },
             request = { id -> ctx.r.requests[id]?.title },
-            due = { day -> dueLabel(day, LocalDate.now()) },
+            due = { dueLabel(it, today) },
         )
     }
     val comments = remember(ctx.r.comments, ctx.key) { ctx.r.comments[ctx.key].orEmpty().associateBy { it.id } }

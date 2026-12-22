@@ -57,6 +57,7 @@ import com.uesteibar.zirkular.replica.mentionsOf
 import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.ui.move.MOVE_LABEL
 import com.uesteibar.zirkular.ui.move.moveHold
+import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.SavedCaret
@@ -308,8 +309,9 @@ fun IssueScreen(
                 ZkEmptyState(ZkIcons.Search, "Issue not found", message = "$key is not here. It may have been deleted.")
             } else {
                 val history = r.history[key].orEmpty()
-                val timeline = remember(history, r.mentions, r.files, r.requests, key, held, timelineNewestFirst) {
-                    timeline(activityItems(history, key, held, r.requests), mentionsOf(r, key), newestFirst = timelineNewestFirst)
+                val zone = rememberNow().zone
+                val timeline = remember(history, r.mentions, r.files, r.requests, key, held, timelineNewestFirst, zone) {
+                    timeline(activityItems(history, key, held, r.requests, zone), mentionsOf(r, key), newestFirst = timelineNewestFirst)
                 }
                 val heldFocus = when (pickerFocus.held) {
                     is IssueSavedFocus.Description -> IssueFocus.Description

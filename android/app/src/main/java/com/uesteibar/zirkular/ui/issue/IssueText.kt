@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.ui.issue
 
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.Claim
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.LinkKind
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import java.net.URI
@@ -61,7 +62,7 @@ class ChangeNames(
     val member: (String) -> String,
     val epic: (String) -> String?,
     val request: (String) -> String?,
-    val due: (String) -> String,
+    val due: (Due) -> String,
 )
 
 private fun linkVerb(kind: String, removed: Boolean): String {
@@ -120,8 +121,8 @@ sealed interface Part {
 
 private fun quiet(text: String): List<Part> = listOf(Part.Quiet(text))
 
-/** A due date, on one line whole. */
-private fun ChangeNames.day(due: String) = due(due).replace(" ", NBSP)
+/** A due date and its time, on one line whole. */
+private fun ChangeNames.day(due: Due) = due(due).replace(" ", NBSP)
 
 /** What a line of Activity says after the name of who did it, in the web's words. */
 fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> = when (change) {
@@ -134,7 +135,7 @@ fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> =
     is Change.Status ->
         quiet("moved it from ") + Part.Status(change.from, isNew = false) + Part.Quiet(" to ") + Part.Status(change.to, isNew = true)
     is Change.Epic -> change.to?.let { quiet("set the epic to ") + Part.Value(names.epic(it).orEmpty()) } ?: quiet("removed the epic")
-    is Change.Due -> when {
+    is Change.DueDate -> when {
         change.to == null -> quiet("removed the due date")
         change.from != null -> quiet("changed the due date from ${names.day(change.from)} to ") + Part.Value(names.day(change.to))
         else -> quiet("set the due date to ") + Part.Value(names.day(change.to))

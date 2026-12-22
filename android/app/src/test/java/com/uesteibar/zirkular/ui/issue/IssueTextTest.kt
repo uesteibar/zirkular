@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.issue
 
 import com.uesteibar.zirkular.replica.Claim
+import com.uesteibar.zirkular.replica.Due
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,7 +16,7 @@ private val NAMES = ChangeNames(
     member = { "Member $it" },
     epic = { if (it == "e1") "Onboarding" else null },
     request = { if (it == "r1") "Ship it?" else null },
-    due = { "due:$it" },
+    due = { "due:${it.day}" },
 )
 
 class IssueTextTest {
@@ -56,9 +57,9 @@ class IssueTextTest {
         assertEquals("moved it from Todo to In progress", say(Change.Status("todo", "in_progress")))
         assertEquals("set the epic to Onboarding", say(Change.Epic("e1")))
         assertEquals("removed the epic", say(Change.Epic(null)))
-        assertEquals("set the due date to due:2026-12-20", say(Change.Due(null, "2026-12-20")))
-        assertEquals("changed the due date from due:2026-12-01 to due:2026-12-20", say(Change.Due("2026-12-01", "2026-12-20")))
-        assertEquals("removed the due date", say(Change.Due("2026-12-01", null)))
+        assertEquals("set the due date to due:2026-12-20", say(Change.DueDate(null, Due("2026-12-20"))))
+        assertEquals("changed the due date from due:2026-12-01 to due:2026-12-20", say(Change.DueDate(Due("2026-12-01"), Due("2026-12-20"))))
+        assertEquals("removed the due date", say(Change.DueDate(Due("2026-12-01"), null)))
         assertEquals("set complexity to Mid", say(Change.Complexity(null, "mid")))
         assertEquals("removed complexity", say(Change.Complexity("deep", null)))
         assertEquals("added the label Bug", say(Change.Label("Bug", removed = false)))
@@ -73,10 +74,10 @@ class IssueTextTest {
     @Test
     fun aDateAndWhatFollowsADotStayOnOneLine() {
         val dated = ChangeNames(member = { it }, epic = { null }, request = { null }, due = { "Apr 2, 2031" })
-        assertEquals("set the due date to Apr${NBSP}2,${NBSP}2031", changeSentence(Change.Due(null, "2031-04-02"), "u1", dated))
+        assertEquals("set the due date to Apr${NBSP}2,${NBSP}2031", changeSentence(Change.DueDate(null, Due("2031-04-02")), "u1", dated))
         assertEquals(
             "changed the due date from Apr${NBSP}2,${NBSP}2031 to Apr${NBSP}2,${NBSP}2031",
-            changeSentence(Change.Due("2031-04-02", "2031-04-02"), "u1", dated),
+            changeSentence(Change.DueDate(Due("2031-04-02"), Due("2031-04-02")), "u1", dated),
         )
         assertEquals(
             "linked PR gitlab.com ·${NBSP}proj !7",
@@ -107,7 +108,7 @@ class IssueTextTest {
         assertEquals(listOf(Part.Quiet("set the epic to "), Part.Value("Onboarding")), parts(Change.Epic("e1")))
         assertEquals(
             listOf(Part.Quiet("changed the due date from due:2026-12-01 to "), Part.Value("due:2026-12-20")),
-            parts(Change.Due("2026-12-01", "2026-12-20")),
+            parts(Change.DueDate(Due("2026-12-01"), Due("2026-12-20"))),
         )
         assertEquals(listOf(Part.Quiet("changed complexity from Mid to "), Part.Value("Deep")), parts(Change.Complexity("mid", "deep")))
         assertEquals(listOf(Part.Quiet("removed the label "), Part.Label("Bug")), parts(Change.Label("Bug", removed = true)))

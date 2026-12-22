@@ -2,18 +2,22 @@ package com.uesteibar.zirkular.ui.issue
 
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Answer
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Events
 import com.uesteibar.zirkular.replica.Kind
 import com.uesteibar.zirkular.replica.LogEvent
 import com.uesteibar.zirkular.replica.Mention
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 
 class ActivityTest {
     private val e = Events()
+    private val newYork = ZoneId.of("America/New_York")
 
     private fun lines(history: List<LogEvent>, viewed: String? = null, held: Set<String> = emptySet()): List<Change> =
-        activityItems(history, viewed, held).mapNotNull { (it as? ActivityItem.Line)?.change }
+        activityItems(history, viewed, held, zone = newYork).mapNotNull { (it as? ActivityItem.Line)?.change }
 
     private fun updated(payload: String, actor: String = "u1", at: Long? = null): LogEvent =
         e.ev(Kind.ISSUE_UPDATED, payload, issueKey = "ZIR-1", actor = actor).let { if (at != null) it.copy(at = at) else it }
@@ -31,6 +35,43 @@ class ActivityTest {
                 Change.Label("x", removed = true),
             ),
             lines(listOf(ev)),
+        )
+    }
+
+    @Test
+    fun `a due time is told once, in the local day and time of the reader`() {
+        val at = Instant.parse("2026-12-24T01:30:00Z").toEpochMilli() // Dec 24, 02:30 in Madrid; Dec 23, 20:30 here
+        val here = Due("2026-12-23", "20:30")
+        val day = Due("2026-12-24")
+        fun told(payload: String) = lines(listOf(updated(payload)))
+        assertEquals(
+            listOf(Change.DueDate(null, here)),
+            told("""{"due_date":{"from":null,"to":"2026-12-24"},"due_time":{"from":null,"to":"02:30"},"due_tz":{"from":null,"to":"Europe/Madrid"},"due_at":{"from":null,"to":$at}}"""),
+        )
+        assertEquals(
+            listOf(Change.DueDate(here, null)),
+            told("""{"due_date":{"from":"2026-12-24","to":null},"due_time":{"from":"02:30","to":null},"due_tz":{"from":"Europe/Madrid","to":null},"due_at":{"from":$at,"to":null}}"""),
+        )
+        assertEquals(
+            "the time alone",
+            listOf(Change.DueDate(here, Due("2026-12-23", "21:30"))),
+            told("""{"due_time":{"from":"02:30","to":"03:30"},"due_at":{"from":$at,"to":${at + 3_600_000}}}"""),
+        )
+        assertEquals(
+            "a time put on a day that stays, which the event does not carry",
+            listOf(Change.DueDate(day, here)),
+            told("""{"due_time":{"from":null,"to":"02:30"},"due_tz":{"from":null,"to":"Europe/Madrid"},"due_at":{"from":null,"to":$at}}"""),
+        )
+        assertEquals(
+            "and taken off it",
+            listOf(Change.DueDate(here, day)),
+            told("""{"due_time":{"from":"02:30","to":null},"due_tz":{"from":"Europe/Madrid","to":null},"due_at":{"from":$at,"to":null}}"""),
+        )
+        assertEquals("a day alone", listOf(Change.DueDate(null, day)), told("""{"due_date":{"from":null,"to":"2026-12-24"}}"""))
+        assertEquals(
+            "the same moment written in another zone says nothing",
+            emptyList<Change>(),
+            told("""{"due_date":{"from":"2026-12-24","to":"2026-12-23"},"due_time":{"from":"02:30","to":"20:30"},"due_tz":{"from":"Europe/Madrid","to":"America/New_York"}}"""),
         )
     }
 
@@ -111,7 +152,7 @@ class ActivityTest {
         val comment = e.ev(Kind.COMMENT_CREATED, """{"id":"c1","body":"hi"}""", issueKey = "ZIR-1")
         val request = e.ev(Kind.REQUEST_CREATED, """{"id":"r1"}""", issueKey = "ZIR-1")
         val reopened = e.ev(Kind.REQUEST_REOPENED, """{"id":"r1"}""", issueKey = "ZIR-1")
-        val items = activityItems(listOf(created, paused, comment, request, reopened), null, emptySet())
+        val items = activityItems(listOf(created, paused, comment, request, reopened), null, emptySet(), zone = newYork)
         assertEquals(
             listOf(
                 ActivityItem.Line(created, Change.Created),
@@ -129,9 +170,9 @@ class ActivityTest {
         val one = e.ev(Kind.ISSUE_CREATED, "{}", issueKey = "ZIR-1") // at 1001
         val two = e.ev(Kind.ISSUE_PAUSED, "{}", issueKey = "ZIR-1") // at 1002
         val mention = Mention(from = "ZIR-9", to = "ZIR-1", commentId = null, actor = "u1", at = 1_001)
-        val oldest = timeline(activityItems(listOf(one, two), null, emptySet()), listOf(mention), newestFirst = false)
+        val oldest = timeline(activityItems(listOf(one, two), null, emptySet(), zone = newYork), listOf(mention), newestFirst = false)
         assertEquals(listOf(TimelineItem.Item(ActivityItem.Line(one, Change.Created)), TimelineItem.Mentioned(mention), TimelineItem.Item(ActivityItem.Line(two, Change.Paused))), oldest)
-        val newest = timeline(activityItems(listOf(one, two), null, emptySet()), listOf(mention), newestFirst = true)
+        val newest = timeline(activityItems(listOf(one, two), null, emptySet(), zone = newYork), listOf(mention), newestFirst = true)
         assertEquals(oldest.reversed(), newest)
     }
 
@@ -156,7 +197,7 @@ class ActivityTest {
 
     /** A bundle as the list of its requests, a request as its id, the rest as what they are. */
     private fun shape(known: List<AgentRequest>, history: List<LogEvent> = known.map(::asked)): List<Any> =
-        activityItems(history, "ZIR-1", emptySet(), known.associateBy { it.id }).map {
+        activityItems(history, "ZIR-1", emptySet(), known.associateBy { it.id }, newYork).map {
             when (it) {
                 is ActivityItem.Bundle -> it.requestIds
                 is ActivityItem.Request -> it.requestId
@@ -217,7 +258,7 @@ class ActivityTest {
     fun `a bundle takes the time of its first request among the mentions`() {
         val rs = listOf(asks("a", 10), asks("b", 20))
         val mention = Mention(from = "ZIR-3", to = "ZIR-1", commentId = null, actor = "u1", at = 15)
-        val placed = timeline(activityItems(rs.map(::asked), "ZIR-1", emptySet(), rs.associateBy { it.id }), listOf(mention), newestFirst = false)
+        val placed = timeline(activityItems(rs.map(::asked), "ZIR-1", emptySet(), rs.associateBy { it.id }, newYork), listOf(mention), newestFirst = false)
         assertEquals(2, placed.size)
         assertEquals(listOf("a", "b"), ((placed[0] as TimelineItem.Item).item as ActivityItem.Bundle).requestIds)
         assertEquals(TimelineItem.Mentioned(mention), placed[1])
