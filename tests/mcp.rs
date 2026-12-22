@@ -4250,3 +4250,62 @@ async fn the_project_feed_holds_its_epics_and_recurrences() {
         assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
     }
 }
+
+#[tokio::test]
+async fn a_project_feed_page_over_the_cap_is_read_in_smaller_pages() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+    for title in ["Big A", "Big B", "Big C"] {
+        let made = server
+            .tool(
+                &forge,
+                "create_issue",
+                json!({"project": project, "title": title, "description": "x".repeat(90_000)}),
+            )
+            .await;
+        assert!(!made.is_error, "{}", made.json);
+    }
+
+    let whole = server
+        .tool(&forge, "get_project_feed", json!({"project": "ZIR"}))
+        .await;
+    assert!(whole.is_error);
+    assert_eq!(whole.code(), "too_large");
+    let advice = whole.json["error"]["message"].as_str().unwrap();
+    assert!(advice.contains("smaller `limit`"), "{advice}");
+    assert!(advice.contains("`after: next`"), "{advice}");
+    // The filters belong to another tool, and the message says to which.
+    assert!(
+        advice.find("`list_issues`") < advice.find("`status`"),
+        "{advice}"
+    );
+
+    let mut after = 0;
+    let mut kinds_read = vec![];
+    loop {
+        let page = server
+            .tool(
+                &forge,
+                "get_project_feed",
+                json!({"project": "ZIR", "after": after, "limit": 2}),
+            )
+            .await;
+        assert!(!page.is_error, "{}", page.json);
+        let events = page.json["events"].as_array().unwrap();
+        if events.is_empty() {
+            break;
+        }
+        kinds_read.extend(events.iter().map(|e| e["kind"].clone()));
+        after = page.json["next"].as_i64().unwrap();
+    }
+    assert_eq!(
+        kinds_read,
+        [
+            "project.created",
+            "issue.created",
+            "issue.created",
+            "issue.created"
+        ]
+    );
+}

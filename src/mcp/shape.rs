@@ -127,7 +127,7 @@ pub fn too_large(value: &Value) -> Option<Value> {
         error.insert(
             "message".into(),
             json!(format!(
-                "The result is {} KB, over the {} KB limit. Narrow the call: filter by `status`, `assignee` or `epic`, or use a smaller `limit`.",
+                "The result is {} KB, over the {} KB limit. Call again with a smaller `limit`. On `get_feed` and `get_project_feed` that loses nothing: keep the same `after`, then read on with `after: next` until `events` is empty. `list_issues` can also filter by `status`, `assignee` or `epic`.",
                 bytes / 1024,
                 MAX_RESULT_BYTES / 1024
             )),
