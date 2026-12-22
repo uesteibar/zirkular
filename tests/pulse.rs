@@ -321,7 +321,12 @@ async fn pulse_tells_nobody_about_a_project_they_cannot_see() {
     }
     // Nothing Ana did where Cy can see it, but making the shared issue.
     let theirs = cy.pulse("").await;
-    assert_eq!(list(&theirs["choices"]["projects"], "key"), ["WEB"]);
+    // Cy's own personal project is a choice too, and Ana's is not.
+    let (_, own) = cy.personal_project().await;
+    assert_eq!(
+        list(&theirs["choices"]["projects"], "key"),
+        ["WEB", own.as_str()]
+    );
     for named in [&private, &key] {
         let (code, message) = cy.refused(&format!("?projects={named}")).await;
         assert_eq!(code, "not_found", "{message}");
