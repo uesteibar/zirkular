@@ -81,22 +81,22 @@ describe('activityItems', () => {
 })
 
 describe('text edits in the activity', () => {
-  it('keeps the text a title or description had before the edit', () => {
+  it('keeps the old title, and the description before and after the edit', () => {
     const items = activityItems(
       [ev('issue.updated', { title: { from: 'Old', to: 'New' }, description: { from: 'Was', to: 'Is' } })])
     expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([
       { t: 'title', from: 'Old' },
-      { t: 'description', from: 'Was' },
+      { t: 'description', from: 'Was', to: 'Is' },
     ])
   })
 
-  it('shows saves made while typing as one line that remembers the text before the first', () => {
+  it('shows saves made while typing as one line that remembers the text before the first and after the last', () => {
     const items = activityItems(
       [
         ev('issue.updated', { description: { from: 'Was', to: 'Wa' } }),
         ev('issue.updated', { description: { from: 'Wa', to: 'Is' } }),
       ])
-    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'description', from: 'Was' }])
+    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'description', from: 'Was', to: 'Is' }])
   })
 })
 

@@ -4,7 +4,7 @@ import { useAutoGrow } from '../../ui/autogrow'
 import { Icon } from '../../ui/icons'
 import { useMember } from '../../ui/people'
 import { answerBlocks, approvalOf, ordered, sendsOnPick } from './blocks'
-import { changeCount, wordDiff } from './diff'
+import { changeCount, wordDiff, type DiffPiece } from './diff'
 import { formatValue, isPrefixUnit, payloadOf, summarize } from './draft'
 import type { Flow } from './flow'
 import { DemoFrame, Img } from './media'
@@ -266,12 +266,17 @@ export function TextCtl({ b, flow }: { b: B<'free_text'>; flow: Flow }) {
   )
 }
 
+/** The marks of a diff: `ins` for what was added, `del` for what was removed. */
+export function DiffPieces({ pieces }: { pieces: DiffPiece[] }) {
+  return pieces.map((p, i) =>
+    p.op === 'same' ? <span key={i}>{p.text}</span> : p.op === 'add' ? <ins key={i}>{p.text}</ins> : <del key={i}>{p.text}</del>,
+  )
+}
+
 export function DiffView({ before, after }: { before: string; after: string }) {
   return (
     <div className="rq-diff">
-      {wordDiff(before, after).map((p, i) =>
-        p.op === 'same' ? <span key={i}>{p.text}</span> : p.op === 'add' ? <ins key={i}>{p.text}</ins> : <del key={i}>{p.text}</del>,
-      )}
+      <DiffPieces pieces={wordDiff(before, after)} />
     </div>
   )
 }

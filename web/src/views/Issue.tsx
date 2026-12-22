@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
@@ -15,6 +15,8 @@ import { openMenu } from '../ui/menu'
 import { Av, AvLink, Mention, NameLink, useMember } from '../ui/people'
 import { plainText } from '../ui/plainText'
 import { Rich } from '../ui/rich'
+import { DiffPieces } from './decision/controls'
+import { editDiff } from './issue/editDiff'
 import { isMobile, reducedMotion, usePhone, useUi } from '../ui/state'
 import { openDuePicker } from '../ui/DueDatePicker'
 import { dueLabel } from '../ui/dueDate'
@@ -96,7 +98,7 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
   })
   const requestTitle = useReplica((s) => (change.t === 'reopened' ? s.view.requests[change.requestId]?.title : undefined))
   const who = <NameLink id={ev.actor} />
-  const [showPrevious, setShowPrevious] = useState(false)
+  const [showDiff, setShowDiff] = useState(false)
   let lead = <AvLink id={ev.actor} size="s16" />
   let body: React.ReactNode
   switch (change.t) {
@@ -212,7 +214,7 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       body = (
         <>
           {who} edited the{' '}
-          <button type="button" className="linkish" aria-expanded={showPrevious} onClick={() => setShowPrevious((v) => !v)}>
+          <button type="button" className="linkish" aria-expanded={showDiff} onClick={() => setShowDiff((v) => !v)}>
             description
           </button>
         </>
@@ -267,10 +269,29 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
           {body} <Time at={ev.at} />
         </span>
       </div>
-      {change.t === 'description' && showPrevious && (
-        <div className="ev-prev desc">{change.from ? <Rich text={change.from} /> : <p className="no-desc">Nothing before</p>}</div>
-      )}
+      {change.t === 'description' && showDiff && <DescriptionDiff from={change.from} to={change.to} />}
     </>
+  )
+}
+
+/** What one edit of the description changed, over its Markdown source. */
+function DescriptionDiff({ from, to }: { from: string; to: string }) {
+  const rows = useMemo(() => editDiff(from, to), [from, to])
+  return (
+    <div className="ev-diff">
+      {rows.length === 0 && <div className="ev-fold">No changes</div>}
+      {rows.map((row, i) =>
+        row === 'gap' ? (
+          <div key={i} className="ev-fold" role="separator" aria-label="Unchanged lines">
+            ⋯
+          </div>
+        ) : (
+          <div key={i}>
+            <DiffPieces pieces={row} />
+          </div>
+        ),
+      )}
+    </div>
   )
 }
 

@@ -15,7 +15,7 @@ export type Change =
   /** `to` is the other issue. `incoming`: the link was written from it, and this issue is the one it points at. */
   | { t: 'link'; kind: LinkKind; to: string; removed: boolean; incoming?: true }
   | { t: 'title'; from: string }
-  | { t: 'description'; from: string }
+  | { t: 'description'; from: string; to: string }
   | { t: 'paused' }
   | { t: 'resumed' }
   | { t: 'claimed'; session: string; label: string | null }
@@ -47,7 +47,7 @@ function changesOf(e: LogEvent): Change[] {
   }
   const out: Change[] = []
   if (p.title) out.push({ t: 'title', from: p.title.from })
-  if (p.description) out.push({ t: 'description', from: p.description.from })
+  if (p.description) out.push({ t: 'description', from: p.description.from, to: p.description.to })
   if (p.status) out.push({ t: 'status', from: p.status.from, to: p.status.to })
   if (p.assignee) out.push({ t: 'assign', to: p.assignee.to })
   if (p.epic) out.push({ t: 'epic', to: p.epic.to })
