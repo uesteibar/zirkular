@@ -22,6 +22,8 @@ data class EditorBlock(
     val level: Int = 1,
     val checked: Boolean = false,
     val lang: String? = null,
+    /** The blanks ahead of a list item's marker, as written: what nests it under the item before. */
+    val indent: String = "",
     val source: String? = null,
     val gap: String? = null,
     val id: Long = blockIds.incrementAndGet(),
@@ -45,9 +47,9 @@ data class EditorBlock(
     internal fun canonical(number: Int): String = when (kind) {
         BlockKind.Paragraph -> text
         BlockKind.Heading -> "#".repeat(level.coerceIn(1, MAX_HEADING)) + " " + text
-        BlockKind.Bullet -> "- $text"
-        BlockKind.Numbered -> "$number. $text"
-        BlockKind.Task -> "- [${if (checked) "x" else " "}] $text"
+        BlockKind.Bullet -> "$indent- $text"
+        BlockKind.Numbered -> "$indent$number. $text"
+        BlockKind.Task -> "$indent- [${if (checked) "x" else " "}] $text"
         BlockKind.Quote -> "> $text"
         BlockKind.Code -> FENCE + (lang ?: "") + "\n" + text + "\n" + FENCE
         BlockKind.Rule -> RULE_TEXT
@@ -62,9 +64,9 @@ private const val BLOCK_GAP = "\n\n"
 
 private val RULE = Regex("""^\s*([-*_])(\s*\1){2,}\s*$""")
 private val HEADING = Regex("""^(#{1,4})\s+(.*)$""")
-private val TASK = Regex("""^\s*[-*]\s+\[([ xX])\]\s+(.*)$""")
-private val BULLET = Regex("""^\s*[-*]\s+(.*)$""")
-private val NUMBERED = Regex("""^\s*\d+[.)]\s+(.*)$""")
+private val TASK = Regex("""^(\s*)[-*]\s+\[([ xX])\]\s+(.*)$""")
+private val BULLET = Regex("""^(\s*)[-*]\s+(.*)$""")
+private val NUMBERED = Regex("""^(\s*)\d+[.)]\s+(.*)$""")
 private val QUOTE = Regex("""^>\s?(.*)$""")
 private val SPACES = Regex("\\s+")
 
@@ -77,10 +79,10 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
     fun toMarkdown(): String {
         val out = StringBuilder()
         var before: EditorBlock? = null
-        var number = 0
-        for (b in blocks) {
-            if (b.isBlankParagraph) continue
-            number = if (b.kind == BlockKind.Numbered && before?.kind == BlockKind.Numbered) number + 1 else 1
+        val written = blocks.filterNot { it.isBlankParagraph }
+        val depths = depthsOf(written)
+        written.forEachIndexed { i, b ->
+            val number = if (b.kind == BlockKind.Numbered) numberOf(written, i, depths) else 1
             out.append(b.gap ?: before?.let { usualGap(it, b) }.orEmpty())
             out.append(b.source ?: b.canonical(number))
             before = b
@@ -142,12 +144,8 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
                 val item = item(line)
                 if (item != null) {
                     flush(k - 1)
-                    val (kind, _) = item
-                    while (k < flat.size) {
-                        val block = next(kind, flat[k]) ?: break
-                        found += Found(k, k, block)
-                        k++
-                    }
+                    found += Found(k, k, item)
+                    k++
                     continue
                 }
                 val quote = QUOTE.find(line)
@@ -176,17 +174,14 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
             return EditorDoc(blocks, src.substring(prevEnd))
         }
 
-        /** The next line of a run of [kind]: a bullet run takes task lines too, as the reader does. */
-        private fun next(kind: BlockKind, line: String): EditorBlock? = when (kind) {
-            BlockKind.Bullet -> BULLET.find(line)?.let { EditorBlock(BlockKind.Bullet, it.groupValues[1]) }
-            else -> item(line)?.takeIf { it.first == kind }?.second
-        }
-
         /** A list item on one line, as a block of the kind of list it belongs to. */
-        private fun item(line: String): Pair<BlockKind, EditorBlock>? {
-            TASK.find(line)?.let { return BlockKind.Task to EditorBlock(BlockKind.Task, it.groupValues[2], checked = it.groupValues[1] != " ") }
-            BULLET.find(line)?.let { return BlockKind.Bullet to EditorBlock(BlockKind.Bullet, it.groupValues[1]) }
-            NUMBERED.find(line)?.let { return BlockKind.Numbered to EditorBlock(BlockKind.Numbered, it.groupValues[1]) }
+        private fun item(line: String): EditorBlock? {
+            TASK.find(line)?.let {
+                val (indent, mark, text) = it.destructured
+                return EditorBlock(BlockKind.Task, text, checked = mark != " ", indent = indent)
+            }
+            BULLET.find(line)?.let { return EditorBlock(BlockKind.Bullet, it.groupValues[2], indent = it.groupValues[1]) }
+            NUMBERED.find(line)?.let { return EditorBlock(BlockKind.Numbered, it.groupValues[2], indent = it.groupValues[1]) }
             return null
         }
     }
@@ -194,8 +189,49 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
     private class Found(val from: Int, val to: Int, val block: EditorBlock)
 }
 
-/** Items of one list, and the lines of one quote, sit on consecutive lines; anything else is a paragraph apart. */
-internal fun usualGap(before: EditorBlock, block: EditorBlock): String =
-    if (before.kind == block.kind && block.kind in RUN_KINDS) LINE_GAP else BLOCK_GAP
+/** Items of one list (with what nests in it), and the lines of one quote, sit on consecutive lines; anything else is a paragraph apart. */
+internal fun usualGap(before: EditorBlock, block: EditorBlock): String {
+    val sameRun = before.kind == block.kind && block.kind in RUN_KINDS
+    val nest = before.isListItem && block.isListItem && (before.indent.isNotEmpty() || block.indent.isNotEmpty())
+    return if (sameRun || nest) LINE_GAP else BLOCK_GAP
+}
 
-private val RUN_KINDS = setOf(BlockKind.Bullet, BlockKind.Numbered, BlockKind.Task, BlockKind.Quote)
+internal val EditorBlock.isListItem: Boolean get() = kind in LIST_KINDS
+
+/** A marker indented this much further than the one above it is nested under it, as in the reader. */
+private const val NEST_INDENT = 2
+private const val TAB_WIDTH = 4
+
+internal val EditorBlock.indentWidth: Int get() = indent.sumOf { c: Char -> if (c == '\t') TAB_WIDTH else 1 }
+
+/** How many lists each block is nested in: 0 for an outermost item and for anything that is not an item. */
+internal fun depthsOf(blocks: List<EditorBlock>): List<Int> {
+    val open = mutableListOf<Int>()
+    return blocks.map { b ->
+        if (!b.isListItem) {
+            open.clear()
+            return@map 0
+        }
+        val width = b.indentWidth
+        while (open.isNotEmpty() && width < open.last() + NEST_INDENT) open.removeAt(open.lastIndex)
+        open.add(width)
+        open.lastIndex
+    }
+}
+
+/** The position of numbered block [i] among its siblings; what is nested under them does not break the run. */
+internal fun numberOf(blocks: List<EditorBlock>, i: Int, depths: List<Int> = depthsOf(blocks)): Int {
+    var n = 1
+    var k = i - 1
+    while (k >= 0 && blocks[k].isListItem && depths[k] >= depths[i]) {
+        if (depths[k] == depths[i]) {
+            if (blocks[k].kind != BlockKind.Numbered) break
+            n++
+        }
+        k--
+    }
+    return n
+}
+
+private val LIST_KINDS = setOf(BlockKind.Bullet, BlockKind.Numbered, BlockKind.Task)
+private val RUN_KINDS = LIST_KINDS + BlockKind.Quote

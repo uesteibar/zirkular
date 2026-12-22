@@ -217,4 +217,29 @@ class MarkdownParserTest {
             else -> listOf(it)
         }
     }
+
+    @Test
+    fun `reads what a list item nests under it`() {
+        val tasks = Block.Tasks(
+            listOf(
+                Block.Task(false, listOf(text("parent")), listOf(Block.Tasks(listOf(Block.Task(true, listOf(text("child"))))))),
+                Block.Task(false, listOf(text("with")), listOf(Block.Bullets(listOf(listOf(text("plain")))))),
+                Block.Task(false, listOf(text("last"))),
+            ),
+        )
+        assertEquals(listOf(tasks), parseMarkdown("- [ ] parent\n  - [x] child\n- [ ] with\n  - plain\n- [ ] last"))
+    }
+
+    @Test
+    fun `reads numbers under bullets, text that goes on, and an item with no text of its own`() {
+        val numbered = Block.Numbered(listOf(listOf(text("one"))))
+        assertEquals(
+            listOf(Block.Bullets(listOf(listOf(text("a"), Inline.Br, text("more"))), listOf(listOf(numbered, p(text("second")))))),
+            parseMarkdown("- a\n  more\n  1. one\n\n  second"),
+        )
+        assertEquals(
+            listOf(Block.Tasks(listOf(Block.Task(false, emptyList(), listOf(Block.Bullets(listOf(listOf(text("x"))))))))),
+            parseMarkdown("- [ ] &nbsp;\n  - x"),
+        )
+    }
 }

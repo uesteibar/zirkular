@@ -86,13 +86,20 @@ private fun BlockView(block: Block, style: TextStyle, r: Replica, creds: Credent
     when (block) {
         is Block.Paragraph -> Inlines(block.children, style, r, creds, links)
         is Block.Heading -> Inlines(block.children, style.copy(fontWeight = FontWeight.SemiBold), r, creds, links)
-        is Block.Bullets -> block.items.forEach { ListItem("•", it, style, r, creds, links) }
-        is Block.Numbered -> block.items.forEachIndexed { i, it -> ListItem("${i + 1}.", it, style, r, creds, links) }
+        is Block.Bullets -> block.items.forEachIndexed { i, it ->
+            ListItem("•", it, style, r, creds, links)
+            Nested(block.nested.getOrNull(i).orEmpty(), style, r, creds, links)
+        }
+        is Block.Numbered -> block.items.forEachIndexed { i, it ->
+            ListItem("${i + 1}.", it, style, r, creds, links)
+            Nested(block.nested.getOrNull(i).orEmpty(), style, r, creds, links)
+        }
         is Block.Tasks -> block.items.forEach { task ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Checkbox(task.checked)
                 Inlines(task.children, if (task.checked) style.copy(color = c.t3) else style, r, creds, links, Modifier.weight(1f))
             }
+            Nested(task.nested, style, r, creds, links)
         }
         is Block.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             Box(Modifier.width(2.dp).fillMaxHeight().background(c.line2))
@@ -105,6 +112,15 @@ private fun BlockView(block: Block, style: TextStyle, r: Replica, creds: Credent
             BasicText(block.text.trimEnd('\n'), style = Zk.type.mono.copy(color = c.t1), softWrap = false)
         }
         Block.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.line))
+    }
+}
+
+/** What sits under a list item, one level in. */
+@Composable
+private fun Nested(blocks: List<Block>, style: TextStyle, r: Replica, creds: Credentials?, links: MarkdownLinks) {
+    if (blocks.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(start = LIST_INDENT), verticalArrangement = Arrangement.spacedBy(BLOCK_GAP)) {
+        blocks.forEach { BlockView(it, style, r, creds, links) }
     }
 }
 

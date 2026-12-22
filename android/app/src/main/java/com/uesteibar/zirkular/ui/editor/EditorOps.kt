@@ -25,7 +25,20 @@ object EditorOps {
     private fun replaced(doc: EditorDoc, i: Int, with: List<EditorBlock>): List<EditorBlock> =
         doc.blocks.subList(0, i) + with + doc.blocks.subList(i + 1, doc.blocks.size)
 
-    private fun blank(kind: BlockKind = BlockKind.Paragraph, level: Int = 1) = EditorBlock(kind, "", level = level)
+    private fun blank(kind: BlockKind = BlockKind.Paragraph, level: Int = 1, indent: String = "") =
+        EditorBlock(kind, "", level = level, indent = indent)
+
+    private val EditorBlock.isNested: Boolean get() = isListItem && indentWidth > 0 && kind != BlockKind.Paragraph
+
+    /** Nested item [i] one level out: beside the item it sat under, or at the margin. */
+    private fun outdent(doc: EditorDoc, i: Int): Edit {
+        val b = doc.blocks[i]
+        val parent = doc.blocks.subList(0, i).asReversed()
+            .takeWhile { it.isListItem }
+            .firstOrNull { it.indentWidth < b.indentWidth }
+        val out = b.copy(indent = parent?.indent.orEmpty(), source = null)
+        return Edit(doc.copy(blocks = replaced(doc, i, listOf(out)).resetGap(i, i + 1)), i, 0)
+    }
 
     /** A caret never rests inside an atom: it goes to the nearer edge. */
     fun safeCaret(text: String, caret: Int): Int {
@@ -44,17 +57,18 @@ object EditorOps {
                 Edit(doc.copy(blocks = next), i + 1, 0)
             }
             b.kind == BlockKind.Code -> codeEnter(doc, i, b, at)
+            b.text.isEmpty() && b.isNested -> outdent(doc, i)
             b.text.isEmpty() && b.kind != BlockKind.Paragraph -> toggle(doc, i, b.kind, b.level, 0)
             at == 0 && b.text.isNotEmpty() -> {
                 // Enter at the start pushes the block down: an empty one of its kind appears above.
-                val above = if (b.kind == BlockKind.Heading) blank() else blank(b.kind)
+                val above = if (b.kind == BlockKind.Heading) blank() else blank(b.kind, indent = b.indent)
                 val next = replaced(doc, i, listOf(above, b.copy(gap = null))).resetGap(i, i + 1)
                 Edit(doc.copy(blocks = next), i + 1, 0)
             }
             else -> {
                 val head = b.edited(text = b.text.substring(0, at))
                 val tailKind = if (b.kind == BlockKind.Heading) BlockKind.Paragraph else b.kind
-                val tail = EditorBlock(tailKind, b.text.substring(at))
+                val tail = EditorBlock(tailKind, b.text.substring(at), indent = b.indent)
                 val next = replaced(doc, i, listOf(head, tail)).resetGap(i + 1, i + 2)
                 Edit(doc.copy(blocks = next), i + 1, 0)
             }
@@ -74,6 +88,7 @@ object EditorOps {
     /** Backspace at the very start of block [i]; null when there is nothing before it to act on. */
     fun backspaceAtStart(doc: EditorDoc, i: Int): Edit? {
         val b = doc.blocks[i]
+        if (b.isNested) return outdent(doc, i)
         if (b.kind != BlockKind.Paragraph) {
             return if (b.kind == BlockKind.Rule) null else toggle(doc, i, b.kind, b.level, 0)
         }

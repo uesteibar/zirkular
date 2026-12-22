@@ -20,10 +20,11 @@ sealed interface Inline {
 sealed interface Block {
     data class Paragraph(val children: List<Inline>) : Block
     data class Heading(val level: Int, val children: List<Inline>) : Block
-    data class Bullets(val items: List<List<Inline>>) : Block
-    data class Numbered(val items: List<List<Inline>>) : Block
+    /** [nested] is what sits under each item, in the order of [items]; empty when nothing does. */
+    data class Bullets(val items: List<List<Inline>>, val nested: List<List<Block>> = emptyList()) : Block
+    data class Numbered(val items: List<List<Inline>>, val nested: List<List<Block>> = emptyList()) : Block
     data class Quote(val children: List<Inline>) : Block
-    data class Task(val checked: Boolean, val children: List<Inline>)
+    data class Task(val checked: Boolean, val children: List<Inline>, val nested: List<Block> = emptyList())
     data class Tasks(val items: List<Task>) : Block
     data class Pre(val text: String, val lang: String? = null) : Block
     data object Rule : Block
@@ -124,6 +125,40 @@ private fun merge(parts: List<Inline>): List<Inline> {
 private fun lines(src: List<String>): List<Inline> =
     src.flatMapIndexed { k, l -> if (k > 0) listOf(Inline.Br) + parseInline(l) else parseInline(l) }
 
+/** A line indented this much further than an item's marker belongs to the item. The web's `markdown.ts`. */
+private const val NEST_INDENT = 2
+private const val TAB_WIDTH = 4
+
+/** What the web editor writes for an item that has children and no text of its own. */
+private const val EMPTY_ITEM = "&nbsp;"
+
+private val INDENT = Regex("""^[ \t]*""")
+
+private fun indentOf(line: String): Int = INDENT.find(line)!!.value.sumOf { c: Char -> if (c == '\t') TAB_WIDTH else 1 }
+
+/** An item's own text, what is nested under it, and the last line it takes. */
+private class Item(val children: List<Inline>, val nested: List<Block>, val end: Int)
+
+/** The item whose marker is on line [at] and says [text]. */
+private fun item(input: List<String>, at: Int, text: String): Item {
+    val inside = indentOf(input[at]) + NEST_INDENT
+    var end = at
+    var k = at + 1
+    while (k < input.size && (input[k].isBlank() || indentOf(input[k]) >= inside)) {
+        if (input[k].isNotBlank()) end = k
+        k++
+    }
+    val children = if (text == EMPTY_ITEM) emptyList() else parseInline(text)
+    val body = input.subList(at + 1, end + 1)
+    if (body.isEmpty()) return Item(children, emptyList(), end)
+    val depth = indentOf(body.first { it.isNotBlank() })
+    val nested = parseMarkdown(body.joinToString("\n") { " ".repeat(maxOf(0, indentOf(it) - depth)) + it.replace(INDENT, "") })
+    // A line of text right under the marker's line goes on with the item's own text.
+    val first = nested.first()
+    if (body.first().isBlank() || first !is Block.Paragraph) return Item(children, nested, end)
+    return Item(children + Inline.Br + first.children, nested.drop(1), end)
+}
+
 fun parseMarkdown(src: String): List<Block> {
     val blocks = mutableListOf<Block>()
     val input = src.replace(Regex("\r\n?"), "\n").split('\n')
@@ -168,8 +203,9 @@ fun parseMarkdown(src: String): List<Block> {
             val items = mutableListOf<Block.Task>()
             while (k < input.size) {
                 val t = TASK.find(input[k]) ?: break
-                items += Block.Task(t.groupValues[1] != " ", parseInline(t.groupValues[2]))
-                k++
+                val read = item(input, k, t.groupValues[2])
+                items += Block.Task(t.groupValues[1] != " ", read.children, read.nested)
+                k = read.end + 1
             }
             blocks += Block.Tasks(items)
             continue
@@ -178,13 +214,15 @@ fun parseMarkdown(src: String): List<Block> {
         if (bullets || NUMBERED.matches(line)) {
             flush()
             val re = if (bullets) BULLET else NUMBERED
-            val items = mutableListOf<List<Inline>>()
-            while (k < input.size) {
-                val item = re.find(input[k]) ?: break
-                items += parseInline(item.groupValues[1])
-                k++
+            val read = mutableListOf<Item>()
+            while (k < input.size && !TASK.matches(input[k])) {
+                val found = re.find(input[k]) ?: break
+                read += item(input, k, found.groupValues[1])
+                k = read.last().end + 1
             }
-            blocks += if (bullets) Block.Bullets(items) else Block.Numbered(items)
+            val items = read.map { it.children }
+            val nested = if (read.all { it.nested.isEmpty() }) emptyList() else read.map { it.nested }
+            blocks += if (bullets) Block.Bullets(items, nested) else Block.Numbered(items, nested)
             continue
         }
         if (QUOTE.matches(line)) {

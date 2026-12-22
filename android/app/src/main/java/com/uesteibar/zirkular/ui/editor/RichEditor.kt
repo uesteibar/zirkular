@@ -94,9 +94,12 @@ fun RichEditor(
 ) {
     val blocks = state.doc.blocks
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BLOCK_GAP)) {
+        val depths = depthsOf(blocks)
         blocks.forEachIndexed { i, block ->
             val hint = if (blocks.size == 1) placeholder else null
-            Block(state, blocks, i, block, replica, credentials, links, followLinks, hint, onPicture, style)
+            Box(Modifier.padding(start = LIST_INDENT * depths[i])) {
+                Block(state, blocks, i, block, replica, credentials, links, followLinks, hint, onPicture, style)
+            }
             state.uploads.filter { it.afterBlockId == block.id }.forEach { UploadStandIn(it.name) }
         }
     }
@@ -152,17 +155,6 @@ private fun Block(
         }
         else -> field(style, placeholder, Modifier.fillMaxWidth())
     }
-}
-
-/** The position of numbered block [i] in the run of numbered blocks it is part of. */
-internal fun numberOf(blocks: List<EditorBlock>, i: Int): Int {
-    var n = 1
-    var k = i - 1
-    while (k >= 0 && blocks[k].kind == BlockKind.Numbered) {
-        n++
-        k--
-    }
-    return n
 }
 
 /** The layout of the drawn text, read by the tap gesture and observed by the mention atoms. */
