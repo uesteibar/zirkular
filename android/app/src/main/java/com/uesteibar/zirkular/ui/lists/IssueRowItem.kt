@@ -61,6 +61,7 @@ import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.theme.TABULAR
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlinx.coroutines.delay
@@ -357,8 +358,11 @@ fun IssueRowItem(
             if (dueLabel != null) {
                 ZkText(
                     text = dueLabel,
-                    style = if (dueOverdue) Zk.type.secondary.copy(fontWeight = FontWeight.Medium) else Zk.type.secondary,
-                    color = if (dueOverdue) c.t1 else c.t3,
+                    style = Zk.type.secondary.copy(
+                        fontWeight = if (dueOverdue) FontWeight.Medium else FontWeight.Normal,
+                        fontFeatureSettings = TABULAR,
+                    ),
+                    color = if (dueOverdue) c.t1 else if (dimmed) c.t4 else c.t3,
                 )
             }
             if (isPaused) {

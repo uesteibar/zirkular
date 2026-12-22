@@ -40,6 +40,9 @@ private fun style(size: Int, line: Int, weight: FontWeight, tracking: Double = 0
     lineHeightStyle = centered,
 )
 
+/** The font feature for digits of one width: times in a column, and digits that change in place. */
+const val TABULAR = "tnum"
+
 /** The type scale, measured against Linear Android: rows and menus read at 16, secondary text at 13, page titles at 24. */
 @Immutable
 data class ZkType(
