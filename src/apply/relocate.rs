@@ -2,12 +2,16 @@
 
 use std::collections::BTreeMap;
 
+use super::personal::member_sees;
 use super::tracker::{self, LaneTops};
 use super::{Decision, Who};
-use crate::error::Result;
-use crate::events::{self, IssueMoved, IssueSlice};
-use crate::model::{Issue, IssueId, LinkKind, Project};
+use crate::error::{Error, Result};
+use crate::events::{self, IssueMoved, IssueSlice, RequestResolved, ResolveOutcome};
+use crate::model::{Issue, IssueId, LinkKind, NewEvent, Project, RequestState};
 use crate::store::Tx;
+
+/// Why a request to someone who cannot use the target project is withdrawn.
+const MOVED: &str = "the issue moved to a project they cannot see";
 
 pub(super) fn move_to_project(
     tx: &mut dyn Tx,
@@ -18,7 +22,12 @@ pub(super) fn move_to_project(
 ) -> Result<Decision> {
     let issue = tracker::find_issue(tx, who, key)?;
     let target = tracker::named_project(tx, who, project)?;
-    let going = going(tx, &issue)?;
+    if target.id == issue.project_id {
+        let (key, name) = (&target.key, &target.name);
+        let refused = format!("{} is already in {key} ({name})", issue.key);
+        return Err(Error::Conflict(refused));
+    }
+    let mut going = going(tx, &issue)?;
 
     let numbers = going.iter().zip(target.next_number..);
     let keys: BTreeMap<String, String> = numbers
@@ -27,9 +36,10 @@ pub(super) fn move_to_project(
     let ranks = ranks_in(tx, &target, &going)?;
 
     let mut events = vec![];
-    for slice in &going {
-        let issue = &slice.issue;
-        events.push(tracker::deleted_event(tx, who, now, issue)?);
+    for slice in &mut going {
+        let deleted = tracker::deleted_event(tx, who, now, &slice.issue)?;
+        events.extend(leave_outsiders(tx, who, now, &target, slice)?);
+        events.push(deleted);
     }
     for ((slice, rank), number) in going.into_iter().zip(ranks).zip(target.next_number..) {
         let from = slice.issue.key.clone();
@@ -45,6 +55,48 @@ pub(super) fn move_to_project(
         events,
         ..Decision::default()
     })
+}
+
+/// Takes out of `slice` what is for someone who cannot use `target`: an
+/// assignee, and the requests still pending to them. Those are withdrawn where
+/// they are, so that who asked hears of it.
+fn leave_outsiders(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    target: &Project,
+    slice: &mut IssueSlice,
+) -> Result<Vec<NewEvent>> {
+    if let Some(assignee) = slice.issue.assignee_id.clone() {
+        if !usable_by(tx, target, &assignee)? {
+            slice.issue.assignee_id = None;
+        }
+    }
+    let id = slice.issue.id();
+    let mut events = vec![];
+    let mut kept = vec![];
+    for request in std::mem::take(&mut slice.requests) {
+        let pending = request.row.state == RequestState::Pending;
+        if !pending || usable_by(tx, target, &request.row.to)? {
+            kept.push(request);
+            continue;
+        }
+        let payload = RequestResolved {
+            id: request.row.id,
+            outcome: ResolveOutcome::Withdrawn,
+            answer: None,
+            where_: None,
+            reason: Some(MOVED.into()),
+        };
+        events.push(who.event_on(now, events::REQUEST_RESOLVED, Some(&id), &payload)?);
+    }
+    slice.requests = kept;
+    Ok(events)
+}
+
+fn usable_by(tx: &mut dyn Tx, project: &Project, member: &str) -> Result<bool> {
+    let active = tx.member(member)?.is_some_and(|m| m.revoked_at.is_none());
+    Ok(active && member_sees(tx, project, member)?)
 }
 
 /// What a move takes: the issue named, first, and its sub-issues.
@@ -135,7 +187,8 @@ mod tests {
     use crate::coalesce;
     use crate::events;
     use crate::model::{
-        Block, Command, Comment, IssueDraft, IssuePatch, LinkKind, LinkRef, Relation, Status,
+        Block, Command, Comment, IssueDraft, IssuePatch, LinkKind, LinkRef, Project, Relation,
+        Status,
     };
     use crate::store::Store;
 
@@ -393,6 +446,77 @@ mod tests {
             [(LinkKind::Blocks, "TST-1".into(), "TST-3".into())]
         );
         assert!(t.store.issue(&t.store.id_of("TST-1")).unwrap().is_some());
+    }
+
+    fn personal(t: &Team, owner: &str) -> Project {
+        let projects = t.store.snapshot().unwrap().projects;
+        let mut theirs = projects
+            .into_iter()
+            .filter(|p| p.owner_id.as_deref() == Some(owner));
+        theirs.next().unwrap()
+    }
+
+    #[test]
+    fn what_someone_cannot_have_there_is_left_behind() {
+        let (t, _) = team();
+        let patch = IssuePatch {
+            assignee_id: Some(Some(t.bo.clone())),
+            ..Default::default()
+        };
+        update(&t, &t.issue, patch);
+        let to_bo = ask(&t, &t.issue, &t.bo, "For Bo");
+        let to_ana = ask(&t, &t.issue, &t.ana, "For Ana");
+        let mine = personal(&t, &t.ana).key;
+
+        let events = t.run(&t.human(), move_to("TST-1", &mine), NOW).unwrap();
+
+        let new_key = format!("{mine}-1");
+        let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            [
+                events::REQUEST_RESOLVED,
+                events::ISSUE_DELETED,
+                events::ISSUE_MOVED
+            ]
+        );
+        assert_eq!(events[0].payload["id"], to_bo);
+        let snapshot = t.store.snapshot().unwrap();
+        let moved = snapshot.issues.iter().find(|i| i.key == new_key);
+        assert_eq!(moved.unwrap().assignee_id, None);
+        let requests: Vec<(String, String)> = snapshot
+            .requests
+            .into_iter()
+            .map(|r| (r.id, r.issue_key))
+            .collect();
+        assert_eq!(requests, [(to_ana, new_key)]);
+    }
+
+    #[test]
+    fn it_only_moves_to_another_project_of_its_workspace() {
+        let (t, _) = team();
+        let home = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: "home".into(),
+        };
+        t.run(&t.human(), home, T0).unwrap();
+        let made = Command::CreateProject {
+            key: "FAR".into(),
+            name: "Far".into(),
+        };
+        let far = payload_id(&t.run_in(&t.human(), "home", made, T0).unwrap()[0]);
+
+        let refused = |project: &str| {
+            let command = move_to("TST-1", project);
+            let workspace = &t.store.workspaces().unwrap()[0].slug;
+            let error = t.run_in(&t.human(), workspace, command, NOW).unwrap_err();
+            error.to_string()
+        };
+
+        assert_eq!(refused("TST"), "conflict: TST-1 is already in TST (Test)");
+        // From inside a workspace, nothing of another one is there (law 30).
+        assert_eq!(refused(&far), format!("not_found: project {far} not found"));
+        assert_eq!(refused("NOPE"), "not_found: project NOPE not found");
     }
 
     fn draft(project_id: &str, title: &str) -> IssueDraft {
