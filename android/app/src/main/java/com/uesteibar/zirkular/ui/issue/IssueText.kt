@@ -156,6 +156,8 @@ fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> =
     is Change.Claimed -> quiet("claimed this${change.label?.takeIf { it.isNotEmpty() }?.let { "$DOT$it" }.orEmpty()}")
     Change.Released -> quiet("released the claim")
     Change.Restored -> quiet("restored the issue after deleting it")
+    is Change.Moved -> quiet("moved this from ") + Part.Value(change.from)
+    Change.MoveUndone -> quiet("undid the move")
     is Change.Reopened -> names.request(change.requestId)?.let { quiet("took back the answer to ") + Part.Name("“$it”") } ?: quiet("took back the answer")
     is Change.File -> quiet(
         when (change.how) {

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 /** Saves of the same text field by the same member this close to each other read as one edit. Same rule as the server and the web. */
@@ -38,6 +39,10 @@ sealed interface Change {
     data class Claimed(val session: String, val label: String?) : Change
     data object Released : Change
     data object Restored : Change
+
+    /** The issue came from another project, where its key was [from]. */
+    data class Moved(val from: String) : Change
+    data object MoveUndone : Change
     data class Reopened(val requestId: String) : Change
     data class File(val id: String, val name: String, val how: FileHow) : Change
 }
@@ -154,6 +159,8 @@ fun activityItems(
         .filter { it.kind == Kind.COMMENT_CREATED }
         .flatMap { ((it.fields["attachments"] as? JsonArray).orEmpty()).mapNotNull { a -> (a as? JsonPrimitive)?.contentOrNull } }
         .toSet()
+    // The delete that a move leaves on the old key: what brings the issue back from it undoes the move.
+    var movedAway = false
     val items = history.flatMap { ev ->
         fun line(change: Change) = listOf<ActivityItem>(ActivityItem.Line(ev, change))
         when (ev.kind) {
@@ -183,7 +190,12 @@ fun activityItems(
             Kind.ISSUE_UPDATED -> changesOf(ev).map { ActivityItem.Line(ev, it) }
             Kind.ISSUE_PAUSED -> line(Change.Paused)
             Kind.ISSUE_RESUMED -> line(Change.Resumed)
-            Kind.ISSUE_RESTORED -> line(Change.Restored)
+            Kind.ISSUE_DELETED -> {
+                movedAway = (ev.fields["moved"] as? JsonPrimitive)?.booleanOrNull == true
+                emptyList()
+            }
+            Kind.ISSUE_RESTORED -> line(if (movedAway) Change.MoveUndone else Change.Restored)
+            Kind.ISSUE_MOVED -> line(Change.Moved(ev.fields.text("from").orEmpty()))
             Kind.REQUEST_REOPENED -> line(Change.Reopened(ev.fields.text("id").orEmpty()))
             Kind.COMMENT_CREATED -> listOf(ActivityItem.Comment(ev, ev.fields.text("id").orEmpty()))
             Kind.REQUEST_CREATED -> listOf(ActivityItem.Request(ev, ev.fields.text("id").orEmpty()))

@@ -116,6 +116,9 @@ class IssueTextTest {
             parts(Change.Pr("https://github.com/o/r/pull/1", removed = false)),
         )
         assertEquals(listOf(Part.Quiet("edited the "), Part.Edit("description")), parts(Change.Description("a", "b")))
+        // The old key leads nowhere now, so it is a value and not an issue to open.
+        assertEquals(listOf(Part.Quiet("moved this from "), Part.Value("WEB-2")), parts(Change.Moved("WEB-2")))
+        assertEquals(listOf(Part.Quiet("undid the move")), parts(Change.MoveUndone))
         assertEquals(
             listOf(Part.Quiet("marked "), Part.Issue("ZIR-2"), Part.Quiet(" as a duplicate of this")),
             parts(Change.Link("duplicate_of", "ZIR-2", removed = false, incoming = true)),

@@ -91,6 +91,20 @@ class ActivityTest {
     }
 
     @Test
+    fun `a moved issue says where it came from, and the Undo of a move does not read as a delete taken back`() {
+        val moved = e.ev(Kind.ISSUE_MOVED, """{"from":"WEB-2","root":"WEB-2"}""", issueKey = "ZIR-1")
+        assertEquals(listOf(Change.Moved("WEB-2")), lines(listOf(moved)))
+
+        val movedAway = e.ev(Kind.ISSUE_DELETED, """{"key":"ZIR-1","moved":true}""", issueKey = "ZIR-1")
+        val back = e.ev(Kind.ISSUE_RESTORED, "{}", issueKey = "ZIR-1")
+        assertEquals(listOf(Change.MoveUndone), lines(listOf(movedAway, back)))
+
+        val deleted = e.ev(Kind.ISSUE_DELETED, """{"key":"ZIR-1"}""", issueKey = "ZIR-1")
+        val restored = e.ev(Kind.ISSUE_RESTORED, "{}", issueKey = "ZIR-1")
+        assertEquals(listOf(Change.MoveUndone, Change.Restored), lines(listOf(movedAway, back, deleted, restored)))
+    }
+
+    @Test
     fun `comments, requests, pauses and restores keep their order among the lines`() {
         val created = e.ev(Kind.ISSUE_CREATED, "{}", issueKey = "ZIR-1")
         val paused = e.ev(Kind.ISSUE_PAUSED, "{}", issueKey = "ZIR-1")
