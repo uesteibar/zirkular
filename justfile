@@ -23,7 +23,14 @@ dev:
     cd web
     ZIRKULAR_API="http://127.0.0.1:$port" npm run dev
 
-# Everything CI checks, except the Android app (android-build, android-test; they need the Android SDK).
+# The cheap local check: fmt, clippy, the Rust tests (laws at 16 cases), web typecheck and tests.
+check:
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test
+    cd web && npm run typecheck && npm test
+
+# What CI runs on every PR, with PROPTEST_CASES=256. Leave it to CI; locally use `check`.
 verify:
     deploy/verify.sh
 
@@ -41,8 +48,8 @@ build:
 bend:
     cd bend && BEND_NO_TELEMETRY=1 ~/.bend/bin/bend PROOF.bend && BEND_NO_TELEMETRY=1 ~/.bend/bin/bend model.bend
 
-# The only path to prod: needs a clean main equal to origin/main, runs verify, rehearses on pre,
-# deploys prod with backup, health check and automatic rollback.
+# Rehearses on pre, then deploys prod with backup, health check and automatic rollback.
+# The only path to prod: a clean main equal to origin/main with a green CI verify run; no tests here.
 ship:
     deploy/ship.sh
 

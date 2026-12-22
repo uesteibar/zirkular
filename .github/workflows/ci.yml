@@ -2,6 +2,8 @@ name: CI
 
 # Android, the desktop app and the push relay have their own workflows (android.yml, desktop.yml, relay.yml);
 # nothing here checks android/, desktop/ or relay/.
+# `just ship` runs no tests: it wants the `verify` job green on the commit it ships. deploy/ci-gate.sh
+# knows the `paths-ignore` below, so keep the two alike.
 on:
   push:
     paths-ignore: ["android/**", "desktop/**", "relay/**"]
@@ -26,3 +28,5 @@ jobs:
       - run: npm ci
         working-directory: web
       - run: just verify
+        env:
+          PROPTEST_CASES: 256

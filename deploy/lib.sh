@@ -13,7 +13,7 @@
 #                  with $name and $port set (for example a reverse proxy or tunnel route).
 # Each service reads its public URL (ZIRKULAR_PUBLIC_URL) from ~/.config/zirkular/<name>.env.
 # ship.sh and pre.sh set ZK_SKIP_DEPLOY_ENV (not exported): an `export` in the file would reach
-# `just verify` or `just build`.
+# `just build`.
 ZK_DEPLOY_ENV="${ZK_DEPLOY_ENV:-$HOME/.config/zirkular/deploy.env}"
 
 # One ship, rollback, deploy-pre or pre-reset at a time on this host, whatever checkout it runs

@@ -1,7 +1,18 @@
 # Zirkular: instructions for agents
 
 Read [PRODUCT.md](PRODUCT.md) for what Zirkular is and [LAWS.md](LAWS.md) for the rules
-the code must keep. `just verify` runs what CI runs.
+the code must keep.
+
+## Tests: cheap here, complete in CI
+
+Several agents share one host, so the full check belongs to CI.
+
+- Before a PR, run `just check`: fmt, clippy, the Rust tests, web typecheck and tests.
+- While you work, run only the law tests your change touches: `cargo test --test laws law_12`.
+  `LAWS.md` says which laws have one.
+- Do not run `just verify` or set `PROPTEST_CASES=256` locally. CI does both on the PR.
+- The tests of the deploy scripts and `tools/` are not in `just check`: run the one your change
+  touches (`deploy/verify.sh` lists them).
 
 ## Surfaces: web, Android, REST and MCP have equal weight
 

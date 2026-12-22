@@ -1,8 +1,11 @@
 # Laws
 
-Rules that no change may break. Each law has a property test in
-`tests/laws.rs` (proptest: random sequences of commands from random actors).
-`just verify` runs them. A change that breaks a law does not merge.
+Rules that no change may break. A change that breaks a law does not merge.
+
+Laws 1, 2, 3, 4, 5, 6, 7, 10, 12, 13, 18 and 30 have a property test in
+`tests/laws.rs` (proptest: random sequences of commands from random actors). CI
+runs each with 256 cases; a local run takes 16. The other laws bind just the
+same and have no property test.
 
 1. **Replay.** Rebuilding the projections from the event log gives the same
    state as the live projections.
@@ -394,4 +397,5 @@ for the end.
 
 `bend/` holds a small pure model of the log in Bend with machine-checked proofs of
 laws 2 (append-only), 4 (feed cursor, page by page) and 8 (move). Run `just bend`.
-They are a reference, not the gate: the gate is `tests/laws.rs`.
+They are a reference, not the gate: for laws 2 and 4 the gate is `tests/laws.rs`,
+and law 8 has no property test.

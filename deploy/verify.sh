@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# What `just verify` runs. Cargo steps run in order while the web, Python and deploy
-# steps run beside them, each job with its own log. Exit is non-zero when any job failed.
+# What `just verify` runs, which is CI's job (ci.yml). Cargo steps run in order while the web,
+# Python and deploy steps run beside them, each job with its own log. Exit is non-zero when any
+# job failed.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
