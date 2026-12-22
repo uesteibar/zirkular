@@ -18,6 +18,7 @@ import com.uesteibar.zirkular.ZirkularApp
 import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.session.SessionState
+import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.components.ZkOverlayHost
 import com.uesteibar.zirkular.ui.connect.ConnectScreen
 import com.uesteibar.zirkular.ui.shell.PairLinkSheet
@@ -62,6 +63,8 @@ fun AppRoot(app: ZirkularApp) {
                         val carry = rememberShellCarry()
                         val workspace = s.session.workspace
                         val actions = remember(carry) { WorkspaceActions(app.workspaceWrites, app.writes, carry, app.links::open) }
+                        // Before the toast that says where the phone is now, which gives way to an Undo.
+                        DeletedToast(s.session, actions)
                         SwitchedToast(workspace, carry)
                         // So does another workspace, once the replica is its own.
                         if (workspace == null) {
@@ -101,6 +104,14 @@ fun AppRoot(app: ZirkularApp) {
                 }
             }
         }
+    }
+}
+
+/** Offers to restore a deleted workspace in the one that is open; with none open, the page has a button for it. */
+@Composable
+private fun DeletedToast(session: StoredSession, actions: WorkspaceActions) {
+    LaunchedEffect(session.workspace?.id, session.deleted) {
+        if (session.workspace != null) session.restorable(System.currentTimeMillis())?.let(actions::offerRestore)
     }
 }
 

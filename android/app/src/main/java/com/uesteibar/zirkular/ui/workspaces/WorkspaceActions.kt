@@ -5,6 +5,7 @@ import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
+import com.uesteibar.zirkular.session.DeletedWorkspace
 import com.uesteibar.zirkular.session.WorkspaceWrites
 import com.uesteibar.zirkular.ui.shell.AppLink
 import com.uesteibar.zirkular.ui.shell.LinkTarget
@@ -34,15 +35,22 @@ class WorkspaceActions(
     suspend fun setRole(workspace: Workspace, member: Member, role: String): String? =
         writes.setRole(workspace.slug, member.id, role).refusal()
 
-    suspend fun delete(workspace: Workspace): String? {
-        writes.delete(workspace.slug).refusal()?.let { return it }
-        carry.toasts.showUndo("${workspace.name} deleted") {
-            carry.writeScope.launch {
-                val refusal = arriving("${workspace.name} restored") { writes.restore(workspace.slug) }
-                if (refusal != null) carry.toasts.show(refusal)
-            }
+    /** The workspace that opens next has the Undo: see [offerRestore]. */
+    suspend fun delete(workspace: Workspace): String? = writes.delete(workspace).refusal()
+
+    /** The Undo of a deleted workspace, in the one that opened next, and again after the app restarts. */
+    fun offerRestore(deleted: DeletedWorkspace) {
+        if (carry.offered == deleted) return
+        carry.offered = deleted
+        carry.toasts.showUndo("${deleted.name} deleted") { restore(deleted) }
+    }
+
+    /** Opens it again, or says why the server does not bring it back. */
+    fun restore(deleted: DeletedWorkspace) {
+        carry.writeScope.launch {
+            val refusal = arriving("${deleted.name} restored") { writes.restore(deleted.slug) }
+            if (refusal != null) carry.toasts.show(refusal)
         }
-        return null
     }
 
     suspend fun remove(workspace: Workspace, member: Member): String? =

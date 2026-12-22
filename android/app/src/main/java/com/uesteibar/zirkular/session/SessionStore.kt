@@ -14,9 +14,18 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 
+/** How long the server can still restore a deleted workspace. */
+private const val RESTORE_MS = 10 * 60_000L
+
+/** A workspace the member deleted on this phone, [at] this clock's milliseconds. */
+@Serializable
+data class DeletedWorkspace(val slug: String, val name: String, val at: Long) {
+    val restorableUntil: Long get() = at + RESTORE_MS
+}
+
 /**
  * What the phone keeps between launches: where, the device token, who it signs in as, the
- * workspaces they are in, and in which order those were last opened.
+ * workspaces they are in, in which order those were last opened, and the one deleted last.
  */
 @Serializable
 data class StoredSession(
@@ -26,6 +35,7 @@ data class StoredSession(
     val workspaces: List<Workspace> = emptyList(),
     /** Ids of the workspaces opened on this phone, the open one first. Ids, because a slug can change. */
     val recent: List<String> = emptyList(),
+    val deleted: DeletedWorkspace? = null,
 ) {
     /** The workspace that is open: null only until the server has said which there are. */
     val workspace: Workspace? get() = byLastUse.firstOrNull()
@@ -44,6 +54,10 @@ data class StoredSession(
     }
 
     fun opening(workspace: Workspace): StoredSession = copy(recent = listOf(workspace.id) + (recent - workspace.id))
+
+    /** The workspace deleted last, while the server can still restore it and nobody has. */
+    fun restorable(now: Long): DeletedWorkspace? =
+        deleted?.takeIf { gone -> now < gone.restorableUntil && workspaces.none { it.slug == gone.slug } }
 
     override fun toString() = "StoredSession(server=$server, token=…, member=${member.id}, workspace=${workspace?.slug})"
 }

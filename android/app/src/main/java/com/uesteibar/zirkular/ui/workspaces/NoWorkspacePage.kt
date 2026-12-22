@@ -11,12 +11,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.connect.ServerUrl
+import com.uesteibar.zirkular.session.DeletedWorkspace
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.components.ZkButton
 import com.uesteibar.zirkular.ui.components.ZkButtonKind
@@ -25,8 +27,23 @@ import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkToastHost
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.shell.ShellCarry
+import kotlinx.coroutines.delay
 
 private enum class Answer { Waiting, None, Unreachable }
+
+/** The deleted workspace that can come back; null from the moment the server's time for it is over. */
+@Composable
+private fun restorableNow(session: StoredSession): DeletedWorkspace? {
+    val now = System::currentTimeMillis
+    val restorable by produceState(session.restorable(now()), session) {
+        value = session.restorable(now())
+        value?.let {
+            delay(it.restorableUntil - now())
+            value = null
+        }
+    }
+    return restorable
+}
 
 /**
  * The app for someone in no workspace: they left or deleted the last one. A session from before
@@ -60,6 +77,10 @@ fun NoWorkspacePage(
                         actionLabel = "Create a workspace",
                         onAction = { creating = true },
                     )
+                    restorableNow(session)?.let {
+                        Spacer(Modifier.height(12.dp))
+                        ZkButton("Restore ${it.name}", onClick = { actions.restore(it) }, kind = ZkButtonKind.Secondary)
+                    }
                 } else {
                     ZkEmptyState(
                         icon = ZkIcons.WifiOff,

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import com.uesteibar.zirkular.session.DeletedWorkspace
 import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.components.rememberZkToastState
 import com.uesteibar.zirkular.ui.inbox.InboxSegment
@@ -23,6 +24,9 @@ class ShellCarry(val toasts: ZkToastState, val writeScope: CoroutineScope) {
 
     /** What to say when the next workspace opens, in place of where the phone is now. */
     var arrival: String? = null
+
+    /** The deleted workspace whose Undo was on the toast already: once for each start of the app is enough. */
+    var offered: DeletedWorkspace? = null
 }
 
 @Composable

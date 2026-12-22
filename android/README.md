@@ -60,6 +60,9 @@ calls about the account itself (`Credentials.account`): the server answers 404 t
   the Inbox with a dot on the pill (`AlsoNewLine`). Both are there for review; one of them will be removed.
 - **Settings:** owners rename a workspace, change its address, change roles, remove members and delete it. The
   server's refusals are shown as it words them. The project menu has *Transfer to workspace…* for an owner of two or more.
+- **Undoing a delete:** the server can restore a workspace for ten minutes. The one that opens next has the Undo, and so
+  has the app when it starts again in that time; the page for someone in no workspace has *Restore <name>*. The
+  session holds which one it was (`StoredSession.restorable`), so signing out forgets it.
 - **App icon:** a long press lists up to three workspaces, the open one first and then by last use, and *New issue*:
   launchers show four rows (`shortcuts/`).
 

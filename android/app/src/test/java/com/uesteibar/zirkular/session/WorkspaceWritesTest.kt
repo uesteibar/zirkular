@@ -13,6 +13,7 @@ import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -26,11 +27,11 @@ class WorkspaceWritesTest {
     private val server = MockWebServer()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-    private val sessions by lazy {
-        val store = SessionStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "s.preferences_pb") }, AesGcmBox { key })
-        SessionRepository(store, OkHttpClient(), scope)
+    private val store by lazy {
+        SessionStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "s.preferences_pb") }, AesGcmBox { key })
     }
-    private val writes by lazy { WorkspaceWrites(sessions) }
+    private val sessions by lazy { SessionRepository(store, OkHttpClient(), scope) }
+    private val writes by lazy { WorkspaceWrites(sessions, now = { DELETED_AT }) }
 
     private fun workspace(slug: String, name: String = slug, vararg owners: String = arrayOf("m_1")) =
         """{"id":"w_$slug","slug":"$slug","name":"$name","role":"owner","owners":[${owners.joinToString(",") { "\"$it\"" }}]}"""
@@ -48,6 +49,7 @@ class WorkspaceWritesTest {
     }
 
     private val open get() = sessions.session()?.workspace
+    private val restorable get() = sessions.session()?.restorable(DELETED_AT)
 
     @Before
     fun start() = server.start()
@@ -77,13 +79,61 @@ class WorkspaceWritesTest {
         reply(204)
         reply(200, me(workspace("work"), workspace("club")))
 
-        writes.delete("home")
+        writes.delete(open!!)
         assertEquals("club", open?.slug)
 
         reply(201, """{"workspace":${workspace("home")},"events":[]}""")
         reply(200, me(workspace("work"), workspace("home"), workspace("club")))
         writes.restore("home")
         assertEquals("home", open?.slug)
+    }
+
+    @Test
+    fun `a deleted workspace is still offered after a restart, for the ten minutes the server can restore it`() = runBlocking {
+        connect(workspace("home", "Home"))
+        reply(204)
+        reply(200, me())
+
+        writes.delete(open!!)
+
+        val afterRestart = store.load()!!
+        assertEquals(DeletedWorkspace("home", "Home", DELETED_AT), afterRestart.restorable(DELETED_AT + TEN_MINUTES - 1))
+        assertNull(afterRestart.restorable(DELETED_AT + TEN_MINUTES))
+    }
+
+    @Test
+    fun `a restore that the server refuses can be tried again, and one that worked is offered no more`() = runBlocking {
+        connect(workspace("work"), workspace("home"))
+        sessions.openWorkspace("home")
+        reply(204)
+        reply(200, me(workspace("work")))
+        writes.delete(open!!)
+
+        reply(503, """{"error":{"code":"unavailable","message":"try again"}}""")
+        writes.restore("home")
+        assertEquals("home", restorable?.slug)
+
+        reply(201, """{"workspace":${workspace("home")},"events":[]}""")
+        reply(200, me(workspace("work"), workspace("home")))
+        writes.restore("home")
+        reply(200, me(workspace("work")))
+        sessions.refresh()
+        assertNull(restorable)
+    }
+
+    @Test
+    fun `one that was restored elsewhere is not offered`() = runBlocking {
+        connect(workspace("work"), workspace("home"))
+        sessions.openWorkspace("home")
+        reply(204)
+        reply(200, me(workspace("work")))
+        writes.delete(open!!)
+        assertEquals("home", restorable?.slug)
+
+        reply(200, me(workspace("work"), workspace("home")))
+        sessions.refresh()
+
+        assertNull(restorable)
     }
 
     @Test
@@ -118,9 +168,14 @@ class WorkspaceWritesTest {
         sessions.openWorkspace("home")
         reply(422, """{"error":{"code":"invalid","message":"Home still has 2 shared projects"}}""")
 
-        val result = writes.delete("home")
+        val result = writes.delete(open!!)
 
         assertEquals("Home still has 2 shared projects", (result as WriteResult.Refused).message)
         assertEquals("home", open?.slug)
+    }
+
+    private companion object {
+        const val DELETED_AT = 1_000_000L
+        const val TEN_MINUTES = 600_000L
     }
 }

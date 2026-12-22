@@ -14,7 +14,7 @@ import kotlinx.coroutines.CancellationException
  * change leaves it once a call returns: in the new workspace, or out of the one that is gone. Refusals
  * carry the server's own words.
  */
-class WorkspaceWrites(private val sessions: SessionRepository) {
+class WorkspaceWrites(private val sessions: SessionRepository, private val now: () -> Long = System::currentTimeMillis) {
     /** Creates a workspace of the member's own, and opens it. */
     suspend fun create(name: String, slug: String): WriteResult<Workspace> =
         write { createWorkspace(it, name, slug) }.then { sessions.openWorkspace(slug) }
@@ -22,13 +22,19 @@ class WorkspaceWrites(private val sessions: SessionRepository) {
     suspend fun update(workspace: String, name: String, slug: String): WriteResult<Workspace> =
         write { updateWorkspace(it, workspace, name, slug) }.then { sessions.refresh() }
 
-    /** The server can still [restore] it for ten minutes. */
-    suspend fun delete(workspace: String): WriteResult<Unit> =
-        write { deleteWorkspace(it, workspace) }.then { sessions.refresh() }
+    /** The server can still [restore] it for a while: see [StoredSession.restorable]. */
+    suspend fun delete(workspace: Workspace): WriteResult<Unit> =
+        write { deleteWorkspace(it, workspace.slug) }.then {
+            sessions.keepDeleted(DeletedWorkspace(workspace.slug, workspace.name, now()))
+            sessions.refresh()
+        }
 
     /** Undoes a [delete], and opens the workspace again. */
     suspend fun restore(workspace: String): WriteResult<Workspace> =
-        write { restoreWorkspace(it, workspace) }.then { sessions.openWorkspace(workspace) }
+        write { restoreWorkspace(it, workspace) }.then {
+            sessions.keepDeleted(null)
+            sessions.openWorkspace(workspace)
+        }
 
     suspend fun setRole(workspace: String, memberId: String, role: String): WriteResult<Workspace> =
         write { setWorkspaceRole(it, workspace, memberId, role) }.then { sessions.refresh() }

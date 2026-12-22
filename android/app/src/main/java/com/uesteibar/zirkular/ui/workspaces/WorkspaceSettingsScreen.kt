@@ -173,7 +173,7 @@ fun WorkspaceSettingsScreen(
                 1 -> "You and 1 other member lose it at once"
                 else -> "You and $others others lose it at once"
             }
-            "$lost, with the personal projects in it. Right after, you can still undo it."
+            "$lost, with the personal projects in it. You can undo it for ten minutes."
         },
         confirmLabel = { "Delete" },
         scope = writeScope,

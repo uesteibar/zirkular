@@ -86,6 +86,12 @@ class SessionRepository(
         return true
     }
 
+    /** Remembers the workspace just deleted here, across restarts; null once it is back. */
+    suspend fun keepDeleted(deleted: DeletedWorkspace?) {
+        val credentials = credentials() ?: return
+        change(credentials) { it.copy(deleted = deleted) }
+    }
+
     private fun find(slug: String): Workspace? = session()?.workspaces?.find { it.slug == slug }
 
     /** Rewrites the session of the device [on] belongs to, unless the phone has moved to another since. */
