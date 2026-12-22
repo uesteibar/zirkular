@@ -22,7 +22,7 @@ pub enum FactKind {
     /// What is in progress and in review.
     Now,
     Blocked,
-    /// On someone else, or a decision of another human.
+    /// For something outside, or for a decision of another human.
     Waiting,
     /// Decisions the reader is asked for.
     NeedsYou,
@@ -188,7 +188,7 @@ pub(super) fn section(
             FactKind::Waiting,
             vec![
                 numbered(&waiting),
-                Piece::text(format!("{whose} {is} waiting on someone else")),
+                Piece::text(format!("{whose} {is} waiting for something")),
             ],
         );
     }

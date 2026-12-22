@@ -44,7 +44,7 @@ const ME: &str = "me";
 /// Two names are said in the headline while they are this long at most.
 const TWO_NAMES: usize = 24;
 
-/// A project is offered as a choice when something happened in it this lately.
+/// The projects where something happened this lately are the first choices.
 pub const CHOICE_AGE: i64 = 7 * DAY;
 
 /// Everything Pulse is made of, already cut down to what the reader may see.
@@ -359,10 +359,16 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
         .iter()
         .filter(|m| {
             let id = m.id.as_str();
-            done_by.contains_key(id) || acted.contains_key(id) || asked_members.contains(id)
+            m.revoked_at.is_none()
+                || done_by.contains_key(id)
+                || acted.contains_key(id)
+                || asked_members.contains(id)
         })
         .collect();
-    offered.sort_by_cached_key(|m| rank(m));
+    // Everyone can be picked: the reader, then whoever has something to say.
+    let has_said =
+        |m: &Member| done_by.contains_key(m.id.as_str()) || acted.contains_key(m.id.as_str());
+    offered.sort_by_cached_key(|m| (m.id != reader.id && !has_said(m), rank(m)));
     let in_members: Vec<&Member> = offered
         .iter()
         .copied()
@@ -387,7 +393,7 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
     let sections: Vec<Section> = offered
         .iter()
         .filter(|m| wanted(&m.id))
-        .filter(|m| done_by.contains_key(m.id.as_str()) || acted.contains_key(m.id.as_str()))
+        .filter(|m| has_said(m))
         .map(|m| member::section(&view, m, &events, &finished, &decisions))
         .collect();
 
@@ -466,11 +472,10 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
                 .filter_map(|e| view.issue_of(e))
                 .map(|i| i.project_id.as_str())
                 .collect();
-            projects
-                .iter()
-                .filter(|p| {
-                    lately.contains(p.id.as_str()) || asked_projects.contains(p.id.as_str())
-                })
+            let (busy, idle): (Vec<&Project>, Vec<&Project>) =
+                (projects.iter().copied()).partition(|p| lately.contains(p.id.as_str()));
+            busy.into_iter()
+                .chain(idle)
                 .map(|p| ProjectChoice {
                     id: p.id.clone(),
                     key: p.key.clone(),

@@ -332,8 +332,12 @@ fn an_empty_workspace_is_a_normal_answer() {
     assert!(pulse.needs_you.is_empty());
     assert!(pulse.blocked.is_empty());
     assert!(pulse.quiet.is_empty());
-    assert!(pulse.choices.projects.is_empty());
-    assert!(pulse.choices.members.is_empty());
+    // Nobody did anything, and anyone can be picked.
+    let nothing = |finished: &[usize]| finished.iter().all(|n| *n == 0);
+    let projects: Vec<usize> = pulse.choices.projects.iter().map(|p| p.finished).collect();
+    let members: Vec<usize> = pulse.choices.members.iter().map(|m| m.finished).collect();
+    assert_eq!((projects.len(), members.len()), (2, 4));
+    assert!(nothing(&projects) && nothing(&members));
 }
 
 #[test]
@@ -540,7 +544,7 @@ fn the_two_filters_cut_together_and_each_choice_counts_under_the_other() {
     let members: Vec<(&str, usize)> = (pulse.choices.members.iter())
         .map(|m| (m.id.as_str(), m.finished))
         .collect();
-    assert_eq!(members, [(LARK, 1), (WREN, 1)]);
+    assert_eq!(members, [(ROBIN, 0), (LARK, 1), (WREN, 1), (ANA, 0)]);
     assert_eq!(pulse.choices.all_projects, 3);
     assert_eq!(pulse.choices.everyone, 2);
 
@@ -552,6 +556,38 @@ fn the_two_filters_cut_together_and_each_choice_counts_under_the_other() {
     };
     let other = w.ask().projects(&["APP"]).members(&[WREN]).get();
     assert_eq!(order(&other).1, order(&pulse).1);
+}
+
+#[test]
+fn a_project_where_nothing_happened_is_a_choice_after_the_others() {
+    let mut w = a_day();
+    w.board.projects.push(Project {
+        id: "p_old".to_string(),
+        key: "OLD".to_string(),
+        name: "Archive".to_string(),
+        ..w.board.projects[0].clone()
+    });
+    let pulse = w.ask().get();
+    let last = pulse.choices.projects.last().unwrap();
+    assert_eq!((last.key.as_str(), last.finished), ("OLD", 0));
+    let pulse = w.ask().projects(&["OLD"]).get();
+    assert!(pulse
+        .headline
+        .text
+        .ends_with("finished no issues in Archive."));
+}
+
+#[test]
+fn whoever_left_is_a_choice_only_when_they_did_something_or_are_selected() {
+    let mut w = a_day();
+    for id in [LARK, ANA] {
+        let gone = w.board.members.iter_mut().find(|m| m.id == id).unwrap();
+        gone.revoked_at = Some(NOW - HOUR);
+    }
+    let offered = |p: &Pulse, id: &str| p.choices.members.iter().any(|m| m.id == id);
+    let pulse = w.ask().get();
+    assert!(offered(&pulse, LARK) && !offered(&pulse, ANA));
+    assert!(offered(&w.ask().members(&[ANA]).get(), ANA));
 }
 
 #[test]
@@ -898,7 +934,7 @@ fn what_is_open_and_stuck_comes_in_facts() {
                 FactKind::Blocked,
                 "1 issue blocked by WEB-5 \"The blocker\""
             ),
-            (FactKind::Waiting, "1 issue is waiting on someone else"),
+            (FactKind::Waiting, "1 issue is waiting for something"),
             (FactKind::Waiting, "1 decision waiting for Ana"),
             (FactKind::NeedsYou, "1 decision waiting for you"),
         ]
@@ -979,7 +1015,7 @@ fn the_readers_own_section_says_what_is_still_theirs() {
             ),
             (
                 FactKind::Waiting,
-                "1 issue of yours is waiting on someone else"
+                "1 issue of yours is waiting for something"
             ),
         ]
     );
