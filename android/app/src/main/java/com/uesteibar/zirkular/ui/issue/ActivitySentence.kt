@@ -65,8 +65,14 @@ private val CHIP_SLACK = 1.dp
 /** Kept beside a chip as wide as the sentence, so the time stays on its line. */
 private val TIME_ROOM = 48.dp
 
-/** Stands for a picture in the text: read aloud as nothing, and never apart from the word after it. */
-private const val SILENT = "\u2060"
+/** Read aloud as nothing, and no line breaks beside it. */
+private const val JOINER = "\u2060"
+
+/** A picture that stays with the word after it: the text it stands for is not part of how lines break, so it takes one more. */
+private fun AnnotatedString.Builder.picture(id: String) {
+    appendInlineContent(id, JOINER)
+    append(JOINER)
+}
 
 private val STATUS_OF = IssueStatus.entries.associateBy { it.wire }
 
@@ -111,11 +117,11 @@ private fun Flow(parts: List<Part>, time: String?, ctx: IssueContext, chipRoom: 
                     is Part.Actor -> link({ nav.member(part.id) }) { append(part.text) }
                     is Part.Url -> link({ nav.url(part.url) }) { append(part.text) }
                     is Part.Person -> link({ nav.member(part.id) }) {
-                        appendInlineContent(slot(i), SILENT)
+                        picture(slot(i))
                         append(part.text)
                     }
                     is Part.Status -> {
-                        appendInlineContent(slot(i), SILENT)
+                        picture(slot(i))
                         if (part.isNew) withStyle(strong) { append(part.text) } else append(part.text)
                     }
                     is Part.Label -> appendInlineContent(slot(i), part.text)
