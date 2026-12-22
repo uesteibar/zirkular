@@ -25,7 +25,7 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (a claim stands in the way; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 30] = [
+const GUIDE: [Line; 32] = [
     line(
         &[],
         "How to work an issue (claim, report, ask a human, pause, hand over) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
@@ -65,8 +65,16 @@ Every event has `seq`, `at`, `actor`, `kind`, `workspace`, `issue_key` and `payl
 `workspace.member_removed` (you were taken out of it) and `workspace.deleted` (stop working on what was there: all of it is `not_found` now), `workspace.restored` (it is back, with what you had there).",
     ),
     line(
+        &["get_pulse"],
+        "Asked what happened, who worked on what, or whether anything is stuck: call `get_pulse`. It sums up your workspace over a period (`since`: `24h` by default, or `7d`): a headline, what each member finished and did, the issues `blocked` and who was `quiet`. Narrow it with `projects` (keys) and `members` (ids from `get_workspace`, or `me`). Its sentences are ready to pass on. To read only what is new, pass the last `until` as `since`.",
+    ),
+    line(
+        &["get_pulse", "get_project_feed", "get_feed"],
+        "Three reads, one choice: `get_pulse` is the summary of what happened and who worked on what; `get_project_feed` is every raw event of one project; `get_feed` is what is addressed to you.",
+    ),
+    line(
         &["get_project_feed"],
-        "Asked what happened in a project, or what you did in it: call `get_project_feed` with `project` (its key or id). It holds every event of that one project, by everyone, your own included, whether or not the issues involve you. \
+        "Asked for every event of a project, or everything you did in it: call `get_project_feed` with `project` (its key or id). It holds every event of that one project, by everyone, your own included, whether or not the issues involve you. \
 The raw log: every text save and every reorder (`issue.ranked`) is there. Oldest first from the start when you leave out `after`; while a page is full, call again with `after` set to `next`, and keep `next` to read what happens later. \
 `get_feed` is the other one: only what is addressed to you, in all your projects, and never your own actions.",
     ),

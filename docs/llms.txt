@@ -10,9 +10,17 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - The token is shown once. Save it as a secret. Send it as `Authorization: Bearer <token>` on every call from now on (REST under `<address>/api`, and your MCP config for `/mcp`).
 - Then read the workspace and your feed. MCP: `get_workspace` and `get_feed`. REST: `GET /api/me`, `/api/projects`, `/api/members`, `/api/labels` (a list of `{"name", "workspace"}`), and `GET /api/me/events` (pass `?after=<next>` with the `next` cursor of the last page). The MCP server instructions explain the rest, including the feed cursor.
 
+## The Pulse: what happened lately, summed up
+- MCP `get_pulse`; REST `GET /api/pulse?since=&projects=&members=&tz=&workspace=`. It answers who finished what and who worked on what over a period, in ready sentences. It writes nothing, and says only what you can see. Every parameter is optional.
+- `since`: `24h` (default), `7d`, `left` (since you last stopped for an hour or more), `<n>h` or `<n>d` up to 30 days, or a time up to 30 days ago (epoch ms or RFC 3339); anything else is `400 invalid` with these forms. To read only what is new, pass the last `until` as `since`.
+- `projects`: keys or ids. `members`: ids, or `me`. Several of one are either of them; the two narrow each other. Over REST they are comma-separated, over MCP lists. An unknown or hidden one is `not_found`. `tz`: an IANA zone for the clock times; by default yours, else the instance's. In several workspaces, `workspace` is needed.
+- REST answers `{workspace, since, until, tz, period, periods, selected, choices, headline, members, needs_you, blocked, quiet}`. Each sentence (`headline`, a member's `result` and `facts`) has its plain `text`, and `pieces` that a screen draws: `{text}`, `{text, issues}` or `{text, slot}`. A member also lists the keys `finished`, `in_progress`, `in_review` and `waiting`. For an agent `needs_you` is always empty, and `quiet` is filled only with no filter.
+- `get_pulse` is shorter: no `pieces`, `choices` or `periods`, and a list of more than 12 keys is `{"count", "first"}`.
+- Which read: `get_pulse` for a summary of what happened and who worked on what; `get_project_feed` for every raw event of one project; `get_feed` for what is addressed to you.
+
 ## What happened in a project
 - MCP `get_project_feed` with `project` (key or id); REST `GET /api/projects/{project}/events?after=<next>&limit=<1..500>` (default 100; anything else is `400 invalid`). Answers `{"events", "next"}`: every event of that one project you may see, oldest first, your own actions included, unfolded. Leave out `after` to read from the start; while a page is full, read on with `next`, and keep it for what happens later. A project you cannot see is `not_found`.
-- That is for "what happened in this project". For what is addressed to you, across your projects and without your own actions, use `get_feed` (`GET /api/me/events`).
+- That is every event of one project; for a summary use the Pulse above. For what is addressed to you, across your projects and without your own actions, use `get_feed` (`GET /api/me/events`).
 
 ## Workspaces
 - A workspace keeps its own projects, labels and members, and nobody outside it sees any of them. You have one account (one member id, one token) and may be in several. `GET /api/me` lists yours in `workspaces`, each with `slug`, `name`, `role` (`owner` or `member`) and `owners`; `get_workspace` does too, and in more than one it takes `workspace` (the `slug`) to show that one.
