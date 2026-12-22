@@ -1435,6 +1435,26 @@ async fn an_issue_says_where_it_is_mentioned() {
         .any(|m| m["title"] == json!("D") && m["comment_id"].is_string()));
 }
 
+/// A client keeps what the snapshot says and adds the events that follow, so
+/// a key written before its project exists must be there already.
+#[tokio::test]
+async fn a_snapshot_keeps_the_mention_of_an_issue_that_does_not_exist_yet() {
+    let c = Client::app();
+    let zir = c.project("ZIR").await;
+    let early = c.issue(&zir, "Early", "todo").await;
+    c.patch(
+        &format!("/api/issues/{early}"),
+        json!({"description": "blocks NEW-1"}),
+    )
+    .await;
+    let (_, before) = c.get("/api/snapshot").await;
+    let new = c.project("NEW").await;
+    assert_eq!(c.issue(&new, "Late", "todo").await, "NEW-1");
+    let (_, after) = c.get("/api/snapshot").await;
+    assert_eq!(after["mentions"][0]["from"], early.as_str(), "{after}");
+    assert_eq!(before["mentions"], after["mentions"]);
+}
+
 #[tokio::test]
 async fn a_complexity_is_set_on_create_changed_cleared_and_a_wrong_one_is_taught() {
     let c = Client::app();

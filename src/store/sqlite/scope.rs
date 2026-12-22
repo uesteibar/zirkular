@@ -370,7 +370,10 @@ pub fn snapshot_in(conn: &Connection, viewer: Viewer) -> Result<Snapshot> {
         .map(|l| l.name.clone())
         .collect();
     snapshot.members = members_in(conn, viewer)?;
-    snapshot.projects.retain(|p| !hidden.project(&p.id));
+    let (hidden_projects, projects): (Vec<_>, Vec<_>) = std::mem::take(&mut snapshot.projects)
+        .into_iter()
+        .partition(|p| hidden.project(&p.id));
+    snapshot.projects = projects;
     snapshot.epics.retain(|e| !hidden.project(&e.project_id));
     snapshot.issues.retain(|i| !hidden.project(&i.project_id));
     snapshot.comments.retain(|c| !hidden.issue(&c.issue_id));
@@ -380,7 +383,8 @@ pub fn snapshot_in(conn: &Connection, viewer: Viewer) -> Result<Snapshot> {
         .recurrences
         .retain(|r| !hidden.project(&r.project_id));
     // Links stay inside one project, so one end says where both are. A mention
-    // crosses projects: it is hidden when either end is.
+    // crosses projects: it is hidden when either end is. A key no project has
+    // yet stays, for a client that sees the project made later.
     snapshot.links.retain(|l| !hidden.project(&l.project_id));
     // What is left of `projects` is what the viewer sees.
     let place: HashMap<&str, &str> = snapshot
@@ -388,15 +392,14 @@ pub fn snapshot_in(conn: &Connection, viewer: Viewer) -> Result<Snapshot> {
         .iter()
         .map(|p| (p.id.as_str(), p.workspace_id.as_str()))
         .collect();
-    let seen: HashSet<(&str, &str)> = snapshot
-        .projects
+    let hidden_keys: HashSet<(&str, &str)> = hidden_projects
         .iter()
         .map(|p| (p.workspace_id.as_str(), p.key.as_str()))
         .collect();
     snapshot.mentions.retain(|m| {
         let to = m.to.rsplit_once('-').map(|(project, _)| project);
         match (place.get(m.from_id.project()), to) {
-            (Some(workspace), Some(project)) => seen.contains(&(*workspace, project)),
+            (Some(workspace), Some(project)) => !hidden_keys.contains(&(*workspace, project)),
             _ => false,
         }
     });
