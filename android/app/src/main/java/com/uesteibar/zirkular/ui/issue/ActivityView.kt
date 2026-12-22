@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,9 +41,9 @@ import com.uesteibar.zirkular.replica.Comment
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.dueLabel
 import com.uesteibar.zirkular.replica.mediaKind
-import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.components.COMMENT_LINES
 import com.uesteibar.zirkular.ui.components.Clamp
+import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.files.FileMedia
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
@@ -53,6 +54,8 @@ import com.uesteibar.zirkular.ui.markdown.Markdown
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val NO_CHANGES = "No changes"
 private const val FOLDED = "⋯"
@@ -172,7 +175,9 @@ private fun ChangeLine(item: ActivityItem.Line, ctx: IssueContext, names: Change
 @Composable
 private fun DescriptionDiff(from: String, to: String) {
     val c = Zk.colors
-    val rows = remember(from, to) { editDiff(from, to) }
+    // A big rewrite takes long to compare: not on the thread that draws.
+    val computed by produceState<List<DiffRow>?>(null, from, to) { value = withContext(Dispatchers.Default) { editDiff(from, to) } }
+    val rows = computed ?: return
     Column(Modifier.fillMaxWidth().padding(start = 30.dp, top = 4.dp)) {
         if (rows.isEmpty()) ZkText(NO_CHANGES, style = Zk.type.secondary, color = c.t4)
         rows.forEach { row ->
