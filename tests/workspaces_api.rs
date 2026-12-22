@@ -317,6 +317,40 @@ async fn an_accepted_invite_says_where_to_land_and_lists_the_persons_own_workspa
     );
 }
 
+#[tokio::test]
+async fn a_slug_the_app_uses_for_its_own_addresses_is_refused_and_skipped() {
+    let ada = ada().await;
+    ada.make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
+        .await;
+    let calls = [
+        (
+            "POST",
+            "/api/workspaces",
+            json!({"name": "In", "slug": "login"}),
+        ),
+        ("PATCH", "/api/workspaces/home", json!({"slug": "login"})),
+    ];
+    for (method, path, body) in calls {
+        let (status, refused) = ada.call(method, path, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method}: {refused}");
+        assert_eq!(
+            refused["error"]["message"],
+            "the slug login is reserved by the app: choose another"
+        );
+    }
+    assert_eq!(
+        all(&ada.read("/api/workspaces").await, "slug"),
+        ["home", "zirkular"]
+    );
+
+    // A person called like one gets the next free slug.
+    let login = ada.invite("zirkular", "Login").await;
+    assert_eq!(
+        all(&login.read("/api/workspaces").await, "slug"),
+        ["login-2", "zirkular"]
+    );
+}
+
 // ---- what waits in each workspace ----
 
 /// The kinds of events that can change the counts of `GET /api/me/workspaces`:

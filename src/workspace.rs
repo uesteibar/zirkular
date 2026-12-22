@@ -33,6 +33,24 @@ pub fn valid_slug(slug: &str) -> Result<()> {
     )))
 }
 
+/// The first segments of the web app's addresses that are not a workspace: the
+/// server's own paths, and the pages outside every workspace. The web router
+/// must match this list (`web/src/shell/workspaceSlug.ts`). Paths with a dot,
+/// like `llms.txt`, or of one character are not slugs to begin with.
+const RESERVED_SLUGS: [&str; 8] = [
+    "api", "assets", "demo", "icons", "invite", "login", "mcp", "signup",
+];
+
+/// A slug that is well formed may still be one the app needs for itself.
+pub fn unreserved_slug(slug: &str) -> Result<()> {
+    if RESERVED_SLUGS.contains(&slug) {
+        return Err(Error::Invalid(format!(
+            "the slug {slug} is reserved by the app: choose another"
+        )));
+    }
+    Ok(())
+}
+
 /// Used when a name has nothing a slug can be made of.
 const FALLBACK_SLUG: &str = "workspace";
 
@@ -62,7 +80,9 @@ fn cut(slug: &str, length: usize) -> &str {
 
 /// The slug of the workspace a new account gets, from the person's name: the
 /// base, else the base with the first number that is free (`ana`, `ana-2`).
+/// A reserved slug is never free.
 pub fn own_slug(name: &str, mut taken: impl FnMut(&str) -> bool) -> String {
+    let mut taken = |slug: &str| unreserved_slug(slug).is_err() || taken(slug);
     let base = slug_base(name);
     if !taken(&base) {
         return base;

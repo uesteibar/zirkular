@@ -282,7 +282,8 @@ Rules that no change may break. Each law has a property test in
     workspace itself is deleted (law 17). A human who
     gets an account with an invite or by signing up owns a workspace from the
     start: the one that invited them when it had no owner, else a new one,
-    with a slug no other has. An agent gets none.
+    with a slug no other has. An agent gets none. No workspace is made with, or
+    renamed to, a slug the web app uses for an address of its own.
 
 32. **Codes.** An invite or a connect code works once, in its time and while
     whoever made it is in its workspace, never while that one is deleted, and

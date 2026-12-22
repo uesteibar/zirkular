@@ -349,9 +349,10 @@ fn slug_taken(tx: &mut dyn Tx, now: i64, slug: &str) -> Result<bool> {
     Ok(has_it.is_some_and(|w| w.deleted_at.is_none_or(|at| restorable(at, now))))
 }
 
-/// A slug as it is given, when it is not taken.
+/// A slug as it is given, when it is neither reserved nor taken.
 fn free_slug(tx: &mut dyn Tx, now: i64, slug: &str) -> Result<String> {
     workspace::valid_slug(slug)?;
+    workspace::unreserved_slug(slug)?;
     if slug_taken(tx, now, slug)? {
         return Err(Error::Conflict(format!(
             "the slug {slug} is taken: choose another"

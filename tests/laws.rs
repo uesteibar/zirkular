@@ -6208,8 +6208,8 @@ const TOWN_START: [(&str, Kind); 5] = [
     ("Eve", Kind::Human),
     ("Kit", Kind::Agent),
 ];
-/// The slugs a workspace asks for: some are taken, one is malformed.
-const TOWN_SLUGS: [&str; 5] = ["zirkular", "home", "club", "Not A Slug", "attic"];
+/// The slugs a workspace asks for: some are taken, one is malformed, one is reserved.
+const TOWN_SLUGS: [&str; 6] = ["zirkular", "home", "club", "Not A Slug", "attic", "login"];
 /// Whoever arrives or signs up is called like a workspace may be.
 const TOWN_ARRIVAL: &str = "Attic";
 const TOWN_ARRIVAL_SLUG: &str = "attic";
@@ -6800,7 +6800,7 @@ impl Town {
     }
 
     fn slug_problem(&self, slug: &str) -> Option<&'static str> {
-        if slug.contains(' ') {
+        if slug.contains(' ') || slug == "login" {
             return Some("invalid");
         }
         self.slug_taken(slug).then_some("conflict")
