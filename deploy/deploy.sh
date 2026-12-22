@@ -39,7 +39,8 @@ ZIRKULAR_HOME="$home" "$bin" init >/dev/null
 install_unit
 systemctl --user enable "$name.service" >/dev/null 2>&1
 restart_service
-if [ "$route" = yes ] && [ -n "${ZK_ROUTE_CMD:-}" ]; then eval "$ZK_ROUTE_CMD" >/dev/null; fi
+# Not with the ship lock (fd 8): a route daemon the command starts would hold it forever.
+if [ "$route" = yes ] && [ -n "${ZK_ROUTE_CMD:-}" ]; then ( exec 8>&-; eval "$ZK_ROUTE_CMD" ) >/dev/null; fi
 
 if wait_healthy "$expected"; then
   echo "deployed $env: sha $expected healthy on 127.0.0.1:$port ($health_body)"

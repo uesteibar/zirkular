@@ -12,11 +12,50 @@
 #   ZK_ROUTE_CMD   optional command run after a prod or pre deploy to publish the port,
 #                  with $name and $port set (for example a reverse proxy or tunnel route).
 # Each service reads its public URL (ZIRKULAR_PUBLIC_URL) from ~/.config/zirkular/<name>.env.
+# ship.sh sets ZK_SKIP_DEPLOY_ENV (not exported): an `export` in the file would reach `just verify`.
 ZK_DEPLOY_ENV="${ZK_DEPLOY_ENV:-$HOME/.config/zirkular/deploy.env}"
+
+# One ship or rollback at a time on this host, whatever checkout it runs from. Set before the
+# operator file is read, so that ship (which skips it) and rollback always agree on the path.
+SHIP_LOCK="${ZK_SHIP_LOCK:-$HOME/.local/share/zirkular-ship.lock}"
+SHIP_LOCK_INFO="$SHIP_LOCK.info"
+
 # shellcheck disable=SC1090
-[ -f "$ZK_DEPLOY_ENV" ] && . "$ZK_DEPLOY_ENV"
+if [ "${ZK_SKIP_DEPLOY_ENV:-}" != 1 ] && [ -f "$ZK_DEPLOY_ENV" ]; then . "$ZK_DEPLOY_ENV"; fi
 
 HEALTH_WAIT_SECONDS="${ZK_HEALTH_WAIT:-20}"
+
+# Takes the ship lock on fd 8 and holds it until this shell and every child that inherited the fd
+# have exited (close it with `8>&-` for a child that may leave something running). flock has no
+# stale state to clean up after a kill. A held lock: `ship` waits, `rollback` refuses at once.
+#   lock_ship ship|rollback
+lock_ship() {
+  local what=$1 holder
+  mkdir -p "$(dirname "$SHIP_LOCK")"
+  exec 8>>"$SHIP_LOCK"
+  if ! flock -n 8; then
+    holder=$(cat "$SHIP_LOCK_INFO" 2>/dev/null) || holder="an unknown process"
+    if [ "$what" = rollback ]; then
+      {
+        echo "rollback refused, nothing changed: the ship lock is held by $holder."
+        echo "Wait for it, or \`kill $(sed -n 's/.*(pid \([0-9]*\),.*/\1/p' <<<"$holder")\` and run \`just rollback\` again."
+        echo "A deploy that already started keeps the lock until it ends, also after that kill (\`fuser -v $SHIP_LOCK\` shows it)."
+      } >&2
+      exit 1
+    fi
+    echo "waiting for the ship lock, held by $holder" >&2
+    flock 8
+    echo "got the ship lock" >&2
+  fi
+  echo "$what (pid $$, sha $(git rev-parse --short HEAD), started $(date -u +%Y-%m-%dT%H:%M:%SZ))" >"$SHIP_LOCK_INFO.new"
+  mv "$SHIP_LOCK_INFO.new" "$SHIP_LOCK_INFO"
+}
+
+# The SHA the environment's /api/health reports; empty when it gives no healthy answer.
+running_health_sha() {
+  curl -sf --max-time 2 "http://127.0.0.1:$port/api/health" 2>/dev/null \
+    | sed -n 's/.*"sha":"\([^"]*\)".*/\1/p' || true
+}
 
 load_env() {
   env="$1"
