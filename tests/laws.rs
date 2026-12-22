@@ -3433,7 +3433,7 @@ proptest! {
     #[test]
     fn law_17_restore(steps in steps()) {
         let mut failure: Option<String> = None;
-        run(&steps, |store, o| {
+        let store = run(&steps, |store, o| {
             if failure.is_none() {
                 if let Err(why) = restore_violation(store, o) {
                     failure = Some(format!("{why} after {:?}", o.step));
@@ -3441,6 +3441,41 @@ proptest! {
             }
         });
         prop_assert!(failure.is_none(), "{}", failure.unwrap_or_default());
+
+        // Restores are rare in the steps, and so is a text that names an issue:
+        // every issue left is named in another one, goes and comes back.
+        let world = store.snapshot().unwrap();
+        let now = clock_after(&steps);
+        for Issue { key, project_id, .. } in &world.issues {
+            let id = IssueId::new(project_id, key);
+            let run_as = |member: &str, command: Command| {
+                let actor = Actor::Member(member.into());
+                store.transact(&mut |tx| apply_in(tx, &actor, &command, now))
+            };
+            let naming = IssueDraft {
+                project_id: project_id.clone(),
+                title: "Names it".into(),
+                description: Some(format!("See {key}")),
+                ..IssueDraft::default()
+            };
+            // Nobody may when it is in the personal project of who left.
+            let Some(member) = world.members.iter().find(|m| {
+                run_as(&m.id, Command::CreateIssue(naming.clone())).is_ok()
+            }) else { continue };
+            let rows = || (
+                store.comments(&id).unwrap(),
+                store.issue_requests(&id).unwrap(),
+                store.issue_mentions(&id).unwrap(),
+            );
+            let had = rows();
+            for command in [
+                Command::DeleteIssue { key: key.clone() },
+                Command::RestoreIssue { key: key.clone() },
+            ] {
+                run_as(&member.id, command).unwrap();
+            }
+            prop_assert_eq!(rows(), had);
+        }
     }
 
     /// Law 19. Archiving an epic changes the epic only: its issues keep it and

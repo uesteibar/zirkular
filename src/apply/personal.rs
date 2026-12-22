@@ -159,11 +159,14 @@ fn check(tx: &mut dyn Tx, decision: &mut Decision) -> Result<()> {
         for field in TOLD_FIELDS {
             if let Some(Value::Array(told)) = event.payload.get_mut(field) {
                 let mut kept = vec![];
-                for member in std::mem::take(told) {
-                    if let Some(id) = member.as_str() {
-                        if member_sees(tx, &project, id)? {
-                            kept.push(member);
-                        }
+                for entry in std::mem::take(told) {
+                    // What a restored issue lists as `mentions` are issues.
+                    let stays = match entry.as_str() {
+                        Some(member) => member_sees(tx, &project, member)?,
+                        None => true,
+                    };
+                    if stays {
+                        kept.push(entry);
                     }
                 }
                 *told = kept;

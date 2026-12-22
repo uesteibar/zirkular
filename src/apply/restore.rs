@@ -443,6 +443,31 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_issue_is_named_again_by_the_texts_that_named_it() {
+        let team = Team::new();
+        let human = team.human();
+        let named = second_issue(&team);
+        let comment = Command::CreateComment {
+            attachments: vec![],
+            reply_to: None,
+            issue_key: team.issue.clone(),
+            body: format!("See {named}"),
+        };
+        team.run(&human, comment, T0).unwrap();
+        let id = team.store.id_of(&named);
+        let before = team.store.issue_mentions(&id).unwrap();
+        assert_eq!(before.len(), 1);
+
+        let key = named.clone();
+        team.run(&human, Command::DeleteIssue { key }, T0 + 1)
+            .unwrap();
+        team.run(&human, Command::RestoreIssue { key: named }, T0 + 2)
+            .unwrap();
+
+        assert_eq!(team.store.issue_mentions(&id).unwrap(), before);
+    }
+
+    #[test]
     fn only_the_human_who_answered_takes_the_answer_back_within_the_window() {
         let team = Team::new();
         let id = ask_bo(&team);
