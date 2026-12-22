@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { NavigatorBridge } from './shell/navigator'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { endDesktopNotifications, startDesktopNotifications } from './push/desktop'
 import { useSession } from './session'
 import { Invite } from './screens/Invite'
 import { SignIn, Signup } from './screens/Signup'
@@ -24,6 +25,10 @@ export function App() {
   useEffect(() => {
     void useSession.getState().boot()
   }, [])
+  useEffect(() => {
+    if (status === 'signed-in') return startDesktopNotifications()
+    if (status === 'signed-out') endDesktopNotifications()
+  }, [status])
   if (status === 'loading') return null
   return (
     <BrowserRouter>
