@@ -135,8 +135,8 @@ pub struct Up {
     /// When they were last shown anything, 0 if never.
     pub shown_at: i64,
     /// A `show` again for each issue up and shown after the given time, with
-    /// when it was, oldest first. It is what was last shown, less what has
-    /// closed since and the kinds now switched off; quiet hours silence it.
+    /// when it was, oldest first. It counts what is still open and wanted up
+    /// to what was last shown; quiet hours silence it.
     pub replay: Vec<(i64, Message)>,
 }
 

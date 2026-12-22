@@ -4680,6 +4680,8 @@ struct Pushes {
     due: BTreeMap<(String, String), BTreeSet<i64>>,
     /// The last message per human and issue.
     last: BTreeMap<(String, String), Message>,
+    /// The newest item the last `show` per human and issue was for.
+    shown: BTreeMap<(String, String), i64>,
 }
 
 impl Pushes {
@@ -4773,6 +4775,8 @@ impl Pushes {
                         return Err(format!("showed {member} their own doing on {issue}"));
                     }
                     self.due.remove(&pair);
+                    self.shown
+                        .insert(pair.clone(), items.last().map_or(0, |i| i.seq));
                 }
                 Message::Clear { .. } if !items.is_empty() => {
                     return Err(format!("cleared {issue} for {member} with {items:?} open"));
@@ -4800,23 +4804,23 @@ impl Pushes {
         }
         for (member, settings) in &humans {
             let held = quiet::holds(&settings.quiet, now);
-            self.reopened(store, member, held, now, |issue| {
-                wanted(member, issue).iter().any(|i| i.by != *member)
-            })?;
+            self.reopened(store, member, held, now, |issue| wanted(member, issue))?;
         }
         self.through = head;
         Ok(())
     }
 
-    /// What a stream opening now is told, against what the pushes left up.
-    /// `theirs` says whether someone else has something open on an issue.
+    /// What a stream opening now is told, against what the pushes left up:
+    /// every issue up, and a `show` for what is still open of what each last
+    /// showed. That can be less than the last push said, which quiet hours
+    /// keep from being updated. `wanted` is what is open on an issue.
     fn reopened(
         &self,
         store: &SqliteStore,
         member: &str,
         held: bool,
         now: i64,
-        theirs: impl Fn(&str) -> bool,
+        wanted: impl Fn(&str) -> Vec<Opened>,
     ) -> Result<(), String> {
         let told = notify::up(store, member, Some(0), now).unwrap();
         let listed: BTreeSet<&str> = told.issues.iter().map(|(_, issue)| issue.key()).collect();
@@ -4829,27 +4833,33 @@ impl Pushes {
         if listed != left.keys().copied().collect() {
             return Err(format!("told {member} {listed:?} are up, with {left:?}"));
         }
-        let mut again = BTreeSet::new();
+        let mut expected = BTreeMap::new();
+        for key in left.keys() {
+            let shown = self.shown[&(member.to_string(), key.to_string())];
+            let mut items = wanted(key);
+            items.retain(|item| item.seq <= shown);
+            if items.iter().any(|item| item.by != member) {
+                let tap = match items.last().and_then(|i| i.request.clone()) {
+                    Some(request) => Open::Request(request),
+                    None => Open::Issue(key.to_string()),
+                };
+                expected.insert(key.to_string(), (items.len(), tap, !held));
+            }
+        }
+        let mut again = BTreeMap::new();
         for (_, message) in &told.replay {
-            let key = message.issue().key();
-            let (Message::Show(show), Some(Message::Show(sent))) = (message, left.get(key)) else {
-                return Err(format!("replayed {message:?} to {member}, which is not up"));
+            let Message::Show(show) = message else {
+                return Err(format!("replayed {message:?} to {member}"));
             };
-            let same = (show.count, &show.open) == (sent.count, &sent.open);
-            if show.alert == held || show.count > sent.count || !(held || same) {
-                return Err(format!(
-                    "replayed {show:?} to {member}, having sent {sent:?}"
-                ));
-            }
-            if !theirs(key) {
-                return Err(format!("replayed to {member} their own doing on {key}"));
-            }
-            again.insert(key);
+            let told = (show.count, show.open.clone(), show.alert);
+            again.insert(show.issue.key().to_string(), told);
         }
-        match left.keys().find(|key| theirs(key) && !again.contains(*key)) {
-            Some(key) if !held => Err(format!("never replayed {key} to {member}")),
-            _ => Ok(()),
+        if again != expected {
+            return Err(format!(
+                "replayed {again:?} to {member}, with {expected:?} up"
+            ));
         }
+        Ok(())
     }
 }
 
