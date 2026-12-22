@@ -186,6 +186,8 @@ pub trait Store: Send + Sync + 'static {
     /// The last event the push notifier has read.
     fn push_cursor(&self) -> Result<i64>;
     fn push_issue(&self, member: &str, issue: &IssueId) -> Result<Option<PushIssue>>;
+    /// Every row the push notifier keeps for a member.
+    fn push_issues_of(&self, member: &str) -> Result<Vec<PushIssue>>;
     /// The push notifier's rows with something open.
     fn open_push_issues(&self) -> Result<Vec<PushIssue>>;
     /// Keeps the rows and moves the cursor to `cursor`, together.

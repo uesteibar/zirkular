@@ -808,6 +808,10 @@ impl Store for SqliteStore {
         push::issue(&self.conn(), member, issue)
     }
 
+    fn push_issues_of(&self, member: &str) -> Result<Vec<PushIssue>> {
+        push::issues_of(&self.conn(), member)
+    }
+
     fn open_push_issues(&self) -> Result<Vec<PushIssue>> {
         push::open_issues(&self.conn())
     }

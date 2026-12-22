@@ -128,6 +128,57 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
     Ok(out)
 }
 
+/// What a stream that opens tells a human.
+pub struct Up {
+    /// Every issue with a notification up, with its workspace's slug.
+    pub issues: Vec<(String, IssueId)>,
+    /// When they were last shown anything, 0 if never.
+    pub shown_at: i64,
+    /// A `show` again for each issue up and shown after the given time, with
+    /// when it was, oldest first. It is what was last shown, less what has
+    /// closed since and the kinds now switched off; quiet hours silence it.
+    pub replay: Vec<(i64, Message)>,
+}
+
+pub fn up(store: &dyn Store, member: &str, after: Option<i64>, now: i64) -> Result<Up> {
+    let mut up = Up {
+        issues: vec![],
+        shown_at: 0,
+        replay: vec![],
+    };
+    let mut humans = Humans::new(store);
+    let Some(settings) = humans.settings(member)? else {
+        return Ok(up);
+    };
+    let alert = !quiet::holds(&settings.quiet, now);
+    let through = store.push_cursor()?;
+    let mut rows = store.push_issues_of(member)?;
+    rows.sort_by_key(|row| row.shown_at);
+    for row in rows {
+        up.shown_at = up.shown_at.max(row.shown_at.unwrap_or(0));
+        if !row.showing {
+            continue;
+        }
+        // Nothing when they can no longer see it: its `clear` is on the way.
+        let mut items = store.open_items(member, &row.issue_id, through)?;
+        if items.is_empty() {
+            continue;
+        }
+        up.issues
+            .push((workspace_of(store, &row.issue_id)?, row.issue_id.clone()));
+        let since = |at: &i64| after.is_some_and(|after| *at > after);
+        let Some(at) = row.shown_at.filter(since) else {
+            continue;
+        };
+        items.retain(|item| item.seq <= row.shown_seq && wanted(&settings, &item.kind));
+        if from_others(&row, &items) {
+            let show = shown(store, &mut humans, &row.issue_id, &items, alert)?;
+            up.replay.push((at, Message::Show(show)));
+        }
+    }
+    Ok(up)
+}
+
 /// The projects these events transfer, each with the workspace it was in
 /// before them: what is up on a device names that one, and whoever lost the
 /// project is not told where it went.

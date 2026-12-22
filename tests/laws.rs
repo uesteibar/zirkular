@@ -3706,7 +3706,8 @@ proptest! {
 
     /// Law 28. Pushes: a push reaches a human only for what their Inbox or
     /// Needs you shows, one per issue; quiet hours hold it and never drop it;
-    /// once nothing is open on the issue, the last push there is a clear.
+    /// once nothing is open on the issue, the last push there is a clear. A
+    /// stream that opens is told what is up, and shown again only that.
     #[test]
     fn law_28_pushes(steps in steps()) {
         let mut pushes = Pushes::default();
@@ -4797,8 +4798,58 @@ impl Pushes {
                 return Err(format!("left {issue} up for {member} with nothing open"));
             }
         }
+        for (member, settings) in &humans {
+            let held = quiet::holds(&settings.quiet, now);
+            self.reopened(store, member, held, now, |issue| {
+                wanted(member, issue).iter().any(|i| i.by != *member)
+            })?;
+        }
         self.through = head;
         Ok(())
+    }
+
+    /// What a stream opening now is told, against what the pushes left up.
+    /// `theirs` says whether someone else has something open on an issue.
+    fn reopened(
+        &self,
+        store: &SqliteStore,
+        member: &str,
+        held: bool,
+        now: i64,
+        theirs: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let told = notify::up(store, member, Some(0), now).unwrap();
+        let listed: BTreeSet<&str> = told.issues.iter().map(|(_, issue)| issue.key()).collect();
+        let left: BTreeMap<&str, &Message> = self
+            .last
+            .iter()
+            .filter(|((of, _), m)| of == member && matches!(m, Message::Show(_)))
+            .map(|((_, issue), message)| (issue.as_str(), message))
+            .collect();
+        if listed != left.keys().copied().collect() {
+            return Err(format!("told {member} {listed:?} are up, with {left:?}"));
+        }
+        let mut again = BTreeSet::new();
+        for (_, message) in &told.replay {
+            let key = message.issue().key();
+            let (Message::Show(show), Some(Message::Show(sent))) = (message, left.get(key)) else {
+                return Err(format!("replayed {message:?} to {member}, which is not up"));
+            };
+            let same = (show.count, &show.open) == (sent.count, &sent.open);
+            if show.alert == held || show.count > sent.count || !(held || same) {
+                return Err(format!(
+                    "replayed {show:?} to {member}, having sent {sent:?}"
+                ));
+            }
+            if !theirs(key) {
+                return Err(format!("replayed to {member} their own doing on {key}"));
+            }
+            again.insert(key);
+        }
+        match left.keys().find(|key| theirs(key) && !again.contains(*key)) {
+            Some(key) if !held => Err(format!("never replayed {key} to {member}")),
+            _ => Ok(()),
+        }
     }
 }
 

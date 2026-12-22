@@ -238,6 +238,10 @@ Rules that no change may break. Each law has a property test in
     When its project goes to another workspace (law 34), whoever still sees the
     issue gets its push again, silent, with the new workspace; whoever does not
     gets the `clear`, which names only the workspace it left.
+    An app that pushes do not reach gets the same messages on a stream while it
+    is open, after first being told which issues have a notification up. It
+    resumes after a break with a `show` again for each of those shown since,
+    silent in quiet hours.
     The notifier reads the log after its own cursor, so a restart loses
     nothing it held. Push settings are a private event (as in law 25). Push
     subscriptions are kept beside the log, never in it.

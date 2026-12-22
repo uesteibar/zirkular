@@ -258,6 +258,14 @@ pub fn issue(conn: &Connection, member: &str, issue: &IssueId) -> Result<Option<
         .optional()?)
 }
 
+pub fn issues_of(conn: &Connection, member: &str) -> Result<Vec<PushIssue>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ISSUE_COLUMNS} FROM push_issues WHERE member_id = ?1 ORDER BY issue_id"
+    ))?;
+    let rows = stmt.query_map(params![member], issue_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn open_issues(conn: &Connection) -> Result<Vec<PushIssue>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {ISSUE_COLUMNS} FROM push_issues WHERE count > 0 ORDER BY member_id, issue_id"
