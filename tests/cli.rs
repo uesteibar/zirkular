@@ -1,6 +1,6 @@
 //! The operator CLI, run as a real process.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
@@ -243,4 +243,46 @@ fn version_prints_the_build_sha_without_touching_any_data() {
         zirkular::server::BUILD_SHA
     );
     assert!(!home.exists());
+}
+
+/// After a rollback and with two workspaces, only the operator knows where
+/// what the older binary made belongs, so the server must tell them.
+#[test]
+fn the_server_names_at_start_what_an_older_binary_left_in_no_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    assert!(zirkular(home.path(), &["init"], None).status.success());
+    rusqlite::Connection::open(home.path().join("zirkular.db"))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO workspaces (id, name, slug, created_at) VALUES ('w_2', 'Home', 'home', 9);
+             INSERT INTO events (at, actor, kind, payload)
+               VALUES (9, 'system', 'label.created', '{\"name\":\"adrift\"}');
+             INSERT INTO labels (name, created_at) VALUES ('adrift', 9);",
+        )
+        .unwrap();
+
+    let mut server = Command::new(env!("CARGO_BIN_EXE_zirkular"))
+        .arg("--home")
+        .arg(home.path())
+        .args(["serve", "--port", "0"])
+        .env_remove("RUST_LOG")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut before_listening: Vec<String> = Vec::new();
+    for line in BufReader::new(server.stdout.take().unwrap()).lines() {
+        let line = line.unwrap();
+        if line.starts_with("listening") {
+            break;
+        }
+        before_listening.push(line);
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+
+    let [warning] = before_listening.as_slice() else {
+        panic!("not one warning: {before_listening:?}");
+    };
+    assert!(warning.contains("WARN"), "{warning}");
+    assert!(warning.contains("labels adrift"), "{warning}");
 }

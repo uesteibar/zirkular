@@ -211,6 +211,13 @@ fn init(home: &Path) -> Result<()> {
 }
 
 fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
+    // First: opening the store may have something to tell the operator.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "zirkular=info,warn".into()),
+        )
+        .init();
     let store: Arc<dyn Store> = Arc::new(open_existing(home)?);
     let max_bytes = crate::issue_files::max_bytes_from(
         std::env::var(crate::issue_files::MAX_BYTES_ENV)
@@ -225,12 +232,6 @@ fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
     let state = crate::server::AppState::with_issue_files(store, files)
         .with_push(push)
         .with_fetch(fetch_policy());
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "zirkular=info,warn".into()),
-        )
-        .init();
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| Error::Internal(format!("cannot start runtime: {e}")))?;
     runtime.block_on(async {
