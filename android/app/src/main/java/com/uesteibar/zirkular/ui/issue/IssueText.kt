@@ -11,6 +11,9 @@ private const val HOUR = 60 * MINUTE
 private const val DAY = 24 * HOUR
 private const val WEEK = 7 * DAY
 
+/** Keeps two words on one line. */
+internal const val NBSP = "\u00A0"
+
 /** Compact age: now, 5m, 3h, 2d, 1w. */
 fun rel(at: Long, now: Long): String {
     val ms = maxOf(0L, now - at)

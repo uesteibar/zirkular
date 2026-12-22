@@ -65,11 +65,11 @@ class RequestStandTest {
     fun `a card says who asks whom, and how many when they were asked together`() {
         val one = request(AgentRequest.PENDING)
         assertEquals("Member a1 asks Member u1", askParts(listOf(one), names).sentence())
-        assertEquals("Member a1 asks Member u1 · 2 requests", askParts(listOf(one, one.copy(id = "r2")), names).sentence())
+        assertEquals("Member a1 asks Member u1 · 2\u00A0requests", askParts(listOf(one, one.copy(id = "r2")), names).sentence())
         val two = listOf(one, one.copy(id = "r2", from = "a2"), one.copy(id = "r3"))
-        assertEquals("Member a1 and Member a2 ask Member u1 · 3 requests", askParts(two, names).sentence())
+        assertEquals("Member a1 and Member a2 ask Member u1 · 3\u00A0requests", askParts(two, names).sentence())
         val three = two + one.copy(id = "r4", from = "a3")
-        assertEquals("Member a1, Member a2 and Member a3 ask Member u1 · 4 requests", askParts(three, names).sentence())
+        assertEquals("Member a1, Member a2 and Member a3 ask Member u1 · 4\u00A0requests", askParts(three, names).sentence())
     }
 
     @Test
