@@ -360,6 +360,17 @@ Rules that no change may break. Each law has a property test in
     that has none, is refused, for humans and agents alike (law 7). A refused
     write changes nothing.
 
+39. **Live streams.** A live stream (the sync stream, and the notification
+    stream of law 28) lasts no longer than the sign-in that opened it. Signing
+    out, a session expiring, revoking a device and ending an account (which is
+    what revokes an agent's token) end it within about a second, and nothing
+    written after the sign-in ended is ever sent on it, also while it replays a
+    long log. What was written before may still arrive. A stream that stays
+    signed in misses nothing, and leaving a workspace does not end it. This
+    law has no property test: what gets written makes no difference to it, so
+    its tests go through each way a sign-in ends, over HTTP (`tests/sync.rs`,
+    `tests/push_api/stream.rs`).
+
 ## Reads that fold the log
 
 The laws above are about the log and the store, which stay raw. Two reads fold
