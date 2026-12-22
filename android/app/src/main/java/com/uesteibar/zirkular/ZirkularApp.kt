@@ -81,7 +81,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     /** The stream said the member's workspaces may be others now. Conflated: one question answers a burst. */
     private val accountChanges = Channel<Unit>(Channel.CONFLATED)
 
-    val writes: ReplicaWrites by lazy { ReplicaWrites(replica, sessions.api) }
+    val writes: ReplicaWrites by lazy { ReplicaWrites(replica, sessions.api, waiting) }
 
     /** How much waits in each workspace: the switcher and its indicator read it. */
     val waiting: WaitingStore by lazy { WaitingStore(sessions.api::workspacesWaiting, scope) }

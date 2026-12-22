@@ -5,6 +5,7 @@ import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.inbox.InboxReceiptData
 import com.uesteibar.zirkular.ui.inbox.offersUndo
@@ -74,13 +75,13 @@ class HeldAnswerTest {
     private fun reply(body: String) =
         server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build())
 
-    private fun makeStore(scope: CoroutineScope, heldSettleMs: Long? = null): ReplicaStore {
+    private fun makeStore(scope: CoroutineScope, heldSettleMs: Long? = null, others: List<AgentRequest> = emptyList()): ReplicaStore {
         val initial = Replica(
             seq = 10,
             members = mapOf(ada.id to ada, bot.id to bot),
             projects = mapOf(project.id to project),
             issues = mapOf(issue.key to issue),
-            requests = listOf("r_1", "r_2", "r_3").associateWith { asked.copy(id = it) },
+            requests = listOf("r_1", "r_2", "r_3").associateWith { asked.copy(id = it) } + others.associateBy { it.id },
         )
         val backend = object : ReplicaBackend {
             override suspend fun snapshot(credentials: Credentials) = Snapshot(seq = initial.seq)
@@ -166,6 +167,37 @@ class HeldAnswerTest {
         runCurrent()
         assertEquals(AgentRequest.ANSWERED, store.state.value.base.requests["r_1"]?.state)
         assertTrue(store.state.value.overlays.isEmpty())
+    }
+
+    @Test
+    fun whatCountsTheRequestsHearsOfMyHeldAnswersAndOfTheOnesThatCameToNothing() = runTest {
+        val held = mutableMapOf<String, String>()
+        val counts = object : HeldAnswers {
+            override fun answerHeld(request: String, workspace: String) { held[request] = workspace }
+            override fun answerTakenBack(request: String) { held -= request }
+        }
+        val work = Workspace("w_work", "work", "Work")
+        val store = makeStore(backgroundScope, others = listOf(asked.copy(id = "r_bot", to = bot.id)))
+        store.start(session.copy(workspaces = listOf(work), recent = listOf(work.id)))
+        runCurrent()
+        val writes = ReplicaWrites(store, api, counts)
+
+        reply("$pendingJson,\"held_until\":16000}")
+        writes.answerRequest("r_1", draft, hold = true)
+        assertEquals(mapOf("r_1" to "work"), held)
+
+        reply(pendingJson + "}")
+        writes.reopenRequest("r_1")
+        assertEquals(emptyMap<String, String>(), held)
+
+        server.enqueue(MockResponse.Builder().code(409).body("{}").build())
+        assertTrue(writes.answerRequest("r_2", draft, hold = true) is WriteResult.Refused)
+        assertEquals(emptyMap<String, String>(), held)
+
+        // Asked of someone else: it was never in my count.
+        reply(pendingJson.replace("r_1", "r_bot") + ",\"held_until\":16000}")
+        writes.answerRequest("r_bot", draft, hold = true)
+        assertEquals(emptyMap<String, String>(), held)
     }
 
     @Test

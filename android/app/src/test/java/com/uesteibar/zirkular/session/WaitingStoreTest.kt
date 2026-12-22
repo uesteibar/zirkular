@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -45,8 +47,10 @@ class WaitingStoreTest {
         runCurrent()
     }
 
-    private fun event(kind: String, workspace: String?) =
-        LogEvent(seq = 1, at = 1, actor = "bot", kind = kind, workspace = workspace)
+    private fun event(kind: String, workspace: String?, id: String = "") =
+        LogEvent(seq = 1, at = 1, actor = "bot", kind = kind, workspace = workspace, payload = buildJsonObject { put("id", id) })
+
+    private fun WaitingStore.elsewhere() = elsewhere(state.value, sessions.value?.workspace).map { it.slug to it.count }
 
     @Test
     fun `a request in another workspace is counted once a burst is over`() = runTest {
@@ -86,6 +90,45 @@ class WaitingStoreTest {
         answer = { counts(home = 4, work = 1) }
         settle()
         assertEquals(listOf("home" to 4), elsewhere(store.state.value, work).map { it.slug to it.count })
+    }
+
+    @Test
+    fun `an answer the server still holds is not counted, until the log has it`() = runTest {
+        sessions.value = session.opening(work)
+        val store = store()
+        // One request waits there, and it is the one just answered.
+        answer = { counts(home = 0, work = 2) }
+
+        store.answerHeld("r1", "work")
+        sessions.value = session.opening(home)
+        settle()
+        assertEquals(listOf("work" to 1), store.elsewhere())
+
+        // The log has it, and another request came in.
+        events.emit(listOf(event(Kind.REQUEST_ANSWERED, "work", id = "r1")))
+        settle()
+        assertEquals(listOf("work" to 2), store.elsewhere())
+    }
+
+    @Test
+    fun `an answer taken back counts again, and so does one the log never told of`() = runTest {
+        answer = { counts(home = 0, work = 2) }
+        val store = store()
+
+        val ends = listOf<suspend () -> Unit>(
+            { store.answerTakenBack("r1") },
+            { advanceTimeBy(HELD_ANSWER_MS + 1) },
+        )
+        for (end in ends) {
+            store.answerHeld("r1", "work")
+            events.emit(listOf(event(Kind.COMMENT_CREATED, "work")))
+            settle()
+            assertEquals(listOf("work" to 1), store.elsewhere())
+
+            end()
+            settle()
+            assertEquals(listOf("work" to 2), store.elsewhere())
+        }
     }
 
     @Test

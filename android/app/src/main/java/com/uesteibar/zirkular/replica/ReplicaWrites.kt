@@ -56,8 +56,19 @@ const val UNDO_WINDOW_MS = 5_000L
 /** How long an Undo waits for the local copy of a held answer to go. */
 private const val HELD_RELEASE_MS = 1_000L
 
-private fun LogEvent.answers(id: String): Boolean =
-    kind == Kind.REQUEST_ANSWERED && fields["id"]?.jsonPrimitive?.contentOrNull == id
+/** On an event of a request: which one. */
+internal val LogEvent.requestId: String get() = fields["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+private fun LogEvent.answers(id: String): Boolean = kind == Kind.REQUEST_ANSWERED && requestId == id
+
+/** Hears of my answers that the server holds for the Undo: until it writes one, it still counts the request as pending. */
+interface HeldAnswers {
+    /** An answer went out in the workspace with this slug. */
+    fun answerHeld(request: String, workspace: String)
+
+    /** It did not reach the server, or the Undo took it back. */
+    fun answerTakenBack(request: String)
+}
 
 /**
  * Optimistic write facade over [ReplicaStore] and [ZirkularApi].
@@ -68,6 +79,7 @@ private fun LogEvent.answers(id: String): Boolean =
 class ReplicaWrites(
     private val store: ReplicaStore,
     private val api: ZirkularApi,
+    private val held: HeldAnswers? = null,
 ) {
     private val localIds = AtomicLong(0)
 
@@ -278,6 +290,8 @@ class ReplicaWrites(
                 WrittenOutcome(changed.request, changed.events)
             }
         }
+        val workspace = store.activeSession()?.workspace?.slug
+        if (request?.to == actorId() && workspace != null) held?.answerHeld(id, workspace)
         val takenBack = CompletableDeferred<Unit>()
         heldAnswers[id] = takenBack
         // However the wait ends (the log has it, Undo, the timeout, cancellation), the entry goes with it.
@@ -300,10 +314,12 @@ class ReplicaWrites(
             }
         } catch (e: Throwable) {
             forget()
+            held?.answerTakenBack(id)
             throw e
         }
         // Refused, or accepted with no local copy to wait with: nothing will settle it.
         if (res is WriteResult.Refused || local.isEmpty()) forget()
+        if (res is WriteResult.Refused) held?.answerTakenBack(id)
         return res
     }
 
@@ -319,6 +335,7 @@ class ReplicaWrites(
         }
         return store.commit(local) { creds ->
             val changed = api.reopenRequest(creds, id)
+            held?.answerTakenBack(id)
             // A held answer was dropped on the server: its local answer goes too, before this write's own
             // overlay does, so the request never flashes answered on its way back to pending.
             heldAnswers.remove(id)?.let { held ->
