@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.uesteibar.zirkular.push.PushHub
 import com.uesteibar.zirkular.replica.ApiReplicaBackend
+import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.FileReplicaCache
 import com.uesteibar.zirkular.replica.OkHttpSyncStream
 import com.uesteibar.zirkular.replica.ReplicaStore
@@ -21,6 +22,7 @@ import com.uesteibar.zirkular.session.LayoutStore
 import com.uesteibar.zirkular.session.SessionRepository
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.session.SessionStore
+import com.uesteibar.zirkular.session.WaitingStore
 import com.uesteibar.zirkular.session.layoutPrefKey
 import com.uesteibar.zirkular.session.sanitizeLayoutForPage
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
@@ -32,6 +34,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
@@ -76,6 +79,9 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     private val accountChanges = Channel<Unit>(Channel.CONFLATED)
 
     val writes: ReplicaWrites by lazy { ReplicaWrites(replica, sessions.api) }
+
+    /** How much waits in each workspace: the switcher and its indicator read it. */
+    val waiting: WaitingStore by lazy { WaitingStore(sessions.api::workspacesWaiting, scope) }
 
     val layoutStore: LayoutStore by lazy {
         val data = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) {
@@ -123,6 +129,11 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         push.initFirebase()
         scope.launch { sessions.start() }
         scope.launch { for (change in accountChanges) sessions.refresh() }
+        waiting.follow(
+            sessions = sessions.state.map { (it as? SessionState.SignedIn)?.session },
+            live = replica.state.map { it.connection == ConnectionState.Live },
+            events = replica.allEvents,
+        )
         scope.launch {
             sessions.state.collect { state ->
                 when (state) {
