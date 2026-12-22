@@ -33,6 +33,10 @@ fun groupId(issueKey: String, olderFirstId: String? = null): String =
 fun groupIssueKey(id: String): String? =
     if (id.startsWith(GROUP_PREFIX)) id.removePrefix(GROUP_PREFIX).substringBefore(OLDER_SEPARATOR) else null
 
+/** Who a request page says was asked: the reader, or the other member's short name. */
+fun askedWho(request: AgentRequest, meId: String, shortName: (String) -> String?): String =
+    if (request.to == meId) "you" else shortName(request.to) ?: "someone else"
+
 private val byAsked = Comparator<AgentRequest> { a, b -> a.createdAt.compareTo(b.createdAt) }
 private fun answeredAt(r: AgentRequest): Long = r.answer?.at ?: 0L
 private fun endsAt(r: AgentRequest): Long = if (r.state == AgentRequest.PENDING) Long.MAX_VALUE else answeredAt(r)

@@ -52,6 +52,15 @@ class RequestGroupsTest {
     )
 
     @Test
+    fun askedSaysWhoTheRequestWasAddressedTo() {
+        val names = mapOf("colleague" to "Fern")
+        fun who(to: String) = askedWho(req("a", "ZIR-1", to = to), me) { names[it] }
+        assertEquals("you", who(me))
+        assertEquals("Fern", who("colleague"))
+        assertEquals("someone else", who("gone"))
+    }
+
+    @Test
     fun keepsOnePendingRequestAsPlainRow() {
         val (pending, _) = groupInbox(listOf(req("a", "ZIR-1")), me)
         assertEquals(1, pending.size)

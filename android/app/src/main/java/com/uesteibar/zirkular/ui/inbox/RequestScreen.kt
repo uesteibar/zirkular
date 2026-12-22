@@ -360,8 +360,9 @@ private fun SingleRequestPage(
                         ZkAvatar(asker, size = 20.dp)
                     }
                     val verb = if (request.state == AgentRequest.PENDING) "asks" else "asked"
+                    val who = askedWho(request, meId) { r.members[it]?.short }
                     ZkText(
-                        "$askerShort $verb you · ${relTimeLong(request.createdAt, now)}",
+                        "$askerShort $verb $who · ${relTimeLong(request.createdAt, now)}",
                         style = Zk.type.secondary,
                         color = c.t3,
                         maxLines = 2,
