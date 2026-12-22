@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Isolated test for the ship lock (deploy/ship.sh, rollback.sh, lib.sh): fake HOME, a temp repo
-# with a bare origin holding copies of the real scripts, and stubs for everything that would touch
-# the host. Guards are on. Never touches this host, its services or the real lock.
+# Isolated test for the ship lock (deploy/ship.sh, rollback.sh, pre.sh, lib.sh): fake HOME, a temp
+# repo with a bare origin holding copies of the real scripts and justfile, and stubs for everything
+# that would touch the host. Guards are on. Never touches this host, its services or the real lock.
 #   deploy/test_ship.sh [case...]     (default: every case)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(pwd)"
 # This test runs inside `just verify`, inside a real ship that holds the real lock.
 unset ZK_SHIP_LOCK ZK_SHIP_TARGET ZK_SHIP_SKIP_GUARDS ZK_DEPLOY_ENV ZK_TEST_HOME
-unset ZK_ROUTE_CMD ZK_HEALTH_WAIT ZK_EXPECT_SHA
+unset ZK_ROUTE_CMD ZK_HEALTH_WAIT ZK_EXPECT_SHA ZK_SKIP_DEPLOY_ENV
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE XDG_CONFIG_HOME
 real_git="$(command -v git)"
+# `just` is stubbed below; the real one runs the recipes of the test repo's copy of the justfile.
+real_just="$(command -v just)" || { echo "test_ship.sh needs just" >&2; exit 1; }
 tmp="$(mktemp -d)"
 export HOME="$tmp/home" ZK_T="$tmp" REAL_GIT="$real_git"
 export PATH="$tmp/stubs:$PATH"
@@ -26,6 +28,8 @@ cleanup() {
   if [ -f "$tmp/lingering" ]; then
     while read -r pid; do kill "$pid" 2>/dev/null || true; done <"$tmp/lingering"
   fi
+  # A script under a recipe is not a child of this shell: stop whatever still has the fake lock open.
+  [ ! -e "$lock" ] || fuser -k "$lock" >/dev/null 2>&1 || true
   wait 2>/dev/null || true
   rm -rf "${tmp:?}"
   return "$rc"
@@ -93,8 +97,20 @@ stub "$tmp/stubs/just" <<'EOF'
 #!/usr/bin/env bash
 . stub-lib
 event "$1"
+[ -z "${ZK_FROM_DEPLOY_ENV:-}" ] || event "deploy-env-reached-$1"
 linger
 hold "$1.${SHIP_ID:-0}"
+EOF
+
+# The `build` recipe itself, for when the justfile runs it and not the stub above.
+stub "$tmp/stubs/npm" <<'EOF'
+#!/usr/bin/env bash
+EOF
+stub "$tmp/stubs/cargo" <<'EOF'
+#!/usr/bin/env bash
+. stub-lib
+event build
+hold "build.${SHIP_ID:-0}"
 EOF
 
 # The target answers /api/health once something was deployed to it.
@@ -130,17 +146,23 @@ EOF
 # ---- the repo ship runs from ----------------------------------------------------------------
 git init -q --bare "$tmp/origin.git"
 git clone -q "$tmp/origin.git" "$tmp/a" 2>/dev/null
-mkdir -p "$tmp/a/deploy"
-cp "$root/deploy/ship.sh" "$root/deploy/lib.sh" "$root/deploy/rollback.sh" "$tmp/a/deploy/"
+mkdir -p "$tmp/a/deploy" "$tmp/a/web"
+touch "$tmp/a/web/.keep" # the `build` recipe starts with `cd web`
+cp "$root/justfile" "$tmp/a/"
+cp "$root/deploy/ship.sh" "$root/deploy/lib.sh" "$root/deploy/rollback.sh" "$root/deploy/pre.sh" \
+  "$tmp/a/deploy/"
 
 stub "$tmp/a/deploy/pre-reset.sh" <<'EOF'
 #!/usr/bin/env bash
 . stub-lib
+[ -z "${ZK_SKIP_DEPLOY_ENV:-}" ] || event deploy-env-skipped
 event pre-reset
+hold "pre-reset.${SHIP_ID:-0}"
 EOF
 stub "$tmp/a/deploy/deploy.sh" <<'EOF'
 #!/usr/bin/env bash
 . stub-lib
+[ -z "${ZK_SKIP_DEPLOY_ENV:-}" ] || event deploy-env-skipped
 event "deploy-$1"
 hold "deploy-$1.${SHIP_ID:-0}"
 sha=$(git rev-parse --short HEAD)
@@ -162,6 +184,7 @@ git clone -q "$tmp/origin.git" "$tmp/b"
 # ---- helpers --------------------------------------------------------------------------------
 reset() {
   rm -f "$tmp"/out.* "$tmp"/gate.* "$tmp"/at.* "$tmp"/open.* "$tmp"/running.* "$tmp/no-health" "$tmp/linger"
+  rm -f "$HOME/.config/zirkular/deploy.env"
   : >"$tmp/events"
   git -C "$tmp/a" pull -q origin main
   git -C "$tmp/b" pull -q origin main
@@ -177,16 +200,27 @@ ship() { # ship <id> <checkout>: in the background, output in $tmp/out.<id>
   pid_of[$1]=$!
   spawned+=("$!")
 }
+recipe() { # recipe <id> <name>: `just <name>` in checkout a, in the background like ship
+  SHIP_ID=$1 "$real_just" --justfile "$tmp/a/justfile" --working-directory "$tmp/a" "$2" \
+    >"$tmp/out.$1" 2>&1 &
+  pid_of[$1]=$!
+  spawned+=("$!")
+}
 status=0
-ended() { # ended <id>: wait for that ship and set $status
-  wait_for "ship $1 to exit" gone "${pid_of[$1]}"
+ended() { # ended <id>: wait for that ship or recipe and set $status
+  wait_for "run $1 to exit" gone "${pid_of[$1]}"
   status=0
   wait "${pid_of[$1]}" || status=$?
 }
-succeeded() { ended "$1"; assert_eq "$status" 0 "exit status of ship $1"; }
+succeeded() { ended "$1"; assert_eq "$status" 0 "exit status of run $1"; }
 waiting() { wait_for "ship $1 to say it waits for the lock" grep -q "waiting for the ship lock" "$tmp/out.$1"; }
 count() { grep -c "^$1 " "$tmp/events" || true; }
 sha_of() { git -C "$tmp/$1" rev-parse --short HEAD; }
+holder_pid() { # holder_pid <recipe>: the pid the lock names for it
+  grep -s "^$1 (pid " "$lock.info" | sed 's/.*(pid \([0-9]*\),.*/\1/' | grep . \
+    || fail "$1 did not take the ship lock"
+}
+events_of() { awk -v id="$1" '$NF == id { printf "%s%s", sep, $1; sep = " " }' "$tmp/events"; }
 
 # ---- cases ----------------------------------------------------------------------------------
 
@@ -363,6 +397,108 @@ case_ship_waits_for_a_rollback() {
   succeeded 1
 }
 
+case_pre_recipes_refuse_while_shipping() {
+  reset
+  gate verify.1
+  ship 1 a
+  at_gate verify.1
+  local name id=2
+  for name in deploy-pre pre-reset; do
+    recipe "$id" "$name"
+    ended "$id"
+    assert_eq "$status" 1 "$name refuses at once"
+    assert_has "$tmp/out.$id" "$name refused, nothing changed" "and says which command"
+    assert_has "$tmp/out.$id" "ship (pid ${pid_of[1]}, sha $(sha_of a)," "naming the holder"
+    assert_has "$tmp/out.$id" "kill ${pid_of[1]}" "and how to stop it"
+    assert_has "$tmp/out.$id" "run \`just $name\` again" "and what to run then"
+    assert_lacks "$tmp/out.$id" "rollback" "without speaking of another command"
+    assert_eq "$(events_of "$id")" "" "$name builds, deploys and resets nothing"
+    id=$((id + 1))
+  done
+  open_gate verify.1
+  succeeded 1
+  recipe 4 deploy-pre
+  succeeded 4
+  assert_eq "$(events_of 4)" "build deploy-pre deployed-pre" "with the lock free it builds, then deploys"
+  recipe 5 pre-reset
+  succeeded 5
+  assert_eq "$(events_of 5)" "pre-reset" "with the lock free it resets"
+}
+
+# While a `deploy-pre` builds or a `pre-reset` resets: a rollback refuses, a ship waits.
+holds_off_rollback_and_ship() { # holds_off_rollback_and_ship <recipe> <gate> <its events>
+  local name=$1 at=$2 events=$3 holder
+  reset
+  installed new1 old1
+  gate "$at"
+  recipe 1 "$name"
+  at_gate "$at"
+  holder=$(holder_pid "$name")
+  roll
+  assert_eq "$code" 1 "rollback refuses during $name"
+  assert_has "$tmp/out.rollback" "rollback refused" "and says so"
+  assert_has "$tmp/out.rollback" "$name (pid $holder, sha $(sha_of a)," "naming the holder"
+  assert_has "$tmp/out.rollback" "run \`just rollback\` again" "and what to run then"
+  ship 2 a
+  waiting 2
+  assert_has "$tmp/out.2" "held by $name (pid $holder," "the ship names the $name"
+  assert_eq "$(events_of 2)" "" "and does nothing yet"
+  open_gate "$at"
+  succeeded 1
+  succeeded 2
+  assert_eq "$(events_of 1)" "$events" "$name finished"
+  assert_eq "$(awk '{printf "%s", $NF}' "$tmp/events" | tr -s 12)" 12 "the whole $name, then the ship"
+}
+
+case_ship_waits_for_a_deploy_pre() {
+  holds_off_rollback_and_ship deploy-pre build.1 "build deploy-pre deployed-pre"
+}
+
+case_ship_waits_for_a_pre_reset() {
+  holds_off_rollback_and_ship pre-reset pre-reset.1 "pre-reset"
+}
+
+case_build_child_does_not_keep_the_lock() {
+  reset
+  touch "$tmp/linger" # the build leaves a child behind
+  recipe 1 deploy-pre
+  succeeded 1
+  rm "$tmp/linger"
+  lock_free || fail "a child of the build keeps the lock: $(fuser -v "$lock" 2>&1 || true)"
+}
+
+# The script is killed, its deploy or reset lives on: that still changes pre, so a ship waits.
+orphan_keeps_the_lock() { # orphan_keeps_the_lock <recipe> <gate>
+  reset
+  gate "$2"
+  recipe 1 "$1"
+  at_gate "$2"
+  local holder
+  holder=$(holder_pid "$1")
+  kill "$holder"
+  ended 1
+  ship 2 a
+  waiting 2
+  assert_eq "$(events_of 2)" "" "nothing starts while the orphan of $1 runs"
+  open_gate "$2"
+  succeeded 2
+}
+
+case_orphaned_deploy_pre_keeps_the_lock() { orphan_keeps_the_lock deploy-pre deploy-pre.1; }
+
+case_orphaned_pre_reset_keeps_the_lock() { orphan_keeps_the_lock pre-reset pre-reset.1; }
+
+# An `export` in deploy.env is for the route commands, not for the build.
+case_deploy_env_does_not_reach_the_build() {
+  reset
+  mkdir -p "$HOME/.config/zirkular"
+  echo 'export ZK_FROM_DEPLOY_ENV=1' >"$HOME/.config/zirkular/deploy.env"
+  recipe 1 deploy-pre
+  succeeded 1
+  assert_eq "$(events_of 1)" "build deploy-pre deployed-pre" \
+    "nothing from deploy.env in the build, and deploy.sh is left to read the file itself"
+}
+
 cases=("$@")
 [ "${#cases[@]}" -gt 0 ] || cases=(
   second_ship_waits
@@ -375,6 +511,13 @@ cases=("$@")
   orphaned_deploy_keeps_the_lock
   rollback_refuses_while_shipping
   ship_waits_for_a_rollback
+  pre_recipes_refuse_while_shipping
+  ship_waits_for_a_deploy_pre
+  ship_waits_for_a_pre_reset
+  build_child_does_not_keep_the_lock
+  orphaned_deploy_pre_keeps_the_lock
+  orphaned_pre_reset_keeps_the_lock
+  deploy_env_does_not_reach_the_build
 )
 for c in "${cases[@]}"; do "case_$c"; done
 echo "ship tests: ok"

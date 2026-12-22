@@ -50,13 +50,13 @@ ship:
 rollback env="prod":
     deploy/rollback.sh {{env}}
 
-# Deploy the current checkout to pre (dev, volatile data)
-deploy-pre: build
-    deploy/deploy.sh pre
+# Build and deploy the current checkout to pre (dev, volatile data); refuses while the ship lock is held
+deploy-pre:
+    deploy/pre.sh deploy
 
-# Replace the pre database with a copy of prod (drops sessions, tokens, codes)
+# Replace the pre database with a copy of prod (drops sessions, tokens, codes); refuses while the ship lock is held
 pre-reset:
-    deploy/pre-reset.sh
+    deploy/pre.sh reset
 
 # Run a PR or branch (default: this checkout as it is) as its own instance with a copy of prod data; --fresh recopies it
 [positional-arguments]
