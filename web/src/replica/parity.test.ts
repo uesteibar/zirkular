@@ -21,7 +21,7 @@ const EXPECTED = 'expected.json'
 const WRITE = process.env.ZK_PARITY_WRITE === '1'
 
 /** Fields of a snapshot row the server computes at read time and neither replica keeps. */
-const READ_TIME_ONLY = new Set(['stale'])
+const READ_TIME_ONLY = new Set(['stale', 'workspace'])
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 

@@ -180,7 +180,7 @@ def options(*labels: str) -> list:
     return [{"label": label} for label in labels]
 
 
-def story(base: str, ada: Client) -> None:
+def story(base: str, ada: Client, operator: list) -> None:
     """Every event kind at least once, as people and agents would write them. Ada is the viewer."""
     bo = join_human(base, ada, BO)
     forge = connect_agent(base, ada, "Forge", "orbit")
@@ -193,6 +193,8 @@ def story(base: str, ada: Client) -> None:
     bo.patch(f"/api/members/{bo.id}", {"avatar_image": None})
     quill.patch(f"/api/members/{quill.id}", {"name": "Quill II", "short": "Q2", "avatar": "star"})
     ada.post(f"/api/members/{drift.id}/revoke")
+    # Only the operator of the server ends an account.
+    subprocess.run([*operator, "end-account", drift.id], check=True, stdout=subprocess.DEVNULL)
 
     # Projects, epics, labels.
     orbit = ada.post("/api/projects", {"key": "ORB", "name": "Orbit"})["project"]["id"]
@@ -224,7 +226,7 @@ def story(base: str, ada: Client) -> None:
     cables = issue(bo, orbit, "Route the cables", description=f"After {panels}. See also {airlock} and NOPE-1x.", assignee_id=bo.id, status="todo")
     lamps = issue(ada, orbit, "Fit the lamps", assignee_id=forge.id, status="todo", complexity="trivial")
     paint = issue(bo, orbit, "Paint the hull")
-    drill = issue(ada, orbit, "Run the fire drill", labels=["safety"])
+    drill = issue(ada, orbit, "Run the fire drill", labels=["safety"], due_date="2031-05-01", due_time="08:00", due_tz="Europe/Madrid")
 
     ada.patch(f"/api/issues/{airlock}", {"title": "Seal the inner airlock"})
     ada.patch(f"/api/issues/{airlock}", {"description": f"The inner door leaks. Blocks {panels}."})
@@ -238,6 +240,16 @@ def story(base: str, ada: Client) -> None:
     ada.patch(f"/api/issues/{airlock}", {"status": "in_progress"})
     bo.patch(f"/api/issues/{paint}", {"assignee_id": bo.id, "status": "todo"})
     bo.patch(f"/api/issues/{paint}", {"assignee_id": None})
+
+    # A due time: each part of it moved alone, the time taken away, and one set again and left.
+    ada.patch(f"/api/issues/{panels}", {"due_date": "2031-04-02", "due_time": "15:00", "due_tz": "Europe/Madrid"})
+    ada.patch(f"/api/issues/{panels}", {"due_time": "23:30"})
+    ada.patch(f"/api/issues/{panels}", {"due_tz": "America/New_York"})
+    ada.patch(f"/api/issues/{panels}", {"due_date": "2031-04-03"})
+    ada.patch(f"/api/issues/{panels}", {"due_time": None})
+    ada.patch(f"/api/issues/{panels}", {"due_time": "09:15", "due_tz": "Pacific/Auckland"})
+    ada.patch(f"/api/issues/{paint}", {"due_date": "2031-06-07", "due_time": "12:00", "due_tz": "Europe/Madrid"})
+    ada.patch(f"/api/issues/{paint}", {"due_date": None})
 
     # Moves: the board's order, with and without a new status, and into Waiting with its note.
     ada.post(f"/api/issues/{drill}/move", {"status": "todo", "before": cables})
@@ -480,7 +492,7 @@ def record(args) -> None:
     try:
         base = f"http://127.0.0.1:{port}"
         ada = login(base, ADA["email"], PASSWORD)
-        story(base, ada)
+        story(base, ada, [args.bin, "--home", home])
         print(f"story played; waiting {SETTLE_WAIT_S} s for the server to close the text saves", flush=True)
         time.sleep(SETTLE_WAIT_S)
         events = read_stream(ada)
@@ -513,7 +525,7 @@ def serve(args) -> None:
     try:
         base = f"http://127.0.0.1:{args.port}"
         ada = login(base, ADA["email"], PASSWORD)
-        story(base, ada)
+        story(base, ada, [args.bin, "--home", home])
         if args.events:
             grow(base, ada, args.events)
         print(f"ready: {base} home {home} log {log_path} login {ADA['email']} / {PASSWORD} seq {ada.get('/api/snapshot')['seq']}", flush=True)
