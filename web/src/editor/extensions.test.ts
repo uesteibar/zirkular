@@ -1,4 +1,7 @@
+import { getSchema, type JSONContent } from '@tiptap/core'
 import { MarkdownManager } from '@tiptap/markdown'
+import { EditorState, TextSelection, type Command } from '@tiptap/pm/state'
+import { liftListItem, sinkListItem, splitListItem } from '@tiptap/pm/schema-list'
 import { Marked, type marked } from 'marked'
 import { describe, expect, it } from 'vitest'
 import { descriptionExtensions } from './extensions'
@@ -76,6 +79,73 @@ describe('files of the issue in the editor', () => {
   it('writes nothing for a file still going up, so a save in the meantime holds no half-made text', () => {
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a ' }, { type: 'fileUpload', attrs: { token: 'u1' } }, { type: 'text', text: ' b' }] }] }
     expect(manager().serialize(doc).trim()).toBe('a  b')
+  })
+})
+
+const schema = getSchema(descriptionExtensions())
+const checked = (doc: JSONContent) => {
+  const node = schema.nodeFromJSON(doc)
+  node.check()
+  return node
+}
+/** Puts the caret at the start of `word`, runs one editor command and returns the Markdown that would be saved. */
+const edit = (md: string, word: string, command: Command) => {
+  const m = manager()
+  const doc = checked(m.parse(md))
+  let at = -1
+  doc.descendants((node, pos) => {
+    if (at < 0 && node.isText && node.text!.includes(word)) at = pos + node.text!.indexOf(word)
+  })
+  let state = EditorState.create({ doc, selection: TextSelection.create(doc, at) })
+  expect(command(state, (tr) => (state = state.apply(tr)))).toBe(true)
+  state.doc.check()
+  return m.serialize(state.doc.toJSON()).trim()
+}
+
+const NESTED = '- [ ] parent\n  - [ ] child one\n  - [x] child two\n- [ ] next'
+
+describe('what Markdown nests under a task item', () => {
+  it.each([
+    ['task items', NESTED],
+    ['task items four deep', '- [ ] a\n  - [ ] b\n    - [ ] c\n      - [x] d\n- [ ] e'],
+    ['a plain bullet', '- [ ] with a bullet\n  - a plain child\n- [ ] last'],
+    ['a numbered list', '- [ ] a\n  1. one\n  2. two\n- [ ] b'],
+    ['bullets and tasks mixed', '- [ ] a\n  - b\n    - [ ] c\n  - d\n- [ ] e'],
+    ['a code block', '- [ ] a\n  ```js\n  let x = 1\n  ```\n- [ ] b'],
+    ['a second paragraph', '- [ ] a\n\n  second\n\n- [ ] b'],
+    ['a quote', '- [ ] a\n  > said\n- [ ] b'],
+    ['a heading and a divider', '- [ ] a\n  ## head\n  ---\n- [ ] b'],
+    ['text after a nested list', '- [ ] a\n  - [ ] b\n\n  more of a\n- [ ] c'],
+    ['an empty bullet that has its own child', '- [ ] a\n  - &nbsp;\n    - b'],
+  ])('is a valid document with %s, written back as it was', (_, md) => {
+    checked(manager().parse(md))
+    expect(roundTrip(md)).toBe(md)
+  })
+
+  it('is a valid document with text after a task list inside a bullet', () => {
+    const md = '- [ ] w\n  - a\n    - [ ] p\n\n    more of a\n- [ ] last'
+    checked(manager().parse(md))
+    expect(roundTrip(roundTrip(md))).toBe(roundTrip(md))
+    expect(roundTrip(md)).toContain('more of a')
+  })
+
+  it.each([
+    ['text indented a little past a sub-list, in a task under a bullet', '- [ ] w\n  - a\n    - [ ] p\n\n     more of a'],
+    ['an empty numbered item', '- [ ] a\n  1. \n  2. c'],
+    ['an emptied quote', '- [ ] a\n  >\n- [ ] b'],
+  ])('is a valid document with %s', (_, md) => {
+    checked(manager().parse(md))
+    expect(roundTrip(roundTrip(md))).toBe(roundTrip(md))
+  })
+
+  const taskItem = () => schema.nodes.taskItem!
+
+  it.each<[string, string, () => Command, string]>([
+    ['lifting a child out', 'child one', () => liftListItem(taskItem()), '- [ ] parent\n- [ ] child one\n  - [x] child two\n- [ ] next'],
+    ['splitting the parent at its start', 'parent', () => splitListItem(taskItem()), '- [ ] \n- [ ] parent\n  - [ ] child one\n  - [x] child two\n- [ ] next'],
+    ['indenting a sibling under it', 'next', () => sinkListItem(taskItem()), '- [ ] parent\n  - [ ] child one\n  - [x] child two\n  - [ ] next'],
+  ])('survives %s', (_, word, command, saved) => {
+    expect(edit(NESTED, word, command())).toBe(saved)
   })
 })
 

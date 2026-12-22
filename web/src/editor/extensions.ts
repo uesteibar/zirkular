@@ -1,5 +1,5 @@
-import { Extension, InputRule, Node } from '@tiptap/core'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
+import { Extension, InputRule, Node, type JSONContent } from '@tiptap/core'
+import { ListItem, OrderedList, TaskItem, TaskList } from '@tiptap/extension-list'
 import { Markdown } from '@tiptap/markdown'
 import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -135,6 +135,48 @@ export const FileUploadNode = Node.create({
   renderMarkdown: () => '',
 })
 
+/** What a list item with a child but no text of its own is written as: a bare marker would read as a heading underline. */
+const EMPTY_ITEM = '&nbsp;'
+const INLINE_NODES = new Set(['text', 'hardBreak', MENTION_NODE, ISSUE_NODE, FILE_NODE])
+
+/**
+ * A list item as the schema wants it, starting with a paragraph. The stock parsers can leave text after a sub-list
+ * bare, give an empty numbered item nothing at all, and read the mark of an empty item back as that literal text.
+ */
+function validItem(item: JSONContent): JSONContent {
+  const content: JSONContent[] = []
+  let loose: JSONContent[] | null = null
+  for (const child of item.content ?? []) {
+    if (!INLINE_NODES.has(child.type!)) {
+      content.push(child.type === 'blockquote' && !child.content?.length ? { ...child, content: [{ type: 'paragraph' }] } : child)
+      loose = null
+    } else if (loose) loose.push(child)
+    else content.push({ type: 'paragraph', content: (loose = [child]) })
+  }
+  const first = content[0]
+  if (first?.type !== 'paragraph') content.unshift({ type: 'paragraph' })
+  else if (first.content?.length === 1 && first.content[0]!.text === EMPTY_ITEM) delete first.content
+  return { ...item, content }
+}
+
+type Parse = (...args: unknown[]) => JSONContent
+const ListItemNode = ListItem.extend({
+  parseMarkdown: (token, helpers) => {
+    const item = (ListItem.config.parseMarkdown as Parse)(token, helpers)
+    return item.type ? validItem(item) : item
+  },
+})
+const TaskItemNode = TaskItem.extend({
+  parseMarkdown: (token, helpers) => validItem((TaskItem.config.parseMarkdown as Parse)(token, helpers)),
+})
+// Numbered lists build their items themselves.
+const OrderedListNode = OrderedList.extend({
+  parseMarkdown: (token, helpers) => {
+    const list = (OrderedList.config.parseMarkdown as Parse)(token, helpers)
+    return list.type ? { ...list, content: list.content?.map(validItem) } : list
+  },
+})
+
 const BULLET_ITEM = 'listItem'
 const TASK_ITEM = 'taskItem'
 
@@ -208,11 +250,15 @@ export const descriptionExtensions = ({ knownIssue = () => true, placeholder = D
     underline: false,
     // No empty paragraph kept after a list or a code block: it only adds blank space at the end.
     trailingNode: false,
+    listItem: false,
+    orderedList: false,
     link: { openOnClick: false, autolink: true, HTMLAttributes: { target: '_blank', rel: 'noreferrer noopener' } },
   }),
   Markdown,
+  ListItemNode,
+  OrderedListNode,
   TaskList,
-  TaskItem.configure({ nested: false }),
+  TaskItemNode.configure({ nested: true }),
   ChecklistFromBullet,
   MentionNode,
   issueMentionNode(knownIssue),
