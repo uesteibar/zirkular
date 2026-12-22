@@ -36,7 +36,7 @@ const ANSWER: PulseAnswer = {
       { text: 'everyone', slot: 'members' },
       { text: ' finished ' },
       { text: '2 issues', issues: ['WEB-1', 'WEB-2'] },
-      { text: ' in ' },
+      { text: ' across ' },
       { text: 'all projects', slot: 'projects' },
       { text: '.' },
     ],

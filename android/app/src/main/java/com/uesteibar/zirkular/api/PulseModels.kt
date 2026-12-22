@@ -54,6 +54,8 @@ data class PulseChoices(
     val members: List<PulseChoice> = emptyList(),
     @SerialName("all_projects") val allProjects: Int = 0,
     val everyone: Int = 0,
+    /** The words for every member. A cached answer, or an older server, has none. */
+    @SerialName("everyone_label") val everyoneLabel: String = "Everyone",
 )
 
 @Serializable

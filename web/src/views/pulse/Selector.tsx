@@ -8,7 +8,7 @@ import { ProjectIcon } from '../../ui/ProjectIcon'
 import { useSheetEntry } from '../../ui/sheetEntry'
 import { isMobile } from '../../ui/state'
 import { ALL_LABEL } from '../scope/scope'
-import { finishedLabel, known, menuChoices, PERIOD, pictured, SLOT, type FilterSlot, type PulseAnswer, type PulseChoice, type Slot, type Spoken } from './pulse'
+import { everyoneLabel, finishedLabel, known, menuChoices, PERIOD, pictured, SLOT, type FilterSlot, type PulseAnswer, type PulseChoice, type Slot, type Spoken } from './pulse'
 import { clearPicks, pickPeriod, togglePick, usePulse } from './store'
 
 const LABEL: Record<Slot, string> = { period: 'Period', members: 'Members', projects: 'Projects' }
@@ -17,9 +17,9 @@ const YOU = 'You'
 const ROWS_WITHOUT_SEARCH = 8
 
 const ALL_ID = 'all'
-const ALL: Record<FilterSlot, { label: string; icon: string; finished: (c: PulseAnswer['choices']) => number }> = {
-  projects: { label: ALL_LABEL, icon: 'layers', finished: (c) => c.all_projects },
-  members: { label: 'Everyone', icon: 'users', finished: (c) => c.everyone },
+const ALL: Record<FilterSlot, { label: (c: PulseAnswer['choices']) => string; icon: string; finished: (c: PulseAnswer['choices']) => number }> = {
+  projects: { label: () => ALL_LABEL, icon: 'layers', finished: (c) => c.all_projects },
+  members: { label: everyoneLabel, icon: 'users', finished: (c) => c.everyone },
 }
 
 const MENU_SIG = 'pulse'
@@ -80,7 +80,7 @@ function filterRows(slot: FilterSlot, answer: PulseAnswer, choices: PulseChoice[
   const me = useSession.getState().member?.id
   const all = ALL[slot]
   return [
-    { id: ALL_ID, label: all.label, sub: finishedLabel(all.finished(answer.choices)), lead: <Icon name={all.icon} /> },
+    { id: ALL_ID, label: all.label(answer.choices), sub: finishedLabel(all.finished(answer.choices)), lead: <Icon name={all.icon} /> },
     ...choices.map((c) => ({
       id: c.id,
       label: c.id === me ? YOU : c.name,

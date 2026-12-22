@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { capitalized, finishedLabel, known, menuChoices, offlineLabel, only, pictured, pulseQuery, readPicks, refreshWait, shownIssues, spoken, whenLabel, type Picks, type Piece } from './pulse'
+import { capitalized, everyoneLabel, finishedLabel, known, menuChoices, offlineLabel, only, pictured, pulseQuery, readPicks, refreshWait, shownIssues, spoken, whenLabel, type Picks, type Piece } from './pulse'
 
 const picks = (over: Partial<Picks> = {}): Picks => ({ period: '24h', projects: [], members: [], ...over })
 const at = (day: number, hour: number, minute: number) => new Date(2026, 2, day, hour, minute).getTime()
+
+describe('everyoneLabel', () => {
+  it.each([
+    ['the words of the server', { everyone_label: 'You and your agents' }, 'You and your agents'],
+    ['an answer without them, from a cache or an older server', {}, 'Everyone'],
+  ])('is %s', (_, choices, label) => {
+    expect(everyoneLabel(choices)).toBe(label)
+  })
+})
 
 describe('only', () => {
   it.each([

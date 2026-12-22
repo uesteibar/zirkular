@@ -37,7 +37,7 @@ class PulseApiTest {
           "choices": {
             "projects": [{"id": "p_1", "key": "WEB", "name": "Website", "finished": 2}],
             "members": [{"id": "m_1", "name": "Lark", "finished": 2}],
-            "all_projects": 3, "everyone": 2
+            "all_projects": 3, "everyone": 2, "everyone_label": "You and Lark"
           },
           "headline": {"text": "Everyone finished 2 issues.", "pieces": [
             {"text": "Everyone", "slot": "members"}, {"text": " finished "}, {"text": "2 issues", "issues": ["WEB-1", "WEB-2"], "tone": "warm"}, {"text": "."}
@@ -66,11 +66,17 @@ class PulseApiTest {
         )
         assertEquals(2000, pulse.until)
         assertEquals(PulseSelected(projects = listOf("p_1")), pulse.selected)
-        assertEquals(PulseChoices(listOf(PulseChoice("p_1", "Website", 2)), listOf(PulseChoice("m_1", "Lark", 2)), allProjects = 3, everyone = 2), pulse.choices)
+        assertEquals(PulseChoices(listOf(PulseChoice("p_1", "Website", 2)), listOf(PulseChoice("m_1", "Lark", 2)), allProjects = 3, everyone = 2, everyoneLabel = "You and Lark"), pulse.choices)
         assertEquals(PulsePiece("Everyone", slot = PulseSlot.MEMBERS), pulse.headline.pieces.first())
         assertEquals(PulsePiece("2 issues", issues = listOf("WEB-1", "WEB-2")), pulse.headline.pieces[2])
         assertNull(pulse.members.single().lastAt)
         assertEquals(PulseFactKind.BLOCKED, pulse.members.single().facts.single().kind)
+    }
+
+    @Test
+    fun `an answer without the words for every member says Everyone`() = runTest {
+        reply(200, answer.replace(""", "everyone_label": "You and Lark"""", ""))
+        assertEquals("Everyone", api.pulse(credentials, PulseQuery("24h", "UTC")).choices.everyoneLabel)
     }
 
     @Test

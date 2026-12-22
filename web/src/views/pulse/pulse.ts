@@ -25,7 +25,7 @@ export type PulseAnswer = {
   period: { id: string; text: string }
   periods: { id: string; since: number; text: string }[]
   selected: Record<FilterSlot, string[]>
-  choices: Record<FilterSlot, PulseChoice[]> & { all_projects: number; everyone: number }
+  choices: Record<FilterSlot, PulseChoice[]> & { all_projects: number; everyone: number; everyone_label?: string }
   headline: Line
   members: PulseMember[]
 }
@@ -138,6 +138,9 @@ export function whenLabel(at: number, now: number): string {
 }
 
 export const offlineLabel = (until: number, now: number) => `Offline · as of ${whenLabel(until, now)}`
+
+/** The label of the row for every member. A cached answer, or an older server, has none. */
+export const everyoneLabel = (choices: { everyone_label?: string }) => choices.everyone_label ?? 'Everyone'
 
 export const finishedLabel = (n: number) => (n ? `${n} ${n === 1 ? 'issue' : 'issues'} finished` : 'Nothing finished')
 

@@ -43,7 +43,6 @@ import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 
 internal const val YOU = "You"
-private const val EVERYONE = "Everyone"
 private const val ALL_KEY = "all"
 
 /** Lists with more rows than this get a field that filters them by name. */
@@ -120,7 +119,7 @@ internal fun FilterPicker(
         if (wanted.isEmpty()) {
             item(key = ALL_KEY) {
                 ZkPickerCheckRow(
-                    label = if (ofMembers) EVERYONE else ALL_PROJECTS_LABEL,
+                    label = if (ofMembers) answer.choices.everyoneLabel else ALL_PROJECTS_LABEL,
                     checked = picked.isEmpty(),
                     onClick = {
                         onAll()
