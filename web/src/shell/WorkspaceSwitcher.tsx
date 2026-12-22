@@ -3,7 +3,6 @@ import { openMenu, type MenuItem } from '../ui/menu'
 import { isMobile, useUi } from '../ui/state'
 import { goTo } from './navigator'
 import { NewsCount } from './NewsCount'
-import { NewsDot } from './NewsLine'
 import { ROLE_NAMES } from './roles'
 import { path, samePageIn } from './routes'
 import { elsewhere, useWaiting } from './waiting'
@@ -88,7 +87,6 @@ function Switcher({ className }: { className: string }) {
       <WorkspaceChip workspace={workspace} />
       <span className="ws-name">{workspace.name}</span>
       <NewsCount />
-      <NewsDot />
       <Icon name="chevron-down" size="sm" className="ws-caret" />
     </button>
   )

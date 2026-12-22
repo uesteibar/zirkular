@@ -4,7 +4,6 @@ import { reopenRequest } from '../replica/actions'
 import { useReplica } from '../replica/store'
 import type { AgentRequest, AnswerDraft } from '../replica/types'
 import { useSession } from '../session'
-import { NewsLine } from '../shell/NewsLine'
 import { Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
 import { Chevron, Icon } from '../ui/icons'
@@ -287,7 +286,6 @@ export function Decisions() {
         back={id ? to() : undefined}
         root={!id}
       />
-      {!(id && phone) && <NewsLine />}
       <div className="content">
         <div className={'inbox rq-inbox' + (id ? ' has-sel' : '')} ref={folds}>
           <div className="ib-list rq-list" id="list" ref={listRef}>

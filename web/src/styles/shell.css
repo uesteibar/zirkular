@@ -71,18 +71,6 @@
 .ws-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ink)}
 .ws-pill .ws-dot{position:absolute;right:-1px;top:-2px;width:11px;height:11px;border:2px solid var(--bg)}
 .app.rail .ws-dot{position:absolute;left:22px;top:3px;width:8px;height:8px;box-shadow:0 0 0 2px var(--side)}
-.also{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-height:40px;padding:4px 18px;border-bottom:1px solid var(--line);background:var(--wash);color:var(--t3);font-size:var(--fs-sm)}
-.also button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:220px;height:26px;padding:0 6px;border-radius:6px;cursor:pointer}
-.also button:hover{background:var(--hover)}
-.also button:focus-visible{outline:2px solid var(--t4);outline-offset:-2px}
-.also .ws-chip{width:16px;height:16px;border-radius:4px;font-size:9px}
-.also-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1);font-weight:500}
-.also-n{color:var(--t2)}
-@media (max-width:760px){
-  .also{margin:8px 12px 4px;padding:4px 10px;border:0;border-radius:12px;background:var(--hover)}
-  .also button{height:36px}
-  .also .ws-chip{width:18px;height:18px;border-radius:5px;font-size:10px}
-}
 
 /* ZIR-188: a workspace's address, its settings, and the ways in. */
 .slug-f{display:inline-flex;align-items:center;min-width:0;height:30px;padding:0 8px;border:1px solid var(--line2);border-radius:7px;background:#fff;font-size:var(--fs-md)}

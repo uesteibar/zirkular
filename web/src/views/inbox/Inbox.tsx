@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import { useReplica } from '../../replica/store'
-import { NewsLine } from '../../shell/NewsLine'
 import { oldInboxRedirect, path } from '../../shell/routes'
 import { Topbar } from '../../shell/Topbar'
 import { Icon } from '../../ui/icons'
@@ -235,7 +234,6 @@ function InboxPage({ selKey }: { selKey?: string }) {
   return (
     <>
       <Topbar crumbs={crumbs} back={selKey && phone ? path.inbox() : undefined} right={right} root={!selKey} />
-      {!(selKey && phone) && <NewsLine />}
       <div className="content">
         <div className={'inbox nb-inbox' + (selKey ? ' has-sel' : '')}>
           <div className="ib-list nb-list" ref={listRef}>

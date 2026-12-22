@@ -33,7 +33,7 @@ afterEach(() => {
 describe('what waits in the other workspaces', () => {
   it('is their unread and pending together, without the workspace on screen, and only where there is some', () => {
     const rows = [row('home', 4, 4), row('lab', 2, 1), row('club', 0, 0)]
-    expect(elsewhere([home, lab, club], rows, 'w1')).toEqual([{ workspace: lab, unread: 2, pending: 1, count: 3 }])
+    expect(elsewhere([home, lab, club], rows, 'w1')).toEqual([{ workspace: lab, count: 3 }])
   })
 })
 
