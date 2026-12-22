@@ -3,6 +3,7 @@ package com.uesteibar.zirkular.pulse
 import com.uesteibar.zirkular.api.PulseChoice
 import com.uesteibar.zirkular.api.PulsePiece
 import com.uesteibar.zirkular.api.PulseQuery
+import com.uesteibar.zirkular.api.PulseQuiet
 import com.uesteibar.zirkular.api.PulseSlot
 import com.uesteibar.zirkular.api.ZkJson
 import java.time.LocalDateTime
@@ -113,6 +114,11 @@ class PulseRulesTest {
         )
         for ((moment, label) in cases) assertEquals(label, whenLabel(moment, now, zone))
         assertEquals("Offline · as of Tue 23:59", offlineLabel(at(17, 23, 59), now, zone))
+    }
+
+    @Test fun `the quiet line says when each member was last seen, and no line of it starts with a separator`() {
+        val quiet = listOf(PulseQuiet("m1", "Wren", at(17, 9, 0)), PulseQuiet("m2", "Moss", at(11, 8, 0)))
+        assertEquals("Quiet: Wren, last seen Tue 09:00\u00a0· Moss, last seen 11 Mar, 08:00.", quietLine(quiet, at(18, 16, 0), zone))
     }
 
     @Test fun `new events wait for what is left of five seconds after the last request`() {
