@@ -13,7 +13,7 @@ export function newsPageIn({ slug, unread, pending }: { slug: string; unread: nu
 /** Version `line`: the other workspaces with something new, over the Inbox and Decisions. */
 export function NewsLine() {
   const news = useElsewhere()
-  if (newsVersion() !== 'line' || !news.length) return null
+  if (!news.length || newsVersion() !== 'line') return null
   const open = ({ workspace, ...n }: News) => goTo(newsPageIn({ slug: workspace.slug, ...n }, window.location.pathname))
   return (
     <div className="also" role="status">
