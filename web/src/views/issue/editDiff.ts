@@ -9,6 +9,21 @@ export type DiffRow = DiffPiece[] | 'gap'
 const MAX_LINE_CELLS = 4_000_000
 /** The most cells the word tables of one edit may have together. A run that does not fit shows whole lines. */
 const MAX_WORD_CELLS = 2_000_000
+/**
+ * A rewritten run keeps only stray words, and showing them where they fell chops both texts up.
+ * From this many characters (spaces aside) on the shorter side, a run that keeps less than this
+ * share of them shows whole lines instead.
+ */
+const REWRITE_MIN_CHARS = 40
+const REWRITE_KEPT_SHARE = 0.3
+
+const solid = (text: string) => text.replace(/\s+/g, '').length
+
+function isRewrite(pieces: DiffPiece[], del: string, add: string): boolean {
+  const short = Math.min(solid(del), solid(add))
+  const kept = pieces.reduce((n, p) => (p.op === 'same' ? n + solid(p.text) : n), 0)
+  return short >= REWRITE_MIN_CHARS && kept < short * REWRITE_KEPT_SHARE
+}
 
 /** The lines of a text. An empty text has none; line endings and empty lines at the end do not count. */
 function lines(text: string): string[] {
@@ -107,8 +122,11 @@ export function editDiff(before: string, after: string): DiffRow[] {
     const cost = segment.del.length && segment.add.length ? wordDiffCells(del, add) : 0
     if (cost && cost <= cells) {
       cells -= cost
-      for (const p of wordDiff(del, add)) join(hunk, p.op, p.text)
-      return
+      const pieces = wordDiff(del, add)
+      if (!isRewrite(pieces, del, add)) {
+        for (const p of pieces) join(hunk, p.op, p.text)
+        return
+      }
     }
     if (segment.del.length) join(hunk, 'del', del)
     if (segment.del.length && segment.add.length) join(hunk, 'same', '\n')

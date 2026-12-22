@@ -19,6 +19,22 @@ private const val MAX_LINE_CELLS = 4_000_000L
 /** The most cells the word tables of one edit may have together. A run that does not fit shows whole lines. */
 private const val MAX_WORD_CELLS = 2_000_000L
 
+/**
+ * A rewritten run keeps only stray words, and showing them where they fell chops both texts up.
+ * From this many characters (spaces aside) on the shorter side, a run that keeps less than this
+ * share of them shows whole lines instead.
+ */
+private const val REWRITE_MIN_CHARS = 40
+private const val REWRITE_KEPT_SHARE = 0.3
+
+private fun solid(text: String): Int = text.count { !it.isWhitespace() }
+
+private fun isRewrite(pieces: List<DiffPiece>, del: String, add: String): Boolean {
+    val short = minOf(solid(del), solid(add))
+    val kept = pieces.sumOf { if (it.op == DiffOp.Same) solid(it.text) else 0 }
+    return short >= REWRITE_MIN_CHARS && kept < short * REWRITE_KEPT_SHARE
+}
+
 /** The lines of a text. An empty text has none; line endings and empty lines at the end do not count. */
 private fun lines(text: String): List<String> {
     val t = text.replace("\r\n", "\n").trimEnd('\n')
@@ -136,9 +152,11 @@ fun editDiff(before: String, after: String): List<DiffRow> {
                 val add = segment.add.joinToString("\n")
                 val both = segment.del.isNotEmpty() && segment.add.isNotEmpty()
                 val cost = if (both) wordDiffCells(del, add) else 0L
-                if (cost in 1..cells) {
-                    cells -= cost
-                    wordDiff(del, add).forEach { open.add(it.op, it.text) }
+                val affordable = cost in 1..cells
+                if (affordable) cells -= cost
+                val pieces = if (affordable) wordDiff(del, add) else null
+                if (pieces != null && !isRewrite(pieces, del, add)) {
+                    pieces.forEach { open.add(it.op, it.text) }
                 } else {
                     if (segment.del.isNotEmpty()) open.add(DiffOp.Del, del)
                     if (both) open.add(DiffOp.Same, "\n")
