@@ -88,6 +88,15 @@
 .proj-chip{cursor:default}
 /* A copy a recurring issue will make: a normal row, marked only by the repeat icon after its title. Nothing in it acts. */
 .daily-row .d-rep{flex:none;width:13px;height:13px;color:var(--t3)}
+/* When a row is due, before its assignee: the time, or the day and the time once the day has passed. */
+.daily-row .r-meta{padding-right:5px;margin-right:-5px}
+.daily-row button.d-due{all:unset;box-sizing:border-box;flex:none;padding:3px 5px;margin:0 -5px 0 -3px;border-radius:5px;font-size:var(--fs-sm);line-height:normal;color:var(--t3);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:background .12s,color .12s}
+.daily-row button.d-due:hover,.daily-row button.d-due[data-menu-open]{background:var(--sel);color:var(--t1)}
+.daily-row button.d-due:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+.daily-row .d-due.late{color:var(--t1);font-weight:500}
+.drow.closed .d-due{color:var(--t4)}
+/* The timed rows of a day come first; a little air parts them from the rest. Overdue goes by day, so it has no such line. */
+.dgroup:not([data-group="overdue"]) .drow.timed + .drow:not(.timed){margin-top:10px}
 /* A rule with several periods that day shows once; its meta says how many. */
 .daily-row .d-count{font-size:var(--fs-sm);color:var(--t3);white-space:nowrap}
 .drow.upcoming .st-btn:hover{background:none}
@@ -114,7 +123,7 @@
   .row.daily-row{padding:0 8px}
 }
 
-/* phones: a line above the title names the parent, the project and an overdue day. A row with none of them is one line. */
+/* phones: a line above the title names the parent, the project and when it is due. A row with none of them is one line. */
 @media (max-width:760px){
   .row.daily-row{grid-template-columns:14px minmax(0,1fr) 24px 48px}
   .daily-row .d-line{display:flex;align-items:center;gap:6px;grid-column:1/3;grid-row:1;min-width:0;overflow:hidden;font:var(--fs-sm)/1 var(--font);color:var(--t3);font-variant-numeric:tabular-nums}
@@ -123,7 +132,6 @@
   .daily-row .d-sub{display:inline;color:var(--t3);white-space:nowrap}
   .daily-row .d-sub::before{content:"·";margin-right:6px;color:var(--t4)}
   .daily-row .d-line > .d-sub:first-child::before{content:none}
-  .daily-row .d-sub.od{color:var(--t1);font-weight:500}
   .row.daily-row:not(.has-sub){min-height:44px}
   .row.daily-row:not(.has-sub) .st-btn{grid-row:1;align-self:center;margin:0}
   .row.daily-row:not(.has-sub) .r-title{grid-row:1;align-self:center;padding-left:0}

@@ -7,14 +7,15 @@ import { useReplica } from '../../replica/store'
 import type { Issue, Status } from '../../replica/types'
 import { path } from '../../shell/routes'
 import { openDuePicker } from '../../ui/DueDatePicker'
-import { dueLabel, isClosed } from '../../ui/dueDate'
+import { dueLabel, dueOf, isClosed, isOverdue, type Due } from '../../ui/dueDate'
 import { Icon, StatusIcon } from '../../ui/icons'
 import { openMenu, type MenuItem } from '../../ui/menu'
 import { AvById, useMember } from '../../ui/people'
 import { ProjectIcon } from '../../ui/ProjectIcon'
 import { reducedMotion } from '../../ui/state'
+import { useNow } from '../../ui/time'
 import { ClaimDot } from '../Claim'
-import { DueChip } from '../DueChip'
+import { dueTip } from '../DueChip'
 import { MenuButton, PausedMark, WaitingMark } from '../IssueRow'
 import { ParentCrumb, RelationMarks } from '../issue/RelationMarks'
 import { addDays, nextMonday } from './days'
@@ -49,7 +50,8 @@ export function openDayMenu(issue: Issue, today: string, anchor: Element) {
     { id: DUE_CHOICE.pick, label: 'Pick date…', lead: <Icon name="calendar-search" size="sm" /> },
     { id: DUE_CHOICE.none, label: 'No due date', lead: <Icon name="calendar-x" size="sm" />, divided: true },
   ]
-  const current = Object.keys(days).find((id) => days[id] === issue.due_date)
+  const due = dueOf(issue)
+  const current = Object.keys(days).find((id) => days[id] === due?.day)
   openMenu(anchor, {
     sig: 'daily-due-' + issue.key,
     kind: 'pick',
@@ -59,9 +61,16 @@ export function openDayMenu(issue: Issue, today: string, anchor: Element) {
     selected: () => (current ? [current] : []),
     onPick: (id) => {
       if (id === DUE_CHOICE.pick) openDuePicker(issue.key, anchor)
-      else void setDueDate(issue.key, id === DUE_CHOICE.none ? null : days[id]!)
+      // Another day keeps the time.
+      else void setDueDate(issue.key, id === DUE_CHOICE.none ? null : { day: days[id]!, time: due?.time ?? null })
     },
   })
+}
+
+/** What a row says of its due date: the time, and the day too once that lies behind. Null when the page says it all. */
+function rowDue(issue: Issue, due: Due | null, today: string, now: Date): string | null {
+  if (!due) return null
+  return due.day < today && !isClosed(issue.status) ? dueLabel(due, now) : due.time
 }
 
 type Props = {
@@ -78,7 +87,7 @@ type Props = {
 
 /**
  * A row of the Daily layout: the list row's anatomy, with the status circle as a checkbox and a button for the
- * due date. On touch a swipe right marks it done and a swipe left offers new days.
+ * due date. A due time stands before the assignee. On touch a swipe right marks it done and a swipe left offers new days.
  */
 export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject, hideEpic }: Props) {
   const navigate = useNavigate()
@@ -94,11 +103,15 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
   const row = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; dx: number; id: number } | null>(null)
   const swiped = useRef(false)
-  const overdue = !!issue.due_date && issue.due_date < today && !isClosed(issue.status)
+  // The clock ticks, so a time turns late by itself when its minute passes.
+  const now = new Date(useNow())
+  const due = dueOf(issue)
+  const dueText = rowDue(issue, due, today, now)
+  const late = isOverdue(issue, now) ? ' late' : ''
   const closed = isClosed(issue.status)
-  // On a phone the second line names the parent, the project and an overdue day. Without any, the row is one line.
+  // On a phone the line above the title names the parent, the project and when it is due. Without any, the row is one line.
   const projectName = hideProject ? undefined : project?.name
-  const subLine = parentShown || projectName !== undefined || overdue
+  const subLine = parentShown || projectName !== undefined || dueText !== null
 
   useEffect(() => {
     if (!leaving) return
@@ -106,10 +119,13 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
     if (!el || reducedMotion()) return onGone(issue.key)
     let fold: Animation | undefined
     const t = setTimeout(() => {
+      // The first row takes the gap under the timed rows with it, so the next one does not jump when it is gone.
+      const next = el.previousElementSibling ? null : el.nextElementSibling
+      const gap = next ? getComputedStyle(next).marginTop : '0px'
       fold = el.animate(
         [
-          { height: `${el.offsetHeight}px`, opacity: 1 },
-          { height: '0px', opacity: 0 },
+          { height: `${el.offsetHeight}px`, marginBottom: '0px', opacity: 1 },
+          { height: '0px', marginBottom: `-${gap}`, opacity: 0 },
         ],
         { duration: FOLD_MS, easing: EASE, fill: 'forwards' },
       )
@@ -169,7 +185,7 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
   }
 
   return (
-    <div ref={wrap} className={'drow' + (closed ? ' closed' : '')} data-k={issue.key}>
+    <div ref={wrap} className={'drow' + (closed ? ' closed' : '') + (due?.time ? ' timed' : '')} data-k={issue.key}>
       <div className="swbg l" aria-hidden>
         <Icon name="check" />
       </div>
@@ -199,11 +215,11 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
         }}
       >
         {subLine && (
-          /* On a phone the chips do not fit: the parent, the project and an overdue day form the line above the title. */
+          /* On a phone the chips do not fit: the parent, the project and when it is due form the line above the title. */
           <span className="d-line">
             <ParentCrumb issueKey={issue.key} />
             {projectName !== undefined && <span className="d-sub">{projectName}</span>}
-            {overdue && <span className="d-sub od">{dueLabel(issue.due_date!, new Date())}</span>}
+            {dueText && <span className={'d-sub d-due' + late}>{dueText}</span>}
           </span>
         )}
         <button
@@ -225,6 +241,10 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
           <RelationMarks issueKey={issue.key} />
         </span>
         <span className="r-meta">
+          {/* Before the chips, so its empty place at rest is not a hole between them and the time. */}
+          <MenuButton kind="labels" issueKey={issue.key} className="chip add-chip" title="Add label (L)" label="Add label">
+            <Icon name="plus" />
+          </MenuButton>
           {!hideProject && project && (
             <span className="chip proj-chip">
               <ProjectIcon id={project.id} size="sm" />
@@ -240,16 +260,28 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
               </span>
             </MenuButton>
           )}
-          {overdue && <DueChip issue={issue} />}
           {issue.labels.map((l) => (
             <MenuButton key={l} kind="labels" issueKey={issue.key} className="chip" title="Labels (L)">
               <span className="dot" />
               <span>{l}</span>
             </MenuButton>
           ))}
-          <MenuButton kind="labels" issueKey={issue.key} className="chip add-chip" title="Add label (L)" label="Add label">
-            <Icon name="plus" />
-          </MenuButton>
+          {due && dueText && (
+            <button
+              type="button"
+              className={'d-due' + late}
+              data-menu="due"
+              title={dueTip(issue, due, now)}
+              aria-label={`${dueTip(issue, due, now)}. Change`}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                openDuePicker(issue.key, e.currentTarget)
+              }}
+            >
+              {dueText}
+            </button>
+          )}
         </span>
         <MenuButton
           kind="assignee"
