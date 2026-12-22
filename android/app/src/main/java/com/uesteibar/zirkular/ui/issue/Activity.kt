@@ -30,7 +30,7 @@ sealed interface Change {
     /** [to] is the other issue. [incoming]: the link was written from it, and this issue is the one it points at. */
     data class Link(val kind: String, val to: String, val removed: Boolean, val incoming: Boolean) : Change
     data class Title(val from: String) : Change
-    data class Description(val from: String) : Change
+    data class Description(val from: String, val to: String) : Change
     data object Paused : Change
     data object Resumed : Change
     data class Claimed(val session: String, val label: String?) : Change
@@ -63,7 +63,7 @@ private fun changesOf(e: LogEvent): List<Change> {
     val p = e.fields
     val out = mutableListOf<Change>()
     p.pair("title")?.let { out += Change.Title(p.side("title", "from").orEmpty()) }
-    p.pair("description")?.let { out += Change.Description(p.side("description", "from").orEmpty()) }
+    p.pair("description")?.let { out += Change.Description(p.side("description", "from").orEmpty(), p.side("description", "to").orEmpty()) }
     p.pair("status")?.let { out += Change.Status(p.side("status", "from").orEmpty(), p.side("status", "to").orEmpty()) }
     p.pair("assignee")?.let { out += Change.Assign(p.side("assignee", "to")) }
     p.pair("epic")?.let { out += Change.Epic(p.side("epic", "to")) }

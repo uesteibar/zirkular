@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -1379,8 +1380,14 @@ private fun DraftDocControl(
 
 @Composable
 fun WordDiffText(before: String, after: String, modifier: Modifier = Modifier) {
-    val c = Zk.colors
     val pieces = remember(before, after) { wordDiff(before, after) }
+    DiffPiecesText(pieces, Zk.type.body.copy(fontSize = 15.sp, lineHeight = 23.sp), modifier)
+}
+
+/** The marks of a diff: what was added highlighted, what was removed struck through. */
+@Composable
+fun DiffPiecesText(pieces: List<DiffPiece>, style: TextStyle, modifier: Modifier = Modifier) {
+    val c = Zk.colors
     val annotated = remember(pieces, c.isDark) {
         buildAnnotatedString {
             for (p in pieces) {
@@ -1399,7 +1406,7 @@ fun WordDiffText(before: String, after: String, modifier: Modifier = Modifier) {
             }
         }
     }
-    BasicText(annotated, modifier, style = Zk.type.body.copy(fontSize = 15.sp, lineHeight = 23.sp))
+    BasicText(annotated, modifier, style = style)
 }
 
 @Composable

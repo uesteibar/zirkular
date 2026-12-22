@@ -48,12 +48,14 @@ import com.uesteibar.zirkular.ui.files.FileMedia
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.inbox.DiffPiecesText
 import com.uesteibar.zirkular.ui.markdown.Markdown
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import java.time.LocalDate
 
-private const val NOTHING_BEFORE = "Nothing before"
+private const val NO_CHANGES = "No changes"
+private const val FOLDED = "⋯"
 private const val REPLY_EXCERPT = 90
 
 private val MENTION_TOKEN = Regex("@\\{(\\w+)\\}")
@@ -142,7 +144,7 @@ private fun ChangeLine(item: ActivityItem.Line, ctx: IssueContext, names: Change
     val c = Zk.colors
     val actor = ctx.name(item.ev.actor)
     val change = item.change
-    var showBefore by remember(item.ev.seq, item.ev.at) { mutableStateOf(false) }
+    var showDiff by remember(item.ev.seq, item.ev.at) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = ZkDimens.page, vertical = 6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
             when (change) {
@@ -153,7 +155,7 @@ private fun ChangeLine(item: ActivityItem.Line, ctx: IssueContext, names: Change
             Column(Modifier.weight(1f)) {
                 val sentence = "$actor ${changeSentence(change, item.ev.actor, names)}"
                 if (change is Change.Description) {
-                    Box(Modifier.clickable(role = Role.Button) { showBefore = !showBefore }) {
+                    Box(Modifier.clickable(role = Role.Button) { showDiff = !showDiff }) {
                         ZkText(sentence, style = Zk.type.secondary, color = c.t2, maxLines = 4)
                     }
                 } else {
@@ -162,10 +164,21 @@ private fun ChangeLine(item: ActivityItem.Line, ctx: IssueContext, names: Change
                 ZkText(rel(item.ev.at, ctx.now), style = Zk.type.caption, color = c.t4)
             }
         }
-        if (change is Change.Description && showBefore) {
-            Box(Modifier.padding(start = 30.dp, top = 4.dp)) {
-                if (change.from.isBlank()) ZkText(NOTHING_BEFORE, style = Zk.type.secondary, color = c.t4)
-                else Markdown(change.from, ctx.r, ctx.credentials, ctx.nav.links, style = Zk.type.secondary)
+        if (change is Change.Description && showDiff) DescriptionDiff(change.from, change.to)
+    }
+}
+
+/** What one edit of the description changed, over its Markdown source. */
+@Composable
+private fun DescriptionDiff(from: String, to: String) {
+    val c = Zk.colors
+    val rows = remember(from, to) { editDiff(from, to) }
+    Column(Modifier.fillMaxWidth().padding(start = 30.dp, top = 4.dp)) {
+        if (rows.isEmpty()) ZkText(NO_CHANGES, style = Zk.type.secondary, color = c.t4)
+        rows.forEach { row ->
+            when (row) {
+                DiffRow.Gap -> ZkText(FOLDED, Modifier.semantics { contentDescription = "Unchanged lines" }, style = Zk.type.secondary, color = c.t4)
+                is DiffRow.Hunk -> DiffPiecesText(row.pieces, Zk.type.secondary)
             }
         }
     }

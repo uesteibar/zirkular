@@ -37,7 +37,7 @@ class ActivityTest {
         val a = updated("""{"description":{"from":"a","to":"b"}}""", at = 1_000)
         val b = updated("""{"description":{"from":"b","to":"c"}}""", at = 1_000 + 9 * 60_000)
         val c = updated("""{"description":{"from":"c","to":"d"}}""", at = 1_000 + 25 * 60_000)
-        assertEquals(listOf(Change.Description("a"), Change.Description("c")), lines(listOf(a, b, c)))
+        assertEquals(listOf(Change.Description("a", "c"), Change.Description("c", "d")), lines(listOf(a, b, c)))
     }
 
     @Test

@@ -11,6 +11,9 @@ private val TRAIL_SPACE_RE = Regex("[^\\S\\n]+$")
 
 private fun tokens(s: String): List<String> = TOKEN_RE.findAll(s).map { it.value }.toList()
 
+/** The cells of the table [wordDiff] fills for these two texts: what it costs. */
+fun wordDiffCells(before: String, after: String): Long = tokens(before).size.toLong() * tokens(after).size
+
 /**
  * Word-level diff for edited drafts, ported from `web/src/views/decision/diff.ts`.
  * Equal text matches as early as possible and a replacement reads removal first.
