@@ -99,7 +99,7 @@ fun ZkTextField(
     }
 }
 
-/** The grey stadium search field of pickers and the search screen. */
+/** The grey stadium search field of pickers and the search screen. With [onSubmit] the keyboard's action runs it. */
 @Composable
 fun ZkSearchField(
     query: String,
@@ -112,6 +112,7 @@ fun ZkSearchField(
         autoCorrectEnabled = true,
         keyboardType = KeyboardType.Text,
     ),
+    onSubmit: (() -> Unit)? = null,
 ) {
     val c = Zk.colors
     BasicTextField(
@@ -124,6 +125,7 @@ fun ZkSearchField(
         textStyle = Zk.type.body.copy(color = c.t1),
         cursorBrush = SolidColor(c.t1),
         keyboardOptions = keyboardOptions,
+        keyboardActions = onSubmit?.let { submit -> KeyboardActions { submit() } } ?: KeyboardActions.Default,
         decorationBox = { inner ->
             Row(
                 Modifier.fillMaxWidth().height(44.dp).background(c.sel, CircleShape).padding(horizontal = 14.dp),

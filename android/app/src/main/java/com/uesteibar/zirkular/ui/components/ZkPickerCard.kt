@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -55,6 +58,7 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
  * A floating card near the top of the screen for choosing a value: a title, a round close
  * button, an optional search field (shown when [searchable], focused when [autoFocus]) and
  * the choices as [ZkPickerRow]s. A light scrim behind it; a tap on it or back closes the card.
+ * [footer] stays under the choices while they scroll. A tap on the scrim can do more than close: [onScrimTap].
  */
 @Composable
 fun ZkPickerCard(
@@ -72,6 +76,11 @@ fun ZkPickerCard(
         autoCorrectEnabled = true,
         keyboardType = KeyboardType.Text,
     ),
+    onSubmit: (() -> Unit)? = null,
+    onScrimTap: () -> Unit = onDismiss,
+    listState: LazyListState = rememberLazyListState(),
+    listModifier: Modifier = Modifier,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     ZkOverlay(visible, onDismiss) { transition ->
@@ -100,7 +109,7 @@ fun ZkPickerCard(
                     .graphicsLayer { alpha = p }
                     .background(scrim)
                     .then(
-                        if (visible) Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss)
+                        if (visible) Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onScrimTap)
                         else Modifier,
                     ),
             )
@@ -134,11 +143,17 @@ fun ZkPickerCard(
                         searchPlaceholder,
                         focus,
                         keyboardOptions = keyboardOptions,
+                        onSubmit = onSubmit,
                     )
                 } else {
                     Spacer(Modifier.height(8.dp))
                 }
-                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = 8.dp), content = content)
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = 8.dp).then(listModifier),
+                    state = listState,
+                    content = content,
+                )
+                footer?.invoke(this)
             }
         }
     }

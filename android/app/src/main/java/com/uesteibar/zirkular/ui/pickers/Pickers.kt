@@ -1,10 +1,8 @@
 package com.uesteibar.zirkular.ui.pickers
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,8 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
@@ -37,30 +33,21 @@ import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.WAITING_QUESTION
 import com.uesteibar.zirkular.replica.activeMembers
 import com.uesteibar.zirkular.replica.assignablePeople
-import com.uesteibar.zirkular.replica.dueLabel
 import com.uesteibar.zirkular.replica.dueOf
-import com.uesteibar.zirkular.replica.isoDay
-import com.uesteibar.zirkular.replica.monthGrid
-import com.uesteibar.zirkular.replica.monthTitle
-import com.uesteibar.zirkular.replica.openOn
 import com.uesteibar.zirkular.replica.parentOf
 import com.uesteibar.zirkular.replica.projectEpics
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
-import com.uesteibar.zirkular.ui.components.ZkIconButton
-import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
 import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.daily.rememberNow
-import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
-import java.time.LocalDate
 
 /** The properties of an issue that have a picker. */
 enum class Property {
@@ -210,7 +197,7 @@ private fun StatusPicker(
 
 private const val DISABLED_ALPHA = 0.4f
 
-private fun LazyListScope.pickerNotes(refused: String?, note: String? = null) {
+internal fun LazyListScope.pickerNotes(refused: String?, note: String? = null) {
     if (refused != null) item("refused") { ZkWriteDisabledNote(refused, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
     if (note != null) {
         item("note") { ZkText(note, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3, maxLines = 3) }
@@ -336,9 +323,6 @@ private fun LabelDot() {
 
 // --- due date ----------------------------------------------------------------------------------
 
-private val WEEKDAYS = listOf("M", "T", "W", "T", "F", "S", "S")
-private const val MONTHS_IN_YEAR = 12
-
 @Composable
 private fun DuePicker(visible: Boolean, issue: Issue, refused: String?, pick: (Due?) -> Unit, onDismiss: () -> Unit) {
     DueDatePickerCard(
@@ -348,85 +332,6 @@ private fun DuePicker(visible: Boolean, issue: Issue, refused: String?, pick: (D
         onPick = pick,
         onDismiss = onDismiss,
     )
-}
-
-/**
- * Reusable Linear-style due-date picker card shared by [PropertyPickers], the Daily date sheet
- * ("Pick date…"), and [com.uesteibar.zirkular.ui.newissue.DraftPickers].
- */
-@Composable
-fun DueDatePickerCard(
-    visible: Boolean,
-    due: Due?,
-    onPick: (Due?) -> Unit,
-    onDismiss: () -> Unit,
-    refused: String? = null,
-) {
-    val today = rememberToday()
-    val currentDueDate = due?.day
-    fun pick(day: String) {
-        onPick(Due(day, due?.time))
-        onDismiss()
-    }
-    var query by remember(visible) { mutableStateOf("") }
-    val start = openOn(currentDueDate, today)
-    var year by remember(visible) { mutableStateOf(start.first) }
-    var month by remember(visible) { mutableStateOf(start.second) }
-    val typed = query.trim().takeIf { runCatching { LocalDate.parse(it) }.isSuccess }
-    val c = Zk.colors
-    ZkPickerCard(visible, "Due date", onDismiss, query, { query = it }, searchPlaceholder = "Type a date, 2026-12-20", autoFocus = false) {
-        pickerNotes(refused)
-        if (typed != null) item("typed") { ZkPickerRow("Set to ${dueLabel(typed, today)}", { pick(typed) }, icon = ZkIcons.Calendar) }
-        item("month") {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ZkText(monthTitle(year, month), Modifier.weight(1f), style = Zk.type.bodyStrong)
-                ZkIconButton(ZkIcons.ChevronLeft, "Previous month", {
-                    if (month == 1) { month = MONTHS_IN_YEAR; year -= 1 } else month -= 1
-                }, look = ZkButtonLook.Plain, size = 40.dp, iconSize = 18.dp)
-                ZkIconButton(ZkIcons.ChevronRight, "Next month", {
-                    if (month == MONTHS_IN_YEAR) { month = 1; year += 1 } else month += 1
-                }, look = ZkButtonLook.Plain, size = 40.dp, iconSize = 18.dp)
-            }
-        }
-        item("weekdays") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                WEEKDAYS.forEach { ZkText(it, Modifier.weight(1f), style = Zk.type.caption, color = c.t4, align = TextAlign.Center) }
-            }
-        }
-        val weeks = monthGrid(year, month)
-        items(weeks.size, key = { "w-$year-$month-$it" }) { w ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                weeks[w].forEach { day ->
-                    Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
-                        if (day != null) DayCell(day, selected = day == currentDueDate, today = day == isoDay(today)) { pick(day) }
-                    }
-                }
-            }
-        }
-        if (!currentDueDate.isNullOrEmpty()) {
-            item("clear") { ZkPickerRow("No due date", { onPick(null); onDismiss() }, icon = ZkIcons.X) }
-        }
-    }
-}
-
-@Composable
-private fun DayCell(day: String, selected: Boolean, today: Boolean, onClick: () -> Unit) {
-    val c = Zk.colors
-    Box(
-        Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .then(if (selected) Modifier.background(c.ink) else if (today) Modifier.border(1.dp, c.line2, CircleShape) else Modifier)
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        ZkText(
-            day.takeLast(2).trimStart('0'),
-            style = if (today) Zk.type.body.copy(fontWeight = FontWeight.SemiBold) else Zk.type.body,
-            color = if (selected) c.onInk else c.t1,
-            align = TextAlign.Center,
-        )
-    }
 }
 
 // --- complexity --------------------------------------------------------------------------------
