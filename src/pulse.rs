@@ -567,8 +567,9 @@ fn finished<'a>(view: &View<'a>, board: &Board, in_period: &[&Event]) -> Vec<Fin
         .filter_map(|issue| {
             let id = issue.id();
             let moves = moved.get(&id)?;
-            // Its status when the period started is what its first move left.
-            if moves.first()?.1 == Status::Done {
+            // Its status when the period started is what its first move left,
+            // unless it did not exist yet.
+            if issue.created_at <= view.start && moves.first()?.1 == Status::Done {
                 return None;
             }
             let (done, ..) = moves.iter().rev().find(|(.., to)| *to == Status::Done)?;

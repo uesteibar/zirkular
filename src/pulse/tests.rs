@@ -398,6 +398,22 @@ fn finished_means_done_now_and_not_done_when_the_period_started() {
 }
 
 #[test]
+fn an_issue_made_done_in_the_period_was_not_done_when_it_started() {
+    let mut w = World::new();
+    w.issue("WEB-1", "Filed as done", Status::Done, Some(LARK));
+    w.board.issues[0].created_at = NOW - 3 * HOUR;
+    w.moved(
+        NOW - 2 * HOUR,
+        LARK,
+        "WEB-1",
+        Status::Done,
+        Status::InReview,
+    );
+    w.moved(NOW - HOUR, LARK, "WEB-1", Status::InReview, Status::Done);
+    assert_eq!(section(&w.ask().get(), LARK).finished, ["WEB-1"]);
+}
+
+#[test]
 fn the_credit_goes_to_the_assignee_and_else_to_who_moved_it() {
     let mut w = World::new();
     // Ana closed Wren's issue, and one nobody had.
