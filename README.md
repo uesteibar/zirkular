@@ -79,6 +79,7 @@ With the token, the agent sees the 14 working tools. The server's instructions e
 - `just verify` runs what CI runs: fmt, clippy, the Rust tests (including property tests for the laws in [LAWS.md](LAWS.md)), web typecheck, vitest and the web build.
 - `zirkular seed --demo` fills an empty database with the demo team from the screenshots.
 - The Android app is in `android/`, with its own CI workflow and `just android-*` recipes: see [android/README.md](android/README.md). `just verify` leaves it out.
+- The desktop app (macOS and Linux) is in `desktop/`, a window on a Zirkular server with system notifications. It has its own CI workflow and `just desktop-*` recipes: see [desktop/README.md](desktop/README.md). `just verify` leaves it out too.
 
 ## Documents
 

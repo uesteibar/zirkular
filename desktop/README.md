@@ -14,9 +14,16 @@ The page comes from the server you choose. The web app is the only interface.
 - macOS signing is ad hoc. To use your own identity, set `APPLE_SIGNING_IDENTITY`.
 - `just desktop-dev` runs it from source. `just desktop-test` checks it.
 
+## Download the Mac app instead
+
+- Needs a GitHub login. Open the latest green run of the [Desktop workflow](https://github.com/uesteibar/zirkular/actions/workflows/desktop.yml?query=branch%3Amain) and download **Zirkular-macos** at the bottom. GitHub keeps it for 90 days.
+- Unzip until you get `Zirkular.app`, and move it to `/Applications`.
+- The app is not notarized by Apple, so macOS blocks a downloaded copy. To allow it, run
+  `xattr -dr com.apple.quarantine /Applications/Zirkular.app` once, then open it.
+
 ## Update
 
-- Quit the app, `git pull`, `just desktop-install`.
+- Quit the app, `git pull`, `just desktop-install`. With the download: quit it and replace the app.
 - The server updates the web app by itself; reinstall only when `desktop/` changes.
 
 ## Server address

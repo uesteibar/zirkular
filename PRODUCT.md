@@ -10,7 +10,7 @@ The design tooling reads one value, so it stays `web`. The product has four surf
 
 ## Stack
 
-Rust single binary. SQLite behind a storage adapter (Postgres later). REST API as the source of truth, with MCP on top. Local-first web app (PWA, React + TypeScript + Vite, built into the binary) that syncs from one append-only change log over SSE. A native Android app (Kotlin, Jetpack Compose, in `android/`) is a client of the same API. Other native apps come later. The UI prototype in `prototype/` is plain HTML and is the approved reference for look and behavior.
+Rust single binary. SQLite behind a storage adapter (Postgres later). REST API as the source of truth, with MCP on top. Local-first web app (PWA, React + TypeScript + Vite, built into the binary) that syncs from one append-only change log over SSE. A native Android app (Kotlin, Jetpack Compose, in `android/`) is a client of the same API. The desktop app (Tauri, in `desktop/`, macOS and Linux) is a window on the web app that adds system notifications: it has no screens of its own beyond choosing the server, so a web feature reaches it without extra work. It is not a fifth surface. Other native apps come later. The UI prototype in `prototype/` is plain HTML and is the approved reference for look and behavior.
 
 v1 runs as a systemd user unit on one host, behind whatever route the operator puts in front of it (`deploy/lib.sh`).
 
