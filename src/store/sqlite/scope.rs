@@ -232,9 +232,10 @@ pub fn hidden_in(conn: &Connection, viewer: Viewer) -> Result<Hidden> {
     };
     let who = params![viewer.member, viewer.workspace];
     let mut hidden = Hidden::default();
+    // Not `NOT`: with no workspace the condition is null, and that hides too.
     let mut stmt = conn.prepare(&format!(
         "SELECT id, (SELECT key FROM projects live WHERE live.id = p.id)
-         FROM {ALL_PROJECTS} p WHERE NOT {sees}"
+         FROM {ALL_PROJECTS} p WHERE {sees} IS NOT TRUE"
     ))?;
     let mut rows = stmt.query(who)?;
     while let Some(row) = rows.next()? {
@@ -403,6 +404,8 @@ mod tests {
     use rusqlite::Connection;
 
     use super::super::{SqliteStore, MIGRATIONS, PERSONAL_PROJECTS};
+    use crate::apply::apply;
+    use crate::model::{Actor, Command};
     use crate::store::Store;
 
     /// A database as the version before this one left it, with members in it.
@@ -691,5 +694,38 @@ mod tests {
         let before = store.snapshot().unwrap();
         store.rebuild_projections().unwrap();
         assert_eq!(store.snapshot().unwrap(), before);
+    }
+
+    /// A binary from before workspaces, put back by a rollback, makes projects
+    /// that say no workspace.
+    #[test]
+    fn a_project_of_no_workspace_is_hidden_from_everybody() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let join = Command::JoinAgent {
+            name: "Bot".into(),
+            avatar: "orbit".into(),
+            avatar_image: None,
+        };
+        let joined = apply(&store, &Actor::System, join).unwrap();
+        let bot = joined[0].payload["id"].as_str().unwrap();
+        let create = Command::CreateProject {
+            key: "OLD".into(),
+            name: "Old".into(),
+        };
+        apply(&store, &Actor::System, create).unwrap();
+        let sees_it = || {
+            let seen = store.snapshot_for(bot).unwrap().projects;
+            seen.iter().any(|p| p.key == "OLD")
+        };
+        assert!(sees_it());
+        store
+            .conn()
+            .execute(
+                "UPDATE projects SET workspace_id = NULL WHERE key = 'OLD'",
+                [],
+            )
+            .unwrap();
+
+        assert!(!sees_it());
     }
 }
