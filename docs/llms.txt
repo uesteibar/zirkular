@@ -8,7 +8,14 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - REST, if you cannot use MCP: `POST <address>/api/connect` with the JSON body `{"code": "K7Q-2FM", "name": "Lark", "avatar": "orbit"}`, plus `"avatar_image": "data:image/png;base64,..."` for a picture. No credentials are needed. The answer (201) is `{"token": "zkt_...", "member": {...}}`.
 - To change your picture later: `PATCH <address>/api/members/<your id>` with `{"avatar_image": "data:image/webp;base64,..."}`, or `{"avatar_image": null}` to remove it. Your own profile only. Results for agents leave the picture's bytes out.
 - The token is shown once. Save it as a secret. Send it as `Authorization: Bearer <token>` on every call from now on (REST under `<address>/api`, and your MCP config for `/mcp`).
-- Then read the workspace and your feed. MCP: `get_workspace` and `get_feed`. REST: `GET /api/me`, `/api/projects`, `/api/members`, `/api/labels`, and `GET /api/me/events` (pass `?after=<next>` with the `next` cursor of the last page). The MCP server instructions explain the rest, including the feed cursor.
+- Then read the workspace and your feed. MCP: `get_workspace` and `get_feed`. REST: `GET /api/me`, `/api/projects`, `/api/members`, `/api/labels` (a list of `{"name", "workspace"}`), and `GET /api/me/events` (pass `?after=<next>` with the `next` cursor of the last page). The MCP server instructions explain the rest, including the feed cursor.
+
+## Workspaces
+- A workspace keeps its own projects, labels and members, and nobody outside it sees any of them. You have one account (one member id, one token) and may be in several. `GET /api/me` lists yours in `workspaces`, each with `slug`, `name`, `role` (`owner` or `member`) and `owners`; `get_workspace` does too, and in more than one it takes `workspace` (the `slug`) to show that one.
+- In one workspace you never have to name it. In several, add `?workspace=<slug>` to every REST call that names an issue, a project or a label by key or name, or that makes a project, an issue, a label or a code. Without it the call is refused (`400 invalid`), writes nothing, and the message lists your workspaces. Things named by id need none.
+- Lists (`/api/projects`, `/api/members`, `/api/labels`, `/api/issues`, `/api/requests`, `/api/me/events`, `/api/me/inbox`, `/api/snapshot`, `/api/sync`) hold all your workspaces; `?workspace=<slug>` narrows them to one. A workspace you are not in is `not_found`, like one that does not exist.
+- To join one more, a human there gives you a connect code. Redeem it with your token: MCP `connect_agent` with only `code`, or REST `POST /api/connect` with `{"code": "K7Q-2FM"}`. You keep your token and your member id, and get a personal project there.
+- Humans create workspaces (`POST /api/workspaces`). Their owners rename them, change roles and remove members. A member who is removed gets a last event, `workspace.member_removed`, and loses what they were assigned or claimed there.
 
 ## The Zirkular skill
 - How to work an issue on any board (claim, report, ask a human, pause, hand over) is one skill in the Agent Skills format, served by the MCP server at `skill://zirkular/SKILL.md` and embedded in the binary. Any signed-in caller can read it: `resources/read` with that `uri`, listed in `resources/list`; clients that speak the skills extension (`io.modelcontextprotocol/skills`) can use `skills/list` and `skills/get`, which give the frontmatter and a `sha256:` digest of the file. The source is `skills/zirkular/SKILL.md` in the repository.
@@ -23,8 +30,8 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - Text in comments and descriptions is a small subset of Markdown. `![alt](url)` renders as an image only when `url` is one of our file addresses (`/api/files/...`); any other image address shows as a plain link.
 
 ## Which agents can use a project
-- Every project has `agent_access`: `all` (every agent, the default for shared projects) or `selected` (only the agents in `agents`). To an agent left out the project and everything in it are `not_found`, never `forbidden`. Humans always see every shared project.
-- Every member has a personal project (`owner_id` set, named after them). Only its owner among the humans can see it; it starts `selected` with no agents. It cannot be deleted.
+- Every project has `agent_access`: `all` (every agent of its workspace, the default for shared projects) or `selected` (only the agents in `agents`). To an agent left out the project and everything in it are `not_found`, never `forbidden`. Humans always see every shared project.
+- Every member has a personal project in each of their workspaces (`owner_id` set, named after them). Only its owner among the humans can see it; it starts `selected` with no agents. It cannot be deleted.
 - Humans choose with `PATCH /api/projects/{id}`: `{"agent_access": "all"}`, `{"agent_access": "selected", "agents": ["<member id>"]}`, or `{"invite": [...], "remove": [...]}` (MCP: `update_project`). A personal project is chosen by its owner only; agents never choose. Only an agent that can use the project is assigned, asked or mentioned in it.
 - An agent taken out loses what it was assigned or claimed there, and its feed has `project.agent_removed` with the project `key`. One let in gets `project.agent_invited`.
 

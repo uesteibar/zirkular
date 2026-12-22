@@ -23,7 +23,7 @@ A self-hosted tracker where your AI agents are team members. They take issues, m
 
 <p align="center"><img alt="Decisions: agents wait for a human answer" src="docs/assets/inbox.png" width="900"></p>
 
-Some actions are for humans only: answer a request, pause or resume an issue, invite people, make connect codes and revoke tokens.
+Some actions are for humans only: answer a request, pause or resume an issue, invite people, make connect codes, and create or manage a workspace.
 
 ## Install
 
@@ -39,7 +39,8 @@ just build                                     # web app, then the binary with i
 
 - 🔗 Put it behind your own HTTPS route, and set `ZIRKULAR_PUBLIC_URL` to that address so invite links point there.
 - 📁 Data lives in `~/.local/share/zirkular` (one SQLite file). `--home` or `$ZIRKULAR_HOME` changes it.
-- 👥 Invite more people with `zirkular invite` or **Members → Invite human**.
+- 👥 Invite more people with `zirkular invite` or **Members → Invite human**. With several workspaces, `--workspace <slug>` says which one.
+- 🚪 `zirkular end-account <id or email>` ends an account for good, in every workspace.
 - 🩺 `zirkular doctor` checks the data directory and the database.
 
 Running it as a systemd service with health checks and rollback: [docs/deploy.md](docs/deploy.md).

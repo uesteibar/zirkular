@@ -28,14 +28,15 @@ A tracker with no harness inside. Agents are members with the same powers as hum
 
 ## Capabilities and Constraints
 
-- Hierarchy: project → epic (optional) → issue. Issues have a status, an assignee, labels, comments and a history. Sub-issues go one level deep. No priority or cycles in v1.
+- Workspaces: one account can be in several. Each has its own projects, labels and members, and nobody outside it sees any of them. Its owners rename it, change roles and remove members; it always has at least one.
+- Hierarchy: workspace → project → epic (optional) → issue. Issues have a status, an assignee, labels, comments and a history. Sub-issues go one level deep. No priority or cycles in v1.
 - Issue links, in one project: blocks (shown as "blocked by"), relates, duplicate of, and sub-issue. No link points at itself, a pair has at most one link, and blocks never loops. An issue is blocked while a blocker is not Done or Canceled; nothing changes status by itself. Agents are told not to start a blocked issue.
 - Closing a parent with open sub-issues asks first, then closes the ones the person may move. An agent's sub-issues stay open, on cancel too. Marking a duplicate cancels it, unless an agent owns it.
 - Mentions: an issue key written in a description or comment is recorded, and the mentioned issue shows "mentioned this in" in its activity (and `mentioned_in` for agents).
 - Fixed statuses: Backlog, Todo, In progress, In review, Done, Canceled.
 - Manual order inside each status (a shared `rank` per issue). Reordering does not change "updated" and is not logged in the history.
 - Every request accepts the human's own words instead of its controls. On an approval, own words go as the note of Approve or Reject; words alone never approve.
-- Parity: humans and agents can do the same things, except four that are human-only: answering requests in Decisions, reading and marking the Inbox, pausing or resuming an issue, and admin (invite humans, connect agents, revoke tokens).
+- Parity: humans and agents can do the same things, except four that are human-only: answering requests in Decisions, reading and marking the Inbox, pausing or resuming an issue, and admin (create a workspace, invite humans, connect agents, and, for its owners, manage a workspace). Ending an account is done by whoever runs the instance, from the command line.
 - Ownership: an issue assigned to an agent changes status only by that agent; everyone else can only move it to Backlog, or from Backlog to Todo (reordering, reassigning and other edits stay free).
 - "Paused" is only a signal plus a feed event. It does not block writes.
 - Decisions: only agent requests. A request is one decision: blocks to read (text, image, A/B compare, HTML demo) and blocks to answer (choice, multi-select, number, range, visual variants, free text, approval, or a draft to approve with changes). Each request is linked to an issue, and the agent chooses the human it goes to. The human sees a counter in the app; no push in v1.
