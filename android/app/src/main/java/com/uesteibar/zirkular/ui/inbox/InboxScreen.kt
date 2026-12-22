@@ -106,14 +106,35 @@ fun InboxScreen(
     }
 
     val grouped = remember(r.requests, meId) { groupInbox(r.requests.values.toList(), meId) }
-    val splitAns = remember(grouped.answered, now) { splitAnswered(grouped.answered, now) }
+    val page = if (uiState.segment == InboxSegment.Decisions) ScopePage.Decisions else ScopePage.Mentions
+    val decPicked = knownPicks(uiState.picks(ScopePage.Decisions), r.projects)
+    val menPicked = knownPicks(uiState.picks(ScopePage.Mentions), r.projects)
+    val entryProject = { entry: InboxEntry -> r.issues[entry.issueKeyOf]?.projectId }
+    val rowProject = { row: InboxRow -> r.issues[row.issueKey]?.projectId }
+    val pending = narrow(grouped.pending, entryProject, decPicked)
+    val answered = narrow(grouped.answered, entryProject, decPicked).shown
+    val splitAns = remember(answered, now) { splitAnswered(answered, now) }
     val visibleAnswered = remember(splitAns, uiState.answeredPages) {
         splitAns.recent + splitAns.older.take(ANSWERED_PAGE_SIZE * uiState.answeredPages)
     }
     val hasMoreAnswered = splitAns.older.size > ANSWERED_PAGE_SIZE * uiState.answeredPages
 
     val mentionRows = mentionsState.rows
-    val mentionSections = remember(mentionRows, now) { splitMentionsByAge(mentionRows, now) }
+    val mentions = narrow(mentionRows, rowProject, menPicked)
+    val shownRows = mentions.shown
+    val mentionSections = remember(shownRows, now) { splitMentionsByAge(shownRows, now) }
+
+    fun pageScope(of: ScopePage, picked: Set<String>, hidden: Int) = PageScope(
+        name = scopeName(picked, r.projects),
+        filtered = picked.isNotEmpty(),
+        hidden = hidden,
+        mayBeFilling = picked.isNotEmpty() && !replicaState.caughtUp,
+        onShowAll = { uiState.setPicks(of, cleared(uiState.picks(of), r.projects)) },
+    )
+    val decScope = pageScope(ScopePage.Decisions, decPicked, pending.hidden)
+    val menScope = pageScope(ScopePage.Mentions, menPicked, mentions.hidden)
+    val scope = if (page == ScopePage.Decisions) decScope else menScope
+    var pickerOpen by remember { mutableStateOf(false) }
 
     val decCount = grouped.pending.size
     val menCount = mentionsState.unreadCount
@@ -153,24 +174,25 @@ fun InboxScreen(
 
     fun runBulk(action: BulkAction) {
         menuOpen = false
-        val targets = bulkTargets(mentionRows, action)
+        val targets = bulkTargets(shownRows, action)
         if (targets.isEmpty()) return
         val n = targets.size
+        val left = hiddenNote(untouched(mentionRows, shownRows, action))
         when (action) {
             BulkAction.ReadAll -> applyMentionMarks(
-                title = "Marked $n as read",
+                title = "Marked $n as read$left",
                 subtitle = null,
                 changed = targets,
                 marks = targets.map(::readMark),
             )
             BulkAction.ArchiveRead -> applyMentionMarks(
-                title = "Archived $n read",
+                title = "Archived $n read$left",
                 subtitle = null,
                 changed = targets,
                 marks = targets.map(::archiveMark),
             )
             BulkAction.ArchiveAll -> applyMentionMarks(
-                title = "Archived $n",
+                title = "Archived $n$left",
                 subtitle = null,
                 changed = targets,
                 marks = targets.map(::archiveMark),
@@ -200,9 +222,9 @@ fun InboxScreen(
                                 },
                             )
                         } else {
-                            val hasUnread = bulkTargets(mentionRows, BulkAction.ReadAll).isNotEmpty()
-                            val hasRead = bulkTargets(mentionRows, BulkAction.ArchiveRead).isNotEmpty()
-                            val hasAny = mentionRows.isNotEmpty()
+                            val hasUnread = bulkTargets(shownRows, BulkAction.ReadAll).isNotEmpty()
+                            val hasRead = bulkTargets(shownRows, BulkAction.ArchiveRead).isNotEmpty()
+                            val hasAny = shownRows.isNotEmpty()
                             InboxPopoverAction(
                                 label = "Mark all as read",
                                 icon = ZkIcons.CheckCheck,
@@ -228,6 +250,12 @@ fun InboxScreen(
             },
             pinnedControls = {
                 Column(Modifier.fillMaxWidth()) {
+                    ScopeSwitcher(
+                        name = scope.name,
+                        filtered = scope.filtered,
+                        onClick = { pickerOpen = true },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
                     ZkSegmentedTabs(
                         tabs = tabs,
                         selected = if (uiState.segment == InboxSegment.Decisions) 0 else 1,
@@ -262,8 +290,9 @@ fun InboxScreen(
                 }
                 uiState.segment == InboxSegment.Decisions -> {
                     decisionsListItems(
-                        pending = grouped.pending,
-                        answeredTotal = grouped.answered.size,
+                        pending = pending.shown,
+                        scope = decScope,
+                        answeredTotal = answered.size,
                         answeredOpen = uiState.answeredOpen,
                         answeredChevronAngle = answeredChevronAngle,
                         visibleAnswered = visibleAnswered,
@@ -287,6 +316,7 @@ fun InboxScreen(
                     mentionsListItems(
                         loaded = mentionsState.loaded,
                         sections = mentionSections,
+                        scope = menScope,
                         replica = r,
                         now = now,
                         canWrite = canWrite,
@@ -319,6 +349,21 @@ fun InboxScreen(
             }
         }
 
+        ScopePickerCard(
+            visible = pickerOpen,
+            replica = r,
+            total = if (page == ScopePage.Decisions) grouped.pending.size else mentionRows.size,
+            offered = if (page == ScopePage.Decisions) {
+                offeredProjects(scopeOrder(r, meId), grouped.pending, entryProject, decPicked)
+            } else {
+                offeredProjects(scopeOrder(r, meId), mentionRows, rowProject, menPicked)
+            },
+            picked = if (page == ScopePage.Decisions) decPicked else menPicked,
+            onToggle = { uiState.setPicks(page, toggled(uiState.picks(page), it)) },
+            onAll = scope.onShowAll,
+            onDismiss = { pickerOpen = false },
+        )
+
         // Receipt host sits right above the floating bottom pill
         InboxReceiptHost(
             receipt = uiState.receipt,
@@ -346,6 +391,7 @@ private fun InboxPopoverAction(
 
 private fun LazyListScope.decisionsListItems(
     pending: List<InboxEntry>,
+    scope: PageScope,
     answeredTotal: Int,
     answeredOpen: Boolean,
     answeredChevronAngle: Float,
@@ -374,16 +420,19 @@ private fun LazyListScope.decisionsListItems(
                 onClick = { onOpenEntry(entry) },
             )
         }
-    } else {
+    } else if (!scope.mayBeFilling) {
         item(key = "empty-decisions") {
             Box(Modifier.fillMaxWidth().padding(vertical = 52.dp), contentAlignment = Alignment.Center) {
                 ZkEmptyState(
                     icon = ZkIcons.Inbox,
-                    title = "Nothing needs you",
-                    message = "Agent requests land here.",
+                    title = if (scope.filtered) "Nothing needs you in ${scope.name}" else "Nothing needs you",
+                    message = "Agent requests land here.".takeUnless { scope.filtered },
                 )
             }
         }
+    }
+    if (scope.hidden > 0) {
+        item(key = "hidden-note") { HiddenNote(scope) }
     }
 
     if (answeredTotal > 0) {
@@ -624,6 +673,7 @@ private fun DecisionEntryRow(
 private fun LazyListScope.mentionsListItems(
     loaded: Boolean,
     sections: MentionSections,
+    scope: PageScope,
     replica: Replica,
     now: Long,
     canWrite: Boolean,
@@ -641,14 +691,19 @@ private fun LazyListScope.mentionsListItems(
     }
 
     if (sections.today.isEmpty() && sections.earlier.isEmpty()) {
-        item(key = "mentions-empty") {
-            Box(Modifier.fillParentMaxHeight(0.7f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                ZkEmptyState(
-                    icon = ZkIcons.Inbox,
-                    title = "You’re all caught up",
-                    message = "Mentions and replies to you land here.",
-                )
+        if (!scope.mayBeFilling) {
+            item(key = "mentions-empty") {
+                Box(Modifier.fillParentMaxHeight(0.7f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ZkEmptyState(
+                        icon = ZkIcons.Inbox,
+                        title = if (scope.filtered) "No notifications in ${scope.name}" else "You’re all caught up",
+                        message = "Mentions and replies to you land here.".takeUnless { scope.filtered },
+                    )
+                }
             }
+        }
+        if (scope.hidden > 0) {
+            item(key = "hidden-note") { HiddenNote(scope) }
         }
         return
     }
@@ -680,6 +735,9 @@ private fun LazyListScope.mentionsListItems(
                 onArchive = { onArchive(row) },
             )
         }
+    }
+    if (scope.hidden > 0) {
+        item(key = "hidden-note") { HiddenNote(scope) }
     }
     item(key = "pill-clearance") { PillClearance() }
 }

@@ -19,6 +19,8 @@ import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
 import com.uesteibar.zirkular.session.LayoutStore
+import com.uesteibar.zirkular.session.ScopeStore
+import com.uesteibar.zirkular.ui.inbox.ScopePage
 import com.uesteibar.zirkular.session.SessionRepository
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.session.SessionStore
@@ -88,11 +90,21 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     /** How much waits in each workspace: the switcher and the dot on the pill read it. */
     val waiting: WaitingStore by lazy { WaitingStore(sessions.api::workspacesWaiting, scope) }
 
-    val layoutStore: LayoutStore by lazy {
-        val data = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+    private val viewPrefs by lazy {
+        PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) {
             preferencesDataStoreFile(LAYOUT_PREFS_FILE)
         }
-        LayoutStore(data)
+    }
+
+    val layoutStore: LayoutStore by lazy { LayoutStore(viewPrefs) }
+
+    private val scopeStore: ScopeStore by lazy { ScopeStore(viewPrefs) }
+
+    val savedScopes = MutableStateFlow<Map<ScopePage, Set<String>>>(emptyMap())
+
+    fun persistScope(page: ScopePage, ids: Set<String>) {
+        savedScopes.value = savedScopes.value + (page to ids)
+        scope.launch { scopeStore.save(page, ids) }
     }
 
     val savedLayouts = MutableStateFlow<Map<String, ProjectLayout>>(emptyMap())
@@ -125,6 +137,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         super.onCreate()
         registerForegroundObserver()
         scope.launch { savedLayouts.value = layoutStore.loadAll() }
+        scope.launch { savedScopes.value = scopeStore.loadAll() }
         scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
         push.initFirebase()
         scope.launch { sessions.start() }

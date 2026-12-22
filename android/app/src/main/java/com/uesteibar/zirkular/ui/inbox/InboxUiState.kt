@@ -37,7 +37,21 @@ data class InboxReceiptData(
  * or popping back from a request keeps segment selection, drafts, seen status, and receipts intact.
  */
 @Stable
-class InboxUiState {
+class InboxUiState(private val onPersistScope: (ScopePage, Set<String>) -> Unit = { _, _ -> }) {
+    /** The project ids picked on each page, as saved: some may not be in the data. */
+    private var scopes by mutableStateOf(emptyMap<ScopePage, Set<String>>())
+
+    fun picks(page: ScopePage): Set<String> = scopes[page].orEmpty()
+
+    fun setPicks(page: ScopePage, ids: Set<String>) {
+        scopes = scopes + (page to ids)
+        onPersistScope(page, ids)
+    }
+
+    fun hydrateScopes(saved: Map<ScopePage, Set<String>>) {
+        scopes = scopes + saved
+    }
+
     var segment by mutableStateOf(InboxSegment.Decisions)
     var answeredOpen by mutableStateOf(false)
     var answeredPages by mutableIntStateOf(0)

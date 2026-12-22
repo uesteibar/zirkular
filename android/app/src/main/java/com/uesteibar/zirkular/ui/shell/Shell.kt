@@ -71,6 +71,7 @@ import com.uesteibar.zirkular.ui.inbox.InboxUiState
 import com.uesteibar.zirkular.ui.inbox.MarkOutcome
 import com.uesteibar.zirkular.ui.inbox.MentionsStore
 import com.uesteibar.zirkular.ui.inbox.RequestScreen
+import com.uesteibar.zirkular.ui.inbox.ScopePage
 import com.uesteibar.zirkular.ui.inbox.archiveMark
 import com.uesteibar.zirkular.ui.inbox.forYou
 import com.uesteibar.zirkular.ui.inbox.pendingRowCount
@@ -145,6 +146,8 @@ fun Shell(
     api: ZirkularApi,
     onRefreshSession: () -> Unit,
     onSignOut: () -> Unit,
+    savedScopes: StateFlow<Map<ScopePage, Set<String>>> = remember { MutableStateFlow(emptyMap()) },
+    onPersistScope: (ScopePage, Set<String>) -> Unit = { _, _ -> },
     savedLayouts: StateFlow<Map<String, ProjectLayout>> = remember { MutableStateFlow(emptyMap()) },
     onPersistLayout: (String, ProjectLayout) -> Unit = { _, _ -> },
     savedShowSubIssues: StateFlow<Boolean> = remember { MutableStateFlow(true) },
@@ -188,8 +191,10 @@ fun Shell(
     LaunchedEffect(persistedShowSubIssues) { listsUi.hydrateShowSubIssues(persistedShowSubIssues) }
     val recentItems = remember { RecentItemsStore() }
     var searchContext by remember { mutableStateOf(SearchContext()) }
-    val inboxUi = remember { InboxUiState().apply { segment = carry.segment } }
+    val inboxUi = remember { InboxUiState(onPersistScope).apply { segment = carry.segment } }
     LaunchedEffect(inboxUi) { snapshotFlow { inboxUi.segment }.collect { carry.segment = it } }
+    val persistedScopes by savedScopes.collectAsStateWithLifecycle()
+    LaunchedEffect(persistedScopes) { inboxUi.hydrateScopes(persistedScopes) }
     val ticketCache = remember { DemoTicketCache() }
     val replicaState by replica.state.collectAsStateWithLifecycle()
     val scope = carry.writeScope

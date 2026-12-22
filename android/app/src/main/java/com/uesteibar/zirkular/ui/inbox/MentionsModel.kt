@@ -33,10 +33,10 @@ fun moreCount(r: InboxRow): Int = (r.count - 1).coerceAtLeast(0)
 
 fun unreadCount(rows: List<InboxRow>): Int = rows.count { it.unread }
 
-/** The row that opens once `key` is archived: the one below it, else the one above. */
+/** The row that opens once `key` is archived: the one below it, else the one above; the first when `key` is not listed. */
 fun nextAfterArchive(rows: List<InboxRow>, key: String): String? {
     val at = rows.indexOfFirst { it.issueKey == key }
-    if (at < 0) return null
+    if (at < 0) return rows.firstOrNull()?.issueKey
     return (rows.getOrNull(at + 1) ?: rows.getOrNull(at - 1))?.issueKey
 }
 
