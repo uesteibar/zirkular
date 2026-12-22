@@ -73,6 +73,8 @@ internal fun OnLine(
     content: @Composable () -> Unit,
 ) {
     val c = Zk.colors
+    // Dark's hairline almost disappears on the page.
+    val color = if (c.isDark) c.line2 else c.line
     val top = firstLine + (sentenceLine - ActivityDimens.avatar) / 2
     Row(
         modifier
@@ -82,7 +84,7 @@ internal fun OnLine(
                 val x = ((ZkDimens.page + ActivityDimens.avatar / 2).toPx() - width / 2).roundToInt().toFloat()
                 val from = if (ends.first) top.toPx() else 0f
                 val to = if (ends.last) top.toPx() else size.height
-                if (to > from) drawRect(c.line, Offset(x, from), Size(width, to - from))
+                if (to > from) drawRect(color, Offset(x, from), Size(width, to - from))
             }
             .padding(horizontal = ZkDimens.page),
         horizontalArrangement = Arrangement.spacedBy(ActivityDimens.gap),
