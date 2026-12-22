@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Isolated regression test for deploy/pre-reset.sh: fake HOME and systemctl, never
-# touches this host or the real prod/pre databases.
+# touches this host or the real prod/pre databases. It builds the checkout's binary,
+# which migrates and rebuilds what the reset made.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(pwd)"
+# Before HOME changes: the toolchain lives under the real one.
+cargo build --quiet
+bin="${CARGO_TARGET_DIR:-$root/target}/debug/zirkular"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home"
@@ -29,17 +33,24 @@ make_db() { # path [migration to stop before]
   local path=$1 stop=${2:-}
   mkdir -p "$(dirname "$path")"
   rm -f "$path" "$path-wal" "$path-shm"
-  local f
+  local f name
+  sqlite3 "$path" "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);"
   for f in "${migrations[@]}"; do
-    [ "$(basename "$f")" = "$stop" ] && break
+    name=$(basename "$f")
+    [ "$name" = "$stop" ] && break
     sqlite3 "$path" <"$f"
+    sqlite3 "$path" "INSERT INTO schema_migrations (version, applied_at) VALUES ($((10#${name%%_*})), 1);"
   done
 }
 
 seed_prod() { # [migration to stop before]
   make_db "$prod" "${1:-}"
   sqlite3 "$prod" <<'SQL'
-INSERT INTO events (at, actor, kind, payload) VALUES (1, 'system', 'member.joined', '{}');
+INSERT INTO events (at, actor, kind, payload) VALUES
+  (1, 'system', 'member.joined',
+   '{"id":"m_prod_agent","kind":"agent","name":"Prod Agent","short":"Prod","avatar":"a","email":null,"role":null}'),
+  (2, 'system', 'member.joined',
+   '{"id":"m_prod_human","kind":"human","name":"Prod Human","short":"Prod","avatar":"b","email":"prod@example.test","role":"Admin"}');
 INSERT INTO members (id, kind, name, short, avatar, email, role, created_at)
 VALUES ('m_prod_agent', 'agent', 'Prod Agent', 'Prod', 'a', NULL, NULL, 1),
        ('m_prod_human', 'human', 'Prod Human', 'Prod', 'b', 'prod@example.test', 'Admin', 2);
@@ -54,7 +65,12 @@ SQL
     sqlite3 "$prod" "INSERT INTO workspaces (id, name, slug, created_at)
       VALUES ('w_first', 'Zirkular', 'zirkular', 1), ('w_second', 'Home', 'home', 2);
       INSERT INTO memberships (workspace_id, member_id, role, joined_at)
-      VALUES ('w_first', 'm_prod_human', 'owner', 2), ('w_first', 'm_prod_agent', 'member', 1);"
+      VALUES ('w_first', 'm_prod_human', 'owner', 2), ('w_first', 'm_prod_agent', 'member', 1);
+      INSERT INTO events (at, actor, kind, payload, workspace_id) VALUES
+        (1, 'system', 'workspace.created', '{\"id\":\"w_first\",\"name\":\"Zirkular\",\"slug\":\"zirkular\"}', 'w_first'),
+        (1, 'system', 'workspace.created', '{\"id\":\"w_second\",\"name\":\"Home\",\"slug\":\"home\"}', 'w_second'),
+        (2, 'system', 'workspace.member_added', '{\"id\":\"w_first\",\"member\":\"m_prod_human\",\"role\":\"owner\"}', 'w_first'),
+        (2, 'system', 'workspace.member_added', '{\"id\":\"w_first\",\"member\":\"m_prod_agent\",\"role\":\"member\"}', 'w_first');"
   fi
   if has_devices "$prod"; then
     sqlite3 "$prod" "INSERT INTO devices (id, member_id, name, platform, secret_hash, created_at, last_used_at)
@@ -144,7 +160,12 @@ assert_eq "$(q "$pre" "SELECT count(*) FROM sessions;")" "0" "sessions dropped"
 assert_eq "$(q "$pre" "SELECT count(*) FROM codes;")" "0" "codes dropped"
 assert_eq "$(q "$pre" "SELECT count(*) FROM devices;")" "0" "devices dropped, prod's and pre's alike"
 assert_eq "$(q "$pre" "SELECT count(*) FROM push_subscriptions;")" "0" "push subscriptions dropped, prod's and pre's alike"
-assert_eq "$(q "$pre" "SELECT count(*) FROM events;")" "1" "events come from prod"
+prod_head="$(q "$prod" "SELECT max(seq) FROM events;")"
+log="SELECT seq, at, actor, kind, payload FROM events WHERE seq <= $prod_head ORDER BY seq;"
+assert_eq "$(q "$pre" "$log")" "$(q "$prod" "$log")" "prod's events, unchanged"
+assert_eq "$(q "$pre" "SELECT group_concat(kind || ':' || who, '|') FROM (SELECT kind, coalesce(json_extract(payload, '\$.member'), json_extract(payload, '\$.id')) AS who FROM events WHERE seq > $prod_head ORDER BY kind, who);")" \
+  "member.joined:m_lark|member.joined:m_test_human|member.revoked:m_lark|workspace.member_added:m_lark|workspace.member_added:m_test_human|workspace.member_removed:m_lark" \
+  "the only new events are those of the members only pre had"
 
 # 2. Missing old pre database: fall back to prod members only, with one-line warning.
 rm -rf "$HOME/.local/share/zirkular-pre"
@@ -183,5 +204,42 @@ seed_prod 0029_workspaces.sql
 seed_old_pre
 out="$(deploy/pre-reset.sh 2>&1)" || fail "reset from a prod without workspaces failed: $out"
 assert_eq "$(q "$pre" "SELECT count(*) FROM members;")" "4" "members after reset (prod without workspaces)"
+
+# 6. The new binary migrates and rebuilds what the reset made: who only pre had is still there,
+# also after another rebuild and another reset. The old pre holds them in its projections alone,
+# with no event, as earlier resets left them.
+rebuild_pre() { # what
+  # A row that names its issue by key alone, as migration 30 leaves them: the next start empties
+  # every projection and replays the log.
+  q "$pre" "INSERT INTO issue_labels (issue_key, label) VALUES ('ZIR-1', 'rebuild marker');"
+  local out
+  out="$("$bin" --home "$(dirname "$pre")" init 2>&1)" || fail "$1: init failed: $out"
+  assert_eq "$(q "$pre" "SELECT count(*) FROM issue_labels;")" "0" "$1: the projections were rebuilt"
+}
+carried() { # what
+  assert_eq "$(q "$pre" "SELECT group_concat(id || ':' || name || ':' || coalesce(revoked_at, ''), '|') FROM (SELECT * FROM members ORDER BY id);")" \
+    "m_lark:Lark:9|m_prod_agent:Prod Agent:|m_prod_human:Prod Human:|m_test_human:Test Human:" "$1: members"
+  assert_eq "$(q "$pre" "SELECT group_concat(member_id || ':' || password_hash, '|') FROM (SELECT * FROM credentials ORDER BY member_id);")" \
+    "m_prod_human:prod-password-hash|m_test_human:test-password-hash" "$1: password hashes"
+  assert_eq "$(q "$pre" "SELECT group_concat(secret_hash || ':' || id || ':' || kind, '|') FROM (SELECT * FROM tokens JOIN members ON id = member_id ORDER BY secret_hash);")" \
+    "lark-token:m_lark:agent|pre-prod-agent-token:m_prod_agent:agent" "$1: agent tokens"
+  assert_eq "$(q "$pre" "SELECT group_concat(member_id || ':' || slug || ':' || role || ':' || (ended_at IS NOT NULL), '|') FROM (SELECT * FROM memberships JOIN workspaces ON id = workspace_id ORDER BY member_id);")" \
+    "m_lark:zirkular:member:1|m_prod_agent:zirkular:member:0|m_prod_human:zirkular:owner:0|m_test_human:zirkular:member:0" \
+    "$1: memberships"
+}
+for stop in 0029_workspaces.sql ""; do
+  what="prod ${stop:+before workspaces}"
+  [ -n "$stop" ] || what="prod at the latest schema"
+  seed_prod "$stop"
+  seed_old_pre
+  out="$(deploy/pre-reset.sh 2>&1)" || fail "$what: reset failed: $out"
+  rebuild_pre "$what"
+  carried "$what"
+  rebuild_pre "$what, again"
+  carried "$what, again"
+  out="$(deploy/pre-reset.sh 2>&1)" || fail "$what: second reset failed: $out"
+  rebuild_pre "$what, after a second reset"
+  carried "$what, after a second reset"
+done
 
 echo "pre-reset tests: ok"
