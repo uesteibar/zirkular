@@ -40,6 +40,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -55,6 +56,7 @@ import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.mentionsOf
 import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.ui.move.MOVE_LABEL
+import com.uesteibar.zirkular.ui.move.moveHold
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.SavedCaret
@@ -92,6 +94,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val DISABLED_ALPHA = 0.4f
 private const val CLOCK_TICK_MS = 30_000L
 private const val UNKNOWN_FILE_TYPE = "application/octet-stream"
 private const val COPIED_LINK = "Link copied"
@@ -267,10 +270,19 @@ fun IssueScreen(
                                 copy("Key", key, COPIED_KEY)
                             })
                             if (ctx.canWrite) {
-                                ZkPopoverItem(MOVE_LABEL, icon = ZkIcons.FolderInput, onClick = {
-                                    menu = false
-                                    onMoveToProject()
-                                })
+                                val hold = moveHold(r, key, now)
+                                ZkPopoverItem(
+                                    MOVE_LABEL,
+                                    icon = ZkIcons.FolderInput,
+                                    note = hold,
+                                    modifier = if (hold != null) Modifier.alpha(DISABLED_ALPHA) else Modifier,
+                                    onClick = {
+                                        if (hold == null) {
+                                            menu = false
+                                            onMoveToProject()
+                                        }
+                                    },
+                                )
                                 ZkPopoverItem("Attach file", icon = ZkIcons.Paperclip, onClick = {
                                     menu = false
                                     picker.launch("*/*")

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -107,21 +108,26 @@ fun ZkPopoverItem(
     chevron: Boolean = false,
     strong: Boolean = false,
     trailing: String? = null,
+    note: String? = null,
 ) {
     val c = Zk.colors
     Row(
         modifier
             .fillMaxWidth()
-            .height(ZkDimens.menuRow)
+            .then(if (note == null) Modifier.height(ZkDimens.menuRow) else Modifier.heightIn(min = ZkDimens.menuRow))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp, vertical = if (note == null) 0.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             ZkIcon(icon, tint = if (strong) c.t1 else c.t2, size = 18.dp)
             Spacer(Modifier.width(12.dp))
         }
-        ZkText(label, Modifier.weight(1f), style = if (strong) Zk.type.body.copy(fontWeight = FontWeight.SemiBold) else Zk.type.body)
+        Column(Modifier.weight(1f)) {
+            ZkText(label, style = if (strong) Zk.type.body.copy(fontWeight = FontWeight.SemiBold) else Zk.type.body)
+            // Why the row cannot be picked: a finger has no tooltip.
+            if (note != null) ZkText(note, style = Zk.type.secondary, color = c.t3, maxLines = 2)
+        }
         if (trailing != null) {
             Spacer(Modifier.width(12.dp))
             ZkText(trailing, style = Zk.type.secondary, color = c.t3)

@@ -67,6 +67,16 @@ class CtxMenuTest {
     }
 
     @Test
+    fun `a claim disables the move row alone and says why on it`() {
+        val hold = "Scout is working on it"
+        val flat = CTX_MENU_GROUPS.flatten()
+
+        assertEquals(listOf("project"), flat.filterNot { it.isEnabled(writeRefusedReason = null, moveHold = hold) }.map { it.id })
+        assertEquals(listOf("project" to hold), flat.mapNotNull { entry -> entry.note(hold)?.let { entry.id to it } })
+        assertTrue(flat.all { it.note(moveHold = null) == null })
+    }
+
+    @Test
     fun `long press threshold matches web 520ms and respects longer system accessibility delay`() {
         assertEquals(520L, effectiveLongPressMs(400L))
         assertEquals(520L, effectiveLongPressMs(500L))

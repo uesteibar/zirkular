@@ -11,6 +11,7 @@ import com.uesteibar.zirkular.replica.IssueLink
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.applyEvents
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ProjectMoveTest {
@@ -114,5 +115,36 @@ class ProjectMoveTest {
         keys.add(listOf(KeyMove("WEB-14", "ZIR-31")))
         assertEquals("ZIR-31", keys.shown("entry-1", "ZIR-31"))
         assertEquals("ZIR-31", keys.shown("entry-3", "WEB-14"))
+    }
+
+    private fun held(now: Long, vararg claims: Pair<String, String>): (String) -> String? {
+        val events = listOf(e.issueCreated("ZIR-1"), e.issueCreated("ZIR-2"), e.issueCreated("ZIR-3")) +
+            e.ev("issue.linked", """{"kind":"parent","from":"ZIR-3","to":"ZIR-2"}""", "ZIR-3") +
+            claims.map { (key, member) -> e.ev("issue.claimed", """{"member":"$member","session":"s","expires_at":$CLAIM_END}""", key) }
+        val replica = applyEvents(view, events)
+        return { moveHold(replica, it, now) }
+    }
+
+    @Test
+    fun `nothing holds back an issue nobody has claimed, or whose claim went stale`() {
+        assertNull(held(CLAIM_END - 1)("ZIR-1"))
+        assertNull(held(CLAIM_END, "ZIR-1" to "a1")("ZIR-1"))
+    }
+
+    @Test
+    fun `a claim holds the issue back and names who has it`() {
+        assertEquals("Scout is working on it", held(CLAIM_END - 1, "ZIR-1" to "a1")("ZIR-1"))
+    }
+
+    @Test
+    fun `a claim on a sub-issue holds its parent, which would take it along`() {
+        val hold = held(CLAIM_END - 1, "ZIR-3" to "a1")
+        assertEquals("Scout is working on ZIR-3", hold("ZIR-2"))
+        assertEquals("Scout is working on it", hold("ZIR-3"))
+        assertNull(hold("ZIR-1"))
+    }
+
+    private companion object {
+        const val CLAIM_END = 5_000L
     }
 }

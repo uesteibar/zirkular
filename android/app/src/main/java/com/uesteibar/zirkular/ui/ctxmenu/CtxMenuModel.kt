@@ -28,7 +28,11 @@ data class CtxMenuEntry(
     val requiresOnline: Boolean = false,
 ) {
     val hasChevron: Boolean get() = action is CtxMenuAction.Pick || action is CtxMenuAction.MoveToProject
-    fun isEnabled(writeRefusedReason: String?): Boolean = !requiresOnline || writeRefusedReason == null
+    fun isEnabled(writeRefusedReason: String?, moveHold: String? = null): Boolean =
+        (!requiresOnline || writeRefusedReason == null) && note(moveHold) == null
+
+    /** The line under a row that a claim disables: only the move's, from [com.uesteibar.zirkular.ui.move.moveHold]. */
+    fun note(moveHold: String?): String? = moveHold.takeIf { action == CtxMenuAction.MoveToProject }
 }
 
 /** Exact item order and grouping from `web/src/ctxmenu/ContextMenu.tsx`. */
@@ -67,13 +71,14 @@ data class CtxMenuPlacement(
 
 /**
  * Estimates the popover card height in dp: 10 rows (44 dp each) + 2 dividers (11 dp each) +
- * vertical padding (12 dp), plus the offline note banner when shown.
+ * vertical padding (12 dp), plus the offline note banner and the line under a claimed issue's move row
+ * when shown.
  */
-fun estimateCtxMenuHeightDp(offlineNoteVisible: Boolean): Float {
+fun estimateCtxMenuHeightDp(offlineNoteVisible: Boolean, moveNoteVisible: Boolean = false): Float {
     val rowCount = CTX_MENU_GROUPS.sumOf { it.size }
     val dividerCount = (CTX_MENU_GROUPS.size - 1).coerceAtLeast(0)
     val base = rowCount * 44f + dividerCount * 11f + 12f
-    return if (offlineNoteVisible) base + 52f else base
+    return base + (if (offlineNoteVisible) 52f else 0f) + (if (moveNoteVisible) 16f else 0f)
 }
 
 /**

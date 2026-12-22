@@ -37,6 +37,7 @@ import com.uesteibar.zirkular.ui.components.ZkPopoverItem
 import com.uesteibar.zirkular.ui.components.ZkPopoverMenu
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.move.moveHold
 import com.uesteibar.zirkular.ui.pickers.Property
 import com.uesteibar.zirkular.ui.pickers.PropertyActions
 import com.uesteibar.zirkular.ui.pickers.PropertyPickers
@@ -138,7 +139,9 @@ fun IssueContextMenuHost(
     val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
     val marginPx = with(density) { POPOVER_MARGIN.toPx() }
     val gapPx = with(density) { POPOVER_GAP.toPx() }
-    val menuHeightPx = with(density) { estimateCtxMenuHeightDp(writeRefusedReason != null).dp.toPx() }
+    // The anchor stays while the menu closes, and so does the reason on its move row.
+    val hold = shownAnchor?.let { moveHold(view, it.key, replica.now()) }
+    val menuHeightPx = with(density) { estimateCtxMenuHeightDp(writeRefusedReason != null, hold != null).dp.toPx() }
 
     Box(
         modifier
@@ -190,6 +193,7 @@ fun IssueContextMenuHost(
                         issueKey = anchor.key,
                         server = server,
                         writeRefusedReason = writeRefusedReason,
+                        moveHold = hold,
                         state = state,
                         ctxActions = ctxActions,
                         onMoveToProject = onMoveToProject,
@@ -207,6 +211,7 @@ fun IssueContextMenuHost(
                     issueKey = anchor.key,
                     server = server,
                     writeRefusedReason = writeRefusedReason,
+                    moveHold = hold,
                     state = state,
                     ctxActions = ctxActions,
                     onMoveToProject = onMoveToProject,
@@ -234,6 +239,7 @@ private fun ColumnScope.CtxMenuItems(
     issueKey: String,
     server: String,
     writeRefusedReason: String?,
+    moveHold: String?,
     state: IssueContextMenuState,
     ctxActions: CtxMenuActions,
     onMoveToProject: (String) -> Unit,
@@ -247,12 +253,13 @@ private fun ColumnScope.CtxMenuItems(
     CTX_MENU_GROUPS.forEachIndexed { groupIdx, group ->
         if (groupIdx > 0) ZkPopoverDivider()
         group.forEach { entry ->
-            val enabled = entry.isEnabled(writeRefusedReason)
+            val enabled = entry.isEnabled(writeRefusedReason, moveHold)
             ZkPopoverItem(
                 label = entry.label,
                 icon = iconFor(entry.action),
                 chevron = entry.hasChevron,
                 strong = entry.destructive,
+                note = entry.note(moveHold),
                 modifier = if (!enabled) Modifier.alpha(DISABLED_ALPHA) else Modifier,
                 onClick = {
                     if (!enabled) return@ZkPopoverItem
