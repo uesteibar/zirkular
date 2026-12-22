@@ -26,6 +26,7 @@ start zk-auto 'PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-auto/test_zk_auto.py'
 start pre-reset 'deploy/test_pre_reset.sh'
 start preview 'deploy/test_preview.sh'
 start backup 'deploy/test_backup.sh'
+start rollback 'deploy/test_rollback.sh'
 
 failed=()
 for i in "${!names[@]}"; do

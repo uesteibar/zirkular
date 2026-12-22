@@ -5,7 +5,8 @@
 # install the new one -> restart -> poll /api/health for the new build's SHA (~20 s).
 # On failure the previous binary is restored, restarted and checked, and the script exits 1.
 # Migrations are additive and an older binary ignores newer schema versions, so a binary
-# rollback is enough; the backup is there if data must be restored by hand.
+# rollback is enough; the backup is there if data must be restored by hand. The exception is a
+# binary from before workspaces on a database that has several: rollback.sh refuses that one.
 # ZK_EXPECT_SHA overrides the expected SHA (to rehearse a failed deploy).
 set -euo pipefail
 cd "$(dirname "$0")/.."

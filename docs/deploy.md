@@ -6,7 +6,7 @@ The scripts in `deploy/` run Zirkular as systemd user units on one host, with tw
 
 - `just ship` is the only way to prod: a clean `main` equal to `origin/main`, `just verify`, a rehearsal on pre, then prod with a database backup.
 - `just deploy-pre` deploys the current checkout to pre. Pre is the release rehearsal inside `just ship`; use a preview for work in progress.
-- `just rollback [prod|pre]` swaps back to the previous binary, restarts and reports the SHA now running.
+- `just rollback [prod|pre]` swaps back to the previous binary, restarts and reports the SHA now running. It refuses, and changes nothing, when the previous binary is from before workspaces (schema 28 or older) and the database has two or more of them, deleted ones included: that binary would show everything in them to everyone. Fix forward then: repair it on `main` and ship again.
 - `just pre-reset` replaces the pre database and its files (`issue-files` and `attachments`) with a copy of prod. It drops sessions, signed-in phones (devices) and pre data, and keeps pre-only members and agent tokens. Every `just ship` runs it.
 
 Every deploy keeps the old binary as `bin/zirkular.prev`, polls `/api/health` for the new build's SHA (about 20 s) and rolls back by itself on failure. `GET /api/version` and `GET /api/health` need no login; the SHA is also at the foot of the sidebar.
