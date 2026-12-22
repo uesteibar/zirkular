@@ -106,7 +106,7 @@ const WORKSPACE_FIELD: &str = "The workspace this happens in: a `slug` from `wor
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WorkspaceArgs {
-    /// The `slug` of one of your `workspaces`, like `home`: show that one. Needed only when you are in more than one.
+    /// The `slug` of one of your `workspaces`, like `home`: show that one. Leave it out to learn the slugs: you get `workspaces`, and when you are in only one, all of it.
     workspace: Option<String>,
     /// Project id or key: also return its epics.
     project: Option<String>,
@@ -403,7 +403,7 @@ struct ClaimArgs {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CreateIssueArgs {
-    /// Project id or key (`ZIR`).
+    /// Project id or key (`ZIR`). Not told which: when the workspace has one shared project (no `owner_id`), it is that one; a personal project (`owner_id`) only when asked for.
     project: String,
     #[schemars(description = WORKSPACE_FIELD)]
     #[serde(skip_serializing)]
