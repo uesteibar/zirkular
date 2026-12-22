@@ -25,6 +25,7 @@ pub mod restore;
 mod settle;
 pub use settle::SETTLE_MS;
 mod tracker;
+mod transfer;
 mod workspaces;
 
 pub use tracker::is_calendar_day;
@@ -337,6 +338,9 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
         Command::RemoveMember { member } => workspaces::remove_member(tx, who, now, member),
         Command::DeleteWorkspace => workspaces::delete_workspace(tx, who, now),
         Command::RestoreWorkspace { slug } => workspaces::restore_workspace(tx, who, now, slug),
+        Command::TransferProject { project, to } => {
+            transfer::transfer_project(tx, who, now, project, to)
+        }
         Command::JoinWorkspace { kind, code_hash } => {
             access::join_workspace(tx, who, now, *kind, code_hash)
         }

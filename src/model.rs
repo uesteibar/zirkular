@@ -1335,6 +1335,13 @@ pub enum Command {
     RestoreWorkspace {
         slug: String,
     },
+    /// Move a shared project to another workspace, as an owner of both.
+    TransferProject {
+        /// The project's id or key.
+        project: String,
+        /// The slug of the workspace it goes to.
+        to: String,
+    },
     /// Whoever is signed in comes in to the workspace of a code: a human with
     /// an invite, an agent with a connect code.
     JoinWorkspace {

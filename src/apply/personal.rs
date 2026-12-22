@@ -14,12 +14,13 @@
 //!      someone who cannot see the issue is dropped, so it notifies nobody.
 //!   3. A member who came in to a workspace gets their personal project there
 //!      in the same command, and one who left it leaves nothing in their name.
+//!      Neither does whoever loses a project that goes to another workspace.
 
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::{decide_command, workspaces, Decision, Who};
+use super::{decide_command, transfer, workspaces, Decision, Who};
 use crate::attachments::Attachment;
 use crate::error::{Error, Result};
 use crate::events::{
@@ -30,8 +31,8 @@ use crate::events::{
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile, IssueId,
     IssueLink, Kind, Label, LaneEntry, Member, MemberId, Membership, MyWorkspace, NewEvent,
-    NotificationSettings, PendingAction, PendingFile, Project, Recurrence, ReleaseReason, Request,
-    Status, Workspace, WorkspaceId, SYSTEM_ACTOR,
+    NotificationSettings, PendingAction, PendingFile, Project, ProjectId, Recurrence,
+    ReleaseReason, Request, Status, Workspace, WorkspaceId, SYSTEM_ACTOR,
 };
 use crate::store::{Hidden, IssueFilter, Tx, Viewer};
 
@@ -52,6 +53,7 @@ pub(super) fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) ->
     welcome(tx, now, &mut decision)?;
     absent(tx, who, now, &mut decision)?;
     farewell(tx, who, now, &mut decision)?;
+    transfer::clear(tx, who, now, &mut decision)?;
     Ok(decision)
 }
 
@@ -432,7 +434,7 @@ fn let_in(
 
 /// The agents that can use the project now, besides its owner: every agent of
 /// its workspace when it is open to all, else the ones it lists.
-fn agents_with_access(tx: &mut dyn Tx, project: &Project) -> Result<Vec<MemberId>> {
+pub(super) fn agents_with_access(tx: &mut dyn Tx, project: &Project) -> Result<Vec<MemberId>> {
     if project.agent_access == AgentAccess::Selected {
         return Ok(project.agents.clone());
     }
@@ -447,7 +449,7 @@ fn agents_with_access(tx: &mut dyn Tx, project: &Project) -> Result<Vec<MemberId
 }
 
 /// An agent loses the project: it is told so, and nothing is left in its name.
-fn leave(
+pub(super) fn leave(
     tx: &mut dyn Tx,
     who: &Who,
     now: i64,
@@ -466,7 +468,7 @@ fn leave(
 
 /// What a member was assigned in a project is unassigned and what they claimed
 /// is released.
-fn let_go(
+pub(super) fn let_go(
     tx: &mut dyn Tx,
     who: &Who,
     now: i64,
@@ -605,8 +607,8 @@ impl Tx for Masked<'_> {
             .project_by_key(workspace_id, key)?
             .filter(|p| !self.hidden.project(&p.id)))
     }
-    fn project_key_used(&mut self, workspace_id: &str, key: &str) -> Result<bool> {
-        self.tx.project_key_used(workspace_id, key)
+    fn projects_ever_keyed(&mut self, workspace_id: &str, key: &str) -> Result<Vec<ProjectId>> {
+        self.tx.projects_ever_keyed(workspace_id, key)
     }
     fn project_issue_count(&mut self, project_id: &str) -> Result<i64> {
         self.tx.project_issue_count(project_id)
@@ -656,6 +658,18 @@ impl Tx for Masked<'_> {
             return Ok(None);
         }
         self.tx.issue_slice(id)
+    }
+    fn pending_requests(&mut self, project_id: &str) -> Result<Vec<Request>> {
+        if self.hidden.project(project_id) {
+            return Ok(vec![]);
+        }
+        self.tx.pending_requests(project_id)
+    }
+    fn recurrences_of(&mut self, project_id: &str) -> Result<Vec<Recurrence>> {
+        if self.hidden.project(project_id) {
+            return Ok(vec![]);
+        }
+        self.tx.recurrences_of(project_id)
     }
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>> {
         if self.hidden.project(project_id) {

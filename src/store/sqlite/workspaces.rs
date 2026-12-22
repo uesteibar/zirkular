@@ -177,21 +177,24 @@ fn identify(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Whether a project of the workspace ever had this key, deleted ones
-/// included. One in no workspace counts everywhere: it may still land here.
-pub fn project_key_used(conn: &Connection, workspace_id: &str, key: &str) -> Result<bool> {
+/// Every project with this key that ever was in the workspace. One made in no
+/// workspace counts everywhere: it may still land here.
+pub fn projects_ever_keyed(
+    conn: &Connection,
+    workspace_id: &str,
+    key: &str,
+) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
-        "SELECT e.workspace_id FROM events e
-         WHERE e.kind = ?1 AND json_extract(e.payload, '$.key') = ?2",
+        "SELECT json_extract(e.payload, '$.id') FROM events e
+         WHERE e.kind = ?1 AND json_extract(e.payload, '$.key') = ?2
+           AND (e.workspace_id IS NULL OR e.workspace_id = ?3
+                OR EXISTS (SELECT 1 FROM events t
+                           WHERE t.kind = ?4 AND t.scope = json_extract(e.payload, '$.id')
+                             AND json_extract(t.payload, '$.to') = ?3))",
     )?;
-    let mut rows = stmt.query(params![events::PROJECT_CREATED, key])?;
-    while let Some(row) = rows.next()? {
-        let of: Option<String> = row.get(0)?;
-        if of.is_none_or(|of| of == workspace_id) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let kinds = (events::PROJECT_CREATED, events::PROJECT_TRANSFERRED);
+    let rows = stmt.query_map(params![kinds.0, key, workspace_id, kinds.1], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Put everything and everybody without a workspace in this one.

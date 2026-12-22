@@ -24,7 +24,7 @@ pub fn history(conn: &Connection, issue: &IssueId) -> Result<Vec<Event>> {
          WHERE (e.issue_id = ?1
                 OR (e.kind IN (?4, ?5) AND e.scope = ?6 AND json_extract(e.payload, '$.to') = ?7))
            AND e.kind != ?2 AND e.kind != ?3 ORDER BY e.seq",
-        placed_event_columns()
+        placed_event_columns(None)
     ))?;
     let rows = stmt.query_map(
         params![
@@ -63,11 +63,12 @@ const ASKED: &str = "EXISTS (SELECT 1 FROM events c
 
 pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Result<Feed> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let visible = super::scope::visible_events(Reader {
+    let reader = Reader {
         member: 2,
         workspace: 15,
-    });
-    let columns = placed_event_columns();
+    };
+    let visible = super::scope::visible_events(reader);
+    let columns = placed_event_columns(Some(reader));
     let had_a_seat = super::scope::had_a_seat(2);
     let mut stmt = conn.prepare(&format!(
         "SELECT {columns} FROM events e
@@ -81,9 +82,10 @@ pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Resu
                  WHEN ?8 THEN {ASKED}
                  -- An answer taken back reaches whoever the answer reached.
                  WHEN ?12 THEN {ASKED}
-                 -- The asker closed it: the human asked and the involved humans see it,
-                 -- no agent is woken. The addressee is read from the request's own event.
-                 WHEN ?11 THEN EXISTS (SELECT 1 FROM members m WHERE m.id = ?2 AND m.kind = ?9)
+                 -- It is closed: the human asked and the involved humans see it, and the
+                 -- asker when someone else closed it. No other agent is woken. The
+                 -- addressee is read from the request's own event.
+                 WHEN ?11 THEN {ASKED} OR EXISTS (SELECT 1 FROM members m WHERE m.id = ?2 AND m.kind = ?9)
                                AND (EXISTS (SELECT 1 FROM events c
                                              WHERE c.issue_id = e.issue_id AND c.kind = ?7
                                                AND json_extract(c.payload, '$.id')

@@ -53,6 +53,7 @@ pub fn routes() -> Router<AppState> {
             patch(update_project).delete(delete_project),
         )
         .route("/api/projects/{id}/restore", post(restore_project))
+        .route("/api/projects/{id}/transfer", post(transfer_project))
         .route("/api/projects/{id}/epics", get(epics).post(create_epic))
         .route("/api/epics/{id}", patch(update_epic).delete(delete_epic))
         .route("/api/epics/{id}/restore", post(restore_epic))
@@ -293,6 +294,34 @@ async fn restore_project(
 ) -> Result<(StatusCode, Json<Value>)> {
     let events = state.apply(&me, Command::RestoreProject { id }).await?;
     Ok(restored(&state.places().await?, &events))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Transfer {
+    /// The slug of the workspace the project goes to.
+    to: String,
+}
+
+/// Take a project to another workspace, for an owner of both (law 34).
+async fn transfer_project(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Body<Transfer>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let Transfer { to } = json_body(body)?;
+    let command = Command::TransferProject {
+        project: id.clone(),
+        to: to.clone(),
+    };
+    let events = state.apply(&me, command).await?;
+    // The request named the workspace the project is no longer in.
+    let (store, member) = (state.store.clone(), me.member.clone());
+    let there = blocking(move || Reader::load(&*store, member, Some(&to))).await?;
+    let project = read_project(&state, &there, &id).await?;
+    let places = state.places().await?;
+    Ok(written(&places, "project", places.of(&project), &events))
 }
 
 /// `{ "events": [...] }`: what a restore wrote.

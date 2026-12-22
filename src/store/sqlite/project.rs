@@ -8,8 +8,8 @@ use crate::events::{
     self, Change, CommentCreated, EpicCreated, EpicDeleted, EpicUpdated, ImageChange, InboxMarked,
     IssueClaimed, IssueCreated, IssueRanked, IssueSlice, IssueUpdated, LabelCreated, MemberJoined,
     MemberRevoked, MemberUpdated, ProjectAgent, ProjectAgentAccess, ProjectCreated, ProjectDeleted,
-    ProjectRestored, ProjectUpdated, RecurrenceCreated, RecurrenceUpdated, RequestAnswered,
-    RequestCreated, RequestReopened, RequestResolved, ResolveOutcome, TextSettled,
+    ProjectRestored, ProjectTransferred, ProjectUpdated, RecurrenceCreated, RecurrenceUpdated,
+    RequestAnswered, RequestCreated, RequestReopened, RequestResolved, ResolveOutcome, TextSettled,
     WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved, WorkspaceRoleChanged,
     WorkspaceSeat, WorkspaceStanding, WorkspaceUpdated,
 };
@@ -37,6 +37,7 @@ pub const PROJECTION_TABLES: &[&str] = &[
     "epics",
     "project_agents",
     "deleted_projects",
+    "project_people",
     "projects",
     "memberships",
     "workspaces",
@@ -189,6 +190,23 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 params![p.access == AgentAccess::Selected, p.id],
             )?;
             set_agents(conn, &p.id, &p.agents)?;
+        }
+        events::PROJECT_TRANSFERRED => {
+            let p: ProjectTransferred = serde_json::from_value(event.payload.clone())?;
+            conn.execute(
+                "UPDATE projects SET workspace_id = ?1 WHERE id = ?2",
+                params![p.to, p.id],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO project_people (project_id, member_id, at)
+                 SELECT ?1, m.id, ?2 FROM members m
+                 WHERE (m.id IN (SELECT member_id FROM memberships WHERE workspace_id = ?3)
+                        OR m.id IN (SELECT member_id FROM project_people WHERE project_id = ?1))
+                   AND EXISTS (SELECT 1 FROM events e
+                               WHERE e.scope = ?1 AND e.seq <= ?4
+                                 AND (e.actor = m.id OR instr(e.payload, m.id) > 0))",
+                params![p.id, event.at, p.from, event.seq],
+            )?;
         }
         events::PROJECT_AGENT_INVITED => {
             let p: ProjectAgent = serde_json::from_value(event.payload.clone())?;

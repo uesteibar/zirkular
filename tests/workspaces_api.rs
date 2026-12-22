@@ -257,6 +257,12 @@ async fn world() -> World {
     World { ada, bob, zed, kit }
 }
 
+/// What an owner of both does to take a project from `zirkular` to `to`.
+async fn transfer(client: &Client, project: &str, to: &str) -> (StatusCode, Value) {
+    let path = format!("/api/projects/{project}/transfer?workspace=zirkular");
+    client.call("POST", &path, Some(json!({"to": to}))).await
+}
+
 // ---- workspaces and who runs them ----
 
 #[tokio::test]
@@ -315,7 +321,7 @@ async fn an_accepted_invite_says_where_to_land_and_lists_the_persons_own_workspa
 
 /// The kinds of events that can change the counts of `GET /api/me/workspaces`:
 /// what the apps read it again on.
-const CUES: [&str; 17] = [
+const CUES: [&str; 18] = [
     "comment.created",
     "issue.text_settled",
     "issue.deleted",
@@ -327,6 +333,7 @@ const CUES: [&str; 17] = [
     "request.reopened",
     "project.deleted",
     "project.restored",
+    "project.transferred",
     "workspace.updated",
     "workspace.member_added",
     "workspace.role_changed",
@@ -1203,4 +1210,89 @@ async fn whatever_a_result_holds_says_its_workspace() {
         let account = of_an_account(&event);
         assert_eq!(event["workspace"].is_null(), account, "{event}");
     }
+}
+
+// ---- a project that goes to another workspace ----
+
+#[tokio::test]
+async fn a_transferred_project_is_the_other_workspaces_with_its_issues_and_history() {
+    let World { ada, bob, zed, kit } = world().await;
+    let created = kit
+        .make(
+            "/api/issues?workspace=zirkular",
+            json!({"project": "ZIR", "title": "Lay pipes", "labels": ["infra"]}),
+        )
+        .await;
+    let issue = text(&created["issue"]["key"]);
+    let claim = format!("/api/issues/{issue}/claim?workspace=zirkular");
+    let (status, claimed) = zed
+        .call("POST", &claim, Some(json!({"session": "s1"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{claimed}");
+    let seen = ada.read("/api/snapshot").await["seq"].as_i64().unwrap();
+
+    let (status, moved) = transfer(&ada, "ZIR", "home").await;
+
+    assert_eq!(status, StatusCode::CREATED, "{moved}");
+    assert_eq!(moved["project"]["workspace"], "home");
+    assert_eq!(moved["project"]["key"], "ZIR");
+    assert_eq!(
+        kinds(moved["events"].as_array().unwrap()),
+        [
+            "project.agent_removed",
+            "issue.released",
+            "label.created",
+            "project.transferred"
+        ]
+    );
+    let there = bob.read(&format!("/api/issues/{issue}")).await;
+    assert_eq!(there["issue"]["workspace"], "home");
+    assert_eq!(there["issue"]["labels"], json!(["infra"]));
+    assert_eq!(there["issue"]["claim"], Value::Null);
+    let history: Vec<Value> = bob.stream("/api/sync?after=0").await;
+    let made = history.iter().find(|e| e["issue_key"] == issue.as_str());
+    assert_eq!(made.unwrap()["kind"], "issue.created");
+    assert_eq!(made.unwrap()["workspace"], "home");
+
+    let gone = format!("/api/issues/{issue}?workspace=zirkular");
+    for client in [&ada, &zed, &kit] {
+        let (status, body) = client.call("GET", &gone, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+    let left = zed.stream(&format!("/api/sync?after={seen}")).await;
+    assert_eq!(kinds(&left), ["project.agent_removed"]);
+    assert_eq!(left[0]["workspace"], "zirkular");
+    let narrowed = format!("/api/sync?after={seen}&workspace=zirkular");
+    let left = ada.stream(&narrowed).await;
+    assert_eq!(kinds(&left), ["project.transferred"]);
+    assert_eq!(left[0]["workspace"], "zirkular");
+    assert!(CUES.contains(&&*text(&left[0]["kind"])));
+}
+
+#[tokio::test]
+async fn a_transfer_that_cannot_be_says_why_and_writes_nothing() {
+    let World { ada, bob, kit, .. } = world().await;
+    ada.make(
+        "/api/projects?workspace=home",
+        json!({"key": "ZIR", "name": "Another"}),
+    )
+    .await;
+    let seq = |snapshot: Value| snapshot["seq"].clone();
+    let before = seq(ada.read("/api/snapshot").await);
+
+    let (status, taken) = transfer(&ada, "ZIR", "home").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{taken}");
+    let why = text(&taken["error"]["message"]);
+    assert!(why.contains("Home") && why.contains("ZIR"), "{why}");
+    let (status, _) = transfer(&bob, "ZIR", "home").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = transfer(&kit, "ZIR", "home").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let path = "/api/projects/ZIR/transfer?workspace=zirkular";
+    for body in [json!({}), json!({"to": "home", "key": "NEW"})] {
+        let (status, body) = ada.call("POST", path, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    assert_eq!(seq(ada.read("/api/snapshot").await), before);
 }

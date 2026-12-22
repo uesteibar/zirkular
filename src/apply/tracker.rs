@@ -135,7 +135,7 @@ pub(super) fn project_ref(tx: &mut dyn Tx, who: &Who, id_or_key: &str) -> Result
     tx.project_by_key(&who.place()?.id, &id_or_key.trim().to_uppercase())
 }
 
-fn named_project(tx: &mut dyn Tx, who: &Who, id_or_key: &str) -> Result<Project> {
+pub(super) fn named_project(tx: &mut dyn Tx, who: &Who, id_or_key: &str) -> Result<Project> {
     project_ref(tx, who, id_or_key)?.ok_or_else(|| no_project(id_or_key))
 }
 

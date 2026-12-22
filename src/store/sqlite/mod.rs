@@ -25,7 +25,8 @@ use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueId,
     IssueLink, Kind, Label, LaneEntry, Member, Membership, Mention, MyWorkspace, NewEvent,
     NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Platform,
-    Project, PushIssue, PushSubscription, Recurrence, Request, Status, Workspace, WorkspaceId,
+    Project, ProjectId, PushIssue, PushSubscription, Recurrence, Request, RequestState, Status,
+    Workspace, WorkspaceId,
 };
 use crate::placed::Places;
 
@@ -66,6 +67,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (30, include_str!("migrations/0030_issue_ids.sql")),
     (31, include_str!("migrations/0031_workspace_keys.sql")),
     (32, include_str!("migrations/0032_deleted_workspaces.sql")),
+    (33, include_str!("migrations/0033_transferred_projects.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -371,8 +373,8 @@ impl Tx for SqliteTx<'_> {
         read::project_by_key(&self.0, workspace_id, key)
     }
 
-    fn project_key_used(&mut self, workspace_id: &str, key: &str) -> Result<bool> {
-        workspaces::project_key_used(&self.0, workspace_id, key)
+    fn projects_ever_keyed(&mut self, workspace_id: &str, key: &str) -> Result<Vec<ProjectId>> {
+        workspaces::projects_ever_keyed(&self.0, workspace_id, key)
     }
 
     fn project_issue_count(&mut self, project_id: &str) -> Result<i64> {
@@ -433,6 +435,23 @@ impl Tx for SqliteTx<'_> {
 
     fn issue_slice(&mut self, id: &IssueId) -> Result<Option<IssueSlice>> {
         read::issue_slice(&self.0, id)
+    }
+
+    fn pending_requests(&mut self, project_id: &str) -> Result<Vec<Request>> {
+        let mut pending = read::requests(
+            &self.0,
+            &RequestFilter {
+                state: Some(RequestState::Pending),
+                ..RequestFilter::default()
+            },
+        )?;
+        pending.retain(|r| r.issue_id.project() == project_id);
+        pending.sort_by_key(|r| r.created_at);
+        Ok(pending)
+    }
+
+    fn recurrences_of(&mut self, project_id: &str) -> Result<Vec<Recurrence>> {
+        read::recurrences(&self.0, Some(project_id))
     }
 
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>> {

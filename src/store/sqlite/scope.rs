@@ -8,9 +8,10 @@
 //! in. Inside them, a human sees every shared project and their own personal
 //! one; an agent sees its own personal project and every project open to all
 //! agents or that lists it. A personal project whose owner left is seen by
-//! nobody. Three events also reach whoever they put out, so that they can
+//! nobody. Four events also reach whoever they put out, so that they can
 //! forget what they had: `project.agent_removed`, while they are still in the
-//! workspace, `workspace.member_removed` and `workspace.deleted`.
+//! workspace, `project.transferred`, for the humans of the workspace the
+//! project left, `workspace.member_removed` and `workspace.deleted`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -63,9 +64,8 @@ impl Reader {
         )
     }
 
-    /// The members the reader knows of: themself, and who is or was in one of
-    /// their workspaces. A SQL list of ids.
-    fn known_members(self) -> String {
+    /// Themself, and who is or was in one of their workspaces. A SQL list of ids.
+    fn sharing_a_workspace(self) -> String {
         format!(
             "(SELECT ?{member} UNION ALL
               SELECT known.member_id FROM memberships known WHERE known.workspace_id IN {mine})",
@@ -73,11 +73,41 @@ impl Reader {
             mine = self.mine()
         )
     }
+
+    /// The members the reader knows of: those above, and the people a project
+    /// they see brought from another workspace. A SQL list of ids.
+    fn known_members(self) -> String {
+        format!(
+            "(SELECT * FROM {sharing} UNION ALL
+              SELECT brought.member_id FROM project_people brought
+              WHERE brought.project_id IN (SELECT id FROM {ALL_PROJECTS} WHERE {sees}))",
+            sharing = self.sharing_a_workspace(),
+            sees = self.sees_project()
+        )
+    }
 }
 
 /// Every project, a deleted one as it was, with what says who may see it.
 const ALL_PROJECTS: &str = "(SELECT id, owner_id, agents_restricted, workspace_id FROM projects
   UNION ALL SELECT id, owner_id, agents_restricted, workspace_id FROM deleted_projects)";
+
+/// The workspace the project of an event `e` is in now, as a SQL value.
+fn workspace_now() -> String {
+    format!("(SELECT p.workspace_id FROM {ALL_PROJECTS} p WHERE p.id = e.scope)")
+}
+
+/// The workspace the project of an event `e` was in at the event (the one it
+/// left, for a transfer): what the next transfer left, else where it is now.
+fn workspace_then() -> String {
+    format!(
+        "COALESCE((SELECT json_extract(t.payload, '$.from') FROM events t
+                   WHERE t.kind = '{transferred}' AND t.scope = e.scope AND t.seq >= e.seq
+                   ORDER BY t.seq LIMIT 1),
+                  {now})",
+        transferred = events::PROJECT_TRANSFERRED,
+        now = workspace_now()
+    )
+}
 
 /// Kinds of events only their actor ever sees, whatever their scope: a
 /// member's own Inbox marks and push settings.
@@ -97,7 +127,9 @@ pub fn visible_events(reader: Reader) -> String {
                  ELSE e.actor = ?{member}
                END)
           OR (e.kind = '{agent_removed}' AND json_extract(e.payload, '$.member') = ?{member}
-              AND e.scope IN (SELECT id FROM {ALL_PROJECTS} WHERE workspace_id IN {mine}))
+              AND {then} IN {mine})
+          OR (e.kind = '{transferred}' AND {then} IN {mine}
+              AND EXISTS (SELECT 1 FROM members WHERE id = ?{member} AND kind = 'human'))
           OR ((e.kind = '{member_removed}' AND json_extract(e.payload, '$.member') = ?{member}
                OR e.kind = '{deleted}' AND {had_a_seat})
               AND (?{workspace} IS NULL OR e.workspace_id = ?{workspace})))",
@@ -108,8 +140,10 @@ pub fn visible_events(reader: Reader) -> String {
             .join(", "),
         sees = reader.sees_project(),
         mine = reader.mine(),
-        known = reader.known_members(),
+        known = reader.sharing_a_workspace(),
+        then = workspace_then(),
         agent_removed = events::PROJECT_AGENT_REMOVED,
+        transferred = events::PROJECT_TRANSFERRED,
         member_removed = events::WORKSPACE_MEMBER_REMOVED,
         deleted = events::WORKSPACE_DELETED,
         had_a_seat = had_a_seat(member),
@@ -125,15 +159,23 @@ pub fn had_a_seat(member: usize) -> String {
     )
 }
 
-/// `EVENT_COLUMNS` of `events` aliased `e`, for a reader: the workspace is said
-/// for every event that has one, also when only its project says it.
-pub fn placed_event_columns() -> String {
+/// `EVENT_COLUMNS` of `events` aliased `e`: the workspace is said for every
+/// event that has one. An event of a project is where the project is now, or,
+/// for a `reader` who is not there, where it was at the event: they are not
+/// told where it went.
+pub fn placed_event_columns(reader: Option<Reader>) -> String {
+    let now = workspace_now();
+    let of_project = match reader {
+        None => now,
+        Some(reader) => format!(
+            "CASE WHEN {now} IN {mine} THEN {now} ELSE {then} END",
+            mine = reader.mine(),
+            then = workspace_then()
+        ),
+    };
     super::EVENT_COLUMNS.replace(
         "workspace_id",
-        &format!(
-            "COALESCE(e.workspace_id,
-                      (SELECT p.workspace_id FROM {ALL_PROJECTS} p WHERE p.id = e.scope))"
-        ),
+        &format!("CASE WHEN e.scope IS NULL THEN e.workspace_id ELSE {of_project} END"),
     )
 }
 
@@ -276,7 +318,9 @@ pub fn hidden_in(conn: &Connection, viewer: Viewer) -> Result<Hidden> {
 }
 
 /// The members `viewer` knows of, in the order they joined the instance. To
-/// them, whoever left every workspace the two shared is gone since that day.
+/// them, whoever left every workspace the two shared is gone since that day,
+/// and whoever they know only by a project from elsewhere since it came, and
+/// without an email.
 pub fn members_in(conn: &Connection, viewer: Viewer) -> Result<Vec<Member>> {
     let reader = Reader {
         member: 1,
@@ -285,16 +329,24 @@ pub fn members_in(conn: &Connection, viewer: Viewer) -> Result<Vec<Member>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {columns},
                 (SELECT CASE WHEN SUM(m.ended_at IS NULL) = 0 THEN MAX(m.ended_at) END
-                 FROM memberships m WHERE m.member_id = members.id AND m.workspace_id IN {mine})
+                 FROM memberships m WHERE m.member_id = members.id AND m.workspace_id IN {mine}),
+                CASE WHEN id NOT IN {sharing} THEN
+                  (SELECT MAX(at) FROM project_people brought WHERE brought.member_id = members.id)
+                END
          FROM members WHERE id IN {known} ORDER BY created_at, id",
         columns = super::MEMBER_COLUMNS,
         mine = reader.mine(),
+        sharing = reader.sharing_a_workspace(),
         known = reader.known_members(),
     ))?;
     let left = super::MEMBER_COLUMNS.split(", ").count();
     let rows = stmt.query_map(params![viewer.member, viewer.workspace], |r| {
         let mut member = super::member_from_row(r)?;
-        member.revoked_at = member.revoked_at.or(r.get(left)?);
+        let brought: Option<i64> = r.get(left + 1)?;
+        if brought.is_some() {
+            member.email = None;
+        }
+        member.revoked_at = member.revoked_at.or(r.get(left)?).or(brought);
         Ok(member)
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -318,7 +370,7 @@ pub fn places(conn: &Connection) -> Result<Places> {
 pub fn events_as_read(conn: &Connection, mut events: Vec<Event>) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {} FROM events e WHERE e.seq = ?1",
-        placed_event_columns()
+        placed_event_columns(None)
     ))?;
     for event in &mut events {
         *event = stmt.query_row([event.seq], super::event_from_row)?;
@@ -346,13 +398,14 @@ pub fn events_after_in(
     limit: usize,
 ) -> Result<(Vec<Event>, i64)> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let reader = Reader {
+        member: 2,
+        workspace: 4,
+    };
     let mut stmt = conn.prepare(&format!(
         "SELECT {columns} FROM events e WHERE e.seq > ?1 AND {visible} ORDER BY e.seq LIMIT ?3",
-        columns = placed_event_columns(),
-        visible = visible_events(Reader {
-            member: 2,
-            workspace: 4
-        }),
+        columns = placed_event_columns(Some(reader)),
+        visible = visible_events(reader),
     ))?;
     let rows = stmt.query_map(
         params![after, viewer.member, limit, viewer.workspace],

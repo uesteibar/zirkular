@@ -330,7 +330,7 @@ fn owned<'a>(who: &'a Who, what: &str) -> Result<&'a Place> {
     Err(only_an_owner(&place.name, what))
 }
 
-fn only_an_owner(workspace: &str, what: &str) -> Error {
+pub(super) fn only_an_owner(workspace: &str, what: &str) -> Error {
     Error::Forbidden(format!("only an owner of {workspace} {what}"))
 }
 

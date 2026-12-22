@@ -1,0 +1,728 @@
+//! A project moves to another workspace (law 34): it keeps its id, its key and
+//! everything in it, and what cannot follow it is cleared in the same command.
+
+use super::personal::{agents_with_access, leave, let_go, member_sees};
+use super::tracker::{delta, named_project};
+use super::workspaces::only_an_owner;
+use super::{Decision, Who};
+use crate::error::{Error, Result};
+use crate::events::{
+    self, IssueUpdated, LabelCreated, ProjectTransferred, RequestResolved, ResolveOutcome,
+};
+use crate::model::{sorted_labels, Membership, NewEvent, Project};
+use crate::store::{IssueFilter, Tx};
+use crate::workspace;
+
+/// Why a request to someone who loses the project is closed.
+const MOVED: &str = "the project moved to another workspace";
+
+/// The project goes to the workspace `to`, for an owner of both. `clear` adds
+/// what cannot come along.
+pub(super) fn transfer_project(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    project: &str,
+    to: &str,
+) -> Result<Decision> {
+    who.require_human()?;
+    let project = named_project(tx, who, project)?;
+    if project.owner_id.is_some() {
+        return Err(Error::Unprocessable(
+            "a personal project stays in its workspace: only a shared project is transferred"
+                .into(),
+        ));
+    }
+    let place = |of: &dyn Fn(&super::Place) -> bool| who.places.iter().find(|p| of(p));
+    let from = place(&|p| p.id == project.workspace_id)
+        .ok_or_else(|| Error::Internal(format!("{} is in no workspace of theirs", project.id)))?;
+    if !from.owner {
+        return Err(only_an_owner(&from.name, "transfers its projects"));
+    }
+    let to = place(&|p| p.slug == to).ok_or_else(|| workspace::unknown(to))?;
+    let what = format!("{} ({})", project.key, project.name);
+    if to.id == from.id {
+        return Err(Error::Conflict(format!("{what} is already in {}", to.name)));
+    }
+    if !to.owner {
+        return Err(only_an_owner(&to.name, "brings a project into it"));
+    }
+    let used = tx.projects_ever_keyed(&to.id, &project.key)?;
+    if used.iter().any(|id| *id != project.id) {
+        return Err(Error::Conflict(format!(
+            "{to} has, or had, another project with the key {key}, and a workspace never uses a \
+             key twice: {what} cannot go there, because a project keeps its key",
+            to = to.name,
+            key = project.key,
+        )));
+    }
+    let payload = ProjectTransferred {
+        id: project.id,
+        from: from.id.clone(),
+        to: to.id.clone(),
+    };
+    Ok(Decision {
+        events: vec![who.event(now, events::PROJECT_TRANSFERRED, &payload)?],
+        ..Decision::default()
+    })
+}
+
+/// Clear, before a project moves in this decision, what cannot come along:
+/// whatever is in the name of someone who does not see it where it goes, and
+/// labels that are not there. It reads the store as it is: the actor may share
+/// no workspace with some of the people it clears.
+pub(super) fn clear(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Result<()> {
+    let Some(at) = (decision.events.iter()).position(|e| e.kind == events::PROJECT_TRANSFERRED)
+    else {
+        return Ok(());
+    };
+    let moved: ProjectTransferred = serde_json::from_value(decision.events[at].payload.clone())?;
+    let project = super::tracker::find_project(tx, &moved.id)?;
+    let there = Project {
+        workspace_id: moved.to,
+        ..project.clone()
+    };
+    let mut cleared = without_outsiders(tx, who, now, &project, &there)?;
+    cleared.extend(withdrawn(tx, who, now, &there)?);
+    cleared.extend(relabelled(tx, who, now, &there)?);
+    decision.events.splice(at..at, cleared);
+    Ok(())
+}
+
+/// Agents that lose the project are told so; what they or anyone else who
+/// loses it was assigned or had claimed is free.
+fn without_outsiders(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    project: &Project,
+    there: &Project,
+) -> Result<Vec<NewEvent>> {
+    let agents = agents_with_access(tx, project)?;
+    let mut events = vec![];
+    for Membership { member_id: id, .. } in tx.memberships(&project.workspace_id)? {
+        if member_sees(tx, there, &id)? {
+            continue;
+        }
+        events.extend(if agents.contains(&id) {
+            leave(tx, who, now, project, &id)?
+        } else {
+            let_go(tx, who, now, project, &id)?
+        });
+    }
+    Ok(events)
+}
+
+/// The open requests to people who lose the project are closed.
+fn withdrawn(tx: &mut dyn Tx, who: &Who, now: i64, there: &Project) -> Result<Vec<NewEvent>> {
+    let mut events = vec![];
+    for request in tx.pending_requests(&there.id)? {
+        if member_sees(tx, there, &request.to)? {
+            continue;
+        }
+        let payload = RequestResolved {
+            id: request.id,
+            outcome: ResolveOutcome::Withdrawn,
+            answer: None,
+            where_: None,
+            reason: Some(MOVED.into()),
+        };
+        let issue = Some(&request.issue_id);
+        events.push(who.event_on(now, events::REQUEST_RESOLVED, issue, &payload)?);
+    }
+    Ok(events)
+}
+
+/// The labels in use are found by name where the project goes: a missing one
+/// is made there, and an issue takes the spelling the label has there.
+fn relabelled(tx: &mut dyn Tx, who: &Who, now: i64, there: &Project) -> Result<Vec<NewEvent>> {
+    let issues = tx.issues_where(&IssueFilter {
+        project_id: Some(there.id.clone()),
+        ..IssueFilter::default()
+    })?;
+    let recurrences = tx.recurrences_of(&there.id)?;
+    let used = issues.iter().flat_map(|i| i.labels.clone());
+    let used = used.chain(recurrences.into_iter().flat_map(|r| r.template.labels));
+    let mut events = missing_labels(tx, who, now, there, used.collect())?;
+    for issue in issues {
+        let update = IssueUpdated {
+            labels: delta(&issue.labels, spelled(tx, there, &issue.labels)?),
+            ..IssueUpdated::default()
+        };
+        if !update.is_empty() {
+            events.push(who.event_on(now, events::ISSUE_UPDATED, Some(&issue.id()), &update)?);
+        }
+    }
+    Ok(events)
+}
+
+/// The labels of `names` that the workspace of `project` does not have, made there.
+pub(super) fn missing_labels(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    project: &Project,
+    names: Vec<String>,
+) -> Result<Vec<NewEvent>> {
+    let mut events = vec![];
+    for name in sorted_labels(names) {
+        if tx.label(&project.workspace_id, &name)?.is_none() {
+            let created = who.event(now, events::LABEL_CREATED, &LabelCreated { name })?;
+            events.push(created.in_workspace(&project.workspace_id));
+        }
+    }
+    Ok(events)
+}
+
+/// Labels as the workspace of `project` spells them.
+pub(super) fn spelled(
+    tx: &mut dyn Tx,
+    project: &Project,
+    labels: &[String],
+) -> Result<Vec<String>> {
+    let mut there = vec![];
+    for name in labels {
+        let stored = tx.label(&project.workspace_id, name)?;
+        there.push(stored.map_or_else(|| name.clone(), |label| label.name));
+    }
+    Ok(there)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::apply::fixtures::{hashed, payload_id, ByKey, Team, T0};
+    use crate::error::Result;
+    use crate::events;
+    use crate::model::{
+        Actor, AgentAccess, CodeKind, Command, Event, IssueDraft, Project, RecurrenceDraft,
+        Request, RequestState, WorkspaceRole,
+    };
+    use crate::store::{RequestFilter, Store, Viewer};
+
+    const HOME: &str = "home";
+
+    fn member(id: &str) -> Actor {
+        Actor::Member(id.into())
+    }
+
+    /// Ana's second workspace, "Home".
+    fn home(team: &Team) -> String {
+        let command = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: HOME.into(),
+        };
+        payload_id(&team.run(&team.human(), command, T0).unwrap()[0])
+    }
+
+    /// `who` comes in to "Home" too, with a code of Ana's.
+    fn bring(team: &Team, who: &str, kind: CodeKind) {
+        let code_hash = hashed(who);
+        let command = match kind {
+            CodeKind::Invite => Command::CreateInvite {
+                code_hash: code_hash.clone(),
+            },
+            _ => Command::CreateConnectCode {
+                code_hash: code_hash.clone(),
+            },
+        };
+        team.run_in(&team.human(), HOME, command, T0).unwrap();
+        let join = Command::JoinWorkspace { kind, code_hash };
+        team.run(&member(who), join, T0).unwrap();
+    }
+
+    fn in_first(team: &Team, actor: &Actor, command: Command) -> Vec<Event> {
+        team.run_in(actor, "zirkular", command, T0).unwrap()
+    }
+
+    fn issue(team: &Team, title: &str, assignee: Option<&str>, labels: &[&str]) -> String {
+        let draft = IssueDraft {
+            project_id: team.project().id,
+            title: title.into(),
+            assignee_id: assignee.map(str::to_string),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            ..IssueDraft::default()
+        };
+        let written = in_first(team, &team.human(), Command::CreateIssue(draft));
+        written[0].issue_key.clone().unwrap()
+    }
+
+    fn claim(team: &Team, by: &str, key: &str) {
+        let command = Command::ClaimIssue {
+            key: key.into(),
+            session: "s1".into(),
+            label: None,
+            url: None,
+            ttl_secs: None,
+        };
+        in_first(team, &member(by), command);
+    }
+
+    fn ask(team: &Team, by: &str, to: &str) -> String {
+        let command = Command::CreateRequest {
+            issue_key: team.issue.clone(),
+            to: to.into(),
+            title: "Which one?".into(),
+            app: None,
+            blocks: serde_json::from_value(json!([
+                { "type": "approval", "id": "ok" }
+            ]))
+            .unwrap(),
+        };
+        payload_id(&in_first(team, &member(by), command)[0])
+    }
+
+    fn label(team: &Team, workspace: &str, name: &str) {
+        let command = Command::CreateLabel { name: name.into() };
+        team.run_in(&team.human(), workspace, command, T0).unwrap();
+    }
+
+    fn transfer(team: &Team, project: &str, to: &str) -> Result<Vec<Event>> {
+        let command = Command::TransferProject {
+            project: project.into(),
+            to: to.into(),
+        };
+        team.run_in(&team.human(), "zirkular", command, T0 + 1)
+    }
+
+    fn kinds(written: &[Event]) -> Vec<&str> {
+        written.iter().map(|e| e.kind.as_str()).collect()
+    }
+
+    fn request(team: &Team, id: &str) -> Request {
+        let all = team.store.requests(&RequestFilter::default()).unwrap();
+        all.into_iter().find(|r| r.id == id).unwrap()
+    }
+
+    fn found(team: &Team, project: &Project) -> Project {
+        team.store.project_by_id(&project.id).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_project_goes_to_another_workspace_with_everything_in_it() {
+        let team = Team::new();
+        let (project, home) = (team.project(), home(&team));
+        let before = team.store.id_of(&team.issue);
+
+        let written = transfer(&team, "TST", HOME).unwrap();
+
+        let last = written.last().unwrap();
+        assert_eq!(last.kind, events::PROJECT_TRANSFERRED);
+        assert_eq!(
+            last.payload,
+            json!({ "id": project.id, "from": project.workspace_id, "to": home })
+        );
+        let moved = Project {
+            workspace_id: home.clone(),
+            ..project.clone()
+        };
+        assert_eq!(found(&team, &project), moved);
+        assert_eq!(
+            team.store.project_by_key(&home, "TST").unwrap(),
+            Some(moved)
+        );
+        let kept = team.store.issue(&before).unwrap().unwrap();
+        assert_eq!(
+            (kept.title.as_str(), kept.key),
+            ("First", team.issue.clone())
+        );
+    }
+
+    #[test]
+    fn whoever_is_not_in_the_other_workspace_leaves_nothing_in_their_name() {
+        let team = Team::new();
+        home(&team);
+        bring(&team, &team.scout, CodeKind::Connect);
+        let to_bo = issue(&team, "Bo's", Some(&team.bo), &[]);
+        let to_ana = issue(&team, "Ana's", Some(&team.ana), &[]);
+        let to_scout = issue(&team, "Scout's", Some(&team.scout), &[]);
+        claim(&team, &team.bot, &team.issue);
+        claim(&team, &team.scout, &to_scout);
+        let asked_bo = ask(&team, &team.bot, &team.bo);
+        let asked_ana = ask(&team, &team.bot, &team.ana);
+        let project = team.project();
+        let id_of = |key: &str| crate::model::IssueId::new(&project.id, key);
+
+        let written = transfer(&team, &project.id, HOME).unwrap();
+
+        assert_eq!(
+            kinds(&written),
+            [
+                events::ISSUE_UPDATED,
+                events::PROJECT_AGENT_REMOVED,
+                events::ISSUE_RELEASED,
+                events::REQUEST_RESOLVED,
+                events::PROJECT_TRANSFERRED
+            ]
+        );
+        assert!(written.iter().all(|e| e.actor == team.ana));
+        assert_eq!(written[1].payload["member"], team.bot.as_str());
+        let now = |key: &str| team.store.issue(&id_of(key)).unwrap().unwrap();
+        assert_eq!(now(&to_bo).assignee_id, None);
+        assert_eq!(now(&to_ana).assignee_id, Some(team.ana.clone()));
+        assert_eq!(now(&to_scout).assignee_id, Some(team.scout.clone()));
+        assert!(now(&team.issue).claim.is_none());
+        assert_eq!(now(&to_scout).claim.unwrap().member, team.scout);
+        let withdrawn = request(&team, &asked_bo);
+        assert_eq!(withdrawn.state, RequestState::Withdrawn);
+        let withdrawal = withdrawn.withdrawal.unwrap();
+        assert_eq!(withdrawal.by, team.ana);
+        assert_eq!(
+            withdrawal.reason.as_deref(),
+            Some("the project moved to another workspace")
+        );
+        assert_eq!(request(&team, &asked_ana).state, RequestState::Pending);
+    }
+
+    #[test]
+    fn a_project_of_chosen_agents_keeps_those_who_are_in_the_other_workspace() {
+        let team = Team::new();
+        home(&team);
+        bring(&team, &team.scout, CodeKind::Connect);
+        let project = team.project();
+        let choose = Command::SetProjectAgentAccess {
+            project_id: project.id.clone(),
+            access: AgentAccess::Selected,
+            agents: vec![team.bot.clone(), team.scout.clone()],
+        };
+        in_first(&team, &team.human(), choose);
+
+        transfer(&team, "TST", HOME).unwrap();
+
+        let moved = found(&team, &project);
+        assert_eq!(moved.agent_access, AgentAccess::Selected);
+        assert_eq!(moved.agents, std::slice::from_ref(&team.scout));
+    }
+
+    #[test]
+    fn labels_are_those_of_the_same_name_in_the_other_workspace() {
+        let team = Team::new();
+        let home = home(&team);
+        for name in ["Bug", "docs", "later", "unused"] {
+            label(&team, "zirkular", name);
+        }
+        label(&team, HOME, "bug");
+        let key = issue(&team, "Broken", None, &["Bug", "docs"]);
+        let project = team.project();
+        let recurrence = Command::CreateRecurrence(RecurrenceDraft {
+            project_id: project.id.clone(),
+            text: "every day at 9".into(),
+            title: Some("Tidy".into()),
+            labels: Some(vec!["later".into()]),
+            ..RecurrenceDraft::default()
+        });
+        in_first(&team, &team.human(), recurrence);
+
+        let written = transfer(&team, "TST", HOME).unwrap();
+
+        let created = written.iter().filter(|e| e.kind == events::LABEL_CREATED);
+        let created: Vec<_> = created
+            .map(|e| (e.payload["name"].as_str().unwrap(), e.workspace_id.as_ref()))
+            .collect();
+        assert_eq!(created, [("docs", Some(&home)), ("later", Some(&home))]);
+        let id = crate::model::IssueId::new(&project.id, &key);
+        assert_eq!(
+            team.store.issue(&id).unwrap().unwrap().labels,
+            ["bug", "docs"]
+        );
+        let there = team.store.labels().unwrap();
+        let there = there.iter().filter(|l| l.workspace_id == home);
+        let mut there: Vec<_> = there.map(|l| l.name.as_str()).collect();
+        there.sort_unstable();
+        assert_eq!(there, ["bug", "docs", "later"]);
+    }
+
+    #[test]
+    fn only_an_owner_of_both_workspaces_transfers_a_shared_project() {
+        let team = Team::new();
+        let home = home(&team);
+        bring(&team, &team.bo, CodeKind::Invite);
+        bring(&team, &team.bot, CodeKind::Connect);
+        let personal = team.store.projects().unwrap().into_iter();
+        let personal = personal.filter(|p| p.owner_id.as_ref() == Some(&team.ana));
+        let personal = personal.min_by_key(|p| p.workspace_id == home).unwrap();
+        let ana = team.human();
+        let role = |slug: &str, role| {
+            let command = Command::SetWorkspaceRole {
+                member: team.bo.clone(),
+                role,
+            };
+            team.run_in(&ana, slug, command, T0).unwrap();
+        };
+        let refused = |by: &Actor, project: &str, to: &str| {
+            let command = Command::TransferProject {
+                project: project.into(),
+                to: to.into(),
+            };
+            let error = team.run_in(by, "zirkular", command, T0).unwrap_err();
+            (error.code(), error.message())
+        };
+
+        let bo = member(&team.bo);
+        let says = |code: &'static str, text: &str| (code, text.to_string());
+        assert_eq!(refused(&team.agent(), "TST", HOME).0, "human_only");
+        assert_eq!(
+            refused(&bo, "TST", HOME),
+            says(
+                "forbidden",
+                "only an owner of Zirkular transfers its projects"
+            )
+        );
+        role("zirkular", WorkspaceRole::Owner);
+        assert_eq!(
+            refused(&bo, "TST", HOME),
+            says(
+                "forbidden",
+                "only an owner of Home brings a project into it"
+            )
+        );
+        assert_eq!(
+            refused(&ana, "NOPE", HOME),
+            says("not_found", "project NOPE not found")
+        );
+        assert_eq!(
+            refused(&ana, "TST", "elsewhere"),
+            says("not_found", "workspace elsewhere not found")
+        );
+        assert_eq!(
+            refused(&ana, "TST", "zirkular"),
+            says("conflict", "TST (Test) is already in Zirkular")
+        );
+        assert_eq!(
+            refused(&ana, &personal.key, HOME),
+            says(
+                "unprocessable",
+                "a personal project stays in its workspace: only a shared project is transferred"
+            )
+        );
+    }
+
+    #[test]
+    fn a_key_the_other_workspace_ever_used_keeps_the_project_out() {
+        let team = Team::new();
+        home(&team);
+        let project = |key: &str| Command::CreateProject {
+            key: key.into(),
+            name: "Other".into(),
+        };
+        let theirs = team
+            .run_in(&team.human(), HOME, project("TST"), T0)
+            .unwrap();
+        let says = "Home has, or had, another project with the key TST, and a workspace never \
+                    uses a key twice: TST (Test) cannot go there, because a project keeps its key";
+        let refused = transfer(&team, "TST", HOME).unwrap_err();
+        assert_eq!(
+            (refused.code(), refused.message().as_str()),
+            ("conflict", says)
+        );
+        let delete = Command::DeleteProject {
+            id: payload_id(&theirs[0]),
+        };
+        team.run_in(&team.human(), HOME, delete, T0).unwrap();
+        assert_eq!(transfer(&team, "TST", HOME).unwrap_err().code(), "conflict");
+    }
+
+    #[test]
+    fn a_key_stays_used_where_the_project_was_and_only_that_project_takes_it_back() {
+        let team = Team::new();
+        home(&team);
+        let project = team.project();
+        transfer(&team, "TST", HOME).unwrap();
+        let create = |slug: &str| {
+            let command = Command::CreateProject {
+                key: "TST".into(),
+                name: "Other".into(),
+            };
+            team.run_in(&team.human(), slug, command, T0).unwrap_err()
+        };
+        assert_eq!(create("zirkular").message(), "project key TST is taken");
+        assert_eq!(create(HOME).message(), "project key TST is taken");
+
+        let back = Command::TransferProject {
+            project: "TST".into(),
+            to: "zirkular".into(),
+        };
+        team.run_in(&team.human(), HOME, back, T0 + 2).unwrap();
+        assert_eq!(found(&team, &project), project);
+    }
+
+    /// Cy, a human who is in "Home" alone.
+    fn only_there(team: &Team) -> String {
+        let code_hash = hashed("cy");
+        let command = Command::CreateInvite {
+            code_hash: code_hash.clone(),
+        };
+        team.run_in(&team.human(), HOME, command, T0).unwrap();
+        let command = Command::AcceptInvite {
+            code_hash,
+            name: "Cy Park".into(),
+            email: "cy@example.com".into(),
+            password_hash: "hash".into(),
+        };
+        payload_id(&team.run(&Actor::System, command, T0).unwrap()[0])
+    }
+
+    fn comment(team: &Team, by: &str) {
+        let command = Command::CreateComment {
+            issue_key: team.issue.clone(),
+            body: "Seen".into(),
+            reply_to: None,
+            attachments: vec![],
+        };
+        in_first(team, &member(by), command);
+    }
+
+    /// The kind and workspace of what a member's stream has about a project.
+    fn stream(team: &Team, viewer: Viewer, project: &Project) -> Vec<(String, String)> {
+        let (events, _) = team.store.events_after_in(viewer, 0, 500).unwrap();
+        let about = events.into_iter().filter(|e| {
+            let of_issue = e.issue.as_ref().map(|i| i.project() == project.id);
+            of_issue.unwrap_or(e.payload["id"] == project.id.as_str())
+        });
+        about
+            .map(|e| (e.kind, e.workspace_id.unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn where_a_project_is_now_decides_who_reads_it_and_its_history() {
+        let team = Team::new();
+        let home = home(&team);
+        let cy = only_there(&team);
+        comment(&team, &team.bo);
+        let project = team.project();
+        let before = stream(&team, Viewer::everywhere(&team.bo), &project);
+        assert_eq!(stream(&team, Viewer::everywhere(&cy), &project), []);
+
+        transfer(&team, "TST", HOME).unwrap();
+
+        let theirs = stream(&team, Viewer::everywhere(&cy), &project);
+        let mut all: Vec<_> = before
+            .into_iter()
+            .map(|(kind, _)| (kind, home.clone()))
+            .collect();
+        for _agent in [&team.bot, &team.scout] {
+            all.push((events::PROJECT_AGENT_REMOVED.into(), home.clone()));
+        }
+        all.push((events::PROJECT_TRANSFERRED.into(), home.clone()));
+        assert_eq!(theirs, all);
+        let sees = |member: &str| {
+            let there = team.store.snapshot_for(member).unwrap();
+            let project = there.projects.iter().any(|p| p.id == project.id);
+            (project, there.issues.len(), there.comments.len())
+        };
+        assert_eq!(sees(&cy), (true, 1, 1));
+        assert_eq!(sees(&team.ana), (true, 1, 1));
+        assert_eq!(sees(&team.bo), (false, 0, 0));
+        assert_eq!(sees(&team.bot), (false, 0, 0));
+    }
+
+    #[test]
+    fn who_loses_a_project_is_told_so_and_not_where_it_went() {
+        let team = Team::new();
+        home(&team);
+        let project = team.project();
+        let from = project.workspace_id.clone();
+
+        transfer(&team, "TST", HOME).unwrap();
+
+        let told = |member: &str| stream(&team, Viewer::everywhere(member), &project);
+        let gone = (events::PROJECT_TRANSFERRED.to_string(), from.clone());
+        let out = (events::PROJECT_AGENT_REMOVED.to_string(), from.clone());
+        assert_eq!(told(&team.bo), std::slice::from_ref(&gone));
+        assert_eq!(told(&team.bot), std::slice::from_ref(&out));
+        let narrowed = Viewer {
+            member: &team.ana,
+            workspace: Some(&from),
+        };
+        assert_eq!(stream(&team, narrowed, &project), [gone]);
+        let feed = team.store.feed(&team.bot, 0, 100).unwrap().events;
+        let last = feed.last().unwrap();
+        assert_eq!(
+            (last.kind.clone(), last.workspace_id.clone()),
+            (out.0, Some(from))
+        );
+    }
+
+    #[test]
+    fn the_people_of_its_history_come_along_as_gone_and_without_their_email() {
+        let team = Team::new();
+        home(&team);
+        let cy = only_there(&team);
+        comment(&team, &team.bo);
+        let known = |id: &str| {
+            let all = team.store.members_in(Viewer::everywhere(&cy)).unwrap();
+            all.into_iter().find(|m| m.id == id)
+        };
+        assert_eq!(known(&team.bo), None);
+
+        transfer(&team, "TST", HOME).unwrap();
+
+        let bo = known(&team.bo).unwrap();
+        assert_eq!(bo.name, "Bo Lee");
+        assert_eq!((bo.email, bo.revoked_at), (None, Some(T0 + 1)));
+        assert!(!team.store.hidden_from(&cy).unwrap().member(&team.bo));
+        // How Bo joined is not part of the project.
+        let joined = team.store.events_after_for(&cy, 0, 500).unwrap().0;
+        assert!(joined.iter().all(|e| e.payload["id"] != team.bo.as_str()));
+        // To those who still share a workspace with Bo, nothing changed.
+        let ana = team
+            .store
+            .members_in(Viewer::everywhere(&team.ana))
+            .unwrap();
+        let bo = ana.into_iter().find(|m| m.id == team.bo).unwrap();
+        assert_eq!(
+            (bo.email.as_deref(), bo.revoked_at),
+            (Some("bo@example.com"), None)
+        );
+    }
+
+    #[test]
+    fn whoever_asked_hears_that_the_transfer_closed_the_request() {
+        let team = Team::new();
+        home(&team);
+        bring(&team, &team.bot, CodeKind::Connect);
+        let asked = ask(&team, &team.bot, &team.bo);
+
+        transfer(&team, "TST", HOME).unwrap();
+
+        let feed = team.store.feed(&team.bot, 0, 100).unwrap().events;
+        let heard: Vec<_> = feed
+            .iter()
+            .filter(|e| e.kind == events::REQUEST_RESOLVED)
+            .map(payload_id)
+            .collect();
+        assert_eq!(heard, [asked]);
+    }
+
+    #[test]
+    fn an_issue_deleted_before_the_transfer_is_restored_with_its_labels() {
+        let team = Team::new();
+        let home = home(&team);
+        for name in ["Bug", "docs"] {
+            label(&team, "zirkular", name);
+        }
+        label(&team, HOME, "bug");
+        let key = issue(&team, "Broken", None, &["Bug", "docs"]);
+        let id = crate::model::IssueId::new(&team.project().id, &key);
+        in_first(
+            &team,
+            &team.human(),
+            Command::DeleteIssue { key: key.clone() },
+        );
+        transfer(&team, "TST", HOME).unwrap();
+
+        let restore = Command::RestoreIssue { key };
+        let written = team.run_in(&team.human(), HOME, restore, T0 + 2).unwrap();
+
+        assert_eq!(
+            kinds(&written),
+            [events::LABEL_CREATED, events::ISSUE_RESTORED]
+        );
+        assert_eq!(written[0].payload["name"], "docs");
+        assert_eq!(written[0].workspace_id, Some(home));
+        let back = team.store.issue(&id).unwrap().unwrap();
+        assert_eq!(back.labels, ["bug", "docs"]);
+    }
+}

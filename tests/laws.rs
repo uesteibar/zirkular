@@ -6246,6 +6246,8 @@ enum Work {
     /// Named by the id of its project, so no workspace has to be.
     Issue {
         project: usize,
+        /// With a label of the workspace, if it has one.
+        labelled: bool,
     },
     /// Names an account and, by its key, an issue.
     Comment {
@@ -6325,6 +6327,14 @@ enum TownOp {
         owner: bool,
         home: usize,
     },
+    /// A project goes to another workspace: one of those that can, or any.
+    Transfer {
+        by: usize,
+        can: bool,
+        at: At,
+        project: usize,
+        to: usize,
+    },
     Work {
         by: usize,
         at: At,
@@ -6354,11 +6364,14 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
         1 => (0..TOWN_LABELS.len()).prop_map(|name| Work::Label { name }),
         2 => (0..12usize, prop::option::of(who()))
             .prop_map(|(project, to)| Work::Open { project, to }),
-        4 => (0..12usize).prop_map(|project| Work::Issue { project }),
+        4 => (0..12usize, any::<bool>())
+            .prop_map(|(project, labelled)| Work::Issue { project, labelled }),
         3 => (issue(), who(), issue())
             .prop_map(|(issue, about, named)| Work::Comment { issue, about, named }),
         2 => (issue(), who()).prop_map(|(issue, to)| Work::Assign { issue, to }),
-        2 => (issue(), who()).prop_map(|(issue, to)| Work::Ask { issue, to }),
+        // Only a human is asked: those a town starts with.
+        4 => (issue(), prop::sample::select(vec![0usize, 1, 3]))
+            .prop_map(|(issue, to)| Work::Ask { issue, to }),
         1 => issue().prop_map(|issue| Work::Claim { issue }),
         1 => issue().prop_map(|issue| Work::Read { issue }),
     ];
@@ -6377,6 +6390,9 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
         3 => (who(), at()).prop_map(|(by, at)| TownOp::Delete { by, at }),
         3 => (who(), prop::bool::weighted(0.7), 0..4usize)
             .prop_map(|(by, owner, home)| TownOp::Restore { by, owner, home }),
+        4 => (who(), prop::bool::weighted(0.7), at(), 0..12usize, 0..4usize).prop_map(
+            |(by, can, at, project, to)| TownOp::Transfer { by, can, at, project, to }
+        ),
         12 => (who(), at(), what).prop_map(|(by, at, what)| TownOp::Work { by, at, what }),
         1 => (1..8i64).prop_map(|minutes| TownOp::Wait { minutes }),
     ];
@@ -6400,8 +6416,34 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
         TownOp::Redeem { by: 3, code: 0 },
         work(0, 0, Work::Project { key: 0 }),
         work(1, 1, Work::Project { key: 0 }),
-        work(0, 0, Work::Issue { project: 0 }),
-        work(1, 1, Work::Issue { project: 1 }),
+        work(
+            0,
+            0,
+            Work::Issue {
+                project: 0,
+                labelled: false,
+            },
+        ),
+        work(
+            1,
+            1,
+            Work::Issue {
+                project: 1,
+                labelled: false,
+            },
+        ),
+        // One that can go anywhere, with a label and a question to Eve.
+        work(0, 0, Work::Label { name: 0 }),
+        work(0, 0, Work::Project { key: 1 }),
+        work(
+            0,
+            0,
+            Work::Issue {
+                project: 2,
+                labelled: true,
+            },
+        ),
+        work(2, 0, Work::Ask { issue: 2, to: 3 }),
     ];
     prop::collection::vec(op, 1..40).prop_map(move |ops| [start.clone(), ops].concat())
 }
@@ -6439,6 +6481,23 @@ struct TownProject {
     agents: Option<BTreeSet<usize>>,
     /// Text that only what is in this project contains.
     marks: Vec<String>,
+    /// The workspaces it was in before, each with the `seq` at which it left.
+    was: Vec<(i64, usize)>,
+    /// Who did something in it or was named there before it last left one.
+    brought: BTreeSet<usize>,
+}
+
+impl TownProject {
+    /// The workspace it was in at an event of its own.
+    fn home_at(&self, seq: i64) -> usize {
+        let left = self.was.iter().find(|(at, _)| *at >= seq);
+        left.map_or(self.home, |(_, from)| *from)
+    }
+
+    /// Law 11: whether a workspace can use its key for another project.
+    fn keeps_key_in(&self, home: usize) -> bool {
+        self.home == home || self.was.iter().any(|(_, from)| *from == home)
+    }
 }
 
 struct TownCode {
@@ -6459,6 +6518,7 @@ struct Town {
     projects: Vec<TownProject>,
     /// Every issue made, and its project.
     issues: Vec<(IssueId, usize)>,
+    labelled: BTreeMap<IssueId, String>,
     /// What was said on every issue, and the key each comment names.
     said: BTreeMap<IssueId, Vec<(String, String)>>,
     codes: Vec<TownCode>,
@@ -6486,6 +6546,7 @@ impl Town {
             homes: vec![],
             projects: vec![],
             issues: vec![],
+            labelled: BTreeMap::new(),
             said: BTreeMap::new(),
             codes: vec![],
             home_of: BTreeMap::new(),
@@ -6567,6 +6628,26 @@ impl Town {
         (self.projects.iter()).any(|p| p.home == home && p.owner.is_none())
     }
 
+    /// Law 11: whether a workspace has, or had, a project with a key.
+    fn key_used(&self, home: usize, key: &str) -> bool {
+        (self.projects.iter()).any(|p| p.key == key && p.keeps_key_in(home))
+    }
+
+    /// Law 34: the workspaces an account can take a project to.
+    fn takers(&self, by: usize, project: usize) -> Vec<usize> {
+        let it = &self.projects[project];
+        let owns = |h: &usize| self.owners(*h).contains(&by);
+        if it.owner.is_some() || !owns(&it.home) {
+            return vec![];
+        }
+        let free = |h: &usize| {
+            let mut others = (0..self.projects.len()).filter(|p| *p != project);
+            !others.any(|p| self.projects[p].key == it.key && self.projects[p].keeps_key_in(*h))
+        };
+        let homes = (0..self.homes.len()).filter(|h| *h != it.home);
+        homes.filter(owns).filter(free).collect()
+    }
+
     /// Law 11: whether a workspace has a slug, or can still come back to it.
     fn slug_taken(&self, slug: &str) -> bool {
         (self.homes.iter())
@@ -6576,6 +6657,27 @@ impl Town {
     /// The step with the workspace that `At::Right` stands for.
     fn aimed(&self, op: &TownOp) -> TownOp {
         let mut op = op.clone();
+        if let TownOp::Transfer {
+            by,
+            can,
+            project,
+            to,
+            ..
+        } = &mut op
+        {
+            let mut able = vec![];
+            for p in 0..self.projects.len() {
+                for account in 0..self.accounts.len() {
+                    let takers = self.takers(account, p).into_iter();
+                    able.extend(takers.map(|h| (account, p, h)));
+                }
+            }
+            if *can && !able.is_empty() {
+                (*by, *project, *to) = able[*project % able.len()];
+            } else {
+                *project = self.project_at(*project);
+            }
+        }
         let owner = match &op {
             TownOp::Work {
                 what: Work::Open { project, .. },
@@ -6585,7 +6687,7 @@ impl Town {
         };
         let place = match &op {
             TownOp::Work { what, .. } => match what {
-                Work::Issue { project } | Work::Open { project, .. } => {
+                Work::Issue { project, .. } | Work::Open { project, .. } => {
                     Some(self.projects[self.project_at(*project)].home)
                 }
                 Work::Comment { issue, .. }
@@ -6604,6 +6706,7 @@ impl Town {
                 let mut homes = self.homes_of(by).into_iter().rev();
                 homes.find(|h| self.owners(*h).contains(&by) && !self.has_shared_projects(*h))
             }
+            TownOp::Transfer { project, .. } => Some(self.projects[*project].home),
             _ => None,
         };
         if let TownOp::Restore { by, owner, home } = &mut op {
@@ -6627,6 +6730,7 @@ impl Town {
         | TownOp::Remove { by, at, .. }
         | TownOp::MakeCode { by, at, .. }
         | TownOp::Delete { by, at }
+        | TownOp::Transfer { by, at, .. }
         | TownOp::Work { by, at, .. } = &mut op
         {
             *by = owner.unwrap_or(*by);
@@ -6728,8 +6832,16 @@ impl Town {
         }
     }
 
-    /// Everyone an account knows of: itself, and who is or was in its workspaces.
+    /// Everyone an account knows of: who it shares a workspace with, and the
+    /// people a project it sees brought from another one.
     fn knows(&self, account: usize, only: Option<usize>) -> BTreeSet<usize> {
+        let seen = (0..self.projects.len()).filter(|p| self.sees(account, *p, only));
+        let brought = seen.flat_map(|p| self.projects[p].brought.iter().copied());
+        brought.chain(self.shares(account, only)).collect()
+    }
+
+    /// Itself, and who is or was in its workspaces.
+    fn shares(&self, account: usize, only: Option<usize>) -> BTreeSet<usize> {
         let homes = self.homes_of(account).into_iter();
         homes
             .filter(|h| only.is_none_or(|o| o == *h))
@@ -6772,6 +6884,8 @@ impl Town {
                 owner: Some(account),
                 agents: Some(BTreeSet::new()),
                 marks: vec![],
+                was: vec![],
+                brought: BTreeSet::new(),
             });
         }
     }
@@ -7056,6 +7170,26 @@ impl Town {
                 }
                 (Some(expected.map(|_| ())), result)
             }
+            TownOp::Transfer {
+                by,
+                at,
+                project,
+                to,
+                ..
+            } => {
+                let (by, to) = (by % count, self.home(to));
+                let expected = self.can_transfer(by, at, project, to);
+                let command = Command::TransferProject {
+                    project: self.projects[project].id.clone(),
+                    to: self.homes[to].slug.clone(),
+                };
+                let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
+                if let Ok(events) = &result {
+                    home = Some(to);
+                    self.transferred(project, to, events.last().unwrap().seq);
+                }
+                (Some(expected), result)
+            }
             TownOp::Work { by, at, what } => {
                 let by = by % count;
                 let (expected, command) = self.work(by, at, &what, &word);
@@ -7075,14 +7209,14 @@ impl Town {
             let of_issue = || {
                 let issue = event.issue.as_ref()?;
                 let (_, project) = self.issues.iter().find(|(i, _)| i == issue)?;
-                Some(self.projects[*project].home)
+                Some(self.projects[*project].home_at(event.seq))
             };
             let home = match event.kind.as_str() {
                 kind if kind.starts_with("member.") => None,
                 kind if kind.starts_with("workspace.") => named("id"),
                 kind if kind.starts_with("project.") => {
                     let project = |p: &&TownProject| event.payload["id"] == p.id.as_str();
-                    self.projects.iter().find(project).map(|p| p.home)
+                    (self.projects.iter().find(project)).map(|p| p.home_at(event.seq))
                 }
                 _ => of_issue().or(home),
             };
@@ -7096,6 +7230,77 @@ impl Town {
             result,
             before: usize::try_from(before).unwrap(),
             after: usize::try_from(self.store.head_seq().unwrap()).unwrap(),
+        }
+    }
+
+    /// Laws 6 and 34: whether an account takes a project to a workspace.
+    fn can_transfer(
+        &self,
+        by: usize,
+        at: At,
+        project: usize,
+        to: usize,
+    ) -> Result<(), &'static str> {
+        self.admitted(by, at)?;
+        if self.accounts[by].kind == Kind::Agent {
+            return Err("human_only");
+        }
+        let only = match at {
+            At::Home(n) => Some(self.home(n)),
+            _ => None,
+        };
+        if !self.sees(by, project, only) {
+            // It may be a key, and those are named in a workspace.
+            return self.lands(by, at).and(Err("not_found"));
+        }
+        let it = &self.projects[project];
+        let owner = Some(WorkspaceRole::Owner);
+        match self.role(to, by) {
+            _ if it.owner.is_some() => Err("unprocessable"),
+            _ if self.role(it.home, by) != owner => Err("forbidden"),
+            None => Err("not_found"),
+            _ if it.home == to => Err("conflict"),
+            role if role != owner => Err("forbidden"),
+            _ if !self.takers(by, project).contains(&to) => Err("conflict"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Law 34: the project is in `to` since the event `seq`. The labels in use
+    /// are there too, its agents are those who are, and it brings the people
+    /// of its history.
+    fn transferred(&mut self, project: usize, to: usize, seq: i64) {
+        let from = self.projects[project].home;
+        for (issue, _) in self.issues.iter().filter(|(_, p)| *p == project) {
+            let label = self.labelled.get(issue).cloned();
+            self.homes[to].labels.extend(label);
+        }
+        let there: BTreeSet<usize> = (0..self.accounts.len())
+            .filter(|a| self.role(to, *a).is_some())
+            .collect();
+        let it = &self.projects[project];
+        let history = log(&self.store).into_iter().filter(|e| match &e.issue {
+            Some(issue) => issue.project() == it.id,
+            None => e.kind.starts_with("project.") && e.payload["id"] == it.id.as_str(),
+        });
+        let history: Vec<(String, String)> =
+            history.map(|e| (e.actor, e.payload.to_string())).collect();
+        let mut brought = self.homes[from]
+            .roles
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        brought.extend(&it.brought);
+        brought.retain(|a| {
+            let id = &self.accounts[*a].id;
+            (history.iter()).any(|(actor, payload)| actor == id || payload.contains(id.as_str()))
+        });
+        let it = &mut self.projects[project];
+        it.brought = brought;
+        it.was.push((seq, from));
+        it.home = to;
+        if let Some(agents) = &mut it.agents {
+            agents.retain(|a| there.contains(a));
         }
     }
 
@@ -7147,6 +7352,12 @@ impl Town {
         }
     }
 
+    /// The label a new issue of a project gets, if any.
+    fn label_for(&self, project: usize, labelled: bool) -> Option<String> {
+        let labels = &self.homes[self.projects[project].home].labels;
+        labels.last().filter(|_| labelled).cloned()
+    }
+
     /// The command of a piece of work, with what laws 30 and 33 say of it.
     #[allow(clippy::type_complexity)]
     fn work(
@@ -7183,8 +7394,8 @@ impl Town {
                     key: key.into(),
                     name: word.into(),
                 };
-                let taken = |home| (self.projects.iter()).any(|p| p.home == home && p.key == key);
-                (Some(landed.and_then(|home| free(taken(home)))), command)
+                let expected = landed.and_then(|home| free(self.key_used(home, key)));
+                (Some(expected), command)
             }
             Work::Label { name } => {
                 let name = TOWN_LABELS[name];
@@ -7205,7 +7416,7 @@ impl Town {
                 };
                 (unless_refused(seen), command)
             }
-            Work::Issue { project } => {
+            Work::Issue { project, labelled } => {
                 let project = self.project_at(project);
                 let expected = self.admitted(by, at).and_then(|()| {
                     if self.sees(by, project, only) {
@@ -7224,7 +7435,7 @@ impl Town {
                     epic_id: None,
                     due_date: None,
                     complexity: None,
-                    labels: vec![],
+                    labels: self.label_for(project, labelled).into_iter().collect(),
                     parent: None,
                     files: vec![],
                 });
@@ -7318,6 +7529,8 @@ impl Town {
                 owner: None,
                 agents: None,
                 marks: vec![word.into()],
+                was: vec![],
+                brought: BTreeSet::new(),
             }),
             Work::Label { name } => {
                 self.homes[landed?].labels.insert(TOWN_LABELS[name].into());
@@ -7328,10 +7541,13 @@ impl Town {
                 self.projects[project].agents = listed;
                 return Some(self.projects[project].home);
             }
-            Work::Issue { project } => {
+            Work::Issue { project, labelled } => {
                 let project = self.project_at(project);
-                self.issues
-                    .push((events[0].issue.clone().unwrap(), project));
+                let issue = events[0].issue.clone().unwrap();
+                if let Some(label) = self.label_for(project, labelled) {
+                    self.labelled.insert(issue.clone(), label);
+                }
+                self.issues.push((issue, project));
                 return touched(self, self.issues.len() - 1);
             }
             Work::Comment { issue, named, .. } => {
@@ -7357,7 +7573,7 @@ impl Town {
                 .accounts
                 .iter()
                 .position(|a| event.payload["id"] == a.id.as_str());
-            return self.knows(account, only).contains(&about.unwrap());
+            return self.shares(account, only).contains(&about.unwrap());
         };
         if event.kind == events::WORKSPACE_MEMBER_REMOVED && event.payload["member"] == me {
             return only.is_none_or(|o| o == home);
@@ -7369,16 +7585,15 @@ impl Town {
         if event.kind == events::PROJECT_AGENT_REMOVED && event.payload["member"] == me {
             return only.is_none_or(|o| o == home) && self.role(home, account).is_some();
         }
-        let project = match (&event.issue, event.kind.starts_with("project.")) {
-            (Some(issue), _) => (self.issues.iter())
-                .find(|(i, _)| i == issue)
-                .map(|(_, p)| *p),
-            (None, true) => {
-                (self.projects.iter()).position(|p| event.payload["id"] == p.id.as_str())
+        let human = self.accounts[account].kind == Kind::Human;
+        if event.kind == events::PROJECT_TRANSFERRED && human && self.role(home, account).is_some()
+        {
+            // It says that the project is gone from there.
+            if only.is_none_or(|o| o == home) {
+                return true;
             }
-            (None, false) => None,
-        };
-        match project {
+        }
+        match self.project_of(event) {
             Some(project) => self.sees(account, project, only),
             None => {
                 only.is_none_or(|o| o == home)
@@ -7386,6 +7601,26 @@ impl Town {
                     && (event.kind != events::INBOX_MARKED || event.actor == me)
             }
         }
+    }
+
+    fn project_of(&self, event: &Event) -> Option<usize> {
+        match (&event.issue, event.kind.starts_with("project.")) {
+            (Some(issue), _) => (self.issues.iter())
+                .find(|(i, _)| i == issue)
+                .map(|(_, p)| *p),
+            (None, true) => {
+                (self.projects.iter()).position(|p| event.payload["id"] == p.id.as_str())
+            }
+            (None, false) => None,
+        }
+    }
+
+    /// The workspace an event says to an account: where its project is now, or
+    /// where it was then if the account is not there.
+    fn placed(&self, account: usize, event: &Event, only: Option<usize>) -> Option<usize> {
+        let now = self.project_of(event).map(|p| self.projects[p].home);
+        let there = |h: &usize| only.is_none_or(|o| o == *h) && self.role(*h, account).is_some();
+        now.filter(there).or(self.home_of.get(&event.seq).copied())
     }
 
     /// What everyone in a workspace reads of it, whatever came after.
@@ -7421,11 +7656,19 @@ impl Town {
         };
         let all = log(&self.store);
         let mine = || all.iter().filter(|e| self.reads(account, e, only));
-        let named = |events: &mut dyn Iterator<Item = &Event>| -> BTreeSet<String> {
-            events.map(|e| format!("{} {}", e.seq, e.kind)).collect()
-        };
         let (streamed, _) = self.store.events_after_in(viewer, 0, ALL).unwrap();
-        wants("events", named(&mut streamed.iter()), named(&mut mine()))?;
+        let named = |e: &Event, home: Option<&str>| format!("{} {} in {home:?}", e.seq, e.kind);
+        let placed = |e: &Event| {
+            let home = self.placed(account, e, only);
+            named(e, home.map(|h| self.homes[h].id.as_str()))
+        };
+        wants(
+            "events",
+            (streamed.iter())
+                .map(|e| named(e, e.workspace_id.as_deref()))
+                .collect(),
+            mine().map(placed).collect(),
+        )?;
         let fed = self.store.feed_in(viewer, 0, ALL).unwrap().events;
         let readable: BTreeSet<i64> = mine().map(|e| e.seq).collect();
         if let Some(extra) = fed.iter().find(|e| !readable.contains(&e.seq)) {
@@ -7484,6 +7727,18 @@ impl Town {
                 .collect(),
             ids(gone.collect()),
         )?;
+        // Whoever they know only by what they did in a project keeps their email.
+        let shares = self.shares(account, only);
+        wants(
+            "members without an email",
+            (seen.members.iter())
+                .filter(|m| m.kind == Kind::Human && m.email.is_none())
+                .map(|m| m.id.clone())
+                .collect(),
+            ids((self.knows(account, only).into_iter())
+                .filter(|a| self.accounts[*a].kind == Kind::Human && !shares.contains(a))
+                .collect()),
+        )?;
         wants(
             "projects",
             seen.projects.iter().map(|p| p.id.clone()).collect(),
@@ -7517,9 +7772,11 @@ impl Town {
         )?;
 
         // And whatever the shape of a read, no word of a project they cannot
-        // see, but in the event that says it is closed to them.
-        let puts_out =
-            |e: &&Event| e.kind == events::PROJECT_AGENT_REMOVED && e.payload["member"] == me;
+        // see, but in the event that says it is closed to them or went away.
+        let puts_out = |e: &&Event| {
+            (e.kind == events::PROJECT_AGENT_REMOVED && e.payload["member"] == me)
+                || e.kind == events::PROJECT_TRANSFERRED
+        };
         let rest = |read: &[Event]| -> Vec<Event> {
             read.iter().filter(|e| !puts_out(e)).cloned().collect()
         };
@@ -7787,6 +8044,7 @@ proptest! {
                 | TownOp::Remove { by, at, .. }
                 | TownOp::MakeCode { by, at, .. }
                 | TownOp::Delete { by, at }
+                | TownOp::Transfer { by, at, .. }
                 | TownOp::Work { by, at, .. } => (*by, *at),
                 _ => return Ok(()),
             };
@@ -7824,6 +8082,54 @@ proptest! {
             } else {
                 Err(format!("said {said:?} and not {answer:?}"))
             }
+        });
+    }
+    /// Law 34. An owner of two workspaces takes a shared project from one to
+    /// the other (the model of `town` says when, and who reads what of it
+    /// after). It has all it had, but for what is in the name of someone who
+    /// does not see it there.
+    #[test]
+    fn law_34_transfers(ops in town_ops()) {
+        let mut before: Option<Snapshot> = None;
+        town(&ops, |town, told| {
+            let after = town.store.snapshot().unwrap();
+            let was = before.replace(after.clone());
+            let (TownOp::Transfer { project, .. }, Ok(_)) = (&told.op, &told.result) else {
+                return Ok(());
+            };
+            let id = town.projects[*project].id.as_str();
+            let sees = |member: &str| {
+                let account = town.accounts.iter().position(|a| a.id == member).unwrap();
+                town.sees(account, *project, None)
+            };
+            let kept = |of: Snapshot, cleared: bool| {
+                let mut issues = of.issues;
+                issues.retain(|i| i.project_id == id);
+                for issue in &mut issues {
+                    issue.updated_at = 0;
+                    if cleared {
+                        issue.assignee_id = issue.assignee_id.take().filter(|a| sees(a));
+                        issue.claim = issue.claim.take().filter(|c| sees(&c.member));
+                    }
+                }
+                let mut comments = of.comments;
+                comments.retain(|c| c.issue_id.project() == id);
+                let mut requests = of.requests;
+                requests.retain(|r| {
+                    let open = r.state == RequestState::Pending;
+                    r.issue_id.project() == id && open && (!cleared || sees(&r.to))
+                });
+                json!([issues, comments, requests])
+            };
+            let (was, now) = (kept(was.unwrap(), true), kept(after, false));
+            if was != now {
+                return Err(format!("{id} had {was} and has {now}"));
+            }
+            for account in 0..town.accounts.len() {
+                let homes = town.homes_of(account).into_iter().map(Some);
+                homes.chain([None]).try_for_each(|only| town.leak(account, only))?;
+            }
+            Ok(())
         });
     }
 }

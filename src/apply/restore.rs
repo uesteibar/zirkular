@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use super::personal::member_sees;
 use super::tracker::{find_epic_in, find_project, first_rank};
+use super::transfer::{missing_labels, spelled};
 use super::{links, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{
@@ -71,9 +72,13 @@ pub(super) fn restore_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> 
     let deleted: IssueDeleted = serde_json::from_value(deleted.payload)?;
     let slice = deleted.slice.ok_or_else(|| too_old(&what))?;
     let project = find_project(tx, &slice.issue.project_id)?;
-    let slice = fitted(tx, &project, *slice, None)?;
+    let mut slice = fitted(tx, &project, *slice, None)?;
+    // Its project may have gone to another workspace since.
+    let mut events = missing_labels(tx, who, now, &project, slice.issue.labels.clone())?;
+    slice.issue.labels = spelled(tx, &project, &slice.issue.labels)?;
+    events.push(who.event_on(now, events::ISSUE_RESTORED, id.as_ref(), &slice)?);
     Ok(Decision {
-        events: vec![who.event_on(now, events::ISSUE_RESTORED, id.as_ref(), &slice)?],
+        events,
         ..Decision::default()
     })
 }

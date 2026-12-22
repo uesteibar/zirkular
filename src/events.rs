@@ -27,6 +27,8 @@ pub const PROJECT_RESTORED: &str = "project.restored";
 pub const PROJECT_AGENT_INVITED: &str = "project.agent_invited";
 pub const PROJECT_AGENT_REMOVED: &str = "project.agent_removed";
 pub const PROJECT_AGENT_ACCESS: &str = "project.agent_access";
+/// A project went to another workspace, with everything in it.
+pub const PROJECT_TRANSFERRED: &str = "project.transferred";
 pub const EPIC_CREATED: &str = "epic.created";
 pub const EPIC_UPDATED: &str = "epic.updated";
 pub const EPIC_DELETED: &str = "epic.deleted";
@@ -189,6 +191,15 @@ pub struct ProjectAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     pub member: MemberId,
+}
+
+/// The workspaces a project left and came to. What could not come along was
+/// cleared by the events before this one in the same decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectTransferred {
+    pub id: ProjectId,
+    pub from: WorkspaceId,
+    pub to: WorkspaceId,
 }
 
 /// A project opened to every agent, or closed to all but `agents`. Each agent

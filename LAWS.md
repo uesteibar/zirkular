@@ -18,7 +18,8 @@ Rules that no change may break. Each law has a property test in
    restoring a project or an epic, and marking an Inbox succeed only for
    humans. Renaming, deleting or restoring a workspace, changing a role there
    and removing a member succeed only for its owners (law 31); the operator may
-   also delete one. Ending an account is the operator's, never a member's.
+   also delete one. Transferring a project succeeds only for a human who owns
+   both workspaces (law 34). Ending an account is the operator's, never a member's.
    Requests only go to humans.
 7. **Parity.** Every other command gives the same result for an agent as for a
    human.
@@ -38,11 +39,14 @@ Rules that no change may break. Each law has a property test in
     block and inside its bounds (one of its options, a number on its step between
     min and max, an edited draft), or the human's own words instead. Its asker (and nobody else) may
     instead record an answer given elsewhere (`request.resolved`, same fit, plus a
-    non-empty `where`) or withdraw it. Only humans hear of that, no agent.
+    non-empty `where`) or withdraw it. Only humans hear of that, no agent. A
+    transfer (law 34) also withdraws the ones it leaves with nobody to answer
+    them, and their asker hears of that.
 11. **Keys.** Project and issue keys are unique inside a workspace and never
     reused there, also after the project or issue is deleted; two workspaces
     may have the same ones, and the same labels. A key in a command or a text
-    means the issue of that workspace, never another's. A deleted issue leaves
+    means the issue of that workspace, never another's. A project that went to
+    another workspace (law 34) keeps its key in both. A deleted issue leaves
     no trace in any projection: no issue, comments, requests or inbox entry, and
     no event after `issue.deleted` refers to it until a restore (law 17) brings
     it back. The log keeps the history. A deleted project takes its issues with
@@ -93,6 +97,8 @@ Rules that no change may break. Each law has a property test in
     its epics and issues. What the store no longer allows is left out: an epic
     or an assignee that is gone, a claim, a rank taken in the meantime (the
     issue goes first in its column), and a link the rules of law 11 refuse now.
+    An issue deleted before its project went to another workspace comes back
+    there, with its labels made there if they are missing.
     Restoring an issue is open to agents (law 7). Outside the window, for
     something that is not deleted, or when its project is gone, the restore
     is refused and writes nothing.
@@ -229,6 +235,9 @@ Rules that no change may break. Each law has a property test in
     window ends, every issue that still has something new open shows once.
     Once nothing is open on an issue, because it was read, answered or
     archived anywhere, the last push there is a `clear`, quiet hours or not.
+    When its project goes to another workspace (law 34), whoever still sees the
+    issue gets its push again, silent, with the new workspace; whoever does not
+    gets the `clear`, which names only the workspace it left.
     The notifier reads the log after its own cursor, so a restart loses
     nothing it held. Push settings are a private event (as in law 25). Push
     subscriptions are kept beside the log, never in it.
@@ -256,11 +265,14 @@ Rules that no change may break. Each law has a property test in
     stream, the feed, the snapshot, the Inbox, a push or an error, which reads
     like the one for something that does not exist. Nobody is in a deleted
     workspace. The exceptions are the `workspace.member_removed` that took them
-    out, the `workspace.deleted` of one they were in, and the `clear` of a push
+    out, the `workspace.deleted` of one they were in, the `project.transferred`
+    of a project that left it (law 34, humans only), and the `clear` of a push
     that was still up (law 28). A read that names one of
     the reader's workspaces holds that one alone, and one that names none
     holds all of theirs. The events of an account itself, and its name, reach
-    only that account and who is in a workspace it is or was in. Nothing in a
+    only that account and who is in a workspace it is or was in; its name, but
+    never its email, also reaches who sees a project it had a part in before
+    that went to their workspace (law 34). Nothing in a
     workspace is assigned to, or claimed by, someone who left it, but for what
     they held in their own personal project, which waits for them (law 15).
 
@@ -284,6 +296,24 @@ Rules that no change may break. Each law has a property test in
     makes something that belongs to a workspace) and does not say which is
     refused, writes nothing and lists the caller's workspaces and no others. A
     workspace the caller is not in answers like one that does not exist.
+
+34. **Transfers.** A human who owns two workspaces may take a shared project from
+    one to the other. The project keeps its id and its key, so its issues, their
+    history, files, links and mentions stay as they were. It is refused, and
+    writes nothing, for a personal project and when the key is, or ever was,
+    another project's in the workspace it goes to (law 11); no key changes. In
+    the same command, what is in the name of someone who does not see it there
+    is cleared, each by its own event: assignees, claims, listed agents, and
+    pending requests to them. A recurrence whose maker does not see it there
+    waits for someone to take it over (law 29). A label its issues have and the
+    workspace has not is made there. Who sees a project is decided by where it
+    is now, for its whole history: whoever is only in the workspace it left
+    reads nothing of it from then on, what they read before included, except the
+    `project.transferred` that says so to the humans there and the
+    `project.agent_removed` of an agent it took out. Whoever is in the workspace
+    it went to reads all of it, from before too, with the names of the people in
+    it. One `project.transferred` says both workspaces by id, and replay (law 1)
+    puts the project and each event where they were.
 
 ## Reads that fold the log
 

@@ -38,8 +38,12 @@ pub trait Tx {
     fn project_by_id(&mut self, id: &str) -> Result<Option<Project>>;
     /// Keys and labels belong to a workspace: a lookup by one always says which.
     fn project_by_key(&mut self, workspace_id: &str, key: &str) -> Result<Option<Project>>;
-    /// Whether a project of the workspace ever had this key, deleted ones included.
-    fn project_key_used(&mut self, workspace_id: &str, key: &str) -> Result<bool>;
+    /// Every project with this key that ever was in the workspace: made there or
+    /// transferred to it, deleted ones and those that left included.
+    fn projects_ever_keyed(&mut self, workspace_id: &str, key: &str) -> Result<Vec<ProjectId>>;
+    fn project_key_used(&mut self, workspace_id: &str, key: &str) -> Result<bool> {
+        Ok(!self.projects_ever_keyed(workspace_id, key)?.is_empty())
+    }
     fn project_issue_count(&mut self, project_id: &str) -> Result<i64>;
     fn epic(&mut self, id: &str) -> Result<Option<Epic>>;
     /// Keys of the issues in an epic, in creation order.
@@ -60,6 +64,10 @@ pub trait Tx {
     fn issue_attachments(&mut self, id: &IssueId) -> Result<Vec<IssueFile>>;
     /// The issue and everything that hangs off it, as a delete takes it.
     fn issue_slice(&mut self, id: &IssueId) -> Result<Option<IssueSlice>>;
+    /// The requests of a project still to be answered, oldest first.
+    fn pending_requests(&mut self, project_id: &str) -> Result<Vec<Request>>;
+    /// The recurrences of a project that are not deleted.
+    fn recurrences_of(&mut self, project_id: &str) -> Result<Vec<Recurrence>>;
     /// The epics of a project, oldest first.
     fn project_epics(&mut self, project_id: &str) -> Result<Vec<Epic>>;
     /// A recurrence that is not deleted, in a project that is not deleted.

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::error::Result;
-use crate::events::{self, InboxMarked};
+use crate::events::{self, InboxMarked, ProjectTransferred};
 use crate::model::{
     Event, IssueId, Kind as MemberKind, MemberId, NotificationKind, NotificationSettings, OpenItem,
     OpenItemKind, PushIssue, WorkspaceId,
@@ -40,6 +40,8 @@ struct Touch {
     by_other: bool,
     /// They took an answer back: the request is theirs to answer again.
     reopened: bool,
+    /// Its project went to another workspace: what is up names the old one.
+    moved: bool,
 }
 
 /// Reads the log on from the cursor, releases what quiet hours no longer
@@ -74,10 +76,14 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
         touch(&row.member_id, &row.issue_id, false, false);
     }
 
+    let left = left_workspaces(&events)?;
+
     let mut humans = Humans::new(store);
     let mut out = vec![];
     let mut rows = vec![];
-    for ((member, issue), touch) in touched {
+    for ((member, issue), mut touch) in touched {
+        let from = left.get(issue.project());
+        touch.moved = from.is_some();
         let Some(settings) = humans.settings(&member)? else {
             continue;
         };
@@ -94,7 +100,10 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
         let message = match sent {
             None => None,
             Some(Sent::Clear) => Some(Message::Clear {
-                workspace: workspace_of(store, &issue)?,
+                workspace: match from {
+                    Some(from) => slug_of(store, from)?,
+                    None => workspace_of(store, &issue)?,
+                },
                 issue: issue.clone(),
             }),
             Some(Sent::Show { alert }) => Some(Message::Show(shown(
@@ -117,6 +126,20 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
     }
     store.save_push(&rows, through)?;
     Ok(out)
+}
+
+/// The projects these events transfer, each with the workspace it was in
+/// before them: what is up on a device names that one, and whoever lost the
+/// project is not told where it went.
+fn left_workspaces(events: &[Event]) -> Result<HashMap<String, WorkspaceId>> {
+    let mut left = HashMap::new();
+    for event in events {
+        if event.kind == events::PROJECT_TRANSFERRED {
+            let moved: ProjectTransferred = serde_json::from_value(event.payload.clone())?;
+            left.entry(moved.id).or_insert(moved.from);
+        }
+    }
+    Ok(left)
 }
 
 /// The humans and issues an event may change what is open for: whoever it
@@ -228,7 +251,8 @@ enum Sent {
 ///
 /// Something new from someone else is due: it shows now, or when quiet hours
 /// end if it is still open then. Without anything new, a notification already
-/// up is kept true (a count that falls updates it too), and a request they took back comes back, both silently.
+/// up is kept true (a count that falls or another workspace updates it too),
+/// and a request they took back comes back, both silently.
 /// Nothing left clears whatever is up, quiet hours or not.
 fn settle(
     prev: &PushIssue,
@@ -247,7 +271,7 @@ fn settle(
     };
     let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
     let grew = count > prev.count || newest.seq > prev.newest_seq;
-    let changed = grew || newest.seq != prev.newest_seq || count != prev.count;
+    let changed = grew || touch.moved || newest.seq != prev.newest_seq || count != prev.count;
     row.count = count;
     row.newest_seq = newest.seq;
     let unseen = items.iter().any(|item| item.seq > prev.shown_seq);
@@ -277,9 +301,14 @@ fn from_others(prev: &PushIssue, items: &[OpenItem]) -> bool {
 
 /// The slug of the workspace an issue is in, a deleted one too.
 fn workspace_of(store: &dyn Store, issue: &IssueId) -> Result<String> {
-    let mut places = store.places()?;
-    let slug = (places.projects.get(issue.project())).and_then(|id| places.slugs.remove(id));
-    Ok(slug.unwrap_or_default())
+    match store.workspace_of_project(issue.project())? {
+        Some(id) => slug_of(store, &id),
+        None => Ok(String::new()),
+    }
+}
+
+fn slug_of(store: &dyn Store, workspace: &str) -> Result<String> {
+    Ok(store.places()?.slugs.remove(workspace).unwrap_or_default())
 }
 
 fn shown(
@@ -909,6 +938,36 @@ mod tests {
             workspace: HOME.into(),
         };
         assert_eq!(sent(&team, T0), [to(&team.ana, cleared)]);
+    }
+
+    #[test]
+    fn a_transferred_project_moves_what_is_up_and_clears_it_for_who_lost_it() {
+        let team = Team::new();
+        let create = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: HOME.into(),
+        };
+        team.run(&team.human(), create, T0).unwrap();
+        let both = format!("{} {}", mention(&team.ana), mention(&team.bo));
+        comment(&team, &team.bot, &both, None, T0);
+        assert_eq!(shows(&team, T0).len(), 2);
+
+        let gone = clear(&team, &team.bo);
+        let transfer = Command::TransferProject {
+            project: "TST".into(),
+            to: HOME.into(),
+        };
+        team.run_in(&team.human(), FIRST_SLUG, transfer, LATER)
+            .unwrap();
+
+        let out = sent(&team, LATER);
+        assert_eq!(out.len(), 2);
+        assert!(out.contains(&gone));
+        let moved = out.into_iter().find(|o| o.member == team.ana).unwrap();
+        let Message::Show(show) = moved.message else {
+            panic!("Ana still has it open");
+        };
+        assert_eq!((&*show.workspace, show.count, show.alert), (HOME, 1, false));
     }
 
     #[test]
