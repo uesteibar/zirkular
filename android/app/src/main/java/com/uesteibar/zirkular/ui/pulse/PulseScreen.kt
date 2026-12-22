@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,10 +114,10 @@ fun PulseScreen(session: StoredSession, pulse: PulseStore, replica: ReplicaStore
     val now = rememberNowMs()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var openSlot by remember { mutableStateOf<String?>(null) }
+    var openSlot by rememberSaveable { mutableStateOf<String?>(null) }
     var openings by remember { mutableIntStateOf(0) }
-    var issues by remember { mutableStateOf(IssueList("", emptyList())) }
-    var issuesOpen by remember { mutableStateOf(false) }
+    var issues by rememberSaveable(stateSaver = IssueList.Saver) { mutableStateOf(IssueList("", emptyList())) }
+    var issuesOpen by rememberSaveable { mutableStateOf(false) }
 
     val answer = state.answer?.takeIf { replicaState.ready && state.trouble != PulseTrouble.NeedsNewerServer }
     val offline = answer?.takeIf { state.trouble == PulseTrouble.Offline }?.let { offlineLabel(it.until, now) }

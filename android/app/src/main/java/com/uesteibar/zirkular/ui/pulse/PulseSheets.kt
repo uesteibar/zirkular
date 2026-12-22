@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,7 +144,11 @@ internal fun FilterPicker(
 }
 
 /** The issues behind some words. */
-internal data class IssueList(val title: String, val keys: List<String>)
+internal data class IssueList(val title: String, val keys: List<String>) {
+    companion object {
+        val Saver = listSaver<IssueList, String>({ listOf(it.title) + it.keys }, { IssueList(it.first(), it.drop(1)) })
+    }
+}
 
 @Composable
 internal fun IssueListSheet(visible: Boolean, list: IssueList, replica: Replica, onOpen: (String) -> Unit, onDismiss: () -> Unit) {
