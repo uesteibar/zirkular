@@ -34,6 +34,15 @@ sqlite3 "$src" ".backup '$old'"
 copy_file_dirs "$(dirname "$src")" "$pre"
 if [ -n "$carry" ]; then
   carry_sql=${carry//\'/\'\'}
+  # Members only pre had come in to the first workspace. A prod without workspaces has no
+  # such table yet: its migration gives every member a membership when pre starts.
+  memberships=""
+  if [ "$(sqlite3 "$old" "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'memberships';")" = 1 ]; then
+    memberships="INSERT INTO memberships (workspace_id, member_id, role, joined_at, ended_at)
+SELECT w.id, m.id, 'member', m.created_at, m.revoked_at
+FROM main.members m, (SELECT id FROM main.workspaces ORDER BY rowid LIMIT 1) w
+WHERE m.id NOT IN (SELECT id FROM prod_members);"
+  fi
   sqlite3 "$old" <<SQL
 BEGIN IMMEDIATE;
 CREATE TEMP TABLE prod_members AS SELECT id FROM main.members;
@@ -55,6 +64,7 @@ INSERT INTO tokens (secret_hash, member_id, created_at)
 SELECT t.secret_hash, t.member_id, t.created_at
 FROM old.tokens t
 JOIN main.members m ON m.id = t.member_id AND m.kind = 'agent';
+$memberships
 COMMIT;
 DETACH DATABASE old;
 SQL

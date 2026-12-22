@@ -45,7 +45,7 @@ const MEMBER_TOOLS: [(&str, &str); 25] = [
     ("attach_file", "requests"),
 ];
 /// The one tool for a caller with no credentials.
-const VISITOR_TOOL: &str = "connect_agent";
+const CONNECT_TOOL: &str = "connect_agent";
 const READ_TOOLS: [&str; 5] = [
     "get_workspace",
     "list_issues",
@@ -317,27 +317,28 @@ fn mentioned<'a>(instructions: &str, tools: &[&'a str]) -> Vec<&'a str> {
 async fn a_caller_without_credentials_sees_only_how_to_connect() {
     let server = Server::new();
     let (tools, instructions) = catalogue(&server, "/mcp", &Credential::None).await;
-    assert_eq!(names(&tools), [VISITOR_TOOL]);
+    assert_eq!(names(&tools), [CONNECT_TOOL]);
     assert!(instructions.contains("`connect_agent`"), "{instructions}");
     let all: Vec<&str> = MEMBER_TOOLS.iter().map(|(name, _)| *name).collect();
     assert!(mentioned(&instructions, &all).is_empty(), "{instructions}");
 
     // A bad token is no credential either.
     let (bad, _) = catalogue(&server, "/mcp", &Credential::Bearer("zkt_nope".into())).await;
-    assert_eq!(names(&bad), [VISITOR_TOOL]);
+    assert_eq!(names(&bad), [CONNECT_TOOL]);
 }
 
 #[tokio::test]
-async fn a_signed_in_caller_sees_every_tool_but_connect_agent() {
+async fn a_signed_in_caller_sees_every_tool_and_only_an_agent_the_one_to_connect() {
     let server = Server::new();
     let forge = server.agent("Forge");
     let ana = server.human("Ana", "ana@example.test").await;
-    for who in [&forge, &ana] {
+    for (who, connects) in [(&forge, true), (&ana, false)] {
         let (tools, instructions) = catalogue(&server, "/mcp", who).await;
-        let expected: Vec<&str> = MEMBER_TOOLS.iter().map(|(name, _)| *name).collect();
+        let mut expected: Vec<&str> = MEMBER_TOOLS.iter().map(|(name, _)| *name).collect();
+        expected.extend(connects.then_some(CONNECT_TOOL));
         assert_eq!(names(&tools), sorted(expected.clone()));
         // The instructions teach the tools that are there, and only those.
-        assert!(!instructions.contains("connect_agent"), "{instructions}");
+        assert_eq!(instructions.contains(CONNECT_TOOL), connects);
         for name in [
             "get_workspace",
             "get_feed",
@@ -364,9 +365,7 @@ async fn a_signed_in_caller_sees_every_tool_but_connect_agent() {
 async fn every_tool_is_annotated_described_briefly_and_strict() {
     let server = Server::new();
     let forge = server.agent("Forge");
-    let (mut tools, _) = catalogue(&server, "/mcp", &forge).await;
-    let (visitor, _) = catalogue(&server, "/mcp", &Credential::None).await;
-    tools.extend(visitor);
+    let (tools, _) = catalogue(&server, "/mcp", &forge).await;
     assert_eq!(tools.len(), MEMBER_TOOLS.len() + 1);
     for tool in &tools {
         let name = tool["name"].as_str().unwrap();
@@ -485,7 +484,7 @@ async fn read_only_and_toolsets_narrow_what_a_connection_sees_and_can_call() {
 
     // A caller with no credentials can still get one on a narrowed connection.
     let (tools, _) = catalogue(&server, "/mcp?read_only=true", &Credential::None).await;
-    assert_eq!(names(&tools), [VISITOR_TOOL]);
+    assert_eq!(names(&tools), [CONNECT_TOOL]);
 }
 
 #[tokio::test]
@@ -518,18 +517,92 @@ async fn an_unknown_toolset_or_flag_is_refused_with_the_valid_names() {
 }
 
 #[tokio::test]
-async fn connect_agent_is_for_callers_without_credentials_only() {
+async fn a_signed_in_human_cannot_connect_as_an_agent() {
     let server = Server::new();
-    let forge = server.agent("Forge");
+    let ana = server.human("Ana", "ana@example.test").await;
     let reply = server
         .tool(
-            &forge,
-            "connect_agent",
+            &ana,
+            CONNECT_TOOL,
             json!({"code": "AAA-AAA", "name": "Again", "avatar": "orbit"}),
         )
         .await;
     assert!(reply.is_error);
     assert_eq!(reply.code(), "forbidden");
+}
+
+/// Ana's second workspace, `home`, and a connect code for it.
+async fn home_code(server: &Server, ana: &Credential) -> Value {
+    let made = server
+        .rest(
+            ana,
+            "POST",
+            "/api/workspaces",
+            Some(json!({"name": "Home", "slug": "home"})),
+        )
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let (status, code) = server
+        .rest(ana, "POST", "/api/connect-codes?workspace=home", None)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{code}");
+    code["code"].clone()
+}
+
+#[tokio::test]
+async fn a_signed_in_agent_joins_another_workspace_with_only_the_code() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    let code = home_code(&server, &ana).await;
+
+    let joined = server.ok(&forge, CONNECT_TOOL, json!({"code": code})).await;
+    assert_eq!(joined["workspace"]["slug"], "home");
+    assert_eq!(joined["member"]["id"], my_id(&server, &forge).await);
+    assert!(joined.get("token").is_none(), "{joined}");
+
+    // A caller with no token is a new agent, and says who it is.
+    let nameless = server
+        .tool(&Credential::None, CONNECT_TOOL, json!({"code": "AAA-AAA"}))
+        .await;
+    assert_eq!(nameless.code(), "invalid");
+}
+
+#[tokio::test]
+async fn get_workspace_lists_the_callers_workspaces_and_shows_the_one_it_names() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    let first = json!({"slug": "zirkular", "name": "Zirkular", "role": "member"});
+    let home = json!({"slug": "home", "name": "Home", "role": "member"});
+
+    let only = server.ok(&forge, "get_workspace", json!({})).await;
+    assert_eq!(only["workspaces"], json!([first]));
+    assert_eq!(only["projects"].as_array().unwrap().len(), 1);
+
+    let code = home_code(&server, &ana).await;
+    server.ok(&forge, CONNECT_TOOL, json!({"code": code})).await;
+
+    // In two, it says which there are and shows none until one is named.
+    let both = server.ok(&forge, "get_workspace", json!({})).await;
+    assert_eq!(both, json!({"me": only["me"], "workspaces": [first, home]}));
+    let shown = server
+        .ok(&forge, "get_workspace", json!({"workspace": "home"}))
+        .await;
+    assert_eq!(shown["workspaces"], json!([first, home]));
+    let projects = shown["projects"].as_array().unwrap();
+    assert!(projects.len() == 1 && projects[0]["workspace"] == "home");
+    let members = shown["members"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+
+    let unknown = server
+        .tool(&forge, "get_workspace", json!({"workspace": "nope"}))
+        .await;
+    assert_eq!(unknown.code(), "not_found");
+    let unsaid = server
+        .tool(&forge, "get_workspace", json!({"project": "FORGE"}))
+        .await;
+    assert_eq!(unsaid.code(), "invalid");
 }
 
 /// Every tool is exercised end to end by this tour. The tour records each name
@@ -774,15 +847,9 @@ async fn the_tour_calls_every_tool_the_server_lists() {
     assert_eq!(restored["issue"]["key"], key.as_str());
 
     let (listed, _) = catalogue(&server, "/mcp", &forge).await;
-    let (visitor, _) = catalogue(&server, "/mcp", &Credential::None).await;
-    let mut offered: Vec<String> = listed
-        .iter()
-        .chain(&visitor)
-        .map(|t| t["name"].as_str().unwrap().to_string())
-        .collect();
-    offered.sort();
-    let called: Vec<String> = tour.called.borrow().iter().cloned().collect();
-    assert_eq!(called, offered, "the tour and tools/list disagree");
+    let called = tour.called.borrow();
+    let called: Vec<&str> = called.iter().map(String::as_str).collect();
+    assert_eq!(called, names(&listed), "the tour and tools/list disagree");
 }
 
 #[tokio::test]

@@ -176,6 +176,62 @@ fn invite_and_connect_code_make_one_time_codes_for_the_operator() {
     assert_eq!(member.name, "Forge");
 }
 
+/// `zirkular ... --json`, which must work, and what it printed.
+fn answer(home: &std::path::Path, args: &[&str], stdin: Option<&str>) -> Value {
+    let out = zirkular(home, &[args, &["--json"]].concat(), stdin);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{args:?}: {err}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn create_user(home: &std::path::Path, name: &str, more: &[&str]) -> Value {
+    let email = format!("{}@example.com", name.to_lowercase());
+    let args = ["user", "create", "--email", &email, "--name", name];
+    answer(home, &[&args, more].concat(), Some("a long password\n"))
+}
+
+#[test]
+fn the_operator_ends_an_account_by_id_or_email_and_never_the_last_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    zirkular(home, &["init"], None);
+    create_user(home, "Ana", &[]);
+    let bo = create_user(home, "Bo", &[]);
+    create_user(home, "Cy", &[]);
+
+    let ended = answer(home, &["end-account", bo["id"].as_str().unwrap()], None);
+    assert_eq!(ended["id"], bo["id"]);
+    assert!(ended["revoked_at"].is_i64(), "{ended}");
+    let ended = answer(home, &["end-account", "CY@example.com"], None);
+    assert!(ended["revoked_at"].is_i64(), "{ended}");
+
+    for (who, why) in [("ana@example.com", "owner"), ("nobody", "not found")] {
+        let refused = zirkular(home, &["end-account", who], None);
+        assert_eq!(refused.status.code(), Some(1));
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains(why), "{who}: {said}");
+    }
+}
+
+#[test]
+fn the_operator_names_the_workspace_a_code_or_a_user_is_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    zirkular(home, &["init"], None);
+    create_user(home, "Ana", &["--workspace", "zirkular"]);
+    answer(home, &["invite", "--workspace", "zirkular"], None);
+    answer(home, &["connect-code", "--workspace", "zirkular"], None);
+    for args in [
+        &["invite", "--workspace", "nope"][..],
+        &["connect-code", "--workspace", "nope"],
+    ] {
+        let refused = zirkular(home, args, None);
+        assert_eq!(refused.status.code(), Some(1), "{args:?}");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains("nope"), "{said}");
+    }
+}
+
 #[test]
 fn version_prints_the_build_sha_without_touching_any_data() {
     let dir = tempfile::tempdir().unwrap();

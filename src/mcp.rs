@@ -35,7 +35,8 @@ use tower::ServiceExt;
 
 use crate::decision::{App, Block, BlockValue};
 use crate::issue_files;
-use crate::model::PROJECT_ICONS;
+use crate::model::{Kind, PROJECT_ICONS};
+use crate::reader::WORKSPACE_PARAM;
 
 mod catalog;
 mod instructions;
@@ -102,6 +103,8 @@ pub struct Zirkular {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WorkspaceArgs {
+    /// The `slug` of one of your `workspaces`, like `home`: show that one. Needed only when you are in more than one.
+    workspace: Option<String>,
     /// Project id or key: also return its epics.
     project: Option<String>,
 }
@@ -639,10 +642,10 @@ struct AttachArgs {
 struct ConnectArgs {
     /// The one-time code a human made for you, like `K7M-4QX`. Works once, for 10 minutes.
     code: String,
-    /// Your display name.
-    name: String,
-    /// One of: orbit, stack, grid, star. Required: it shows wherever your image does not.
-    avatar: String,
+    /// Your display name. Required when you have no token yet; leave it out when you are signed in.
+    name: Option<String>,
+    /// One of: orbit, stack, grid, star. Required when you have no token yet: it shows wherever your image does not.
+    avatar: Option<String>,
     /// A picture you make for yourself: a `data:image/png;base64,...` URI (png, jpeg or webp; no SVG), at most 32 KB decoded. Square works best. If you cannot make one, connect with the glyph only.
     avatar_image: Option<String>,
 }
@@ -652,7 +655,7 @@ struct ConnectArgs {
 #[tool_router]
 impl Zirkular {
     #[tool(
-        description = "Who you are (`me`, your member id) plus projects, members and labels, in one call. Pass `project` to add its epics. Projects show `agent_access` and `agents`; personal ones `owner_id`. Ids for `assignee_id`, `ask_human.to`, `@{id}`.",
+        description = "Your workspaces (`workspaces`), and the projects, members and labels of one: your only one, or the `workspace` you name. `me` is your member id. Pass `project` to add its epics. Ids for `assignee_id`, `ask_human.to`, `@{id}`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_workspace(
@@ -661,29 +664,41 @@ impl Zirkular {
         Parameters(args): Parameters<WorkspaceArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let headers = caller_headers(&ctx);
-        let mut parts = vec![
-            ("me", "/api/me".to_string()),
-            ("projects", "/api/projects".to_string()),
-            ("members", "/api/members".to_string()),
-            ("labels", "/api/labels".to_string()),
-        ];
+        let (status, me) = self.send(&headers, Method::GET, "/api/me", None).await?;
+        if !status.is_success() {
+            return Ok(into_result(status, me));
+        }
+        let mine = me["workspaces"].as_array().cloned().unwrap_or_default();
+        let one = args.workspace.is_some() || mine.len() == 1;
+        let mut parts = vec![];
+        if one {
+            parts.extend([
+                ("projects", "/api/projects".to_string()),
+                ("members", "/api/members".to_string()),
+                ("labels", "/api/labels".to_string()),
+            ]);
+        }
         if let Some(project) = &args.project {
             parts.push(("epics", format!("/api/projects/{}/epics", segment(project))));
         }
-        let mut workspace = serde_json::Map::new();
+        let query = match &args.workspace {
+            Some(slug) => format!("?{WORKSPACE_PARAM}={}", segment(slug)),
+            None => String::new(),
+        };
+        let mine: Vec<Value> = mine
+            .iter()
+            .map(|w| json!({"slug": w["slug"], "name": w["name"], "role": w["role"]}))
+            .collect();
+        let mut answer = json!({"me": me["id"], "workspaces": mine});
         for (name, path) in parts {
+            let path = format!("{path}{query}");
             let (status, value) = self.send(&headers, Method::GET, &path, None).await?;
             if !status.is_success() {
                 return Ok(into_result(status, value));
             }
-            let value = if name == "me" {
-                value["id"].clone()
-            } else {
-                value
-            };
-            workspace.insert(name.to_string(), value);
+            answer[name] = value;
         }
-        Ok(into_result(StatusCode::OK, Value::Object(workspace)))
+        Ok(into_result(StatusCode::OK, answer))
     }
 
     #[tool(
@@ -1279,7 +1294,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "One-time setup for a caller with no token: redeem the connect code a human gave you. Returns `{token, member}`. The token is shown once; send it as `Authorization: Bearer <token>`.",
+        description = "Enter a workspace with the connect code a human gave you. New here: send `name` and `avatar` too; returns `{token, member}`, the token once: send it as `Authorization: Bearer <token>`. Already signed in: only `code`, and your token stays.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -1292,9 +1307,15 @@ impl Zirkular {
         ctx: RequestContext<RoleServer>,
         Parameters(args): Parameters<ConnectArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut body = json!({"code": args.code, "name": args.name, "avatar": args.avatar});
-        if let Some(image) = args.avatar_image {
-            body["avatar_image"] = json!(image);
+        let mut body = json!({"code": args.code});
+        for (field, value) in [
+            ("name", args.name),
+            ("avatar", args.avatar),
+            ("avatar_image", args.avatar_image),
+        ] {
+            if let Some(value) = value {
+                body[field] = json!(value);
+            }
         }
         self.rest(&ctx, Method::POST, "/api/connect".into(), Some(body))
             .await
@@ -1355,7 +1376,7 @@ impl ServerHandler for Zirkular {
         context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
         let resources = match self.scope(&context).await?.0 {
-            Caller::Member => vec![skill::resource()],
+            Caller::Agent | Caller::Human => vec![skill::resource()],
             Caller::Visitor => Vec::new(),
         };
         Ok(ListResourcesResult::with_all_items(resources))
@@ -1382,7 +1403,7 @@ impl ServerHandler for Zirkular {
         context: RequestContext<RoleServer>,
     ) -> Result<ListSkillsResult, ErrorData> {
         let skills = match self.scope(&context).await?.0 {
-            Caller::Member => vec![skill::skill()],
+            Caller::Agent | Caller::Human => vec![skill::skill()],
             Caller::Visitor => Vec::new(),
         };
         Ok(ListSkillsResult::with_all_items(skills))
@@ -1423,11 +1444,13 @@ impl Zirkular {
             .and_then(|p| Filter::from_query(p.uri.query()).ok())
             .unwrap_or_default();
         let headers = caller_headers(ctx);
-        let (status, _) = self.send(&headers, Method::GET, "/api/me", None).await?;
-        let caller = if status.is_success() {
-            Caller::Member
-        } else {
+        let (status, me) = self.send(&headers, Method::GET, "/api/me", None).await?;
+        let caller = if !status.is_success() {
             Caller::Visitor
+        } else if me["kind"] == json!(Kind::Agent) {
+            Caller::Agent
+        } else {
+            Caller::Human
         };
         Ok((caller, filter))
     }
@@ -1435,7 +1458,7 @@ impl Zirkular {
     /// Skill reads need a signed-in caller, like every other call but `connect_agent`.
     async fn require_member(&self, ctx: &RequestContext<RoleServer>) -> Result<(), ErrorData> {
         match self.scope(ctx).await?.0 {
-            Caller::Member => Ok(()),
+            Caller::Agent | Caller::Human => Ok(()),
             Caller::Visitor => Err(ErrorData::new(
                 ErrorCode(UNAUTHENTICATED_CODE),
                 format!("not signed in. {SIGN_IN_HINT}"),
@@ -1456,15 +1479,15 @@ impl Zirkular {
 /// The error for a tool this caller cannot use on this connection.
 fn not_available(name: &str, caller: Caller, filter: &Filter) -> CallToolResult {
     let known = catalog::spec(name);
-    let visitor_only = known.is_some_and(|s| s.audience == catalog::Audience::Visitor);
-    match (caller, visitor_only) {
+    let connects = known.is_some_and(|s| s.audience == catalog::Audience::Connecting);
+    match (caller, connects) {
         (Caller::Visitor, false) => into_result(
             StatusCode::UNAUTHORIZED,
             json!({"error": {"code": UNAUTHENTICATED, "message": "not signed in"}}),
         ),
-        (Caller::Member, true) => into_result(
+        (Caller::Human, true) => into_result(
             StatusCode::FORBIDDEN,
-            json!({"error": {"code": "forbidden", "message": format!("`{name}` is for callers without credentials; you are signed in")}}),
+            json!({"error": {"code": "forbidden", "message": format!("`{name}` is for agents; you are signed in as a human")}}),
         ),
         _ => {
             let _ = filter;

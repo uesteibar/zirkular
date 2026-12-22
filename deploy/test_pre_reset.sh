@@ -50,6 +50,12 @@ VALUES ('prod-session', 'm_prod_human', 1, 9999999999999);
 INSERT INTO codes (code_hash, kind, created_by, created_at, expires_at)
 VALUES ('prod-code', 'connect', 'm_prod_human', 1, 9999999999999);
 SQL
+  if has_table "$prod" workspaces; then
+    sqlite3 "$prod" "INSERT INTO workspaces (id, name, slug, created_at)
+      VALUES ('w_first', 'Zirkular', 'zirkular', 1), ('w_second', 'Home', 'home', 2);
+      INSERT INTO memberships (workspace_id, member_id, role, joined_at)
+      VALUES ('w_first', 'm_prod_human', 'owner', 2), ('w_first', 'm_prod_agent', 'member', 1);"
+  fi
   if has_devices "$prod"; then
     sqlite3 "$prod" "INSERT INTO devices (id, member_id, name, platform, secret_hash, created_at, last_used_at)
       VALUES ('d_prod', 'm_prod_human', 'Prod Phone', 'android', 'prod-device-token', 1, 1);"
@@ -73,6 +79,7 @@ VALUES ('m_prod_agent', 'agent', 'Renamed on pre', 'Ren', 'z', NULL, NULL, 1),
        ('m_prod_human', 'human', 'Prod Human', 'Prod', 'b', 'prod@example.test', 'Admin', 2),
        ('m_lark', 'agent', 'Lark', 'Lark', 'l', NULL, NULL, 3),
        ('m_test_human', 'human', 'Test Human', 'Test', 't', 'test@example.test', 'Member', 4);
+UPDATE members SET revoked_at = 9 WHERE id = 'm_lark';
 INSERT INTO credentials (member_id, password_hash)
 VALUES ('m_prod_human', 'pre-password-hash'), ('m_test_human', 'test-password-hash');
 INSERT INTO tokens (secret_hash, member_id, created_at)
@@ -130,6 +137,9 @@ assert_eq "$(q "$pre" "SELECT group_concat(member_id || ':' || password_hash, '|
 assert_eq "$(q "$pre" "SELECT group_concat(secret_hash || ':' || member_id, '|') FROM (SELECT secret_hash, member_id FROM tokens ORDER BY secret_hash);")" \
   "lark-token:m_lark|pre-prod-agent-token:m_prod_agent" \
   "tokens after reset"
+assert_eq "$(q "$pre" "SELECT group_concat(member_id || ':' || workspace_id || ':' || role || ':' || coalesce(ended_at, ''), '|') FROM (SELECT * FROM memberships ORDER BY member_id);")" \
+  "m_lark:w_first:member:9|m_prod_agent:w_first:member:|m_prod_human:w_first:owner:|m_test_human:w_first:member:" \
+  "memberships after reset: who only pre had is in the first workspace"
 assert_eq "$(q "$pre" "SELECT count(*) FROM sessions;")" "0" "sessions dropped"
 assert_eq "$(q "$pre" "SELECT count(*) FROM codes;")" "0" "codes dropped"
 assert_eq "$(q "$pre" "SELECT count(*) FROM devices;")" "0" "devices dropped, prod's and pre's alike"
@@ -167,5 +177,11 @@ assert_eq "$(q "$pre" "SELECT count(*) FROM sessions;")|$(q "$pre" "SELECT count
   "sessions and codes dropped (prod without devices)"
 rm -rf "$HOME/.local/share/zirkular-pre"
 out="$(deploy/pre-reset.sh 2>&1)" || fail "fallback reset from a prod without devices failed: $out"
+
+# 5. Prod not yet migrated to workspaces: the reset still works, and the migration adds the memberships.
+seed_prod 0029_workspaces.sql
+seed_old_pre
+out="$(deploy/pre-reset.sh 2>&1)" || fail "reset from a prod without workspaces failed: $out"
+assert_eq "$(q "$pre" "SELECT count(*) FROM members;")" "4" "members after reset (prod without workspaces)"
 
 echo "pre-reset tests: ok"

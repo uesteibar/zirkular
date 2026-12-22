@@ -9,7 +9,7 @@ use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
 
 use crate::access;
-use crate::apply::apply;
+use crate::apply::{apply, apply_to};
 use crate::auth;
 use crate::error::{Error, Result};
 use crate::model::{Actor, Command, Member};
@@ -74,11 +74,25 @@ enum Cmd {
         /// Where the link points. Defaults to $ZIRKULAR_PUBLIC_URL, then this machine.
         #[arg(long)]
         url: Option<String>,
+        /// The slug of the workspace it lets in to. Defaults to the first one.
+        #[arg(long)]
+        workspace: Option<String>,
         #[arg(long)]
         json: bool,
     },
     /// Make a one-time code that lets a new agent connect. Valid for 10 minutes.
     ConnectCode {
+        /// The slug of the workspace it lets in to. Defaults to the first one.
+        #[arg(long)]
+        workspace: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// End an account, human or agent: it leaves every workspace, and its sessions, tokens and
+    /// devices stop working. Refused while it is the only owner of a workspace.
+    EndAccount {
+        /// The member's id or email.
+        member: String,
         #[arg(long)]
         json: bool,
     },
@@ -103,6 +117,9 @@ struct UserCreate {
     name: String,
     #[arg(long, default_value = DEFAULT_ROLE)]
     role: String,
+    /// The slug of the workspace they come in to. Defaults to the first one.
+    #[arg(long)]
+    workspace: Option<String>,
     #[arg(long)]
     json: bool,
 }
@@ -123,8 +140,13 @@ pub fn run(cli: Cli) -> Result<()> {
         Cmd::Serve { port, bind } => serve(&home, bind, port),
         Cmd::Doctor { json } => doctor(&home, json),
         Cmd::Seed { json, .. } => seed(&home, json),
-        Cmd::Invite { url, json } => invite(&home, url, json),
-        Cmd::ConnectCode { json } => connect_code(&home, json),
+        Cmd::Invite {
+            url,
+            workspace,
+            json,
+        } => invite(&home, url, workspace.as_deref(), json),
+        Cmd::ConnectCode { workspace, json } => connect_code(&home, workspace.as_deref(), json),
+        Cmd::EndAccount { member, json } => end_account(&home, &member, json),
         Cmd::User {
             command: UserCmd::Create(args),
         } => user_create(&home, &args),
@@ -335,9 +357,10 @@ fn seed(home: &Path, json: bool) -> Result<()> {
 fn user_create(home: &Path, args: &UserCreate) -> Result<()> {
     let store = open_existing(home)?;
     let password = read_password()?;
-    let events = apply(
+    let events = apply_to(
         &store,
         &Actor::System,
+        args.workspace.as_deref(),
         Command::JoinHuman {
             name: args.name.clone(),
             email: args.email.clone(),
@@ -346,9 +369,7 @@ fn user_create(home: &Path, args: &UserCreate) -> Result<()> {
         },
     )?;
     let id = events[0].payload["id"].as_str().unwrap_or_default();
-    let member: Member = store
-        .member(id)?
-        .ok_or_else(|| Error::Internal("created member is missing".into()))?;
+    let member = existing(&store, id)?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&member)?);
     } else {
@@ -362,9 +383,37 @@ fn user_create(home: &Path, args: &UserCreate) -> Result<()> {
     Ok(())
 }
 
-fn invite(home: &Path, url: Option<String>, json: bool) -> Result<()> {
+/// The member with this id or email.
+fn existing(store: &SqliteStore, id_or_email: &str) -> Result<Member> {
+    let email = id_or_email.trim();
+    let is_it = |m: &Member| {
+        let has_email = |e: &String| e.eq_ignore_ascii_case(email);
+        m.id == id_or_email || m.email.as_ref().is_some_and(has_email)
+    };
+    let found = store.members()?.into_iter().find(is_it);
+    found.ok_or_else(|| Error::NotFound(format!("member {id_or_email} not found")))
+}
+
+fn end_account(home: &Path, member: &str, json: bool) -> Result<()> {
     let store = open_existing(home)?;
-    let issued = access::create_invite(&store, &Actor::System, None)?;
+    let id = existing(&store, member)?.id;
+    apply(
+        &store,
+        &Actor::System,
+        Command::EndAccount { id: id.clone() },
+    )?;
+    let member = existing(&store, &id)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&member)?);
+    } else {
+        println!("ended the account of {} ({})", member.name, member.id);
+    }
+    Ok(())
+}
+
+fn invite(home: &Path, url: Option<String>, workspace: Option<&str>, json: bool) -> Result<()> {
+    let store = open_existing(home)?;
+    let issued = access::create_invite(&store, &Actor::System, workspace)?;
     let base = url
         .or_else(|| std::env::var(crate::api::PUBLIC_URL_ENV).ok())
         .unwrap_or_else(|| format!("http://127.0.0.1:{DEFAULT_PORT}"));
@@ -383,9 +432,9 @@ fn invite(home: &Path, url: Option<String>, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn connect_code(home: &Path, json: bool) -> Result<()> {
+fn connect_code(home: &Path, workspace: Option<&str>, json: bool) -> Result<()> {
     let store = open_existing(home)?;
-    let issued = access::create_connect_code(&store, &Actor::System, None)?;
+    let issued = access::create_connect_code(&store, &Actor::System, workspace)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&issued)?);
     } else {

@@ -41,8 +41,9 @@ impl Toolset {
 /// Who may see a tool.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Audience {
-    /// A caller with no credentials, to get some.
-    Visitor,
+    /// Whoever a connect code lets in: a caller with no credentials, to get
+    /// some, or an agent, to enter one more workspace.
+    Connecting,
     /// Anyone signed in, agent or human.
     Member,
 }
@@ -91,7 +92,7 @@ pub const SPECS: [Spec; 26] = [
     Spec {
         name: "connect_agent",
         toolset: None,
-        audience: Audience::Visitor,
+        audience: Audience::Connecting,
     },
 ];
 
@@ -229,7 +230,8 @@ fn strict_objects(value: &mut Value) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Caller {
     Visitor,
-    Member,
+    Agent,
+    Human,
 }
 
 /// The opt-in narrowing of a connection, from its query string.
@@ -291,8 +293,9 @@ impl Filter {
             return false;
         };
         match (caller, spec.audience) {
-            (Caller::Visitor, Audience::Visitor) => true,
-            (Caller::Member, Audience::Member) => {
+            (Caller::Visitor, audience) => audience == Audience::Connecting,
+            (Caller::Human, Audience::Connecting) => false,
+            _ => {
                 let read_only = tool
                     .annotations
                     .as_ref()
@@ -305,7 +308,6 @@ impl Filter {
                 };
                 in_set && (!self.read_only || read_only)
             }
-            _ => false,
         }
     }
 }

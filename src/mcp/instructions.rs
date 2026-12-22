@@ -25,14 +25,18 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (someone else holds the claim; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 27] = [
+const GUIDE: [Line; 28] = [
     line(
         &[],
         "How to work an issue (claim, report, ask a human, pause, hand over) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
     ),
     line(
         &["get_workspace"],
-        "Start with `get_workspace`: `me` is your member id (others mention you as `@{me}`), and it lists projects, members and labels. Add `project` to get its epics.",
+        "Start with `get_workspace`: `me` is your member id (others mention you as `@{me}`), and `workspaces` are the ones you are in. A workspace keeps its own projects, members and labels, and nobody outside it sees any of them. In one workspace, `get_workspace` shows all of it; in more, pass `workspace` (its `slug`) to see that one. Add `project` to get its epics.",
+    ),
+    line(
+        &["connect_agent"],
+        "When a human gives you a connect code for one more workspace, call `connect_agent` with only `code`: you keep your token and your member id, and get a personal project there.",
     ),
     line(
         &["get_workspace", "update_project"],
@@ -159,11 +163,11 @@ Pausing, deleting or changing the rule skips periods; no copy is made late for t
     ),
     line(
         &["create_issue", "get_workspace"],
-        "Labels must exist before you put them on an issue; `get_workspace` lists them.",
+        "Labels must exist before you put them on an issue; `get_workspace` lists them as `{name, workspace}`, and an issue takes the `name`.",
     ),
     line(
         &[],
-        "Some actions are for humans only (answering requests, pausing, inviting, revoking); they fail with the error code `human_only`.",
+        "Some actions are for humans only (answering requests, pausing, inviting, creating a workspace, removing members); they fail with the error code `human_only`.",
     ),
 ];
 
