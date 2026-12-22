@@ -33,7 +33,16 @@ pub(super) fn undoable(
         .rev()
         .find(|e| about(e))
         .filter(|e| e.kind == kinds[0])
-        .ok_or_else(|| Error::NotFound(format!("{what} was not deleted in the last ten minutes")))
+        .ok_or_else(|| not_deleted_lately(what))
+}
+
+pub(super) fn not_deleted_lately(what: &str) -> Error {
+    Error::NotFound(format!("{what} was not deleted in the last ten minutes"))
+}
+
+/// Whether what was deleted then can still be restored.
+pub(super) fn restorable(deleted_at: i64, now: i64) -> bool {
+    deleted_at >= now - RESTORE_WINDOW_MS
 }
 
 fn too_old(what: &str) -> Error {

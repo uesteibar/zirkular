@@ -148,10 +148,10 @@ pub fn invite_status(store: &dyn Store, code: &str, now: i64) -> Result<InviteSt
         });
     };
     let there = match &found.workspace_id {
-        Some(workspace) => store.memberships(workspace)?,
-        None => vec![],
+        Some(id) if store.workspaces()?.iter().any(|w| w.id == *id) => Some(store.memberships(id)?),
+        _ => None,
     };
-    let reason = found.entry_problem(&there, now);
+    let reason = found.entry_problem(there.as_deref(), now);
     Ok(InviteStatus {
         valid: reason.is_none(),
         reason,

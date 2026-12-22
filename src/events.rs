@@ -70,6 +70,10 @@ pub const WORKSPACE_UPDATED: &str = "workspace.updated";
 pub const WORKSPACE_MEMBER_ADDED: &str = "workspace.member_added";
 pub const WORKSPACE_ROLE_CHANGED: &str = "workspace.role_changed";
 pub const WORKSPACE_MEMBER_REMOVED: &str = "workspace.member_removed";
+/// The payload is the workspace and who was in it, so a restore can bring it back.
+pub const WORKSPACE_DELETED: &str = "workspace.deleted";
+/// The payload is the workspace and who is in it as it comes back.
+pub const WORKSPACE_RESTORED: &str = "workspace.restored";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceCreated {
@@ -106,6 +110,22 @@ pub struct WorkspaceRoleChanged {
 pub struct WorkspaceMemberRemoved {
     pub id: WorkspaceId,
     pub member: MemberId,
+}
+
+/// A workspace as its delete left it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceStanding {
+    pub id: WorkspaceId,
+    pub name: String,
+    pub slug: String,
+    /// Everyone who was in it.
+    pub members: Vec<WorkspaceSeat>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceSeat {
+    pub member: MemberId,
+    pub role: WorkspaceRole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

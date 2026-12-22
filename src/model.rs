@@ -199,9 +199,11 @@ impl IssueId {
 pub struct Workspace {
     pub id: WorkspaceId,
     pub name: String,
-    /// Names the workspace in a URL and in `workspace` fields. Unique on the instance.
+    /// Names the workspace in a URL and in `workspace` fields. Unique on the
+    /// instance among the live ones.
     pub slug: String,
     pub created_at: i64,
+    pub deleted_at: Option<i64>,
 }
 
 /// What a member may do in a workspace.
@@ -718,13 +720,14 @@ impl Code {
     }
 
     /// `problem` for a code that lets in to a workspace, given `there`, the
-    /// memberships of it.
-    pub fn entry_problem(&self, there: &[Membership], now: i64) -> Option<CodeProblem> {
-        let maker_stays = self.created_by == SYSTEM_ACTOR
-            || (there.iter()).any(|m| m.member_id == self.created_by && m.ended_at.is_none());
-        self.problem(now).or_else(|| {
-            (self.workspace_id.is_none() || !maker_stays).then_some(CodeProblem::Revoked)
-        })
+    /// memberships of it, or `None` when the workspace is not there any more.
+    pub fn entry_problem(&self, there: Option<&[Membership]>, now: i64) -> Option<CodeProblem> {
+        let maker_stays = there.is_some_and(|there| {
+            self.created_by == SYSTEM_ACTOR
+                || (there.iter()).any(|m| m.member_id == self.created_by && m.ended_at.is_none())
+        });
+        self.problem(now)
+            .or_else(|| (!maker_stays).then_some(CodeProblem::Revoked))
     }
 }
 
@@ -1324,6 +1327,13 @@ pub enum Command {
     /// member keeps their account, and what they wrote keeps their name.
     RemoveMember {
         member: MemberId,
+    },
+    /// An owner deletes the workspace the command runs in, once it has no
+    /// shared project.
+    DeleteWorkspace,
+    /// Whoever owned a workspace when it was deleted brings it back.
+    RestoreWorkspace {
+        slug: String,
     },
     /// Whoever is signed in comes in to the workspace of a code: a human with
     /// an invite, an agent with a connect code.

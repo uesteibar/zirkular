@@ -8,9 +8,9 @@
 //! in. Inside them, a human sees every shared project and their own personal
 //! one; an agent sees its own personal project and every project open to all
 //! agents or that lists it. A personal project whose owner left is seen by
-//! nobody. Two events also reach whoever they put out, so that they can forget
-//! what they had: `project.agent_removed`, while they are still in the
-//! workspace, and `workspace.member_removed`.
+//! nobody. Three events also reach whoever they put out, so that they can
+//! forget what they had: `project.agent_removed`, while they are still in the
+//! workspace, `workspace.member_removed` and `workspace.deleted`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -98,7 +98,8 @@ pub fn visible_events(reader: Reader) -> String {
                END)
           OR (e.kind = '{agent_removed}' AND json_extract(e.payload, '$.member') = ?{member}
               AND e.scope IN (SELECT id FROM {ALL_PROJECTS} WHERE workspace_id IN {mine}))
-          OR (e.kind = '{member_removed}' AND json_extract(e.payload, '$.member') = ?{member}
+          OR ((e.kind = '{member_removed}' AND json_extract(e.payload, '$.member') = ?{member}
+               OR e.kind = '{deleted}' AND {had_a_seat})
               AND (?{workspace} IS NULL OR e.workspace_id = ?{workspace})))",
         private = PRIVATE_KINDS
             .iter()
@@ -110,6 +111,17 @@ pub fn visible_events(reader: Reader) -> String {
         known = reader.known_members(),
         agent_removed = events::PROJECT_AGENT_REMOVED,
         member_removed = events::WORKSPACE_MEMBER_REMOVED,
+        deleted = events::WORKSPACE_DELETED,
+        had_a_seat = had_a_seat(member),
+    )
+}
+
+/// Whether the member bound at `member` was in the workspace that the event
+/// `e` deletes or restores, as a SQL condition.
+pub fn had_a_seat(member: usize) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM json_each(e.payload, '$.members') seat
+                 WHERE json_extract(seat.value, '$.member') = ?{member})"
     )
 }
 

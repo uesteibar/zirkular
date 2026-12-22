@@ -2,7 +2,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, patch};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +20,11 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/workspaces", get(workspaces).post(create_workspace))
         .route("/api/me/workspaces", get(waiting))
-        .route("/api/workspaces/{slug}", patch(update_workspace))
+        .route(
+            "/api/workspaces/{slug}",
+            patch(update_workspace).delete(delete_workspace),
+        )
+        .route("/api/workspaces/{slug}/restore", post(restore_workspace))
         .route(
             "/api/workspaces/{slug}/members/{id}",
             patch(set_role).delete(remove_member),
@@ -128,6 +132,31 @@ async fn update_workspace(
         mine(&state, &me, id).await?,
         &events,
     ))
+}
+
+async fn delete_workspace(
+    caller: Caller,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<StatusCode> {
+    let me = in_workspace(&state, caller, slug).await?;
+    state.apply(&me, Command::DeleteWorkspace).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Undo a delete, within ten minutes (law 17). The caller is not in the
+/// workspace now, so the command finds it by the slug it had.
+async fn restore_workspace(
+    caller: Caller,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let me = caller.member;
+    let events = state
+        .apply_to(&me, None, Command::RestoreWorkspace { slug })
+        .await?;
+    let back = mine(&state, &me, &payload_id(&events)?).await?;
+    Ok(written(&state.places().await?, "workspace", back, &events))
 }
 
 #[derive(Deserialize)]

@@ -11,7 +11,7 @@ use crate::events::{
     ProjectRestored, ProjectUpdated, RecurrenceCreated, RecurrenceUpdated, RequestAnswered,
     RequestCreated, RequestReopened, RequestResolved, ResolveOutcome, TextSettled,
     WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved, WorkspaceRoleChanged,
-    WorkspaceUpdated,
+    WorkspaceSeat, WorkspaceStanding, WorkspaceUpdated,
 };
 use crate::model::{
     AgentAccess, Answer, AnswerDraft, AnswerVia, Complexity, Epic, Event, IssueFile, IssueId,
@@ -139,6 +139,31 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 "UPDATE memberships SET ended_at = ?1 WHERE workspace_id = ?2 AND member_id = ?3",
                 params![event.at, p.id, p.member],
             )?;
+        }
+        events::WORKSPACE_DELETED => {
+            let p: WorkspaceStanding = serde_json::from_value(event.payload.clone())?;
+            conn.execute(
+                "UPDATE workspaces SET deleted_at = ?1 WHERE id = ?2",
+                params![event.at, p.id],
+            )?;
+            conn.execute(
+                "UPDATE memberships SET ended_at = ?1 WHERE workspace_id = ?2 AND ended_at IS NULL",
+                params![event.at, p.id],
+            )?;
+        }
+        events::WORKSPACE_RESTORED => {
+            let p: WorkspaceStanding = serde_json::from_value(event.payload.clone())?;
+            conn.execute(
+                "UPDATE workspaces SET deleted_at = NULL WHERE id = ?1",
+                [&p.id],
+            )?;
+            for WorkspaceSeat { member, role } in &p.members {
+                conn.execute(
+                    "UPDATE memberships SET ended_at = NULL, role = ?1
+                     WHERE workspace_id = ?2 AND member_id = ?3",
+                    params![role.as_str(), p.id, member],
+                )?;
+            }
         }
         events::PROJECT_CREATED => {
             let p: ProjectCreated = serde_json::from_value(event.payload.clone())?;

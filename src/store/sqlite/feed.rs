@@ -68,6 +68,7 @@ pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Resu
         workspace: 15,
     });
     let columns = placed_event_columns();
+    let had_a_seat = super::scope::had_a_seat(2);
     let mut stmt = conn.prepare(&format!(
         "SELECT {columns} FROM events e
          WHERE e.seq > ?1 AND e.actor != ?2 AND e.kind != ?6
@@ -98,6 +99,9 @@ pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Resu
                  -- So is whoever is put out of a workspace or gets another role in it.
                  WHEN ?16 THEN json_extract(e.payload, '$.member') = ?2
                  WHEN ?17 THEN json_extract(e.payload, '$.member') = ?2
+                 -- And everyone in it, when it is deleted and when it is back.
+                 WHEN ?18 THEN {had_a_seat}
+                 WHEN ?19 THEN {had_a_seat}
                  ELSE {INVOLVED}
                       OR (e.kind IN (?3, ?4) AND json_extract(e.payload, '$.id') = ?2)
                END
@@ -121,7 +125,9 @@ pub fn feed(conn: &Connection, viewer: Viewer, after: i64, limit: usize) -> Resu
             events::PROJECT_AGENT_REMOVED,
             viewer.workspace,
             events::WORKSPACE_ROLE_CHANGED,
-            events::WORKSPACE_MEMBER_REMOVED
+            events::WORKSPACE_MEMBER_REMOVED,
+            events::WORKSPACE_DELETED,
+            events::WORKSPACE_RESTORED
         ],
         event_from_row,
     )?;

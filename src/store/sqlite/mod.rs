@@ -65,6 +65,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (29, include_str!("migrations/0029_workspaces.sql")),
     (30, include_str!("migrations/0030_issue_ids.sql")),
     (31, include_str!("migrations/0031_workspace_keys.sql")),
+    (32, include_str!("migrations/0032_deleted_workspaces.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -344,6 +345,10 @@ impl Tx for SqliteTx<'_> {
 
     fn workspaces(&mut self) -> Result<Vec<Workspace>> {
         workspaces::workspaces(&self.0)
+    }
+
+    fn workspace_by_slug(&mut self, slug: &str) -> Result<Option<Workspace>> {
+        workspaces::by_slug(&self.0, slug)
     }
 
     fn workspaces_of(&mut self, member: &str) -> Result<Vec<MyWorkspace>> {

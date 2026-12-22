@@ -19,12 +19,13 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::{decide_command, Decision, Who};
+use super::{decide_command, workspaces, Decision, Who};
 use crate::attachments::Attachment;
 use crate::error::{Error, Result};
 use crate::events::{
     self, Delta, IssueReleased, IssueSlice, IssueUpdated, MemberJoined, ProjectAgent,
-    ProjectAgentAccess, WorkspaceMemberAdded, WorkspaceMemberRemoved, PROJECT_KINDS,
+    ProjectAgentAccess, WorkspaceMemberAdded, WorkspaceMemberRemoved, WorkspaceSeat,
+    WorkspaceStanding, PROJECT_KINDS,
 };
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile, IssueId,
@@ -49,6 +50,7 @@ pub(super) fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) ->
     };
     check(tx, &mut decision)?;
     welcome(tx, now, &mut decision)?;
+    absent(tx, who, now, &mut decision)?;
     farewell(tx, who, now, &mut decision)?;
     Ok(decision)
 }
@@ -221,6 +223,24 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
             issue: None,
             payload: serde_json::to_value(payload)?,
         });
+    }
+    Ok(())
+}
+
+/// Whoever was in a restored workspace and whose account ended while it was
+/// deleted leaves it now, as they would have then.
+fn absent(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Result<()> {
+    let restored: Vec<WorkspaceStanding> = (decision.events.iter())
+        .filter(|e| e.kind == events::WORKSPACE_RESTORED)
+        .map(|e| serde_json::from_value(e.payload.clone()))
+        .collect::<std::result::Result<_, _>>()?;
+    for WorkspaceStanding { id, members, .. } in restored {
+        for WorkspaceSeat { member, .. } in members {
+            if tx.member(&member)?.is_some_and(|m| m.revoked_at.is_some()) {
+                let removed = workspaces::member_removed(who, now, &id, &member)?;
+                decision.events.push(removed);
+            }
+        }
     }
     Ok(())
 }
@@ -556,6 +576,9 @@ impl Tx for Masked<'_> {
     }
     fn workspaces(&mut self) -> Result<Vec<Workspace>> {
         self.tx.workspaces()
+    }
+    fn workspace_by_slug(&mut self, slug: &str) -> Result<Option<Workspace>> {
+        self.tx.workspace_by_slug(slug)
     }
     fn workspaces_of(&mut self, member: &str) -> Result<Vec<MyWorkspace>> {
         self.tx.workspaces_of(member)

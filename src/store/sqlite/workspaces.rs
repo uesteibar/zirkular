@@ -1,6 +1,6 @@
 //! Workspaces and who is in them.
 
-use rusqlite::{params, Connection, Row, ToSql};
+use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
 use serde::Serialize;
 
 use super::{append_event, scope};
@@ -14,7 +14,7 @@ use crate::model::{
 };
 use crate::workspace;
 
-const WORKSPACE_COLUMNS: &str = "id, name, slug, created_at";
+const WORKSPACE_COLUMNS: &str = "id, name, slug, created_at, deleted_at";
 const MEMBERSHIP_COLUMNS: &str = "workspace_id, member_id, role, joined_at, ended_at";
 
 fn workspace_from_row(r: &Row) -> rusqlite::Result<Workspace> {
@@ -23,6 +23,7 @@ fn workspace_from_row(r: &Row) -> rusqlite::Result<Workspace> {
         name: r.get(1)?,
         slug: r.get(2)?,
         created_at: r.get(3)?,
+        deleted_at: r.get(4)?,
     })
 }
 
@@ -37,13 +38,33 @@ fn membership_from_row(r: &Row) -> rusqlite::Result<Membership> {
     })
 }
 
-/// Every workspace, the oldest first.
+/// Every live workspace, the oldest first.
 pub fn workspaces(conn: &Connection) -> Result<Vec<Workspace>> {
+    let mut all = ever(conn)?;
+    all.retain(|w| w.deleted_at.is_none());
+    Ok(all)
+}
+
+/// Every workspace there was, deleted ones too, the oldest first.
+fn ever(conn: &Connection) -> Result<Vec<Workspace>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {WORKSPACE_COLUMNS} FROM workspaces ORDER BY rowid"
     ))?;
     let rows = stmt.query_map([], workspace_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The live workspace with this slug, else the last deleted one that had it.
+pub fn by_slug(conn: &Connection, slug: &str) -> Result<Option<Workspace>> {
+    let found = conn.query_row(
+        &format!(
+            "SELECT {WORKSPACE_COLUMNS} FROM workspaces WHERE slug = ?1
+             ORDER BY deleted_at IS NULL DESC, deleted_at DESC, rowid DESC LIMIT 1"
+        ),
+        [slug],
+        workspace_from_row,
+    );
+    Ok(found.optional()?)
 }
 
 /// Every membership of a workspace, ended ones included, in the order they joined.
@@ -98,12 +119,16 @@ pub fn backfill(conn: &Connection, now: i64) -> Result<()> {
 }
 
 /// After a rollback, an older binary wrote on this database without knowing
-/// workspaces. What it made goes to the only workspace there is. With more
-/// than one nobody can tell which, so it stays out of sight and the operator
-/// is told. The rows it wrote name their issue by key alone: they get its id
+/// workspaces. What it made goes to the only workspace there ever was. With
+/// more than one, deleted or not, nobody can tell which, so it stays out of
+/// sight and the operator is told. The rows it wrote name their issue by key alone: they get its id
 /// from the log.
 pub fn repair(conn: &Connection, now: i64) -> Result<()> {
-    if let [only] = workspaces(conn)?.as_slice() {
+    let ever = ever(conn)?;
+    if let [only @ Workspace {
+        deleted_at: None, ..
+    }] = ever.as_slice()
+    {
         adopt(conn, &only.id, now)?;
     } else if let Some(rows) = homeless(conn, now)? {
         tracing::warn!(
@@ -362,6 +387,8 @@ mod tests {
 
     /// The version that brought workspaces.
     const WORKSPACES_VERSION: i64 = 29;
+    /// The version from which one can be deleted.
+    const DELETED_VERSION: i64 = 32;
 
     /// A database as the version before workspaces left it, empty.
     fn before_workspaces() -> Connection {
@@ -687,6 +714,57 @@ mod tests {
             "projects P_M_LATE (p_m_late), P_M_LEFT (p_m_left), P_NEW (p_new); labels Late; \
              codes connect by m_ana; members m_late (m_late), m_left (m_left)"
         );
+    }
+
+    #[test]
+    fn a_start_with_one_live_workspace_left_brings_nobody_from_a_deleted_one_to_it() {
+        let team = Team::new();
+        let home = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: "home".into(),
+        };
+        team.run(&team.human(), home, T0).unwrap();
+        let guest = Command::JoinAgent {
+            name: "Guest".into(),
+            avatar: "orbit".into(),
+            avatar_image: None,
+        };
+        team.run_in(&team.human(), "home", guest, T0).unwrap();
+        team.run_in(&team.human(), "home", Command::DeleteWorkspace, T0)
+            .unwrap();
+        let before = projected(&team.store.conn());
+
+        let store = restarted(team.store);
+
+        assert_eq!(projected(&store.conn()), before);
+    }
+
+    #[test]
+    fn workspaces_from_before_a_delete_was_possible_are_all_live_and_unique_by_slug() {
+        let conn = SqliteStore::before_version(DELETED_VERSION);
+        conn.execute_batch(
+            "INSERT INTO workspaces (id, name, slug, created_at)
+             VALUES ('w_2', 'Zirkular', 'zirkular', 7), ('w_1', 'Home', 'home', 9)",
+        )
+        .unwrap();
+
+        let store = SqliteStore::init(conn, crate::attachments::Files::memory()).unwrap();
+
+        let conn = &store.conn();
+        let kept =
+            "SELECT group_concat(concat_ws(' ', id, name, slug, created_at, deleted_at), ', ')
+                    FROM (SELECT * FROM workspaces ORDER BY rowid)";
+        assert_eq!(text(conn, kept), "w_2 Zirkular zirkular 7, w_1 Home home 9");
+        let another = |slug: &str| {
+            conn.execute(
+                "INSERT INTO workspaces (id, name, slug, created_at) VALUES ('w_3', 'X', ?1, 9)",
+                [slug],
+            )
+        };
+        another("home").unwrap_err();
+        conn.execute_batch("UPDATE workspaces SET deleted_at = 10 WHERE slug = 'home'")
+            .unwrap();
+        another("home").unwrap();
     }
 
     #[test]

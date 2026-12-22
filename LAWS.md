@@ -16,9 +16,10 @@ Rules that no change may break. Each law has a property test in
 6. **Human-only.** Answering a request or taking the answer back, pausing/resuming,
    inviting, creating connect codes, creating a workspace, deleting or
    restoring a project or an epic, and marking an Inbox succeed only for
-   humans. Renaming a workspace, changing a role there and removing a member
-   succeed only for its owners (law 31). Ending an account is the operator's,
-   never a member's. Requests only go to humans.
+   humans. Renaming, deleting or restoring a workspace, changing a role there
+   and removing a member succeed only for its owners (law 31); the operator may
+   also delete one. Ending an account is the operator's, never a member's.
+   Requests only go to humans.
 7. **Parity.** Every other command gives the same result for an agent as for a
    human.
 8. **Order.** Within one status of one project, issue ranks are unique and
@@ -95,6 +96,12 @@ Rules that no change may break. Each law has a property test in
     Restoring an issue is open to agents (law 7). Outside the window, for
     something that is not deleted, or when its project is gone, the restore
     is refused and writes nothing.
+    A workspace is deleted only when it has no shared project, live or still
+    restorable, and takes with it its labels and its members' personal
+    projects there. Its restore, by one of the owners it had, brings back the
+    same members with the same roles and everything they read there, less
+    whoever's account ended meanwhile. Until the window ends its slug is
+    taken, so that it can come back to it.
 18. **Agent access.** Every project is open to all agents of its workspace or
     only to the ones it lists; a shared project starts open, a personal one
     listing none. Nothing of a project reaches an agent it is closed to, what it
@@ -247,8 +254,9 @@ Rules that no change may break. Each law has a property test in
 30. **Workspaces.** Everything is in one workspace, and nothing of it reaches
     someone who is not in it now, what they read before included: not by the
     stream, the feed, the snapshot, the Inbox, a push or an error, which reads
-    like the one for something that does not exist. The exceptions are the
-    `workspace.member_removed` that took them out and the `clear` of a push
+    like the one for something that does not exist. Nobody is in a deleted
+    workspace. The exceptions are the `workspace.member_removed` that took them
+    out, the `workspace.deleted` of one they were in, and the `clear` of a push
     that was still up (law 28). A read that names one of
     the reader's workspaces holds that one alone, and one that names none
     holds all of theirs. The events of an account itself, and its name, reach
@@ -258,14 +266,15 @@ Rules that no change may break. Each law has a property test in
 
 31. **Owners.** A workspace always has an owner once a human has joined it, and
     its owners are human members of it. What would leave it without one (a
-    role change, a removal, the end of an account) is refused. A human who
+    role change, a removal, the end of an account) is refused, until the
+    workspace itself is deleted (law 17). A human who
     gets an account with an invite or by signing up owns a workspace from the
     start: the one that invited them when it had no owner, else a new one,
     with a slug no other has. An agent gets none.
 
 32. **Codes.** An invite or a connect code works once, in its time and while
-    whoever made it is in its workspace, and lets in to that workspace and to
-    no other that already exists. Someone with an account who redeems one gets
+    whoever made it is in its workspace, never while that one is deleted, and
+    lets in to that workspace and to no other that already exists. Someone with an account who redeems one gets
     a membership, and no other account or token. When they are already in, or
     the code is of the other kind, the call is refused and the code stays as
     it was.

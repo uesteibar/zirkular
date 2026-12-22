@@ -1,10 +1,14 @@
 //! Workspaces: who is in one, and with which role.
 
+use std::collections::BTreeMap;
+
+use super::restore::{not_deleted_lately, restorable, undoable, RESTORE_WINDOW_MS};
 use super::{required, Decision, Place, Who};
 use crate::error::{Error, Result};
 use crate::events::{
-    self, Change, MemberJoined, WorkspaceCreated, WorkspaceMemberAdded, WorkspaceMemberRemoved,
-    WorkspaceRoleChanged, WorkspaceUpdated,
+    self, Change, MemberJoined, ProjectDeleted, WorkspaceCreated, WorkspaceMemberAdded,
+    WorkspaceMemberRemoved, WorkspaceRoleChanged, WorkspaceSeat, WorkspaceStanding,
+    WorkspaceUpdated,
 };
 use crate::model::{Kind, MemberId, Membership, NewEvent, WorkspaceRole};
 use crate::store::Tx;
@@ -69,7 +73,7 @@ pub(super) fn require_another_owner(
     if owners == [member] {
         return Err(Error::Unprocessable(format!(
             "{member} is the last owner of {workspace}, and a workspace keeps at least one: \
-             make another human an owner first"
+             make another human an owner, or delete it, first"
         )));
     }
     Ok(())
@@ -91,7 +95,7 @@ pub(super) fn create_workspace(
     let payload = WorkspaceCreated {
         id: workspace::new_id(),
         name: required(name, "name")?,
-        slug: free_slug(tx, slug)?,
+        slug: free_slug(tx, now, slug)?,
     };
     let created = who
         .event(now, events::WORKSPACE_CREATED, &payload)?
@@ -110,11 +114,20 @@ pub(super) fn own_workspace(
     now: i64,
     member: &MemberJoined,
 ) -> Result<Vec<NewEvent>> {
-    let taken = tx.workspaces()?;
+    let mut failure = None;
+    let slug = workspace::own_slug(&member.name, |slug| {
+        slug_taken(tx, now, slug).unwrap_or_else(|e| {
+            failure = Some(e);
+            false
+        })
+    });
+    if let Some(e) = failure {
+        return Err(e);
+    }
     let payload = WorkspaceCreated {
         id: workspace::new_id(),
         name: member.name.clone(),
-        slug: workspace::own_slug(&member.name, |slug| taken.iter().any(|w| w.slug == slug)),
+        slug,
     };
     let created = who
         .event(now, events::WORKSPACE_CREATED, &payload)?
@@ -139,7 +152,7 @@ pub(super) fn update_workspace(
     };
     let name = name.map(|n| required(n, "name")).transpose()?;
     let slug = match slug {
-        Some(slug) if slug != place.slug => Some(free_slug(tx, slug)?),
+        Some(slug) if slug != place.slug => Some(free_slug(tx, now, slug)?),
         _ => None,
     };
     let payload = WorkspaceUpdated {
@@ -204,6 +217,102 @@ pub(super) fn remove_member(
     one(member_removed(who, now, &place.id, member)?)
 }
 
+/// Everyone in it is out of it at once, and their personal projects there are
+/// in nobody's sight. A shared project is work of the whole workspace: it goes
+/// first, by its own delete or transfer.
+pub(super) fn delete_workspace(tx: &mut dyn Tx, who: &Who, now: i64) -> Result<Decision> {
+    let place = owned(who, "deletes it")?;
+    require_no_shared_project(tx, now, place)?;
+    let members = (tx.memberships(&place.id)?.into_iter())
+        .filter(|m| m.ended_at.is_none())
+        .map(|m| WorkspaceSeat {
+            member: m.member_id,
+            role: m.role,
+        })
+        .collect();
+    let payload = WorkspaceStanding {
+        id: place.id.clone(),
+        name: place.name.clone(),
+        slug: place.slug.clone(),
+        members,
+    };
+    one(who
+        .event(now, events::WORKSPACE_DELETED, &payload)?
+        .in_workspace(&place.id))
+}
+
+/// Refused while the workspace has a shared project, or had one that can
+/// still be restored to it.
+fn require_no_shared_project(tx: &mut dyn Tx, now: i64, place: &Place) -> Result<()> {
+    let name = &place.name;
+    let listed = |projects: Vec<(String, String)>| {
+        let projects: Vec<String> = (projects.into_iter())
+            .map(|(key, name)| format!("{key} ({name})"))
+            .collect();
+        projects.join(", ")
+    };
+    let live: Vec<_> = (tx.workspace_projects(&place.id)?.into_iter())
+        .filter(|p| p.owner_id.is_none())
+        .map(|p| (p.key, p.name))
+        .collect();
+    if !live.is_empty() {
+        return Err(Error::Unprocessable(format!(
+            "{name} still has shared projects: {}. Transfer each of them to another workspace or \
+             delete it first.",
+            listed(live)
+        )));
+    }
+    let mut lately = BTreeMap::new();
+    let deletes = tx.events_of_kinds_since(&[events::PROJECT_DELETED], now - RESTORE_WINDOW_MS)?;
+    for event in deletes {
+        let project: ProjectDeleted = serde_json::from_value(event.payload)?;
+        let here = tx.workspace_of_project(&project.id)?.as_ref() == Some(&place.id);
+        if here {
+            lately.insert(project.id, (project.key, project.name));
+        }
+    }
+    if !lately.is_empty() {
+        return Err(Error::Unprocessable(format!(
+            "{} was deleted from {name} in the last ten minutes and can still be restored: delete \
+             {name} once that time is over",
+            listed(lately.into_values().collect())
+        )));
+    }
+    Ok(())
+}
+
+/// The workspace comes back with everyone who was in it. For whoever was not,
+/// one that was deleted is like one that never was.
+pub(super) fn restore_workspace(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    slug: &str,
+) -> Result<Decision> {
+    who.require_human()?;
+    let what = format!("workspace {slug}");
+    if who.places.iter().any(|p| p.slug == slug) {
+        return Err(Error::Conflict(format!("{what} is not deleted")));
+    }
+    let id = tx.workspace_by_slug(slug)?.map(|w| w.id);
+    let deleted = undoable(
+        tx,
+        now,
+        [events::WORKSPACE_DELETED, events::WORKSPACE_RESTORED],
+        |e| id.is_some() && e.payload["id"].as_str() == id.as_deref(),
+        &what,
+    )?;
+    let deleted: WorkspaceStanding = serde_json::from_value(deleted.payload)?;
+    let seat = deleted.members.iter().find(|s| s.member == who.id);
+    let seat = seat.ok_or_else(|| not_deleted_lately(&what))?;
+    if seat.role != WorkspaceRole::Owner {
+        return Err(only_an_owner(&deleted.name, "restores it"));
+    }
+    one(who
+        .event(now, events::WORKSPACE_RESTORED, &deleted)?
+        .in_workspace(&deleted.id))
+}
+
 fn one(event: NewEvent) -> Result<Decision> {
     Ok(Decision {
         events: vec![event],
@@ -218,10 +327,11 @@ fn owned<'a>(who: &'a Who, what: &str) -> Result<&'a Place> {
     if place.owner {
         return Ok(place);
     }
-    Err(Error::Forbidden(format!(
-        "only an owner of {} {what}",
-        place.name
-    )))
+    Err(only_an_owner(&place.name, what))
+}
+
+fn only_an_owner(workspace: &str, what: &str) -> Error {
+    Error::Forbidden(format!("only an owner of {workspace} {what}"))
 }
 
 fn membership(tx: &mut dyn Tx, workspace: &str, member: &str) -> Result<Option<Membership>> {
@@ -233,10 +343,16 @@ fn not_in(member: &str) -> Error {
     Error::NotFound(format!("member {member} not found"))
 }
 
-/// A slug as it is given, when no workspace has it.
-fn free_slug(tx: &mut dyn Tx, slug: &str) -> Result<String> {
+/// Whether a workspace has this slug, or had it and can still come back.
+fn slug_taken(tx: &mut dyn Tx, now: i64, slug: &str) -> Result<bool> {
+    let has_it = tx.workspace_by_slug(slug)?;
+    Ok(has_it.is_some_and(|w| w.deleted_at.is_none_or(|at| restorable(at, now))))
+}
+
+/// A slug as it is given, when it is not taken.
+fn free_slug(tx: &mut dyn Tx, now: i64, slug: &str) -> Result<String> {
     workspace::valid_slug(slug)?;
-    if tx.workspaces()?.iter().any(|w| w.slug == slug) {
+    if slug_taken(tx, now, slug)? {
         return Err(Error::Conflict(format!(
             "the slug {slug} is taken: choose another"
         )));
@@ -248,9 +364,12 @@ fn free_slug(tx: &mut dyn Tx, slug: &str) -> Result<String> {
 mod tests {
     use super::super::fixtures::{hashed, payload_id, Team, T0};
     use crate::apply::fixtures::ByKey;
+    use crate::error::Result;
     use crate::events;
-    use crate::model::{Actor, CodeKind, Command, Event, InboxMark, IssuePatch, WorkspaceRole};
-    use crate::store::Store;
+    use crate::model::{
+        Actor, CodeKind, Command, Event, InboxMark, IssuePatch, Workspace, WorkspaceRole,
+    };
+    use crate::store::{Store, Viewer};
     use crate::workspace;
 
     fn kinds(written: &[Event]) -> Vec<&str> {
@@ -678,6 +797,265 @@ mod tests {
         );
         assert!(team.store.workspaces_of(&team.bot).unwrap().is_empty());
         let account = team.store.member(&team.bot).unwrap().unwrap();
+        assert!(account.revoked_at.is_some());
+    }
+
+    const MINUTE: i64 = 60 * 1000;
+
+    fn delete(team: &Team, slug: &str, now: i64) -> Result<Vec<Event>> {
+        team.run_in(&team.human(), slug, Command::DeleteWorkspace, now)
+    }
+
+    fn restore(slug: &str) -> Command {
+        Command::RestoreWorkspace { slug: slug.into() }
+    }
+
+    /// The projection of who is where and what is in it, as replay must give it.
+    fn standing(team: &Team) -> String {
+        let places = team.store.workspaces().unwrap();
+        let of = |w: &Workspace| team.store.memberships(&w.id).unwrap();
+        let there: Vec<_> = places.iter().map(of).collect();
+        let mut snapshot = team.store.snapshot().unwrap();
+        snapshot.seq = 0;
+        format!("{places:?} {there:?} {snapshot:?}")
+    }
+
+    #[test]
+    fn a_workspace_with_shared_projects_is_deleted_only_once_they_are_gone_for_good() {
+        let team = Team::new();
+        home(&team);
+        let made = team.run_in(
+            &team.human(),
+            "home",
+            Command::CreateProject {
+                key: "HOU".into(),
+                name: "House".into(),
+            },
+            T0,
+        );
+        let project = payload_id(&made.unwrap()[0]);
+
+        let refused = delete(&team, "home", T0).unwrap_err();
+        assert_eq!(refused.code(), "unprocessable");
+        assert_eq!(
+            refused.message(),
+            "Home still has shared projects: HOU (House). Transfer each of them to another \
+             workspace or delete it first."
+        );
+
+        let drop = Command::DeleteProject { id: project };
+        team.run(&team.human(), drop, T0 + MINUTE).unwrap();
+        let refused = delete(&team, "home", T0 + 2 * MINUTE).unwrap_err();
+        assert_eq!(
+            refused.message(),
+            "HOU (House) was deleted from Home in the last ten minutes and can still be restored: \
+             delete Home once that time is over"
+        );
+        assert_eq!(refused.code(), "unprocessable");
+
+        delete(&team, "home", T0 + 12 * MINUTE).unwrap();
+    }
+
+    #[test]
+    fn only_an_owner_deletes_a_workspace_and_then_it_is_there_for_nobody() {
+        let team = Team::new();
+        let id = home(&team);
+        bring(&team, "home", &team.bo, CodeKind::Invite, "code");
+        let bo = member(&team.bo);
+        let refused = team.run_in(&bo, "home", Command::DeleteWorkspace, T0);
+        assert_eq!(refused.unwrap_err().code(), "forbidden");
+        let before = team.store.snapshot().unwrap().projects.len();
+
+        let written = delete(&team, "home", T0 + 1).unwrap();
+
+        assert_eq!(kinds(&written), [events::WORKSPACE_DELETED]);
+        assert_eq!(written[0].workspace_id, Some(id.clone()));
+        assert_eq!(present(&team, &id), []);
+        let slugs = |member: &str| -> Vec<String> {
+            let mine = team.store.workspaces_of(member).unwrap();
+            mine.into_iter().map(|w| w.slug).collect()
+        };
+        assert_eq!(slugs(&team.ana), ["zirkular"]);
+        assert_eq!(slugs(&team.bo), ["zirkular"]);
+        assert_eq!(
+            delete(&team, "home", T0 + 2).unwrap_err().code(),
+            "not_found"
+        );
+        for viewer in [&team.ana, &team.bo] {
+            let seen = team.store.snapshot_in(Viewer::everywhere(viewer)).unwrap();
+            assert!(seen.projects.iter().all(|p| p.workspace_id != id));
+        }
+        // What was in it is kept, for the restore.
+        assert_eq!(team.store.snapshot().unwrap().projects.len(), before);
+        let live = standing(&team);
+        team.store.rebuild_projections().unwrap();
+        assert_eq!(standing(&team), live);
+    }
+
+    #[test]
+    fn a_restore_brings_a_workspace_back_as_it_was_within_ten_minutes() {
+        let team = Team::new();
+        let id = home(&team);
+        bring(&team, "home", &team.bo, CodeKind::Invite, "bo");
+        bring(&team, "home", &team.bot, CodeKind::Connect, "bot");
+        bring(&team, "home", &team.scout, CodeKind::Connect, "scout");
+        let gone = Command::RemoveMember {
+            member: team.scout.clone(),
+        };
+        team.run_in(&team.human(), "home", gone, T0).unwrap();
+        let before = standing(&team);
+        delete(&team, "home", T0 + 1).unwrap();
+        let back = T0 + 1 + 10 * MINUTE;
+
+        // Someone who was not in it learns nothing: the same as for no workspace.
+        let refused = |actor: &Actor, slug: &str, now: i64| {
+            let e = team.run(actor, restore(slug), now).unwrap_err();
+            (e.code(), e.message())
+        };
+        let missing = |slug: &str| {
+            let why = format!("workspace {slug} was not deleted in the last ten minutes");
+            ("not_found", why)
+        };
+        assert_eq!(refused(&team.human(), "nope", back), missing("nope"));
+        assert_eq!(refused(&team.human(), "home", back + 1), missing("home"));
+        assert_eq!(refused(&member(&team.bo), "home", back).0, "forbidden");
+        assert_eq!(refused(&member(&team.bot), "home", back).0, "human_only");
+        assert_eq!(
+            refused(&team.human(), "zirkular", back),
+            ("conflict", "workspace zirkular is not deleted".into())
+        );
+
+        let written = team.run(&team.human(), restore("home"), back).unwrap();
+
+        assert_eq!(kinds(&written), [events::WORKSPACE_RESTORED]);
+        assert_eq!(written[0].workspace_id, Some(id));
+        assert_eq!(standing(&team), before);
+        team.store.rebuild_projections().unwrap();
+        assert_eq!(standing(&team), before);
+        // One delete is undone once.
+        let again = refused(&team.human(), "home", back);
+        assert_eq!(again.1, "workspace home is not deleted");
+    }
+
+    #[test]
+    fn a_stranger_cannot_tell_a_deleted_workspace_from_one_that_never_was() {
+        let team = Team::new();
+        home(&team);
+        for slug in ["home", "nope"] {
+            let why = team.run(&member(&team.bo), restore(slug), T0 + 1);
+            assert_eq!(
+                why.unwrap_err().message(),
+                format!("workspace {slug} was not deleted in the last ten minutes")
+            );
+        }
+        delete(&team, "home", T0).unwrap();
+        let why = team.run(&member(&team.bo), restore("home"), T0 + 1);
+        assert_eq!(
+            why.unwrap_err().message(),
+            "workspace home was not deleted in the last ten minutes"
+        );
+    }
+
+    #[test]
+    fn a_deleted_workspace_keeps_its_slug_while_it_can_come_back() {
+        let team = Team::new();
+        let id = home(&team);
+        delete(&team, "home", T0).unwrap();
+        let last = T0 + 10 * MINUTE;
+        let bo = member(&team.bo);
+        let taken = team.run(&bo, create("Bo", "home"), last).unwrap_err();
+        assert_eq!(taken.code(), "conflict");
+        let rename = Command::UpdateWorkspace {
+            name: None,
+            slug: Some("home".into()),
+        };
+        assert_eq!(team.refused(&team.human(), rename, last), "conflict");
+
+        let made = team.run(&bo, create("Bo", "home"), last + 1).unwrap();
+
+        let new = payload_id(&made[0]);
+        assert_ne!(new, id);
+        assert_eq!(
+            present(&team, &new),
+            [(team.bo.clone(), WorkspaceRole::Owner)]
+        );
+        let live = standing(&team);
+        team.store.rebuild_projections().unwrap();
+        assert_eq!(standing(&team), live);
+    }
+
+    #[test]
+    fn an_account_ended_while_its_workspace_was_deleted_does_not_come_back_with_it() {
+        let team = Team::new();
+        let id = home(&team);
+        bring(&team, "home", &team.bo, CodeKind::Invite, "bo");
+        delete(&team, "home", T0).unwrap();
+        let end = Command::EndAccount {
+            id: team.bo.clone(),
+        };
+        team.run(&Actor::System, end, T0 + 1).unwrap();
+
+        let written = team.run(&team.human(), restore("home"), T0 + 2).unwrap();
+
+        assert_eq!(
+            kinds(&written),
+            [events::WORKSPACE_RESTORED, events::WORKSPACE_MEMBER_REMOVED]
+        );
+        assert_eq!(
+            present(&team, &id),
+            [(team.ana.clone(), WorkspaceRole::Owner)]
+        );
+    }
+
+    #[test]
+    fn a_code_of_a_deleted_workspace_lets_nobody_in_whoever_made_it() {
+        let team = Team::new();
+        home(&team);
+        let code = |by: &Actor, plain: &str| {
+            let code_hash = hashed(plain);
+            let make = Command::CreateInvite {
+                code_hash: code_hash.clone(),
+            };
+            team.run_in(by, "home", make, T0).unwrap();
+            Command::JoinWorkspace {
+                kind: CodeKind::Invite,
+                code_hash,
+            }
+        };
+        let joins = [
+            code(&team.human(), "hers"),
+            code(&Actor::System, "operator"),
+        ];
+        delete(&team, "home", T0).unwrap();
+        let bo = member(&team.bo);
+        for join in &joins {
+            let why = team.run(&bo, join.clone(), T0 + 1).unwrap_err();
+            assert_eq!(why.code(), "conflict");
+            assert_eq!(
+                why.message(),
+                "the workspace of this invite code was deleted: ask for a new one"
+            );
+        }
+        team.run(&team.human(), restore("home"), T0 + 2).unwrap();
+        team.run(&bo, joins[1].clone(), T0 + 3).unwrap();
+    }
+
+    #[test]
+    fn the_operator_ends_the_account_of_the_last_owner_of_a_deleted_workspace() {
+        let team = Team::new();
+        let made = team.run(&member(&team.bo), create("Bo", "bo"), T0);
+        made.unwrap();
+        let end = || Command::EndAccount {
+            id: team.bo.clone(),
+        };
+        let why = team.run(&Actor::System, end(), T0).unwrap_err();
+        assert_eq!(why.code(), "unprocessable");
+
+        let delete = team.run_in(&Actor::System, "bo", Command::DeleteWorkspace, T0);
+        assert_eq!(kinds(&delete.unwrap()), [events::WORKSPACE_DELETED]);
+        team.run(&Actor::System, end(), T0 + 1).unwrap();
+
+        let account = team.store.member(&team.bo).unwrap().unwrap();
         assert!(account.revoked_at.is_some());
     }
 }

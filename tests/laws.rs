@@ -6314,6 +6314,17 @@ enum TownOp {
         by: Option<usize>,
         who: usize,
     },
+    /// The whole workspace goes.
+    Delete {
+        by: usize,
+        at: At,
+    },
+    /// By one of who owned it, or by anyone.
+    Restore {
+        by: usize,
+        owner: bool,
+        home: usize,
+    },
     Work {
         by: usize,
         at: At,
@@ -6363,6 +6374,9 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
         1 => Just(TownOp::SignUp),
         1 => (prop::option::weighted(0.3, who()), who())
             .prop_map(|(by, who)| TownOp::EndAccount { by, who }),
+        3 => (who(), at()).prop_map(|(by, at)| TownOp::Delete { by, at }),
+        3 => (who(), prop::bool::weighted(0.7), 0..4usize)
+            .prop_map(|(by, owner, home)| TownOp::Restore { by, owner, home }),
         12 => (who(), at(), what).prop_map(|(by, at, what)| TownOp::Work { by, at, what }),
         1 => (1..8i64).prop_map(|minutes| TownOp::Wait { minutes }),
     ];
@@ -6405,6 +6419,15 @@ struct TownHome {
     /// Everyone who ever came in, by account: their role, or `None` once they left.
     roles: BTreeMap<usize, Option<WorkspaceRole>>,
     labels: BTreeSet<String>,
+    /// When it was deleted, and who was in it then.
+    deleted: Option<(i64, BTreeMap<usize, WorkspaceRole>)>,
+}
+
+impl TownHome {
+    /// Nobody has its slug, and it can come back to it.
+    fn restorable(&self, now: i64) -> bool {
+        (self.deleted.as_ref()).is_some_and(|(at, _)| now - at <= RESTORE_WINDOW_MS)
+    }
 }
 
 struct TownProject {
@@ -6474,6 +6497,7 @@ impl Town {
             name: first.name,
             roles: BTreeMap::new(),
             labels: BTreeSet::new(),
+            deleted: None,
         });
         for (name, kind) in TOWN_START {
             let events = town.give(&Actor::System, None, &join(name, kind)).unwrap();
@@ -6525,9 +6549,28 @@ impl Town {
         match at {
             At::Unnamed => None,
             At::Nowhere => Some(NOWHERE.into()),
-            At::Home(n) => Some(self.homes[n % self.homes.len()].slug.clone()),
+            At::Home(n) => Some(self.homes[self.home(n)].slug.clone()),
             At::Right => unreachable!("aimed at a workspace first"),
         }
+    }
+
+    /// The workspace the slug of the nth one means: it, or since it was deleted
+    /// the one that has its slug now.
+    fn home(&self, n: usize) -> usize {
+        let n = n % self.homes.len();
+        let slug = &self.homes[n].slug;
+        let has_it = |h: &TownHome| h.deleted.is_none() && h.slug == *slug;
+        self.homes.iter().position(has_it).unwrap_or(n)
+    }
+
+    fn has_shared_projects(&self, home: usize) -> bool {
+        (self.projects.iter()).any(|p| p.home == home && p.owner.is_none())
+    }
+
+    /// Law 11: whether a workspace has a slug, or can still come back to it.
+    fn slug_taken(&self, slug: &str) -> bool {
+        (self.homes.iter())
+            .any(|h| h.slug == slug && (h.deleted.is_none() || h.restorable(self.now)))
     }
 
     /// The step with the workspace that `At::Right` stands for.
@@ -6555,12 +6598,35 @@ impl Town {
                 }
                 Work::Project { .. } | Work::Label { .. } => None,
             },
+            // The last of theirs that nothing keeps from going.
+            TownOp::Delete { by, .. } => {
+                let by = by % self.accounts.len();
+                let mut homes = self.homes_of(by).into_iter().rev();
+                homes.find(|h| self.owners(*h).contains(&by) && !self.has_shared_projects(*h))
+            }
             _ => None,
         };
+        if let TownOp::Restore { by, owner, home } = &mut op {
+            let gone = |h: &usize| self.homes[*h].deleted.is_some();
+            let gone: Vec<usize> = (0..self.homes.len()).filter(gone).collect();
+            *home = match gone.len() {
+                0 => *home % self.homes.len(),
+                some => gone[*home % some],
+            };
+            let seats = self.homes[*home]
+                .deleted
+                .iter()
+                .flat_map(|(_, there)| there);
+            let mut owners = seats.filter(|(_, role)| **role == WorkspaceRole::Owner);
+            if let (true, Some((account, _))) = (*owner, owners.next()) {
+                *by = *account;
+            }
+        }
         if let TownOp::Rename { by, at, .. }
         | TownOp::SetRole { by, at, .. }
         | TownOp::Remove { by, at, .. }
         | TownOp::MakeCode { by, at, .. }
+        | TownOp::Delete { by, at }
         | TownOp::Work { by, at, .. } = &mut op
         {
             *by = owner.unwrap_or(*by);
@@ -6592,9 +6658,7 @@ impl Town {
             At::Unnamed => Ok(()),
             At::Nowhere => Err("not_found"),
             At::Right => unreachable!("aimed at a workspace first"),
-            At::Home(n) => (self.role(n % self.homes.len(), by))
-                .map(|_| ())
-                .ok_or("not_found"),
+            At::Home(n) => (self.role(self.home(n), by)).map(|_| ()).ok_or("not_found"),
         }
     }
 
@@ -6602,7 +6666,7 @@ impl Town {
     fn lands(&self, by: usize, at: At) -> Result<usize, &'static str> {
         self.admitted(by, at)?;
         match (at, self.homes_of(by).as_slice()) {
-            (At::Home(n), _) => Ok(n % self.homes.len()),
+            (At::Home(n), _) => Ok(self.home(n)),
             (_, [only]) => Ok(*only),
             (_, []) => Err("forbidden"),
             (_, _) => Err("invalid"),
@@ -6635,8 +6699,7 @@ impl Town {
         if slug.contains(' ') {
             return Some("invalid");
         }
-        let taken = self.homes.iter().any(|h| h.slug == slug);
-        taken.then_some("conflict")
+        self.slug_taken(slug).then_some("conflict")
     }
 
     /// Whether an account sees a project, in a workspace or in all of theirs.
@@ -6716,10 +6779,9 @@ impl Town {
     /// The newest account has a workspace of its own too, named after the
     /// person, with the first slug that is free.
     fn settled(&mut self, events: &[Event]) {
-        let taken = |slug: &String| self.homes.iter().any(|h| h.slug == *slug);
         let slug = std::iter::once(TOWN_ARRIVAL_SLUG.to_string())
             .chain((2..).map(|n| format!("{TOWN_ARRIVAL_SLUG}-{n}")))
-            .find(|slug| !taken(slug))
+            .find(|slug| !self.slug_taken(slug))
             .unwrap();
         let made = events.iter().find(|e| e.kind == events::WORKSPACE_CREATED);
         self.homes.push(TownHome {
@@ -6728,6 +6790,7 @@ impl Town {
             name: TOWN_ARRIVAL.into(),
             roles: BTreeMap::new(),
             labels: BTreeSet::new(),
+            deleted: None,
         });
         self.came_in(events, self.accounts.len() - 1, self.homes.len() - 1);
     }
@@ -6766,6 +6829,7 @@ impl Town {
                         name: word,
                         roles: BTreeMap::new(),
                         labels: BTreeSet::new(),
+                        deleted: None,
                     });
                     self.came_in(events, by, self.homes.len() - 1);
                 }
@@ -6958,6 +7022,40 @@ impl Town {
                 }
                 (Some(expected), result)
             }
+            TownOp::Delete { by, at } => {
+                let by = by % count;
+                let expected = self.owned(by, at).and_then(|h| {
+                    let shared = self.has_shared_projects(h);
+                    (!shared).then_some(h).ok_or("unprocessable")
+                });
+                let slug = self.slug(at);
+                let result = self.give(&self.actor(by), slug.as_deref(), &Command::DeleteWorkspace);
+                if let (Ok(h), Ok(_)) = (expected, &result) {
+                    let roles = &mut self.homes[h].roles;
+                    let there = roles.iter().filter_map(|(a, role)| Some((*a, (*role)?)));
+                    let there = there.collect();
+                    roles.values_mut().for_each(|role| *role = None);
+                    self.homes[h].deleted = Some((self.now, there));
+                }
+                (Some(expected.map(|_| ())), result)
+            }
+            TownOp::Restore { by, home, .. } => {
+                let by = by % count;
+                let slug = self.homes[home].slug.clone();
+                let expected = self.can_restore(by, home);
+                let command = Command::RestoreWorkspace { slug };
+                let result = self.give(&self.actor(by), None, &command);
+                if let (Ok(h), Ok(_)) = (expected, &result) {
+                    let (_, there) = self.homes[h].deleted.take().unwrap();
+                    for (account, role) in there {
+                        self.homes[h].roles.insert(account, Some(role));
+                        if self.accounts[account].ended {
+                            self.left(account, h);
+                        }
+                    }
+                }
+                (Some(expected.map(|_| ())), result)
+            }
             TownOp::Work { by, at, what } => {
                 let by = by % count;
                 let (expected, command) = self.work(by, at, &what, &word);
@@ -7001,6 +7099,30 @@ impl Town {
         }
     }
 
+    /// Laws 6 and 17: which workspace comes back when an account asks for the
+    /// slug of this one. For whoever was not in it, it was never there.
+    fn can_restore(&self, by: usize, home: usize) -> Result<usize, &'static str> {
+        self.admitted(by, At::Unnamed)?;
+        if self.accounts[by].kind == Kind::Agent {
+            return Err("human_only");
+        }
+        let slug = &self.homes[home].slug;
+        let has_it = self.home(home);
+        if self.homes[has_it].deleted.is_none() {
+            let theirs = self.role(has_it, by).is_some();
+            return Err(if theirs { "conflict" } else { "not_found" });
+        }
+        let had_it =
+            |h: &usize| self.homes[*h].slug == *slug && self.homes[*h].restorable(self.now);
+        let last = (0..self.homes.len()).find(had_it).ok_or("not_found")?;
+        let (_, there) = self.homes[last].deleted.as_ref().unwrap();
+        match there.get(&by) {
+            Some(WorkspaceRole::Owner) => Ok(last),
+            Some(WorkspaceRole::Member) => Err("forbidden"),
+            None => Err("not_found"),
+        }
+    }
+
     fn picked(&self, code: usize) -> Option<usize> {
         // The newest first, so that a code is often still good.
         let last = self.codes.len().checked_sub(1)?;
@@ -7036,7 +7158,7 @@ impl Town {
     ) -> (Option<Result<(), &'static str>>, Command) {
         let landed = self.lands(by, at);
         let only = match at {
-            At::Home(h) => Some(h % self.homes.len()),
+            At::Home(n) => Some(self.home(n)),
             _ => None,
         };
         // An issue is named by key: in a workspace, and one of its own.
@@ -7240,6 +7362,10 @@ impl Town {
         if event.kind == events::WORKSPACE_MEMBER_REMOVED && event.payload["member"] == me {
             return only.is_none_or(|o| o == home);
         }
+        let seats = || event.payload["members"].as_array().unwrap();
+        if event.kind == events::WORKSPACE_DELETED && seats().iter().any(|s| s["member"] == me) {
+            return only.is_none_or(|o| o == home);
+        }
         if event.kind == events::PROJECT_AGENT_REMOVED && event.payload["member"] == me {
             return only.is_none_or(|o| o == home) && self.role(home, account).is_some();
         }
@@ -7260,6 +7386,22 @@ impl Town {
                     && (event.kind != events::INBOX_MARKED || event.actor == me)
             }
         }
+    }
+
+    /// What everyone in a workspace reads of it, whatever came after.
+    fn readings(&self, home: usize) -> Vec<Snapshot> {
+        let there = (self.homes[home].roles.iter()).filter(|(_, role)| role.is_some());
+        there
+            .map(|(account, _)| {
+                let viewer = Viewer {
+                    member: &self.accounts[*account].id,
+                    workspace: Some(&self.homes[home].id),
+                };
+                let mut read = self.store.snapshot_in(viewer).unwrap();
+                read.seq = 0;
+                read
+            })
+            .collect()
     }
 
     /// Law 30, for one account and one way of reading.
@@ -7509,6 +7651,32 @@ proptest! {
         }
     }
 
+    /// Law 17, for a workspace. Only who owned it restores it, in time and
+    /// under the slug it had (the model of `town` says when). It comes back as
+    /// everyone in it read it, less whoever has no account any more.
+    #[test]
+    fn law_17_restored_workspaces(ops in town_ops()) {
+        let mut readings: BTreeMap<usize, (usize, Vec<Snapshot>)> = BTreeMap::new();
+        town(&ops, |town, told| {
+            let ended = town.accounts.iter().filter(|a| a.ended).count();
+            for home in 0..town.homes.len() {
+                if town.homes[home].deleted.is_some() || town.has_shared_projects(home) {
+                    continue;
+                }
+                let read = town.readings(home);
+                let was = readings.insert(home, (ended, read.clone()));
+                let id = town.homes[home].id.as_str();
+                let back = told.result.iter().flatten().any(|e| {
+                    e.kind == events::WORKSPACE_RESTORED && e.payload["id"] == id
+                });
+                if back && was.is_some_and(|(then, was)| then == ended && was != read) {
+                    return Err(format!("{} came back changed", town.homes[home].slug));
+                }
+            }
+            Ok(())
+        });
+    }
+
     /// Law 30. A member reads exactly what the workspaces they are in now hold,
     /// all of them or the one they name; what they read before leaving is gone
     /// but for the event that took them out, and so is, for everyone, the
@@ -7547,8 +7715,8 @@ proptest! {
         }
     }
 
-    /// Laws 6 and 31. Only an owner renames a workspace, changes a role or
-    /// removes a member, no agent makes or owns one, and only the operator ends
+    /// Laws 6 and 31. Only an owner renames or deletes a workspace, changes a
+    /// role or removes a member, no agent makes or owns one, and only the operator ends
     /// an account (the model of `town` says who may). Whatever happens, a
     /// workspace keeps an owner, and its owners are human members of it.
     #[test]
@@ -7566,6 +7734,9 @@ proptest! {
                     return Err(format!("{} has {there:?}", home.slug));
                 }
                 let owners = town.owners(h);
+                if home.deleted.is_some() {
+                    continue; // Nobody is in it.
+                }
                 if owners.is_empty() || owners.iter().any(|o| town.accounts[*o].kind == Kind::Agent) {
                     return Err(format!("{} is owned by {owners:?}", home.slug));
                 }
@@ -7615,6 +7786,7 @@ proptest! {
                 | TownOp::SetRole { by, at, .. }
                 | TownOp::Remove { by, at, .. }
                 | TownOp::MakeCode { by, at, .. }
+                | TownOp::Delete { by, at }
                 | TownOp::Work { by, at, .. } => (*by, *at),
                 _ => return Ok(()),
             };

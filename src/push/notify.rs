@@ -277,12 +277,9 @@ fn from_others(prev: &PushIssue, items: &[OpenItem]) -> bool {
 
 /// The slug of the workspace an issue is in, a deleted one too.
 fn workspace_of(store: &dyn Store, issue: &IssueId) -> Result<String> {
-    let id = store.workspace_of_project(issue.project())?;
-    let found = store
-        .workspaces()?
-        .into_iter()
-        .find(|w| Some(&w.id) == id.as_ref());
-    Ok(found.map(|w| w.slug).unwrap_or_default())
+    let mut places = store.places()?;
+    let slug = (places.projects.get(issue.project())).and_then(|id| places.slugs.remove(id));
+    Ok(slug.unwrap_or_default())
 }
 
 fn shown(
@@ -372,11 +369,11 @@ impl<'a> Humans<'a> {
 mod tests {
     use super::*;
     use crate::apply::fixtures::ByKey;
-    use crate::apply::fixtures::{payload_id, Team, T0};
+    use crate::apply::fixtures::{hashed, payload_id, Team, T0};
     use crate::apply::SETTLE_MS;
     use crate::model::{
-        Actor, AnswerDraft, Block, BlockValue, Command, InboxMark, IssueDraft, IssuePatch,
-        NotificationsPatch, QuietPatch, Resolution,
+        Actor, AnswerDraft, Block, BlockValue, CodeKind, Command, InboxMark, IssueDraft,
+        IssuePatch, NotificationsPatch, QuietPatch, Resolution,
     };
     use crate::push::payload::{Kind, Newest, Open, Show};
     use crate::store::SqliteStore;
@@ -388,6 +385,7 @@ mod tests {
     const BO_NAME: &str = "Bo Lee";
     const BOT_NAME: &str = "Forge";
     const LATER: i64 = T0 + 10 * ALERT_GAP_MS;
+    const HOME: &str = "home";
 
     fn mention(id: &str) -> String {
         format!("@{{{id}}}")
@@ -852,6 +850,65 @@ mod tests {
         assert_eq!(sent(&team, T0), [clear(&team, &team.bo)]);
         comment(&team, &team.ana, &mention(&team.bo), None, T0);
         assert_eq!(sent(&team, T0), []);
+    }
+
+    #[test]
+    fn deleting_a_workspace_clears_its_issues_and_says_which_workspace_it_was() {
+        let team = Team::new();
+        let run = |actor: &Actor, command: Command| team.run_in(actor, HOME, command, T0).unwrap();
+        let create = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: HOME.into(),
+        };
+        let home = payload_id(&team.run(&team.human(), create, T0).unwrap()[0]);
+        let code_hash = hashed("home");
+        run(
+            &team.human(),
+            Command::CreateConnectCode {
+                code_hash: code_hash.clone(),
+            },
+        );
+        let come_in = Command::JoinWorkspace {
+            kind: CodeKind::Connect,
+            code_hash,
+        };
+        team.run(&team.agent(), come_in, T0).unwrap();
+        let own = team
+            .store
+            .projects()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.workspace_id == home && p.owner_id.as_ref() == Some(&team.ana));
+        let own = own.unwrap();
+        run(
+            &team.human(),
+            Command::InviteProjectAgent {
+                project_id: own.id.clone(),
+                member: team.bot.clone(),
+            },
+        );
+        let made = Command::CreateIssue(IssueDraft {
+            project_id: own.id.clone(),
+            title: "Paint".into(),
+            ..IssueDraft::default()
+        });
+        let made = run(&team.agent(), made);
+        let issue = made[0].issue.clone().unwrap();
+        let comment = Command::CreateComment {
+            issue_key: issue.key().into(),
+            body: mention(&team.ana),
+            reply_to: None,
+            attachments: vec![],
+        };
+        run(&team.agent(), comment);
+        assert_eq!(shows(&team, T0).len(), 1);
+
+        run(&team.human(), Command::DeleteWorkspace);
+        let cleared = Message::Clear {
+            issue,
+            workspace: HOME.into(),
+        };
+        assert_eq!(sent(&team, T0), [to(&team.ana, cleared)]);
     }
 
     #[test]

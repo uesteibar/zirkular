@@ -315,7 +315,7 @@ async fn an_accepted_invite_says_where_to_land_and_lists_the_persons_own_workspa
 
 /// The kinds of events that can change the counts of `GET /api/me/workspaces`:
 /// what the apps read it again on.
-const CUES: [&str; 15] = [
+const CUES: [&str; 17] = [
     "comment.created",
     "issue.text_settled",
     "issue.deleted",
@@ -331,6 +331,8 @@ const CUES: [&str; 15] = [
     "workspace.member_added",
     "workspace.role_changed",
     "workspace.member_removed",
+    "workspace.deleted",
+    "workspace.restored",
 ];
 
 /// `(slug, unread, pending)` of each workspace of the reader.
@@ -578,6 +580,104 @@ async fn only_an_owner_runs_a_workspace_and_only_a_human_makes_one() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// A third workspace of Ada's, with Bob and Kit in it and nothing shared.
+async fn cabin(World { ada, bob, kit, .. }: &World) {
+    ada.make("/api/workspaces", json!({"name": "Cabin", "slug": "cabin"}))
+        .await;
+    let invite = ada.make("/api/invites?workspace=cabin", json!({})).await;
+    let accept = format!("/api/invites/{}/accept", text(&invite["code"]));
+    let (status, joined) = bob.call("POST", &accept, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{joined}");
+    let code = ada.connect_code("cabin").await;
+    kit.make("/api/connect", json!({"code": code})).await;
+}
+
+/// The kinds of what a stream or a feed carries.
+fn kinds(events: &[Value]) -> Vec<String> {
+    events.iter().map(|e| text(&e["kind"])).collect()
+}
+
+#[tokio::test]
+async fn a_deleted_workspace_is_gone_for_everyone_until_an_owner_restores_it() {
+    let world = world().await;
+    cabin(&world).await;
+    let World { ada, bob, zed, kit } = &world;
+    let (cabin, undo) = ("/api/workspaces/cabin", "/api/workspaces/cabin/restore");
+    let own = bob.read("/api/projects?workspace=cabin").await[0]["key"].clone();
+    bob.make(
+        "/api/issues?workspace=cabin",
+        json!({"project": own, "title": "Chop wood"}),
+    )
+    .await;
+    let mut before = bob.read("/api/snapshot").await;
+    let seen = before["seq"].as_i64().unwrap();
+
+    for (client, status) in [
+        (bob, StatusCode::FORBIDDEN),
+        (kit, StatusCode::FORBIDDEN),
+        (zed, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(client.call("DELETE", cabin, None).await.0, status);
+    }
+    let (status, body) = ada.call("DELETE", cabin, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    for client in [ada, bob, kit] {
+        let named = client
+            .call("GET", "/api/issues?workspace=cabin", None)
+            .await;
+        assert_eq!(named.0, StatusCode::NOT_FOUND, "{}", named.1);
+        let events = client.stream(&format!("/api/sync?after={seen}")).await;
+        assert_eq!(kinds(&events), ["workspace.deleted"]);
+        assert_eq!(events[0]["workspace"], "cabin");
+        assert!(CUES.contains(&&*text(&events[0]["kind"])));
+    }
+    let slugs = |waiting: Vec<(String, i64, i64)>| -> Vec<String> {
+        waiting.into_iter().map(|(slug, ..)| slug).collect()
+    };
+    assert_eq!(slugs(waiting(bob, "/api/me/workspaces").await), ["home"]);
+    let told = kit.read(&format!("/api/me/events?after={seen}")).await;
+    assert_eq!(
+        kinds(told["events"].as_array().unwrap()),
+        ["workspace.deleted"]
+    );
+    let elsewhere = format!("/api/sync?after={seen}&workspace=zirkular");
+    assert!(zed.stream(&elsewhere).await.is_empty());
+    assert!(ada.stream(&elsewhere).await.is_empty());
+    let again = json!({"name": "Cabin", "slug": "cabin"});
+    let (status, body) = ada.call("POST", "/api/workspaces", Some(again)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    for (client, status) in [
+        (bob, StatusCode::FORBIDDEN),
+        (kit, StatusCode::FORBIDDEN),
+        (zed, StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(client.call("POST", undo, None).await.0, status);
+    }
+    let restored = ada.make(undo, Value::Null).await;
+    assert_eq!(restored["workspace"]["slug"], "cabin");
+    assert_eq!(restored["workspace"]["role"], "owner");
+    assert_eq!(
+        kinds(restored["events"].as_array().unwrap()),
+        ["workspace.restored"]
+    );
+
+    let mut after = bob.read("/api/snapshot").await;
+    before["seq"] = Value::Null;
+    let back = after["seq"].take().as_i64().unwrap();
+    assert_eq!(after, before);
+    let events = bob.stream(&format!("/api/sync?after={}", back - 1)).await;
+    assert_eq!(kinds(&events), ["workspace.restored"]);
+    let told = kit
+        .read(&format!("/api/me/events?after={}", back - 1))
+        .await;
+    assert_eq!(
+        kinds(told["events"].as_array().unwrap()),
+        ["workspace.restored"]
+    );
 }
 
 #[tokio::test]

@@ -25,8 +25,10 @@ pub trait Tx {
     fn member_by_email(&mut self, email: &str) -> Result<Option<Member>>;
     /// Every member, revoked ones included, in the order they joined.
     fn members(&mut self) -> Result<Vec<Member>>;
-    /// Every workspace, the oldest first.
+    /// Every live workspace, the oldest first.
     fn workspaces(&mut self) -> Result<Vec<Workspace>>;
+    /// The live workspace with this slug, else the last deleted one that had it.
+    fn workspace_by_slug(&mut self, slug: &str) -> Result<Option<Workspace>>;
     /// The workspaces a member is in now, the oldest first.
     fn workspaces_of(&mut self, member: &str) -> Result<Vec<MyWorkspace>>;
     /// Every membership of a workspace, ended ones too, in the order they joined.
@@ -107,7 +109,7 @@ pub trait Store: Send + Sync + 'static {
 
     fn member(&self, id: &str) -> Result<Option<Member>>;
     fn members(&self) -> Result<Vec<Member>>;
-    /// Every workspace, the oldest first.
+    /// Every live workspace, the oldest first.
     fn workspaces(&self) -> Result<Vec<Workspace>>;
     /// The workspaces a member is in now, the oldest first.
     fn workspaces_of(&self, member: &str) -> Result<Vec<MyWorkspace>>;

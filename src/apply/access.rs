@@ -49,13 +49,16 @@ fn redeemable(tx: &mut dyn Tx, kind: CodeKind, code_hash: &str, now: i64) -> Res
         .code(kind, code_hash)?
         .ok_or_else(|| Error::NotFound(format!("{name} code not found")))?;
     let there = match &code.workspace_id {
-        Some(workspace) => tx.memberships(workspace)?,
-        None => vec![],
+        Some(id) if tx.workspaces()?.iter().any(|w| w.id == *id) => Some(tx.memberships(id)?),
+        _ => None,
     };
-    let why = match (code.entry_problem(&there, now), code.workspace_id) {
+    let why = match (code.entry_problem(there.as_deref(), now), code.workspace_id) {
         (None, Some(workspace)) => return Ok(workspace),
         (Some(CodeProblem::Used), _) => format!("this {name} code was already used"),
         (Some(CodeProblem::Expired), _) => format!("this {name} code has expired"),
+        _ if there.is_none() => {
+            format!("the workspace of this {name} code was deleted: ask for a new one")
+        }
         _ => format!("whoever made this {name} code left the workspace: ask for a new one"),
     };
     Err(Error::Conflict(why))
@@ -193,7 +196,8 @@ pub(super) fn end_account(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
     }
     let mut events = vec![];
     for place in tx.workspaces_of(id)? {
-        workspaces::require_another_owner(&place.owners, id, &place.name)?;
+        let named = format!("{} ({})", place.name, place.slug);
+        workspaces::require_another_owner(&place.owners, id, &named)?;
         events.push(workspaces::member_removed(who, now, &place.id, id)?);
     }
     let ended = MemberRevoked { id: id.into() };
