@@ -7,6 +7,11 @@
 //! `DEFAULT_CASES` cases, or `PROPTEST_CASES` of them (CI: 256). Locally, run
 //! the laws your change touches: `cargo test --test laws law_12`.
 //!
+//! Saved seeds: every test replays every one of them, so only a run with
+//! `PROPTEST_CASES` set (CI) reads `laws.proptest-regressions`. A run without
+//! it saves what fails to `laws.local-regressions` (ignored by git) and replays
+//! that next time. Copy the line into the first file to keep it.
+//!
 //! To cover a new command:
 //!   1. add a variant to `CommandSpec`,
 //!   2. add its strategy to `command_spec()`,
@@ -21,6 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
+use proptest::test_runner::FileFailurePersistence;
 use serde_json::{json, Value};
 use zirkular::apply::apply_to_in;
 use zirkular::apply::queue::{ANSWERED as HELD_ANSWER, HOLD_MS};
@@ -56,12 +62,15 @@ const NO_TOWN_ISSUE: &str = "NONE-1";
 /// The index that stands for something unknown, where one is meaningful.
 const UNKNOWN: usize = 7;
 
-/// proptest reads `PROPTEST_CASES` into its default config, so only the
-/// number for an unset one is ours.
+/// proptest reads `PROPTEST_CASES` into its default config, so what is ours is
+/// the run without it: fewer cases, and the local seed file (see the top).
 fn config() -> ProptestConfig {
     let mut config = ProptestConfig::default();
     if std::env::var_os("PROPTEST_CASES").is_none() {
         config.cases = DEFAULT_CASES;
+        config.failure_persistence = Some(Box::new(FileFailurePersistence::WithSource(
+            "local-regressions",
+        )));
     }
     config
 }

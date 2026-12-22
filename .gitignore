@@ -6,6 +6,8 @@ node_modules/
 *.db
 *.db-shm
 *.db-wal
+# Seeds of local law test failures; CI replays tests/laws.proptest-regressions.
+*.local-regressions
 .DS_Store
 /.zirkular-dev/
 /.zk-home/
