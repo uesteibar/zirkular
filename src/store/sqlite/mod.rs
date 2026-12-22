@@ -437,6 +437,10 @@ impl Tx for SqliteTx<'_> {
         read::issue_slice(&self.0, id)
     }
 
+    fn events_of_issue(&mut self, id: &IssueId) -> Result<Vec<Event>> {
+        feed::history(&self.0, id)
+    }
+
     fn pending_requests(&mut self, project_id: &str) -> Result<Vec<Request>> {
         let mut pending = read::requests(
             &self.0,

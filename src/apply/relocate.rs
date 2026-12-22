@@ -1,13 +1,15 @@
 //! Moving an issue to another project of its workspace (law 37).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::personal::member_sees;
 use super::tracker::{self, LaneTops};
-use super::{Decision, Who};
+use super::{restore, Decision, Who};
 use crate::error::{Error, Result};
-use crate::events::{self, IssueMoved, IssueSlice, RequestResolved, ResolveOutcome};
-use crate::model::{Issue, IssueId, LinkKind, NewEvent, Project, RequestState};
+use crate::events::{self, IssueDeleted, IssueMoved, IssueSlice, RequestResolved, ResolveOutcome};
+use crate::model::{
+    Event, Issue, IssueId, LinkKind, NewEvent, Project, RequestState, SYSTEM_ACTOR,
+};
 use crate::store::Tx;
 
 /// Why a request to someone who cannot use the target project is withdrawn.
@@ -37,9 +39,13 @@ pub(super) fn move_to_project(
 
     let mut events = vec![];
     for slice in &mut going {
-        let deleted = tracker::deleted_event(tx, who, now, &slice.issue)?;
+        let gone = IssueDeleted {
+            moved: true,
+            ..tracker::deletion(tx, &slice.issue)?
+        };
+        let id = slice.issue.id();
         events.extend(leave_outsiders(tx, who, now, &target, slice)?);
-        events.push(deleted);
+        events.push(who.event_on(now, events::ISSUE_DELETED, Some(&id), &gone)?);
     }
     for ((slice, rank), number) in going.into_iter().zip(ranks).zip(target.next_number..) {
         let from = slice.issue.key.clone();
@@ -51,6 +57,82 @@ pub(super) fn move_to_project(
         };
         events.push(who.event_on(now, events::ISSUE_MOVED, Some(&id), &payload)?);
     }
+    Ok(Decision {
+        events,
+        ..Decision::default()
+    })
+}
+
+/// The Undo of the move that deleted `key` (law 37): the old keys come back
+/// and the copies it made go. For the member who moved, and only while nobody
+/// else has changed a copy.
+pub(super) fn undo(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    key: &str,
+    deleted: &Event,
+) -> Result<Decision> {
+    let what = format!("issue {key}");
+    if deleted.actor != who.id {
+        return Err(Error::Forbidden(format!(
+            "{what} was moved to another project: only the member who moved it can undo the move"
+        )));
+    }
+    let refused = |why: String| Error::Conflict(format!("{what} cannot be restored: {why}"));
+    // Every event of one command has its time and actor.
+    let same = |e: &Event| e.at == deleted.at && e.actor == deleted.actor;
+
+    let mut moves = vec![];
+    for event in tx.events_of_kinds_since(&[events::ISSUE_MOVED], deleted.at)? {
+        if same(&event) && event.seq > deleted.seq {
+            let moved: IssueMoved = serde_json::from_value(event.payload.clone())?;
+            moves.push((event, moved));
+        }
+    }
+    let root = moves.iter().find(|(_, m)| m.from == key);
+    let Some(root) = root.map(|(_, m)| m.root.clone()) else {
+        return Err(refused("you can no longer see where it moved".into()));
+    };
+    moves.retain(|(_, m)| m.root == root);
+
+    let mut events = vec![];
+    for (event, moved) in &moves {
+        let copy = &moved.slice.issue.key;
+        let id = event.issue.clone().unwrap_or_default();
+        let Some(issue) = tx.issue(&id)? else {
+            let why = format!("{copy} is gone. Restore it, or undo its move, first");
+            return Err(refused(why));
+        };
+        let theirs = |e: &Event| e.actor != who.id && e.actor != SYSTEM_ACTOR;
+        let history = tx.events_of_issue(&id)?;
+        if history.iter().any(|e| e.seq > event.seq && theirs(e)) {
+            let why = format!("{copy} was changed by someone else since the move");
+            return Err(refused(why));
+        }
+        let gone = IssueDeleted {
+            key: issue.key,
+            title: issue.title,
+            project_id: issue.project_id,
+            slice: None,
+            moved: false,
+            undone: true,
+        };
+        events.push(who.event_on(now, events::ISSUE_DELETED, Some(&id), &gone)?);
+    }
+
+    let coming: BTreeSet<String> = moves.into_iter().map(|(_, m)| m.from).collect();
+    let mut back = vec![];
+    for event in tx.events_of_kinds_since(&[events::ISSUE_DELETED], deleted.at)? {
+        if !same(&event) {
+            continue;
+        }
+        let gone: IssueDeleted = serde_json::from_value(event.payload)?;
+        if gone.moved && coming.contains(&gone.key) {
+            back.extend(gone.slice.map(|slice| (event.issue, *slice)));
+        }
+    }
+    events.extend(restore::together(tx, who, now, &coming, back)?);
     Ok(Decision {
         events,
         ..Decision::default()
@@ -184,13 +266,15 @@ fn arriving(
 #[cfg(test)]
 mod tests {
     use crate::apply::fixtures::{payload_id, ByKey, Team, T0};
+    use crate::apply::restore::RESTORE_WINDOW_MS;
     use crate::coalesce;
     use crate::events;
     use crate::model::{
-        AnswerDraft, Block, BlockValue, Command, Comment, IssueDraft, IssuePatch, LinkKind,
-        LinkRef, Project, Relation, Resolution, Status,
+        Actor, AnswerDraft, Block, BlockValue, Command, Comment, Issue, IssueDraft, IssueLink,
+        IssuePatch, LinkKind, LinkRef, Mention, Project, Relation, Request, Resolution, Status,
     };
     use crate::store::Store;
+    use std::collections::BTreeSet;
 
     const NOW: i64 = T0 + 1000;
 
@@ -562,6 +646,176 @@ mod tests {
         );
         assert!(told(&t, &t.bo, before).contains(&heard(events::REQUEST_RESOLVED, "OTH-1")));
         assert_eq!(told(&t, &t.scout, before), []);
+    }
+
+    fn restore(key: &str) -> Command {
+        Command::RestoreIssue { key: key.into() }
+    }
+
+    /// What a board shows: the issues (less when they changed), links, mentions
+    /// and requests.
+    fn board(t: &Team) -> (Vec<Issue>, Vec<IssueLink>, Vec<Mention>, Vec<Request>) {
+        let mut snapshot = t.store.snapshot().unwrap();
+        snapshot.issues.sort_by(|a, b| a.key.cmp(&b.key));
+        snapshot
+            .links
+            .sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+        snapshot
+            .mentions
+            .sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+        snapshot.requests.sort_by(|a, b| a.id.cmp(&b.id));
+        (
+            snapshot.issues,
+            snapshot.links,
+            snapshot.mentions,
+            snapshot.requests,
+        )
+    }
+
+    #[test]
+    fn the_mover_gets_the_old_keys_back_and_the_copies_go() {
+        let (t, _) = family();
+        ask(&t, "TST-2", &t.bo, "For Bo");
+        comment(&t, "TST-2", "Before the move");
+        let before = board(&t);
+        let said = comments(&t, "TST-2");
+        let mine = personal(&t, &t.ana).key;
+        t.run(&t.human(), move_to("TST-1", &mine), NOW).unwrap();
+
+        // Any of the old keys undoes the whole move.
+        let events = t.run(&t.human(), restore("TST-2"), NOW + 1).unwrap();
+
+        let done: Vec<(&str, &str)> = events
+            .iter()
+            .map(|e| (e.kind.as_str(), e.issue_key.as_deref().unwrap()))
+            .collect();
+        let (one, two) = (format!("{mine}-1"), format!("{mine}-2"));
+        assert_eq!(
+            done,
+            [
+                (events::ISSUE_DELETED, one.as_str()),
+                (events::ISSUE_DELETED, two.as_str()),
+                (events::ISSUE_RESTORED, "TST-1"),
+                (events::ISSUE_RESTORED, "TST-2"),
+            ]
+        );
+        assert_eq!(board(&t), before);
+        assert_eq!(comments(&t, "TST-2"), said);
+        let again = |key: &str| {
+            let error = t.run(&t.human(), restore(key), NOW + 2).unwrap_err();
+            error.to_string()
+        };
+        assert_eq!(again("TST-1"), "conflict: issue TST-1 is not deleted");
+        assert_eq!(
+            again(&one),
+            format!("conflict: issue {one} cannot be restored: the move that made it was undone")
+        );
+    }
+
+    /// Moves `TST-1` into Ana's personal project, lets `meanwhile` happen and
+    /// gives what `actor` is told on restoring it, having changed nothing.
+    fn refused_undo(meanwhile: impl Fn(&Team, &str), by_bo: bool, at: i64) -> String {
+        let (t, _) = team();
+        let mine = personal(&t, &t.ana).key;
+        t.run(&t.human(), move_to("TST-1", &mine), NOW).unwrap();
+        meanwhile(&t, &format!("{mine}-1"));
+        let before = board(&t);
+        let actor = if by_bo {
+            Actor::Member(t.bo.clone())
+        } else {
+            t.human()
+        };
+        let error = t.run(&actor, restore("TST-1"), at).unwrap_err();
+        assert_eq!(board(&t), before);
+        error.to_string().replace(&mine, "MINE")
+    }
+
+    #[test]
+    fn only_the_mover_undoes_a_move_and_within_ten_minutes() {
+        let nothing = |_: &Team, _: &str| {};
+
+        // Bo cannot see where it went, and still cannot make a second one.
+        assert_eq!(
+            refused_undo(nothing, true, NOW + 1),
+            "forbidden: issue TST-1 was moved to another project: only the member who moved it \
+             can undo the move"
+        );
+        assert_eq!(
+            refused_undo(nothing, false, NOW + RESTORE_WINDOW_MS + 1),
+            "not_found: issue TST-1 was not deleted in the last ten minutes"
+        );
+        let deleted = |t: &Team, copy: &str| {
+            let delete = Command::DeleteIssue { key: copy.into() };
+            t.run(&t.human(), delete, NOW + 1).unwrap();
+        };
+        assert_eq!(
+            refused_undo(deleted, false, NOW + 2),
+            "conflict: issue TST-1 cannot be restored: MINE-1 is gone. Restore it, or undo its \
+             move, first"
+        );
+    }
+
+    #[test]
+    fn a_move_is_not_undone_once_someone_else_changed_a_copy() {
+        let (changed, _) = team();
+        changed
+            .run(&changed.human(), move_to("TST-1", "OTH"), NOW)
+            .unwrap();
+        comment(&changed, "OTH-1", "Picked this up");
+
+        let error = changed
+            .run(&changed.human(), restore("TST-1"), NOW + 1)
+            .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "conflict: issue TST-1 cannot be restored: OTH-1 was changed by someone else since \
+             the move"
+        );
+
+        // A link made from another issue changes the copy too.
+        let (linked, other) = team();
+        linked
+            .run(&linked.human(), move_to("TST-1", "OTH"), NOW)
+            .unwrap();
+        let beside = create(&linked, &other, "Beside");
+        let relate = Command::UpdateIssue {
+            key: beside,
+            patch: IssuePatch {
+                add_links: vec![LinkRef {
+                    relation: Relation::Relates,
+                    key: "OTH-1".into(),
+                }],
+                ..Default::default()
+            },
+        };
+        let bo = Actor::Member(linked.bo.clone());
+        linked.run(&bo, relate, NOW + 1).unwrap();
+
+        let error = linked
+            .run(&linked.human(), restore("TST-1"), NOW + 2)
+            .unwrap_err();
+
+        assert!(error.to_string().ends_with("since the move"), "{error}");
+    }
+
+    #[test]
+    fn issues_that_come_back_never_share_a_place() {
+        let (t, _) = team();
+        let here = t.project().id;
+        let sub = create(&t, &here, "Sub");
+        link(&t, &sub, Relation::Parent, &t.issue);
+        t.run(&t.human(), move_to("TST-1", "OTH"), NOW).unwrap();
+        // It takes the place TST-1 had, and TST-2 had the one above that.
+        create(&t, &here, "Meanwhile");
+
+        t.run(&t.human(), restore("TST-1"), NOW + 1).unwrap();
+
+        let ranks: BTreeSet<String> = (t.store.snapshot().unwrap().issues.into_iter())
+            .filter(|i| i.project_id == here)
+            .map(|i| i.rank)
+            .collect();
+        assert_eq!(ranks.len(), 3);
     }
 
     fn draft(project_id: &str, title: &str) -> IssueDraft {

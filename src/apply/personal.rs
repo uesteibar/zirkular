@@ -659,6 +659,12 @@ impl Tx for Masked<'_> {
         }
         self.tx.issue_slice(id)
     }
+    fn events_of_issue(&mut self, id: &IssueId) -> Result<Vec<Event>> {
+        if self.hidden.issue(id) {
+            return Ok(vec![]);
+        }
+        self.tx.events_of_issue(id)
+    }
     fn pending_requests(&mut self, project_id: &str) -> Result<Vec<Request>> {
         if self.hidden.project(project_id) {
             return Ok(vec![]);

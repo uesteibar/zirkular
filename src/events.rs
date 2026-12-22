@@ -515,6 +515,12 @@ pub struct IssueDeleted {
     /// What a restore puts back. Absent in events written before restores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slice: Option<Box<IssueSlice>>,
+    /// It moved to another project: a restore of it undoes the move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+    /// The copy a move made, gone with the Undo: nothing restores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
 }
 
 /// The issue as it is in its new project, all it took with it, and the key it

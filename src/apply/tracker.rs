@@ -716,7 +716,8 @@ pub(super) fn move_issue(
 
 pub(super) fn delete_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> Result<Decision> {
     let issue = find_issue(tx, who, key)?;
-    let deleted = deleted_event(tx, who, now, &issue)?;
+    let payload = deletion(tx, &issue)?;
+    let deleted = who.event_on(now, events::ISSUE_DELETED, Some(&issue.id()), &payload)?;
     Ok(Decision {
         events: vec![deleted],
         ..Decision::default()
@@ -814,23 +815,19 @@ pub(super) fn mentioned_ids(body: &str) -> Vec<&str> {
         .collect()
 }
 
-/// What a delete takes, for a restore to put back. A claim never comes back.
 /// The delete of an issue, with all a restore puts back.
-pub(super) fn deleted_event(
-    tx: &mut dyn Tx,
-    who: &Who,
-    now: i64,
-    issue: &Issue,
-) -> Result<NewEvent> {
-    let payload = IssueDeleted {
+pub(super) fn deletion(tx: &mut dyn Tx, issue: &Issue) -> Result<IssueDeleted> {
+    Ok(IssueDeleted {
         key: issue.key.clone(),
         title: issue.title.clone(),
         project_id: issue.project_id.clone(),
         slice: unclaimed_slice(tx, &issue.id())?.map(Box::new),
-    };
-    who.event_on(now, events::ISSUE_DELETED, Some(&issue.id()), &payload)
+        moved: false,
+        undone: false,
+    })
 }
 
+/// What a delete takes, for a restore to put back. A claim never comes back.
 pub(super) fn unclaimed_slice(tx: &mut dyn Tx, id: &IssueId) -> Result<Option<IssueSlice>> {
     Ok(tx.issue_slice(id)?.map(|mut slice| {
         slice.issue.claim = None;

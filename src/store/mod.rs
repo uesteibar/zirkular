@@ -64,6 +64,8 @@ pub trait Tx {
     fn issue_attachments(&mut self, id: &IssueId) -> Result<Vec<IssueFile>>;
     /// The issue and everything that hangs off it, as a delete takes it.
     fn issue_slice(&mut self, id: &IssueId) -> Result<Option<IssueSlice>>;
+    /// What happened to an issue, oldest first, as `Store::issue_history`.
+    fn events_of_issue(&mut self, id: &IssueId) -> Result<Vec<Event>>;
     /// The requests of a project still to be answered, oldest first.
     fn pending_requests(&mut self, project_id: &str) -> Result<Vec<Request>>;
     /// The recurrences of a project that are not deleted.

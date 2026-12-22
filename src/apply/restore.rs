@@ -8,13 +8,16 @@ use std::collections::BTreeSet;
 use super::personal::member_sees;
 use super::tracker::{find_epic_in, find_project, first_rank};
 use super::transfer::{missing_labels, spelled};
-use super::{links, Decision, Who};
+use super::{links, relocate, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{
-    self, Delta, EpicDeleted, IssueDeleted, IssueSlice, IssueUpdated, ProjectDeleted,
+    self, Delta, EpicDeleted, IssueDeleted, IssueSlice, IssueUpdated, Kept, ProjectDeleted,
     ProjectRestored, RequestReopened,
 };
-use crate::model::{Epic, Event, IssueId, Project, RequestState};
+use crate::model::{
+    sorted_labels, Epic, Event, IssueId, IssueLink, NewEvent, Project, RequestState,
+};
+use crate::rank;
 use crate::store::Tx;
 
 /// How long a delete or an answer can be undone.
@@ -69,10 +72,18 @@ pub(super) fn restore_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> 
         about,
         &what,
     )?;
-    let deleted: IssueDeleted = serde_json::from_value(deleted.payload)?;
-    let slice = deleted.slice.ok_or_else(|| too_old(&what))?;
+    let gone: IssueDeleted = serde_json::from_value(deleted.payload.clone())?;
+    if gone.moved {
+        return relocate::undo(tx, who, now, key, &deleted);
+    }
+    if gone.undone {
+        return Err(Error::Conflict(format!(
+            "{what} cannot be restored: the move that made it was undone"
+        )));
+    }
+    let slice = gone.slice.ok_or_else(|| too_old(&what))?;
     let project = find_project(tx, &slice.issue.project_id)?;
-    let mut slice = fitted(tx, &project, *slice, None)?;
+    let mut slice = fitted(tx, &project, *slice, &Back::Alone)?;
     // Its project may have gone to another workspace since.
     let mut events = missing_labels(tx, who, now, &project, slice.issue.labels.clone())?;
     slice.issue.labels = spelled(tx, &project, &slice.issue.labels)?;
@@ -81,6 +92,61 @@ pub(super) fn restore_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> 
         events,
         ..Decision::default()
     })
+}
+
+/// Brings back several issues of one project that were deleted together, at
+/// the keys they had.
+pub(super) fn together(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    coming: &BTreeSet<String>,
+    gone: Vec<(Option<IssueId>, IssueSlice)>,
+) -> Result<Vec<NewEvent>> {
+    let Some((_, first)) = gone.first() else {
+        return Ok(vec![]);
+    };
+    let project = find_project(tx, &first.issue.project_id)?;
+    let mut back = vec![];
+    for (id, slice) in gone {
+        back.push((id, fitted(tx, &project, slice, &Back::Together(coming))?));
+    }
+    apart(tx, &project, &mut back)?;
+    let labels = back.iter().flat_map(|(_, s)| s.issue.labels.clone());
+    let labels = sorted_labels(labels.collect());
+    let mut events = missing_labels(tx, who, now, &project, labels)?;
+    for (id, mut slice) in back {
+        slice.issue.labels = spelled(tx, &project, &slice.issue.labels)?;
+        events.push(who.event_on(now, events::ISSUE_RESTORED, id.as_ref(), &slice)?);
+    }
+    Ok(events)
+}
+
+/// Each was given a free place on its own: a new one must not be the one
+/// another of them keeps (law 8).
+fn apart(
+    tx: &mut dyn Tx,
+    project: &Project,
+    back: &mut [(Option<IssueId>, IssueSlice)],
+) -> Result<()> {
+    for i in 1..back.len() {
+        let status = back[i].1.issue.status;
+        let rank = &back[i].1.issue.rank;
+        if !back[..i]
+            .iter()
+            .any(|(_, s)| s.issue.status == status && s.issue.rank == *rank)
+        {
+            continue;
+        }
+        let theirs = back.iter().filter(|(_, s)| s.issue.status == status);
+        let lane = tx.lane(&project.id, status)?;
+        let top = theirs
+            .map(|(_, s)| s.issue.rank.as_str())
+            .chain(lane.first().map(|entry| entry.rank.as_str()))
+            .min();
+        back[i].1.issue.rank = rank::between(None, top)?;
+    }
+    Ok(())
 }
 
 /// Human-only, like the delete. The epic comes back first, then each issue
@@ -167,7 +233,7 @@ pub(super) fn restore_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) ->
     contents.project.agents = stay;
     contents.issues = std::mem::take(&mut contents.issues)
         .into_iter()
-        .map(|slice| fitted(tx, &project, slice, Some(&keys)))
+        .map(|slice| fitted(tx, &project, slice, &Back::Project(&keys)))
         .collect::<Result<_>>()?;
     let payload = ProjectRestored {
         id: project.id,
@@ -184,11 +250,20 @@ pub(super) fn restore_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) ->
 /// mentions whose other end is gone or that the link rules refuse now.
 /// `with` holds the keys of a project coming back together; `None` is an
 /// issue restored on its own, whose project and epics are where they are.
+/// What comes back with a slice.
+enum Back<'a> {
+    Alone,
+    /// These issues of one project, which may hold others.
+    Together(&'a BTreeSet<String>),
+    /// The whole project, with these issues and nothing else in it.
+    Project(&'a BTreeSet<String>),
+}
+
 fn fitted(
     tx: &mut dyn Tx,
     project: &Project,
     mut slice: IssueSlice,
-    with: Option<&BTreeSet<String>>,
+    back: &Back,
 ) -> Result<IssueSlice> {
     let issue = &mut slice.issue;
     issue.claim = None;
@@ -201,15 +276,13 @@ fn fitted(
             issue.assignee_id = None;
         }
     }
-    let key = issue.key.clone();
-    let coming: BTreeSet<String> = match with {
-        Some(keys) => keys.clone(),
-        None => BTreeSet::from([key.clone()]),
+    let coming: BTreeSet<String> = match back {
+        Back::Alone => BTreeSet::from([issue.key.clone()]),
+        Back::Together(keys) | Back::Project(keys) => (*keys).clone(),
     };
-    if with.is_some() {
-        slice
-            .links
-            .retain(|l| coming.contains(&l.row.from) && coming.contains(&l.row.to));
+    let within = |l: &Kept<IssueLink>| coming.contains(&l.row.from) && coming.contains(&l.row.to);
+    if matches!(back, Back::Project(_)) {
+        slice.links.retain(within);
     } else {
         if let Some(epic) = issue.epic_id.clone() {
             if find_epic_in(tx, &epic, &issue.project_id)?.is_none() {
@@ -221,7 +294,12 @@ fn fitted(
             issue.rank = first_rank(tx, &issue.project_id, issue.status)?;
         }
         let issue = issue.clone();
-        slice.links = links::allowed(tx, project, &issue, std::mem::take(&mut slice.links))?;
+        // A link between two that come back together was true when they left.
+        let (between, others) = std::mem::take(&mut slice.links)
+            .into_iter()
+            .partition::<Vec<_>, _>(within);
+        slice.links = links::allowed(tx, project, &issue, others)?;
+        slice.links.extend(between);
     }
     let mut mentions = vec![];
     for mention in std::mem::take(&mut slice.mentions) {
