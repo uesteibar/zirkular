@@ -78,7 +78,6 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .scope span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scope-hidden{display:flex;align-items:center;gap:8px;padding:14px 16px;font-size:var(--fs-sm);color:var(--t3)}
 .scope-hidden button{border:0;background:none;padding:0;font:inherit;color:var(--t1);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
-.mcheck.none{visibility:hidden}
 @media (max-width:760px){
   .scope{height:36px}
   .scope-hidden button{min-height:44px;padding:0 4px}

@@ -72,8 +72,8 @@ fun ScopeSwitcher(name: String, filtered: Boolean, onClick: () -> Unit, modifier
 }
 
 /**
- * The project list: "All projects" with the total, then each offered project with its count and a
- * checkbox. Picking a project keeps it open; "All projects" clears and closes; so do Back and a tap outside.
+ * The project list: "All projects" with the total, checked while none is picked, then each offered
+ * project with its count and a checkbox. Picking a project keeps it open; "All projects" clears and closes; so do Back and a tap outside.
  */
 @Composable
 fun ScopePickerCard(
@@ -95,7 +95,7 @@ fun ScopePickerCard(
         searchable = false,
     ) {
         item(key = "all") {
-            ScopeRow(ALL_PROJECTS_LABEL, total, checked = null, icon = { ZkIcon(ZkIcons.Kanban, tint = Zk.colors.t2) }) {
+            ScopeRow(ALL_PROJECTS_LABEL, total, checked = picked.isEmpty(), icon = { ZkIcon(ZkIcons.Kanban, tint = Zk.colors.t2) }) {
                 onAll()
                 onDismiss()
             }
@@ -116,9 +116,8 @@ fun ScopePickerCard(
 /** The ids of the projects in the order of the sidebar. */
 fun scopeOrder(replica: Replica, meId: String): List<String> = projectsPersonalFirst(replica, meId).map { it.id }
 
-/** [checked] is null for the row that is not a choice among others. */
 @Composable
-private fun ScopeRow(label: String, count: Int, checked: Boolean?, icon: @Composable () -> Unit, onClick: () -> Unit) {
+private fun ScopeRow(label: String, count: Int, checked: Boolean, icon: @Composable () -> Unit, onClick: () -> Unit) {
     val c = Zk.colors
     Row(
         Modifier
@@ -126,10 +125,7 @@ private fun ScopeRow(label: String, count: Int, checked: Boolean?, icon: @Compos
             .padding(horizontal = 8.dp)
             .height(ZkDimens.pickerRow)
             .clip(RoundedCornerShape(14.dp))
-            .then(
-                if (checked == null) Modifier.clickable(role = Role.Button, onClick = onClick)
-                else Modifier.toggleable(checked, role = Role.Checkbox) { onClick() },
-            )
+            .toggleable(checked, role = Role.Checkbox) { onClick() }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -138,20 +134,16 @@ private fun ScopeRow(label: String, count: Int, checked: Boolean?, icon: @Compos
         ZkText(label, Modifier.weight(1f), maxLines = 1)
         ZkText("$count", style = Zk.type.secondary, color = c.t4)
         Spacer(Modifier.width(12.dp))
-        if (checked == null) {
-            Spacer(Modifier.size(CHECK_SIZE))
-        } else {
-            val shape = RoundedCornerShape(5.dp)
-            Box(
-                Modifier
-                    .size(CHECK_SIZE)
-                    .clip(shape)
-                    .background(if (checked) c.ink else c.sheet)
-                    .border(1.5.dp, if (checked) c.ink else c.t4, shape),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (checked) ZkIcon(ZkIcons.Check, tint = c.bg, size = 14.dp)
-            }
+        val shape = RoundedCornerShape(5.dp)
+        Box(
+            Modifier
+                .size(CHECK_SIZE)
+                .clip(shape)
+                .background(if (checked) c.ink else c.sheet)
+                .border(1.5.dp, if (checked) c.ink else c.t4, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) ZkIcon(ZkIcons.Check, tint = c.bg, size = 14.dp)
         }
     }
 }

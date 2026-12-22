@@ -37,7 +37,7 @@ export function ScopeSwitcher<T>({ page, items, issueKeyOf }: { page: ScopePage;
     const ordered = projectsPersonalFirst(view, me).map((p) => p.id)
     const offered = offeredProjects(ordered, latest.current, (item) => view.issues[issueKeyOf(item)]?.project_id, pickedNow(page))
     return [
-      { id: ALL_ID, label: ALL_LABEL, lead: <Icon name="kanban" size="sm" />, note: String(latest.current.length), check: false },
+      { id: ALL_ID, label: ALL_LABEL, lead: <Icon name="kanban" size="sm" />, note: String(latest.current.length) },
       ...offered.map(({ id, count }) => ({ id, label: view.projects[id]!.name, lead: <ProjectIcon id={id} size="sm" />, note: String(count) })),
     ]
   }

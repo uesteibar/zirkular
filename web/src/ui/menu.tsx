@@ -23,8 +23,6 @@ export type MenuItem = {
   count?: number
   /** A thin line above the row, between two sets of actions. */
   divided?: boolean
-  /** `false`: a row of a multi-select menu that has no checkbox. */
-  check?: boolean
   /** Extra text the filter matches besides the label, like a project key. */
   search?: string
 }
@@ -338,7 +336,7 @@ export function MenuRow({
         onPick()
       }}
     >
-      {multi && <span className={'mcheck' + (x.check === false ? ' none' : on ? ' on' : '')}>{on && x.check !== false && <Icon name="check" />}</span>}
+      {multi && <span className={'mcheck' + (on ? ' on' : '')}>{on && <Icon name="check" />}</span>}
       {x.lead && <span className="mi-lead">{x.lead}</span>}
       <span className="mi-l">{x.label}</span>
       {x.count ? <span className="mi-n">{x.count}</span> : x.note && (multi || !on) && <span className="mi-note">{x.note}</span>}
