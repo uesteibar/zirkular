@@ -180,7 +180,7 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
         ref={row}
         className={'row daily-row' + (subLine ? ' has-sub' : '')}
         role="link"
-        aria-label={issue.title}
+        aria-label={issue.recurrence_id ? `${issue.title}. Recurring` : issue.title}
         tabIndex={-1}
         data-key={issue.key}
         onPointerDown={onDown}
@@ -218,6 +218,7 @@ export function DailyRow({ issue, today, leaving, onToggle, onGone, hideProject,
         </button>
         <span className="r-title">
           <span className="r-text">{issue.title}</span>
+          {issue.recurrence_id && <Icon name="repeat" className="d-rep" />}
           <ParentCrumb issueKey={issue.key} />
           {issue.paused_by && <PausedMark issue={issue} />}
           {waiting && <WaitingMark issueKey={issue.key} />}
