@@ -25,7 +25,7 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (someone else holds the claim; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 29] = [
+const GUIDE: [Line; 30] = [
     line(
         &[],
         "How to work an issue (claim, report, ask a human, pause, hand over) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
@@ -63,6 +63,12 @@ Always store the latest `next`, even when `events` is empty, and never go back t
 Every event has `seq`, `at`, `actor`, `kind`, `workspace`, `issue_key` and `payload`. Kinds: `issue.created`, `issue.updated` (changed fields, with from/to), `issue.paused` and `issue.resumed` (a human wants you to wait, or to continue), \
 `issue.deleted` (stop working on it), `issue.claimed`, `issue.released`, `issue.text_settled` (someone finished editing a title or description, a minute after their last save; it reaches you when you are assigned, hold the claim, or are named in its `mentions`; `field` says which text), `comment.created` (with `mentions`; a reply also has `reply_to`, the id of the comment it answers, and `reply_to_author`: a reply counts as a mention of that author), `file.added` and `file.removed` (a file on the issue; metadata only, no bytes), `request.created`, `request.answered`, `member.*` (your own membership), \
 `workspace.member_removed` (you were taken out of it) and `workspace.deleted` (stop working on what was there: all of it is `not_found` now), `workspace.restored` (it is back, with what you had there).",
+    ),
+    line(
+        &["get_project_feed"],
+        "Asked what happened in a project, or what you did in it: call `get_project_feed` with `project` (its key or id). It holds every event of that one project, by everyone, your own included, whether or not the issues involve you. \
+The raw log: every text save and every reorder (`issue.ranked`) is there. Oldest first from the start when you leave out `after`; while a page is full, call again with `after` set to `next`, and keep `next` to read what happens later. \
+`get_feed` is the other one: only what is addressed to you, in all your projects, and never your own actions.",
     ),
     line(
         &["add_comment"],

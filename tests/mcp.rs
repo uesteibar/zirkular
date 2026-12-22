@@ -17,7 +17,7 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 25] = [
+const MEMBER_TOOLS: [(&str, &str); 26] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
@@ -38,6 +38,7 @@ const MEMBER_TOOLS: [(&str, &str); 25] = [
     ("add_comment", "issues"),
     ("upload_file", "issues"),
     ("get_feed", "feed"),
+    ("get_project_feed", "feed"),
     ("claim_issue", "claims"),
     ("release_issue", "claims"),
     ("ask_human", "requests"),
@@ -46,11 +47,12 @@ const MEMBER_TOOLS: [(&str, &str); 25] = [
 ];
 /// The one tool for a caller with no credentials.
 const CONNECT_TOOL: &str = "connect_agent";
-const READ_TOOLS: [&str; 5] = [
+const READ_TOOLS: [&str; 6] = [
     "get_workspace",
     "list_issues",
     "get_issue",
     "get_feed",
+    "get_project_feed",
     "list_recurrences",
 ];
 const IDEMPOTENT_TOOLS: [&str; 4] = [
@@ -73,6 +75,8 @@ const NULLABLE: [(&str, &str); 7] = [
 /// Tools that reach outside Zirkular (a URL fetch).
 const OPEN_WORLD_TOOLS: [&str; 1] = ["attach_file"];
 const MAX_DESCRIPTION: usize = 250;
+/// The one name of three words: a project's `get_feed`.
+const THREE_WORD_TOOL: &str = "get_project_feed";
 
 #[derive(Clone)]
 enum Credential {
@@ -374,8 +378,9 @@ async fn every_tool_is_annotated_described_briefly_and_strict() {
         assert!(description.len() < MAX_DESCRIPTION, "{name}: {description}");
 
         // verb_noun
+        let words = if name == THREE_WORD_TOOL { 3 } else { 2 };
         assert!(
-            name.split('_').count() == 2
+            name.split('_').count() == words
                 && name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
             "{name}"
         );
@@ -441,7 +446,15 @@ async fn read_only_and_toolsets_narrow_what_a_connection_sees_and_can_call() {
     assert!(instructions.contains("`get_feed`"));
 
     let (tools, instructions) = catalogue(&server, "/mcp?toolsets=feed,claims", &forge).await;
-    assert_eq!(names(&tools), ["claim_issue", "get_feed", "release_issue"]);
+    assert_eq!(
+        names(&tools),
+        [
+            "claim_issue",
+            "get_feed",
+            "get_project_feed",
+            "release_issue"
+        ]
+    );
     assert!(!instructions.contains("`move_issue`"), "{instructions}");
     assert!(instructions.contains("Claim only issues"), "{instructions}");
     assert!(
@@ -606,7 +619,7 @@ async fn get_workspace_lists_the_callers_workspaces_and_shows_the_one_it_names()
 }
 
 /// Tools that take `workspace`: a key, a label or a list means nothing without one.
-const WORKSPACE_TOOLS: [&str; 19] = [
+const WORKSPACE_TOOLS: [&str; 20] = [
     "get_workspace",
     "create_project",
     "update_project",
@@ -623,6 +636,7 @@ const WORKSPACE_TOOLS: [&str; 19] = [
     "add_comment",
     "upload_file",
     "get_feed",
+    "get_project_feed",
     "claim_issue",
     "release_issue",
     "ask_human",
@@ -697,6 +711,7 @@ async fn a_tool_acts_on_the_workspace_it_names_and_an_unnamed_one_is_taught() {
         ("list_issues", json!({"project": "APP"})),
         ("list_issues", json!({"label": "bug"})),
         ("list_recurrences", json!({"project": "APP"})),
+        ("get_project_feed", json!({"project": "APP"})),
     ];
     let elsewhere = all_of(&server, &ana, "zirkular").await;
     let calls = writes.iter().map(|call| (call, true));
@@ -960,6 +975,10 @@ async fn the_tour_calls_every_tool_the_server_lists() {
     .await;
     let feed = tour.ok(&forge, "get_feed", json!({})).await;
     assert!(feed["next"].is_i64());
+    let happened = tour
+        .ok(&forge, "get_project_feed", json!({"project": "ZIR"}))
+        .await;
+    assert_eq!(happened["events"][0]["kind"], "project.created");
     let asked = tour
         .ok(
             &forge,
@@ -3943,4 +3962,291 @@ async fn an_agent_previews_makes_changes_deletes_and_restores_a_recurrence_throu
         .tool(&forge, "restore_recurrence", json!({"recurrence": id}))
         .await;
     assert_eq!(again.code(), "conflict");
+}
+
+// ---- the project feed (ZIR-197) ----
+
+/// `GET /api/projects/{project}/events`, which `get_project_feed` must answer
+/// the same.
+async fn project_feed(
+    server: &Server,
+    who: &Credential,
+    project: &str,
+    after: Option<i64>,
+    limit: Option<i64>,
+) -> Value {
+    let mut query = vec![];
+    let mut arguments = json!({"project": project});
+    if let Some(after) = after {
+        query.push(format!("after={after}"));
+        arguments["after"] = json!(after);
+    }
+    if let Some(limit) = limit {
+        query.push(format!("limit={limit}"));
+        arguments["limit"] = json!(limit);
+    }
+    let path = format!("/api/projects/{project}/events?{}", query.join("&"));
+    let (status, rest) = server.rest(who, "GET", &path, None).await;
+    let mcp = server.tool(who, "get_project_feed", arguments).await;
+    assert_eq!(
+        mcp.is_error,
+        status != StatusCode::OK,
+        "{rest} {}",
+        mcp.json
+    );
+    // Over MCP a null or internal field is left out, as in `get_feed`.
+    assert_eq!(mcp.json, as_a_tool_says_it(rest.clone()));
+    rest
+}
+
+fn as_a_tool_says_it(value: Value) -> Value {
+    const INTERNAL: [&str; 3] = ["rank", "number", "created_at"];
+    match value {
+        Value::Object(map) => (map.into_iter())
+            .filter(|(key, child)| !child.is_null() && !INTERNAL.contains(&key.as_str()))
+            .map(|(key, child)| (key, as_a_tool_says_it(child)))
+            .collect(),
+        Value::Array(items) => items.into_iter().map(as_a_tool_says_it).collect(),
+        other => other,
+    }
+}
+
+fn feed_events(page: &Value) -> &Vec<Value> {
+    page["events"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{page}"))
+}
+
+fn kinds(page: &Value) -> Vec<&str> {
+    feed_events(page)
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect()
+}
+
+async fn send(server: &Server, who: &Credential, method: &str, path: &str, body: Value) -> Value {
+    let (status, answer) = server.rest(who, method, path, Some(body)).await;
+    assert!(status.is_success(), "{method} {path}: {answer}");
+    answer
+}
+
+#[tokio::test]
+async fn the_project_feed_pages_every_event_of_one_project_own_ones_included() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    let forge_id = my_id(&server, &forge).await;
+    server.project(&forge, "WEB").await;
+    server.project(&forge, "OPS").await;
+    let issue = |project: &str, title: &str| json!({"project": project, "title": title});
+    send(&server, &forge, "POST", "/api/issues", issue("WEB", "Hero")).await;
+    send(
+        &server,
+        &forge,
+        "POST",
+        "/api/issues",
+        issue("OPS", "Elsewhere"),
+    )
+    .await;
+    send(
+        &server,
+        &ana,
+        "POST",
+        "/api/issues/WEB-1/comments",
+        json!({"body": "Looks good"}),
+    )
+    .await;
+
+    let first = project_feed(&server, &forge, "WEB", None, Some(2)).await;
+    assert_eq!(kinds(&first), ["project.created", "issue.created"]);
+    let next = first["next"].as_i64().unwrap();
+    assert_eq!(next, first["events"][1]["seq"].as_i64().unwrap());
+
+    // Written between two pages: two saves of one text, which stay two events,
+    // and a move, which is a reorder.
+    for text in ["One", "Two"] {
+        let body = json!({"description": text});
+        send(&server, &forge, "PATCH", "/api/issues/WEB-1", body).await;
+    }
+    send(
+        &server,
+        &forge,
+        "POST",
+        "/api/issues",
+        issue("WEB", "Footer"),
+    )
+    .await;
+    let reorder = json!({"after": "WEB-1"});
+    send(&server, &forge, "POST", "/api/issues/WEB-2/move", reorder).await;
+
+    let mut rest = vec![];
+    let mut after = next;
+    loop {
+        let page = project_feed(&server, &forge, "WEB", Some(after), Some(2)).await;
+        after = page["next"].as_i64().unwrap();
+        let events = feed_events(&page).clone();
+        let short = events.len() < 2;
+        rest.extend(events);
+        if short {
+            break;
+        }
+    }
+    assert_eq!(
+        rest.iter()
+            .map(|e| e["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "comment.created",
+            "issue.updated",
+            "issue.updated",
+            "issue.created",
+            "issue.ranked"
+        ]
+    );
+    assert_eq!(after, server.store.head_seq().unwrap());
+    let all = project_feed(&server, &forge, "WEB", None, None).await;
+    assert_eq!(&feed_events(&all)[2..], rest);
+    let mine = |e: &&Value| e["actor"] == forge_id.as_str();
+    assert!(rest.iter().any(|e| mine(&e)), "own events");
+    assert!(rest.iter().any(|e| !mine(&e)), "another's");
+    for event in feed_events(&all) {
+        assert_eq!(event["workspace"], "zirkular", "{event}");
+        assert_ne!(event["issue_key"], "OPS-1", "{event}");
+    }
+
+    // A negative cursor reads from the start.
+    let from_start = project_feed(&server, &forge, "WEB", Some(-5), None).await;
+    assert_eq!(from_start, all);
+}
+
+#[tokio::test]
+async fn a_new_project_has_one_event_and_a_cursor_that_stays_good() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let id = server.project(&forge, "WEB").await;
+
+    let first = project_feed(&server, &forge, &id, None, None).await;
+    assert_eq!(kinds(&first), ["project.created"]);
+    let next = first["next"].as_i64().unwrap();
+    let empty = project_feed(&server, &forge, "WEB", Some(next), None).await;
+    assert_eq!(empty, json!({"events": [], "next": next}));
+
+    // Another project's events move the cursor on and stay out.
+    server.project(&forge, "OPS").await;
+    let still = project_feed(&server, &forge, "WEB", Some(next), None).await;
+    assert!(feed_events(&still).is_empty(), "{still}");
+    let next = still["next"].as_i64().unwrap();
+    send(
+        &server,
+        &forge,
+        "POST",
+        "/api/issues",
+        json!({"project": "WEB", "title": "Hero"}),
+    )
+    .await;
+    let later = project_feed(&server, &forge, "WEB", Some(next), None).await;
+    assert_eq!(kinds(&later), ["issue.created"]);
+}
+
+#[tokio::test]
+async fn a_project_the_caller_cannot_see_reads_like_one_that_is_not_there() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    let (_, projects) = server.rest(&ana, "GET", "/api/projects", None).await;
+    let private = projects[0]["id"].as_str().unwrap().to_string();
+    let body = json!({"project": private, "title": "Secret"});
+    send(&server, &ana, "POST", "/api/issues", body).await;
+    let gone = server.project(&forge, "OLD").await;
+    let (status, _) = server
+        .rest(&ana, "DELETE", &format!("/api/projects/{gone}"), None)
+        .await;
+    assert!(status.is_success());
+
+    for name in [private.as_str(), "ANA", gone.as_str(), "OLD", "NOPE"] {
+        let answer = project_feed(&server, &forge, name, None, None).await;
+        assert_eq!(
+            answer,
+            json!({"error": {"code": "not_found", "message": format!("project {name} not found")}}),
+        );
+    }
+    // Its owner reads it.
+    let owners = project_feed(&server, &ana, "ANA", None, None).await;
+    assert!(kinds(&owners).contains(&"issue.created"), "{owners}");
+}
+
+#[tokio::test]
+async fn the_project_feed_takes_1_to_500_events_and_refuses_other_limits() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    server.project(&forge, "WEB").await;
+    for n in 0..100 {
+        let body = json!({"project": "WEB", "title": format!("Issue {n}")});
+        send(&server, &forge, "POST", "/api/issues", body).await;
+    }
+    for limit in [0, 501, -1] {
+        let answer = project_feed(&server, &forge, "WEB", None, Some(limit)).await;
+        assert_eq!(answer["error"]["code"], "invalid", "{limit}: {answer}");
+        let message = answer["error"]["message"].as_str().unwrap();
+        assert!(message.contains("from 1 to 500"), "{limit}: {message}");
+    }
+    for (limit, count) in [(Some(1), 1), (Some(500), 101), (None, 100)] {
+        let page = project_feed(&server, &forge, "WEB", None, limit).await;
+        assert_eq!(feed_events(&page).len(), count, "{limit:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_project_feed_holds_its_epics_and_recurrences() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let forge = server.agent("Forge");
+    server.project(&forge, "WEB").await;
+    let epic = send(
+        &server,
+        &forge,
+        "POST",
+        "/api/projects/WEB/epics",
+        json!({"name": "Launch"}),
+    )
+    .await;
+    let epic = format!("/api/epics/{}", epic["epic"]["id"].as_str().unwrap());
+    send(&server, &forge, "PATCH", &epic, json!({"name": "Ship"})).await;
+    let (status, _) = server.rest(&ana, "DELETE", &epic, None).await;
+    assert!(status.is_success());
+    let recurrence = send(
+        &server,
+        &forge,
+        "POST",
+        "/api/projects/WEB/recurrences",
+        json!({"text": "every day at 9:00", "title": "Water"}),
+    )
+    .await;
+    let recurrence = format!(
+        "/api/recurrences/{}",
+        recurrence["recurrence"]["id"].as_str().unwrap()
+    );
+    send(
+        &server,
+        &forge,
+        "PATCH",
+        &recurrence,
+        json!({"title": "Feed"}),
+    )
+    .await;
+    let (status, _) = server.rest(&forge, "DELETE", &recurrence, None).await;
+    assert!(status.is_success());
+
+    let page = project_feed(&server, &forge, "WEB", None, None).await;
+    let kinds = kinds(&page);
+    for kind in [
+        "epic.created",
+        "epic.updated",
+        "epic.deleted",
+        "recurrence.created",
+        "recurrence.updated",
+        "recurrence.deleted",
+    ] {
+        assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
+    }
 }

@@ -123,6 +123,19 @@ struct FeedArgs {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectFeedArgs {
+    /// The project's key (`ZIR`) or id.
+    project: String,
+    /// The `next` of your previous call for this project. Leave out to read from its creation.
+    after: Option<i64>,
+    /// Most events to return, 1 to 500 (default 100); any other number is refused.
+    limit: Option<i64>,
+    /// The workspace of the project: a `slug` from `workspaces` in `get_workspace`. Needed with a key when you are in more than one.
+    workspace: Option<String>,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ListIssuesArgs {
@@ -953,6 +966,31 @@ impl Zirkular {
         let path = with_query("/api/me/events", &q);
         let path = in_workspace(&path, &args.workspace);
         // The one answer that is a list of events.
+        let (status, value) = self
+            .send(&caller_headers(&ctx), Method::GET, &path, None)
+            .await?;
+        Ok(into_result(status, value))
+    }
+
+    #[tool(
+        description = "What happened in one project, your own actions included: `{events, next}`, oldest first. For what is addressed to you, use `get_feed`. While a page is full, call again with `after: next`.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_project_feed(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<ProjectFeedArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut q = Vec::new();
+        if let Some(after) = args.after {
+            q.push(("after", after.to_string()));
+        }
+        if let Some(limit) = args.limit {
+            q.push(("limit", limit.to_string()));
+        }
+        let path = format!("/api/projects/{}/events", segment(&args.project));
+        let path = with_query(&path, &q);
+        let path = in_workspace(&path, &args.workspace);
         let (status, value) = self
             .send(&caller_headers(&ctx), Method::GET, &path, None)
             .await?;

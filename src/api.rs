@@ -57,6 +57,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/{id}/restore", post(restore_project))
         .route("/api/projects/{id}/transfer", post(transfer_project))
         .route("/api/projects/{id}/epics", get(epics).post(create_epic))
+        .route("/api/projects/{id}/events", get(project_events))
         .route("/api/epics/{id}", patch(update_epic).delete(delete_epic))
         .route("/api/epics/{id}/restore", post(restore_epic))
         .route("/api/labels", get(labels).post(create_label))
@@ -1154,6 +1155,44 @@ async fn my_events(
             payload.remove(AVATAR_IMAGE);
         }
     }
+    let places = state.places().await?;
+    Ok(Json(
+        json!({ "events": places.all(&feed.events), "next": feed.next }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFeedQuery {
+    after: Option<i64>,
+    /// Signed, so that a negative one is told the range too.
+    limit: Option<i64>,
+}
+
+/// Everything that happened in one project, the reader's own included.
+async fn project_events(
+    Auth(me): Auth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params<ProjectFeedQuery>,
+) -> Result<Json<Value>> {
+    let q = query(params)?;
+    let after = q.after.unwrap_or(0).max(0);
+    let limit = match q.limit {
+        None => DEFAULT_FEED_LIMIT,
+        Some(asked) => (usize::try_from(asked).ok())
+            .filter(|n| (1..=MAX_FEED_LIMIT).contains(n))
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "limit must be from 1 to {MAX_FEED_LIMIT}, not {asked}: leave it out for \
+                     {DEFAULT_FEED_LIMIT}, and read on with after set to next"
+                ))
+            })?,
+    };
+    let project = read_project(&state, &me, &id).await?;
+    let store = state.store.clone();
+    let feed =
+        blocking(move || store.project_feed_in(me.viewer(), &project.id, after, limit)).await?;
     let places = state.places().await?;
     Ok(Json(
         json!({ "events": places.all(&feed.events), "next": feed.next }),
