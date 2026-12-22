@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.pickers
 
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -37,8 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -132,7 +134,7 @@ fun DueDatePickerCard(
     SideEffect { if (visible) pick.saved = due }
 
     var shown by remember(opening) { mutableStateOf(openOn(due?.day, today)) }
-    val size = if (with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < FULL_FROM) CalendarSize.Low else CalendarSize.Full
+    val size = if (windowHeight() < FULL_FROM) CalendarSize.Low else CalendarSize.Full
     val list = rememberLazyListState()
     // The row for a typed day comes above what is in view when the keyboard leaves little room.
     LaunchedEffect(pick.typedDay) { list.requestScrollToItem(0) }
@@ -158,6 +160,16 @@ fun DueDatePickerCard(
         }
         calendar(size, shown, { shown = it }, pick.day, isoDay(today), pick::pickDay)
     }
+}
+
+/** From the system: `LocalWindowInfo` keeps the old size when the theme and the size change at once. */
+@Composable
+private fun windowHeight(): Dp {
+    val context = LocalContext.current
+    val height = remember(context, LocalConfiguration.current) {
+        context.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds.height()
+    }
+    return with(LocalDensity.current) { height.toDp() }
 }
 
 private fun LazyListScope.calendar(
