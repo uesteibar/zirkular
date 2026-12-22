@@ -39,11 +39,8 @@ enum class Place(
 
     enum class Slot { Tab, Search, Menu }
 
-    /** A main page of a workspace: it says which one at its top. */
-    val ofWorkspace: Boolean get() = slot == Slot.Tab || this == Members
-
     /** Whether a switch of workspace stays on this page. */
-    val staysOnSwitch: Boolean get() = ofWorkspace || this == Profile
+    val staysOnSwitch: Boolean get() = slot == Slot.Tab || this == Members || this == Profile
 
     /** Debug-only pages exist in debug builds only. */
     val available: Boolean
@@ -57,5 +54,12 @@ enum class Place(
         val start = Inbox
         val tabs = entries.filter { it.slot == Slot.Tab }
         fun of(route: String?): Place? = entries.firstOrNull { it.route == route }
+
+        /** The place that the page at [route] belongs to. Null for a page that opens from any of them. */
+        fun under(route: String?): Place? = of(route) ?: when {
+            route?.startsWith("member/") == true -> Members
+            route?.startsWith("project/") == true -> Projects
+            else -> null
+        }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -25,11 +26,14 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,8 +44,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -71,6 +79,7 @@ private const val SLOTS = 4
 private val PillPadding = 4.dp
 private val PillWidth = ZkDimens.pillSlot * SLOTS + PillPadding * 2
 private val SlotHeight = 46.dp
+private val MenuTopGap = 8.dp
 private val CardShape = RoundedCornerShape(ZkDimens.cardRadius)
 
 /**
@@ -83,6 +92,8 @@ private val CardShape = RoundedCornerShape(ZkDimens.cardRadius)
  * @param selectedKey the tab that is showing, or null when a menu page or search is.
  * @param menuIcon the icon of the menu page that is showing, if one is: the menu slot then
  *   shows it, selected, beside the up-down chevrons.
+ * @param newElsewhere another workspace has something new: a dot on the menu slot says so, and
+ *   the menu says where.
  */
 @Composable
 fun ZkNavBar(
@@ -95,6 +106,7 @@ fun ZkNavBar(
     modifier: Modifier = Modifier,
     searchSelected: Boolean = false,
     menuIcon: ImageVector? = null,
+    newElsewhere: Boolean = false,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
     Box(modifier.fillMaxSize()) {
@@ -108,7 +120,7 @@ fun ZkNavBar(
                 .padding(bottom = ZkDimens.pillLift),
             verticalAlignment = Alignment.Bottom,
         ) {
-            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, menuIcon = menuIcon, menu = menu)
+            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, menuIcon = menuIcon, newElsewhere = newElsewhere, menu = menu)
             Spacer(Modifier.width(ZkDimens.pillGap))
             ZkSearchButton(onSearch, selected = searchSelected)
         }
@@ -125,6 +137,7 @@ fun ZkBottomPill(
     onMenuOpenChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     menuIcon: ImageVector? = null,
+    newElsewhere: Boolean = false,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
     require(tabs.size == SLOTS - 1) { "the pill holds three tabs and the menu" }
@@ -145,13 +158,15 @@ fun ZkBottomPill(
         }
     }
     val p = morph.value
+    val windowHeight = LocalWindowInfo.current.containerSize.height
+    val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
     Layout(
         modifier = modifier
             .width(PillWidth)
             .zkFloating(CardShape, lift = p),
         content = {
             PillTabs(
-                tabs, selectedKey, menuIcon, enabled = !menuOpen,
+                tabs, selectedKey, menuIcon, newElsewhere, enabled = !menuOpen,
                 onSelect = onSelect, onMenu = { onMenuOpenChange(true) },
                 modifier = Modifier.graphicsLayer { alpha = (1f - p / 0.45f).coerceIn(0f, 1f) },
             )
@@ -163,6 +178,7 @@ fun ZkBottomPill(
                             alpha = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
                             translationY = (1f - p) * 12.dp.toPx()
                         }
+                        .verticalScroll(rememberScrollState())
                         .padding(top = 6.dp, bottom = 12.dp),
                     content = menu,
                 )
@@ -172,7 +188,9 @@ fun ZkBottomPill(
         val width = constraints.maxWidth
         val pillHeight = ZkDimens.pill.roundToPx()
         val pill = measurables[0].measure(Constraints.fixed(width, pillHeight))
-        val card = measurables.getOrNull(1)?.measure(Constraints(minWidth = width, maxWidth = width))
+        // The menu grows with the member's workspaces: past the room above the bar it scrolls.
+        val room = (minOf(constraints.maxHeight, windowHeight) - statusBar - MenuTopGap.roundToPx()).coerceAtLeast(pillHeight)
+        val card = measurables.getOrNull(1)?.measure(Constraints(minWidth = width, maxWidth = width, maxHeight = room))
         val height = if (card == null) pillHeight else lerp(pillHeight.toFloat(), maxOf(pillHeight, card.height).toFloat(), p).toInt()
         layout(width, height) {
             pill.place(0, height - pillHeight)
@@ -186,6 +204,7 @@ private fun PillTabs(
     tabs: List<ZkPillTab>,
     selectedKey: String?,
     menuIcon: ImageVector?,
+    newElsewhere: Boolean,
     enabled: Boolean,
     onSelect: (ZkPillTab) -> Unit,
     onMenu: () -> Unit,
@@ -253,7 +272,8 @@ private fun PillTabs(
                     }
                 }
             }
-            Slot("Menu", index == SLOTS - 1, enabled, onMenu) {
+            val menuLabel = if (newElsewhere) "Menu, new in another workspace" else "Menu"
+            Slot(menuLabel, index == SLOTS - 1, enabled, onMenu) {
                 if (menuIcon != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ZkIcon(menuIcon, tint = c.t1, size = 20.dp)
@@ -261,6 +281,17 @@ private fun PillTabs(
                     }
                 } else {
                     ZkIcon(ZkIcons.ChevronsUpDown, tint = c.t2, size = 22.dp)
+                }
+                if (newElsewhere) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 6.dp, end = if (menuIcon != null) 7.dp else 13.dp)
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(c.ink)
+                            .border(2.dp, if (index == SLOTS - 1) c.sel else c.surface, CircleShape),
+                    )
                 }
             }
         }
@@ -324,25 +355,87 @@ fun ZkMenuHeader(title: String, modifier: Modifier = Modifier, subtitle: String?
     }
 }
 
-/** A row of a menu: icon and label, a grey stadium when [selected], for the place you are on. */
+/** Names the group of menu rows under it. */
 @Composable
-fun ZkMenuRow(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
-    val c = Zk.colors
+fun ZkMenuLabel(text: String) = ZkText(
+    text,
+    Modifier.padding(horizontal = MENU_INSET).padding(bottom = 4.dp).semantics { heading() },
+    style = Zk.type.caption.copy(fontWeight = FontWeight.SemiBold),
+    color = Zk.colors.t3,
+)
+
+/** A line between groups of menu rows. */
+@Composable
+fun ZkMenuDivider() = ZkDivider(Modifier.padding(horizontal = MENU_INSET, vertical = 8.dp))
+
+/**
+ * A row of a menu: icon and label, a grey stadium when [selected], for the place you are on. The [suffix] ends the
+ * label and stays whole when the label is too long for the row.
+ */
+@Composable
+fun ZkMenuRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    suffix: String? = null,
+) = MenuRow(label, onClick, modifier, highlighted = selected, selected = selected, suffix = suffix, leading = {
+    ZkIcon(icon, tint = if (selected) Zk.colors.t1 else Zk.colors.t2)
+})
+
+/**
+ * A row for one of several things to pick, with its picture in [leading]: a check when it is the current one,
+ * or how much is new in it. Without [onClick] it only names the thing.
+ */
+@Composable
+fun ZkMenuRow(label: String, leading: @Composable () -> Unit, onClick: (() -> Unit)?, checked: Boolean = false, news: Int = 0) =
+    MenuRow(label, onClick, selected = checked, leading = leading) {
+        when {
+            checked -> ZkIcon(ZkIcons.Check, tint = Zk.colors.t1, size = 18.dp)
+            news > 0 -> Box(
+                Modifier
+                    .height(20.dp)
+                    .widthIn(min = 20.dp)
+                    .clip(CircleShape)
+                    .background(Zk.colors.sel)
+                    .padding(horizontal = 6.dp)
+                    .clearAndSetSemantics { contentDescription = "$news new" },
+                contentAlignment = Alignment.Center,
+            ) { ZkText("$news", style = Zk.type.caption.copy(fontWeight = FontWeight.SemiBold)) }
+        }
+    }
+
+@Composable
+private fun MenuRow(
+    label: String,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    selected: Boolean = false,
+    suffix: String? = null,
+    leading: @Composable () -> Unit,
+    trailing: @Composable () -> Unit = {},
+) {
     Row(
         modifier
             .fillMaxWidth()
             .height(ZkDimens.menuRow)
             .padding(horizontal = MENU_ROW_INSET)
             .clip(CircleShape)
-            .then(if (selected) Modifier.background(c.sel) else Modifier)
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(if (highlighted) Modifier.background(Zk.colors.sel) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics { this.selected = selected }
             .padding(horizontal = MENU_INSET - MENU_ROW_INSET),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ZkIcon(icon, tint = if (selected) c.t1 else c.t2)
-        Spacer(Modifier.width(12.dp))
-        ZkText(label)
+        leading()
+        Row(Modifier.weight(1f)) {
+            ZkText(label, Modifier.weight(1f, fill = false))
+            if (suffix != null) ZkText(" $suffix")
+        }
+        trailing()
     }
 }
 

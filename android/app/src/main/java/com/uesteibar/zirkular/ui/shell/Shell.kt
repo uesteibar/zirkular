@@ -33,7 +33,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -56,6 +55,7 @@ import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.session.elsewhere
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
+import com.uesteibar.zirkular.ui.components.ZkMenuDivider
 import com.uesteibar.zirkular.ui.push.PushCard
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
 import com.uesteibar.zirkular.ui.components.ZkMenuRow
@@ -117,13 +117,11 @@ import com.uesteibar.zirkular.ui.recurring.recurringRoute
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.ui.workspaces.RemoveMemberSheet
-import com.uesteibar.zirkular.ui.workspaces.UnderWorkspacePill
 import com.uesteibar.zirkular.ui.workspaces.WORKSPACE_SETTINGS_ROUTE
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceActions
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceFormSheet
-import com.uesteibar.zirkular.ui.workspaces.WorkspacePill
+import com.uesteibar.zirkular.ui.workspaces.WorkspaceMenu
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceSettingsScreen
-import com.uesteibar.zirkular.ui.workspaces.WorkspaceSwitcher
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -159,11 +157,8 @@ fun Shell(
     val uri = LocalUriHandler.current
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
-    val place = Place.of(route) ?: when {
-        route?.startsWith("member/") == true || route == WORKSPACE_SETTINGS_ROUTE -> Place.Members
-        route?.startsWith("project/") == true -> Place.Projects
-        else -> Place.start
-    }
+    val place = Place.under(route) ?: Place.start
+    val inSettings = route == WORKSPACE_SETTINGS_ROUTE
     val onIssue = route == ISSUE_ROUTE_PATTERN
     val onSearch = route == Place.Search.route
     val onRequest = route == "request/{id}"
@@ -173,7 +168,6 @@ fun Shell(
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
     var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
-    var switcherOpen by rememberSaveable { mutableStateOf(false) }
     var newWorkspaceOpen by rememberSaveable { mutableStateOf(false) }
     var transferring by remember { mutableStateOf<Project?>(null) }
     var removing by remember { mutableStateOf<Member?>(null) }
@@ -412,16 +406,8 @@ fun Shell(
                             repeatPreview = recurrenceReads::preview,
                         )
                     }
-                    val pill = @Composable {
-                        WorkspacePill(
-                            workspace = session.workspace,
-                            at = session.workspaces.indexOfFirst { it.id == session.workspace?.id },
-                            newElsewhere = others.isNotEmpty(),
-                            onClick = { switcherOpen = true },
-                        )
-                    }
                     Place.entries.filter { it.available }.forEach { p ->
-                        placePage(p, pill) {
+                        composable(p.route) {
                             when (p) {
                                 Place.Inbox -> InboxScreen(
                                     meId = session.member.id,
@@ -786,20 +772,43 @@ fun Shell(
         )
         if (!hideNavBar) ZkNavBar(
             tabs = pillTabs,
-            selectedKey = place.route.takeIf { place.slot == Place.Slot.Tab },
+            selectedKey = place.route.takeIf { place.slot == Place.Slot.Tab && !inSettings },
             onSelect = { tab -> Place.of(tab.key)?.let(::go) },
             menuOpen = menuOpen,
             onMenuOpenChange = { menuOpen = it },
             onSearch = { go(Place.Search) },
             searchSelected = place == Place.Search,
-            menuIcon = place.icon.takeIf { place.slot == Place.Slot.Menu },
+            menuIcon = if (inSettings) ZkIcons.Settings else place.icon.takeIf { place.slot == Place.Slot.Menu },
+            newElsewhere = others.isNotEmpty(),
         ) {
             val member = replicaState.view.members[session.member.id] ?: session.member
             ZkMenuHeader(
                 title = member.name,
-                subtitle = ServerUrl.display(session.server),
+                subtitle = session.workspace?.name,
                 leading = { ZkAvatar(member, size = 32.dp) },
             )
+            WorkspaceMenu(
+                workspaces = session.workspaces,
+                open = session.workspace,
+                others = others,
+                inSettings = inSettings,
+                onOpen = {
+                    menuOpen = false
+                    if (it.id != session.workspace?.id) {
+                        Place.under(route)?.takeIf(Place::staysOnSwitch)?.let { at -> carry.place = at }
+                        onOpenWorkspace(it.slug)
+                    }
+                },
+                onSettings = {
+                    menuOpen = false
+                    nav.navigate(WORKSPACE_SETTINGS_ROUTE) { launchSingleTop = true }
+                },
+                onCreate = {
+                    menuOpen = false
+                    newWorkspaceOpen = true
+                },
+            )
+            ZkMenuDivider()
             MenuRow(Place.Members, place, ::go)
             MenuRow(Place.ConnectAgent, place, ::go)
             MenuRow(Place.InviteHuman, place, ::go)
@@ -815,25 +824,6 @@ fun Shell(
                 MenuRow(Place.SyncDebugPage, place, ::go)
             }
         }
-        WorkspaceSwitcher(
-            visible = switcherOpen,
-            workspaces = session.workspaces,
-            open = session.workspace,
-            others = others,
-            onOpen = {
-                switcherOpen = false
-                if (it.id != session.workspace?.id) onOpenWorkspace(it.slug)
-            },
-            onSettings = {
-                switcherOpen = false
-                nav.navigate(WORKSPACE_SETTINGS_ROUTE) { launchSingleTop = true }
-            },
-            onCreate = {
-                switcherOpen = false
-                newWorkspaceOpen = true
-            },
-            onDismiss = { switcherOpen = false },
-        )
         WorkspaceFormSheet(
             visible = newWorkspaceOpen,
             editing = null,
@@ -924,10 +914,6 @@ fun Shell(
 @Composable
 private fun MenuRow(target: Place, current: Place, go: (Place) -> Unit) =
     ZkMenuRow(target.icon, target.label, onClick = { go(target) }, selected = target == current)
-
-/** The page of a [place]; the main ones are under the [pill] of the workspace. */
-private fun NavGraphBuilder.placePage(place: Place, pill: @Composable () -> Unit, page: @Composable () -> Unit) =
-    composable(place.route) { if (place.ofWorkspace) UnderWorkspacePill(pill, page) else page() }
 
 /** Top-level places swap in place: one entry per place, each keeps its state when you come back. */
 private fun NavHostController.goTo(place: Place) = navigate(place.route) {

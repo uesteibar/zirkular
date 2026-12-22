@@ -49,15 +49,16 @@ One workspace is open at a time. `SessionRepository` holds which one, with the m
 they were last used in, and keeps it across restarts. Every API call names it (`?workspace=<slug>`), except the
 calls about the account itself (`Credentials.account`): the server answers 404 to a slug the member is not in.
 
-- **Switching** (`ui/workspaces/`): `WorkspacePill` sits over the main pages and opens `WorkspaceSwitcher`. A switch
-  keeps the tab and opens that workspace's cached replica.
+- **Switching** (`ui/workspaces/WorkspaceMenu`): the navigation bar's menu lists the workspaces, then the settings of
+  the open one and *Create a workspace*. No page gives up space to say which one is open. A switch keeps the tab and
+  opens that workspace's cached replica.
 - **Links:** `zirkular://w/<slug>` opens a workspace, and `zirkular://w/<slug>/issue/<KEY>` or
   `…/request/<id>` something in it. A link without `w/<slug>` is for the open workspace.
 - **The other workspaces' numbers** come from `GET /api/me/workspaces` (`WaitingStore`), asked again when the stream
   says one may have changed. A request just answered on this phone is left out at once: the server counts it until
   the time for Undo is over.
-- **Indicator:** a dot on the pill says that another workspace has something new. How much is in the switcher, on that
-  workspace's row.
+- **Indicator:** a dot on the menu button says that another workspace has something new. How much is in the menu, on
+  that workspace's row.
 - **Settings:** owners rename a workspace, change its address, change roles, remove members and delete it. The
   server's refusals are shown as it words them. The project menu has *Transfer to workspace…* for an owner of two or more.
 - **Undoing a delete:** the server can restore a workspace for ten minutes. The one that opens next has the Undo, and so
@@ -103,7 +104,7 @@ states, in light and dark.
 - **Navigation:**
   - `ZkNavBar` places `ZkBottomPill` and `ZkSearchButton`.
   - The pill's menu morphs out of it. It is built from `ZkMenuHeader` and `ZkMenuRow`. As in Linear,
-    the rows have no dividers, and the row of the place you are on sits on a grey stadium.
+    the rows have no dividers, only one between groups, and the row of the place you are on sits on a grey stadium.
 - **Page:**
   - `ZkTopBar` with `ZkIconCluster`, and `ZkPageTitle`
   - `ZkSegmentedTabs`
