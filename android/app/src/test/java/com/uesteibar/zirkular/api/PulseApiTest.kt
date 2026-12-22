@@ -48,8 +48,7 @@ class PulseApiTest {
             "facts": [{"kind": "blocked", "text": "Blocked", "pieces": [{"text": "Blocked"}]}],
             "finished": ["WEB-1", "WEB-2"], "in_progress": [], "in_review": [], "waiting": []
           }],
-          "needs_you": [], "blocked": [],
-          "quiet": [{"id": "m_2", "name": "Wren", "last_at": 400}]
+          "needs_you": [], "blocked": []
         }
     """.trimIndent()
 
@@ -72,7 +71,6 @@ class PulseApiTest {
         assertEquals(PulsePiece("2 issues", issues = listOf("WEB-1", "WEB-2")), pulse.headline.pieces[2])
         assertNull(pulse.members.single().lastAt)
         assertEquals(PulseFactKind.BLOCKED, pulse.members.single().facts.single().kind)
-        assertEquals(listOf(PulseQuiet("m_2", "Wren", 400)), pulse.quiet)
     }
 
     @Test

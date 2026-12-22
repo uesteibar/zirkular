@@ -42,7 +42,6 @@ const ANSWER: PulseAnswer = {
     ],
   },
   members: [member()],
-  quiet: [],
 }
 
 function page(over: Partial<PulseAnswer> = {}) {

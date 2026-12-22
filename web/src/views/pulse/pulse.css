@@ -51,7 +51,6 @@
 .pu-facts li > .i{width:15px;height:15px;margin-top:4px;color:#8e8e98}
 .pu-facts .hot,.pu-facts .hot > .i{color:var(--t1)}
 .pu-empty{margin:36px 0 0;font-size:17px;color:var(--t3)}
-.pu-quiet{margin:36px 0 0;padding-top:18px;border-top:1px solid var(--line);color:var(--t3)}
 
 /* The issues behind some words. */
 .pu-issues{margin:10px 0 4px;padding-left:10px;border-left:2px solid var(--line);font-size:var(--fs-md);line-height:20px;letter-spacing:0;font-weight:400}

@@ -4,7 +4,6 @@ import com.uesteibar.zirkular.api.PulseChoice
 import com.uesteibar.zirkular.api.PulsePeriod
 import com.uesteibar.zirkular.api.PulsePiece
 import com.uesteibar.zirkular.api.PulseQuery
-import com.uesteibar.zirkular.api.PulseQuiet
 import com.uesteibar.zirkular.api.ZkJson
 import java.time.Instant
 import java.time.ZoneId
@@ -106,10 +105,6 @@ fun whenLabel(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): Strin
 
 fun offlineLabel(until: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String =
     "Offline · as of ${whenLabel(until, now, zone)}"
-
-/** Who did nothing in the period, and when they last did. */
-fun quietLine(quiet: List<PulseQuiet>, now: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-    quiet.joinToString(TIED_SEPARATOR, "Quiet: ", ".") { "${it.name}, last seen ${whenLabel(it.lastAt, now, zone)}" }
 
 /** New events refresh the page at most this often. */
 const val PULSE_REFRESH_MS = 5_000L

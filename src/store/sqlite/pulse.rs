@@ -1,7 +1,7 @@
 //! What the Pulse is written from: the part of the log and of the read model
 //! that one reader may see in one workspace. It writes nothing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use rusqlite::{params, Connection, ToSql};
 
@@ -65,7 +65,6 @@ pub fn board(conn: &Connection, viewer: Viewer, since: Since, now: i64) -> Resul
     // The choices of projects look further back than a short period does.
     let events = events_after(conn, start.min(now - CHOICE_AGE), &seen, now)?;
     let moves = moves(conn, &issues, start, now)?;
-    let last_seen = last_seen(conn, &seen, now)?;
     Ok(Board {
         members: scope::members_in(conn, viewer)?,
         projects,
@@ -75,7 +74,6 @@ pub fn board(conn: &Connection, viewer: Viewer, since: Since, now: i64) -> Resul
         events,
         moves,
         left,
-        last_seen,
     })
 }
 
@@ -143,22 +141,4 @@ fn moves(
     ))?;
     let rows = stmt.query_map(params![done, events::ISSUE_UPDATED, now], event_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-/// Each member's latest activity on the issues the reader sees.
-fn last_seen(conn: &Connection, seen: &HashSet<IssueId>, now: i64) -> Result<HashMap<String, i64>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT actor, issue_id, MAX(at) FROM events WHERE {} GROUP BY actor, issue_id",
-        activity(),
-    ))?;
-    let mut rows = stmt.query(bound(&now, &[]).as_slice())?;
-    let mut latest: HashMap<String, i64> = HashMap::new();
-    while let Some(row) = rows.next()? {
-        if seen.contains(&row.get(1)?) {
-            let at: i64 = row.get(2)?;
-            let kept = latest.entry(row.get(0)?).or_insert(at);
-            *kept = (*kept).max(at);
-        }
-    }
-    Ok(latest)
 }

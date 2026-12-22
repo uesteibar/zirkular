@@ -65,8 +65,6 @@ pub struct Board {
     pub moves: Vec<Event>,
     /// When the reader left, if they did.
     pub left: Option<i64>,
-    /// When each member last did anything on those issues.
-    pub last_seen: HashMap<MemberId, i64>,
 }
 
 /// One read.
@@ -99,7 +97,6 @@ pub struct Pulse {
     pub members: Vec<Section>,
     pub needs_you: Vec<Need>,
     pub blocked: Vec<Blocked>,
-    pub quiet: Vec<Quiet>,
 }
 
 /// The period a read covers.
@@ -161,13 +158,6 @@ pub struct Need {
 pub struct Blocked {
     pub issue: String,
     pub by: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Quiet {
-    pub id: MemberId,
-    pub name: String,
-    pub last_at: i64,
 }
 
 /// An issue finished in the period.
@@ -499,12 +489,6 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
         everyone: finished.len(),
     };
 
-    let quiet = if asked_projects.is_empty() && asked_members.is_empty() {
-        quiet(board, &reader.id, &sections)
-    } else {
-        Vec::new()
-    };
-
     let mut periods = Vec::new();
     let offers = [
         board.left.map(|left| (PeriodId::Left, left)),
@@ -543,7 +527,6 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
         members: sections,
         needs_you,
         blocked,
-        quiet,
     })
 }
 
@@ -661,23 +644,4 @@ fn addressee(view: &View, decisions: &[&&Request]) -> String {
 fn unique(values: impl Iterator<Item = String>) -> Vec<String> {
     let mut seen = HashSet::new();
     values.filter(|v| seen.insert(v.clone())).collect()
-}
-
-/// Members who have done things here and none of them in this period.
-fn quiet(board: &Board, reader: &str, sections: &[Section]) -> Vec<Quiet> {
-    let mut quiet: Vec<Quiet> = board
-        .members
-        .iter()
-        .filter(|m| m.revoked_at.is_none() && m.id != reader)
-        .filter(|m| !sections.iter().any(|s| s.id == m.id))
-        .filter_map(|m| {
-            Some(Quiet {
-                id: m.id.clone(),
-                name: m.name.clone(),
-                last_at: *board.last_seen.get(&m.id)?,
-            })
-        })
-        .collect();
-    quiet.sort_by(|a, b| (b.last_at, &a.id).cmp(&(a.last_at, &b.id)));
-    quiet
 }

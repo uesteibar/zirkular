@@ -66,7 +66,7 @@ Every event has `seq`, `at`, `actor`, `kind`, `workspace`, `issue_key` and `payl
     ),
     line(
         &["get_pulse"],
-        "Asked what happened, what someone worked on, or whether anything is stuck: call `get_pulse`. It sums up your workspace over a period (`since`: `24h` by default, or `7d`): a headline, what each member finished and did, the issues `blocked` and who was `quiet`. Narrow it with `projects` (keys) and `members` (ids from `get_workspace`, or `me`). Its sentences are ready to pass on, and each fact has the `issues` it is about. To read only what is new, pass the last `until` as `since`.",
+        "Asked what happened, what someone worked on, or whether anything is stuck: call `get_pulse`. It sums up your workspace over a period (`since`: `24h` by default, or `7d`): a headline, what each member finished and did, and the issues `blocked`. Narrow it with `projects` (keys) and `members` (ids from `get_workspace`, or `me`). Its sentences are ready to pass on, and each fact has the `issues` it is about. To read only what is new, pass the last `until` as `since`.",
     ),
     line(
         &["get_pulse", "get_project_feed", "get_feed"],

@@ -314,7 +314,6 @@ async fn pulse_tells_nobody_about_a_project_they_cannot_see() {
             assert!(!said.contains(hidden), "{hidden} in {said}");
         }
         assert_eq!(theirs["blocked"], json!([]));
-        assert_eq!(theirs["quiet"], json!([]));
         let headline = text(&theirs["headline"]["text"]);
         assert!(headline.contains("finished 1 issue "), "{headline}");
         assert_eq!(theirs["choices"]["everyone"], 1);

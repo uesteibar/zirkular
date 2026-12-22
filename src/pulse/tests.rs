@@ -1,8 +1,6 @@
 //! The rules of Pulse on an invented board: two humans, two agents, two
 //! projects.
 
-use std::collections::HashMap;
-
 use serde_json::{json, Value};
 
 use super::text::{DAY, HOUR, MINUTE};
@@ -334,7 +332,6 @@ fn an_empty_workspace_is_a_normal_answer() {
     assert!(pulse.members.is_empty());
     assert!(pulse.needs_you.is_empty());
     assert!(pulse.blocked.is_empty());
-    assert!(pulse.quiet.is_empty());
     // Nobody did anything, and anyone can be picked.
     let nothing = |finished: &[usize]| finished.iter().all(|n| *n == 0);
     let projects: Vec<usize> = pulse.choices.projects.iter().map(|p| p.finished).collect();
@@ -537,7 +534,6 @@ fn the_two_filters_cut_together_and_each_choice_counts_under_the_other() {
     assert_eq!(pulse.needs_you[0].request, "r1");
     assert_eq!(pulse.selected.projects, ["p_app"]);
     assert_eq!(pulse.selected.members, [LARK]);
-    assert!(pulse.quiet.is_empty());
 
     // Projects count under the members filter, members under the projects one.
     let projects: Vec<(&str, usize)> = (pulse.choices.projects.iter())
@@ -619,28 +615,6 @@ fn an_unknown_project_or_member_is_not_found() {
 fn an_unknown_zone_is_refused() {
     let w = a_day();
     assert!(w.ask().zone("Europe/Nowhere").refusal().contains("IANA"));
-}
-
-#[test]
-fn a_member_who_did_nothing_lately_is_quiet_and_only_without_a_filter() {
-    let mut w = a_day();
-    w.board.last_seen = HashMap::from([
-        (ANA.to_string(), NOW - 3 * DAY),
-        (LARK.to_string(), NOW - HOUR),
-        (ROBIN.to_string(), NOW - 2 * DAY),
-    ]);
-    let pulse = w.ask().get();
-    let quiet: Vec<(&str, i64)> = pulse
-        .quiet
-        .iter()
-        .map(|q| (q.id.as_str(), q.last_at))
-        .collect();
-    // Not the reader, not who has a section, not who never did anything.
-    assert_eq!(quiet, [(ANA, NOW - 3 * DAY)]);
-    assert!(w.ask().projects(&["WEB"]).get().quiet.is_empty());
-    assert!(w.ask().members(&[LARK]).get().quiet.is_empty());
-    w.board.members[3].revoked_at = Some(NOW - DAY);
-    assert!(w.ask().get().quiet.is_empty());
 }
 
 #[test]

@@ -9906,7 +9906,7 @@ proptest! {
                     prop_assert!(strings(&section[list]).is_subset(&strings(&all[list])), "{list}");
                 }
             }
-            for list in ["blocked", "needs_you", "quiet"] {
+            for list in ["blocked", "needs_you"] {
                 let all = whole[list].as_array().unwrap();
                 let narrow = narrow[list].as_array().unwrap();
                 prop_assert!(narrow.iter().all(|item| all.contains(item)), "{list}");

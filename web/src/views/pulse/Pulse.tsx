@@ -100,7 +100,6 @@ export function PulsePage({ answer }: { answer: PulseAnswer }) {
             <Person key={m.id} member={m} now={now} onCloseList={closeList} onOnly={() => list.current?.scrollTo({ top: 0 })} />
           ))}
           {!answer.members.length && <p className="pu-empty">Nobody changed anything here in this period.</p>}
-          <Quiet members={answer.quiet} now={now} />
         </div>
       </div>
     </OpenedIssues.Provider>
@@ -176,15 +175,5 @@ function Fact({ id, fact, onCloseList }: { id: string; fact: PulseFact; onCloseL
         <Listed id={id} pieces={fact.pieces} onClose={onCloseList} />
       </div>
     </li>
-  )
-}
-
-/** Who did nothing in the period, and when they last did. */
-function Quiet({ members, now }: { members: PulseAnswer['quiet']; now: number }) {
-  if (!members.length) return null
-  return (
-    <p className="pu-quiet">
-      Quiet: {members.map((q) => `${q.name}, last seen ${whenLabel(q.last_at, now)}`).join('\u00a0· ')}.
-    </p>
   )
 }

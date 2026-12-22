@@ -54,14 +54,12 @@ import com.uesteibar.zirkular.pulse.SpokenMark
 import com.uesteibar.zirkular.pulse.capitalized
 import com.uesteibar.zirkular.pulse.known
 import com.uesteibar.zirkular.pulse.offlineLabel
-import com.uesteibar.zirkular.pulse.quietLine
 import com.uesteibar.zirkular.pulse.spoken
 import com.uesteibar.zirkular.pulse.whenLabel
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.session.StoredSession
-import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkLargeTitleScaffold
 import com.uesteibar.zirkular.ui.components.ZkOfflineState
@@ -95,7 +93,6 @@ private const val TABULAR = "tnum"
 
 private const val HEADLINE_KEY = "headline"
 private const val EMPTY_KEY = "empty"
-private const val QUIET_KEY = "quiet"
 private const val STATE_KEY = "state"
 
 /**
@@ -160,15 +157,6 @@ fun PulseScreen(session: StoredSession, pulse: PulseStore, replica: ReplicaStore
                             color = Zk.colors.t3,
                             maxLines = Int.MAX_VALUE,
                         )
-                    }
-                }
-                if (answer.quiet.isNotEmpty()) {
-                    item(key = QUIET_KEY) {
-                        Column(Modifier.padding(horizontal = ZkDimens.page).padding(top = 32.dp)) {
-                            ZkDivider()
-                            Spacer(Modifier.height(18.dp))
-                            ZkText(quietLine(answer.quiet, now), style = Zk.type.secondary, color = Zk.colors.t3, maxLines = Int.MAX_VALUE)
-                        }
                     }
                 }
             }

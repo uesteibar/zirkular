@@ -28,7 +28,6 @@ export type PulseAnswer = {
   choices: Record<FilterSlot, PulseChoice[]> & { all_projects: number; everyone: number }
   headline: Line
   members: PulseMember[]
-  quiet: { id: string; name: string; last_at: number }[]
 }
 
 /** What the reader chose in one workspace. No pick in a filter means all of it. */

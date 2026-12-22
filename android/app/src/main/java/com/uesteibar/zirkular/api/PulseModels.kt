@@ -70,10 +70,6 @@ data class PulseMember(
     val facts: List<PulseFact> = emptyList(),
 )
 
-/** A member with nothing in the period. */
-@Serializable
-data class PulseQuiet(val id: String, val name: String, @SerialName("last_at") val lastAt: Long)
-
 /** What `GET /api/pulse` answers, as far as the page reads it. The server writes every sentence. */
 @Serializable
 data class PulseAnswer(
@@ -85,7 +81,6 @@ data class PulseAnswer(
     val choices: PulseChoices = PulseChoices(),
     val headline: PulseLine,
     val members: List<PulseMember> = emptyList(),
-    val quiet: List<PulseQuiet> = emptyList(),
 )
 
 /** What to ask of `GET /api/pulse`. No project, or no member, means all of them. */

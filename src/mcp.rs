@@ -1058,7 +1058,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "What did each person or agent work on, and is anything blocked? Summary of a period (default: last 24h): finished, blockers, who was quiet. Narrow with `projects`, `members`. Raw events of a project: `get_project_feed`. Addressed to you: `get_feed`.",
+        description = "What did each person or agent work on, and is anything blocked? Summary of a period (default: last 24h): finished, blockers. Narrow with `projects`, `members`. Raw events of a project: `get_project_feed`. Addressed to you: `get_feed`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_pulse(
