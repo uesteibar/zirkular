@@ -366,10 +366,7 @@ Rules that no change may break. Each law has a property test in
     what revokes an agent's token) end it within about a second, and nothing
     written after the sign-in ended is ever sent on it, also while it replays a
     long log. What was written before may still arrive. A stream that stays
-    signed in misses nothing, and leaving a workspace does not end it. This
-    law has no property test: what gets written makes no difference to it, so
-    its tests go through each way a sign-in ends, over HTTP (`tests/sync.rs`,
-    `tests/push_api/stream.rs`).
+    signed in misses nothing, and leaving a workspace does not end it.
 
 ## Reads that fold the log
 

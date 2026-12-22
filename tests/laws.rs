@@ -9860,3 +9860,295 @@ proptest! {
         }
     }
 }
+
+/// How long a stream may take to give what it owes, or to end.
+const STREAM_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What the one open stream of a run is signed in with.
+#[derive(Debug, Clone, Copy)]
+enum StreamSignIn {
+    Browser,
+    Device,
+    AgentToken,
+}
+
+#[derive(Debug, Clone)]
+enum StreamOp {
+    Write(Box<Step>),
+    /// Read this many messages, or all there are when that is fewer.
+    Read(usize),
+    /// Another sign-in of the same human ends, a browser session or a device.
+    /// An agent's token cannot end alone, so an agent's run skips this.
+    OtherEnds {
+        device: bool,
+    },
+    End,
+}
+
+fn stream_ops() -> impl Strategy<Value = Vec<StreamOp>> {
+    let write = (actor_spec(), command_spec())
+        .prop_map(|(actor, command)| StreamOp::Write(Box::new(Step { actor, command })));
+    let op = prop_oneof![
+        8 => write,
+        4 => (1..12usize).prop_map(StreamOp::Read),
+        1 => any::<bool>().prop_map(|device| StreamOp::OtherEnds { device }),
+        1 => Just(StreamOp::End),
+    ];
+    prop::collection::vec(op, 0..MAX_STEPS)
+}
+
+/// A secret a request signs in with.
+enum Secret {
+    Session(String),
+    Token(String),
+}
+
+impl Secret {
+    fn browser(store: &SqliteStore, member: &str) -> Secret {
+        // Sessions expire by the server's real clock, not the run's.
+        let now = zirkular::now_ms();
+        Secret::Session(zirkular::auth::start_session(store, member, now).unwrap())
+    }
+
+    fn device(store: &SqliteStore, member: &str, token: &str) -> Secret {
+        let command = Command::LoginDevice {
+            member_id: member.into(),
+            name: "Phone".into(),
+            platform: Platform::Android,
+            token_hash: hash_secret(token),
+        };
+        store
+            .transact(&mut |tx| apply_here(tx, &Actor::System, &command, CLOCK_START))
+            .unwrap();
+        Secret::Token(token.into())
+    }
+
+    fn works(&self, store: &SqliteStore) -> bool {
+        let now = zirkular::now_ms();
+        match self {
+            Secret::Session(secret) => zirkular::auth::member_for_session(store, secret, now)
+                .unwrap()
+                .is_some(),
+            Secret::Token(token) => zirkular::auth::token_bearer(store, token, now)
+                .unwrap()
+                .is_some(),
+        }
+    }
+
+    /// Sign out, revoke the device, or end the agent's account.
+    fn end(&self, store: &SqliteStore, member: &str, now: i64) {
+        match self {
+            Secret::Session(secret) => zirkular::auth::end_session(store, secret).unwrap(),
+            Secret::Token(token) => match store.device_for_token(&hash_secret(token)).unwrap() {
+                Some((_, device)) => {
+                    assert!(store.revoke_device(member, &device.id, now).unwrap());
+                }
+                None => {
+                    let command = Command::EndAccount { id: member.into() };
+                    store
+                        .transact(&mut |tx| apply_here(tx, &Actor::System, &command, now))
+                        .unwrap();
+                }
+            },
+        }
+    }
+}
+
+/// One open sync stream, read only as far as the run asks, and what the law
+/// says it owes.
+struct OpenStream {
+    runtime: tokio::runtime::Runtime,
+    body: axum::body::Body,
+    member: String,
+    /// The seq of the last message received.
+    after: i64,
+    /// Read from the log by now and not received yet: the stream reads all
+    /// there is when it has nothing left to give.
+    owed: std::collections::VecDeque<i64>,
+    /// The head of the log when the sign-in ended.
+    ended_at: Option<i64>,
+    closed: bool,
+}
+
+impl OpenStream {
+    fn open(
+        store: &std::sync::Arc<SqliteStore>,
+        secret: &Secret,
+        member: &str,
+        after: i64,
+    ) -> Self {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let request = HttpRequest::get(format!("/api/sync?after={after}"));
+        let request = match secret {
+            Secret::Session(secret) => request.header(
+                header::COOKIE,
+                format!("{}={secret}", zirkular::server::SESSION_COOKIE),
+            ),
+            Secret::Token(token) => {
+                request.header(header::AUTHORIZATION, format!("Bearer {token}"))
+            }
+        };
+        let request = request.body(axum::body::Body::empty()).unwrap();
+        let app = zirkular::server::router(store.clone());
+        let response = runtime.block_on(app.oneshot(request)).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        OpenStream {
+            runtime,
+            body: response.into_body(),
+            member: member.into(),
+            after,
+            owed: Default::default(),
+            ended_at: None,
+            closed: false,
+        }
+    }
+
+    /// The seq of the next message, or `None` once the server ended the stream.
+    fn receive(&mut self) -> Result<Option<i64>, TestCaseError> {
+        let body = &mut self.body;
+        let frame = self
+            .runtime
+            .block_on(async { tokio::time::timeout(STREAM_WAIT, body.frame()).await });
+        let Ok(frame) = frame else {
+            return Err(TestCaseError::fail(format!(
+                "neither a message nor the end (ended at {:?}, after {}, owed {:?})",
+                self.ended_at, self.after, self.owed
+            )));
+        };
+        let Some(frame) = frame else {
+            self.closed = true;
+            return Ok(None);
+        };
+        let text = String::from_utf8(frame.unwrap().into_data().unwrap().to_vec()).unwrap();
+        let id = text.lines().find_map(|line| line.strip_prefix("id:"));
+        Ok(Some(
+            id.expect("a message has an id").trim().parse().unwrap(),
+        ))
+    }
+
+    /// Read up to `count` messages and hold each against what is owed.
+    fn read(&mut self, store: &SqliteStore, count: usize) -> Result<(), TestCaseError> {
+        for _ in 0..count {
+            if self.closed {
+                break;
+            }
+            if self.owed.is_empty() && self.ended_at.is_none() {
+                let (visible, _) = store
+                    .events_after_for(&self.member, self.after, ALL)
+                    .unwrap();
+                self.owed = visible.iter().map(|e| e.seq).collect();
+                // Nothing to give: reading would only wait.
+                if self.owed.is_empty() {
+                    break;
+                }
+            }
+            let got = self.receive()?;
+            match (got, self.ended_at) {
+                (Some(seq), Some(end)) => {
+                    prop_assert!(seq <= end, "{seq} was written after the end at {end}");
+                    prop_assert_eq!(Some(seq), self.owed.pop_front(), "after the end");
+                }
+                // What was still owed may or may not arrive.
+                (None, Some(_)) => {}
+                (got, None) => prop_assert_eq!(got, self.owed.pop_front(), "signed in"),
+            }
+            self.after = got.unwrap_or(self.after);
+        }
+        Ok(())
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES / 2))]
+
+    /// Law 39. Live streams: nothing written after the sign-in ended is ever
+    /// received, and while it holds, what is received is the reader's log in
+    /// order with no gap. The notification stream asks the same `SignIn`
+    /// (`tests/push_api/stream.rs`).
+    #[test]
+    fn law_39_live_streams(
+        sign_in in prop_oneof![
+            Just(StreamSignIn::Browser),
+            Just(StreamSignIn::Device),
+            Just(StreamSignIn::AgentToken),
+        ],
+        from in any::<prop::sample::Index>(),
+        ops in stream_ops(),
+    ) {
+        let mut steps = setup();
+        let ready = steps.len();
+        steps.extend(ops.iter().filter_map(|op| match op {
+            StreamOp::Write(step) => Some(Step::clone(step)),
+            _ => None,
+        }));
+        let store = std::sync::Arc::new(SqliteStore::open_in_memory_copy().unwrap());
+        let mut trail = Trail::default();
+        let mut uploaded = BTreeSet::new();
+        let mut write = |index: usize| {
+            execute(&store, &steps, index, Reads::Commands, &mut trail);
+            upload_for_newcomers(&store, &mut uploaded);
+        };
+        (0..ready).for_each(&mut write);
+
+        let name = match sign_in {
+            StreamSignIn::AgentToken => "Bot",
+            _ => "Ada",
+        };
+        let member = store.members().unwrap().into_iter().find(|m| m.name == name).unwrap().id;
+        let secret = match sign_in {
+            StreamSignIn::Browser => Secret::browser(&store, &member),
+            StreamSignIn::Device => Secret::device(&store, &member, "zkd_stream"),
+            StreamSignIn::AgentToken => {
+                let token = zirkular::auth::mint_token(&*store, &member, CLOCK_START).unwrap();
+                Secret::Token(token)
+            }
+        };
+        let after = from.index(store.head_seq().unwrap() as usize + 1) as i64;
+        let mut stream = OpenStream::open(&store, &secret, &member, after);
+        let now = clock_after(&steps) + 1_000;
+
+        let mut next = ready;
+        for (n, op) in ops.iter().enumerate() {
+            let head = store.head_seq().unwrap();
+            match op {
+                StreamOp::Write(_) => {
+                    write(next);
+                    next += 1;
+                }
+                StreamOp::Read(count) => stream.read(&store, *count)?,
+                StreamOp::OtherEnds { device } => {
+                    let agent = matches!(sign_in, StreamSignIn::AgentToken);
+                    // A member whose account a write ended gets no other sign-in.
+                    if !agent && secret.works(&store) {
+                        let other = if *device {
+                            Secret::device(&store, &member, &format!("zkd_other_{n}"))
+                        } else {
+                            Secret::browser(&store, &member)
+                        };
+                        other.end(&store, &member, now);
+                    }
+                }
+                StreamOp::End => {
+                    if secret.works(&store) {
+                        secret.end(&store, &member, now);
+                    }
+                }
+            }
+            // A write may end it too, by ending the account.
+            if stream.ended_at.is_none() && !secret.works(&store) {
+                stream.ended_at = Some(head);
+            }
+        }
+
+        if stream.ended_at.is_none() {
+            stream.read(&store, ALL)?;
+            stream.ended_at = Some(store.head_seq().unwrap());
+            secret.end(&store, &member, now);
+        }
+        stream.read(&store, ALL)?;
+        prop_assert!(stream.closed);
+    }
+}
