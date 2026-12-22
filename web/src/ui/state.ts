@@ -169,6 +169,9 @@ type UiState = {
   /** The new-workspace dialog. */
   newWorkspace: boolean
   setNewWorkspace: (open: boolean) => void
+  /** A project on its way to another workspace, waiting for a yes. `to` is that workspace's id. */
+  transfer: { project: string; to: string } | null
+  setTransfer: (transfer: { project: string; to: string } | null) => void
 }
 
 export const useUi = create<UiState>((set, get) => ({
@@ -259,6 +262,8 @@ export const useUi = create<UiState>((set, get) => ({
   setInvite: (invite) => set({ invite }),
   newWorkspace: false,
   setNewWorkspace: (newWorkspace) => set({ newWorkspace }),
+  transfer: null,
+  setTransfer: (transfer) => set({ transfer }),
 }))
 
 /** The layout a page shows: chosen in this visit, else stored for it, else the old shared value, else its default. */

@@ -10,17 +10,19 @@ import { useReplica } from '../replica/store'
 import { openMenu } from '../ui/menu'
 import { openIconPicker } from './IconPicker'
 import { useUi } from '../ui/state'
+import { openTransferMenu, targetsNow } from './TransferDialog'
 
 const RENAME = 'rename'
 const CHANGE_ICON = 'change-icon'
 const DELETE = 'delete'
 const AGENTS = 'agents'
+const TRANSFER = 'transfer'
 const FALLBACK_TITLE = 'Project'
 export const LONG_PRESS_MS = 500
 /** A finger that moves this far is scrolling, not pressing. */
 const PRESS_SLOP_PX = 8
 
-/** The menu of one project row: Rename, Allowed agents for a human, and Delete project…, anchored at `anchor`. */
+/** The menu of one project row: Rename, Allowed agents for a human, Transfer for an owner of two workspaces, and Delete project…, anchored at `anchor`. */
 export function openProjectMenu(id: string, anchor: Element) {
   const project = useReplica.getState().view.projects[id]
   if (isPersonal(project)) return openPersonalMenu(project, anchor)
@@ -35,6 +37,7 @@ export function openProjectMenu(id: string, anchor: Element) {
       ...(project && choosesAgents(project, useSession.getState().member) ? [{ id: AGENTS, label: ALLOWED_AGENTS, lead: <Icon name="plug" size="sm" /> }] : []),
       ...recurringItem(id),
       ...archivedEpicsItem(id),
+      ...(targetsNow().length ? [{ id: TRANSFER, label: 'Transfer to workspace…', lead: <Icon name="move-right" size="sm" /> }] : []),
       {
         id: DELETE,
         label: 'Delete project…',
@@ -51,6 +54,8 @@ export function openProjectMenu(id: string, anchor: Element) {
       else if (item === RECURRING) openRecurring(id)
       // The menu closes right after this runs, and would close the picker with it.
       else if (item === AGENTS) setTimeout(() => openAgentsMenu(id, anchor))
+      // The menu closes right after this runs, and would close this one with it.
+      else if (item === TRANSFER) setTimeout(() => openTransferMenu(id, anchor))
       else ui.setConfirmDelete(id)
     },
   })

@@ -50,7 +50,7 @@ function leave() {
   if (useToast.getState().toast?.undo) dismissToast()
   useReply.getState().cancel()
   useUploads.setState({ items: [], held: {}, pending: {} })
-  useUi.setState({ connect: false, invite: false, renaming: null, flash: null, newWorkspace: false })
+  useUi.setState({ connect: false, invite: false, renaming: null, flash: null, newWorkspace: false, transfer: null })
   stopReplica()
   closeWorkspace()
 }
