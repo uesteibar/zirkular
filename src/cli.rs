@@ -12,6 +12,7 @@ use crate::access;
 use crate::apply::{apply, apply_to};
 use crate::auth;
 use crate::error::{Error, Result};
+use crate::events::WorkspaceStanding;
 use crate::model::{Actor, Command, Kind, Member};
 use crate::store::{SqliteStore, Store};
 
@@ -89,10 +90,19 @@ enum Cmd {
         json: bool,
     },
     /// End an account, human or agent: it leaves every workspace, and its sessions, tokens and
-    /// devices stop working. Refused while it is the only owner of a workspace.
+    /// devices stop working. Refused while it is the only owner of a workspace: make another
+    /// human an owner there, or delete the workspace, first.
     EndAccount {
         /// The member's id or email.
         member: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a workspace, with the personal projects in it. Refused while it has shared projects.
+    /// For ten minutes one of its owners can still restore it.
+    DeleteWorkspace {
+        /// The slug of the workspace.
+        slug: String,
         #[arg(long)]
         json: bool,
     },
@@ -148,6 +158,7 @@ pub fn run(cli: Cli) -> Result<()> {
         } => invite(&home, url, workspace.as_deref(), json),
         Cmd::ConnectCode { workspace, json } => connect_code(&home, workspace.as_deref(), json),
         Cmd::EndAccount { member, json } => end_account(&home, &member, json),
+        Cmd::DeleteWorkspace { slug, json } => delete_workspace(&home, &slug, json),
         Cmd::User {
             command: UserCmd::Create(args),
         } => user_create(&home, &args),
@@ -364,7 +375,8 @@ fn user_create(home: &Path, args: &UserCreate) -> Result<()> {
     let role = Some(args.role.clone());
     let password_hash = auth::hash_password(&password)?;
     let first = store.members()?.iter().all(|m| m.kind != Kind::Human);
-    let command = if args.workspace.is_some() || first {
+    let takes_the_first = first && !store.workspaces()?.is_empty();
+    let command = if args.workspace.is_some() || takes_the_first {
         Command::JoinHuman {
             name,
             email,
@@ -419,6 +431,26 @@ fn end_account(home: &Path, member: &str, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&member)?);
     } else {
         println!("ended the account of {} ({})", member.name, member.id);
+    }
+    Ok(())
+}
+
+fn delete_workspace(home: &Path, slug: &str, json: bool) -> Result<()> {
+    let store = open_existing(home)?;
+    let events = apply_to(&store, &Actor::System, Some(slug), Command::DeleteWorkspace)?;
+    let event = &events[0];
+    let WorkspaceStanding { id, name, slug, .. } = serde_json::from_value(event.payload.clone())?;
+    if json {
+        let out = serde_json::json!({
+            "id": id,
+            "name": name,
+            "slug": slug,
+            "deleted_at": event.at,
+        });
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!("deleted the workspace {name} ({slug})");
+        println!("an owner of it can restore it for 10 minutes");
     }
     Ok(())
 }

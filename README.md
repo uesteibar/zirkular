@@ -42,7 +42,7 @@ just build                                     # web app, then the binary with i
 - 👥 Invite more people with `zirkular invite` or **Members → Invite human**. With several workspaces, `--workspace <slug>` says which one.
 - 🏠 Everyone who gets an account also gets a workspace of their own, next to the one that invited them. `zirkular user create --workspace <slug>` puts a person in that one and makes no other.
 - 📝 Sign-up is by invite. `ZIRKULAR_OPEN_SIGNUP=1` in the environment of `serve` lets anyone make an account, with a workspace of their own and no email verification: [docs/deploy.md](docs/deploy.md#open-sign-up).
-- 🚪 `zirkular end-account <id or email>` ends an account for good, in every workspace.
+- 🚪 `zirkular end-account <id or email>` ends an account for good, in every workspace. If they are the last owner of one, make someone else an owner there, or delete it first with `zirkular delete-workspace <slug>`.
 - 🩺 `zirkular doctor` checks the data directory and the database.
 
 Running it as a systemd service with health checks and rollback: [docs/deploy.md](docs/deploy.md).

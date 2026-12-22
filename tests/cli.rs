@@ -238,6 +238,42 @@ fn the_operator_ends_an_account_by_id_or_email_and_never_the_last_owners() {
 }
 
 #[test]
+fn the_operator_deletes_a_persons_own_workspace_and_then_ends_their_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    zirkular(home, &["init"], None);
+    create_user(home, "Ana", &[]);
+    create_user(home, "Bo", &[]);
+    let refused = zirkular(home, &["end-account", "bo@example.com"], None);
+    assert_eq!(refused.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("Bo (bo)"), "{said}");
+
+    let deleted = answer(home, &["delete-workspace", "bo"], None);
+    assert_eq!(deleted["slug"], "bo");
+    assert!(deleted["deleted_at"].is_i64(), "{deleted}");
+    let ended = answer(home, &["end-account", "bo@example.com"], None);
+    assert!(ended["revoked_at"].is_i64(), "{ended}");
+
+    let again = zirkular(home, &["delete-workspace", "bo"], None);
+    assert_eq!(again.status.code(), Some(1));
+}
+
+#[test]
+fn without_a_workspace_left_the_first_human_gets_one_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    zirkular(home, &["init"], None);
+    answer(home, &["delete-workspace", "zirkular"], None);
+    let ana = create_user(home, "Ana", &[]);
+    let store = zirkular::store::SqliteStore::open(&home.join("zirkular.db")).unwrap();
+    let mine = store.workspaces_of(ana["id"].as_str().unwrap()).unwrap();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].slug, "ana");
+    assert_eq!(mine[0].role.as_str(), "owner");
+}
+
+#[test]
 fn the_operator_names_the_workspace_a_code_or_a_user_is_for() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
