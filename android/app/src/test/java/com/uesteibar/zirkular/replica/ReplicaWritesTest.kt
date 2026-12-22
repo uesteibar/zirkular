@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.api.NewIssue
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.session.StoredSession
@@ -13,10 +14,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import com.uesteibar.zirkular.api.ZkJson
 import mockwebserver3.MockResponse
@@ -29,6 +34,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReplicaWritesTest {
@@ -297,6 +304,53 @@ class ReplicaWritesTest {
         prior.complete(WriteResult.Ok(Unit, emptyList()))
         assertTrue(reopen.await() is WriteResult.Ok)
         assertEquals(1, server.requestCount)
+    }
+
+    /** What the replica shows while a write is on its way, and the body it sends. */
+    private suspend fun TestScope.inFlight(of: Issue, write: suspend ReplicaWrites.() -> WriteResult<*>): Pair<Replica, JsonObject> {
+        val store = makeStore(backgroundScope, baseReplica().copy(issues = mapOf(of.key to of)), Channel(Channel.UNLIMITED))
+        store.start(session)
+        runCurrent()
+        val writing = async { ReplicaWrites(store, ZirkularApi(OkHttpClient())).write() }
+        runCurrent()
+        val shown = store.state.value.view
+        server.enqueue(MockResponse.Builder().code(400).body("{}").build())
+        writing.await()
+        return shown to Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
+    }
+
+    private fun Issue.due() = listOf(dueDate, dueTime, dueTz, dueAt)
+
+    private val madrid = ZoneId.of("Europe/Madrid")
+    private val timed = issue.copy(dueDate = "2026-12-24", dueTime = "15:00", dueTz = madrid.id, dueAt = localMoment("2026-12-24", "15:00", madrid))
+
+    @Test
+    fun `a due time shows its moment before the server answers, and is sent with its day and zone`() = runTest {
+        val newYork = ZoneId.of("America/New_York")
+        val (shown, sent) = inFlight(timed) { updateIssue("ZIR-1", dueWrite(Due("2026-12-23", "20:30"), hadTime = true, newYork)) }
+        assertEquals(
+            listOf("2026-12-23", "20:30", newYork.id, Instant.parse("2026-12-24T01:30:00Z").toEpochMilli()),
+            shown.issues.getValue("ZIR-1").due(),
+        )
+        assertEquals(Json.parseToJsonElement("""{"due_date":"2026-12-23","due_time":"20:30","due_tz":"America/New_York"}"""), sent)
+    }
+
+    @Test
+    fun `taking the time off keeps the day, and taking the day off clears it all`() = runTest {
+        val (dayOnly, sentDay) = inFlight(timed) { updateIssue("ZIR-1", dueWrite(Due("2026-12-24"), hadTime = true, madrid)) }
+        assertEquals(listOf("2026-12-24", null, null, null), dayOnly.issues.getValue("ZIR-1").due())
+        assertEquals(Json.parseToJsonElement("""{"due_date":"2026-12-24","due_time":null}"""), sentDay)
+
+        val (none, sentNone) = inFlight(timed) { updateIssue("ZIR-1", dueWrite(null, hadTime = true, madrid)) }
+        assertEquals(listOf(null, null, null, null), none.issues.getValue("ZIR-1").due())
+        assertEquals(Json.parseToJsonElement("""{"due_date":null}"""), sentNone)
+    }
+
+    @Test
+    fun `a new issue shows its due time before the server answers`() = runTest {
+        val body = NewIssue(title = "Call", projectId = "p_1", dueDate = "2026-12-24", dueTime = "15:00", dueTz = madrid.id)
+        val (shown, _) = inFlight(issue) { createIssue(body) }
+        assertEquals(timed.due(), shown.issues.getValue("ZIR-2").due())
     }
 
     @Test

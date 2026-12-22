@@ -39,12 +39,14 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -112,6 +114,9 @@ class ReplicaWrites(
                 put("status", status)
                 input.assigneeId?.let { put("assignee_id", it) }
                 input.dueDate?.let { put("due_date", it) }
+                input.dueTime?.let { put("due_time", it) }
+                input.dueTz?.let { put("due_tz", it) }
+                dueMoment(input.dueDate, input.dueTime, input.dueTz)?.let { put("due_at", it) }
                 input.complexity?.let { put("complexity", it) }
                 input.labels?.let { list -> put("labels", JsonArray(list.map(::JsonPrimitive))) }
                 put("rank", rank)
@@ -128,7 +133,7 @@ class ReplicaWrites(
     }
 
     /**
-     * Patches an issue optimistically (`title`, `description`, `status`, `assignee`, `epic`, `due_date`, `complexity`, `labels`, `pull_requests`, links).
+     * Patches an issue optimistically (`title`, `description`, `status`, `assignee`, `epic`, the due date, `complexity`, `labels`, `pull_requests`, links).
      * With [after], the change shows at once but is sent only once that earlier write lands, and is dropped if it was refused.
      */
     suspend fun updateIssue(key: String, patch: IssuePatch, after: (suspend () -> WriteResult<*>)? = null): WriteResult<Unit> {
@@ -752,7 +757,7 @@ class ReplicaWrites(
         patch.status?.takeIf { it != issue.status }?.let { put("status", change(issue.status, it)) }
         patch.assigneeId?.takeIf { it.value != issue.assigneeId }?.let { put("assignee", change(issue.assigneeId, it.value)) }
         patch.epicId?.takeIf { it.value != issue.epicId }?.let { put("epic", change(issue.epicId, it.value)) }
-        patch.dueDate?.takeIf { it.value != issue.dueDate }?.let { put("due_date", change(issue.dueDate, it.value)) }
+        dueDelta(issue, patch)
         patch.complexity?.takeIf { it.value != issue.complexity }?.let { put("complexity", change(issue.complexity, it.value)) }
         patch.labels?.takeIf { it != issue.labels }?.let {
             put("labels", changeList(issue.labels, it))
@@ -763,9 +768,28 @@ class ReplicaWrites(
         }
     }
 
-    private fun change(from: String?, to: String?): JsonObject = buildJsonObject {
-        put("from", from?.let(::JsonPrimitive) ?: JsonNull)
-        put("to", to?.let(::JsonPrimitive) ?: JsonNull)
+    /** The due date as the server will have it after [patch]: a time goes with its day, and its moment follows both. */
+    private fun JsonObjectBuilder.dueDelta(issue: Issue, patch: IssuePatch) {
+        val day = if (patch.dueDate != null) patch.dueDate.value else issue.dueDate
+        val time = (if (patch.dueTime != null) patch.dueTime.value else issue.dueTime).takeIf { day != null }
+        val zone = (if (patch.dueTz != null) patch.dueTz.value else issue.dueTz).takeIf { time != null }
+        val at = dueMoment(day, time, zone)
+        if (day != issue.dueDate) put("due_date", change(issue.dueDate, day))
+        if (time != issue.dueTime) put("due_time", change(issue.dueTime, time))
+        if (zone != issue.dueTz) put("due_tz", change(issue.dueTz, zone))
+        if (at != issue.dueAt) put("due_at", change(issue.dueAt, at))
+    }
+
+    private fun dueMoment(day: String?, time: String?, zone: String?): Long? =
+        if (day != null && time != null && zone != null) localMoment(day, time, ZoneId.of(zone)) else null
+
+    private fun change(from: String?, to: String?): JsonObject = change(JsonPrimitive(from), JsonPrimitive(to))
+
+    private fun change(from: Long?, to: Long?): JsonObject = change(JsonPrimitive(from), JsonPrimitive(to))
+
+    private fun change(from: JsonPrimitive, to: JsonPrimitive): JsonObject = buildJsonObject {
+        put("from", from)
+        put("to", to)
     }
 
     private fun changeList(from: List<String>, to: List<String>): JsonObject = buildJsonObject {

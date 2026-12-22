@@ -216,7 +216,10 @@ data class IssuePatch(
     val status: String? = null,
     val assigneeId: SetTo? = null,
     val epicId: SetTo? = null,
+    /** `due_date` without a time in the patch keeps the time the issue has; clearing it clears the time and the zone too. */
     val dueDate: SetTo? = null,
+    val dueTime: SetTo? = null,
+    val dueTz: SetTo? = null,
     val complexity: SetTo? = null,
     val labels: List<String>? = null,
     val pullRequests: PullRequestsPatch? = null,
@@ -232,6 +235,8 @@ data class IssuePatch(
         assigneeId?.let { put("assignee_id", it.value?.let(::JsonPrimitive) ?: JsonNull) }
         epicId?.let { put("epic_id", it.value?.let(::JsonPrimitive) ?: JsonNull) }
         dueDate?.let { put("due_date", it.value?.let(::JsonPrimitive) ?: JsonNull) }
+        dueTime?.let { put("due_time", it.value?.let(::JsonPrimitive) ?: JsonNull) }
+        dueTz?.let { put("due_tz", it.value?.let(::JsonPrimitive) ?: JsonNull) }
         complexity?.let { put("complexity", it.value?.let(::JsonPrimitive) ?: JsonNull) }
         labels?.let { list -> put("labels", JsonArray(list.map(::JsonPrimitive))) }
         pullRequests?.let { pr ->
@@ -277,6 +282,8 @@ data class NewIssue(
     @SerialName("assignee_id") val assigneeId: String? = null,
     @SerialName("epic_id") val epicId: String? = null,
     @SerialName("due_date") val dueDate: String? = null,
+    @SerialName("due_time") val dueTime: String? = null,
+    @SerialName("due_tz") val dueTz: String? = null,
     val complexity: String? = null,
     val labels: List<String>? = null,
     val files: List<String>? = null,
