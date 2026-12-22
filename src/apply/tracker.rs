@@ -124,6 +124,9 @@ fn due_time(value: &str) -> Result<String> {
     )))
 }
 
+/// The zone database's name for a clock nobody has set: no place is in it.
+const UNSET_ZONE: &str = "Factory";
+
 /// An IANA time zone, in the spelling of the zone database: a phone reads
 /// only that one.
 fn due_tz(value: &str) -> Result<String> {
@@ -131,6 +134,7 @@ fn due_tz(value: &str) -> Result<String> {
         .ok()
         .filter(|zone| !zone.is_unknown())
         .and_then(|zone| zone.iana_name().map(str::to_string))
+        .filter(|name| name != UNSET_ZONE)
         .ok_or_else(|| {
             Error::Unprocessable(format!(
                 "due_tz {value:?} is not a time zone: give an IANA name, such as \

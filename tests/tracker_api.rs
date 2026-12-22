@@ -1414,6 +1414,7 @@ async fn a_refused_due_time_teaches_the_fix_and_changes_nothing() {
         ("ZIR-3", json!({"due_tz": "Madrid"}), MADRID),
         ("ZIR-3", json!({"due_tz": "+01:00"}), MADRID),
         ("ZIR-3", json!({"due_tz": "Etc/Unknown"}), MADRID),
+        ("ZIR-3", json!({"due_tz": "Factory"}), MADRID),
         ("ZIR-3", json!({"due_date": "9999-12-31"}), "due_date"),
     ] {
         let mut body = write.clone();
