@@ -1,6 +1,6 @@
 /* the Inbox: one row per issue, newest first, and the issue page beside it */
-.nb-row{position:relative;padding:12px 14px 12px 20px;color:inherit;user-select:none}
-.nb-dot{position:absolute;left:8px;top:23px;width:6px;height:6px;border-radius:50%;background:var(--ink);transition:opacity .18s,transform .22s var(--ease)}
+.nb-row{position:relative;padding:12px 16px;color:inherit;user-select:none}
+.nb-dot{position:absolute;left:5px;top:23px;width:6px;height:6px;border-radius:50%;background:var(--ink);transition:opacity .18s,transform .22s var(--ease)}
 .nb-row.read .nb-dot{opacity:0;transform:scale(.3)}
 .nb-body{min-width:0}
 .nb-l1{display:flex;align-items:center;gap:5px;height:20px;min-width:0;font-size:var(--fs-sm);color:var(--t3)}
@@ -41,7 +41,7 @@
 .for-you-desc .desc{max-width:none}
 
 @media (max-width:760px){
-  .nb-row{padding:13px 14px 13px 20px}
+  .nb-row{padding:13px 16px}
   .nb-row .nb-dot{top:24px}
   .issue.pane .issue-inner{padding:18px 16px 32px}
 }
