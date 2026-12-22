@@ -54,6 +54,11 @@ class PulseRulesTest {
         for ((picks, query) in cases) assertEquals("$picks", query, pulseQuery(picks, data, "UTC"))
     }
 
+    @Test fun `every pick is asked for while the data is not here yet`() {
+        val picks = PulsePicks(projects = listOf("p1"), members = listOf("m1"))
+        assertEquals(PulseQuery("24h", "UTC", listOf("p1"), listOf("m1")), pulseQuery(picks, PulseKnown(emptySet(), emptySet()), "UTC"))
+    }
+
     @Test fun `an open menu keeps every row where it was, with its new count, and adds what is new at the end`() {
         fun choice(id: String, finished: Int = 0) = PulseChoice(id, id, finished)
         assertEquals(

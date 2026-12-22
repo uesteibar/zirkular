@@ -88,8 +88,9 @@ class PulseStore(
     fun follow(connection: Flow<ConnectionState>, events: Flow<List<LogEvent>>) {
         scope.launch {
             connection.distinctUntilChanged().collect {
-                val isOffline = _state.value.trouble == PulseTrouble.Offline
-                if (it == ConnectionState.Offline && !isOffline || it == ConnectionState.Live && isOffline) refresh()
+                val trouble = _state.value.trouble
+                val lost = it == ConnectionState.Offline && trouble != PulseTrouble.Offline
+                if (lost || it == ConnectionState.Live && trouble != null) refresh()
             }
         }
         scope.launch { events.collect { if (it.isNotEmpty()) refreshSoon() } }

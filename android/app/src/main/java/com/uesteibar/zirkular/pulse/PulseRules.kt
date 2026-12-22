@@ -39,8 +39,11 @@ fun toggled(picked: List<String>, id: String): List<String> = if (id in picked) 
 fun only(picked: List<String>, id: String): List<String> = if (picked == listOf(id)) emptyList() else listOf(id)
 
 /** What to ask for. Picks that are gone are left out, as the server refuses an id it does not know. */
-fun pulseQuery(picks: PulsePicks, data: PulseKnown, tz: String) =
-    PulseQuery(picks.period, tz, known(picks.projects, data.projects), known(picks.members, data.members))
+fun pulseQuery(picks: PulsePicks, data: PulseKnown, tz: String): PulseQuery {
+    // Every workspace has members: without any, the data is not here yet, and no pick is known to be gone.
+    if (data.members.isEmpty()) return PulseQuery(picks.period, tz, picks.projects, picks.members)
+    return PulseQuery(picks.period, tz, known(picks.projects, data.projects), known(picks.members, data.members))
+}
 
 /** The rows of an open menu. A new answer changes their counts and can add rows, but moves and removes none under the finger. */
 fun menuChoices(before: List<PulseChoice>, now: List<PulseChoice>): List<PulseChoice> {
