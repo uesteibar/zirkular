@@ -9,6 +9,9 @@ use crate::events::{self, IssueMoved};
 use crate::model::{Event, IssueId, Kind, Member};
 use crate::store::{Feed, IssueFilter, RequestFilter, Snapshot, Viewer};
 
+/// The fields of `issue.moved` that an issue's history keeps.
+const MOVED_IN_HISTORY: [&str; 2] = ["from", "root"];
+
 /// The member (`?2`) was involved in the event's issue at the event.
 const INVOLVED: &str = "EXISTS (SELECT 1 FROM involvement i
                          WHERE i.issue_id = e.issue_id AND i.member_id = ?2
@@ -43,6 +46,13 @@ pub fn history(conn: &Connection, issue: &IssueId) -> Result<Vec<Event>> {
     if !brought.is_empty() {
         history.extend(brought);
         history.sort_by_key(|e| e.seq);
+    }
+    // A history is read, not applied, and `comments` and `requests` already say
+    // what the move brought: of the move itself it only tells where from.
+    for event in history.iter_mut().filter(|e| e.kind == events::ISSUE_MOVED) {
+        if let Some(payload) = event.payload.as_object_mut() {
+            payload.retain(|field, _| MOVED_IN_HISTORY.contains(&field.as_str()));
+        }
     }
     Ok(history)
 }

@@ -531,6 +531,10 @@ mod tests {
                 (events::ISSUE_MOVED, t.ana.as_str(), NOW, new),
             ]
         );
+        assert_eq!(
+            history[2].payload,
+            serde_json::json!({ "from": t.issue, "root": t.issue })
+        );
     }
 
     fn create(t: &Team, project_id: &str, title: &str) -> String {
