@@ -79,6 +79,7 @@ fun WorkspaceSettingsScreen(
     val writeRefused = state.writeRefusedReason
     val canChange = workspace.isOwned && writeRefused == null
     var editing by remember { mutableStateOf(false) }
+    var addressFirst by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Member?>(null) }
     val humans = activeMembers(state.view, Member.KIND_HUMAN)
@@ -100,9 +101,12 @@ fun WorkspaceSettingsScreen(
             item(key = "title") { ZkPageTitle("Workspace settings") }
             item(key = "general") {
                 ZkSectionHeader("General")
-                val edit = { editing = true }.takeIf { canChange }
-                ZkRow("Name", trailing = { Setting(workspace.name, edit != null) }, onClick = edit)
-                ZkRow("Address", trailing = { Setting("$host/${workspace.slug}", edit != null) }, onClick = edit)
+                fun edit(address: Boolean): (() -> Unit)? = {
+                    addressFirst = address
+                    editing = true
+                }.takeIf { canChange }
+                ZkRow("Name", trailing = { Setting(workspace.name, canChange) }, onClick = edit(address = false))
+                ZkRow("Address", trailing = { Setting("$host/${workspace.slug}", canChange) }, onClick = edit(address = true))
                 if (workspace.isOwned) {
                     ZkWriteDisabledNote(writeRefused, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
                 } else {
@@ -158,6 +162,7 @@ fun WorkspaceSettingsScreen(
         scope = writeScope,
         onSubmit = { name, slug -> actions.save(workspace, name, slug) },
         onDismiss = { editing = false },
+        addressFirst = addressFirst,
     )
     AskFirst(
         about = workspace.takeIf { deleting },
@@ -168,9 +173,9 @@ fun WorkspaceSettingsScreen(
                 1 -> "You and 1 other member lose it at once"
                 else -> "You and $others others lose it at once"
             }
-            "$lost, with the personal projects in it. You can undo it for ten minutes."
+            "$lost, with the personal projects in it. Right after, you can still undo it."
         },
-        confirmLabel = { "Delete workspace" },
+        confirmLabel = { "Delete" },
         scope = writeScope,
         act = actions::delete,
         onDone = { deleting = false },

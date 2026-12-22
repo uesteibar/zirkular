@@ -28,7 +28,7 @@ fun RemoveMemberSheet(
                     "To come back, ${it.short} needs a new ${if (it.isAgent) "connect code" else "invite"}."
             }
         },
-        confirmLabel = { if (it.id == meId) "Leave workspace" else "Remove ${it.short}" },
+        confirmLabel = { if (it.id == meId) "Leave" else "Remove" },
         scope = scope,
         act = { if (it.id == meId) actions.leave(workspace, it) else actions.remove(workspace, it) },
         onDone = onRemoved,

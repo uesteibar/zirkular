@@ -46,12 +46,13 @@ fun WorkspaceFormSheet(
     /** Answers with the server's refusal, or null once it is done. */
     onSubmit: suspend (name: String, slug: String) -> String?,
     onDismiss: () -> Unit,
+    addressFirst: Boolean = false,
 ) {
     var name by remember(visible) { mutableStateOf(editing?.name.orEmpty()) }
     var typedSlug by remember(visible) { mutableStateOf(editing?.slug) }
     var busy by remember(visible) { mutableStateOf(false) }
     var refusal by remember(visible) { mutableStateOf<String?>(null) }
-    val nameFocus = remember { FocusRequester() }
+    val firstFocus = remember { FocusRequester() }
 
     val slug = typedSlug ?: suggestSlug(name)
     val moved = slug != editing?.slug
@@ -85,7 +86,7 @@ fun WorkspaceFormSheet(
         footer = { ZkButton(action, onClick = ::submit, modifier = Modifier.fillMaxWidth(), enabled = ready, busy = busy) },
     ) {
         LaunchedEffect(visible) {
-            if (visible) runCatching { nameFocus.requestFocus() }
+            if (visible) runCatching { firstFocus.requestFocus() }
         }
         ZkSheetBody {
             ZkWriteDisabledNote(writeRefusedReason, Modifier.padding(bottom = 12.dp))
@@ -98,7 +99,7 @@ fun WorkspaceFormSheet(
                 label = "Name",
                 placeholder = "Workspace name",
                 enabled = canWrite && !busy,
-                focusRequester = nameFocus,
+                focusRequester = firstFocus.takeUnless { addressFirst },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
             )
             Spacer(Modifier.height(16.dp))
@@ -112,6 +113,7 @@ fun WorkspaceFormSheet(
                 placeholder = "my-home",
                 enabled = canWrite && !busy,
                 error = problem,
+                focusRequester = firstFocus.takeIf { addressFirst },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
             )
