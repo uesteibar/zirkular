@@ -231,7 +231,8 @@ pub fn cursor(conn: &Connection) -> Result<i64> {
 }
 
 const ISSUE_COLUMNS: &str =
-    "member_id, issue_id, count, newest_seq, due, showing, shown_at, shown_seq";
+    "member_id, issue_id, count, newest_seq, due, showing, shown_at, shown_seq, \
+     shown_count, shown_workspace, stale";
 
 fn issue_from_row(r: &Row) -> rusqlite::Result<PushIssue> {
     Ok(PushIssue {
@@ -243,6 +244,9 @@ fn issue_from_row(r: &Row) -> rusqlite::Result<PushIssue> {
         showing: r.get(5)?,
         shown_at: r.get(6)?,
         shown_seq: r.get(7)?,
+        shown_count: r.get(8)?,
+        shown_workspace: r.get(9)?,
+        stale: r.get(10)?,
     })
 }
 
@@ -282,12 +286,13 @@ pub fn save(conn: &Connection, rows: &[PushIssue], cursor: i64) -> Result<()> {
             &format!(
                 "INSERT INTO push_issues
                    (member_id, issue_key, issue_id, count, newest_seq, due, showing, shown_at,
-                    shown_seq)
-                 VALUES (?1, {}, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                    shown_seq, shown_count, shown_workspace, stale)
+                 VALUES (?1, {}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT (member_id, issue_id) DO UPDATE SET
                    count = excluded.count, newest_seq = excluded.newest_seq,
                    due = excluded.due, showing = excluded.showing, shown_at = excluded.shown_at,
-                   shown_seq = excluded.shown_seq",
+                   shown_seq = excluded.shown_seq, shown_count = excluded.shown_count,
+                   shown_workspace = excluded.shown_workspace, stale = excluded.stale",
                 super::project::key_once("push_issues")
             ),
             params![
@@ -299,10 +304,52 @@ pub fn save(conn: &Connection, rows: &[PushIssue], cursor: i64) -> Result<()> {
                 row.due,
                 row.showing,
                 row.shown_at,
-                row.shown_seq
+                row.shown_seq,
+                row.shown_count,
+                row.shown_workspace,
+                row.stale
             ],
         )?;
     }
     conn.execute("UPDATE push_cursor SET seq = ?1 WHERE id = 1", [cursor])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod shown_migration_tests {
+    use crate::store::sqlite::{migrate, SqliteStore};
+
+    const SHOWN_VERSION: i64 = 35;
+
+    #[test]
+    fn what_is_up_at_an_upgrade_is_right_unless_its_newest_item_was_never_shown() {
+        let mut conn = SqliteStore::before_version(SHOWN_VERSION);
+        // `right` shows its newest item, `behind` does not, and `down` shows
+        // nothing. The last one's project is deleted.
+        conn.execute_batch(
+            "INSERT INTO workspaces (id, name, slug, created_at) VALUES ('w_h', 'Home', 'home', 1);
+             INSERT INTO projects (id, key, name, created_at, workspace_id)
+               VALUES ('p_1', 'ONE', 'One', 1, 'w_h');
+             INSERT INTO deleted_projects (id, owner_id, agents_restricted, workspace_id)
+               VALUES ('p_2', NULL, 0, 'w_h');
+             INSERT INTO push_issues (member_id, issue_key, issue_id, count, newest_seq, due,
+               showing, shown_at, shown_seq)
+             VALUES ('m_1', 'ONE-1', 'p_1/ONE-1', 2, 7, 0, 1, 5, 7),
+                    ('m_1', 'ONE-2', 'p_1/ONE-2', 1, 3, 0, 1, 5, 4),
+                    ('m_1', 'TWO-1', 'p_2/TWO-1', 1, 9, 0, 0, 5, 8);",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let rows = super::issues_of(&conn, "m_1").unwrap();
+        let got: Vec<(u32, &str, bool)> = rows
+            .iter()
+            .map(|r| (r.shown_count, &*r.shown_workspace, r.stale))
+            .collect();
+        assert_eq!(
+            got,
+            [(2, "home", false), (1, "home", true), (1, "home", false)]
+        );
+    }
 }

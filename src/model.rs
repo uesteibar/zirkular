@@ -1058,6 +1058,12 @@ pub struct PushIssue {
     /// The seq of the newest item in the last `show`: anything newer is not
     /// on their devices yet.
     pub shown_seq: i64,
+    /// How many items the last `show` counted.
+    pub shown_count: u32,
+    /// The slug of the workspace the last `show` named.
+    pub shown_workspace: String,
+    /// What is up no longer says what is open: quiet hours hold the update.
+    pub stale: bool,
 }
 
 impl PushIssue {
@@ -1071,6 +1077,9 @@ impl PushIssue {
             showing: false,
             shown_at: None,
             shown_seq: 0,
+            shown_count: 0,
+            shown_workspace: String::new(),
+            stale: false,
         }
     }
 }

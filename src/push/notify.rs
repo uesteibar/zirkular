@@ -1,16 +1,16 @@
 //! Who gets which push, and when (law 28). The notifier reads the log on from
 //! its cursor. For each human and issue it touches it works out what they
-//! have open there, exactly what their Inbox and Needs you show, and compares
-//! it with what it worked out last time: something new from someone else is a
-//! `show`, nothing left is a `clear`. Quiet hours hold a `show` until their
-//! window ends; a `clear` always goes.
+//! have open there, exactly what their Inbox and Needs you show: something new
+//! from someone else since the last time is a `show`, so is a notification up
+//! that no longer says what is open, and nothing left is a `clear`. Quiet
+//! hours hold a `show` until their window ends; a `clear` always goes.
 
 use std::collections::HashMap;
 
 use serde_json::Value;
 
 use crate::error::Result;
-use crate::events::{self, InboxMarked, ProjectTransferred};
+use crate::events::{self, InboxMarked};
 use crate::model::{
     Event, IssueId, Kind as MemberKind, MemberId, NotificationKind, NotificationSettings, OpenItem,
     OpenItemKind, PushIssue, WorkspaceId,
@@ -40,8 +40,6 @@ struct Touch {
     by_other: bool,
     /// They took an answer back: the request is theirs to answer again.
     reopened: bool,
-    /// Its project went to another workspace: what is up names the old one.
-    moved: bool,
 }
 
 /// Reads the log on from the cursor, releases what quiet hours no longer
@@ -72,18 +70,14 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
             touch(&member, &issue, event.actor != member, reopened);
         }
     }
-    for row in open.iter().filter(|row| row.due) {
+    for row in open.iter().filter(|row| row.due || row.stale) {
         touch(&row.member_id, &row.issue_id, false, false);
     }
-
-    let left = left_workspaces(&events)?;
 
     let mut humans = Humans::new(store);
     let mut out = vec![];
     let mut rows = vec![];
-    for ((member, issue), mut touch) in touched {
-        let from = left.get(issue.project());
-        touch.moved = from.is_some();
+    for ((member, issue), touch) in touched {
         let Some(settings) = humans.settings(&member)? else {
             continue;
         };
@@ -96,14 +90,17 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
             .push_issue(&member, &issue)?
             .unwrap_or_else(|| PushIssue::empty(&member, &issue));
         let held = quiet::holds(&settings.quiet, now);
-        let (row, sent) = settle(&prev, &items, touch, held, now);
+        let workspace = match items.is_empty() {
+            true => String::new(),
+            false => workspace_of(store, &issue)?,
+        };
+        let (row, sent) = settle(&prev, &items, &workspace, touch, held, now);
         let message = match sent {
             None => None,
+            // What is on the device is under the workspace it was shown with:
+            // the project may have left it since.
             Some(Sent::Clear) => Some(Message::Clear {
-                workspace: match from {
-                    Some(from) => slug_of(store, from)?,
-                    None => workspace_of(store, &issue)?,
-                },
+                workspace: prev.shown_workspace.clone(),
                 issue: issue.clone(),
             }),
             Some(Sent::Show { alert }) => Some(Message::Show(shown(
@@ -177,20 +174,6 @@ pub fn up(store: &dyn Store, member: &str, after: Option<i64>, now: i64) -> Resu
         }
     }
     Ok(up)
-}
-
-/// The projects these events transfer, each with the workspace it was in
-/// before them: what is up on a device names that one, and whoever lost the
-/// project is not told where it went.
-fn left_workspaces(events: &[Event]) -> Result<HashMap<String, WorkspaceId>> {
-    let mut left = HashMap::new();
-    for event in events {
-        if event.kind == events::PROJECT_TRANSFERRED {
-            let moved: ProjectTransferred = serde_json::from_value(event.payload.clone())?;
-            left.entry(moved.id).or_insert(moved.from);
-        }
-    }
-    Ok(left)
 }
 
 /// The humans and issues an event may change what is open for: whoever it
@@ -302,12 +285,14 @@ enum Sent {
 ///
 /// Something new from someone else is due: it shows now, or when quiet hours
 /// end if it is still open then. Without anything new, a notification already
-/// up is kept true (a count that falls or another workspace updates it too),
-/// and a request they took back comes back, both silently.
+/// up is kept true to what the last `show` said (how many, which is newest,
+/// which workspace), and a request they took back comes back, both silently.
+/// Quiet hours leave such an update `stale`, owed like what is `due`.
 /// Nothing left clears whatever is up, quiet hours or not.
 fn settle(
     prev: &PushIssue,
     items: &[OpenItem],
+    workspace: &str,
     touch: Touch,
     held: bool,
     now: i64,
@@ -317,30 +302,37 @@ fn settle(
         row.count = 0;
         row.newest_seq = 0;
         row.due = false;
+        row.stale = false;
         row.showing = false;
         return (row, prev.showing.then_some(Sent::Clear));
     };
     let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
     let grew = count > prev.count || newest.seq > prev.newest_seq;
-    let changed = grew || touch.moved || newest.seq != prev.newest_seq || count != prev.count;
     row.count = count;
     row.newest_seq = newest.seq;
     let unseen = items.iter().any(|item| item.seq > prev.shown_seq);
     row.due = (prev.due || (grew && touch.by_other)) && unseen;
+    let differs = count != prev.shown_count
+        || newest.seq != prev.shown_seq
+        || workspace != prev.shown_workspace;
+    row.stale = prev.showing && differs && from_others(prev, items);
     if held {
         return (row, None);
     }
     let alert = if row.due {
         prev.shown_at.is_none_or(|at| now - at >= ALERT_GAP_MS)
-    } else if ((changed && prev.showing) || (grew && touch.reopened)) && from_others(prev, items) {
+    } else if row.stale || (!prev.showing && grew && touch.reopened && from_others(prev, items)) {
         false
     } else {
         return (row, None);
     };
     row.due = false;
+    row.stale = false;
     row.showing = true;
     row.shown_at = Some(now);
     row.shown_seq = newest.seq;
+    row.shown_count = count;
+    row.shown_workspace = workspace.to_string();
     (row, Some(Sent::Show { alert }))
 }
 
@@ -1091,6 +1083,162 @@ mod tests {
         );
         assert_eq!(at_eight, [expected]);
         assert_eq!(after, []);
+    }
+
+    /// Two requests up, then `answered` of them answered during the night.
+    /// What goes out when it ends, and the request still pending.
+    fn answered_overnight(answered: usize) -> (Vec<Show>, String) {
+        let team = Team::new();
+        nights_off(&team, &team.ana);
+        let ids = [
+            ask(&team, &team.ana, "Which name?", T0),
+            ask(&team, &team.ana, "And the colour?", T0),
+        ];
+        sent(&team, madrid("2026-12-22T21:00"));
+        answer(&team, &team.ana, &ids[answered], T0);
+        assert_eq!(sent(&team, madrid("2026-12-22T23:30")), []);
+
+        let at_eight = shows(&team, madrid("2026-12-23T08:00"));
+
+        assert_eq!(sent(&team, madrid("2026-12-23T08:01")), [], "only once");
+        (at_eight, ids[1 - answered].clone())
+    }
+
+    #[test]
+    fn a_count_that_fell_during_quiet_hours_is_updated_silently_when_they_end() {
+        let (out, left) = answered_overnight(0);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].count, out[0].alert), (1, false));
+        assert_eq!(out[0].open, Open::Request(left));
+    }
+
+    #[test]
+    fn a_newest_request_closed_during_quiet_hours_no_longer_takes_the_tap() {
+        let (out, left) = answered_overnight(1);
+
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].count, out[0].alert), (1, false));
+        assert_eq!(out[0].open, Open::Request(left));
+    }
+
+    #[test]
+    fn what_came_back_to_what_is_up_during_quiet_hours_is_not_sent_again() {
+        let team = Team::new();
+        nights_off(&team, &team.ana);
+        let id = ask(&team, &team.ana, "Which name?", T0);
+        ask(&team, &team.ana, "And the colour?", T0);
+        sent(&team, madrid("2026-12-22T21:00"));
+        answer(&team, &team.ana, &id, T0);
+        sent(&team, madrid("2026-12-22T23:30"));
+        let ana = Actor::Member(team.ana.clone());
+        team.run(&ana, Command::ReopenRequest { id }, T0).unwrap();
+        sent(&team, madrid("2026-12-22T23:45"));
+
+        assert_eq!(sent(&team, madrid("2026-12-23T08:00")), []);
+    }
+
+    #[test]
+    fn taking_back_an_answer_in_the_same_turn_sends_nothing_for_what_is_still_up() {
+        let team = Team::new();
+        ask(&team, &team.ana, "Which name?", T0);
+        let id = ask(&team, &team.ana, "And the colour?", T0);
+        nights_off(&team, &team.ana);
+        sent(&team, madrid("2026-12-22T21:00"));
+        answer(&team, &team.ana, &id, T0);
+        sent(&team, madrid("2026-12-22T23:30"));
+        let ana = Actor::Member(team.ana.clone());
+        team.run(&ana, Command::ReopenRequest { id }, T0).unwrap();
+
+        assert_eq!(sent(&team, madrid("2026-12-23T08:00")), []);
+    }
+
+    #[test]
+    fn turning_quiet_hours_off_or_moving_the_window_updates_what_is_out_of_date() {
+        let off = QuietPatch {
+            enabled: Some(false),
+            ..QuietPatch::default()
+        };
+        let moved = QuietPatch {
+            from: Some("01:00".into()),
+            ..QuietPatch::default()
+        };
+        for quiet in [off, moved] {
+            let team = Team::new();
+            nights_off(&team, &team.ana);
+            let id = ask(&team, &team.ana, "Which name?", T0);
+            ask(&team, &team.ana, "And the colour?", T0);
+            sent(&team, madrid("2026-12-22T21:00"));
+            answer(&team, &team.ana, &id, T0);
+            sent(&team, madrid("2026-12-22T23:30"));
+            let patch = NotificationsPatch {
+                quiet: Some(quiet.clone()),
+                ..NotificationsPatch::default()
+            };
+            set(&team, &team.ana, patch, T0);
+
+            let out = shows(&team, madrid("2026-12-22T23:45"));
+
+            let got: Vec<(usize, bool)> = out.iter().map(|s| (s.count, s.alert)).collect();
+            assert_eq!(got, [(1, false)], "{quiet:?}");
+        }
+    }
+
+    /// Ana's mention up, then the project moved to another workspace while
+    /// her quiet hours hold.
+    fn moved_overnight() -> Team {
+        let team = Team::new();
+        nights_off(&team, &team.ana);
+        let create = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: HOME.into(),
+        };
+        team.run(&team.human(), create, T0).unwrap();
+        comment(&team, &team.bot, &mention(&team.ana), None, T0);
+        sent(&team, madrid("2026-12-22T21:00"));
+        let transfer = Command::TransferProject {
+            project: "TST".into(),
+            to: HOME.into(),
+        };
+        team.run_in(&team.human(), FIRST_SLUG, transfer, T0)
+            .unwrap();
+        assert_eq!(sent(&team, madrid("2026-12-22T23:30")), []);
+        team
+    }
+
+    #[test]
+    fn a_project_moved_during_quiet_hours_moves_what_is_up_when_they_end() {
+        let team = moved_overnight();
+
+        let out = shows(&team, madrid("2026-12-23T08:00"));
+
+        let got: Vec<(&str, usize, bool)> = out
+            .iter()
+            .map(|s| (&*s.workspace, s.count, s.alert))
+            .collect();
+        assert_eq!(got, [(HOME, 1, false)]);
+    }
+
+    #[test]
+    fn a_clear_after_an_unsent_move_names_the_workspace_on_the_device() {
+        let team = moved_overnight();
+        let head = team.store.head_seq().unwrap();
+        let read = Command::MarkInbox {
+            marks: vec![InboxMark::asked("TST-1", head, 0)],
+        };
+        team.run_in(&Actor::Member(team.ana.clone()), HOME, read, T0)
+            .unwrap();
+
+        let out = sent(&team, madrid("2026-12-22T23:45"));
+
+        let got: Vec<&str> = out
+            .iter()
+            .map(|o| match &o.message {
+                Message::Clear { workspace, .. } => &**workspace,
+                Message::Show(show) => panic!("nothing is open: {show:?}"),
+            })
+            .collect();
+        assert_eq!(got, [FIRST_SLUG]);
     }
 
     #[test]
