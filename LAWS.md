@@ -351,9 +351,11 @@ same and have no property test.
     issue under a key never used, and the old key is deleted with no redirect.
     Its sub-issues move with it. It keeps what it had (title, description,
     status, assignee, labels, due date and time, complexity, pull requests,
-    pause, comments, files, requests, creator and creation time), but not its
-    history, epic, claim or recurrence, links to issues that stay behind, or an
-    assignee or pending request of someone who cannot use the target. An issue
+    pause, comments, files, closed requests, creator and creation time), but
+    not its history, epic, claim or recurrence, links to issues that stay
+    behind, or an assignee who cannot use the target. No pending request moves:
+    the move withdraws every one, whoever asked and whoever was asked, and no
+    answer is taken back where who asked cannot see the issue. An issue
     with an active claim does not move, its sub-issues' claims count too, and a
     move is not undone while a copy has one; this holds for everyone, the
     holder included. Nothing that came with it is new: no Inbox row, no push.

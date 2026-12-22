@@ -16,8 +16,8 @@ use crate::model::{
 };
 use crate::store::Tx;
 
-/// Why a request to someone who cannot use the target project is withdrawn.
-const MOVED: &str = "the issue moved to a project they cannot see";
+/// Why a move withdraws a pending request.
+const MOVED: &str = "the issue moved to another project";
 
 /// What a move takes and what it leaves behind, for whoever moves: it names
 /// both projects, so it goes to nobody else.
@@ -42,7 +42,7 @@ pub struct Removed {
     pub epics: Vec<LeftEpic>,
     pub links: Vec<IssueLink>,
     pub assignees: Vec<LeftAssignee>,
-    /// Pending requests to people who cannot use the target project.
+    /// The pending requests: a move withdraws every one.
     pub requests: Vec<LeftRequest>,
 }
 
@@ -161,7 +161,7 @@ pub(super) fn move_to_project(
             ..tracker::deletion(tx, &slice.issue)?
         };
         let id = slice.issue.id();
-        events.extend(leave_outsiders(tx, who, now, &target, slice)?);
+        events.extend(leave_behind(tx, who, now, &target, slice)?);
         events.push(who.event_on(now, events::ISSUE_DELETED, Some(&id), &gone)?);
     }
     for ((slice, rank), number) in going.into_iter().zip(ranks).zip(target.next_number..) {
@@ -311,10 +311,11 @@ fn unheld(tx: &mut dyn Tx, who: &Who, now: i64, ids: &[IssueId], stopped: Stoppe
     Ok(())
 }
 
-/// Takes out of `slice` what is for someone who cannot use `target`: an
-/// assignee, and the requests still pending to them. Those are withdrawn where
-/// they are, so that who asked hears of it.
-fn leave_outsiders(
+/// Takes out of `slice` what does not move: an assignee who cannot use
+/// `target`, and every request still pending, whoever asked and whoever was
+/// asked, since who asked may not see where the issue goes. Those are withdrawn
+/// where they are, so that who asked hears of it.
+fn leave_behind(
     tx: &mut dyn Tx,
     who: &Who,
     now: i64,
@@ -330,8 +331,7 @@ fn leave_outsiders(
     let mut events = vec![];
     let mut kept = vec![];
     for request in std::mem::take(&mut slice.requests) {
-        let pending = request.row.state == RequestState::Pending;
-        if !pending || usable_by(tx, target, &request.row.to)? {
+        if request.row.state != RequestState::Pending {
             kept.push(request);
             continue;
         }
@@ -348,7 +348,7 @@ fn leave_outsiders(
     Ok(events)
 }
 
-fn usable_by(tx: &mut dyn Tx, project: &Project, member: &str) -> Result<bool> {
+pub(super) fn usable_by(tx: &mut dyn Tx, project: &Project, member: &str) -> Result<bool> {
     let active = tx.member(member)?.is_some_and(|m| m.revoked_at.is_none());
     Ok(active && member_sees(tx, project, member)?)
 }
@@ -446,7 +446,7 @@ mod tests {
     use crate::model::{
         Actor, AnswerDraft, Block, BlockValue, Command, Comment, Issue, IssueDraft, IssueLink,
         IssuePatch, LinkKind, LinkRef, Mention, Project, RecurrenceDraft, Relation, Request,
-        Resolution, Status,
+        Status,
     };
     use crate::store::Store;
     use serde_json::json;
@@ -589,11 +589,24 @@ mod tests {
         payload_id(&events[0])
     }
 
+    fn answer(t: &Team, id: &str, at: i64) {
+        let approval = BlockValue::Approval {
+            approved: true,
+            note: None,
+        };
+        let answer = Command::AnswerRequest {
+            id: id.into(),
+            answer: AnswerDraft::value("approval", approval),
+        };
+        t.run(&t.human(), answer, at).unwrap();
+    }
+
     #[test]
     fn its_history_keeps_who_said_what_and_when_without_new_events() {
         let (t, _) = team();
         comment(&t, &t.issue, "Found the cause");
-        ask(&t, &t.issue, &t.ana, "Which one");
+        let id = ask(&t, &t.issue, &t.ana, "Which one");
+        answer(&t, &id, T0 + 3);
         let events = t.run(&t.human(), move_to(&t.issue, "OTH"), NOW).unwrap();
         assert_eq!(events.len(), 2);
 
@@ -793,7 +806,6 @@ mod tests {
         };
         update(&t, &t.issue, patch);
         let to_bo = ask(&t, &t.issue, &t.bo, "For Bo");
-        let to_ana = ask(&t, &t.issue, &t.ana, "For Ana");
         let mine = personal(&t, &t.ana).key;
 
         let events = t.run(&t.human(), move_to("TST-1", &mine), NOW).unwrap();
@@ -812,12 +824,60 @@ mod tests {
         let snapshot = t.store.snapshot().unwrap();
         let moved = snapshot.issues.iter().find(|i| i.key == new_key);
         assert_eq!(moved.unwrap().assignee_id, None);
-        let requests: Vec<(String, String)> = snapshot
-            .requests
-            .into_iter()
-            .map(|r| (r.id, r.issue_key))
+        assert_eq!(snapshot.requests, []);
+    }
+
+    #[test]
+    fn no_pending_request_moves_and_answered_ones_do() {
+        let (t, _) = team();
+        let answered = ask(&t, &t.issue, &t.ana, "Answered");
+        answer(&t, &answered, T0 + 3);
+        ask(&t, &t.issue, &t.ana, "For who can see it there");
+
+        let events = t.run(&t.human(), move_to("TST-1", "OTH"), NOW).unwrap();
+
+        let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            [
+                events::REQUEST_RESOLVED,
+                events::ISSUE_DELETED,
+                events::ISSUE_MOVED
+            ]
+        );
+        assert_eq!(
+            events[0].payload["reason"],
+            "the issue moved to another project"
+        );
+        let requests = t.store.snapshot().unwrap().requests;
+        let kept: Vec<(&str, &str)> = requests
+            .iter()
+            .map(|r| (r.id.as_str(), r.issue_key.as_str()))
             .collect();
-        assert_eq!(requests, [(to_ana, new_key)]);
+        assert_eq!(kept, [(answered.as_str(), "OTH-1")]);
+    }
+
+    #[test]
+    fn an_answer_is_not_taken_back_where_who_asked_cannot_see() {
+        let (t, _) = team();
+        let id = ask(&t, &t.issue, &t.ana, "For Ana");
+        answer(&t, &id, NOW);
+        let mine = personal(&t, &t.ana).key;
+        t.run(&t.human(), move_to("TST-1", &mine), NOW + 1).unwrap();
+        let reopen = || Command::ReopenRequest { id: id.clone() };
+
+        let (code, message) = refused(&t, &t.human(), reopen(), NOW + 2);
+
+        assert_eq!(code, "conflict");
+        assert_eq!(
+            message,
+            "who asked cannot see the project this issue is in, so the answer cannot be taken \
+             back: nobody would read the next one. Write it in a comment"
+        );
+
+        // Where they can, it still is.
+        t.run(&t.human(), restore("TST-1"), NOW + 3).unwrap();
+        t.run(&t.human(), reopen(), NOW + 4).unwrap();
     }
 
     #[test]
@@ -857,39 +917,22 @@ mod tests {
     }
 
     #[test]
-    fn who_asked_still_hears_the_answer_to_a_request_that_moved() {
+    fn who_asked_hears_of_the_withdrawal_also_when_they_cannot_follow() {
         let (t, _) = team();
-        let answered = ask(&t, &t.issue, &t.ana, "For Ana");
-        let resolved = ask(&t, &t.issue, &t.bo, "For Bo");
+        ask(&t, &t.issue, &t.ana, "For Ana");
         let before = t.store.feed(&t.bot, 0, 100).unwrap().next;
+        let mine = personal(&t, &t.ana).key;
 
-        t.run(&t.human(), move_to("TST-1", "OTH"), NOW).unwrap();
-        let approval = BlockValue::Approval {
-            approved: true,
-            note: None,
-        };
-        let answer = Command::AnswerRequest {
-            id: answered,
-            answer: AnswerDraft::value("approval", approval),
-        };
-        t.run(&t.human(), answer, NOW + 1).unwrap();
-        let resolve = Command::ResolveRequest {
-            id: resolved,
-            resolution: Resolution::Withdrawn { reason: None },
-        };
-        t.run(&t.agent(), resolve, NOW + 2).unwrap();
+        t.run(&t.human(), move_to("TST-1", &mine), NOW).unwrap();
 
-        let heard = |kind: &str, key: &str| (kind.to_string(), key.to_string());
+        let heard = |kind: &str| (kind.to_string(), "TST-1".to_string());
         assert_eq!(
             told(&t, &t.bot, before),
             [
-                heard(events::ISSUE_DELETED, "TST-1"),
-                heard(events::ISSUE_MOVED, "OTH-1"),
-                heard(events::REQUEST_ANSWERED, "OTH-1"),
+                heard(events::REQUEST_RESOLVED),
+                heard(events::ISSUE_DELETED)
             ]
         );
-        assert!(told(&t, &t.bo, before).contains(&heard(events::REQUEST_RESOLVED, "OTH-1")));
-        assert_eq!(told(&t, &t.scout, before), []);
     }
 
     fn restore(key: &str) -> Command {

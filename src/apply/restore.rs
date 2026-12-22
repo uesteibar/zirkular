@@ -355,6 +355,18 @@ pub(super) fn reopen_request(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
             "an answer can be taken back for ten minutes".into(),
         ));
     }
+    // A move can take the answered request where who asked cannot follow.
+    let issue = tx.issue(&request.issue_id)?;
+    if let Some(issue) = issue {
+        let project = super::tracker::find_project(tx, &issue.project_id)?;
+        if !super::relocate::usable_by(tx, &project, &request.from)? {
+            return Err(Error::Conflict(
+                "who asked cannot see the project this issue is in, so the answer cannot be \
+                 taken back: nobody would read the next one. Write it in a comment"
+                    .into(),
+            ));
+        }
+    }
     let payload = RequestReopened { id: request.id };
     Ok(Decision {
         events: vec![who.event_on(

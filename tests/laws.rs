@@ -2964,6 +2964,11 @@ proptest! {
             .filter(|e| e.kind == events::ISSUE_MOVED)
             .map(|e| e.at)
             .collect();
+        for moved in events.iter().filter(|e| e.kind == events::ISSUE_MOVED) {
+            for came in moved.payload["requests"].as_array().into_iter().flatten() {
+                prop_assert!(came["state"] != "pending", "a pending request moved: {came}");
+            }
+        }
         let mut moved_away: BTreeSet<&IssueId> = BTreeSet::new();
         let closing = events.iter().filter(|e| {
             [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED, events::REQUEST_REOPENED,

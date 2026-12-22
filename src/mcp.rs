@@ -643,9 +643,10 @@ struct MoveIssueArgs {
     /// Send it with `key` alone. Refused while it or a sub-issue is claimed, by you too:
     /// `release_issue`, move, then `claim_issue` the new key. Each becomes a new issue with a new
     /// key and the old key stops working: from then on use the keys in `moved.issues`. Links to
-    /// issues that stay, the epic, and assignees or pending requests of members who cannot use that
-    /// project are removed (`moved.removed`). `restore_issue` with an old key undoes it within ten
-    /// minutes, for whoever moved it.
+    /// issues that stay, the epic, assignees who cannot use that project and every pending request
+    /// are removed (`moved.removed`): the requests are withdrawn, so ask again on the new key if you
+    /// still need an answer. `restore_issue` with an old key undoes it within ten minutes, for
+    /// whoever moved it.
     project: Option<String>,
 }
 
