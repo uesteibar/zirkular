@@ -3,7 +3,6 @@ package com.uesteibar.zirkular.replica
 import com.uesteibar.zirkular.api.ZkJson
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -21,67 +20,83 @@ class ReplicaCacheTest {
         return fromSnapshot(snapshot)
     }
 
+    private val home = ReplicaKey("http://example.test", "m1", "w_home")
+
+    private fun files(dir: File) = dir.list().orEmpty().toList()
+
     @Test fun missingFileReturnsNull() = runTest {
         val cache = FileReplicaCache(temp.newFolder("cache"))
-        assertNull(cache.load("http://example.test", "m1"))
+        assertNull(cache.load(home))
     }
 
-    @Test fun savesAndLoadsReplicaForMatchingKey() = runTest {
+    @Test fun savesAndLoadsTheReplicaOfEachWorkspace() = runTest {
         val dir = temp.newFolder("cache")
         val cache = FileReplicaCache(dir)
         val replica = sampleReplica()
+        val work = home.copy(workspaceId = "w_work")
 
-        cache.save("http://example.test", "m1", replica)
+        cache.save(home, replica)
+        cache.save(work, Replica(seq = 7))
 
-        assertEquals(replica, cache.load("http://example.test", "m1"))
-        assertFalse(File(dir, "replica-cache.json.tmp").exists())
+        assertEquals(replica, cache.load(home))
+        assertEquals(Replica(seq = 7), cache.load(work))
+        assertEquals("one file each, no temp file left", 2, files(dir).size)
     }
 
-    @Test fun differentMemberDropsCacheAndReturnsNull() = runTest {
-        val dir = temp.newFolder("cache")
-        val cache = FileReplicaCache(dir)
-        cache.save("http://example.test", "m1", sampleReplica())
+    @Test fun anotherAccountStartsEmptyAndLeavesNothingOfTheOneBefore() = runTest {
+        val others = mapOf(
+            "another member" to home.copy(memberId = "m2"),
+            "another server" to home.copy(server = "http://two.example.test"),
+        )
+        for ((what, other) in others) {
+            val dir = temp.newFolder()
+            val cache = FileReplicaCache(dir)
+            cache.save(home, sampleReplica())
+            cache.save(home.copy(workspaceId = "w_work"), sampleReplica())
 
-        assertNull(cache.load("http://example.test", "m2"))
-        assertFalse(File(dir, "replica-cache.json").exists())
+            assertNull(what, cache.load(other))
+            assertEquals(what, emptyList<String>(), files(dir))
+        }
     }
 
-    @Test fun differentServerDropsCacheAndReturnsNull() = runTest {
+    @Test fun theFileFromBeforeWorkspacesIsRemoved() = runTest {
         val dir = temp.newFolder("cache")
-        val cache = FileReplicaCache(dir)
-        cache.save("http://one.example.test", "m1", sampleReplica())
+        File(dir, "replica-cache.json").writeText("{}")
 
-        assertNull(cache.load("http://two.example.test", "m1"))
-        assertFalse(File(dir, "replica-cache.json").exists())
+        assertNull(FileReplicaCache(dir).load(home))
+        assertEquals(emptyList<String>(), files(dir))
     }
 
     @Test fun differentSchemaVersionDropsCacheAndReturnsNull() = runTest {
         val dir = temp.newFolder("cache")
-        val v1 = FileReplicaCache(dir, schemaVersion = 1)
-        val v2 = FileReplicaCache(dir, schemaVersion = 2)
-        v1.save("http://example.test", "m1", sampleReplica())
+        FileReplicaCache(dir, schemaVersion = 1).save(home, sampleReplica())
 
-        assertNull(v2.load("http://example.test", "m1"))
-        assertFalse(File(dir, "replica-cache.json").exists())
+        assertNull(FileReplicaCache(dir, schemaVersion = 2).load(home))
+        assertEquals(emptyList<String>(), files(dir))
     }
 
     @Test fun corruptFileIsDroppedAndReturnsNull() = runTest {
         val dir = temp.newFolder("cache")
-        File(dir, "replica-cache.json").writeText("{not valid json")
         val cache = FileReplicaCache(dir)
+        cache.save(home, sampleReplica())
+        File(dir, files(dir).single()).writeText("{not valid json")
 
-        assertNull(cache.load("http://example.test", "m1"))
-        assertFalse(File(dir, "replica-cache.json").exists())
+        assertNull(cache.load(home))
+        assertEquals(emptyList<String>(), files(dir))
     }
 
-    @Test fun clearRemovesStoredCache() = runTest {
+    @Test fun droppingOneWorkspaceKeepsTheOthersAndClearRemovesThemAll() = runTest {
         val dir = temp.newFolder("cache")
         val cache = FileReplicaCache(dir)
-        cache.save("http://example.test", "m1", sampleReplica())
+        val work = home.copy(workspaceId = "w_work")
+        cache.save(home, sampleReplica())
+        cache.save(work, Replica(seq = 7))
+
+        cache.drop(home)
+        assertNull(cache.load(home))
+        assertEquals(Replica(seq = 7), cache.load(work))
 
         cache.clear()
-
-        assertFalse(File(dir, "replica-cache.json").exists())
-        assertNull(cache.load("http://example.test", "m1"))
+        assertEquals(emptyList<String>(), files(dir))
     }
 }

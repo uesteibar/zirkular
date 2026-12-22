@@ -12,6 +12,7 @@ import com.uesteibar.zirkular.replica.LogEvent
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaBackend
 import com.uesteibar.zirkular.replica.ReplicaCache
+import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.Snapshot
 import com.uesteibar.zirkular.replica.StreamItem
@@ -142,8 +143,9 @@ class MentionsLogicTest {
                 streamFlow.onStart { emit(StreamItem.Opened) }
         }
         val cache = object : ReplicaCache {
-            override suspend fun load(server: String, memberId: String): Replica? = null
-            override suspend fun save(server: String, memberId: String, replica: Replica) = Unit
+            override suspend fun load(key: ReplicaKey): Replica? = null
+            override suspend fun save(key: ReplicaKey, replica: Replica) = Unit
+            override suspend fun drop(key: ReplicaKey) = Unit
             override suspend fun clear() = Unit
         }
         val replicaBackend = object : ReplicaBackend {

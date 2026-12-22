@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -110,6 +111,8 @@ data class Overlay(
 
 /** Snapshot of everything screens and the debug view observe from [ReplicaStore]. */
 data class ReplicaState(
+    /** Whose replica this is, so nothing still running for the workspace before can write into it. */
+    val key: ReplicaKey? = null,
     val ready: Boolean = false,
     /** Confirmed server state in log order. */
     val base: Replica = Replica.EMPTY,
@@ -173,6 +176,8 @@ private class ForceSnapshotException(val failedSeq: Long?) : CancellationExcepti
  * - Starts from [ReplicaCache] immediately when valid, else fetches `GET /api/snapshot`.
  * - Follows `GET /api/sync?after=<seq>` with exponential backoff (1 s → 15 s, reset on open).
  * - Unknown event kinds, malformed frames, or reducer failures drop the cache and take a fresh snapshot.
+ * - The stream carries every workspace of the member; [route] keeps the open one's events, and tells
+ *   [onAccountChanged] when where the member is, or as what, may have changed.
  * - Pauses the stream in the background (flushing any pending save) and resumes with `after=` on return.
  * - Exposes [catchUp] for manual retries and future push/background wake (ZIR-90).
  */
@@ -191,14 +196,21 @@ class ReplicaStore(
     private val heldSettleMs: Long? = HELD_SETTLE_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onLog: (String) -> Unit = {},
+    /** Asks the server again which workspaces the member is in; the answer comes back through [start]. */
+    private val onAccountChanged: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(ReplicaState())
     val state: StateFlow<ReplicaState> = _state.asStateFlow()
 
     private val _logEvents = MutableSharedFlow<List<LogEvent>>(extraBufferCapacity = 64)
 
-    /** Confirmed batches as they arrive from the log (for screens like Inbox that watch events beside the replica). */
+    /** Confirmed batches of the open workspace as they arrive from the log (for screens like Inbox that watch events beside the replica). */
     val logEvents: SharedFlow<List<LogEvent>> = _logEvents.asSharedFlow()
+
+    private val _allEvents = MutableSharedFlow<List<LogEvent>>(extraBufferCapacity = 64)
+
+    /** The same with every workspace's events in it. */
+    val allEvents: SharedFlow<List<LogEvent>> = _allEvents.asSharedFlow()
 
     private val control = MutableStateFlow(SyncControl(foreground = initialForeground))
     private val saveMutex = Mutex()
@@ -208,11 +220,16 @@ class ReplicaStore(
     private var dirtySave = false
 
     @Volatile
-    private var loadedSessionKey: String? = null
+    private var loadedKey: ReplicaKey? = null
+
+    /** What the stream has said about the workspaces since [start], ahead of the session's own list. */
+    @Volatile
+    private var place: Place? = null
 
     init {
         scope.launch {
-            control.collectLatest { ctrl ->
+            // A session that only learnt something (a new slug, another role) goes on with the same stream.
+            control.distinctUntilChangedBy { it.copy(session = null) }.collectLatest { ctrl ->
                 runSyncLoop(ctrl)
             }
         }
@@ -224,20 +241,23 @@ class ReplicaStore(
     /** Current credentials, or null while signed out. */
     fun activeCredentials(): Credentials? = control.value.session?.credentials
 
-    /** Starts syncing for [session]. Calling again for the same session is a no-op. */
+    /**
+     * Starts syncing the workspace that is open in [session]. For the one already followed it only takes
+     * over what changed about it; for another, the replica left behind is saved and this one starts empty.
+     */
     fun start(session: StoredSession) {
         val current = control.value.session
-        if (current != null &&
-            current.server == session.server &&
-            current.token == session.token &&
-            current.member.id == session.member.id
-        ) {
+        if (current != null && current.token == session.token && current.replicaKey == session.replicaKey) {
+            place = session.place()
+            control.update { it.copy(session = session) }
             return
         }
-        cancelPendingSave()
-        loadedSessionKey = null
+        saveLeftBehind(session)
+        loadedKey = null
+        place = session.place()
         val simulated = control.value.simulatedOffline
         _state.value = ReplicaState(
+            key = session.replicaKey,
             connection = if (simulated) ConnectionState.Offline else ConnectionState.Connecting,
             lastError = if (simulated) SIMULATED_OFFLINE_ERROR else null,
             simulatedOffline = simulated,
@@ -254,7 +274,7 @@ class ReplicaStore(
     /** Stops syncing and clears in-memory state (leaving cache on disk). */
     fun stop() {
         cancelPendingSave()
-        loadedSessionKey = null
+        loadedKey = null
         control.update { it.copy(session = null, skipCacheOnce = false, generation = it.generation + 1) }
         _state.value = ReplicaState(simulatedOffline = control.value.simulatedOffline)
     }
@@ -281,9 +301,10 @@ class ReplicaStore(
         cache.clear()
         val session = control.value.session
         val simulated = control.value.simulatedOffline
-        loadedSessionKey = session?.let(::sessionKey)
+        loadedKey = session?.replicaKey
         _state.update {
             ReplicaState(
+                key = session?.replicaKey,
                 connection = if (simulated || session == null) ConnectionState.Offline else ConnectionState.Connecting,
                 lastError = if (simulated) SIMULATED_OFFLINE_ERROR else null,
                 simulatedOffline = simulated,
@@ -356,11 +377,11 @@ class ReplicaStore(
 
     /** Fetches an issue's history (`GET /api/issues/{key}`) and folds it into the replica. */
     suspend fun loadHistory(key: String): Boolean {
-        val creds = activeCredentials() ?: return false
+        val session = activeSession() ?: return false
         if (control.value.simulatedOffline) return false
         return try {
-            val history = backend.issueHistory(creds, key)
-            updateBase { mergeHistory(it, key, history) }
+            val history = backend.issueHistory(session.credentials, key)
+            updateBase(session.replicaKey) { mergeHistory(it, key, history) }
             true
         } catch (e: CancellationException) {
             throw e
@@ -447,6 +468,8 @@ class ReplicaStore(
     ): WriteResult<T> {
         val refusal = writeRefusal()
         if (refusal != null) return WriteResult.Refused(refusal, offline = true)
+        // Taken now, not after [first]: the Undo of a write belongs to the workspace the write was made in.
+        val creds = activeCredentials() ?: return WriteResult.Refused("Not signed in", offline = false)
         val id = overlayIds.incrementAndGet()
         val staged = Overlay(id, local.map { it.copy(seq = LOCAL_SEQ) }, confirmedSeq = null)
         if (staged.events.isNotEmpty()) updateOverlays { it + staged }
@@ -458,11 +481,6 @@ class ReplicaStore(
         if (prior is WriteResult.Refused) {
             dropStaged()
             return prior
-        }
-        val creds = activeCredentials()
-        if (creds == null) {
-            dropStaged()
-            return WriteResult.Refused("Not signed in", offline = false)
         }
         return try {
             val outcome = send(creds)
@@ -525,17 +543,17 @@ class ReplicaStore(
 
     private suspend fun runSyncLoop(ctrl: SyncControl) {
         val session = ctrl.session ?: return
-        val key = sessionKey(session)
+        val key = session.replicaKey
 
-        // Hydrate from cache once per session unless dropCache() explicitly asked for a fresh snapshot.
-        if (loadedSessionKey != key && !ctrl.skipCacheOnce) {
+        // Hydrate from cache once per workspace unless dropCache() explicitly asked for a fresh snapshot.
+        if (loadedKey != key && !ctrl.skipCacheOnce) {
             val start = clock()
-            val cached = cache.load(session.server, session.member.id)
+            val cached = cache.load(key)
             val elapsed = (clock() - start).coerceAtLeast(0)
-            loadedSessionKey = key
+            loadedKey = key
             if (cached != null) {
                 onLog("hydrate=cache ms=$elapsed seq=${cached.seq} issues=${cached.issues.size} comments=${cached.comments.values.sumOf { it.size }}")
-                _state.update { s ->
+                updateIf(key) { s ->
                     val settled = settle(cached, s.overlays)
                     s.copy(
                         ready = true,
@@ -550,7 +568,7 @@ class ReplicaStore(
         }
 
         if (ctrl.simulatedOffline) {
-            _state.update {
+            updateIf(key) {
                 it.copy(
                     connection = ConnectionState.Offline,
                     lastError = SIMULATED_OFFLINE_ERROR,
@@ -563,31 +581,30 @@ class ReplicaStore(
         if (!ctrl.foreground) {
             // Stream is paused while backgrounded; keep existing data visible for instant resume.
             if (_state.value.connection == ConnectionState.Live || _state.value.connection == ConnectionState.Connecting) {
-                _state.update { it.copy(connection = ConnectionState.Offline) }
+                updateIf(key) { it.copy(connection = ConnectionState.Offline) }
             }
             return
         }
 
         var backoff = retryMinMs
         var firstAttempt = true
-        val creds = session.credentials
 
         while (coroutineContext.isActive) {
             if (!_state.value.ready) {
                 if (firstAttempt) {
-                    _state.update { it.copy(connection = ConnectionState.Connecting, lastError = null) }
+                    updateIf(key) { it.copy(connection = ConnectionState.Connecting, lastError = null) }
                 }
-                when (val outcome = fetchAndApplySnapshot(creds, isInitial = _state.value.lastStartSource == null)) {
+                when (val outcome = fetchAndApplySnapshot(session, isInitial = _state.value.lastStartSource == null)) {
                     SnapshotOutcome.Ok -> {
                         backoff = retryMinMs
                     }
                     is SnapshotOutcome.Unauthorized -> {
-                        _state.update { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
+                        updateIf(key) { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
                         return
                     }
                     is SnapshotOutcome.Failed -> {
                         firstAttempt = false
-                        _state.update { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
+                        updateIf(key) { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
                         delay(backoff)
                         backoff = nextBackoff(backoff)
                         continue
@@ -596,7 +613,7 @@ class ReplicaStore(
             }
 
             if (firstAttempt) {
-                _state.update { it.copy(connection = ConnectionState.Connecting, lastError = null) }
+                updateIf(key) { it.copy(connection = ConnectionState.Connecting, lastError = null) }
             }
 
             var wasLive = false
@@ -610,22 +627,22 @@ class ReplicaStore(
                         settle?.cancel()
                         settle = launch {
                             delay(SETTLE_MS)
-                            _state.update { it.copy(settled = true) }
+                            updateIf(key) { it.copy(settled = true) }
                         }
                     }
                     try {
-                        stream.follow(creds, after = _state.value.base.seq).collect { item ->
+                        stream.follow(session.credentials, after = _state.value.base.seq).collect { item ->
                             when (item) {
                                 StreamItem.Opened -> {
                                     wasLive = true
                                     firstAttempt = false
                                     backoff = retryMinMs
-                                    _state.update { it.copy(connection = ConnectionState.Live, lastError = null, settled = false) }
+                                    updateIf(key) { it.copy(connection = ConnectionState.Live, lastError = null, settled = false) }
                                     awaitQuiet()
                                 }
                                 is StreamItem.Events -> {
                                     if (!_state.value.settled) awaitQuiet()
-                                    applyIncomingBatch(item.events)
+                                    applyIncomingBatch(key, item.events)
                                 }
                                 is StreamItem.Malformed -> {
                                     throw ForceSnapshotException(failedSeq = null)
@@ -642,7 +659,7 @@ class ReplicaStore(
                 forceSnapshot = e
             } catch (e: ApiException) {
                 if (e.unauthorized) {
-                    _state.update { it.copy(connection = ConnectionState.Offline, lastError = e.message) }
+                    updateIf(key) { it.copy(connection = ConnectionState.Offline, lastError = e.message) }
                     return
                 }
                 dropError = e.message
@@ -653,9 +670,9 @@ class ReplicaStore(
             }
 
             if (forceSnapshot != null) {
-                cache.clear()
-                _state.update { it.copy(connection = ConnectionState.Connecting, lastError = null) }
-                when (val outcome = fetchAndApplySnapshot(creds, isInitial = false)) {
+                cache.drop(key)
+                updateIf(key) { it.copy(connection = ConnectionState.Connecting, lastError = null) }
+                when (val outcome = fetchAndApplySnapshot(session, isInitial = false)) {
                     SnapshotOutcome.Ok -> {
                         backoff = retryMinMs
                         val failedSeq = forceSnapshot.failedSeq
@@ -666,12 +683,12 @@ class ReplicaStore(
                         }
                     }
                     is SnapshotOutcome.Unauthorized -> {
-                        _state.update { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
+                        updateIf(key) { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
                         return
                     }
                     is SnapshotOutcome.Failed -> {
                         firstAttempt = false
-                        _state.update { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
+                        updateIf(key) { it.copy(connection = ConnectionState.Offline, lastError = outcome.message) }
                         delay(backoff)
                         backoff = nextBackoff(backoff)
                     }
@@ -680,12 +697,12 @@ class ReplicaStore(
             }
 
             firstAttempt = false
-            _state.update { it.copy(connection = ConnectionState.Offline, lastError = dropError) }
+            updateIf(key) { it.copy(connection = ConnectionState.Offline, lastError = dropError) }
             if (wasLive) {
                 // Ask /api/me after a live drop so a revoked device hits 401 -> Connect without waiting for backoff.
                 scope.launch {
                     try {
-                        backend.me(creds)
+                        backend.me(session.credentials)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Throwable) {
@@ -700,12 +717,12 @@ class ReplicaStore(
 
     private suspend fun catchUpInBackground(session: StoredSession, minSeq: Long?, timeoutMs: Long): Boolean =
         bgCatchUpMutex.withLock {
-            val creds = session.credentials
+            val key = session.replicaKey
             if (!_state.value.ready) {
-                val cached = cache.load(session.server, session.member.id)
+                val cached = cache.load(key)
                 if (cached != null) {
-                    loadedSessionKey = sessionKey(session)
-                    _state.update { s ->
+                    loadedKey = key
+                    updateIf(key) { s ->
                         val settled = settle(cached, s.overlays)
                         s.copy(
                             ready = true,
@@ -716,7 +733,7 @@ class ReplicaStore(
                         )
                     }
                 } else {
-                    when (fetchAndApplySnapshot(creds, isInitial = true)) {
+                    when (fetchAndApplySnapshot(session, isInitial = true)) {
                         SnapshotOutcome.Ok -> Unit
                         else -> return@withLock false
                     }
@@ -742,14 +759,14 @@ class ReplicaStore(
                         }
                     }
                     try {
-                        stream.follow(creds, after = _state.value.base.seq).collect { item ->
+                        stream.follow(session.credentials, after = _state.value.base.seq).collect { item ->
                             when (item) {
                                 StreamItem.Opened -> {
                                     ok = true
                                     resetIdle()
                                 }
                                 is StreamItem.Events -> {
-                                    applyIncomingBatch(item.events)
+                                    applyIncomingBatch(key, item.events)
                                     if (minSeq != null && _state.value.base.seq >= minSeq) {
                                         idleJob?.cancel()
                                         throw CaughtUpIdleException()
@@ -779,8 +796,8 @@ class ReplicaStore(
             }
 
             if (forceSnapshot) {
-                cache.clear()
-                ok = fetchAndApplySnapshot(creds, isInitial = false) is SnapshotOutcome.Ok
+                cache.drop(key)
+                ok = fetchAndApplySnapshot(session, isInitial = false) is SnapshotOutcome.Ok
             }
             flushSaveNow()
             ok && (minSeq == null || _state.value.base.seq >= minSeq)
@@ -794,14 +811,18 @@ class ReplicaStore(
         data class Failed(val message: String) : SnapshotOutcome
     }
 
-    private suspend fun fetchAndApplySnapshot(creds: Credentials, isInitial: Boolean): SnapshotOutcome {
+    private suspend fun fetchAndApplySnapshot(session: StoredSession, isInitial: Boolean): SnapshotOutcome {
         val start = clock()
+        val key = session.replicaKey
+        // The slug may have changed since the loop started.
+        val latest = control.value.session?.takeIf { it.replicaKey == key } ?: session
         return try {
-            val snap = backend.snapshot(creds)
+            val snap = backend.snapshot(latest.credentials)
+            if (key.workspaceId == null && snap.workspaces.isNotEmpty()) onAccountChanged()
             val base = fromSnapshot(snap)
             val elapsed = (clock() - start).coerceAtLeast(0)
             onLog("hydrate=snapshot initial=$isInitial ms=$elapsed seq=${base.seq} issues=${base.issues.size} comments=${base.comments.values.sumOf { it.size }}")
-            _state.update { s ->
+            updateIf(key) { s ->
                 val settled = settle(base, s.overlays)
                 s.copy(
                     ready = true,
@@ -820,6 +841,8 @@ class ReplicaStore(
             if (e.unauthorized) {
                 SnapshotOutcome.Unauthorized(e.message ?: "Unauthorized")
             } else {
+                // The workspace is gone, or the member is no longer in it: the account says where they are now.
+                if (e.status == HTTP_NOT_FOUND) onAccountChanged()
                 SnapshotOutcome.Failed(e.message ?: "Could not load snapshot")
             }
         } catch (e: CancellationException) {
@@ -832,28 +855,37 @@ class ReplicaStore(
     /**
      * Reduces [events] onto [ReplicaState.base]. If any event has an unknown kind or fails reduction
      * (missing required field, serialization mismatch), throws [ForceSnapshotException] without
-     * advancing [ReplicaState.base] so the caller drops the cache and loads a fresh snapshot.
+     * advancing [ReplicaState.base] so the caller drops the cache and loads a fresh snapshot. The same
+     * when [route] says the batch brings what its events do not carry. An event of another workspace
+     * only moves the cursor.
      */
-    private fun applyIncomingBatch(events: List<LogEvent>) {
-        if (events.isEmpty()) return
+    private fun applyIncomingBatch(key: ReplicaKey, events: List<LogEvent>) {
+        val current = _state.value
+        val here = place
+        if (events.isEmpty() || current.key != key || here == null) return
+        _allEvents.tryEmit(events)
         val unknown = events.firstOrNull { !isKnownKind(it.kind) }
         if (unknown != null) throw ForceSnapshotException(failedSeq = unknown.seq)
 
-        val currentBase = _state.value.base
-        val nextBase = try {
-            applyEvents(currentBase, events)
-        } catch (_: Throwable) {
-            throw ForceSnapshotException(failedSeq = events.maxOfOrNull { it.seq })
+        val last = events.maxOf { it.seq }
+        val routed = route(events, here.copy(known = current.base.members.keys))
+        place = routed.place
+        if (routed.accountChanged) onAccountChanged()
+        if (routed.reload) {
+            _logEvents.tryEmit(routed.own)
+            throw ForceSnapshotException(failedSeq = last)
         }
 
-        _state.update { s ->
-            val recomputed = if (s.base === currentBase) nextBase else {
-                try {
-                    applyEvents(s.base, events)
-                } catch (_: Throwable) {
-                    throw ForceSnapshotException(failedSeq = events.maxOfOrNull { it.seq })
-                }
-            }
+        fun reduced(base: Replica): Replica = try {
+            applyEvents(base, routed.own).let { if (last > it.seq) it.copy(seq = last) else it }
+        } catch (_: Throwable) {
+            throw ForceSnapshotException(failedSeq = last)
+        }
+        val currentBase = current.base
+        val nextBase = reduced(currentBase)
+
+        updateIf(key) { s ->
+            val recomputed = if (s.base === currentBase) nextBase else reduced(s.base)
             val settled = settle(recomputed, s.overlays)
             s.copy(
                 base = recomputed,
@@ -862,11 +894,15 @@ class ReplicaStore(
             )
         }
         scheduleSave()
-        _logEvents.tryEmit(events)
+        if (routed.own.isNotEmpty()) _logEvents.tryEmit(routed.own)
     }
 
-    private fun updateBase(transform: (Replica) -> Replica) {
-        _state.update { s ->
+    /** Changes the state unless it has become another workspace's since. */
+    private inline fun updateIf(key: ReplicaKey, transform: (ReplicaState) -> ReplicaState) =
+        _state.update { if (it.key == key) transform(it) else it }
+
+    private fun updateBase(key: ReplicaKey, transform: (Replica) -> Replica) {
+        updateIf(key) { s ->
             val nextBase = transform(s.base)
             val settled = settle(nextBase, s.overlays)
             s.copy(base = nextBase, overlays = settled, view = project(nextBase, settled))
@@ -889,16 +925,27 @@ class ReplicaStore(
         saveJob = null
     }
 
+    /** Keeps what the workspace being left has not written to disk yet, so going back finds it. */
+    private fun saveLeftBehind(next: StoredSession) {
+        val left = _state.value
+        val pending = dirtySave
+        cancelPendingSave()
+        val key = left.key ?: return
+        if (pending && left.ready && key.server == next.server && key.memberId == next.member.id) {
+            scope.launch { cache.save(key, left.base) }
+        }
+    }
+
     /** Persists the current confirmed replica immediately if dirty (called on debounce or backgrounding). */
     suspend fun flushSaveNow() {
         saveMutex.withLock {
             if (!dirtySave) return
-            val session = control.value.session ?: return
             val snapshot = _state.value
+            val key = snapshot.key ?: return
             if (!snapshot.ready) return
             dirtySave = false
             val start = clock()
-            cache.save(session.server, session.member.id, snapshot.base)
+            cache.save(key, snapshot.base)
             val elapsed = (clock() - start).coerceAtLeast(0)
             onLog("cache_save ms=$elapsed seq=${snapshot.base.seq} issues=${snapshot.base.issues.size}")
             _state.update { it.copy(lastSaveMs = elapsed) }
@@ -907,7 +954,9 @@ class ReplicaStore(
 
     private fun nextBackoff(current: Long): Long = (current * 2).coerceAtMost(retryMaxMs)
 
-    private fun sessionKey(session: StoredSession): String = "${session.server}|${session.member.id}"
+    private val StoredSession.replicaKey: ReplicaKey get() = ReplicaKey(server, member.id, workspace?.id)
+
+    private fun StoredSession.place() = Place(open = workspace, all = workspaces, me = member.id)
 
     companion object {
         const val DEFAULT_RETRY_MIN_MS = 1_000L
@@ -920,6 +969,7 @@ class ReplicaStore(
         /** How long a held answer may take to reach the log: the server writes it a few seconds after it is sent. */
         const val HELD_SETTLE_MS = 15_000L
         const val SIMULATED_OFFLINE_ERROR = "Offline (simulated)"
+        private const val HTTP_NOT_FOUND = 404
 
         internal fun settle(base: Replica, overlays: List<Overlay>): List<Overlay> =
             overlays.filter { it.confirmedSeq == null || it.confirmedSeq > base.seq }

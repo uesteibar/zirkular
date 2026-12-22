@@ -27,6 +27,7 @@ object Kind {
     const val PROJECT_UPDATED = "project.updated"
     const val PROJECT_DELETED = "project.deleted"
     const val PROJECT_RESTORED = "project.restored"
+    const val PROJECT_TRANSFERRED = "project.transferred"
     const val PROJECT_AGENT_INVITED = "project.agent_invited"
     const val PROJECT_AGENT_REMOVED = "project.agent_removed"
     const val PROJECT_AGENT_ACCESS = "project.agent_access"
@@ -72,9 +73,23 @@ object Kind {
     const val RECURRENCE_DELETED = "recurrence.deleted"
     const val RECURRENCE_RESTORED = "recurrence.restored"
 
-    val KNOWN: Set<String> = setOf(
+    const val WORKSPACE_CREATED = "workspace.created"
+    const val WORKSPACE_UPDATED = "workspace.updated"
+    const val WORKSPACE_MEMBER_ADDED = "workspace.member_added"
+    const val WORKSPACE_MEMBER_REMOVED = "workspace.member_removed"
+    const val WORKSPACE_ROLE_CHANGED = "workspace.role_changed"
+    const val WORKSPACE_DELETED = "workspace.deleted"
+    const val WORKSPACE_RESTORED = "workspace.restored"
+
+    /** The kinds about a workspace itself. Their payload names it by `id`. */
+    val OF_WORKSPACE: Set<String> = setOf(
+        WORKSPACE_CREATED, WORKSPACE_UPDATED, WORKSPACE_MEMBER_ADDED, WORKSPACE_MEMBER_REMOVED,
+        WORKSPACE_ROLE_CHANGED, WORKSPACE_DELETED, WORKSPACE_RESTORED,
+    )
+
+    val KNOWN: Set<String> = OF_WORKSPACE + setOf(
         MEMBER_JOINED, MEMBER_UPDATED, MEMBER_REVOKED,
-        PROJECT_CREATED, PROJECT_UPDATED, PROJECT_DELETED, PROJECT_RESTORED,
+        PROJECT_CREATED, PROJECT_UPDATED, PROJECT_DELETED, PROJECT_RESTORED, PROJECT_TRANSFERRED,
         PROJECT_AGENT_INVITED, PROJECT_AGENT_REMOVED, PROJECT_AGENT_ACCESS,
         EPIC_CREATED, EPIC_UPDATED, EPIC_DELETED, EPIC_RESTORED,
         LABEL_CREATED,
@@ -96,7 +111,7 @@ fun fromSnapshot(s: Snapshot): Replica = Replica(
     members = s.members.associateBy { it.id },
     projects = s.projects.associateBy { it.id },
     epics = s.epics.associateBy { it.id },
-    labels = s.labels,
+    labels = s.workspaceLabels?.map { it.name }?.distinct() ?: s.labels,
     issues = s.issues.associateBy { it.key },
     requests = s.requests.associateBy { it.id },
     links = s.links,
@@ -138,6 +153,11 @@ private fun reduce(s: Replica, e: LogEvent): Replica {
             val m = s.members[p.text("id")] ?: return s
             s.copy(members = s.members + (m.id to m.copy(revokedAt = e.at)))
         }
+        Kind.WORKSPACE_MEMBER_ADDED, Kind.WORKSPACE_MEMBER_REMOVED -> {
+            val m = s.members[p.text("member")] ?: return s
+            val left = if (e.kind == Kind.WORKSPACE_MEMBER_REMOVED) e.at else null
+            s.copy(members = s.members + (m.id to m.copy(revokedAt = left)))
+        }
         Kind.PROJECT_CREATED -> {
             val owner = p.text("owner_id").orNullIfEmpty()
             val project = Project(
@@ -159,7 +179,8 @@ private fun reduce(s: Replica, e: LogEvent): Replica {
             val nextIcon = if (icon != null) icon.text(TO) else pr.icon
             s.copy(projects = s.projects + (pr.id to pr.copy(name = name?.text(TO) ?: pr.name, icon = nextIcon.orNullIfEmpty())))
         }
-        Kind.PROJECT_DELETED -> projectDeleted(s, p.text("id"))
+        // Only the workspace a project leaves reduces this one: where it arrives takes a snapshot (see [route]).
+        Kind.PROJECT_DELETED, Kind.PROJECT_TRANSFERRED -> projectDeleted(s, p.text("id"))
         Kind.PROJECT_RESTORED -> {
             val was = ZkJson.decodeFromJsonElement(ProjectRestored.serializer(), p)
             val restored = s.copy(
@@ -555,7 +576,7 @@ private const val TO = "to"
 
 private fun String?.orNullIfEmpty(): String? = this?.takeIf { it.isNotEmpty() }
 
-private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+internal fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 private fun JsonObject.obj(name: String): JsonObject? = this[name] as? JsonObject
 

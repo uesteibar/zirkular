@@ -29,6 +29,7 @@ import com.uesteibar.zirkular.widget.TodayWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -67,8 +68,12 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
             scope = scope,
             initialForeground = false,
             onLog = { Log.i("ZkSync", it) },
+            onAccountChanged = { accountChanges.trySend(Unit) },
         )
     }
+
+    /** The stream said the member's workspaces may be others now. Conflated: one question answers a burst. */
+    private val accountChanges = Channel<Unit>(Channel.CONFLATED)
 
     val writes: ReplicaWrites by lazy { ReplicaWrites(replica, sessions.api) }
 
@@ -117,6 +122,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
         push.initFirebase()
         scope.launch { sessions.start() }
+        scope.launch { for (change in accountChanges) sessions.refresh() }
         scope.launch {
             sessions.state.collect { state ->
                 when (state) {

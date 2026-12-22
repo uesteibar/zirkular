@@ -72,8 +72,9 @@ class MembersApiAndWritesTest {
             }
         }
         val cache = object : ReplicaCache {
-            override suspend fun load(server: String, memberId: String): Replica? = initial
-            override suspend fun save(server: String, memberId: String, replica: Replica) = Unit
+            override suspend fun load(key: ReplicaKey): Replica? = initial
+            override suspend fun save(key: ReplicaKey, replica: Replica) = Unit
+            override suspend fun drop(key: ReplicaKey) = Unit
             override suspend fun clear() = Unit
         }
         return ReplicaStore(backend, stream, cache, scope)

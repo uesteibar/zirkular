@@ -339,6 +339,37 @@ class ReducerTest {
     }
 
     @Test
+    fun `someone who leaves the workspace is gone from it, and back when they are let in again`() {
+        val joined = applyEvents(Replica.EMPTY, listOf(forgeJoined()))
+        val id = joined.members.keys.single()
+
+        val left = applyEvent(joined, ev("workspace.member_removed", """{"id":"w_1","member":"$id"}"""))
+        assertNotNull(left.members.getValue(id).revokedAt)
+
+        val back = applyEvent(left, ev("workspace.member_added", """{"id":"w_1","member":"$id","role":"member"}"""))
+        assertNull(back.members.getValue(id).revokedAt)
+    }
+
+    @Test
+    fun `a project taken to another workspace leaves with its issues`() {
+        val here = applyEvents(Replica.EMPTY, listOf(ev("project.created", """{"id":"p1","key":"ZIR","name":"Zirkular"}"""), issueCreated()))
+        assertEquals(setOf("ZIR-1"), here.issues.keys)
+
+        val after = applyEvent(here, ev("project.transferred", """{"id":"p1","from":"w_1","to":"w_2"}"""))
+
+        assertEquals(emptyMap<String, Project>(), after.projects)
+        assertEquals(emptyMap<String, Issue>(), after.issues)
+    }
+
+    @Test
+    fun `labels are those the snapshot places in a workspace, or the plain list of a server without workspaces`() {
+        val placed = Snapshot(seq = 1, labels = listOf("bug", "ops"), workspaceLabels = listOf(WorkspaceLabel("bug", "home")))
+
+        assertEquals(listOf("bug"), fromSnapshot(placed).labels)
+        assertEquals(listOf("bug", "ops"), fromSnapshot(placed.copy(workspaceLabels = null)).labels)
+    }
+
+    @Test
     fun `restores are kinds this build knows`() {
         for (kind in listOf("issue.restored", "epic.restored", "project.restored", "request.reopened")) assertTrue(kind, isKnownKind(kind))
     }

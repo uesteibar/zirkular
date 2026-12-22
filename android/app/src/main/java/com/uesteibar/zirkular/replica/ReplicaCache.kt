@@ -10,28 +10,38 @@ import kotlinx.serialization.Serializable
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
+/** Whose replica it is: one member's, on one server, of one workspace (null before the phone knows which there are). */
+@Serializable
+data class ReplicaKey(val server: String, val memberId: String, val workspaceId: String? = null)
 
 /**
- * Persists the confirmed replica between launches so the app opens with data at once, even offline.
- * Keyed to server + member + [FileReplicaCache.SCHEMA_VERSION]: a mismatch drops the file and starts
- * from a fresh snapshot, so an older build's reducer or another account can never bleed into this one.
+ * Persists the confirmed replica of each workspace between launches, so the app and a switch open with
+ * data at once, even offline. Keyed to [ReplicaKey] + [FileReplicaCache.SCHEMA_VERSION]: a mismatch drops
+ * the file and starts from a fresh snapshot, so an older build's reducer or another account can never
+ * bleed into this one.
  */
 interface ReplicaCache {
-    suspend fun load(server: String, memberId: String): Replica?
-    suspend fun save(server: String, memberId: String, replica: Replica)
+    suspend fun load(key: ReplicaKey): Replica?
+    suspend fun save(key: ReplicaKey, replica: Replica)
+
+    /** Forgets one workspace. */
+    suspend fun drop(key: ReplicaKey)
+
+    /** Forgets them all. */
     suspend fun clear()
 }
 
 @Serializable
 internal data class CachedReplica(
     val schemaVersion: Int,
-    val server: String,
-    val memberId: String,
+    val key: ReplicaKey,
     val replica: Replica,
 )
 
 /**
- * Single serialized JSON file in `noBackupFilesDir`, written atomically via a sibling temp file.
+ * One serialized JSON file per workspace in `noBackupFilesDir`, written atomically via a sibling temp file.
  * Plain JSON over kotlinx.serialization keeps the whole ~2,000-event store (~410 KB) in one read
  * without duplicating the 36-kind reducer into SQLite tables or breaking optimistic overlays.
  */
@@ -41,32 +51,30 @@ class FileReplicaCache(
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ReplicaCache {
     private val lock = Mutex()
-    private val file get() = File(directory, FILE_NAME)
-    private val temp get() = File(directory, TEMP_NAME)
 
-    override suspend fun load(server: String, memberId: String): Replica? = lock.withLock {
+    override suspend fun load(key: ReplicaKey): Replica? = lock.withLock {
         withContext(io) {
+            deleteAll { !it.name.startsWith(accountPrefix(key)) }
+            val file = fileOf(key)
             if (!file.exists()) return@withContext null
             val cached = runCatching {
                 ZkJson.decodeFromString(CachedReplica.serializer(), file.readText())
             }.getOrNull()
-            if (cached == null || cached.schemaVersion != schemaVersion || cached.server != server || cached.memberId != memberId) {
-                deleteFiles()
+            if (cached == null || cached.schemaVersion != schemaVersion || cached.key != key) {
+                file.delete()
                 return@withContext null
             }
             cached.replica
         }
     }
 
-    override suspend fun save(server: String, memberId: String, replica: Replica) = lock.withLock {
+    override suspend fun save(key: ReplicaKey, replica: Replica) = lock.withLock {
         withContext(io) {
+            val file = fileOf(key)
+            val temp = File(directory, file.name + TEMP_SUFFIX)
             runCatching {
                 directory.mkdirs()
-                val text = ZkJson.encodeToString(
-                    CachedReplica.serializer(),
-                    CachedReplica(schemaVersion, server, memberId, replica),
-                )
-                temp.writeText(text)
+                temp.writeText(ZkJson.encodeToString(CachedReplica.serializer(), CachedReplica(schemaVersion, key, replica)))
                 moveAtomically(temp, file)
             }.onFailure {
                 temp.delete()
@@ -75,16 +83,28 @@ class FileReplicaCache(
         }
     }
 
-    override suspend fun clear() = lock.withLock {
+    override suspend fun drop(key: ReplicaKey) = lock.withLock {
         withContext(io) {
-            deleteFiles()
+            fileOf(key).delete()
+            Unit
         }
     }
 
-    private fun deleteFiles() {
-        file.delete()
-        temp.delete()
+    override suspend fun clear() = lock.withLock {
+        withContext(io) { deleteAll { true } }
     }
+
+    private fun deleteAll(which: (File) -> Boolean) {
+        directory.listFiles().orEmpty().filter(which).forEach { it.delete() }
+    }
+
+    /** Hashed: neither the server's address nor an id belongs in a file name. */
+    private fun accountPrefix(key: ReplicaKey) = "replica-${digest("${key.server}|${key.memberId}")}-"
+
+    private fun fileOf(key: ReplicaKey) = File(directory, accountPrefix(key) + digest(key.workspaceId.orEmpty()) + ".json")
+
+    private fun digest(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(DIGEST_BYTES).joinToString("") { "%02x".format(it) }
 
     private fun moveAtomically(from: File, to: File) {
         try {
@@ -96,8 +116,8 @@ class FileReplicaCache(
 
     companion object {
         /** Bump whenever the Android replica representation or reducer semantics change. */
-        const val SCHEMA_VERSION = 2
-        private const val FILE_NAME = "replica-cache.json"
-        private const val TEMP_NAME = "replica-cache.json.tmp"
+        const val SCHEMA_VERSION = 3
+        private const val TEMP_SUFFIX = ".tmp"
+        private const val DIGEST_BYTES = 8
     }
 }

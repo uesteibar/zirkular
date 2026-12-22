@@ -60,10 +60,12 @@ class ReplicaWritesTest {
     fun stop() = server.close()
 
     private class MemoryCache(var saved: Replica? = null) : ReplicaCache {
-        override suspend fun load(server: String, memberId: String): Replica? = saved
-        override suspend fun save(server: String, memberId: String, replica: Replica) {
+        override suspend fun load(key: ReplicaKey): Replica? = saved
+        override suspend fun save(key: ReplicaKey, replica: Replica) {
             saved = replica
         }
+
+        override suspend fun drop(key: ReplicaKey) = clear()
 
         override suspend fun clear() {
             saved = null

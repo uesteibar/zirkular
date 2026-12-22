@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.replica
 
 import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.api.Workspace
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -178,6 +179,8 @@ data class LogEvent(
     val kind: String,
     @SerialName("issue_key") val issueKey: String? = null,
     val payload: JsonElement = JsonNull,
+    /** The slug, as it is now, of the workspace it happened in; null for what is about an account. */
+    val workspace: String? = null,
 ) {
     /** The payload as an object: empty when the event carries none. */
     val fields: JsonObject get() = payload as? JsonObject ?: NO_FIELDS
@@ -273,4 +276,12 @@ data class Snapshot(
     val comments: List<Comment> = emptyList(),
     /** Absent from a server that predates recurring issues. Read-time fields (`next_at`…) are dropped on decode. */
     val recurrences: List<Recurrence> = emptyList(),
+    /** The workspaces the reader is in, all of them even when the snapshot is of one. */
+    val workspaces: List<Workspace> = emptyList(),
+    /** The labels with where each belongs. Absent from a server that predates workspaces: [labels] says it then. */
+    @SerialName("workspace_labels") val workspaceLabels: List<WorkspaceLabel>? = null,
 )
+
+/** A label belongs to one workspace: two may have the same name. */
+@Serializable
+data class WorkspaceLabel(val name: String, val workspace: String)

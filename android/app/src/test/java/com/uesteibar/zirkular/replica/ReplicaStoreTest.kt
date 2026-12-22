@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.UnreachableException
+import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.session.StoredSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,6 +13,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -39,19 +41,31 @@ class ReplicaStoreTest {
     )
 
     private class MemoryCache(initial: Replica? = null) : ReplicaCache {
-        var saved: Replica? = initial
+        val kept = mutableMapOf<String?, Replica>()
         var saveCount = 0
-        var clearCount = 0
+        var dropCount = 0
 
-        override suspend fun load(server: String, memberId: String): Replica? = saved
-        override suspend fun save(server: String, memberId: String, replica: Replica) {
+        /** The copy of the only workspace most of these tests have. */
+        val saved: Replica? get() = kept[null]
+
+        init {
+            initial?.let { kept[null] = it }
+        }
+
+        override suspend fun load(key: ReplicaKey): Replica? = kept[key.workspaceId]
+        override suspend fun save(key: ReplicaKey, replica: Replica) {
             saveCount++
-            saved = replica
+            kept[key.workspaceId] = replica
+        }
+
+        override suspend fun drop(key: ReplicaKey) {
+            dropCount++
+            kept -= key.workspaceId
         }
 
         override suspend fun clear() {
-            clearCount++
-            saved = null
+            dropCount++
+            kept.clear()
         }
     }
 
@@ -61,10 +75,12 @@ class ReplicaStoreTest {
         var historyFn: suspend (String) -> List<LogEvent> = { emptyList() },
     ) : ReplicaBackend {
         var snapshotCalls = 0
+        val snapshotsOf = mutableListOf<String?>()
         var meCalls = 0
 
         override suspend fun snapshot(credentials: Credentials): Snapshot {
             snapshotCalls++
+            snapshotsOf += credentials.workspace
             return snapshotFn()
         }
 
@@ -202,7 +218,7 @@ class ReplicaStoreTest {
         store.start(session)
         runCurrent()
 
-        assertEquals(1, cache.clearCount)
+        assertEquals(1, cache.dropCount)
         assertEquals(1, backend.snapshotCalls)
         assertEquals(1, store.state.value.snapshotCount)
         assertEquals(listOf(10L, 15L), stream.afterArgs)
@@ -228,7 +244,7 @@ class ReplicaStoreTest {
         store.start(session)
         runCurrent()
 
-        assertEquals(1, cache.clearCount)
+        assertEquals(1, cache.dropCount)
         assertEquals(1, backend.snapshotCalls)
         assertEquals(listOf(10L, 12L), stream.afterArgs)
         assertEquals(listOf("recovered"), store.state.value.view.labels)
@@ -350,6 +366,110 @@ class ReplicaStoreTest {
         assertEquals(listOf(6L), bgStream.afterArgs)
     }
 
+    private val home = Workspace(id = "w_home", slug = "home", name = "Home")
+    private val work = Workspace(id = "w_work", slug = "work", name = "Work")
+    private val atHome = session.inWorkspaces(listOf(home, work)).opening(home)
+
+    @Test
+    fun switchingWorkspaceShowsThatWorkspacesReplicaAndKeepsTheOneLeftBehind() = runTest {
+        val cache = MemoryCache()
+        val backend = FakeBackend()
+        backend.snapshotFn = { Snapshot(seq = 10, labels = listOf("in " + backend.snapshotsOf.last())) }
+        val stream = ScriptedStream { _, _, emit ->
+            emit(StreamItem.Opened)
+            awaitCancellation()
+        }
+        val store = ReplicaStore(backend, stream, cache, backgroundScope)
+
+        store.start(atHome)
+        runCurrent()
+        assertEquals(listOf("in home"), store.state.value.view.labels)
+
+        store.start(atHome.opening(work))
+        assertFalse("nothing of the workspace left behind shows", store.state.value.ready)
+        runCurrent()
+        assertEquals(listOf("in work"), store.state.value.view.labels)
+        assertEquals(listOf("in home"), cache.kept["w_home"]?.labels)
+
+        store.start(atHome)
+        runCurrent()
+        assertEquals("the way back is from the cache", listOf("home", "work"), backend.snapshotsOf)
+        assertEquals(listOf("in home"), store.state.value.view.labels)
+    }
+
+    @Test
+    fun aNewSlugForTheOpenWorkspaceChangesWhatCallsNameWithoutStartingOver() = runTest {
+        val stream = ScriptedStream { _, _, emit ->
+            emit(StreamItem.Opened)
+            awaitCancellation()
+        }
+        val store = ReplicaStore(FakeBackend(), stream, MemoryCache(), backgroundScope)
+        store.start(atHome)
+        runCurrent()
+
+        store.start(atHome.inWorkspaces(listOf(home.copy(slug = "house"), work)))
+        runCurrent()
+
+        assertEquals("house", store.activeCredentials()?.workspace)
+        assertEquals(1, stream.attempts)
+        assertTrue(store.state.value.ready)
+    }
+
+    @Test
+    fun anEventOfAnotherWorkspaceOnlyMovesTheCursorAndIsTold() = runTest {
+        val stream = ScriptedStream { _, _, emit ->
+            emit(StreamItem.Opened)
+            emit(StreamItem.Events(listOf(labelEvent(11, "here").copy(workspace = "home"), labelEvent(12, "there").copy(workspace = "work"))))
+            awaitCancellation()
+        }
+        val store = ReplicaStore(FakeBackend(), stream, MemoryCache(), backgroundScope)
+        val own = mutableListOf<Long>()
+        val all = mutableListOf<Long>()
+        backgroundScope.launch { store.logEvents.collect { batch -> own += batch.map { it.seq } } }
+        backgroundScope.launch { store.allEvents.collect { batch -> all += batch.map { it.seq } } }
+
+        store.start(atHome)
+        runCurrent()
+
+        assertEquals(listOf("initial", "here"), store.state.value.view.labels)
+        assertEquals(12L, store.state.value.seq)
+        assertEquals(listOf(11L), own)
+        assertEquals(listOf(11L, 12L), all)
+    }
+
+    @Test
+    fun someoneNewInTheWorkspaceBringsAFreshSnapshotAndTheAccountIsAskedAgain() = runTest {
+        val backend = FakeBackend(snapshotFn = { Snapshot(seq = 12) })
+        val stream = ScriptedStream { attempt, _, emit ->
+            emit(StreamItem.Opened)
+            if (attempt == 1) {
+                val added = buildJsonObject { put("id", "w_home"); put("member", "m_new"); put("role", "member") }
+                emit(StreamItem.Events(listOf(LogEvent(13, 1, ada.id, Kind.WORKSPACE_MEMBER_ADDED, payload = added, workspace = "home"))))
+            }
+            awaitCancellation()
+        }
+        var asked = 0
+        val store = ReplicaStore(backend, stream, MemoryCache(), backgroundScope, onAccountChanged = { asked++ })
+
+        store.start(atHome)
+        runCurrent()
+
+        assertEquals(2, backend.snapshotCalls)
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun aWorkspaceTheServerNoLongerFindsAsksWhereTheMemberIs() = runTest {
+        val backend = FakeBackend(snapshotFn = { throw ApiException(404, "not_found", "workspace home not found") })
+        var asked = 0
+        val store = ReplicaStore(backend, ScriptedStream { _, _, _ -> awaitCancellation() }, MemoryCache(), backgroundScope, onAccountChanged = { asked++ })
+
+        store.start(atHome)
+        runCurrent()
+
+        assertEquals(1, asked)
+    }
+
     @Test
     fun writeWhileTheStreamIsPausedInTheBackgroundGoesToTheServer() = runTest {
         val stream = ScriptedStream { _, _, _ -> awaitCancellation() }
@@ -398,7 +518,7 @@ class ReplicaStoreTest {
 
         store.dropCache()
         runCurrent()
-        assertEquals(1, cache.clearCount)
+        assertEquals(1, cache.dropCount)
         assertEquals(1, backend.snapshotCalls)
         assertEquals(listOf("reloaded"), store.state.value.view.labels)
     }
