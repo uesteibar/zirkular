@@ -470,6 +470,22 @@ mod tests {
         (t, payload_id(&made[0]))
     }
 
+    /// 15:00 in New York on a day the clocks there are on winter time.
+    fn at_three() -> IssuePatch {
+        IssuePatch {
+            due_date: Some(Some("2027-01-15".into())),
+            due_time: Some(Some("15:00".into())),
+            due_tz: Some(Some("America/New_York".into())),
+            ..Default::default()
+        }
+    }
+
+    /// The day, time, zone and moment an issue is due.
+    fn due(t: &Team, key: &str) -> (Option<String>, Option<String>, Option<String>, Option<i64>) {
+        let issue = t.store.issue(&t.store.id_of(key)).unwrap().unwrap();
+        (issue.due_date, issue.due_time, issue.due_tz, issue.due_at)
+    }
+
     fn comment(t: &Team, key: &str, body: &str) {
         t.run(
             &t.agent(),
@@ -511,7 +527,7 @@ mod tests {
                 patch: IssuePatch {
                     description: Some("Why it matters".into()),
                     status: Some(Status::InReview),
-                    ..Default::default()
+                    ..at_three()
                 },
             },
             T0 + 1,
@@ -540,6 +556,15 @@ mod tests {
         assert_eq!(
             (new.creator_id, new.created_at),
             (old.creator_id, old.created_at)
+        );
+        assert_eq!(
+            due(&t, "OTH-1"),
+            (
+                Some("2027-01-15".into()),
+                Some("15:00".into()),
+                Some("America/New_York".into()),
+                Some(1_800_043_200_000)
+            )
         );
         assert_eq!(comments(&t, "OTH-1"), said);
     }
@@ -931,6 +956,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_undo_gives_back_the_time_each_issue_left_with() {
+        let (t, _) = family();
+        update(&t, "TST-1", at_three());
+        update(&t, "TST-2", at_three());
+        let left = due(&t, "TST-1");
+        t.run(&t.human(), move_to("TST-1", "OTH"), NOW).unwrap();
+        assert_eq!(
+            (due(&t, "OTH-1"), due(&t, "OTH-2")),
+            (left.clone(), left.clone())
+        );
+        let later = IssuePatch {
+            due_time: Some(Some("16:30".into())),
+            due_tz: Some(Some("Europe/Madrid".into())),
+            ..Default::default()
+        };
+        update(&t, "OTH-1", later);
+        let no_day = IssuePatch {
+            due_date: Some(None),
+            ..Default::default()
+        };
+        update(&t, "OTH-2", no_day);
+
+        t.run(&t.human(), restore("TST-1"), NOW + 1).unwrap();
+
+        assert_eq!((due(&t, "TST-1"), due(&t, "TST-2")), (left.clone(), left));
+    }
+
     /// Moves `TST-1` into Ana's personal project, lets `meanwhile` happen and
     /// gives what `actor` is told on restoring it, having changed nothing.
     fn refused_undo(meanwhile: impl Fn(&Team, &str), by_bo: bool, at: i64) -> String {
@@ -1201,6 +1254,8 @@ mod tests {
             assignee_id: None,
             epic_id: None,
             due_date: None,
+            due_time: None,
+            due_tz: None,
             complexity: None,
             labels: vec![],
             parent: None,

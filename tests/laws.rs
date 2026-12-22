@@ -692,6 +692,16 @@ fn due_spec() -> impl Strategy<Value = DueSpec> {
     (date, time, tz).prop_map(|(date, time, tz)| DueSpec { date, time, tz })
 }
 
+/// A due date the server takes: a day, half of the time with a time on it.
+fn good_due() -> impl Strategy<Value = DueSpec> {
+    let time = prop::option::of((0..GOOD_TIMES, 0..GOOD_ZONES));
+    (0..GOOD_DATES, time).prop_map(|(date, time)| DueSpec {
+        date: Some(Some(date)),
+        time: time.map(|(time, _)| Some(time)),
+        tz: time.map(|(_, zone)| Some(zone)),
+    })
+}
+
 impl DueSpec {
     fn date(&self) -> Option<Option<String>> {
         self.date.map(|d| d.map(|n| DUE_DATES[n].into()))
@@ -8658,6 +8668,12 @@ enum MoveOp {
         by: usize,
         project: usize,
         under: Option<usize>,
+        due: DueSpec,
+    },
+    Due {
+        by: usize,
+        issue: usize,
+        due: DueSpec,
     },
     Relate {
         by: usize,
@@ -8713,8 +8729,10 @@ fn move_op() -> impl Strategy<Value = MoveOp> {
     let by = 0..3usize;
     let n = 0..6usize;
     prop_oneof![
-        4 => (by.clone(), n.clone(), prop::option::of(n.clone()))
-            .prop_map(|(by, project, under)| MoveOp::Create { by, project, under }),
+        4 => (by.clone(), n.clone(), prop::option::of(n.clone()), good_due())
+            .prop_map(|(by, project, under, due)| MoveOp::Create { by, project, under, due }),
+        2 => (by.clone(), n.clone(), due_spec())
+            .prop_map(|(by, issue, due)| MoveOp::Due { by, issue, due }),
         2 => (by.clone(), n.clone(), n.clone()).prop_map(|(by, a, b)| MoveOp::Relate { by, a, b }),
         2 => (by.clone(), n.clone(), prop::option::of(0..2usize))
             .prop_map(|(by, issue, mention)| MoveOp::Comment { by, issue, mention }),
@@ -8801,6 +8819,7 @@ fn kept_of(world: &Snapshot, key: &str) -> Option<Value> {
         "description": issue.description,
         "status": issue.status,
         "labels": issue.labels,
+        "due": due_of(issue),
         "creator_id": issue.creator_id,
         "created_at": issue.created_at,
         "comments": comments,
@@ -8875,6 +8894,7 @@ impl Movers {
         // Mostly what the actor can see, now and then anything.
         let by = match op {
             MoveOp::Create { by, .. }
+            | MoveOp::Due { by, .. }
             | MoveOp::Relate { by, .. }
             | MoveOp::Comment { by, .. }
             | MoveOp::Ask { by, .. }
@@ -8912,6 +8932,7 @@ impl Movers {
                 by,
                 project: p,
                 under,
+                due,
             } => {
                 let under = under.and_then(issue);
                 let parent = under
@@ -8924,13 +8945,25 @@ impl Movers {
                     status: None,
                     assignee_id: None,
                     epic_id: None,
-                    due_date: None,
+                    due_date: due.date().flatten(),
+                    due_time: due.time().flatten(),
+                    due_tz: due.tz().flatten(),
                     complexity: None,
                     labels: vec!["kept".into()],
                     parent: under,
                     files: vec![],
                 };
                 (*by, Command::CreateIssue(draft))
+            }
+            MoveOp::Due { by, issue: n, due } => {
+                let Some(key) = issue(*n) else { return Ok(()) };
+                let patch = IssuePatch {
+                    due_date: due.date(),
+                    due_time: due.time(),
+                    due_tz: due.tz(),
+                    ..Default::default()
+                };
+                (*by, Command::UpdateIssue { key, patch })
             }
             MoveOp::Relate { by, a, b } => {
                 // One of the same project, when there is another.

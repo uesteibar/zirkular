@@ -178,6 +178,7 @@ describe('restores', () => {
     updated_at: 1_010,
     ...extra,
   })
+  const atThree = { due_date: '2027-01-15', due_time: '15:00', due_tz: 'America/New_York', due_at: 1_800_043_200_000 }
   const request = { id: 'r1', issue_key: 'ZIR-1', from: 'a1', to: 'u1', title: 'Why?', blocks: [{ type: 'free_text', id: 'free_text' }], state: 'pending', answer: null, withdrawal: null, created_at: 1_005 }
   const slice = (key: string) => ({
     issue: restoredIssue(key),
@@ -188,7 +189,7 @@ describe('restores', () => {
   })
 
   it('an issue comes back with its requests, links and mentions, as it was', () => {
-    const was = slice('ZIR-2')
+    const was = { ...slice('ZIR-2'), issue: restoredIssue('ZIR-2', atThree) }
     const r = applyEvent(withIssue(), ev('issue.restored', was, { issue_key: 'ZIR-2' }))
     expect(issue(r, 'ZIR-2')).toEqual(was.issue)
     expect(r.requests['r1']).toEqual({ ...request, issue_key: 'ZIR-2' })
@@ -198,7 +199,7 @@ describe('restores', () => {
 
   it('a moved issue arrives under its new key with what it took, and takes the project’s next number', () => {
     const brought = slice('ZIR-5')
-    const moved = { from: 'ZIR-7', root: 'ZIR-7', ...brought, issue: { ...brought.issue, number: 5 } }
+    const moved = { from: 'ZIR-7', root: 'ZIR-7', ...brought, issue: { ...brought.issue, number: 5, ...atThree } }
     const before = applyEvent(EMPTY_REPLICA, ev('project.created', project))
     const r = applyEvent(before, ev('issue.moved', moved, { issue_key: 'ZIR-5' }))
     expect(issue(r, 'ZIR-5')).toEqual({ ...moved.issue, claim: null })

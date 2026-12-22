@@ -274,6 +274,9 @@ class ReducerTest {
     private fun restoredIssue(key: String): Issue =
         applyEvents(Replica.EMPTY, listOf(issueCreated(key))).issue(key).copy(updatedAt = 1_010)
 
+    private fun Issue.atThree() =
+        copy(dueDate = "2027-01-15", dueTime = "15:00", dueTz = "America/New_York", dueAt = 1_800_043_200_000)
+
     private val whyRequest = ZkJson.decodeFromString(
         AgentRequest.serializer(),
         """{"id":"r1","issue_key":"ZIR-1","from":"a1","to":"u1","title":"Why?","blocks":[{"type":"free_text","id":"free_text"}],"state":"pending","answer":null,"withdrawal":null,"created_at":1005}""",
@@ -299,7 +302,7 @@ class ReducerTest {
     @Test
     fun `a moved issue arrives under its new key, takes the number and says where it came from`() {
         val before = Replica.EMPTY.copy(projects = mapOf("p1" to restoredProject))
-        val new = restoredIssue("ZIR-7").copy(number = 7)
+        val new = restoredIssue("ZIR-7").copy(number = 7).atThree()
         val r = applyEvent(before, ev("issue.moved", moved("ZIR-7", new, "WEB-2").toString(), "ZIR-7"))
         assertTrue(isKnownKind("issue.moved"))
         assertEquals(new, r.issue("ZIR-7"))
@@ -311,7 +314,7 @@ class ReducerTest {
 
     @Test
     fun `an issue comes back with its requests, links and mentions, as it was`() {
-        val was = restoredIssue("ZIR-2")
+        val was = restoredIssue("ZIR-2").atThree()
         val r = applyEvent(withIssue(), ev("issue.restored", slice("ZIR-2", was).toString(), "ZIR-2"))
         assertEquals(was, r.issue("ZIR-2"))
         assertEquals(whyRequest.copy(issueKey = "ZIR-2"), r.requests["r1"])
