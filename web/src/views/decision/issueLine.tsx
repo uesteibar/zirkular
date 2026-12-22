@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { openBlockers, progress } from '../../replica/relations'
 import { STATUS_LABEL } from '../../replica/select'
-import { loadHistory, useReplica } from '../../replica/store'
+import { showHistory, useReplica } from '../../replica/store'
 import type { AgentRequest } from '../../replica/types'
 import { path } from '../../shell/routes'
 import { Icon, StatusIcon } from '../../ui/icons'
@@ -139,9 +139,7 @@ export function IssueLine({ r, keys = true }: { r: AgentRequest; keys?: boolean 
   const id = useId()
   const issue = useReplica((s) => s.view.issues[r.issue_key])
   const href = path.issue(r.issue_key)
-  useEffect(() => {
-    void loadHistory(r.issue_key)
-  }, [r.issue_key])
+  useEffect(() => showHistory(r.issue_key), [r.issue_key])
   useIssueKeys(
     keys,
     () => setOpen((o) => !o),

@@ -1,0 +1,77 @@
+import { useEffect } from 'react'
+import { Link, Navigate, useLocation, useParams } from 'react-router'
+import { useUploads } from '../replica/fileActions'
+import { startReplica, stopReplica } from '../replica/store'
+import { AuthFrame } from '../screens/Login'
+import { sessionLost, useSession } from '../session'
+import { dismissToast, useToast } from '../ui/toast'
+import { useUi } from '../ui/state'
+import { useReply } from '../views/replyTarget'
+import { pathIn, redirectTo } from './routes'
+import { Shell } from './Shell'
+import { useWaitingFeed } from './waiting'
+import { closeWorkspace, lastWorkspace, openWorkspace, slugNow, useWorkspaces } from './workspaces'
+
+/** Opens the workspace that the address names. An address without one, or with an old slug, goes where it leads now. */
+export function WorkspaceGate() {
+  const { list, open } = useWorkspaces()
+  const me = useSession((s) => s.member!.id)
+  const { workspace: slug = '' } = useParams()
+  const { pathname, search, hash } = useLocation()
+  const mine = list.map((w) => w.slug)
+  const to = redirectTo(pathname, mine, lastWorkspace()) ?? renamed(slug, pathname)
+  const target = to ? undefined : list.find((w) => w.slug === slug)
+  const id = target?.id
+  useWaitingFeed()
+
+  useEffect(() => {
+    if (!id) return
+    openWorkspace(useWorkspaces.getState().list.find((w) => w.id === id)!)
+    void startReplica(me, id, sessionLost)
+    return leave
+  }, [id, me])
+
+  if (to) return <Navigate to={to + search + hash} replace />
+  if (!target) return <NoWorkspace slug={slug} />
+  return open === id ? <Shell key={id} /> : null
+}
+
+/** The same address with the slug its workspace has now. */
+function renamed(slug: string, pathname: string): string | null {
+  const now = slugNow(slug)
+  return now === slug ? null : `/${now}${pathname.slice(slug.length + 1)}`
+}
+
+/** Nothing of a workspace may reach the next one: an Undo would act on it, and issue keys repeat. */
+function leave() {
+  if (useToast.getState().toast?.undo) dismissToast()
+  useReply.getState().cancel()
+  useUploads.setState({ items: [], held: {}, pending: {} })
+  useUi.setState({ connect: false, invite: false, renaming: null, flash: null })
+  stopReplica()
+  closeWorkspace()
+}
+
+/** The address names no workspace of mine: a wrong one, or one that I left or that is gone. */
+function NoWorkspace({ slug }: { slug: string }) {
+  const { list } = useWorkspaces()
+  const home = list.find((w) => w.slug === lastWorkspace()) ?? list[0]
+  if (!home) {
+    return (
+      <AuthFrame title="You are in no workspace">
+        <p className="auth-text">Create one, or ask someone for an invite link.</p>
+        <button className="btn lg" onClick={() => void useSession.getState().logout()}>
+          Sign out
+        </button>
+      </AuthFrame>
+    )
+  }
+  return (
+    <AuthFrame title="Nothing here">
+      <p className="auth-text">There is no workspace “{slug}”, or you are not in it.</p>
+      <Link className="btn primary lg" to={pathIn(home.slug).decisions()}>
+        Open {home.name}
+      </Link>
+    </AuthFrame>
+  )
+}

@@ -4,8 +4,8 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { useSession } from './session'
 import { Invite } from './screens/Invite'
 import { Login } from './screens/Login'
-import { Shell } from './shell/Shell'
 import { path } from './shell/routes'
+import { WorkspaceGate } from './shell/WorkspaceGate'
 import { AllProjects } from './views/AllProjects'
 import { Decisions } from './views/Decisions'
 import { Inbox } from './views/inbox/Inbox'
@@ -30,22 +30,25 @@ export function App() {
       <Routes>
         <Route path="/invite/:code" element={<Invite />} />
         {status === 'signed-in' ? (
-          <Route element={<Shell />}>
-            <Route index element={<Navigate to={path.decisions()} replace />} />
-            <Route path="decisions/:id?" element={<Decisions />} />
-            <Route path="inbox/:key?" element={<Inbox />} />
-            <Route path="my" element={<MyIssues />} />
-            <Route path="all" element={<AllProjects />} />
-            <Route path="projects" element={<Projects />} />
-            <Route path="project/:id" element={<Project />} />
-            <Route path="project/:id/epic/:epicId" element={<Project />} />
-            <Route path="project/:id/archived" element={<ArchivedEpics />} />
-            <Route path="project/:id/recurring" element={<RecurringList />} />
-            <Route path="project/:id/recurring/:recurrenceId" element={<RecurrencePage />} />
-            <Route path="issue/:key" element={<Issue />} />
-            <Route path="members" element={<Members />} />
-            <Route path="member/:id" element={<Member />} />
-            <Route path="*" element={<NotFound />} />
+          <Route element={<WorkspaceGate />}>
+            <Route index />
+            <Route path=":workspace">
+              <Route index element={<Navigate to={path.decisions()} replace />} />
+              <Route path="decisions/:id?" element={<Decisions />} />
+              <Route path="inbox/:key?" element={<Inbox />} />
+              <Route path="my" element={<MyIssues />} />
+              <Route path="all" element={<AllProjects />} />
+              <Route path="projects" element={<Projects />} />
+              <Route path="project/:id" element={<Project />} />
+              <Route path="project/:id/epic/:epicId" element={<Project />} />
+              <Route path="project/:id/archived" element={<ArchivedEpics />} />
+              <Route path="project/:id/recurring" element={<RecurringList />} />
+              <Route path="project/:id/recurring/:recurrenceId" element={<RecurrencePage />} />
+              <Route path="issue/:key" element={<Issue />} />
+              <Route path="members" element={<Members />} />
+              <Route path="member/:id" element={<Member />} />
+              <Route path="*" element={<NotFound />} />
+            </Route>
           </Route>
         ) : (
           <Route path="*" element={<Login />} />

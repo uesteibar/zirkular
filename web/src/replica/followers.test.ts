@@ -74,7 +74,7 @@ describe('onLogEvents', () => {
     const follower = vi.fn()
     const stop = onLogEvents(follower)
     receiveEvents([marked])
-    expect(follower).toHaveBeenCalledWith([marked])
+    expect(follower).toHaveBeenCalledWith([marked], [marked])
     stop()
     receiveEvents([{ ...marked, seq: 4 }])
     expect(follower).toHaveBeenCalledTimes(1)

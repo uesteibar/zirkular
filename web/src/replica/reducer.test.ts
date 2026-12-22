@@ -272,6 +272,20 @@ describe('applyEvent', () => {
     expect(r.members.a1!.avatar_image).toBeUndefined()
   })
 
+  it('takes who is removed from the workspace as gone, and who comes back as here', () => {
+    const base = applyEvent(EMPTY_REPLICA, ev('member.joined', { id: 'u2', kind: 'human', name: 'Leo', short: 'Leo', avatar: 'LE', email: null, role: null }))
+    const out = ev('workspace.member_removed', { id: 'w1', member: 'u2' })
+    const removed = applyEvent(base, out)
+    expect(removed.members.u2!.revoked_at).toBe(out.at)
+    expect(applyEvent(removed, ev('workspace.member_added', { id: 'w1', member: 'u2', role: 'member' })).members.u2!.revoked_at).toBeNull()
+  })
+
+  it('lets a project that moved to another workspace go, with its issues', () => {
+    const base = applyEvents(EMPTY_REPLICA, [ev('project.created', { id: 'p1', key: 'ZIR', name: 'Zirkular' }), issueCreated()])
+    const next = applyEvent(base, ev('project.transferred', { id: 'p1', from: 'w1', to: 'w2' }))
+    expect([next.projects, next.issues]).toEqual([{}, {}])
+  })
+
   it('marks a member revoked at the event time', () => {
     let r = applyEvent(EMPTY_REPLICA, ev('member.joined', { id: 'a1', kind: 'agent', name: 'F', short: 'F', avatar: 'star', email: null, role: null }))
     const e = ev('member.revoked', { id: 'a1' })

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
 import { COMPLEXITY_LABEL, pauseOffered, STATUS_LABEL } from '../replica/select'
-import { loadHistory, useReplica } from '../replica/store'
+import { showHistory, useReplica } from '../replica/store'
 import type { CommentPayload, Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
 import { Sep, Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
@@ -576,8 +576,11 @@ export function IssueBody({ issue, pane = false, forYou = null, flash = 0 }: { i
   useNow()
   const heldFiles = useUploads((s) => s.held)
   useEffect(() => {
-    void loadHistory(key)
-    return stopEditing
+    const hide = showHistory(key)
+    return () => {
+      hide()
+      stopEditing()
+    }
   }, [key])
   useForYouFlash(forYou, flash, history)
 

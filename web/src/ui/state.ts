@@ -55,7 +55,7 @@ function storedClosedSections(): Record<string, boolean> {
   }
 }
 
-function stored(key: string, fallback: string) {
+export function stored(key: string, fallback: string) {
   try {
     return localStorage.getItem(key) ?? fallback
   } catch {
@@ -85,7 +85,7 @@ function storedDailyGroup(page: string): DailyGrouping {
   return offered.find((g) => g === stored(pageKey(DAILY_GROUP_KEY, page), '')) ?? offered[0]!
 }
 
-function remember(key: string, value: string) {
+export function remember(key: string, value: string) {
   try {
     localStorage.setItem(key, value)
   } catch {

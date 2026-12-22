@@ -216,6 +216,8 @@ export type LogEvent = {
   actor: string
   kind: string
   issue_key: string | null
+  /** The slug of the workspace it is in, null for one in none. Absent on a local event and from a server without workspaces. */
+  workspace?: string | null
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   payload: any
 }

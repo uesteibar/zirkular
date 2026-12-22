@@ -66,6 +66,15 @@ export const KIND = {
   recurrenceRestored: 'recurrence.restored',
   /** My push settings, whole: only my stream carries it, and the replica keeps nothing of it (the Notifications section follows it). */
   notificationsUpdated: 'notifications.updated',
+  /** The replica holds one workspace and not its name or its roles: of these it keeps only who is in and who is out. */
+  workspaceCreated: 'workspace.created',
+  workspaceUpdated: 'workspace.updated',
+  workspaceMemberAdded: 'workspace.member_added',
+  workspaceRoleChanged: 'workspace.role_changed',
+  workspaceMemberRemoved: 'workspace.member_removed',
+  workspaceDeleted: 'workspace.deleted',
+  workspaceRestored: 'workspace.restored',
+  projectTransferred: 'project.transferred',
 } as const
 
 /** Events a local (not yet confirmed) change uses. They carry no seq of the log. */
@@ -183,10 +192,12 @@ function reduce(s: Replica, e: LogEvent): Replica {
       if (p.avatar_image) patch.avatar_image = p.avatar_image.to || null
       return { ...s, members: { ...s.members, [m.id]: { ...m, ...patch } } }
     }
-    case KIND.memberRevoked: {
-      const m = s.members[p.id]
-      return m ? { ...s, members: { ...s.members, [m.id]: { ...m, revoked_at: e.at } } } : s
-    }
+    case KIND.memberRevoked:
+      return memberGone(s, p.id, e.at)
+    case KIND.workspaceMemberRemoved:
+      return memberGone(s, p.member, e.at)
+    case KIND.workspaceMemberAdded:
+      return memberGone(s, p.member, null)
     case KIND.projectCreated:
       return {
         ...s,
@@ -212,6 +223,8 @@ function reduce(s: Replica, e: LogEvent): Replica {
       return { ...s, projects: { ...s.projects, [pr.id]: next } }
     }
     case KIND.projectDeleted:
+    // Only a transfer out of the workspace gets here: one into it reads the snapshot again.
+    case KIND.projectTransferred:
       return projectDeleted(s, p.id)
     case KIND.projectRestored: {
       const restored = {
@@ -299,6 +312,12 @@ function reduce(s: Replica, e: LogEvent): Replica {
     default:
       return s
   }
+}
+
+/** Someone is out of the workspace since `at`, or in it with null. Their name stays for what they wrote. */
+function memberGone(s: Replica, id: string, at: number | null): Replica {
+  const m = s.members[id]
+  return m ? { ...s, members: { ...s.members, [id]: { ...m, revoked_at: at } } } : s
 }
 
 function issueCreated(s: Replica, e: LogEvent): Replica {

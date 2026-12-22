@@ -1,6 +1,7 @@
 import { create } from 'zustand'
-import { api, ApiError, setUnauthenticatedHandler, type Member } from './api'
-import { startReplica, wipeReplica } from './replica/store'
+import { api, ApiError, setUnauthenticatedHandler, type Me, type Member } from './api'
+import { wipeReplica } from './replica/store'
+import { forgetWorkspaces, setWorkspaces } from './shell/workspaces'
 
 type Session = {
   /** `loading` until the first `/api/me` answers. */
@@ -10,8 +11,8 @@ type Session = {
   error: string | null
   boot: () => Promise<void>
   login: (email: string, password: string) => Promise<void>
-  /** Take over a member the server just signed in (an accepted invite). */
-  adopt: (member: Member) => void
+  /** Take over a member the server just signed in (a sign-up, an accepted invite). The page opens the workspace. */
+  adopt: (me: Me) => void
   logout: () => Promise<void>
 }
 
@@ -43,21 +44,27 @@ export const useSession = create<Session>((set, get) => ({
     }
   },
 
-  adopt(member) {
+  adopt({ workspaces, ...member }) {
+    setWorkspaces(workspaces ?? [])
     set({ status: 'signed-in', member, error: null })
-    void startReplica(member.id, sessionLost)
   },
 
   async logout() {
     await api.logout().catch(() => undefined)
     await wipeReplica()
-    set({ ...SIGNED_OUT, error: null })
+    signedOut()
   },
 }))
 
-function sessionLost() {
-  void wipeReplica()
+function signedOut() {
+  forgetWorkspaces()
   useSession.setState({ ...SIGNED_OUT, error: null })
+}
+
+/** The server no longer knows this session. */
+export function sessionLost() {
+  void wipeReplica()
+  signedOut()
 }
 
 setUnauthenticatedHandler(sessionLost)

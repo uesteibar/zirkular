@@ -1,8 +1,11 @@
 import { create } from 'zustand'
 import { api, ApiError, type Written } from '../api'
+import { currentWorkspace, inWorkspace } from '../shell/workspace'
+import { refreshWorkspaces, useWorkspaces } from '../shell/workspaces'
 import { showToast } from '../ui/toast'
 import { BUILD_ID, clearCache, loadCache, saveCache } from './idb'
 import { applyEvent, applyEvents, fromSnapshot, isKnownKind, KIND, LOCAL_SEQ, mergeHistory } from './reducer'
+import { routeEvents, type Place, type Routed } from './route'
 import { onStandingChange, standingEvents, standingHandler } from './standing'
 import { followLog } from './sync'
 import { EMPTY_REPLICA, type LogEvent, type Replica } from './types'
@@ -10,6 +13,8 @@ import { EMPTY_REPLICA, type LogEvent, type Replica } from './types'
 const SAVE_DEBOUNCE_MS = 400
 /** A confirmed write waits for the log to reach it; past this the local copy is dropped anyway. */
 const CONFIRM_TIMEOUT_MS = 8_000
+/** Between two tries to read the snapshot again. */
+const RELOAD_RETRY_MS = 5_000
 
 type Overlay = {
   id: number
@@ -73,7 +78,8 @@ function settle(base: Replica, overlays: Overlay[]) {
   return overlays.filter((o) => o.confirmedSeq === null || o.confirmedSeq > base.seq)
 }
 
-type LogFollower = (events: LogEvent[]) => void
+/** `mine` is what the workspace on screen takes of a batch; `all` is the batch, with what happened in the others. */
+type LogFollower = (mine: LogEvent[], all: LogEvent[]) => void
 const followers = new Set<LogFollower>()
 
 /** Follow the log's events beside the replica, for what it does not hold (the Inbox's rows). */
@@ -84,41 +90,95 @@ export function onLogEvents(follower: LogFollower): () => void {
 
 /** Events from the log: they move the confirmed state and settle the writes they cover. */
 export function receiveEvents(events: LogEvent[]) {
-  if (events.some((e) => !isKnownKind(e.kind))) skippedEvent = true
-  setBase(applyEvents(get().base, events))
-  for (const follow of followers) follow(events)
+  const { events: mine, reload } = routed(events)
+  if (mine.some((e) => !isKnownKind(e.kind))) skippedEvent = true
+  sinceReload?.push(...mine)
+  const base = applyEvents(get().base, mine)
+  // Past the events of the other workspaces too: the stream carries them all, and resumes after this.
+  setBase({ ...base, seq: events.reduce((seq, e) => Math.max(seq, e.seq), base.seq) })
+  for (const follow of followers) follow(mine, events)
+  if (reload) void reloadSnapshot()
 }
 
 let owner = ''
+/** The id of the workspace the replica holds. Empty while none is open. */
+let workspace = ''
+/** Bumps when a workspace opens or closes: an answer asked for before must not land in the next one. */
+let run = 0
 let stopSync: (() => void) | null = null
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** An event this bundle cannot reduce went by: the cursor is past it, so nothing from here may be cached. */
 let skippedEvent = false
+/** While the snapshot is read again: the events that came since. The snapshot may not have them. */
+let sinceReload: LogEvent[] | null = null
+let reloadTimer: ReturnType<typeof setTimeout> | undefined
+
+function routed(events: LogEvent[]): Routed {
+  if (!workspace) return { events, reload: false }
+  const { list } = useWorkspaces.getState()
+  const here = list.find((w) => w.id === workspace)
+  // No longer in it: the frame is on its way out.
+  if (!here) return { events: [], reload: false }
+  const place: Place = { id: here.id, slug: here.slug, mine: list.map((w) => w.slug), me: owner }
+  return routeEvents(events.filter((e) => e.seq > get().base.seq), place, get().base.members)
+}
+
+/**
+ * Something happened here that the log does not tell in full: someone new, a project that came in. The screen keeps what
+ * it has until the snapshot is in. The list of workspaces is read first, because one of them may have a new slug.
+ */
+async function reloadSnapshot() {
+  const mine = run
+  clearTimeout(reloadTimer)
+  const since: LogEvent[] = (sinceReload = [])
+  try {
+    await refreshWorkspaces()
+    if (mine !== run || since !== sinceReload) return
+    const snapshot = await api.snapshot()
+    if (mine !== run || since !== sinceReload) return
+    const before = get().base
+    sinceReload = null
+    setBase(applyEvents({ ...fromSnapshot(snapshot), history: before.history }, since))
+    // The log will not bring what the snapshot is already past, and a snapshot has no history.
+    if (snapshot.seq > before.seq) for (const { key } of shownHistories) void loadHistory(key)
+  } catch {
+    if (mine === run && since === sinceReload) reloadTimer = setTimeout(() => void reloadSnapshot(), RELOAD_RETRY_MS)
+  }
+}
 
 function scheduleSave() {
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    // Dropping the cache makes the next start load a snapshot, which holds what the skipped event did.
-    if (skippedEvent) void clearCache()
-    else void saveCache({ owner, build: BUILD_ID, replica: get().base })
-  }, SAVE_DEBOUNCE_MS)
+  saveTimer = setTimeout(save, SAVE_DEBOUNCE_MS)
 }
 
-/** Render the cached replica at once, then catch up from its seq. Without a cache, load the snapshot first. */
-export async function startReplica(memberId: string, onSessionLost: () => void) {
+function save() {
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  // Dropping the cache makes the next start load a snapshot, which holds what the skipped event did.
+  if (skippedEvent || sinceReload) void clearCache(workspace)
+  else void saveCache({ owner, workspace, build: BUILD_ID, replica: get().base })
+}
+
+/** Open one workspace: render its cached replica at once, then catch up from its seq. Without a cache, load the snapshot first. */
+export async function startReplica(memberId: string, workspaceId: string, onSessionLost: () => void) {
   stopReplica()
+  const mine = run
   owner = memberId
+  workspace = workspaceId
   skippedEvent = false
   set({ phase: 'loading', error: null })
-  const cached = await loadCache(owner)
+  const cached = await loadCache(owner, workspace)
+  if (mine !== run) return
   if (cached) {
     set({ base: cached, view: project(cached, []), overlays: [], phase: 'ready' })
   } else {
     try {
       const base = fromSnapshot(await api.snapshot())
+      if (mine !== run) return
       set({ base, view: project(base, []), overlays: [], phase: 'ready' })
       scheduleSave()
     } catch (e) {
+      if (mine !== run) return
       set({ phase: 'failed', error: e instanceof Error ? e.message : 'Could not load' })
       return
     }
@@ -138,23 +198,40 @@ export async function startReplica(memberId: string, onSessionLost: () => void) 
 }
 
 export function stopReplica() {
+  run++
   stopSync?.()
   stopSync = null
-  clearTimeout(saveTimer)
+  if (saveTimer) save()
+  clearTimeout(reloadTimer)
+  sinceReload = null
+  workspace = ''
   set({ phase: 'cold', base: EMPTY_REPLICA, view: EMPTY_REPLICA, overlays: [], live: false, caughtUp: false })
 }
 
-/** Forget everything on this device (sign out). */
+/** Forget every workspace on this device (sign out). */
 export async function wipeReplica() {
+  clearTimeout(saveTimer)
+  saveTimer = undefined
   stopReplica()
   await clearCache()
 }
 
-/** Fetch an issue's history once it is opened and fold it into the replica. */
-export async function loadHistory(key: string) {
+/** The issues on screen whose history is shown, once for each place that shows it. */
+const shownHistories = new Set<{ key: string }>()
+
+/** Fetch an issue's history once it is opened, and keep it whole until the returned function is called. */
+export function showHistory(key: string): () => void {
+  const shown = { key }
+  shownHistories.add(shown)
+  void loadHistory(key)
+  return () => void shownHistories.delete(shown)
+}
+
+async function loadHistory(key: string) {
+  const mine = run
   try {
     const { history } = await api.issue(key)
-    setBase(mergeHistory(get().base, key, history))
+    if (mine === run) setBase(mergeHistory(get().base, key, history))
   } catch {
     // The issue may be gone or the network down: the history already held stays.
   }
@@ -214,7 +291,8 @@ export function commit(local: LogEvent[], send: () => Promise<Written>, quiet = 
  */
 export async function commitAfter(first: Promise<boolean>, local: LogEvent[], send: () => Promise<Written>): Promise<boolean> {
   const staged = stage(local)
-  if (await first) return transmit(staged, send)
+  const made = currentWorkspace()
+  if (await first) return transmit(staged, () => inWorkspace(made, send))
   staged.drop()
   return false
 }

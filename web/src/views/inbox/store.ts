@@ -5,6 +5,7 @@ import { KIND } from '../../replica/reducer'
 import { onLogEvents } from '../../replica/store'
 import { useSession } from '../../session'
 import type { LogEvent } from '../../replica/types'
+import { currentWorkspace, inWorkspace } from '../../shell/workspace'
 import { showToast } from '../../ui/toast'
 import { applyMarks, byNewest, touchesInbox, type InboxMark, type InboxRow } from './rows'
 
@@ -67,8 +68,9 @@ export function inboxEvents(events: LogEvent[]) {
  */
 export async function markInbox(marks: InboxMark[], had: InboxRow[] = []): Promise<boolean> {
   const gen = ++generation
+  const workspace = currentWorkspace()
   useInbox.setState((s) => ({ rows: applyMarks(s.rows, marks, had) }))
-  const write = inFlight ? inFlight.then(() => api.markInbox(marks)) : api.markInbox(marks)
+  const write = inFlight ? inFlight.then(() => inWorkspace(workspace, () => api.markInbox(marks))) : api.markInbox(marks)
   const settled = write.catch(() => {})
   inFlight = settled
   void settled.then(() => {
