@@ -89,6 +89,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Where the sheet was opened from: the page decides the project, the epic and who the issue starts with. Each
@@ -243,7 +244,7 @@ fun NewIssueSheet(
         }
         val sorted = sortPending(pending.toList(), text)
         writeScope.launch {
-            when (val result = writes.createIssue(draft.toRequest(title, text, sorted.link))) {
+            when (val result = writes.createIssue(draft.toRequest(title, text, sorted.link, ZoneId.systemDefault()))) {
                 is WriteResult.Ok -> {
                     created[0] = true
                     release()
@@ -409,9 +410,9 @@ private fun ChipTray(
         } else if (repeat == null) {
             ZkChip(
                 { open(DraftProperty.Due) },
-                label = draft.dueDate?.let { newIssueDueChipLabel(it, today) } ?: "Due date",
+                label = draft.due?.let { newIssueDueChipLabel(it, today) } ?: "Due date",
                 icon = ZkIcons.Calendar,
-                placeholder = draft.dueDate == null,
+                placeholder = draft.due == null,
             )
         }
         ZkChip(onRepeat, label = repeat?.preview?.sentence ?: "Repeat", icon = ZkIcons.Repeat, placeholder = repeat == null)

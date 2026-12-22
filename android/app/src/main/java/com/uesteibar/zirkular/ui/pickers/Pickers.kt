@@ -31,12 +31,14 @@ import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.COMPLEXITIES
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.COMPLEXITY_MEANING
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.WAITING_QUESTION
 import com.uesteibar.zirkular.replica.activeMembers
 import com.uesteibar.zirkular.replica.assignablePeople
 import com.uesteibar.zirkular.replica.dueLabel
+import com.uesteibar.zirkular.replica.dueOf
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.replica.monthGrid
 import com.uesteibar.zirkular.replica.monthTitle
@@ -51,6 +53,8 @@ import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.daily.rememberNow
+import com.uesteibar.zirkular.ui.daily.rememberToday
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -85,7 +89,6 @@ fun PropertyPickers(
     writeRefusedReason: String?,
     actions: PropertyActions,
     onDismiss: () -> Unit,
-    today: LocalDate = LocalDate.now(),
 ) {
     val issue = replica.issues[key] ?: return
     var step by remember(key) { mutableStateOf<StatusStep?>(null) }
@@ -121,7 +124,7 @@ fun PropertyPickers(
         create = { if (can) actions.createLabelAndAdd(key, issue.labels, it) },
         onDismiss = onDismiss,
     )
-    DuePicker(open == Property.Due, issue, writeRefusedReason, today, { if (can) actions.setDue(key, it, today) }, onDismiss)
+    DuePicker(open == Property.Due, issue, writeRefusedReason, { if (can) actions.setDue(key, it) }, onDismiss)
     ComplexityPicker(open == Property.Complexity, issue, writeRefusedReason, { if (can) actions.setComplexity(key, it) }, onDismiss)
     ParentPicker(open == Property.Parent, issue, replica, writeRefusedReason, { if (can) actions.setParent(key, it, parentOf(replica, key)) }, onDismiss)
 
@@ -337,12 +340,11 @@ private val WEEKDAYS = listOf("M", "T", "W", "T", "F", "S", "S")
 private const val MONTHS_IN_YEAR = 12
 
 @Composable
-private fun DuePicker(visible: Boolean, issue: Issue, refused: String?, today: LocalDate, pick: (String?) -> Unit, onDismiss: () -> Unit) {
+private fun DuePicker(visible: Boolean, issue: Issue, refused: String?, pick: (Due?) -> Unit, onDismiss: () -> Unit) {
     DueDatePickerCard(
         visible = visible,
-        currentDueDate = issue.dueDate,
+        due = dueOf(issue, rememberNow().zone),
         refused = refused,
-        today = today,
         onPick = pick,
         onDismiss = onDismiss,
     )
@@ -355,12 +357,17 @@ private fun DuePicker(visible: Boolean, issue: Issue, refused: String?, today: L
 @Composable
 fun DueDatePickerCard(
     visible: Boolean,
-    currentDueDate: String?,
-    onPick: (String?) -> Unit,
+    due: Due?,
+    onPick: (Due?) -> Unit,
     onDismiss: () -> Unit,
     refused: String? = null,
-    today: LocalDate = LocalDate.now(),
 ) {
+    val today = rememberToday()
+    val currentDueDate = due?.day
+    fun pick(day: String) {
+        onPick(Due(day, due?.time))
+        onDismiss()
+    }
     var query by remember(visible) { mutableStateOf("") }
     val start = openOn(currentDueDate, today)
     var year by remember(visible) { mutableStateOf(start.first) }
@@ -369,7 +376,7 @@ fun DueDatePickerCard(
     val c = Zk.colors
     ZkPickerCard(visible, "Due date", onDismiss, query, { query = it }, searchPlaceholder = "Type a date, 2026-12-20", autoFocus = false) {
         pickerNotes(refused)
-        if (typed != null) item("typed") { ZkPickerRow("Set to ${dueLabel(typed, today)}", { onPick(typed); onDismiss() }, icon = ZkIcons.Calendar) }
+        if (typed != null) item("typed") { ZkPickerRow("Set to ${dueLabel(typed, today)}", { pick(typed) }, icon = ZkIcons.Calendar) }
         item("month") {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ZkText(monthTitle(year, month), Modifier.weight(1f), style = Zk.type.bodyStrong)
@@ -391,7 +398,7 @@ fun DueDatePickerCard(
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 weeks[w].forEach { day ->
                     Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
-                        if (day != null) DayCell(day, selected = day == currentDueDate, today = day == isoDay(today)) { onPick(day); onDismiss() }
+                        if (day != null) DayCell(day, selected = day == currentDueDate, today = day == isoDay(today)) { pick(day) }
                     }
                 }
             }

@@ -11,12 +11,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.WAITING_QUESTION
+import com.uesteibar.zirkular.replica.dueOf
 import com.uesteibar.zirkular.replica.isClosed
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
@@ -33,9 +35,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZoneId
 
 private const val CIRCLE_FILL_HOLD_MS = 190L
-private const val FOLD_EXIT_MS = 210L
+internal const val FOLD_EXIT_MS = 210L
 private const val WAITING_NOTE_LIMIT = 500
 
 /**
@@ -96,13 +99,19 @@ class DailyActionController(
         fullPickerKey = null
     }
 
-    fun setDue(issueKey: String, day: String?, today: LocalDate) {
+    fun setDue(issueKey: String, to: Due?) {
         val refused = replica.state.value.writeRefusedReason
         if (refused != null) {
             toasts.show(refused)
             return
         }
-        actions.setDue(issueKey, day, today)
+        actions.setDue(issueKey, to)
+    }
+
+    /** The quick days of the sheet: an issue with a time keeps it. */
+    fun moveToDay(issueKey: String, day: String?) {
+        val issue = replica.state.value.view.issues[issueKey] ?: return
+        setDue(issueKey, day?.let { Due(it, dueOf(issue, ZoneId.systemDefault())?.time) })
     }
 
     fun toggleDone(issue: Issue, view: Replica, me: String) {
@@ -210,7 +219,7 @@ fun DailyActionOverlays(
         writeRefusedReason = writeRefusedReason,
         onPickDate = { day ->
             val key = controller.dateSheetKey ?: sheetIssue?.key ?: return@DailyDateSheet
-            controller.setDue(key, day, today)
+            controller.moveToDay(key, day)
         },
         onOpenFullPicker = {
             val key = controller.dateSheetKey ?: sheetIssue?.key ?: return@DailyDateSheet
@@ -221,13 +230,13 @@ fun DailyActionOverlays(
 
     val fullKey = controller.fullPickerKey
     val fullIssue = fullKey?.let { view.issues[it] }
+    val zone = rememberNow().zone
     DueDatePickerCard(
         visible = fullIssue != null,
-        currentDueDate = fullIssue?.dueDate,
+        due = fullIssue?.let { dueOf(it, zone) },
         refused = writeRefusedReason,
-        today = today,
-        onPick = { day ->
-            if (fullKey != null) controller.setDue(fullKey, day, today)
+        onPick = { to ->
+            if (fullKey != null) controller.setDue(fullKey, to)
         },
         onDismiss = controller::dismissFullPicker,
     )

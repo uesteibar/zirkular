@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.api.NewRecurrence
 import com.uesteibar.zirkular.api.RecurrencePreview
 import com.uesteibar.zirkular.api.RuleKind
 import com.uesteibar.zirkular.replica.AGENT
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.HUMAN
 import com.uesteibar.zirkular.replica.Project
@@ -15,6 +16,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.uesteibar.zirkular.ui.repeat.RepeatDraft
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 class NewIssueDraftTest {
     private fun project(id: String, createdAt: Long, owner: String? = null, agents: List<String>? = null) =
@@ -107,22 +110,25 @@ class NewIssueDraftTest {
             epic = "e1",
             status = "waiting",
             assignee = "bo",
-            dueDate = "2026-12-23",
+            due = Due("2026-12-23", "15:00"),
             complexity = "mid",
             labels = listOf("x"),
         )
-        val body = draft.toRequest(title = "  Fix it ", description = "text", files = listOf("f1"))
+        val body = draft.toRequest(title = "  Fix it ", description = "text", files = listOf("f1"), zone = ZoneId.of("Asia/Tokyo"))
         assertEquals("dock", body.projectId)
         assertEquals("Fix it", body.title)
         assertEquals("waiting", body.status)
         assertEquals("bo", body.assigneeId)
         assertEquals("e1", body.epicId)
-        assertEquals("2026-12-23", body.dueDate)
+        assertEquals(listOf("2026-12-23", "15:00", "Asia/Tokyo"), listOf(body.dueDate, body.dueTime, body.dueTz))
         assertEquals("mid", body.complexity)
         assertEquals(listOf("x"), body.labels)
         assertEquals(listOf("f1"), body.files)
 
-        val bare = NewIssueDraft(project = "dock").toRequest("T", "", emptyList())
+        val dayOnly = NewIssueDraft(project = "dock", due = Due("2026-12-23")).toRequest("T", "", emptyList(), ZoneOffset.UTC)
+        assertEquals(listOf("2026-12-23", null, null), listOf(dayOnly.dueDate, dayOnly.dueTime, dayOnly.dueTz))
+
+        val bare = NewIssueDraft(project = "dock").toRequest("T", "", emptyList(), ZoneOffset.UTC)
         assertNull(bare.assigneeId)
         assertNull(bare.dueDate)
         assertNull(bare.complexity)
@@ -130,11 +136,11 @@ class NewIssueDraftTest {
     }
 
     @Test
-    fun `startDraft presets dueDate when opened from Daily`() {
+    fun `startDraft presets the due day when opened from Daily`() {
         val fromDaily = startDraft(replica, me = "ana", project = null, onMyIssues = true, dueDate = "2026-12-21")
         assertEquals("ana-home", fromDaily.project)
         assertEquals("ana", fromDaily.assignee)
-        assertEquals("2026-12-21", fromDaily.dueDate)
+        assertEquals(Due("2026-12-21"), fromDaily.due)
     }
 
     @Test

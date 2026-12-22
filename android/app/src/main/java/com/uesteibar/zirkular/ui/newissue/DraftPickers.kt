@@ -63,8 +63,8 @@ fun DraftPickers(
     AssigneeCard(open == DraftProperty.Assignee, draft, r, { onDraft(draft.copy(assignee = it)) }, onDismiss)
     DueDatePickerCard(
         visible = open == DraftProperty.Due,
-        currentDueDate = draft.dueDate,
-        onPick = { onDraft(draft.copy(dueDate = it)) },
+        due = draft.due,
+        onPick = { onDraft(draft.copy(due = it)) },
         onDismiss = onDismiss,
     )
     EpicCard(open == DraftProperty.Epic, draft, r, { onDraft(draft.copy(epic = it)) }, onDismiss)

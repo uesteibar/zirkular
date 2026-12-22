@@ -3,6 +3,7 @@ package com.uesteibar.zirkular.ui.newissue
 import com.uesteibar.zirkular.api.NewIssue
 import com.uesteibar.zirkular.api.NewRecurrence
 import com.uesteibar.zirkular.model.IssueStatus
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.STATUS_FLOW
 import com.uesteibar.zirkular.replica.assignablePeople
@@ -10,6 +11,7 @@ import com.uesteibar.zirkular.replica.personalProject
 import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.replica.sortedProjects
 import com.uesteibar.zirkular.ui.repeat.RepeatDraft
+import java.time.ZoneId
 
 /** The sheet offers the open statuses; canceled and done are for existing issues. */
 private const val OFFERED_STATUSES = 5
@@ -22,7 +24,7 @@ data class NewIssueDraft(
     val epic: String? = null,
     val status: String = IssueStatus.Todo.wire,
     val assignee: String? = null,
-    val dueDate: String? = null,
+    val due: Due? = null,
     val complexity: String? = null,
     val labels: List<String> = emptyList(),
     /** Set, Create makes a recurring issue of the sheet's fields instead of an issue. */
@@ -39,14 +41,17 @@ data class NewIssueDraft(
     fun withLabelToggled(label: String): NewIssueDraft =
         copy(labels = if (label in labels) labels - label else labels + label)
 
-    fun toRequest(title: String, description: String, files: List<String>): NewIssue = NewIssue(
+    /** A due time is the clock in [zone]. */
+    fun toRequest(title: String, description: String, files: List<String>, zone: ZoneId): NewIssue = NewIssue(
         projectId = project,
         title = title.trim(),
         description = description,
         status = status,
         assigneeId = assignee,
         epicId = epic,
-        dueDate = dueDate,
+        dueDate = due?.day,
+        dueTime = due?.time,
+        dueTz = due?.time?.let { zone.id },
         complexity = complexity,
         labels = labels,
         files = files.takeIf { it.isNotEmpty() },
@@ -87,7 +92,7 @@ fun startDraft(
         project = chosen,
         epic = inProject,
         assignee = if (onMyIssues) me else null,
-        dueDate = dueDate,
+        due = dueDate?.let { Due(it) },
     )
 }
 

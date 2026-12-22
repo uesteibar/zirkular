@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.ui.pickers
 
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
+import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.LinkKind
 import com.uesteibar.zirkular.replica.ReplicaStore
@@ -10,10 +11,13 @@ import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.SetTo
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.dueLabel
+import com.uesteibar.zirkular.replica.dueOf
+import com.uesteibar.zirkular.replica.dueRestore
+import com.uesteibar.zirkular.replica.dueWrite
 import com.uesteibar.zirkular.replica.linkProblem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import java.time.LocalDate
+import java.time.ZonedDateTime
 
 /** What a pick sends. The write is optimistic and reaches the server at once; a refusal comes back as a toast. */
 class PropertyActions(
@@ -100,11 +104,15 @@ class PropertyActions(
         }
     }
 
-    fun setDue(key: String, day: String?, today: LocalDate = LocalDate.now()) {
-        val before = issue(key)?.dueDate
-        if (before == day) return
-        send({ writes.updateIssue(key, IssuePatch(dueDate = SetTo(day))) }) {
-            toasts.show(if (day == null) "Due date removed" else "Due ${dueLabel(day, today)}", inverse(key, IssuePatch(dueDate = SetTo(before))))
+    /** [to] is the day and time on this phone's clock. Undo puts back the zone the time was set in too. */
+    fun setDue(key: String, to: Due?) {
+        val before = issue(key) ?: return
+        val now = ZonedDateTime.now()
+        if (dueOf(before, now.zone) == to) return
+        send({ writes.updateIssue(key, dueWrite(to, before.dueTime != null, now.zone)) }) {
+            toasts.show(if (to == null) "Due date removed" else "Due ${dueLabel(to, now.toLocalDate())}") {
+                send({ writes.updateIssue(key, dueRestore(before, hasTime = issue(key)?.dueTime != null)) })
+            }
         }
     }
 
