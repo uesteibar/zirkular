@@ -135,6 +135,15 @@ pub struct InviteStatus {
     pub invited_by: Option<Member>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    /// Where it lets in to, told only while it is valid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<InviteWorkspace>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InviteWorkspace {
+    pub slug: String,
+    pub name: String,
 }
 
 pub fn invite_status(store: &dyn Store, code: &str, now: i64) -> Result<InviteStatus> {
@@ -145,11 +154,14 @@ pub fn invite_status(store: &dyn Store, code: &str, now: i64) -> Result<InviteSt
             reason: Some(CodeProblem::Unknown),
             invited_by: None,
             expires_at: None,
+            workspace: None,
         });
     };
-    let there = match &found.workspace_id {
-        Some(id) if store.workspaces()?.iter().any(|w| w.id == *id) => Some(store.memberships(id)?),
-        _ => None,
+    let workspace =
+        (store.workspaces()?.into_iter()).find(|w| Some(&w.id) == found.workspace_id.as_ref());
+    let there = match &workspace {
+        Some(w) => Some(store.memberships(&w.id)?),
+        None => None,
     };
     let reason = found.entry_problem(there.as_deref(), now);
     Ok(InviteStatus {
@@ -157,6 +169,12 @@ pub fn invite_status(store: &dyn Store, code: &str, now: i64) -> Result<InviteSt
         reason,
         invited_by: store.member(&found.created_by)?,
         expires_at: Some(found.expires_at),
+        workspace: workspace
+            .filter(|_| reason.is_none())
+            .map(|w| InviteWorkspace {
+                slug: w.slug,
+                name: w.name,
+            }),
     })
 }
 

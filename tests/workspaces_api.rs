@@ -351,6 +351,33 @@ async fn a_slug_the_app_uses_for_its_own_addresses_is_refused_and_skipped() {
     );
 }
 
+#[tokio::test]
+async fn an_invite_names_its_workspace_while_it_is_valid() {
+    let ada = ada().await;
+    ada.make(
+        "/api/workspaces",
+        json!({"name": "Ada's Home", "slug": "home"}),
+    )
+    .await;
+    let invite = ada.make("/api/invites?workspace=home", json!({})).await;
+    let path = format!("/api/invites/{}", text(&invite["code"]));
+
+    let seen = ada.visitor().read(&path).await;
+    assert_eq!(seen["valid"], true);
+    assert_eq!(
+        seen["workspace"],
+        json!({"slug": "home", "name": "Ada's Home"})
+    );
+
+    let new = json!({"name": "Bob Ray", "email": "bob@example.com", "password": PASSWORD});
+    ada.visitor().make(&format!("{path}/accept"), new).await;
+    for spent in [path, "/api/invites/nonsense".into()] {
+        let seen = ada.visitor().read(&spent).await;
+        assert_eq!(seen["valid"], false);
+        assert_eq!(seen.get("workspace"), None, "{seen}");
+    }
+}
+
 // ---- what waits in each workspace ----
 
 /// The kinds of events that can change the counts of `GET /api/me/workspaces`:
