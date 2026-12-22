@@ -6,7 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$(pwd)"
-# This test runs inside `just verify`, inside a real ship that holds the real lock.
+# Nothing of the caller's: a real ship lock, target or CI wait must not reach the scripts under test.
+unset ZK_CI_WAIT ZK_CI_APPEAR_WAIT ZK_CI_POLL
 unset ZK_SHIP_LOCK ZK_SHIP_TARGET ZK_SHIP_SKIP_GUARDS ZK_DEPLOY_ENV ZK_TEST_HOME
 unset ZK_ROUTE_CMD ZK_HEALTH_WAIT ZK_EXPECT_SHA ZK_SKIP_DEPLOY_ENV
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE XDG_CONFIG_HOME
@@ -135,6 +136,20 @@ case "$*" in
 esac
 EOF
 
+# GitHub: the `verify` runs of a commit are the lines of $ZK_T/ci/<sha>, else of $ZK_T/ci/default,
+# each "<status> <conclusion> <url>". With $ZK_T/gh-fails it cannot answer.
+stub "$tmp/stubs/gh" <<'EOF'
+#!/usr/bin/env bash
+. stub-lib
+[[ "$*" == "run list --workflow ci.yml --commit "* ]] || { echo "gh stub: unexpected: $*" >&2; exit 2; }
+echo "$6" >>"$ZK_T/gh.calls"
+linger
+[ ! -e "$ZK_T/gh-fails" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+runs="$ZK_T/ci/$6"
+[ -f "$runs" ] || runs="$ZK_T/ci/default"
+cat "$runs"
+EOF
+
 # Daemons git itself may start (fsmonitor, background maintenance) on status and fetch.
 stub "$tmp/stubs/git" <<'EOF'
 #!/usr/bin/env bash
@@ -149,7 +164,7 @@ git clone -q "$tmp/origin.git" "$tmp/a" 2>/dev/null
 mkdir -p "$tmp/a/deploy" "$tmp/a/web"
 touch "$tmp/a/web/.keep" # the `build` recipe starts with `cd web`
 cp "$root/justfile" "$tmp/a/"
-cp "$root/deploy/ship.sh" "$root/deploy/lib.sh" "$root/deploy/rollback.sh" "$root/deploy/pre.sh" \
+cp "$root/deploy/ship.sh" "$root/deploy/ci-gate.sh" "$root/deploy/lib.sh" "$root/deploy/rollback.sh" "$root/deploy/pre.sh" \
   "$tmp/a/deploy/"
 
 stub "$tmp/a/deploy/pre-reset.sh" <<'EOF'
@@ -184,11 +199,34 @@ git clone -q "$tmp/origin.git" "$tmp/b"
 # ---- helpers --------------------------------------------------------------------------------
 reset() {
   rm -f "$tmp"/out.* "$tmp"/gate.* "$tmp"/at.* "$tmp"/open.* "$tmp"/running.* "$tmp/no-health" "$tmp/linger"
+  rm -rf "$tmp/ci" "$tmp/gh.calls" "$tmp/gh-fails"
+  mkdir "$tmp/ci"
+  ci default "completed success https://ci/green"
+  export ZK_CI_POLL=0.05 ZK_CI_APPEAR_WAIT=0
+  unset ZK_CI_WAIT
   rm -f "$HOME/.config/zirkular/deploy.env"
   : >"$tmp/events"
   git -C "$tmp/a" pull -q origin main
   git -C "$tmp/b" pull -q origin main
   wait_for "the lock of the previous case to be free" lock_free
+}
+ci() { # ci <sha|default> [run...]: the verify runs GitHub has for it, none without a run
+  local sha=$1
+  shift
+  { [ "$#" -eq 0 ] || printf '%s\n' "$@"; } >"$tmp/ci/$sha.new"
+  mv "$tmp/ci/$sha.new" "$tmp/ci/$sha"
+}
+full_sha() { git -C "$tmp/$1" rev-parse HEAD; }
+commit_to_main() { # commit_to_main <path...>: one commit that changes them, pushed, pulled into a
+  local path
+  for path in "$@"; do
+    mkdir -p "$(dirname "$tmp/b/$path")"
+    echo "$RANDOM$RANDOM" >>"$tmp/b/$path"
+    git -C "$tmp/b" add -- "$path"
+  done
+  git -C "$tmp/b" commit -qm "change $*"
+  git -C "$tmp/b" push -q origin HEAD:main
+  git -C "$tmp/a" pull -q origin main
 }
 gate() { touch "$tmp/gate.$1"; }
 open_gate() { touch "$tmp/open.$1"; }
@@ -227,21 +265,21 @@ events_of() { awk -v id="$1" '$NF == id { printf "%s%s", sep, $1; sep = " " }' "
 case_second_ship_waits() {
   reset
   echo 0000000 >"$tmp/running.$target_port" # the target runs another sha: ship as usual
-  gate verify.1
+  gate build.1
   ship 1 a
-  at_gate verify.1
+  at_gate build.1
   ship 2 a
   waiting 2
   assert_has "$tmp/out.2" "pid ${pid_of[1]}," "the wait names the holder's pid"
   assert_has "$tmp/out.2" "sha $(sha_of a)," "and its sha"
   grep -qE 'held by ship \(.*started [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\)' "$tmp/out.2" \
     || fail "and when it started"
-  assert_eq "$(count verify)" 1 "the second ship does not verify while the first runs"
-  open_gate verify.1
+  assert_eq "$(count build)" 1 "the second ship does not build while the first runs"
+  open_gate build.1
   succeeded 1
   succeeded 2
   assert_has "$tmp/out.2" "test already runs $(sha_of a)" "the second ship says there is nothing to do"
-  assert_eq "$(count verify)" 1 "one verify"
+  assert_eq "$(count build)" 1 "one build"
   assert_eq "$(count pre-reset)" 1 "one rehearsal reset"
   assert_eq "$(count deploy-pre)" 1 "one rehearsal deploy"
   assert_eq "$(count deploy-test)" 1 "one deploy"
@@ -249,14 +287,14 @@ case_second_ship_waits() {
 
 case_origin_moves_while_waiting() {
   reset
-  gate verify.1
+  gate build.1
   ship 1 a
-  at_gate verify.1
+  at_gate build.1
   ship 2 a
   waiting 2
   git -C "$tmp/b" commit -q --allow-empty -m moved
   git -C "$tmp/b" push -q origin HEAD:main
-  open_gate verify.1
+  open_gate build.1
   succeeded 1
   ended 2
   assert_eq "$status" 1 "the second ship refuses"
@@ -272,45 +310,47 @@ case_checkouts_serialize() {
   at_gate deploy-test.1
   ship 2 b
   waiting 2
-  assert_eq "$(count verify)" 1 "the other checkout has not started"
+  assert_eq "$(count build)" 1 "the other checkout has not started"
   open_gate deploy-test.1
   succeeded 1
   succeeded 2
-  assert_eq "$(awk '{printf "%s", $NF}' "$tmp/events")" 1111111122222222 "one whole ship, then the other"
+  assert_eq "$(awk '{printf "%s", $NF}' "$tmp/events")" 11111112222222 "one whole ship, then the other"
 }
 
 case_dirty_tree_is_not_called_shipped() {
   reset
   sha_of a >"$tmp/running.$target_port"
   touch "$tmp/a/untracked"
+  ci default "completed failure https://ci/red"
   SHIP_ID=1 ZK_SHIP_TARGET=test ZK_SHIP_SKIP_GUARDS=1 "$tmp/a/deploy/ship.sh" >"$tmp/out.1" 2>&1 \
     || fail "a rehearsal of a dirty tree runs"
+  [ ! -e "$tmp/gh.calls" ] || fail "a rehearsal without guards does not ask CI"
   rm "$tmp/a/untracked"
   assert_eq "$(count deploy-test)" 1 "a dirty tree deploys although HEAD's sha is running"
 }
 
 case_killed_ship_releases_the_lock() {
   reset
-  touch "$tmp/linger" # verify leaves a child behind
-  gate verify.1
+  touch "$tmp/linger" # the CI check and the build leave children behind
+  gate build.1
   ship 1 a
-  at_gate verify.1
+  at_gate build.1
   rm "$tmp/linger"
   local child
   child=$(tail -n1 "$tmp/lingering")
   kill "${pid_of[1]}"
   ended 1
-  kill -0 "$child" || fail "the child of verify should still be alive"
+  kill -0 "$child" || fail "the child of the build should still be alive"
   ship 2 a
   succeeded 2
   assert_lacks "$tmp/out.2" "waiting for the ship lock" "the next ship does not wait"
-  open_gate verify.1
-  wait_for "the orphaned verify to exit" gone "$(cat "$tmp/at.verify.1")"
+  open_gate build.1
+  wait_for "the orphaned build to exit" gone "$(cat "$tmp/at.build.1")"
 }
 
 case_nothing_left_behind_keeps_the_lock() {
   reset
-  touch "$tmp/linger" # git, verify, build and prune each leave a child behind
+  touch "$tmp/linger" # git, gh, build and prune each leave a child behind
   ship 1 a
   succeeded 1
   rm "$tmp/linger"
@@ -347,7 +387,7 @@ case_orphaned_deploy_keeps_the_lock() {
   ended 1
   ship 2 a
   waiting 2
-  assert_eq "$(count verify)" 1 "nothing starts while the orphaned deploy runs"
+  assert_eq "$(count build)" 1 "nothing starts while the orphaned deploy runs"
   open_gate deploy-test.1
   succeeded 2
 }
@@ -364,16 +404,16 @@ installed() { # installed <current sha> <previous sha>
 case_rollback_refuses_while_shipping() {
   reset
   installed new1 old1
-  gate verify.1
+  gate build.1
   ship 1 a
-  at_gate verify.1
+  at_gate build.1
   roll
   assert_eq "$code" 1 "rollback refuses at once"
   assert_has "$tmp/out.rollback" "rollback refused" "and says so"
   assert_has "$tmp/out.rollback" "ship (pid ${pid_of[1]}, sha $(sha_of a)," "naming the holder"
   assert_has "$tmp/out.rollback" "kill ${pid_of[1]}" "and how to stop it"
   assert_eq "$("$HOME/.local/share/zirkular-test/bin/zirkular" version)" new1 "nothing changed"
-  open_gate verify.1
+  open_gate build.1
   succeeded 1
   roll
   assert_eq "$code" 0 "rollback works afterwards"
@@ -399,9 +439,9 @@ case_ship_waits_for_a_rollback() {
 
 case_pre_recipes_refuse_while_shipping() {
   reset
-  gate verify.1
+  gate build.1
   ship 1 a
-  at_gate verify.1
+  at_gate build.1
   local name id=2
   for name in deploy-pre pre-reset; do
     recipe "$id" "$name"
@@ -415,7 +455,7 @@ case_pre_recipes_refuse_while_shipping() {
     assert_eq "$(events_of "$id")" "" "$name builds, deploys and resets nothing"
     id=$((id + 1))
   done
-  open_gate verify.1
+  open_gate build.1
   succeeded 1
   recipe 4 deploy-pre
   succeeded 4
@@ -499,6 +539,188 @@ case_deploy_env_does_not_reach_the_build() {
     "nothing from deploy.env in the build, and deploy.sh is left to read the file itself"
 }
 
+# ---- the CI gate ----------------------------------------------------------------------------
+
+refused() { # refused <what the message says>: one ship that must build and deploy nothing
+  ship 1 a
+  ended 1
+  assert_eq "$status" 1 "exit status of the refused ship"
+  assert_has "$tmp/out.1" "ship refused: " "it says it refused"
+  assert_has "$tmp/out.1" "$1" "and why"
+  assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
+  lock_free || fail "a refused ship keeps the lock"
+}
+
+shipped() {
+  ship 1 a
+  succeeded 1
+  assert_eq "$(count deploy-test)" 1 "deployed"
+}
+
+waiting_for_ci() { wait_for "ship 1 to say it waits for CI" grep -q "waiting for CI" "$tmp/out.1"; }
+
+case_ci_green_ships_without_running_the_tests() {
+  reset
+  shipped
+  assert_eq "$(count verify)" 0 "no tests on this host"
+  assert_eq "$(cat "$tmp/gh.calls")" "$(full_sha a)" "CI asked about the commit that ships"
+  assert_has "$tmp/out.1" "https://ci/green" "and the run is named"
+}
+
+case_ci_red_refuses() {
+  local conclusion
+  for conclusion in failure cancelled timed_out startup_failure action_required; do
+    reset
+    ci default "completed $conclusion https://ci/red"
+    refused "https://ci/red ($conclusion)"
+  done
+}
+
+case_ci_skipped_alone_refuses() {
+  reset
+  ci default "completed skipped https://ci/skipped"
+  refused "no verify run succeeded"
+}
+
+case_ci_unanswered_refuses() {
+  reset
+  touch "$tmp/gh-fails"
+  refused "cannot ask GitHub"
+}
+
+case_ci_needs_every_run_of_the_commit() {
+  reset
+  ci default "completed success https://ci/push" "completed failure https://ci/pr"
+  refused "https://ci/pr (failure)"
+  reset
+  ci default "completed skipped https://ci/pr" "completed success https://ci/push"
+  shipped
+}
+
+# The guards of prod cannot be skipped, the CI check among them. (deploy.sh is the stub.)
+case_ci_check_cannot_be_skipped_for_prod() {
+  reset
+  ci default "completed failure https://ci/red"
+  SHIP_ID=1 ZK_SHIP_TARGET=prod ZK_SHIP_SKIP_GUARDS=1 "$tmp/a/deploy/ship.sh" >"$tmp/out.1" 2>&1 \
+    && fail "a red prod ship succeeded"
+  assert_has "$tmp/out.1" "https://ci/red (failure)" "refused by CI"
+  assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
+}
+
+case_ci_waits_for_a_running_run() {
+  local first
+  for first in "queued - https://ci/run" "in_progress - https://ci/run"; do
+    reset
+    ci default "completed success https://ci/push" "$first"
+    ship 1 a
+    waiting_for_ci
+    assert_has "$tmp/out.1" "https://ci/run" "naming the run"
+    assert_eq "$(events_of 1)" "" "nothing starts before CI is done"
+    ci default "completed success https://ci/push" "completed success https://ci/run"
+    succeeded 1
+    assert_eq "$(count deploy-test)" 1 "then it deploys"
+  done
+}
+
+case_ci_run_that_fails_while_waited_for_refuses() {
+  reset
+  ci default "in_progress - https://ci/run"
+  ship 1 a
+  waiting_for_ci
+  ci default "completed failure https://ci/run"
+  ended 1
+  assert_eq "$status" 1 "exit status"
+  assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
+}
+
+case_ci_wait_is_bounded() {
+  reset
+  ci default "in_progress - https://ci/stuck"
+  export ZK_CI_WAIT=1
+  refused "still running after 1s"
+}
+
+case_ci_without_a_run_refuses() {
+  reset
+  ci default
+  refused "no CI verify run"
+}
+
+case_ci_waits_for_the_run_of_a_fresh_push() {
+  reset
+  ci default
+  export ZK_CI_APPEAR_WAIT=30
+  ship 1 a
+  waiting_for_ci
+  assert_eq "$(events_of 1)" "" "nothing starts without a run"
+  ci default "completed success https://ci/late"
+  succeeded 1
+}
+
+# ci.yml skips a commit that changes only android/, desktop/ or relay/.
+case_ci_takes_an_ancestor_for_ignored_folders() {
+  reset
+  local green
+  green=$(full_sha a)
+  commit_to_main android/app.kt
+  commit_to_main desktop/main.rs relay/index.ts
+  ci default
+  ci "$green" "completed success https://ci/ancestor"
+  shipped
+  assert_has "$tmp/out.1" "https://ci/ancestor" "the ancestor's run"
+}
+
+case_ci_does_not_take_an_ancestor_when_other_files_differ() {
+  reset
+  local green
+  green=$(full_sha a)
+  commit_to_main android/app.kt src/main.rs
+  commit_to_main relay/index.ts
+  ci default
+  ci "$green" "completed success https://ci/ancestor"
+  refused "no CI verify run"
+}
+
+case_ci_does_not_look_past_a_red_ancestor() {
+  reset
+  local green
+  green=$(full_sha a)
+  commit_to_main android/one.kt
+  ci "$(full_sha a)" "completed failure https://ci/red"
+  commit_to_main android/two.kt
+  ci default
+  ci "$green" "completed success https://ci/ancestor"
+  refused "https://ci/red (failure)"
+}
+
+case_ci_killed_wait_releases_the_lock() {
+  reset
+  ci default "in_progress - https://ci/run"
+  export ZK_CI_POLL=60 # killed in its sleep
+  touch "$tmp/linger"
+  ship 1 a
+  waiting_for_ci
+  rm "$tmp/linger"
+  kill "${pid_of[1]}"
+  ended 1
+  lock_free || fail "what the CI check started keeps the lock: $(fuser -v "$lock" 2>&1 || true)"
+}
+
+# What CI passed is what ships: the checkout may not move under the wait.
+case_ci_refuses_a_checkout_that_moved_during_the_wait() {
+  reset
+  ci default "in_progress - https://ci/run"
+  ship 1 a
+  waiting_for_ci
+  git -C "$tmp/a" commit -q --allow-empty -m local
+  ci default "completed success https://ci/run"
+  ended 1
+  git -C "$tmp/a" reset -q --hard origin/main
+  assert_eq "$status" 1 "exit status"
+  assert_has "$tmp/out.1" "changed while waiting" "and why"
+  assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
+}
+
 cases=("$@")
 [ "${#cases[@]}" -gt 0 ] || cases=(
   second_ship_waits
@@ -518,6 +740,22 @@ cases=("$@")
   orphaned_deploy_pre_keeps_the_lock
   orphaned_pre_reset_keeps_the_lock
   deploy_env_does_not_reach_the_build
+  ci_green_ships_without_running_the_tests
+  ci_red_refuses
+  ci_skipped_alone_refuses
+  ci_unanswered_refuses
+  ci_needs_every_run_of_the_commit
+  ci_check_cannot_be_skipped_for_prod
+  ci_waits_for_a_running_run
+  ci_run_that_fails_while_waited_for_refuses
+  ci_wait_is_bounded
+  ci_without_a_run_refuses
+  ci_waits_for_the_run_of_a_fresh_push
+  ci_takes_an_ancestor_for_ignored_folders
+  ci_does_not_take_an_ancestor_when_other_files_differ
+  ci_does_not_look_past_a_red_ancestor
+  ci_killed_wait_releases_the_lock
+  ci_refuses_a_checkout_that_moved_during_the_wait
 )
 for c in "${cases[@]}"; do "case_$c"; done
 echo "ship tests: ok"

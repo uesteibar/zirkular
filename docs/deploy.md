@@ -4,13 +4,23 @@ The scripts in `deploy/` run Zirkular as systemd user units on one host, with tw
 
 ## Commands
 
-- `just ship` is the only way to prod: a clean `main` equal to `origin/main`, `just verify`, a rehearsal on pre, then prod with a database backup.
+- `just ship` is the only way to prod: a clean `main` equal to `origin/main`, a green CI `verify` run on it, a rehearsal on pre, then prod with a database backup. It needs `gh`, signed in, and runs no tests on the host. See [The CI check](#the-ci-check).
 - One ship, rollback, `deploy-pre` or `pre-reset` runs at a time on the host, whatever checkout it starts from (a `flock` on `~/.local/share/zirkular-ship.lock`, or `$ZK_SHIP_LOCK` set in the environment, not in `deploy.env`). A `just ship` that finds the lock held (by a ship, a rollback, a `deploy-pre` or a `pre-reset`) waits, naming the holder's pid, sha and start time, then runs its guards: it refuses if `origin/main` moved, and does nothing if prod already runs `HEAD`. The other three do not wait: they refuse at once, change nothing and name the holder. A killed holder frees the lock, except while a deploy or a pre reset it had started is still running. The previews do not take this lock, and neither does `just build`, `deploy/deploy.sh` or `deploy/pre-reset.sh` run by hand.
 - `just deploy-pre` builds the current checkout and deploys it to pre. It holds the lock from before the build until the deploy ends, so a rollback refuses also while it is only building. Pre is the release rehearsal inside `just ship`; use a preview for work in progress.
 - `just rollback [prod|pre]` swaps back to the previous binary, restarts and reports the SHA now running. It refuses, and changes nothing, when the previous binary is from before workspaces (schema 28 or older) and the database has two or more of them, deleted ones included: that binary would show everything in them to everyone. Fix forward then: repair it on `main` and ship again. It does not wait for the ship lock: while anything else holds it, it refuses at once and names the holder.
 - `just pre-reset` replaces the pre database and its files (`issue-files` and `attachments`) with a copy of prod. It drops sessions, signed-in phones (devices) and pre data, and keeps pre-only members and agent tokens. Every `just ship` runs it.
 
 Every deploy keeps the old binary as `bin/zirkular.prev`, polls `/api/health` for the new build's SHA (about 20 s) and rolls back by itself on failure. `GET /api/version` and `GET /api/health` need no login; the SHA is also at the foot of the sidebar.
+
+## The CI check
+
+`just ship` asks GitHub (`gh run list`) for the CI runs of the commit it ships. CI runs `just verify` there, with `PROPTEST_CASES=256`.
+
+- It ships only when no run failed and at least one succeeded. A push and a pull request on the same commit make two runs.
+- A run that is queued or in progress is waited for, at most 30 minutes (`ZK_CI_WAIT`, seconds). Right after a push it waits up to a minute for GitHub to list the run (`ZK_CI_APPEAR_WAIT`). The ship holds the lock meanwhile: to roll back, kill the waiting ship first.
+- It refuses when a run failed or was cancelled, when `gh` cannot answer, and when the checkout changed during the wait. To retry a flaky run, re-run it on GitHub, then `just ship` again.
+- CI skips a commit that changes only `android/`, `desktop/` or `relay/`. Such a commit ships on the newest earlier run of `main`, if nothing outside those folders differs since.
+- A rehearsal of the scripts with `ZK_SHIP_SKIP_GUARDS=1` skips this check with the other guards. Prod never skips it.
 
 ## Local settings
 
