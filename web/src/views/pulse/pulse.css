@@ -65,6 +65,8 @@
 .pu-sheet .sheet-h .icon-btn{margin-left:auto}
 
 /* The menus: a picture and two lines in each row. */
+/* Taller than other menus: a list that ends early looks whole, and here anyone can be picked. */
+.menu:not(.msheet) .menu-list:has(.mi.two){max-height:min(560px,60dvh)}
 .mi.two{height:46px}
 .mi.two .mi-lead{width:24px}
 .mi-lead .pu-tile{width:18px;height:18px;font-size:16px}
