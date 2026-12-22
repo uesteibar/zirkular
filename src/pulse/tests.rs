@@ -468,6 +468,9 @@ fn what_does_not_prove_work_is_not_activity() {
     assert!(w.ask().get().members.is_empty());
 }
 
+/// A member of a workspace made for one case: the id and the kind.
+type Who = (&'static str, Kind);
+
 #[test]
 fn with_no_member_picked_the_words_say_who_there_is() {
     const BEA: (&str, Kind) = ("bea", Kind::Human);
@@ -476,7 +479,7 @@ fn with_no_member_picked_the_words_say_who_there_is() {
     const A: (&str, Kind) = (ANA, Kind::Human);
     const L: (&str, Kind) = (LARK, Kind::Agent);
     const W: (&str, Kind) = (WREN, Kind::Agent);
-    let cases: &[(&str, &[(&str, Kind)], &str)] = &[
+    let cases: &[(&str, &[Who], &str)] = &[
         (ROBIN, &[R], "you"),
         (ROBIN, &[R, A], "you and Ana"),
         (ROBIN, &[R, L], "you and Lark"),
