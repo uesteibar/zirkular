@@ -29,6 +29,7 @@ import {
   type InboxMark,
   type InboxRow,
 } from './rows'
+import { SegmentBar, useKeptScroll } from './SegmentBar'
 import { markInbox, useInbox } from './store'
 
 /** The short collapse of an archived row, as in the demo. */
@@ -67,6 +68,7 @@ function InboxPage({ selKey }: { selKey?: string }) {
   const [flash, setFlash] = useState<{ key: string; n: number }>({ key: '', n: 0 })
   const opened = useRef<string | undefined>(undefined)
   const listRef = useRef<HTMLDivElement>(null)
+  useKeptScroll(path.inbox(), listRef)
   const selNow = useRef(selKey)
   selNow.current = selKey
 
@@ -158,7 +160,7 @@ function InboxPage({ selKey }: { selKey?: string }) {
     openMenu(anchor, {
       sig: MENU_SIG,
       kind: 'pick',
-      title: 'Inbox',
+      title: 'Mentions',
       search: false,
       items: [
         { id: READ_ALL, label: 'Mark all as read', lead: <Icon name="check-check" size="sm" />, hint: '⌥U', disabled: !bulkTargets(listed, READ_ALL).length },
@@ -201,7 +203,7 @@ function InboxPage({ selKey }: { selKey?: string }) {
   }, [])
 
   const actions = (
-    <button type="button" className="icon-btn ghost" onClick={(e) => openActions(e.currentTarget)} data-tip="Inbox actions" aria-label="Inbox actions" aria-haspopup="menu">
+    <button type="button" className="icon-btn ghost" onClick={(e) => openActions(e.currentTarget)} data-tip="Mentions actions" aria-label="Mentions actions" aria-haspopup="menu">
       <Icon name="ellipsis" />
     </button>
   )
@@ -253,6 +255,7 @@ function InboxPage({ selKey }: { selKey?: string }) {
       <div className="content">
         <div className={'inbox nb-inbox' + (selKey ? ' has-sel' : '')}>
           <div className="ib-list nb-list" ref={listRef}>
+            <SegmentBar segment="mentions" />
             {shown.map((r) => (
               <Row key={r.issue_key} r={r} on={r.issue_key === selKey} onToggle={() => toggleRead(r)} onArchive={() => archive(r)} />
             ))}
@@ -341,7 +344,7 @@ function NothingOpen({ rows, unread, elsewhere }: { rows: number; unread: number
           </>
         ) : (
           <>
-            <h2>{elsewhere ? `No notifications in ${elsewhere}` : 'Inbox zero'}</h2>
+            <h2>{elsewhere ? `No notifications in ${elsewhere}` : 'No mentions'}</h2>
             <p>New mentions and replies show up here.</p>
           </>
         )}

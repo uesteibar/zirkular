@@ -18,6 +18,7 @@ import { GroupRow } from './inboxGroup/shared'
 import { answerLine, nextEntryId, takeBack, undoableUntil, type SentAnswer } from './inboxReceipt'
 import { keyGuard } from './keyGuard'
 import { Receipt } from './Receipt'
+import { SegmentBar, useKeptScroll } from './inbox/SegmentBar'
 import { HiddenNote, ScopeSwitcher } from './scope/Scope'
 import { useNarrowed } from './scope/store'
 import { answeredCount, askers, entryFor, groupInbox, splitAnswered, type InboxEntry } from './requestGroups'
@@ -70,6 +71,7 @@ export function Decisions() {
   const arrived = useRef(false)
   const [pages, setPages] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
+  useKeptScroll(path.decisions(), listRef)
   const phone = usePhone()
   const now = useNow()
   const { recent, older } = useMemo(() => splitAnswered(answered, now), [answered, now])
@@ -227,7 +229,7 @@ export function Decisions() {
     id && view ? (
       <>
         <Link className="hide-m" to={to()}>
-          Decisions
+          Inbox
         </Link>
         <span className="sep hide-m">/</span>
         <span className="scope-crumb hide-m">{switcher}</span>
@@ -236,7 +238,7 @@ export function Decisions() {
       </>
     ) : (
       <>
-        <b>Decisions</b>
+        <b>Inbox</b>
         <span className={'sep' + (id ? ' hide-m' : '')}>/</span>
         <span className={'scope-crumb' + (id ? ' hide-m' : '')}>{switcher}</span>
       </>
@@ -271,6 +273,7 @@ export function Decisions() {
         closing={!!closing}
         receipt={receipt}
         deliver={answerOne}
+        remember
       />
     ) : view ? (
       <AgendaDetail key={view.id} g={view} linked={id} closing={!!closing} receipt={receipt} onAllSent={(answers) => answerGroup(view, answers)} onEdge={step} />
@@ -306,6 +309,7 @@ export function Decisions() {
       <div className="content">
         <div className={'inbox rq-inbox' + (id ? ' has-sel' : '')} ref={folds}>
           <div className="ib-list rq-list" id="list" ref={listRef}>
+            <SegmentBar segment="decisions" />
             {shown.length ? (
               shown.map((e) => row(e))
             ) : scope.mayBeFilling ? null : (

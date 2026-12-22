@@ -1,3 +1,4 @@
+import type { Segment } from '../shell/inboxNav'
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import type { Status } from '../replica/types'
@@ -159,6 +160,9 @@ type UiState = {
   sectionsClosed: Record<string, boolean>
   toggleSection: (id: string) => void
   answeredOpen: boolean
+  /** The segment of the Inbox shown last in this visit: where the sidebar and the tab bar open it. */
+  inboxSegment: Segment
+  setInboxSegment: (segment: Segment) => void
   toggleAnswered: () => void
   palette: boolean
   setPalette: (open: boolean) => void
@@ -253,6 +257,8 @@ export const useUi = create<UiState>((set, get) => ({
   setSideDragging: (sideDragging) => set({ sideDragging }),
   setSideSnapping: (sideSnapping) => set({ sideSnapping }),
   answeredOpen: false,
+  inboxSegment: 'decisions',
+  setInboxSegment: (inboxSegment) => set({ inboxSegment }),
   toggleAnswered: () => set((s) => ({ answeredOpen: !s.answeredOpen })),
   palette: false,
   setPalette: (palette) => set({ palette }),

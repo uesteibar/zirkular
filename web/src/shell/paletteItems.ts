@@ -9,7 +9,7 @@ export type Command = { id: 'decisions' | 'inbox' | 'my' | 'projects' | 'members
 
 const COMMANDS: Command[] = [
   { id: 'decisions', label: 'Go to Decisions', icon: 'split', to: () => path.decisions(), hint: 'G D' },
-  { id: 'inbox', label: 'Go to Inbox', icon: 'inbox', to: () => path.inbox(), hint: 'G I' },
+  { id: 'inbox', label: 'Go to Mentions', icon: 'inbox', to: () => path.inbox(), hint: 'G I' },
   { id: 'my', label: 'Go to My issues', icon: 'user-round', to: () => path.my, hint: 'G M' },
   { id: 'projects', label: 'Go to Projects', icon: 'box', to: () => path.projects },
   { id: 'members', label: 'Go to Members', icon: 'users', to: () => path.members },

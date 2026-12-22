@@ -91,3 +91,13 @@ describe('paletteResults', () => {
     expect(ids('create project')).toEqual(['new-project'])
   })
 })
+
+describe('the palette entries of the Inbox', () => {
+  it('offers each segment by its own name and shortcut', () => {
+    const { commands } = paletteResults(replica([]), '')
+    expect(commands.filter((c) => c.hint === 'G D' || c.hint === 'G I').map((c) => [c.label, c.hint])).toEqual([
+      ['Go to Decisions', 'G D'],
+      ['Go to Mentions', 'G I'],
+    ])
+  })
+})

@@ -3,9 +3,8 @@ import { openMenu } from '../ui/menu'
 import { DEFAULT_TAB, tabAt, type Tab } from './tabs'
 import { useReplica } from '../replica/store'
 import { sortedProjects } from '../replica/select'
-import { pendingRowCount } from '../views/requestGroups'
-import { unreadCount } from '../views/inbox/rows'
-import { useInbox } from '../views/inbox/store'
+import { useInboxTotals } from '../views/inbox/SegmentBar'
+import { inboxBadge, segmentPath } from './inboxNav'
 import { useSession } from '../session'
 import { Icon } from '../ui/icons'
 import { ProjectIcon } from '../ui/ProjectIcon'
@@ -48,14 +47,16 @@ export function Count({ n }: { n: number }) {
   ) : null
 }
 
-export function useDecisionsCount() {
-  const me = useSession((s) => s.member!.id)
-  // One row per issue group, as the Decisions list shows it.
-  return useReplica((s) => pendingRowCount(Object.values(s.view.requests), me))
+/** The Inbox in the sidebar and in the tab bar: where it opens, its badge and its name for a screen reader. */
+function useInboxNav() {
+  const { decisions, mentions } = useInboxTotals()
+  const segment = useUi((s) => s.inboxSegment)
+  return { to: segmentPath(segment), ...inboxBadge(decisions, mentions) }
 }
 
-/** Unread rows of my Inbox. */
-const useInboxCount = () => useInbox((s) => unreadCount(s.rows))
+function Badge({ count, dot }: { count: number; dot: boolean }) {
+  return dot ? <i className="ib-dot" aria-hidden /> : <Count n={count} />
+}
 
 type Build = { sha: string; built_at: string }
 
@@ -136,8 +137,7 @@ export function Sidebar() {
   const toggleSideRail = useUi((s) => s.toggleSideRail)
   const sectionsClosed = useUi((s) => s.sectionsClosed)
   const rail = useUi((s) => s.sideRail)
-  const decisions = useDecisionsCount()
-  const inbox = useInboxCount()
+  const inbox = useInboxNav()
   const on = (p: string, end = false) => !!matchPath({ path: p, end }, pathname)
   const personal = personalProject(view.projects, me.id)
   const shared = sortedProjects(view).filter((p) => p.id !== personal?.id)
@@ -164,18 +164,16 @@ export function Sidebar() {
             <Icon name="panel-left" size="sm" />
           </button>
         </div>
-        <Link className={cls(on(path.decisions()), decisions ? ' has-count' : '')} to={path.decisions()} {...railTip(rail, 'Decisions', decisions)}>
-          <Icon name="split" />
-          <span className="nav-label">Decisions</span>
-          <span className="end">
-            <Count n={decisions} />
-          </span>
-        </Link>
-        <Link className={cls(on(path.inbox()), inbox ? ' has-count' : '')} to={path.inbox()} {...railTip(rail, 'Inbox', inbox)}>
+        <Link
+          className={cls(on(path.decisions()) || on(path.inbox()), inbox.count || inbox.dot ? ' has-count' : '')}
+          to={inbox.to}
+          aria-label={inbox.name}
+          {...railTip(rail, 'Inbox', inbox.count)}
+        >
           <Icon name="inbox" />
           <span className="nav-label">Inbox</span>
           <span className="end">
-            <Count n={inbox} />
+            <Badge count={inbox.count} dot={inbox.dot} />
           </span>
         </Link>
         <Link className={cls(on(path.my))} to={path.my} {...railTip(rail, 'My issues')}>
@@ -289,15 +287,14 @@ function RenameRow({ project: p }: { project: Project }) {
 
 export function Tabbar() {
   const { pathname } = useLocation()
-  const decisions = useDecisionsCount()
-  const inbox = useInboxCount()
+  const inbox = useInboxNav()
   // An issue belongs to the tab the user came from; opened from nowhere, to Projects.
   const origin = useRef<Tab>(DEFAULT_TAB)
   const here = tabAt(pathname)
   if (here) origin.current = here
   const current = here ?? origin.current
-  const tab = (id: Tab, to: string, icon: string, label: string, extra?: React.ReactNode) => (
-    <Link className={'tab' + (current === id ? ' on' : '')} to={to}>
+  const tab = (id: Tab, to: string, icon: string, label: string, extra?: React.ReactNode, name?: string) => (
+    <Link className={'tab' + (current === id ? ' on' : '')} to={to} aria-label={name}>
       <Icon name={icon} />
       {extra}
       <span>{label}</span>
@@ -305,8 +302,7 @@ export function Tabbar() {
   )
   return (
     <nav className="tabbar" aria-label="Sections">
-      {tab('decisions', path.decisions(), 'split', 'Decisions', <Count n={decisions} />)}
-      {tab('inbox', path.inbox(), 'inbox', 'Inbox', <Count n={inbox} />)}
+      {tab('inbox', inbox.to, 'inbox', 'Inbox', <Badge count={inbox.count} dot={inbox.dot} />, inbox.name)}
       {tab('my', path.my, 'user-round', 'My issues')}
       {tab('projects', path.projects, 'box', 'Projects')}
       <MoreTab on={current === 'more'} />

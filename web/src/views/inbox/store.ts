@@ -82,7 +82,7 @@ export async function markInbox(marks: InboxMark[], had: InboxRow[] = []): Promi
     if (gen === generation) useInbox.setState({ rows: byNewest(rows) })
     return true
   } catch (e) {
-    showToast(e instanceof Error ? e.message : 'Could not update the Inbox', 'x')
+    showToast(e instanceof Error ? e.message : 'Could not update Mentions', 'x')
     void load()
     return false
   }
