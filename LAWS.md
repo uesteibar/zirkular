@@ -41,7 +41,8 @@ Rules that no change may break. Each law has a property test in
     instead record an answer given elsewhere (`request.resolved`, same fit, plus a
     non-empty `where`) or withdraw it. Only humans hear of that, no agent. A
     transfer (law 34) also withdraws the ones it leaves with nobody to answer
-    them, and their asker hears of that.
+    them, and so does a move to another project (law 37); their asker hears of
+    that. An Undo of the move puts them back as they were.
 11. **Keys.** Project and issue keys are unique inside a workspace and never
     reused there, also after the project or issue is deleted; two workspaces
     may have the same ones, and the same labels. A key in a command or a text
@@ -327,6 +328,18 @@ Rules that no change may break. Each law has a property test in
     Inbox marks are only theirs. A limit outside 1 to 500 is refused, and a
     project the reader does not see, a deleted one and one never made answer the
     same `not_found`.
+37. **Moving.** An issue that moves to another project of its workspace is a new
+    issue under a key never used, and the old key is deleted with no redirect.
+    Its sub-issues move with it. It keeps what it had (title, description,
+    status, assignee, labels, due date, complexity, pull requests, pause,
+    comments, files, requests, creator and creation time), but not its history,
+    epic, claim or recurrence, links to issues that stay behind, or an assignee
+    or pending request of someone who cannot use the target. Nothing that came
+    with it is new: no Inbox row, no push. Only the member who moved it undoes
+    the move, with a restore of an old key, within the window of law 17 and
+    while nobody else has touched a copy: the old keys come back and the copies
+    go for good. There are never two live copies of an issue. The one thing a
+    move tells a reader of the target is the key it had (`from`).
 
 ## Reads that fold the log
 

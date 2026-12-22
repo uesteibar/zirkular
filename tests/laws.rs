@@ -325,6 +325,10 @@ enum CommandSpec {
     DeleteIssue {
         issue: usize,
     },
+    MoveToProject {
+        issue: usize,
+        project: usize,
+    },
     ClaimIssue {
         issue: usize,
         /// A session out of a few, so renewals and conflicts both happen.
@@ -879,6 +883,8 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
         4 => index().prop_map(|issue| CommandSpec::PauseIssue { issue }),
         4 => index().prop_map(|issue| CommandSpec::ResumeIssue { issue }),
         3 => index().prop_map(|issue| CommandSpec::DeleteIssue { issue }),
+        3 => (index(), index())
+            .prop_map(|(issue, project)| CommandSpec::MoveToProject { issue, project }),
         10 => (
             index(),
             prop_oneof![
@@ -1526,6 +1532,13 @@ impl CommandSpec {
             CommandSpec::PauseIssue { issue: i } => Command::PauseIssue { key: issue(*i) },
             CommandSpec::ResumeIssue { issue: i } => Command::ResumeIssue { key: issue(*i) },
             CommandSpec::DeleteIssue { issue: i } => Command::DeleteIssue { key: issue(*i) },
+            CommandSpec::MoveToProject {
+                issue: i,
+                project: p,
+            } => Command::MoveToProject {
+                key: issue(*i),
+                project: project(*p),
+            },
             CommandSpec::ClaimIssue {
                 issue: i,
                 session,
@@ -2437,6 +2450,14 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
                     assignee.insert(key, change["to"].as_str().map(String::from));
                 }
             }
+            // A moved issue keeps who was involved in it (law 37).
+            events::ISSUE_MOVED => {
+                let from = event.payload["from"].as_str().unwrap();
+                let came = permanent.get(from).cloned().unwrap_or_default();
+                permanent.insert(key, came);
+                let to = event.payload["issue"]["assignee_id"].as_str();
+                assignee.insert(key, to.map(String::from));
+            }
             events::ISSUE_RESTORED => {
                 assignee.insert(
                     key,
@@ -2486,11 +2507,12 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
             events::REQUEST_ANSWERED | events::REQUEST_REOPENED => {
                 askers.get(event.payload["id"].as_str().unwrap()) == Some(&member)
             }
+            // The asker too, when someone else closed it (laws 34 and 37).
             events::REQUEST_RESOLVED => {
-                humans.contains(member)
-                    && (addressees.get(event.payload["id"].as_str().unwrap()) == Some(&member)
-                        || was
-                        || is)
+                let id = event.payload["id"].as_str().unwrap();
+                askers.get(id) == Some(&member)
+                    || (humans.contains(member)
+                        && (addressees.get(id) == Some(&member) || was || is))
             }
             _ => was || is,
         };
@@ -2815,11 +2837,44 @@ proptest! {
         let mut withdrawn: BTreeSet<&str> = BTreeSet::new();
         // Answered by the human it is addressed to: only they take it back.
         let mut answered_by: BTreeMap<&str, &str> = BTreeMap::new();
+        // A move (law 37) withdraws what it leaves behind, and its Undo puts
+        // every request back as it was.
+        let moves: BTreeSet<i64> = (events.iter())
+            .filter(|e| e.kind == events::ISSUE_MOVED)
+            .map(|e| e.at)
+            .collect();
+        let mut moved_away: BTreeSet<&str> = BTreeSet::new();
         let closing = events.iter().filter(|e| {
-            [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED, events::REQUEST_REOPENED]
+            [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED, events::REQUEST_REOPENED,
+             events::ISSUE_DELETED, events::ISSUE_RESTORED]
                 .contains(&e.kind.as_str())
         });
         for event in closing {
+            if event.kind == events::ISSUE_DELETED {
+                if event.payload["moved"] == true {
+                    moved_away.insert(event.issue_key.as_deref().unwrap());
+                }
+                continue;
+            }
+            if event.kind == events::ISSUE_RESTORED {
+                if moved_away.remove(event.issue_key.as_deref().unwrap()) {
+                    for back in event.payload["requests"].as_array().into_iter().flatten() {
+                        let id = back["id"].as_str().unwrap();
+                        let state = back["state"].as_str();
+                        for (set, is) in [(&mut answered, "answered"), (&mut withdrawn, "withdrawn")] {
+                            set.remove(id);
+                            if state == Some(is) {
+                                set.insert(id);
+                            }
+                        }
+                        closed.remove(id);
+                        if state != Some("pending") {
+                            closed.insert(id);
+                        }
+                    }
+                }
+                continue;
+            }
             let id = event.payload["id"].as_str().unwrap();
             if event.kind == events::REQUEST_REOPENED {
                 prop_assert_eq!(answered_by.remove(id), Some(event.actor.as_str()), "{} reopened by someone who did not answer it", id);
@@ -2854,7 +2909,9 @@ proptest! {
                 }
                 Some(other) => {
                     prop_assert_eq!(other, "withdrawn");
-                    prop_assert_eq!(&event.actor, &asked.from);
+                    if !moves.contains(&event.at) {
+                        prop_assert_eq!(&event.actor, &asked.from);
+                    }
                 }
             }
         }
@@ -3152,9 +3209,15 @@ proptest! {
                 (e.kind == events::ISSUE_LINKED || e.kind == events::ISSUE_UNLINKED)
                     && e.payload["to"].as_str() == Some(&issue.key)
             };
+            // What a move withdrew, its Undo put back as it was (law 37).
+            let by_a_move = |e: &Event| {
+                e.kind == events::REQUEST_RESOLVED
+                    && (events.iter())
+                        .any(|m| m.kind == events::ISSUE_MOVED && m.at == e.at)
+            };
             let last_edit = of_issue
                 .iter()
-                .filter(|e| !is_not_an_edit(&e.kind))
+                .filter(|e| !is_not_an_edit(&e.kind) && !by_a_move(e))
                 .map(|e| e.at)
                 .max();
             prop_assert_eq!(Some(issue.updated_at), last_edit, "{}", issue.key);
@@ -3163,13 +3226,36 @@ proptest! {
             prop_assert!(history.iter().all(|e| e.kind != events::ISSUE_RANKED));
             // The log names the project and a reader is told the workspace.
             let workspace = store.workspaces().unwrap()[0].id.clone();
+            // A moved issue also shows what made the comments and requests it
+            // brought, as its own (law 37).
+            let brought: BTreeSet<&str> = (of_issue.iter())
+                .filter(|e| e.kind == events::ISSUE_MOVED)
+                .flat_map(|e| ["comments", "requests"].map(|rows| &e.payload[rows]))
+                .flat_map(|rows| rows.as_array().into_iter().flatten())
+                .filter_map(|row| row["id"].as_str())
+                .collect();
+            let is_brought = |e: &Event| {
+                (e.kind == events::COMMENT_CREATED || e.kind == events::REQUEST_CREATED)
+                    && e.payload["id"].as_str().is_some_and(|id| brought.contains(id))
+            };
             let expected: Vec<Event> = events
                 .iter()
                 .filter(|e| {
                     e.kind != events::ISSUE_RANKED
-                        && (e.issue_key.as_deref() == Some(&issue.key) || is_link_to_issue(e))
+                        && (e.issue_key.as_deref() == Some(&issue.key) || is_link_to_issue(e) || is_brought(e))
                 })
-                .map(|e| Event { workspace_id: Some(workspace.clone()), ..e.clone() })
+                .map(|e| {
+                    let mut event = Event { workspace_id: Some(workspace.clone()), ..e.clone() };
+                    if is_brought(e) {
+                        event.issue = Some(issue.id());
+                        event.issue_key = Some(issue.key.clone());
+                    }
+                    // Of the move itself a history only tells where from.
+                    if e.kind == events::ISSUE_MOVED {
+                        event.payload = json!({"from": e.payload["from"], "root": e.payload["root"]});
+                    }
+                    event
+                })
                 .collect();
             prop_assert_eq!(history, expected);
         }
@@ -3777,7 +3863,11 @@ proptest! {
                 prop_assert!(!issue.assignee_id.as_deref().is_some_and(other_human), "{} is assigned to another human", issue.key);
             }
             for request in &world.requests {
-                if issue(&world, &request.issue_key).is_some_and(|i| i.project_id == project.id) {
+                // One already answered or withdrawn can have moved in with
+                // its issue (law 37): it asks nothing of anyone.
+                if request.state == RequestState::Pending
+                    && issue(&world, &request.issue_key).is_some_and(|i| i.project_id == project.id)
+                {
                     prop_assert!(!other_human(&request.to), "{} asks another human", request.issue_key);
                 }
             }
@@ -3892,10 +3982,14 @@ proptest! {
                 made.payload["key"].as_str().unwrap(),
             );
             prop_assert!(project_keys.insert(project_key), "project key {project_key} reused");
+            // An issue moved in takes the next number too (law 37).
             let created: Vec<&Event> = events
                 .iter()
-                .filter(|e| e.kind == events::ISSUE_CREATED)
-                .filter(|e| e.payload["project_id"].as_str() == Some(id))
+                .filter(|e| match e.kind.as_str() {
+                    events::ISSUE_CREATED => e.payload["project_id"].as_str() == Some(id),
+                    events::ISSUE_MOVED => e.payload["issue"]["project_id"].as_str() == Some(id),
+                    _ => false,
+                })
                 .collect();
             for (n, event) in created.iter().enumerate() {
                 let key = event.issue_key.clone().unwrap();
@@ -5060,7 +5154,9 @@ fn attachment_violation(store: &SqliteStore, o: &Outcome) -> Result<(), String> 
                     })
                 });
             }
-            events::ISSUE_RESTORED => expected.extend(ids_in(&event.payload["files"])),
+            events::ISSUE_RESTORED | events::ISSUE_MOVED => {
+                expected.extend(ids_in(&event.payload["files"]))
+            }
             events::PROJECT_RESTORED => {
                 for slice in event.payload["issues"].as_array().into_iter().flatten() {
                     expected.extend(ids_in(&slice["files"]));
@@ -5343,6 +5439,15 @@ fn parity_difference(
                 .and_then(|issue| issue.assignee_id.as_deref())
                 .is_some_and(|id| id == human.id || id == agent.id)
     };
+    // Only the member who moved an issue can undo the move (law 37).
+    let undoes_a_move = |command: &Command| {
+        let Command::RestoreIssue { key } = command else {
+            return false;
+        };
+        (past.iter().rev())
+            .find(|e| e.kind == events::ISSUE_DELETED && e.issue_key.as_ref() == Some(key))
+            .is_some_and(|e| e.payload["moved"] == true)
+    };
     let now = clock(steps, index);
     let mut shapes = vec![];
     for who in [human, agent] {
@@ -5354,6 +5459,7 @@ fn parity_difference(
             || about_a_member
             || about_a_holder
             || about_the_assignee
+            || undoes_a_move(&command)
             || in_a_closed_project(world, past, &command)
         {
             return None;
@@ -8277,5 +8383,665 @@ proptest! {
             }
             Ok(())
         });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Law 37: moving an issue to another project.
+// ---------------------------------------------------------------------------
+
+/// Ada and Bo, each with a personal project, two shared ones and an agent.
+const MOVE_HUMANS: [&str; 2] = ["Ada", "Bo"];
+const MOVE_AGENT: &str = "Bot";
+const MOVE_PROJECTS: [&str; 2] = ["ZIR", "OPS"];
+const MOVE_STEPS: usize = 30;
+
+#[derive(Debug, Clone)]
+enum MoveOp {
+    Create {
+        by: usize,
+        project: usize,
+        under: Option<usize>,
+    },
+    Relate {
+        by: usize,
+        a: usize,
+        b: usize,
+    },
+    Comment {
+        by: usize,
+        issue: usize,
+        mention: Option<usize>,
+    },
+    Ask {
+        by: usize,
+        issue: usize,
+        to: usize,
+    },
+    Assign {
+        by: usize,
+        issue: usize,
+        to: usize,
+    },
+    Delete {
+        by: usize,
+        issue: usize,
+    },
+    Move {
+        by: usize,
+        issue: usize,
+        project: usize,
+    },
+    /// The delete of `key`, one of those ever made, is undone. `by` past the
+    /// members is whoever moved it.
+    Restore {
+        by: usize,
+        key: usize,
+    },
+    /// Past the restore window.
+    Wait,
+}
+
+fn move_op() -> impl Strategy<Value = MoveOp> {
+    let by = 0..3usize;
+    let n = 0..6usize;
+    prop_oneof![
+        4 => (by.clone(), n.clone(), prop::option::of(n.clone()))
+            .prop_map(|(by, project, under)| MoveOp::Create { by, project, under }),
+        2 => (by.clone(), n.clone(), n.clone()).prop_map(|(by, a, b)| MoveOp::Relate { by, a, b }),
+        2 => (by.clone(), n.clone(), prop::option::of(0..2usize))
+            .prop_map(|(by, issue, mention)| MoveOp::Comment { by, issue, mention }),
+        1 => (by.clone(), n.clone(), 0..2usize)
+            .prop_map(|(by, issue, to)| MoveOp::Ask { by, issue, to }),
+        1 => (by.clone(), n.clone(), 0..3usize)
+            .prop_map(|(by, issue, to)| MoveOp::Assign { by, issue, to }),
+        1 => (by.clone(), n.clone()).prop_map(|(by, issue)| MoveOp::Delete { by, issue }),
+        5 => (by.clone(), n.clone(), n.clone())
+            .prop_map(|(by, issue, project)| MoveOp::Move { by, issue, project }),
+        4 => (0..9usize, 0..12usize).prop_map(|(by, key)| MoveOp::Restore { by, key }),
+        1 => Just(MoveOp::Wait),
+    ]
+}
+
+/// A move that can still be undone, as the log said when it was made.
+struct Moved {
+    by: String,
+    at: i64,
+    /// The old key and the new one of each issue that went.
+    pairs: Vec<(String, String)>,
+    /// What each old issue was.
+    was: Vec<Value>,
+    /// Someone else has done something to a copy.
+    touched: bool,
+}
+
+enum Gone {
+    Moved(usize),
+    Deleted,
+    /// A copy an Undo took away.
+    Undone,
+}
+
+struct Movers {
+    store: SqliteStore,
+    now: i64,
+    humans: Vec<String>,
+    agent: String,
+    /// Which issue, however often moved, each key ever made stands for.
+    lineage: BTreeMap<String, usize>,
+    keys: Vec<String>,
+    gone: BTreeMap<String, Gone>,
+    moves: Vec<Moved>,
+    /// Who each human was last seen to be allowed to know of, checked after
+    /// every step.
+    notified: Vec<(String, IssueId)>,
+}
+
+/// What of an issue a move must keep and an Undo must bring back.
+fn kept_of(world: &Snapshot, key: &str) -> Option<Value> {
+    let issue = world.issues.iter().find(|i| i.key == key)?;
+    let comments: Vec<Value> = (world.comments.iter())
+        .filter(|c| c.issue_key == key)
+        .map(|c| json!([c.id, c.author_id, c.body, c.at, c.reply_to]))
+        .collect();
+    let requests: Vec<Value> = (world.requests.iter())
+        .filter(|r| r.issue_key == key)
+        .map(|r| json!([r.id, r.from, r.title]))
+        .collect();
+    Some(json!({
+        "title": issue.title,
+        "description": issue.description,
+        "status": issue.status,
+        "labels": issue.labels,
+        "creator_id": issue.creator_id,
+        "created_at": issue.created_at,
+        "comments": comments,
+        "requests": requests,
+    }))
+}
+
+impl Movers {
+    fn new() -> Self {
+        let store = SqliteStore::open_in_memory_copy().unwrap();
+        let mut movers = Movers {
+            store,
+            now: CLOCK_START,
+            humans: vec![],
+            agent: String::new(),
+            lineage: BTreeMap::new(),
+            keys: vec![],
+            gone: BTreeMap::new(),
+            moves: vec![],
+            notified: vec![],
+        };
+        for name in MOVE_HUMANS {
+            movers.system(join(name, Kind::Human));
+        }
+        movers.system(join(MOVE_AGENT, Kind::Agent));
+        for key in MOVE_PROJECTS {
+            movers.system(Command::CreateProject {
+                key: key.into(),
+                name: key.into(),
+            });
+        }
+        movers.system(Command::CreateLabel {
+            name: "kept".into(),
+        });
+        let members = movers.store.members().unwrap();
+        let id = |name: &str| members.iter().find(|m| m.name == name).unwrap().id.clone();
+        movers.humans = MOVE_HUMANS.iter().map(|name| id(name)).collect();
+        movers.agent = id(MOVE_AGENT);
+        movers
+    }
+
+    fn system(&mut self, command: Command) {
+        self.apply(&Actor::System, &command).unwrap();
+    }
+
+    fn apply(&mut self, actor: &Actor, command: &Command) -> Result<Vec<Event>, Error> {
+        self.now += CLOCK_TICK;
+        let now = self.now;
+        self.store
+            .transact(&mut |tx| apply_here(tx, actor, command, now))
+    }
+
+    /// The command fails as it would, or is rolled back after writing all of
+    /// its events: either way nothing is left of it (law 3).
+    fn leaves_nothing_behind(&mut self, actor: &Actor, command: &Command) -> Result<(), String> {
+        let before = (log(&self.store), self.store.snapshot().unwrap());
+        let now = self.now + CLOCK_TICK;
+        let failed = self.store.transact(&mut |tx| {
+            apply_here(tx, actor, command, now)?;
+            Err(Error::Internal("the disk is full".into()))
+        });
+        if failed.is_ok() || (log(&self.store), self.store.snapshot().unwrap()) != before {
+            return Err(format!("{command:?} left something behind"));
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, op: &MoveOp) -> Result<(), String> {
+        let world = self.store.snapshot().unwrap();
+        let members = [&self.humans[0], &self.humans[1], &self.agent];
+        let actor = |by: usize| Actor::Member(members[by % 3].clone());
+        // Mostly what the actor can see, now and then anything.
+        let by = match op {
+            MoveOp::Create { by, .. }
+            | MoveOp::Relate { by, .. }
+            | MoveOp::Comment { by, .. }
+            | MoveOp::Ask { by, .. }
+            | MoveOp::Assign { by, .. }
+            | MoveOp::Delete { by, .. }
+            | MoveOp::Move { by, .. }
+            | MoveOp::Restore { by, .. } => *by,
+            MoveOp::Wait => 0,
+        };
+        let viewer = Viewer {
+            member: members[by % 3],
+            workspace: None,
+        };
+        let seen = self.store.snapshot_in(viewer).unwrap();
+        let issue = |n: usize| {
+            let from = if n == 5 { &world.issues } else { &seen.issues };
+            nth(from, n).map(|i| i.key.clone())
+        };
+        let project = |n: usize| {
+            let from = if n == 5 {
+                &world.projects
+            } else {
+                &seen.projects
+            };
+            nth(from, n).unwrap().id.clone()
+        };
+        let (by, command) = match op {
+            MoveOp::Wait => {
+                self.now += RESTORE_WINDOW_MS + 1;
+                return Ok(());
+            }
+            MoveOp::Create {
+                by,
+                project: p,
+                under,
+            } => {
+                let under = under.and_then(issue);
+                let parent = under
+                    .as_ref()
+                    .and_then(|key| world.issues.iter().find(|i| &i.key == key));
+                let draft = IssueDraft {
+                    project_id: parent.map_or_else(|| project(*p), |i| i.project_id.clone()),
+                    title: format!("Issue {}", self.keys.len()),
+                    description: None,
+                    status: None,
+                    assignee_id: None,
+                    epic_id: None,
+                    due_date: None,
+                    complexity: None,
+                    labels: vec!["kept".into()],
+                    parent: under,
+                    files: vec![],
+                };
+                (*by, Command::CreateIssue(draft))
+            }
+            MoveOp::Relate { by, a, b } => {
+                // One of the same project, when there is another.
+                let Some(a) = issue(*a) else { return Ok(()) };
+                let prefix = a.split('-').next().unwrap();
+                let others: Vec<&Issue> = (world.issues.iter())
+                    .filter(|i| i.key != a && i.key.split('-').next() == Some(prefix))
+                    .collect();
+                let Some(b) = nth(&others, *b).map(|i| i.key.clone()) else {
+                    return Ok(());
+                };
+                let patch = IssuePatch {
+                    add_links: vec![LinkRef {
+                        relation: Relation::Relates,
+                        key: b,
+                    }],
+                    ..Default::default()
+                };
+                (*by, Command::UpdateIssue { key: a, patch })
+            }
+            MoveOp::Comment {
+                by,
+                issue: n,
+                mention,
+            } => {
+                let Some(issue_key) = issue(*n) else {
+                    return Ok(());
+                };
+                let body = mention.map_or_else(
+                    || "a note".to_string(),
+                    |m| format!("look @{{{}}}", self.humans[m]),
+                );
+                let comment = Command::CreateComment {
+                    issue_key,
+                    body,
+                    attachments: vec![],
+                    reply_to: None,
+                };
+                (*by, comment)
+            }
+            MoveOp::Ask { by, issue: n, to } => {
+                let Some(issue_key) = issue(*n) else {
+                    return Ok(());
+                };
+                let request = Command::CreateRequest {
+                    issue_key,
+                    to: self.humans[*to].clone(),
+                    title: "Which?".into(),
+                    app: None,
+                    blocks: request_blocks(Shape::Question, "Pick", &[], None),
+                };
+                (*by, request)
+            }
+            MoveOp::Assign { by, issue: n, to } => {
+                let Some(key) = issue(*n) else { return Ok(()) };
+                let patch = IssuePatch {
+                    assignee_id: Some(Some(members[*to].clone())),
+                    ..Default::default()
+                };
+                (*by, Command::UpdateIssue { key, patch })
+            }
+            MoveOp::Delete { by, issue: n } => {
+                let Some(key) = issue(*n) else { return Ok(()) };
+                (*by, Command::DeleteIssue { key })
+            }
+            MoveOp::Move {
+                by,
+                issue: n,
+                project: p,
+            } => {
+                let Some(key) = issue(*n) else { return Ok(()) };
+                let project = project(*p);
+                (*by, Command::MoveToProject { key, project })
+            }
+            MoveOp::Restore { by, key } => {
+                // Mostly a key that is gone, the latest ones first.
+                let gone: Vec<&String> = self.gone.keys().rev().collect();
+                let key = nth(&gone, *key).map(|key| (*key).clone());
+                let Some(key) = key else { return Ok(()) };
+                let by = match self.gone.get(&key) {
+                    Some(Gone::Moved(i)) if *by >= 3 => {
+                        let mover = &self.moves[*i].by;
+                        members.iter().position(|m| *m == mover).unwrap()
+                    }
+                    _ => *by,
+                };
+                (by, Command::RestoreIssue { key })
+            }
+        };
+        let actor = actor(by);
+        let Actor::Member(member) = actor.clone() else {
+            unreachable!()
+        };
+        if matches!(
+            command,
+            Command::MoveToProject { .. } | Command::RestoreIssue { .. }
+        ) {
+            // A refused one fails here too, so both ways are checked.
+            let before = self.now;
+            if self.apply_would(&actor, &command) {
+                self.leaves_nothing_behind(&actor, &command)?;
+            }
+            self.now = before;
+        }
+        let due = self.undo_due(&member, &command);
+        let before = (log(&self.store), self.store.snapshot().unwrap());
+        match self.apply(&actor, &command) {
+            Err(refusal) => {
+                if (log(&self.store), self.store.snapshot().unwrap()) != before {
+                    return Err(format!("{command:?} was refused and wrote"));
+                }
+                if due == Some(true) {
+                    return Err(format!("{command:?} should work, and said {refusal}"));
+                }
+            }
+            Ok(events) => {
+                if due == Some(false) {
+                    return Err(format!("{command:?} should be refused"));
+                }
+                self.learn(&member, &command, &before.1, &events)?;
+            }
+        }
+        self.check()
+    }
+
+    fn apply_would(&mut self, actor: &Actor, command: &Command) -> bool {
+        let now = self.now + CLOCK_TICK;
+        let mut would = false;
+        let _ = self.store.transact(&mut |tx| {
+            would = apply_here(tx, actor, command, now).is_ok();
+            Err(Error::Internal("only looking".into()))
+        });
+        would
+    }
+
+    /// Whether the restore of a key a move or an Undo deleted must work.
+    /// `None` for any other command.
+    fn undo_due(&self, member: &str, command: &Command) -> Option<bool> {
+        let Command::RestoreIssue { key } = command else {
+            return None;
+        };
+        match self.gone.get(key)? {
+            Gone::Deleted => None,
+            Gone::Undone => Some(false),
+            Gone::Moved(i) => {
+                let moved = &self.moves[*i];
+                let world = self.store.snapshot().unwrap();
+                let live = |key: &str| world.issues.iter().any(|x| x.key == key);
+                Some(
+                    moved.by == member
+                        && self.now + CLOCK_TICK - moved.at <= RESTORE_WINDOW_MS
+                        && !moved.touched
+                        && moved.pairs.iter().all(|(_, to)| live(to)),
+                )
+            }
+        }
+    }
+
+    fn learn(
+        &mut self,
+        member: &str,
+        command: &Command,
+        before: &Snapshot,
+        events: &[Event],
+    ) -> Result<(), String> {
+        // Anything that names a copy, by someone else, ends its Undo.
+        for event in events {
+            let said = format!("{:?} {}", event.issue_key, event.payload);
+            for moved in self.moves.iter_mut().filter(|m| m.by != member) {
+                let named = |to: &String| {
+                    event.issue_key.as_ref() == Some(to) || said.contains(&format!("\"{to}\""))
+                };
+                moved.touched |= moved.pairs.iter().any(|(_, to)| named(to));
+            }
+        }
+        for event in events {
+            if event.kind == events::ISSUE_CREATED {
+                let key = event.issue_key.clone().unwrap();
+                let born = self.lineage.len();
+                if self.lineage.insert(key.clone(), born).is_some() {
+                    return Err(format!("{key} was used twice"));
+                }
+                self.keys.push(key);
+            }
+        }
+        match command {
+            Command::DeleteIssue { key } => {
+                self.gone.insert(key.clone(), Gone::Deleted);
+            }
+            Command::MoveToProject { .. } => {
+                let mut pairs = vec![];
+                for event in events.iter().filter(|e| e.kind == events::ISSUE_MOVED) {
+                    let from = event.payload["from"].as_str().unwrap().to_string();
+                    let to = event.issue_key.clone().unwrap();
+                    let line = self.lineage[&from];
+                    if self.lineage.insert(to.clone(), line).is_some() {
+                        return Err(format!("{to} was used twice"));
+                    }
+                    self.keys.push(to.clone());
+                    pairs.push((from, to));
+                }
+                let after = self.store.snapshot().unwrap();
+                let mut was = vec![];
+                for (from, to) in &pairs {
+                    let old = kept_of(before, from).unwrap();
+                    let mut new = kept_of(&after, to).unwrap();
+                    // A request to someone who cannot see it is left behind.
+                    let mut expected = old.clone();
+                    expected["requests"] = new["requests"].clone();
+                    if new.take() != expected {
+                        return Err(format!("{from} was {old} and {to} is not"));
+                    }
+                    self.gone
+                        .insert(from.clone(), Gone::Moved(self.moves.len()));
+                    was.push(old);
+                    self.quiet(to)?;
+                }
+                self.moves.push(Moved {
+                    by: member.into(),
+                    at: self.now,
+                    pairs,
+                    was,
+                    touched: false,
+                });
+            }
+            Command::RestoreIssue { key } => {
+                if let Some(Gone::Moved(i)) = self.gone.get(key) {
+                    let moved = &self.moves[*i];
+                    let after = self.store.snapshot().unwrap();
+                    for ((from, to), was) in moved.pairs.iter().zip(&moved.was) {
+                        let back = kept_of(&after, from);
+                        if back.as_ref() != Some(was) {
+                            return Err(format!("{from} was {was} and is back as {back:?}"));
+                        }
+                        if kept_of(&after, to).is_some() {
+                            return Err(format!("{to} stayed after the Undo"));
+                        }
+                    }
+                    for (from, to) in moved.pairs.clone() {
+                        self.gone.remove(&from);
+                        self.gone.insert(to, Gone::Undone);
+                    }
+                } else {
+                    self.gone.remove(key);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The comments that came along are nobody's new Inbox row (law 25).
+    fn quiet(&self, key: &str) -> Result<(), String> {
+        let world = self.store.snapshot().unwrap();
+        let id = world.issues.iter().find(|i| i.key == key).unwrap().id();
+        for human in &self.humans {
+            let rows = self.store.inbox(human).unwrap();
+            if rows.iter().any(|row| row.issue_key == key) {
+                return Err(format!("{key} is new and already in an Inbox"));
+            }
+        }
+        if self.notified.iter().any(|(_, issue)| *issue == id) {
+            return Err(format!("{key} was pushed before it existed"));
+        }
+        Ok(())
+    }
+
+    fn check(&mut self) -> Result<(), String> {
+        let world = self.store.snapshot().unwrap();
+        // Never two live copies of one issue.
+        let mut lines = BTreeSet::new();
+        for issue in &world.issues {
+            if !lines.insert(self.lineage[&issue.key]) {
+                return Err(format!("{} is a second copy", issue.key));
+            }
+        }
+
+        // What is in a personal project waits for nobody else.
+        for issue in &world.issues {
+            let project = world.projects.iter().find(|p| p.id == issue.project_id);
+            let Some(owner) = project.and_then(|p| p.owner_id.as_ref()) else {
+                continue;
+            };
+            let outsider = |member: &String| member != owner;
+            if issue.assignee_id.as_ref().is_some_and(outsider)
+                || world.requests.iter().any(|r| {
+                    r.issue_key == issue.key && r.state == RequestState::Pending && outsider(&r.to)
+                })
+            {
+                return Err(format!("{} waits for who cannot see it", issue.key));
+            }
+        }
+
+        // No push for what came along with a move (law 28).
+        let head = self.store.head_seq().unwrap();
+        let moved: BTreeSet<IssueId> = log(&self.store)
+            .iter()
+            .filter(|e| e.kind == events::ISSUE_MOVED && e.at == self.now)
+            .filter_map(|e| {
+                let key = e.issue_key.as_ref()?;
+                world.issues.iter().find(|i| &i.key == key).map(Issue::id)
+            })
+            .collect();
+        while self.store.push_cursor().unwrap() < head {
+            for sent in notify::step(&self.store, self.now).unwrap() {
+                if let Message::Show(show) = &sent.message {
+                    if moved.contains(&show.issue) {
+                        return Err(format!("a push for what moved: {show:?}"));
+                    }
+                    self.notified
+                        .push((sent.member.clone(), show.issue.clone()));
+                }
+            }
+        }
+
+        // Nothing of a project reaches who cannot see it (laws 15, 18, 30).
+        // What a move says of where it came from is the one thing it tells.
+        for (i, human) in self.humans.iter().enumerate() {
+            let other = &self.humans[1 - i];
+            let theirs: Vec<&Project> = (world.projects.iter())
+                .filter(|p| p.owner_id.as_ref() == Some(other))
+                .collect();
+            let secret: BTreeSet<&str> = (self.keys.iter())
+                .filter(|key| {
+                    theirs
+                        .iter()
+                        .any(|p| key.starts_with(&format!("{}-", p.key)))
+                })
+                .map(String::as_str)
+                .chain(theirs.iter().map(|p| p.id.as_str()))
+                .collect();
+            let viewer = Viewer {
+                member: human,
+                workspace: None,
+            };
+            let (read, _) = self.store.events_after_in(viewer, 0, ALL).unwrap();
+            let mut said: Vec<Value> = read
+                .into_iter()
+                .map(|mut event| {
+                    if event.kind == events::ISSUE_MOVED {
+                        event.payload["from"].take();
+                        event.payload["root"].take();
+                    }
+                    json!([event.issue_key, event.payload])
+                })
+                .collect();
+            let now = self.store.snapshot_in(viewer).unwrap();
+            for issue in &now.issues {
+                let history = self.store.issue_history(&issue.id()).unwrap();
+                said.extend(history.into_iter().map(|mut event| {
+                    if event.kind == events::ISSUE_MOVED {
+                        event.payload["from"].take();
+                        event.payload["root"].take();
+                    }
+                    json!([event.issue_key, event.payload])
+                }));
+            }
+            said.push(serde_json::to_value((&now.issues, &now.links, &now.mentions)).unwrap());
+            if let Some(leak) = said.iter().find_map(|value| names(value, &secret)) {
+                return Err(format!("{} reads {leak}", MOVE_HUMANS[i]));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One of `secret`, as a value anywhere in `value`.
+fn names(value: &Value, secret: &BTreeSet<&str>) -> Option<String> {
+    match value {
+        Value::String(text) => secret.contains(text.as_str()).then(|| text.clone()),
+        Value::Array(items) => items.iter().find_map(|v| names(v, secret)),
+        Value::Object(map) => map.values().find_map(|v| names(v, secret)),
+        _ => None,
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    /// Law 37. An issue moves to another project as a new issue under a key
+    /// never used, with what it had; the old one is gone and nothing of
+    /// either project reaches who cannot see it. Who moved it gets the old
+    /// ones back within the window while nobody else touched a copy, and
+    /// there are never two live copies of an issue. A command that fails
+    /// writes nothing, and replay (law 1) gives the same.
+    #[test]
+    fn law_37_moves(ops in prop::collection::vec(move_op(), 1..MOVE_STEPS)) {
+        let mut movers = Movers::new();
+        for op in &ops {
+            if let Err(broken) = movers.step(op) {
+                return Err(TestCaseError::fail(format!("{op:?}: {broken}")));
+            }
+        }
+        let histories = |store: &SqliteStore| -> Vec<Vec<Event>> {
+            (store.snapshot().unwrap().issues.iter())
+                .map(|i| store.issue_history(&i.id()).unwrap())
+                .collect()
+        };
+        let before = (movers.store.snapshot().unwrap(), histories(&movers.store));
+        movers.store.rebuild_projections().unwrap();
+        let after = (movers.store.snapshot().unwrap(), histories(&movers.store));
+        prop_assert_eq!(before, after);
     }
 }
