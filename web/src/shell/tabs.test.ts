@@ -10,11 +10,11 @@ describe('tabAt', () => {
     ['/home/my', 'my'],
     ['/home/projects', 'projects'],
     ['/home/all', 'projects'],
-    ['/home/settings', 'members'],
+    ['/home/settings', 'more'],
     ['/home/project/p1', 'projects'],
     ['/home/project/p1/epic/e1', 'projects'],
-    ['/home/members', 'members'],
-    ['/home/member/m1', 'members'],
+    ['/home/members', 'more'],
+    ['/home/member/m1', 'more'],
   ] as const)('%s belongs to the %s tab', (pathname, tab) => expect(tabAt(pathname)).toBe(tab))
 
   it('has no tab of its own for an issue: it is left to where the user came from', () => {

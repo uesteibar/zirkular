@@ -42,28 +42,17 @@
 .mi-lead .ws-chip{width:18px;height:18px;font-size:10px}
 .menu:not(.msheet):has(.ws-chip) .menu-list{max-height:min(620px,calc(100dvh - 72px))}
 .mi-n{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--ink);color:#fff;font:600 11px/18px var(--font);text-align:center;font-variant-numeric:tabular-nums}
-.ws-pill{all:unset;box-sizing:border-box;position:relative;align-items:center;gap:7px;min-width:0;max-width:200px;height:32px;padding:0 9px 0 6px;border-radius:16px;background:var(--hover);color:var(--t1);cursor:pointer}
-.ws-pill:focus-visible{outline:2px solid var(--t4);outline-offset:1px}
-.ws-pill .i{flex:none;color:var(--t3)}
-.ws-pill[data-menu-open]{background:var(--sel)}
 @media (max-width:760px){
-  .ws-pill.show-m{display:inline-flex!important}
-  /* A root page has the workspace over its title, on the row of the buttons. */
-  .top.root{display:grid;grid-template-columns:minmax(0,1fr) auto;height:auto;padding:8px 10px 0 12px;row-gap:0}
-  .top.root .ws-pill{justify-self:start;max-width:100%}
-  .top.root .right{grid-column:2;grid-row:1}
-  .top.root .crumb{grid-column:1/-1;grid-row:2;height:40px;padding-left:2px}
-  .top.root .crumb b{font-size:20px;font-weight:600;letter-spacing:-.015em}
   .msheet .mi-lead .ws-chip{width:26px;height:26px;border-radius:7px;font-size:13px}
   .msheet:has(.ws-chip) .mi-lead{width:26px}
   .msheet:has(.ws-chip) .mi{height:48px}
   .msheet .mi-n{min-width:22px;height:22px;line-height:22px;border-radius:11px;font-size:12px}
 }
-@media (hover:none) and (pointer:coarse){.ws-pill::after{content:"";position:absolute;inset:-6px 0}}
 
 /* ZIR-188: something is new in a workspace that is not on screen. */
 .ws-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ink)}
-.ws-pill .ws-dot{position:absolute;right:-1px;top:-2px;width:11px;height:11px;border:2px solid var(--bg)}
+button.tab{border:0;background:none;padding:0;font-family:inherit;cursor:pointer}
+.tab .ws-dot{position:absolute;top:8px;left:calc(50% + 9px);width:8px;height:8px}
 .app.rail .ws-dot{position:absolute;left:22px;top:3px;width:8px;height:8px;box-shadow:0 0 0 2px var(--side)}
 
 /* ZIR-188: a workspace's address, its settings, and the ways in. */

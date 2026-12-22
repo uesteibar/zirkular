@@ -22,6 +22,7 @@ import { openProjectMenu, useRowMenu } from './projectMenu'
 import { personalProject } from '../replica/personal'
 import { PersonalProjectRow } from './personalProject'
 import { SidebarHandle } from './SidebarHandle'
+import { MoreTab } from './MoreTab'
 import { railTip } from './railTip'
 import { WorkspaceButton } from './WorkspaceSwitcher'
 
@@ -308,7 +309,7 @@ export function Tabbar() {
       {tab('inbox', path.inbox(), 'inbox', 'Inbox', <Count n={inbox} />)}
       {tab('my', path.my, 'user-round', 'My issues')}
       {tab('projects', path.projects, 'box', 'Projects')}
-      {tab('members', path.members, 'users', 'Members')}
+      <MoreTab on={current === 'more'} />
     </nav>
   )
 }
