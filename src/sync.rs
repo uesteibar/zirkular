@@ -1,4 +1,5 @@
-//! `GET /api/sync`: the event log as server-sent events.
+//! `GET /api/sync`: the event log as server-sent events. The stream ends with
+//! the sign-in that opened it (law 39).
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -6,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::http::request::Parts;
 use axum::response::sse::{Event as Message, KeepAlive, Sse};
 use futures_util::stream::{self, Stream};
 use serde::Deserialize;
@@ -15,7 +16,7 @@ use tokio::sync::watch;
 use crate::error::{Error, Result};
 use crate::model::Event;
 use crate::reader::Reader;
-use crate::server::{blocking, AppState, Auth};
+use crate::server::{blocking, AppState, Auth, SignIn};
 use crate::store::Store;
 
 /// Events read from the log per query while replaying.
@@ -36,14 +37,14 @@ pub async fn sync(
     Auth(me): Auth,
     State(state): State<AppState>,
     query: std::result::Result<Query<SyncQuery>, axum::extract::rejection::QueryRejection>,
-    headers: HeaderMap,
+    parts: Parts,
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Message, Infallible>>>> {
     let Query(SyncQuery { after }) =
         query.map_err(|e| Error::Invalid(format!("bad query: {}", e.body_text())))?;
     // A reconnecting EventSource resumes from the id of the last message.
     let after = after
         .or_else(|| {
-            headers
+            (parts.headers)
                 .get(LAST_EVENT_ID)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse().ok())
@@ -54,6 +55,7 @@ pub async fn sync(
         store: state.store.clone(),
         hub: state.hub.clone(),
         closing: state.hub.closing(),
+        sign_in: SignIn::new(state, parts, me.id.clone()),
         me,
         after,
         pending: VecDeque::new(),
@@ -72,6 +74,7 @@ struct Follower {
     closing: watch::Receiver<bool>,
     /// Whose stream this is: it carries what they may see, and nothing else.
     me: Reader,
+    sign_in: SignIn,
     /// The seq of the last event handed out.
     after: i64,
     /// Read, not handed out yet: the seq and the message of each.
@@ -116,7 +119,13 @@ impl Follower {
                 let (events, next) = store.events_after_in(me.viewer(), after, REPLAY_CHUNK)?;
                 Ok((messages(&*store, &events)?, next))
             });
-            match batch.await {
+            let read = batch.await;
+            // Asked after the read: what was written once the sign-in ended
+            // is in a batch that is then dropped, never handed out.
+            if !self.sign_in.holds().await {
+                return None;
+            }
+            match read {
                 Ok((batch, _)) if !batch.is_empty() => self.pending = batch,
                 // Nothing to show, but the log went on: do not read it again.
                 Ok((_, next)) if next > self.after => self.after = next,

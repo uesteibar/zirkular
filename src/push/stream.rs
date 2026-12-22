@@ -12,7 +12,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{FromRequestParts, Query};
+use axum::extract::Query;
 use axum::http::request::Parts;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::IntoResponse;
@@ -25,7 +25,7 @@ use crate::error::{Error, Result};
 use crate::model::MemberId;
 use crate::push::notify::{self, Outgoing};
 use crate::push::payload::VERSION;
-use crate::server::{blocking, AppState, Caller};
+use crate::server::{blocking, AppState, SignIn};
 use crate::sync::{KEEP_ALIVE_INTERVAL, KEEP_ALIVE_TEXT};
 
 pub const PATH: &str = "/api/me/notifications/stream";
@@ -73,9 +73,7 @@ pub async fn open(state: AppState, member: MemberId, parts: Parts) -> Result<imp
     queue.extend(numbered(&replay));
 
     let live = Live {
-        state,
-        parts,
-        member,
+        sign_in: SignIn::new(state, parts, member),
         turns,
         closing,
         check: tokio::time::interval(CHECK_INTERVAL),
@@ -130,10 +128,7 @@ fn numbered(messages: &[(i64, Value)]) -> impl Iterator<Item = Event> + '_ {
 }
 
 struct Live {
-    state: AppState,
-    /// The request, to ask again who it is from.
-    parts: Parts,
-    member: MemberId,
+    sign_in: SignIn,
     turns: broadcast::Receiver<Arc<Turn>>,
     closing: watch::Receiver<bool>,
     check: Interval,
@@ -160,28 +155,22 @@ impl Live {
                     let mine: Vec<(i64, Value)> = turn
                         .outgoing
                         .iter()
-                        .filter(|out| out.member == self.member)
+                        .filter(|out| out.member == self.sign_in.member)
                         .map(|out| (turn.at, out.message.json()))
                         .collect();
                     if !mine.is_empty() {
-                        if !self.signed_in().await {
+                        if !self.sign_in.holds().await {
                             return None;
                         }
                         self.queue.extend(numbered(&mine));
                     }
                 }
                 _ = self.check.tick() => {
-                    if !self.signed_in().await {
+                    if !self.sign_in.holds().await {
                         return None;
                     }
                 }
             }
         }
-    }
-
-    async fn signed_in(&mut self) -> bool {
-        Caller::from_request_parts(&mut self.parts, &self.state)
-            .await
-            .is_ok_and(|caller| caller.member.id == self.member)
     }
 }

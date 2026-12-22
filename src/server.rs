@@ -18,7 +18,7 @@ use crate::auth;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::issue_files::{self, IssueFiles};
-use crate::model::{Actor, Command, Event, Member, MyWorkspace};
+use crate::model::{Actor, Command, Event, Member, MemberId, MyWorkspace};
 use crate::placed::Places;
 use crate::push::notify::Outgoing;
 use crate::reader::{Named, Reader};
@@ -527,6 +527,32 @@ impl FromRequestParts<AppState> for Caller {
         })
         .await?;
         caller.ok_or_else(|| Error::Unauthenticated("not signed in".into()))
+    }
+}
+
+/// The request that opened a long-lived stream, to ask again whether whoever
+/// sent it is still signed in (law 39).
+pub(crate) struct SignIn {
+    state: AppState,
+    parts: Parts,
+    pub(crate) member: MemberId,
+}
+
+impl SignIn {
+    pub(crate) fn new(state: AppState, parts: Parts, member: MemberId) -> Self {
+        SignIn {
+            state,
+            parts,
+            member,
+        }
+    }
+
+    /// Whether the session or token the request came with still signs that
+    /// member in. No when it cannot be told: the client then reconnects.
+    pub(crate) async fn holds(&mut self) -> bool {
+        Caller::from_request_parts(&mut self.parts, &self.state)
+            .await
+            .is_ok_and(|caller| caller.member.id == self.member)
     }
 }
 
