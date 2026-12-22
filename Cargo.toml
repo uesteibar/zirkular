@@ -44,6 +44,7 @@ hkdf = "0.13.0"
 aes-gcm = "0.11.1"
 unicode-normalization = "0.1.26"
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }
+similar = "3.3.0"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

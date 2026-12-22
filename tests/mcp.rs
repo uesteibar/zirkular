@@ -1215,6 +1215,49 @@ async fn an_agent_connects_works_an_issue_asks_and_reads_the_answer() {
 }
 
 #[tokio::test]
+async fn a_description_edit_reads_as_a_diff_in_the_history_and_in_the_feed() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let project = server.project(&ana, "ZIR").await;
+    let forge = server.agent("Forge");
+    let forge_id = my_id(&server, &forge).await;
+    let (_, made) = server
+        .rest(
+            &ana,
+            "POST",
+            "/api/issues",
+            Some(json!({"project": project, "title": "Ship it", "description": "Old.",
+                "assignee_id": forge_id})),
+        )
+        .await;
+    let key = made["issue"]["key"].as_str().unwrap().to_string();
+    let (status, _) = server
+        .rest(
+            &ana,
+            "PATCH",
+            &format!("/api/issues/{key}"),
+            Some(json!({"description": "New."})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let want = json!({"diff": "@@ -1 +1 @@\n-Old.\n+New."});
+    for (tool, args, list) in [
+        ("get_issue", json!({"key": key}), "history"),
+        ("get_feed", json!({}), "events"),
+    ] {
+        let got = server.ok(&forge, tool, args).await;
+        let edit = got[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|e| e["kind"] == "issue.updated")
+            .unwrap();
+        assert_eq!(edit["payload"]["description"], want, "{tool}");
+    }
+}
+
+#[tokio::test]
 async fn an_optional_free_text_can_be_left_out_of_an_answer() {
     let server = Server::new();
     let ana = server.human("Ana", "ana@example.test").await;

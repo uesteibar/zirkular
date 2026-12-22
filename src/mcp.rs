@@ -948,7 +948,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Pull what happened on your issues since your last call: changes, comments, mentions, answers to your requests. Returns `{events, next}`; keep `next` even when `events` is empty.",
+        description = "Pull what happened on your issues since your last call: changes, comments, mentions, answers to your requests. Description edits come as a `diff`. Returns `{events, next}`; keep `next` even when `events` is empty.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_feed(
@@ -966,9 +966,10 @@ impl Zirkular {
         let path = with_query("/api/me/events", &q);
         let path = in_workspace(&path, &args.workspace);
         // The one answer that is a list of events.
-        let (status, value) = self
+        let (status, mut value) = self
             .send(&caller_headers(&ctx), Method::GET, &path, None)
             .await?;
+        shape::diff_descriptions(&mut value);
         Ok(into_result(status, value))
     }
 
@@ -1032,7 +1033,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "One issue with its `comments`, `requests` (with answers), `history` and links. `paused: true` means stop. Read it before you work.",
+        description = "One issue with its `comments`, `requests` (with answers), `history` (description edits as a `diff`) and links. `paused: true` means stop. Read it before you work.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_issue(
@@ -1046,6 +1047,7 @@ impl Zirkular {
             .send(&caller_headers(&ctx), Method::GET, &path, None)
             .await?;
         shape::trim_history(&mut value);
+        shape::diff_descriptions(&mut value);
         shape::nest_attachments(&mut value);
         Ok(into_result(status, value))
     }

@@ -59,7 +59,7 @@ A screenshot or a PDF that belongs on a new issue goes up first, then the issue 
 
 Do not create the issue first and attach the file after: `upload_file` with `key` is for an issue that exists. A file nobody uses is deleted after a day.
 
-Read `get_feed` to see answers, comments, pauses and resumes. Keep the `next` cursor it returns and pass it as `after` next time.
+Read `get_feed` to see answers, comments, pauses and resumes. Keep the `next` cursor it returns and pass it as `after` next time. A description edit there and in the history of `get_issue` is a `diff` of its lines, not the old and new text.
 
 `get_feed` is what is addressed to you. To tell what happened in one project, your own actions included, use `get_project_feed` with its key.
 

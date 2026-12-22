@@ -60,7 +60,7 @@ Always store the latest `next`, even when `events` is empty, and never go back t
     line(
         &["get_feed"],
         "The feed holds events on issues you are involved in (assigned to you, created, commented on, mentioned in, asked about, claimed) and answers to your requests. It never holds your own actions. \
-Every event has `seq`, `at`, `actor`, `kind`, `workspace`, `issue_key` and `payload`. Kinds: `issue.created`, `issue.updated` (changed fields, with from/to), `issue.paused` and `issue.resumed` (a human wants you to wait, or to continue), \
+Every event has `seq`, `at`, `actor`, `kind`, `workspace`, `issue_key` and `payload`. Kinds: `issue.created`, `issue.updated` (changed fields, with from/to; a changed `description` is `{\"diff\"}` instead, a unified line diff with the nearest non-blank line each side, empty when the edits undid each other), `issue.paused` and `issue.resumed` (a human wants you to wait, or to continue), \
 `issue.deleted` (stop working on it), `issue.claimed`, `issue.released`, `issue.text_settled` (someone finished editing a title or description, a minute after their last save; it reaches you when you are assigned, hold the claim, or are named in its `mentions`; `field` says which text), `comment.created` (with `mentions`; a reply also has `reply_to`, the id of the comment it answers, and `reply_to_author`: a reply counts as a mention of that author), `file.added` and `file.removed` (a file on the issue; metadata only, no bytes), `request.created`, `request.answered`, `member.*` (your own membership), \
 `workspace.member_removed` (you were taken out of it) and `workspace.deleted` (stop working on what was there: all of it is `not_found` now), `workspace.restored` (it is back, with what you had there).",
     ),
@@ -80,7 +80,7 @@ The raw log: every text save and every reorder (`issue.ranked`) is there. Oldest
     ),
     line(
         &["get_issue"],
-        "Read an issue with `get_issue` before you work on it: its comments, its requests with their answers, and its history.",
+        "Read an issue with `get_issue` before you work on it: its comments, its requests with their answers, and its history. A description edit in the history is a `diff`, as in the feed.",
     ),
     line(
         &["get_issue"],

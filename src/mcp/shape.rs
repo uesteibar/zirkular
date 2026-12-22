@@ -1,7 +1,12 @@
 //! What an agent gets back: REST's answer without what only a screen needs, and
 //! never more than a model can sensibly read.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Map, Value};
+use similar::{capture_diff_slices_deadline, Algorithm, DiffTag};
+
+use crate::events;
 
 /// A result larger than this is an error that says how to narrow the call.
 pub const MAX_RESULT_BYTES: usize = 200 * 1024;
@@ -9,6 +14,8 @@ pub const DEFAULT_LIMIT: usize = 100;
 pub const MAX_LIMIT: usize = 500;
 /// `get_issue` keeps this many of the latest history entries.
 pub const HISTORY_KEPT: usize = 50;
+/// Past this a diff is coarser instead of slower.
+const DIFF_DEADLINE: Duration = Duration::from_millis(200);
 
 /// Fields the UI or the store needs and an agent does not: an ordering key, a
 /// number the key already holds, a glyph or a picture, a counter, a timestamp next to `paused_by`.
@@ -118,6 +125,126 @@ pub fn nest_attachments(value: &mut Value) {
     }
 }
 
+/// `issue.updated` events tell a description change as a unified line diff, not as
+/// both whole texts: an agent reads what changed, not the description twice.
+pub fn diff_descriptions(value: &mut Value) {
+    for list in ["history", "events"] {
+        let Some(Value::Array(entries)) = value.get_mut(list) else {
+            continue;
+        };
+        for event in entries {
+            if event["kind"] != events::ISSUE_UPDATED {
+                continue;
+            }
+            let Some(change) = event["payload"].get_mut("description") else {
+                continue;
+            };
+            let (Some(from), Some(to)) = (change["from"].as_str(), change["to"].as_str()) else {
+                continue;
+            };
+            *change = json!({"diff": unified_diff(from, to)});
+        }
+    }
+}
+
+/// The lines of a text. An empty text has none; line endings and empty lines at
+/// the end do not count, as in the apps' diff.
+fn lines(text: &str) -> Vec<&str> {
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
+}
+
+/// Hunks of `-` and `+` lines, each with the unchanged lines around it out to the
+/// nearest one that is not blank. Empty when nothing changed.
+fn unified_diff(from: &str, to: &str) -> String {
+    let (old, new) = (lines(from), lines(to));
+    // Each line of the diff: its sign, its text, and the lines before it in each text.
+    let mut all: Vec<(char, &str, usize, usize)> = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let ops = capture_diff_slices_deadline(
+        Algorithm::Myers,
+        &old,
+        &new,
+        Some(Instant::now() + DIFF_DEADLINE),
+    );
+    for op in ops {
+        let (tag, was, is) = op.as_tag_tuple();
+        if tag == DiffTag::Equal {
+            for line in &old[was] {
+                all.push((' ', line, i, j));
+                i += 1;
+                j += 1;
+            }
+            continue;
+        }
+        for line in &old[was] {
+            all.push(('-', line, i, j));
+            i += 1;
+        }
+        for line in &new[is] {
+            all.push(('+', line, i, j));
+            j += 1;
+        }
+    }
+
+    let mut shown: Vec<bool> = all.iter().map(|l| l.0 != ' ').collect();
+    let context = |shown: &mut Vec<bool>, k: usize| {
+        let (sign, text, ..) = all[k];
+        if sign != ' ' {
+            return false;
+        }
+        shown[k] = true;
+        text.trim().is_empty()
+    };
+    for at in (0..all.len()).filter(|&k| all[k].0 != ' ') {
+        for k in (0..at).rev() {
+            if !context(&mut shown, k) {
+                break;
+            }
+        }
+        for k in at + 1..all.len() {
+            if !context(&mut shown, k) {
+                break;
+            }
+        }
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut start = 0;
+    while start < all.len() {
+        if !shown[start] {
+            start += 1;
+            continue;
+        }
+        let end = (start..all.len()).find(|&k| !shown[k]).unwrap_or(all.len());
+        let hunk = &all[start..end];
+        let (_, _, old_before, new_before) = hunk[0];
+        out.push(format!(
+            "@@ -{} +{} @@",
+            range(old_before, hunk.iter().filter(|l| l.0 != '+').count()),
+            range(new_before, hunk.iter().filter(|l| l.0 != '-').count()),
+        ));
+        out.extend(hunk.iter().map(|(sign, text, ..)| format!("{sign}{text}")));
+        start = end;
+    }
+    out.join("\n")
+}
+
+/// A hunk header's `start,count`: lines count from 1, and an empty side names the
+/// line before it.
+fn range(before: usize, count: usize) -> String {
+    match count {
+        0 => format!("{before},0"),
+        1 => format!("{}", before + 1),
+        _ => format!("{},{count}", before + 1),
+    }
+}
+
 /// The error for a result over the cap, or `None` when it fits.
 pub fn too_large(value: &Value) -> Option<Value> {
     let bytes = value.to_string().len();
@@ -134,4 +261,67 @@ pub fn too_large(value: &Value) -> Option<Value> {
         );
         json!({"error": error})
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(from: &str, to: &str) -> Value {
+        let mut value = json!({"events": [{"kind": "issue.updated", "payload": {
+            "title": {"from": "a", "to": "b"},
+            "description": {"from": from, "to": to},
+        }}]});
+        diff_descriptions(&mut value);
+        value["events"][0]["payload"].clone()
+    }
+
+    #[test]
+    fn a_description_change_is_a_unified_diff_and_a_title_keeps_from_and_to() {
+        let from = "# T\n\nKept.\n\nOld line.\n\nAfter.\n\nFar.";
+        let to = "# T\n\nKept.\n\nNew line.\n\nAfter.\n\nFar.";
+        assert_eq!(
+            told(from, to),
+            json!({
+                "title": {"from": "a", "to": "b"},
+                "description": {"diff": "@@ -3,5 +3,5 @@\n Kept.\n \n-Old line.\n+New line.\n \n After."},
+            })
+        );
+    }
+
+    #[test]
+    fn each_changed_place_is_a_hunk_of_its_own() {
+        assert_eq!(
+            told("one\nb\nc\nd\ntwo", "ONE\nb\nc\nd\ntwo\nthree")["description"]["diff"],
+            "@@ -1,2 +1,2 @@\n-one\n+ONE\n b\n@@ -5 +5,2 @@\n two\n+three"
+        );
+    }
+
+    #[test]
+    fn a_first_and_an_emptied_description_are_all_added_and_all_removed() {
+        assert_eq!(
+            told("", "a\nb")["description"]["diff"],
+            "@@ -0,0 +1,2 @@\n+a\n+b"
+        );
+        assert_eq!(
+            told("a\nb", "")["description"]["diff"],
+            "@@ -1,2 +0,0 @@\n-a\n-b"
+        );
+        assert_eq!(told("a\r\n", "a")["description"]["diff"], "");
+    }
+
+    #[test]
+    fn history_entries_change_too_and_other_events_do_not() {
+        let settled = json!({"kind": "issue.text_settled", "payload": {"field": "description"}});
+        let mut value = json!({"history": [
+            {"kind": "issue.updated", "payload": {"description": {"from": "x", "to": "y"}}},
+            settled,
+        ]});
+        diff_descriptions(&mut value);
+        assert_eq!(
+            value["history"][0]["payload"]["description"],
+            json!({"diff": "@@ -1 +1 @@\n-x\n+y"})
+        );
+        assert_eq!(value["history"][1], settled);
+    }
 }
