@@ -2,14 +2,14 @@ import { Icon } from '../ui/icons'
 import { openMenu, type MenuItem } from '../ui/menu'
 import { isMobile, useUi } from '../ui/state'
 import { goTo } from './navigator'
-import { NewsCount } from './NewsCount'
 import { ROLE_NAMES } from './roles'
 import { path, samePageIn } from './routes'
-import { elsewhere, useWaiting } from './waiting'
+import { elsewhere, useElsewhere, useWaiting } from './waiting'
 import { WorkspaceChip } from './WorkspaceChip'
 import { useWorkspace, useWorkspaces } from './workspaces'
 
 const TITLE = 'Workspaces'
+const NEWS = 'New in another workspace'
 const SETTINGS = 'settings'
 const MEMBERS = 'members'
 const INVITE = 'invite'
@@ -79,14 +79,16 @@ export function openSwitcher(anchor: Element) {
   })
 }
 
+/** Closed, it says that another workspace has something new; its menu says which one and how much. */
 function Switcher({ className }: { className: string }) {
   const workspace = useWorkspace()
+  const news = useElsewhere().length > 0
   if (!workspace) return null
   return (
     <button className={className} aria-haspopup="menu" onClick={(e) => openSwitcher(e.currentTarget)}>
       <WorkspaceChip workspace={workspace} />
       <span className="ws-name">{workspace.name}</span>
-      <NewsCount />
+      {news && <i className="ws-dot" title={NEWS} role="img" aria-label={NEWS} />}
       <Icon name="chevron-down" size="sm" className="ws-caret" />
     </button>
   )

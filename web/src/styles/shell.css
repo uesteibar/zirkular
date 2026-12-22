@@ -61,13 +61,7 @@
 }
 @media (hover:none) and (pointer:coarse){.ws-pill::after{content:"";position:absolute;inset:-6px 0}}
 
-/* ZIR-188, version "count": what waits elsewhere, as a number on the switcher. */
-.ws-n{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font:600 11px/18px var(--font)}
-.ws-btn:has(.ws-n) .ws-caret{display:none} /* the room of the name, in a sidebar of the default width */
-.ws-pill .ws-n{position:absolute;right:-9px;top:-7px;height:22px;min-width:22px;line-height:18px;border:2px solid var(--bg);border-radius:11px}
-.app.rail .ws-n{position:absolute;left:22px;top:0;min-width:16px;height:16px;padding:0 4px;font-size:10px;line-height:16px;box-shadow:0 0 0 2px var(--side)}
-
-/* ZIR-188, version "line": the names over the Inbox and Decisions, and a dot on the switcher. */
+/* ZIR-188: something is new in a workspace that is not on screen. */
 .ws-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ink)}
 .ws-pill .ws-dot{position:absolute;right:-1px;top:-2px;width:11px;height:11px;border:2px solid var(--bg)}
 .app.rail .ws-dot{position:absolute;left:22px;top:3px;width:8px;height:8px;box-shadow:0 0 0 2px var(--side)}
