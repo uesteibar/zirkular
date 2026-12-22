@@ -381,13 +381,15 @@ fn arriving(
 #[cfg(test)]
 mod tests {
     use crate::apply::fixtures::{payload_id, ByKey, Team, T0};
+    use crate::apply::recurrences::create_due_copies;
     use crate::apply::restore::RESTORE_WINDOW_MS;
     use crate::apply::{move_outcome, preview_move};
     use crate::coalesce;
     use crate::events;
     use crate::model::{
         Actor, AnswerDraft, Block, BlockValue, Command, Comment, Issue, IssueDraft, IssueLink,
-        IssuePatch, LinkKind, LinkRef, Mention, Project, Relation, Request, Resolution, Status,
+        IssuePatch, LinkKind, LinkRef, Mention, Project, RecurrenceDraft, Relation, Request,
+        Resolution, Status,
     };
     use crate::store::Store;
     use serde_json::json;
@@ -535,6 +537,45 @@ mod tests {
             history[2].payload,
             serde_json::json!({ "from": t.issue, "root": t.issue })
         );
+    }
+
+    #[test]
+    fn a_repeating_issue_makes_its_next_copy_in_the_old_project() {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let (t, _) = team();
+        let draft = RecurrenceDraft {
+            project_id: project_of(&t, &t.issue),
+            text: "every day at 9".into(),
+            title: Some("Water the plants".into()),
+            ..RecurrenceDraft::default()
+        };
+        let made = t
+            .run(&t.human(), Command::CreateRecurrence(draft), T0)
+            .unwrap();
+        let recurrence = payload_id(&made[0]);
+        let copy = |now| {
+            let (written, failed) = create_due_copies(&t.store, now).unwrap();
+            assert!(failed.is_empty(), "{failed:?}");
+            written[0].issue_key.clone().unwrap()
+        };
+        let first = copy(T0 + 2 * DAY);
+
+        t.run(&t.human(), move_to(&first, "OTH"), T0 + 2 * DAY)
+            .unwrap();
+
+        let next = copy(T0 + 3 * DAY);
+        let of = |key: &str| t.store.issue(&t.store.id_of(key)).unwrap().unwrap();
+        assert_eq!(of(&next).project_id, project_of(&t, &t.issue));
+        assert_eq!(of(&next).recurrence_id, Some(recurrence));
+        assert_eq!(of("OTH-1").recurrence_id, None);
+    }
+
+    fn project_of(t: &Team, key: &str) -> String {
+        t.store
+            .issue(&t.store.id_of(key))
+            .unwrap()
+            .unwrap()
+            .project_id
     }
 
     fn create(t: &Team, project_id: &str, title: &str) -> String {
