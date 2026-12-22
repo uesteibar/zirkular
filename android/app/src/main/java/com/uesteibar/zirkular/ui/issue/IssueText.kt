@@ -94,11 +94,18 @@ sealed interface Part {
     data class Status(val wire: String, val isNew: Boolean) : Part {
         override val text get() = statusName(wire)
     }
+
+    /** Who did it, by name alone: their avatar is on the line. */
+    data class Actor(val id: String, override val text: String) : Part
+
+    /** Someone the line is about, shown with their avatar. */
     data class Person(val id: String, override val text: String) : Part
     data class Label(override val text: String) : Part
     data class Url(val url: String, override val text: String) : Part
-    data class Issue(val key: String) : Part {
-        override val text get() = key
+
+    /** With a [title] it shows where the issue stands and what it is called; without one, its key alone. */
+    data class Issue(val key: String, val title: String? = null) : Part {
+        override val text get() = listOfNotNull(key, title).joinToString(" ")
     }
 
     /** Opens and closes what the edit changed. */
@@ -149,6 +156,9 @@ fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> =
         },
     ) + Part.Name(change.name)
 }
+
+/** What the line of a mention from another issue says after the name of who wrote it. */
+fun mentionParts(from: String, title: String?): List<Part> = quiet("mentioned this in ") + Part.Issue(from, title)
 
 fun changeSentence(change: Change, actor: String, names: ChangeNames): String =
     changeParts(change, actor, names).joinToString("") { it.text }

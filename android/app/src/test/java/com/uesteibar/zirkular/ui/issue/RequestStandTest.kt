@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.ui.issue
 
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Answer
+import com.uesteibar.zirkular.replica.Withdrawal
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -54,5 +55,42 @@ class RequestStandTest {
         )
         assertEquals("Toggle", recommendedLabel(asked))
         assertNull(recommendedLabel(request(AgentRequest.PENDING, blocks = """[{"type":"approval","id":"ok"}]""")))
+    }
+
+    private val names = ChangeNames(member = { "Member $it" }, epic = { null }, request = { null }, due = { it })
+
+    private fun List<Part>.sentence() = joinToString("") { it.text }
+
+    @Test
+    fun `a card says who asks whom, and how many when they were asked together`() {
+        val one = request(AgentRequest.PENDING)
+        assertEquals("Member a1 asks Member u1", askParts(listOf(one), names).sentence())
+        assertEquals("Member a1 asks Member u1 · 2 requests", askParts(listOf(one, one.copy(id = "r2")), names).sentence())
+        val two = listOf(one, one.copy(id = "r2", from = "a2"), one.copy(id = "r3"))
+        assertEquals("Member a1 and Member a2 ask Member u1 · 3 requests", askParts(two, names).sentence())
+        val three = two + one.copy(id = "r4", from = "a3")
+        assertEquals("Member a1, Member a2 and Member a3 ask Member u1 · 4 requests", askParts(three, names).sentence())
+    }
+
+    @Test
+    fun `a card says who ended the request and how`() {
+        fun ended(r: AgentRequest) = endParts(r, names).sentence()
+        assertEquals("Member u1 answered", ended(answered(values = "{}")))
+        assertEquals("Member u1 answered in their own words", ended(answered(words = "Later")))
+        assertEquals(
+            "Member a1 recorded Member u1’s answer",
+            ended(request(AgentRequest.ANSWERED, Answer(via = Answer.VIA_ELSEWHERE, at = 2, by = "a1"))),
+        )
+        assertEquals("Member a1 withdrew the request", ended(request(AgentRequest.WITHDRAWN).copy(withdrawal = Withdrawal(at = 3, by = "a1"))))
+        assertEquals("", ended(request(AgentRequest.PENDING)))
+    }
+
+    @Test
+    fun `requests asked together say how far along they are`() {
+        val open = request(AgentRequest.PENDING)
+        val done = answered(values = "{}")
+        assertEquals("Waiting", bundleStand(listOf(open, open)))
+        assertEquals("1 of 2 answered", bundleStand(listOf(open, done)))
+        assertEquals("Answered", bundleStand(listOf(done, done)))
     }
 }

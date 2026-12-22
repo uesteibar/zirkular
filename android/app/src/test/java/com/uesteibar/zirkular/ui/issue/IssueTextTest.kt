@@ -107,4 +107,11 @@ class IssueTextTest {
             parts(Change.Link("duplicate_of", "ZIR-2", removed = false, incoming = true)),
         )
     }
+
+    @Test
+    fun aMentionNamesTheIssueItIsInByItsTitleWhenThatIsKnown() {
+        fun say(title: String?) = mentionParts("ZIR-2", title).joinToString("") { it.text }
+        assertEquals("mentioned this in ZIR-2 Search by label", say("Search by label"))
+        assertEquals("mentioned this in ZIR-2", say(null))
+    }
 }
