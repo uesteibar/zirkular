@@ -8,7 +8,7 @@ export type DiffRow = DiffPiece[] | 'gap'
 /** The most cells the line table may have. Over it, everything between the shared start and end is one changed run. */
 const MAX_LINE_CELLS = 4_000_000
 /** The most cells the word tables of one edit may have together. A run that does not fit shows whole lines. */
-const MAX_WORD_CELLS = 4_000_000
+const MAX_WORD_CELLS = 2_000_000
 
 /** The lines of a text. An empty text has none; line endings and empty lines at the end do not count. */
 function lines(text: string): string[] {

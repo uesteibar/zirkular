@@ -17,7 +17,7 @@ sealed interface DiffRow {
 private const val MAX_LINE_CELLS = 4_000_000L
 
 /** The most cells the word tables of one edit may have together. A run that does not fit shows whole lines. */
-private const val MAX_WORD_CELLS = 4_000_000L
+private const val MAX_WORD_CELLS = 2_000_000L
 
 /** The lines of a text. An empty text has none; line endings and empty lines at the end do not count. */
 private fun lines(text: String): List<String> {
