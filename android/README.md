@@ -25,6 +25,8 @@ The app opens on Connect when it has no session, after Sign out, and after any 4
   `zirkular://pair?server=<urlencoded base>&code=<code>`. The camera reads it (CameraX and ZXing, without
   Play services). Opening the same link on the phone starts the same flow.
 - **Email:** the server address, email and password.
+- **Create an account:** offered on the email form when the server says new accounts are open (`GET /api/signup`).
+  It asks for a name too, then signs in.
 
 Either way the app gets a device token (`POST /api/devices/pair` or `/api/devices/login`) and sends it
 as `Authorization: Bearer zkd_…`. The server address and token are sealed with an AES-GCM key kept in
@@ -40,6 +42,26 @@ goes unused.
 
 Cleartext HTTP is allowed for any host, because Zirkular servers usually run on a private network over
 plain HTTP.
+
+## Workspaces
+
+One workspace is open at a time. `SessionRepository` holds which one, with the member's workspaces and the order
+they were last used in, and keeps it across restarts. Every API call names it (`?workspace=<slug>`), except the
+calls about the account itself (`Credentials.account`): the server answers 404 to a slug the member is not in.
+
+- **Switching** (`ui/workspaces/`): `WorkspacePill` sits over the main pages and opens `WorkspaceSwitcher`. A switch
+  keeps the tab and opens that workspace's cached replica.
+- **Links:** `zirkular://w/<slug>` opens a workspace, and `zirkular://w/<slug>/issue/<KEY>` or
+  `…/request/<id>` something in it. A link without `w/<slug>` is for the open workspace.
+- **The other workspaces' numbers** come from `GET /api/me/workspaces` (`WaitingStore`), asked again when the stream
+  says one may have changed. A request just answered on this phone is left out at once: the server counts it until
+  the time for Undo is over.
+- **Indicator:** *Workspace indicator* in Profile chooses between a count on the pill (`WaitingCount`) and a line over
+  the Inbox with a dot on the pill (`AlsoNewLine`). Both are there for review; one of them will be removed.
+- **Settings:** owners rename a workspace, change its address, change roles, remove members and delete it. The
+  server's refusals are shown as it words them. The project menu has *Transfer to workspace…* for an owner of two or more.
+- **App icon:** a long press lists up to four workspaces, the open one first and then by last use, and *New issue*
+  (`shortcuts/`).
 
 ## Push
 
@@ -57,8 +79,9 @@ and then tells the server the relay endpoint and its public key (`PUT /api/devic
   an Android Keystore AES key (`zirkular.push`). Sign-out and a 401 delete them.
 - **Registration** runs on turning push on, on `onNewToken`, on app start when the endpoint is missing, and after
   a new pairing.
-- **Showing.** One notification per issue (tag = the issue key), under one summary. `clear` cancels it. A tap opens
-  `zirkular://issue/<KEY>` or `zirkular://request/<id>`.
+- **Showing.** One notification per issue (tag = its workspace and key), under one summary. `clear` cancels it. One
+  from a workspace that is not open says which. A tap opens `zirkular://w/<slug>/issue/<KEY>` or
+  `zirkular://w/<slug>/request/<id>`, and switches to that workspace.
 - **Debug builds** have a receiver for trying all this without FCM: `PUSH_TOKEN` sets the token the phone
   registers, `PUSH_DELIVER` takes the sealed `data.p` of a push:
   `adb shell am broadcast -a com.uesteibar.zirkular.debug.PUSH_DELIVER -n com.uesteibar.zirkular.debug/com.uesteibar.zirkular.push.DebugPushReceiver --es p <base64url>`.
@@ -116,13 +139,15 @@ follows `reducer.ts` case by case. Two things differ on purpose: the phone keeps
 
 ### Local store, sync and writes
 
-- **Local store (`ReplicaCache.kt`):** one atomic JSON file (`no_backup/replica/replica-cache.json`)
-  holding the confirmed `Replica` wrapped with `server`, `memberId`, and `SCHEMA_VERSION`. Any
+- **Local store (`ReplicaCache.kt`):** one atomic JSON file per workspace (in `no_backup/replica/`)
+  holding the confirmed `Replica` wrapped with its server, member, workspace and `SCHEMA_VERSION`. Any
   mismatch or decode failure drops the file and reloads from `/api/snapshot`. Saves are debounced
   (400 ms) on `Dispatchers.IO` and flushed immediately when the app goes to the background.
 - **Sync engine (`SyncStream.kt`, `ReplicaStore.kt`):** starts from cache when present (instant UI,
   even offline), otherwise loads `GET /api/snapshot`, then follows `GET /api/sync?after=<seq>` over
   OkHttp (hand-parsed SSE, batched up to 500 events, exponential backoff 1 s → 15 s reset on open).
+  The one stream carries every workspace of the member: `EventRouting.kt` gives the replica the events of
+  the open one, and says when a snapshot or the list of workspaces has to be read again.
   A 401 goes through `SessionRepository.onUnauthorized` straight to Connect and wipes the cache.
   An unknown event kind, malformed frame, or reducer failure drops the cache and immediately takes a
   fresh snapshot. Activity lifecycle callbacks in `ZirkularApp` pause the stream in the background
