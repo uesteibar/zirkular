@@ -139,7 +139,7 @@ struct ProjectFeedArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PulseArgs {
-    /// Where the summary starts: `24h` (default), `7d`, `left` (since you last stopped), `<n>h` or `<n>d` up to 30 days, or a time up to 30 days ago (epoch ms or RFC 3339). To read only what is new, pass the last `until` as `since`.
+    /// Where the summary starts: `24h` (default), `7d` (this week), `left` (since you last stopped), `<n>h` or `<n>d` up to 30 days, or a time up to 30 days ago (epoch ms or RFC 3339). To read only what is new, pass the last `until` as `since`.
     since: Option<SinceArg>,
     /// Only these projects, by key (`ZIR`) or id. Leave out for all of them.
     projects: Option<Vec<String>>,
@@ -1058,7 +1058,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Summary of a period (default: last 24h): what got finished, who worked on what, what is blocked, who was quiet. Narrow with `projects`, `members`. Raw events of a project: `get_project_feed`. Addressed to you: `get_feed`.",
+        description = "What happened, and is anything blocked? Summary of a period (default: last 24h): finished, who worked on what, blockers, who was quiet. Narrow with `projects`, `members`. Raw events of a project: `get_project_feed`. Addressed to you: `get_feed`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_pulse(
