@@ -247,7 +247,7 @@ function Open({ r, onAnswer }: { r: AgentRequest; onAnswer: (r: AgentRequest, a:
   const phone = usePhone()
   return (
     <div className="ag-body rq-d rq-embed">
-      <DecisionBody r={r} phone={phone} keys={open} deliver={onAnswer} />
+      <DecisionBody r={r} phone={phone} keys={open} deliver={onAnswer} remember />
     </div>
   )
 }
