@@ -1,6 +1,6 @@
 // Caches the app shell so the app opens offline and fast. It never touches /api:
 // the data comes from the replica in the page, and a stale answer there would be a bug.
-// It also shows the pushes the server sends (law 28): one notification per issue.
+// It also shows the pushes the server sends (law 28): one notification per issue of a workspace.
 const CACHE = 'zirkular-shell-v2'
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/apple-touch-icon.png']
 const API_PREFIX = '/api/'
@@ -63,9 +63,13 @@ const PUSH_VERSION = 1
 const PUSH_SHOW = 'show'
 const PUSH_CLEAR = 'clear'
 const ICON = '/icons/icon-192.png'
-// Where a notification opens: the routes of web/src/shell/routes.ts (`path.issue`, `path.decisions`).
+// Where a notification opens, after its workspace: the routes of web/src/shell/routes.ts (`path.issue`, `path.decisions`).
 const ISSUE_PATH = '/issue/'
 const DECISIONS_PATH = '/decisions/'
+
+/** Issue keys repeat between workspaces. A server from before them names none, and `/issue/KEY` still leads somewhere. */
+const inWorkspace = (p) => (p.workspace ? '/' + encodeURIComponent(p.workspace) : '')
+const tagOf = (p) => (p.workspace ? p.workspace + '/' + p.issue : p.issue)
 
 /** The notification a `show` makes, or null for anything this worker does not know. */
 function notificationOf(p) {
@@ -75,13 +79,13 @@ function notificationOf(p) {
   return {
     title: p.issue + ' ' + (p.title || ''),
     options: {
-      tag: p.issue,
+      tag: tagOf(p),
       body: (newest.actor ? newest.actor + ': ' : '') + (newest.text || '') + more,
       icon: ICON,
       // A silent update changes the text without a sound; an alert sounds again even though the tag is the same.
       silent: !p.alert,
       renotify: !!p.alert,
-      data: { open: p.open || { issue: p.issue } },
+      data: { open: p.open || { issue: p.issue }, workspace: p.workspace },
     },
   }
 }
@@ -98,22 +102,23 @@ self.addEventListener('push', (event) => {
   const p = readPush(event)
   if (!p || p.v !== PUSH_VERSION) return
   if (p.type === PUSH_CLEAR && p.issue) {
-    event.waitUntil(self.registration.getNotifications({ tag: p.issue }).then((list) => list.forEach((n) => n.close())))
+    event.waitUntil(self.registration.getNotifications({ tag: tagOf(p) }).then((list) => list.forEach((n) => n.close())))
     return
   }
   const n = notificationOf(p)
   if (n) event.waitUntil(self.registration.showNotification(n.title, n.options))
 })
 
-function targetOf(open) {
-  if (open && open.request) return DECISIONS_PATH + encodeURIComponent(open.request)
-  if (open && open.issue) return ISSUE_PATH + encodeURIComponent(open.issue)
+function targetOf(data) {
+  const open = (data && data.open) || {}
+  if (open.request) return inWorkspace(data) + DECISIONS_PATH + encodeURIComponent(open.request)
+  if (open.issue) return inWorkspace(data) + ISSUE_PATH + encodeURIComponent(open.issue)
   return '/'
 }
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const target = targetOf(event.notification.data && event.notification.data.open)
+  const target = targetOf(event.notification.data)
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((tabs) => {
       const tab = tabs.find((t) => new URL(t.url).origin === self.location.origin)

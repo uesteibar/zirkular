@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
-import { path } from '../shell/routes'
+import { pathIn } from '../shell/routes'
 
 const SOURCE = readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8')
 const ORIGIN = 'https://zk.test'
+const HOME = 'home'
+const path = pathIn(HOME)
 
 type Shown = { title: string; options: Record<string, any> }
 type Fake = { tag?: string; close: () => void }
@@ -52,6 +54,7 @@ const show = (over: Record<string, unknown> = {}) => ({
   v: 1,
   type: 'show',
   issue: 'ZIR-12',
+  workspace: HOME,
   title: 'Ship push',
   count: 1,
   alert: true,
@@ -61,13 +64,13 @@ const show = (over: Record<string, unknown> = {}) => ({
 })
 
 describe('the push handler', () => {
-  it('shows "<issue> <title>" tagged with the issue, with "<actor>: <text>" and a sound', async () => {
+  it('shows "<issue> <title>" tagged with the workspace and the issue, with "<actor>: <text>" and a sound', async () => {
     const w = loadWorker()
     await w.push(show())
     expect(w.shownLog).toHaveLength(1)
     const { title, options } = w.shownLog[0]!
     expect(title).toBe('ZIR-12 Ship push')
-    expect(options).toMatchObject({ tag: 'ZIR-12', body: 'Bo: Look, @Ada', silent: false, renotify: true })
+    expect(options).toMatchObject({ tag: 'home/ZIR-12', body: 'Bo: Look, @Ada', silent: false, renotify: true })
   })
 
   it('adds how many are new when there is more than one', async () => {
@@ -81,22 +84,30 @@ describe('the push handler', () => {
     await w.push(show())
     await w.push(show({ count: 2, alert: false, newest: { kind: 'reply', actor: 'Cy', text: 'Done' } }))
     expect(w.up.size).toBe(1)
-    expect(w.up.get('ZIR-12')!.options).toMatchObject({ body: 'Cy: Done · 2 new', silent: true, renotify: false })
+    expect(w.up.get('home/ZIR-12')!.options).toMatchObject({ body: 'Cy: Done · 2 new', silent: true, renotify: false })
   })
 
   it('keeps one notification per issue', async () => {
     const w = loadWorker()
     await w.push(show())
     await w.push(show({ issue: 'ZIR-13', title: 'Other', open: { issue: 'ZIR-13' } }))
-    expect([...w.up.keys()].sort()).toEqual(['ZIR-12', 'ZIR-13'])
+    expect([...w.up.keys()].sort()).toEqual(['home/ZIR-12', 'home/ZIR-13'])
   })
 
   it('removes the notification of that issue on a clear, and only that one', async () => {
     const w = loadWorker()
     await w.push(show())
     await w.push(show({ issue: 'ZIR-13', title: 'Other', open: { issue: 'ZIR-13' } }))
-    await w.push({ v: 1, type: 'clear', issue: 'ZIR-12' })
-    expect([...w.up.keys()]).toEqual(['ZIR-13'])
+    await w.push({ v: 1, type: 'clear', issue: 'ZIR-12', workspace: HOME })
+    expect([...w.up.keys()]).toEqual(['home/ZIR-13'])
+  })
+
+  it('keeps two issues with the same key in two workspaces apart', async () => {
+    const w = loadWorker()
+    await w.push(show())
+    await w.push(show({ workspace: 'acme' }))
+    await w.push({ v: 1, type: 'clear', issue: 'ZIR-12', workspace: HOME })
+    expect([...w.up.keys()]).toEqual(['acme/ZIR-12'])
   })
 
   it.each([
@@ -127,9 +138,12 @@ describe('the push handler', () => {
   })
 })
 
-const click = (w: ReturnType<typeof loadWorker>, open: unknown) => {
+/** Shows the notification of a push that opens at `open`, and clicks it. */
+const click = async (w: ReturnType<typeof loadWorker>, open: unknown) => {
   const closed = vi.fn()
-  return w.run('notificationclick', { notification: { close: closed, data: { open } } }).then(() => closed)
+  await w.push(show({ open }))
+  await w.run('notificationclick', { notification: { close: closed, data: w.shownLog.at(-1)!.options.data } })
+  return closed
 }
 
 describe('clicking a notification', () => {
