@@ -3,10 +3,11 @@ import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router'
 import { useReplica } from '../replica/store'
 import { issueMenuConfig, type IssueMenuKind } from '../shell/issueMenus'
-import { MOVE_ICON, MOVE_LABEL } from '../shell/move'
+import { MOVE_ICON, MOVE_LABEL, moveHold } from '../shell/move'
 import { Icon } from '../ui/icons'
 import { IconMore } from '../ui/icons-more'
 import { filterItems, MenuRow, type MenuConfig, type MenuItem } from '../ui/menu'
+import { useNow } from '../ui/time'
 import '../styles/ctxmenu.css'
 import { copyKey, copyLink, deleteFromList } from './actions'
 import { stepActive } from './nav'
@@ -55,6 +56,13 @@ const ROWS: CtxRow[][] = [
 ]
 const FLAT = ROWS.flat()
 
+/** Why the issue's row cannot be picked right now, or null. */
+const blockedBy = (row: CtxRow, key: string) => (row.kind === 'project' ? moveHold(useReplica.getState().view, key, Date.now()) : null)
+/** The submenu a row opens for the issue: none while the row is blocked. */
+const submenuOf = (row: CtxRow, key: string) => (blockedBy(row, key) ? undefined : row.kind)
+/** The row the keyboard goes to next, passing over the blocked ones as a submenu passes over its disabled ones. */
+const stepRow = (from: number, dir: 1 | -1, key: string) => stepActive(FLAT.map((row) => ({ disabled: !!blockedBy(row, key) })), from, dir)
+
 /** The context menu of an issue row or card. Mounted once in the shell; owns its triggers. */
 export function ContextMenuHost() {
   const open = useCtx((s) => s.open)
@@ -87,6 +95,12 @@ function ContextMenuView({ open }: { open: CtxOpen }) {
   const sheet = open.sheet
   const hover = useRef<{ timer: number; prev: Point | null }>({ timer: 0, prev: null })
   const title = useReplica((s) => s.view.issues[open.key]?.title)
+  const now = useNow()
+  const hold = useReplica((s) => moveHold(s.view, open.key, now))
+  // A claim that lands while the project list is open takes the list away.
+  useEffect(() => {
+    if (hold && useCtx.getState().sub?.kind === 'project') closeSub()
+  }, [hold, sub?.kind])
 
   useLayoutEffect(() => {
     if (sheet || !rootRef.current) return
@@ -195,18 +209,20 @@ function ContextMenuView({ open }: { open: CtxOpen }) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         stop()
-        const next = stepActive(FLAT, st.active, e.key === 'ArrowDown' ? 1 : -1)
+        const next = stepRow(st.active, e.key === 'ArrowDown' ? 1 : -1, open.key)
         setActive(next)
         const row = FLAT[next]
         // An open submenu follows the highlighted row.
-        if (s && row?.kind) openSub(row.kind, false)
+        const kind = row && submenuOf(row, open.key)
+        if (s && kind) openSub(kind, false)
         else if (s) closeSub()
       } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
         const row = FLAT[st.active]
         e.preventDefault()
         stop()
         if (!row) return
-        if (row.kind) openFrom(row.kind, open.key)
+        const kind = submenuOf(row, open.key)
+        if (kind) openFrom(kind, open.key)
         else if (e.key === 'Enter') run(row, open.key)
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
@@ -225,7 +241,7 @@ function ContextMenuView({ open }: { open: CtxOpen }) {
     setActive(index)
     cancelHover()
     const s = useCtx.getState().sub
-    const target = row.kind
+    const target = submenuOf(row, open.key)
     if (s?.kind === target) return
     const box = subRef.current?.getBoundingClientRect()
     const heading = !!(s && box && subPos && headingForSubmenu(hover.current.prev, { x: e.clientX, y: e.clientY }, box as Box, subPos.side))
@@ -265,26 +281,32 @@ function ContextMenuView({ open }: { open: CtxOpen }) {
               {group.map((row) => {
                 const i = ++index
                 const on = i === active && !sheet && !sub?.inside
-                const submenu = !!row.kind
+                const blocked = row.kind === 'project' ? hold : null
+                const submenu = !!row.kind && !blocked
                 const opened = submenu && sub?.kind === row.kind
                 return (
                   <div
                     key={row.id}
                     data-row={row.id}
                     role="menuitem"
+                    aria-disabled={blocked ? true : undefined}
+                    data-tip={blocked ?? undefined}
                     aria-haspopup={submenu || undefined}
                     aria-expanded={submenu ? !!opened : undefined}
-                    className={'mi' + (on ? ' active' : '') + (opened ? ' open' : '')}
+                    className={'mi' + (on ? ' active' : '') + (opened ? ' open' : '') + (blocked ? ' dis' : '')}
                     onPointerEnter={(e) => onRowEnter(row, i, e)}
                     onClick={(e) => {
                       e.preventDefault()
-                      if (row.kind) openFrom(row.kind, open.key)
+                      const kind = submenuOf(row, open.key)
+                      if (kind) openFrom(kind, open.key)
                       else run(row, open.key)
                     }}
                   >
                     <span className="mi-lead">{row.lead}</span>
                     <span className="mi-l">{row.label}</span>
-                    {!sheet && row.kind && <span className="mi-hint">{issueMenuConfig(row.kind, open.key)?.shortcut}</span>}
+                    {!sheet && submenu && <span className="mi-hint">{issueMenuConfig(row.kind!, open.key)?.shortcut}</span>}
+                    {/* A finger has no tooltip: the sheet says why in the row. */}
+                    {sheet && blocked && <span className="mi-note">{blocked}</span>}
                     {submenu && <Icon name="chevron-right" size="sm" className="ctx-chev" />}
                   </div>
                 )

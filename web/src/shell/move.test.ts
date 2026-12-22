@@ -7,7 +7,7 @@ import { useSession } from '../session'
 import { useUi } from '../ui/state'
 import { useToast } from '../ui/toast'
 import { setNavigator } from './navigator'
-import { moveNow, pickProject } from './move'
+import { moveHold, moveNow, pickProject } from './move'
 import { setCurrentWorkspace } from './workspace'
 
 let seq = 0
@@ -64,6 +64,35 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   setCurrentWorkspace('')
+})
+
+describe('what holds a move back', () => {
+  const NOW = 1000
+  const claim = (key: string, member: string, expires_at: number) => {
+    const next = applyEvents(view(), [
+      ev('member.joined', { id: member, kind: 'agent', name: member === 'a1' ? 'Forge' : 'Scout', short: member, avatar: 'orbit', email: null, role: null }),
+      ev('issue.claimed', { member, session: 's', expires_at }, key),
+    ])
+    useReplica.setState({ base: next, view: next })
+  }
+
+  it('is nothing for an issue nobody has claimed, or whose claim went stale', () => {
+    expect(moveHold(view(), 'ZIR-1', NOW)).toBeNull()
+    claim('ZIR-1', 'a1', NOW)
+    expect(moveHold(view(), 'ZIR-1', NOW)).toBeNull()
+  })
+
+  it('names who is working on the issue', () => {
+    claim('ZIR-1', 'a1', NOW + 1)
+    expect(moveHold(view(), 'ZIR-1', NOW)).toBe('Forge is working on it')
+  })
+
+  it('names the sub-issue someone is working on, which would move along', () => {
+    claim('ZIR-3', 'a2', NOW + 1)
+    expect(moveHold(view(), 'ZIR-2', NOW)).toBe('Scout is working on ZIR-3')
+    expect(moveHold(view(), 'ZIR-3', NOW)).toBe('Scout is working on it')
+    expect(moveHold(view(), 'ZIR-1', NOW)).toBeNull()
+  })
 })
 
 describe('picking a project for an issue', () => {

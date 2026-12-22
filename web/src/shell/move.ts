@@ -1,6 +1,8 @@
 import { api, type MoveOutcome } from '../api'
+import { activeClaim } from '../replica/claims'
 import { subIssues } from '../replica/relations'
 import { receiveEvents, useReplica } from '../replica/store'
+import type { Replica } from '../replica/types'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { goTo } from './navigator'
@@ -13,6 +15,19 @@ export const MOVE_LABEL = 'Move to project…'
 export const moveFailure = (e: unknown) => (e instanceof Error ? e.message : 'Could not move the issue')
 
 /** A pick in "Move to project…": the issue moves at once, or after a question when sub-issues go with it. */
+/**
+ * Why the issue cannot move now, or null: someone has claimed it, or a sub-issue that would move along (law 37).
+ * The server refuses the same way; this says so before anyone asks.
+ */
+export function moveHold(view: Replica, key: string, now: number): string | null {
+  for (const k of [key, ...subIssues(view, key)]) {
+    const issue = view.issues[k]
+    const claim = issue && activeClaim(issue, now)
+    if (claim) return `${view.members[claim.member]?.name ?? 'Someone'} is working on ${k === key ? 'it' : k}`
+  }
+  return null
+}
+
 export function pickProject(key: string, project: string) {
   const view = useReplica.getState().view
   const issue = view.issues[key]

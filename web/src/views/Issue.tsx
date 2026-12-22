@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { togglePause } from '../replica/actions'
 import { COMPLEXITY_LABEL, pauseOffered, STATUS_LABEL } from '../replica/select'
 import { showHistory, useReplica } from '../replica/store'
-import { MOVE_ICON, MOVE_LABEL } from '../shell/move'
+import { MOVE_ICON, MOVE_LABEL, moveHold } from '../shell/move'
 import { openIssueMenu } from '../shell/issueMenus'
 import type { CommentPayload, Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
 import { Sep, Topbar } from '../shell/Topbar'
@@ -13,7 +13,7 @@ import { copyText } from '../ui/clipboard'
 import { Clamp, COMMENT_LINES } from '../ui/Clamp'
 import { Icon, StatusIcon } from '../ui/icons'
 import { ProjectIcon } from '../ui/ProjectIcon'
-import { openMenu } from '../ui/menu'
+import { openMenu, type MenuItem } from '../ui/menu'
 import { Av, AvLink, Mention, NameLink, useMember } from '../ui/people'
 import { plainText } from '../ui/plainText'
 import { Rich } from '../ui/rich'
@@ -512,27 +512,35 @@ export function Issue() {
   // Copy actions, Pause and Delete. A phone has no rail, so its sheet also holds the two links the rail would show when empty.
   const openMore = (anchor: Element) => {
     const phone = isMobile()
+    // Read each time the menu draws: a claim that lands while it is open closes the move.
+    const move = (): MenuItem => {
+      const hold = moveHold(useReplica.getState().view, issue.key, Date.now())
+      const item = { id: MORE_MOVE, label: MOVE_LABEL, lead: <Icon name={MOVE_ICON} size="sm" /> }
+      return hold ? { ...item, disabled: true, reason: hold, note: phone ? hold : undefined } : item
+    }
+    const items = (): MenuItem[] => [
+      { id: MORE_COPY_LINK, label: 'Copy link', lead: <Icon name="link" size="sm" /> },
+      { id: MORE_COPY_KEY, label: 'Copy key', lead: <Icon name="hash" size="sm" /> },
+      move(),
+      ...(phone
+        ? [
+            { id: MORE_ADD_RELATION, label: 'Add relation', lead: <Icon name="plus" size="sm" /> },
+            { id: MORE_LINK_PR, label: 'Link pull request', lead: <Icon name="plus" size="sm" /> },
+          ]
+        : []),
+      { id: MORE_ATTACH, label: 'Attach file', lead: <Icon name="paperclip" size="sm" /> },
+      ...(canPause
+        ? [{ id: MORE_PAUSE, label: paused ? 'Resume issue' : 'Pause issue', lead: <Icon name={paused ? 'play' : 'pause'} size="sm" />, hint: phone ? undefined : 'P' }]
+        : []),
+      { id: MORE_DELETE, label: 'Delete issue', lead: <Icon name="trash-2" size="sm" />, hint: phone ? undefined : '⌘⌫' },
+    ]
     openMenu(anchor, {
       sig: 'issue-more',
       kind: 'pick',
       title: `${issue.key} ${issue.title}`,
       search: false,
-      items: [
-        { id: MORE_COPY_LINK, label: 'Copy link', lead: <Icon name="link" size="sm" /> },
-        { id: MORE_COPY_KEY, label: 'Copy key', lead: <Icon name="hash" size="sm" /> },
-        { id: MORE_MOVE, label: MOVE_LABEL, lead: <Icon name={MOVE_ICON} size="sm" /> },
-        ...(phone
-          ? [
-              { id: MORE_ADD_RELATION, label: 'Add relation', lead: <Icon name="plus" size="sm" /> },
-              { id: MORE_LINK_PR, label: 'Link pull request', lead: <Icon name="plus" size="sm" /> },
-            ]
-          : []),
-        { id: MORE_ATTACH, label: 'Attach file', lead: <Icon name="paperclip" size="sm" /> },
-        ...(canPause
-          ? [{ id: MORE_PAUSE, label: paused ? 'Resume issue' : 'Pause issue', lead: <Icon name={paused ? 'play' : 'pause'} size="sm" />, hint: phone ? undefined : 'P' }]
-          : []),
-        { id: MORE_DELETE, label: 'Delete issue', lead: <Icon name="trash-2" size="sm" />, hint: phone ? undefined : '⌘⌫' },
-      ],
+      items: items(),
+      itemsNow: items,
       selected: () => [],
       onPick: (id) => {
         if (id === MORE_COPY_LINK) copyLink()
