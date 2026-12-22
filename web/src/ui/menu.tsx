@@ -10,6 +10,8 @@ import { trackKeyboard } from './viewport'
 export type MenuItem = {
   id: string
   label: string
+  /** A quiet second line under the label. */
+  sub?: string
   lead?: ReactNode
   hint?: string
   group?: string
@@ -201,7 +203,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
         e.preventDefault()
         const next = (a + (e.key === 'ArrowDown' ? 1 : -1) + n) % Math.max(n, 1)
         useMenu.setState((s) => (s.menu ? { menu: { ...s.menu, active: next } } : s))
-      } else if (e.key === 'Enter' || (e.key === 'Tab' && m.kind === 'mention')) {
+      } else if (e.key === 'Enter' || (e.key === 'Tab' && m.kind === 'mention') || (e.key === ' ' && m.kind === 'pick' && m.search === false)) {
         if (n) {
           e.preventDefault()
           e.stopPropagation()
@@ -325,7 +327,7 @@ export function MenuRow({
 }) {
   return (
     <div
-      className={'mi' + (active ? ' active' : '') + (x.disabled ? ' dis' : '')}
+      className={'mi' + (active ? ' active' : '') + (x.disabled ? ' dis' : '') + (x.sub ? ' two' : '')}
       role="option"
       aria-selected={on}
       aria-disabled={x.disabled || undefined}
@@ -338,7 +340,10 @@ export function MenuRow({
     >
       {multi && <span className={'mcheck' + (on ? ' on' : '')}>{on && <Icon name="check" />}</span>}
       {x.lead && <span className="mi-lead">{x.lead}</span>}
-      <span className="mi-l">{x.label}</span>
+      <span className="mi-l">
+        {x.label}
+        {x.sub && <span className="mi-sub">{x.sub}</span>}
+      </span>
       {x.count ? <span className="mi-n">{x.count}</span> : x.note && (multi || !on) && <span className="mi-note">{x.note}</span>}
       {!multi && on ? (
         <Icon name="check" size="sm" className="mi-on" />

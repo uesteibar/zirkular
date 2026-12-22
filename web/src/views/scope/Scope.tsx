@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { useRef } from 'react'
 import { projectsPersonalFirst } from '../../replica/personal'
 import { useReplica } from '../../replica/store'
 import { useSession } from '../../session'
 import { Icon } from '../../ui/icons'
 import { closeMenu, menuSig, openMenu, type MenuItem } from '../../ui/menu'
 import { ProjectIcon } from '../../ui/ProjectIcon'
+import { useSheetEntry } from '../../ui/sheetEntry'
 import { isMobile } from '../../ui/state'
 import { ALL_LABEL, offeredProjects, scopeName } from './scope'
 import { pickedNow, useScope, type ScopePage } from './store'
@@ -13,24 +13,19 @@ import { pickedNow, useScope, type ScopePage } from './store'
 const ALL_ID = 'all'
 const MENU_TITLE = 'Projects'
 const sig = (page: ScopePage) => `scope:${page}`
-/** Marks the history entry the phone sheet sits on, so Back closes the sheet and stays on the page. */
 const SHEET_STATE = 'scopeSheet'
-const onSheetEntry = () => !!(window.history.state as { usr?: Record<string, unknown> } | null)?.usr?.[SHEET_STATE]
 
 /** The title switcher: the current projects, and the list that picks them. */
 export function ScopeSwitcher<T>({ page, items, issueKeyOf }: { page: ScopePage; items: T[]; issueKeyOf: (item: T) => string }) {
   const stored = useScope((s) => s.picks[page])
   const projects = useReplica((s) => s.view.projects)
   const me = useSession((s) => s.member!.id)
-  const navigate = useNavigate()
-  const location = useLocation()
+  const entry = useSheetEntry(SHEET_STATE, () => {
+    if (menuSig() === sig(page)) closeMenu()
+  })
   const latest = useRef(items)
   latest.current = items
   const picked = new Set(stored.filter((id) => projects[id]))
-
-  useEffect(() => {
-    if (!location.state?.[SHEET_STATE] && isMobile() && menuSig() === sig(page)) closeMenu()
-  }, [location, page])
 
   const rows = (): MenuItem[] => {
     const view = useReplica.getState().view
@@ -62,10 +57,10 @@ export function ScopeSwitcher<T>({ page, items, issueKeyOf }: { page: ScopePage;
         closeMenu()
       },
       onClose: () => {
-        if (sheet && onSheetEntry()) void navigate(-1)
+        if (sheet) entry.leave()
       },
     })
-    if (sheet && menuSig() === sig(page)) void navigate(location, { replace: false, state: { [SHEET_STATE]: true } })
+    if (sheet && menuSig() === sig(page)) entry.enter()
   }
 
   return (
