@@ -25,6 +25,7 @@ import com.uesteibar.zirkular.session.SessionStore
 import com.uesteibar.zirkular.session.WaitingStore
 import com.uesteibar.zirkular.session.layoutPrefKey
 import com.uesteibar.zirkular.session.sanitizeLayoutForPage
+import com.uesteibar.zirkular.shortcuts.ShortcutPublisher
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import com.uesteibar.zirkular.ui.shell.LinkDesk
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicator
@@ -35,6 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -133,8 +135,10 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         push.initFirebase()
         scope.launch { sessions.start() }
         scope.launch { for (change in accountChanges) sessions.refresh() }
+        val signedIn = sessions.state.filter { it != SessionState.Loading }.map { (it as? SessionState.SignedIn)?.session }
+        scope.launch { ShortcutPublisher(this@ZirkularApp).follow(signedIn) }
         waiting.follow(
-            sessions = sessions.state.map { (it as? SessionState.SignedIn)?.session },
+            sessions = signedIn,
             live = replica.state.map { it.connection == ConnectionState.Live },
             events = replica.allEvents,
         )

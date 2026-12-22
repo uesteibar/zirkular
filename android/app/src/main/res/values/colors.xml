@@ -13,4 +13,10 @@
     <color name="widget_t4">#A1A1AA</color>
     <color name="widget_ink">#27272A</color>
     <color name="widget_on_ink">#FFFFFF</color>
+    <!-- The app icon's shortcuts: the greys of the workspace chips. The same by night, as the launcher keeps the bitmap. -->
+    <color name="shortcut_shade_1">#27272A</color>
+    <color name="shortcut_shade_2">#6B6B74</color>
+    <color name="shortcut_shade_3">#A1A1AA</color>
+    <color name="shortcut_letter">#FFFFFF</color>
+    <color name="shortcut_plain">#F2F2F4</color>
 </resources>
