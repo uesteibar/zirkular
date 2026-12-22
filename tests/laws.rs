@@ -2226,8 +2226,14 @@ fn state(store: &SqliteStore) -> (Vec<Event>, Snapshot, Extras) {
     (log(store), store.snapshot().unwrap(), extras(store))
 }
 
+/// The first issue with this key. Two workspaces may each have one, so where a
+/// law has the issue's id it uses `issue_of`.
 fn issue<'a>(world: &'a Snapshot, key: &str) -> Option<&'a Issue> {
     world.issues.iter().find(|i| i.key == key)
+}
+
+fn issue_of<'a>(world: &'a Snapshot, id: &IssueId) -> Option<&'a Issue> {
+    (world.issues.iter()).find(|i| i.project_id == id.project() && i.key == id.key())
 }
 
 /// Who is involved in which issue, computed from the raw log alone. An event
@@ -2274,8 +2280,9 @@ enum Reach {
 /// Who can see each project, as the log says so.
 #[derive(Clone, Default)]
 struct Projects<'a> {
-    /// Project key to project id, for every project, deleted ones included.
-    ids: BTreeMap<&'a str, &'a str>,
+    /// The key of every project ever made, deleted ones included, by its id:
+    /// projects of two workspaces may share a key.
+    made: BTreeMap<&'a str, &'a str>,
     /// The owner of each personal project.
     owners: BTreeMap<&'a str, &'a str>,
     /// The projects only selected agents can use, with those agents.
@@ -2317,7 +2324,7 @@ impl<'a> Projects<'a> {
             }
             events::PROJECT_CREATED => {
                 let (id, key) = (text("id").unwrap(), text("key").unwrap());
-                self.ids.insert(key, id);
+                self.made.insert(id, key);
                 if let Some(owner) = text("owner_id") {
                     self.owners.insert(id, owner);
                     self.closed.insert(id, BTreeSet::new());
@@ -2373,13 +2380,6 @@ impl<'a> Projects<'a> {
             .get(id)
             .is_none_or(|agents| agents.contains(member))
     }
-
-    fn sees(&self, member: &str, issue_key: &str) -> bool {
-        let key = issue_key.rsplit_once('-').map_or(issue_key, |(key, _)| key);
-        self.ids
-            .get(key)
-            .is_none_or(|id| self.sees_project(member, id))
-    }
 }
 
 fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
@@ -2400,11 +2400,14 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
     let mut humans: BTreeSet<&str> = BTreeSet::new();
     let mut askers: BTreeMap<&str, &str> = BTreeMap::new();
     let mut addressees: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut permanent: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    let mut assignee: BTreeMap<&str, Option<String>> = BTreeMap::new();
-    let involved = |permanent: &BTreeMap<&str, BTreeSet<String>>,
-                    assignee: &BTreeMap<&str, Option<String>>,
-                    key: &str| {
+    let mut permanent: BTreeMap<IssueId, BTreeSet<String>> = BTreeMap::new();
+    let mut assignee: BTreeMap<IssueId, Option<String>> = BTreeMap::new();
+    // What each move deleted, by the key it had: the `issue.moved` that follows
+    // names only that key.
+    let mut left: BTreeMap<&str, &IssueId> = BTreeMap::new();
+    let involved = |permanent: &BTreeMap<IssueId, BTreeSet<String>>,
+                    assignee: &BTreeMap<IssueId, Option<String>>,
+                    key: &IssueId| {
         permanent.get(key).is_some_and(|s| s.contains(member))
             || assignee
                 .get(key)
@@ -2423,14 +2426,15 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
         // restore left it, like an issue restored on its own.
         if event.kind == events::PROJECT_RESTORED {
             for slice in event.payload["issues"].as_array().into_iter().flatten() {
-                let key = slice["issue"]["key"].as_str().unwrap();
-                assignee.insert(
-                    key,
-                    slice["issue"]["assignee_id"].as_str().map(String::from),
+                let issue = &slice["issue"];
+                let id = IssueId::new(
+                    issue["project_id"].as_str().unwrap(),
+                    issue["key"].as_str().unwrap(),
                 );
+                assignee.insert(id, slice["issue"]["assignee_id"].as_str().map(String::from));
             }
         }
-        let Some(key) = event.issue_key.as_deref() else {
+        let Some(key) = event.issue.as_ref() else {
             // An agent let into a project, or taken out of it, is told so: the
             // first only while it still can use the project, the second while it
             // is in the workspace. Whoever is put out of the workspace is told in
@@ -2455,34 +2459,37 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
         match event.kind.as_str() {
             events::ISSUE_CREATED => {
                 permanent
-                    .entry(key)
+                    .entry(key.clone())
                     .or_default()
                     .insert(event.actor.clone());
-                assignee.insert(key, event.payload["assignee_id"].as_str().map(String::from));
+                assignee.insert(
+                    key.clone(),
+                    event.payload["assignee_id"].as_str().map(String::from),
+                );
             }
             events::ISSUE_UPDATED => {
                 if let Some(change) = event.payload.get("assignee") {
-                    assignee.insert(key, change["to"].as_str().map(String::from));
+                    assignee.insert(key.clone(), change["to"].as_str().map(String::from));
                 }
             }
             // A moved issue keeps who was involved in it (law 37).
             events::ISSUE_MOVED => {
-                let from = event.payload["from"].as_str().unwrap();
+                let from = left[event.payload["from"].as_str().unwrap()];
                 let came = permanent.get(from).cloned().unwrap_or_default();
-                permanent.insert(key, came);
+                permanent.insert(key.clone(), came);
                 let to = event.payload["issue"]["assignee_id"].as_str();
-                assignee.insert(key, to.map(String::from));
+                assignee.insert(key.clone(), to.map(String::from));
             }
             events::ISSUE_RESTORED => {
                 assignee.insert(
-                    key,
+                    key.clone(),
                     event.payload["issue"]["assignee_id"]
                         .as_str()
                         .map(String::from),
                 );
             }
             events::COMMENT_CREATED => {
-                let set = permanent.entry(key).or_default();
+                let set = permanent.entry(key.clone()).or_default();
                 set.insert(event.actor.clone());
                 for m in event.payload["mentions"].as_array().into_iter().flatten() {
                     set.insert(m.as_str().unwrap().to_string());
@@ -2490,19 +2497,19 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
             }
             events::FILE_ADDED | events::FILE_RESTORED => {
                 permanent
-                    .entry(key)
+                    .entry(key.clone())
                     .or_default()
                     .insert(event.actor.clone());
             }
             events::ISSUE_CLAIMED => {
                 permanent
-                    .entry(key)
+                    .entry(key.clone())
                     .or_default()
                     .insert(event.payload["member"].as_str().unwrap().to_string());
             }
             events::REQUEST_CREATED => {
                 permanent
-                    .entry(key)
+                    .entry(key.clone())
                     .or_default()
                     .insert(event.actor.clone());
                 askers.insert(event.payload["id"].as_str().unwrap(), &event.actor);
@@ -2510,6 +2517,9 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
                     event.payload["id"].as_str().unwrap(),
                     event.payload["to"].as_str().unwrap(),
                 );
+            }
+            events::ISSUE_DELETED if event.payload["moved"] == true => {
+                left.insert(key.key(), key);
             }
             _ => {}
         }
@@ -2531,7 +2541,7 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
             }
             _ => was || is,
         };
-        let reader_sees = reaches(index, &|p| p.sees(member, key));
+        let reader_sees = reaches(index, &|p| p.sees_project(member, key.project()));
         if event.actor != member && event.kind != events::ISSUE_RANKED && relevant && reader_sees {
             feed.push(event.seq);
         }
@@ -2542,15 +2552,11 @@ fn feed_model(events: &[Event], member: &str, reach: Reach) -> Vec<i64> {
 /// What `member` reads of a project, by where it read it: anything of its
 /// issues, the project itself or its epics, except being told it was taken
 /// out of it.
-fn traces(store: &SqliteStore, member: &str, project_id: &str, key: &str) -> Vec<String> {
-    let prefix = format!("{key}-");
+fn traces(store: &SqliteStore, member: &str, project_id: &str) -> Vec<String> {
     let of_project = |e: &Event| {
         let told_out = e.kind == events::PROJECT_AGENT_REMOVED && e.payload["member"] == member;
         !told_out
-            && (e
-                .issue_key
-                .as_deref()
-                .is_some_and(|k| k.starts_with(&prefix))
+            && (e.issue.as_ref().is_some_and(|i| i.project() == project_id)
                 || e.payload["id"] == project_id
                 || e.payload["project_id"] == project_id
                 || e.payload["epic"]["project_id"] == project_id)
@@ -2578,16 +2584,165 @@ fn traces(store: &SqliteStore, member: &str, project_id: &str, key: &str) -> Vec
         || seen
             .comments
             .iter()
-            .any(|c| c.issue_key.starts_with(&prefix))
-        || seen.files.iter().any(|a| a.issue_key.starts_with(&prefix))
+            .any(|c| c.issue_id.project() == project_id)
+        || seen
+            .files
+            .iter()
+            .any(|a| a.issue_id.project() == project_id)
         || seen
             .requests
             .iter()
-            .any(|r| r.issue_key.starts_with(&prefix))
+            .any(|r| r.issue_id.project() == project_id)
     {
         found.push("snapshot content".into());
     }
     found
+}
+
+/// Law 18, checked at the end of a run of `steps`.
+fn agent_access_kept(steps: &[Step]) -> Result<(), TestCaseError> {
+    let store = run(steps, |_, _| {});
+    let world = world_of(&store);
+    let events = log(&store);
+    let model = Projects::of(&events);
+
+    for project in &world.projects {
+        let closed = model.closed.get(project.id.as_str());
+        prop_assert_eq!(
+            project.agent_access == AgentAccess::Selected,
+            closed.is_some(),
+            "the mode of {}",
+            &project.key
+        );
+        let listed: BTreeSet<&str> = project.agents.iter().map(String::as_str).collect();
+        prop_assert_eq!(
+            listed,
+            closed.cloned().unwrap_or_default(),
+            "the agents of {}",
+            &project.key
+        );
+        let shut_out = |id: &str| {
+            world
+                .members
+                .iter()
+                .any(|m| m.id == id && m.kind == Kind::Agent && m.revoked_at.is_none())
+                && !model.sees_project(id, &project.id)
+        };
+        for issue in world.issues.iter().filter(|i| i.project_id == project.id) {
+            prop_assert!(
+                !issue.assignee_id.as_deref().is_some_and(shut_out),
+                "{} is assigned to an agent shut out",
+                issue.key
+            );
+            prop_assert!(
+                !issue.claim.as_ref().is_some_and(|c| shut_out(&c.member)),
+                "{} is claimed by an agent shut out",
+                issue.key
+            );
+        }
+        for request in &world.requests {
+            if request.issue_id.project() == project.id {
+                prop_assert!(
+                    !shut_out(&request.to),
+                    "{} asks an agent shut out",
+                    request.issue_key
+                );
+            }
+        }
+        if project.owner_id.is_none() {
+            for human in world.members.iter().filter(|m| m.kind == Kind::Human) {
+                let seen = store.snapshot_for(&human.id).unwrap();
+                prop_assert_eq!(
+                    seen.projects.iter().any(|p| p.id == project.id),
+                    model.here.contains(human.id.as_str()),
+                    "{} and {}",
+                    &human.name,
+                    &project.key
+                );
+            }
+        }
+    }
+    // Every project ever made, deleted ones included.
+    for (id, key) in &model.made {
+        for agent in world.members.iter().filter(|m| m.kind == Kind::Agent) {
+            if !model.sees_project(&agent.id, id) {
+                prop_assert_eq!(
+                    traces(&store, &agent.id, id),
+                    Vec::<String>::new(),
+                    "{} reads {}",
+                    &agent.name,
+                    key
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Law 18 when two projects share a key (ZIR-231). Someone who comes in with an
+/// invite has a personal project here and one in a workspace of their own, both
+/// under the key of their name. The agent invited to the one here reads it, and
+/// that is nothing of the other.
+#[test]
+fn law_18_two_projects_with_one_key() {
+    let by = |actor, command| Step { actor, command };
+    let mut steps = setup();
+    steps.extend([
+        by(ActorSpec::Member(0), CommandSpec::CreateInvite),
+        by(
+            ActorSpec::System,
+            CommandSpec::AcceptInvite {
+                code: 0,
+                name: "Ax".into(),
+                email: "ax@x.io".into(),
+            },
+        ),
+        // Ax lets Bot into the personal project here, after those of Ada and
+        // Bot and the shared one, and writes an issue in it.
+        by(
+            ActorSpec::Member(2),
+            CommandSpec::InviteAgent {
+                project: 3,
+                member: 1,
+            },
+        ),
+        by(
+            ActorSpec::Member(2),
+            CommandSpec::CreateIssue {
+                project: 3,
+                title: "Mine".into(),
+                description: None,
+                status: None,
+                assignee: None,
+                epic: None,
+                due_date: None,
+                due_time: None,
+                due_tz: None,
+                complexity: None,
+                labels: vec![],
+            },
+        ),
+    ]);
+
+    // The steps made the case: two projects with one key, Bot in one of them.
+    let store = run(&steps, |_, _| {});
+    let bot = store.members().unwrap()[1].id.clone();
+    let projects = store.projects().unwrap();
+    let shared: Vec<&Project> = projects.iter().filter(|p| p.key == "AX").collect();
+    assert_eq!(shared.len(), 2, "{projects:?}");
+    let seen = store.snapshot_for(&bot).unwrap();
+    assert!(
+        seen.issues.iter().any(|i| i.key == "AX-1"),
+        "{:?}",
+        seen.issues
+    );
+    let read: Vec<&&Project> = shared
+        .iter()
+        .filter(|p| seen.projects.iter().any(|s| s.id == p.id))
+        .collect();
+    assert_eq!(read.len(), 1, "Bot reads {read:?}");
+
+    agent_access_kept(&steps).unwrap();
 }
 
 proptest! {
@@ -2800,7 +2955,7 @@ proptest! {
             .filter(|e| e.kind == events::ISSUE_MOVED)
             .map(|e| e.at)
             .collect();
-        let mut moved_away: BTreeSet<&str> = BTreeSet::new();
+        let mut moved_away: BTreeSet<&IssueId> = BTreeSet::new();
         let closing = events.iter().filter(|e| {
             [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED, events::REQUEST_REOPENED,
              events::ISSUE_DELETED, events::ISSUE_RESTORED]
@@ -2809,12 +2964,12 @@ proptest! {
         for event in closing {
             if event.kind == events::ISSUE_DELETED {
                 if event.payload["moved"] == true {
-                    moved_away.insert(event.issue_key.as_deref().unwrap());
+                    moved_away.insert(event.issue.as_ref().unwrap());
                 }
                 continue;
             }
             if event.kind == events::ISSUE_RESTORED {
-                if moved_away.remove(event.issue_key.as_deref().unwrap()) {
+                if moved_away.remove(event.issue.as_ref().unwrap()) {
                     for back in event.payload["requests"].as_array().into_iter().flatten() {
                         let id = back["id"].as_str().unwrap();
                         let state = back["state"].as_str();
@@ -2851,7 +3006,7 @@ proptest! {
             }
             let Some(asked) = world.requests.iter().find(|r| r.id == id) else {
                 // Only an issue's deletion takes a request away.
-                prop_assert!(deleted_keys(&events).contains(event.issue_key.as_deref().unwrap()));
+                prop_assert!(deleted_issues(&events).contains(event.issue.as_ref().unwrap()));
                 continue;
             };
             match outcome {
@@ -2902,7 +3057,8 @@ proptest! {
             // A claim touches the claim alone: not who is responsible, the status or the place.
             for event in o.events().iter().filter(|e| e.kind == events::ISSUE_CLAIMED) {
                 let key = event.issue_key.as_deref().unwrap();
-                let (Some(before), Some(after)) = (issue(o.world_before, key), issue(&world, key)) else {
+                let id = event.issue.as_ref().unwrap();
+                let (Some(before), Some(after)) = (issue_of(o.world_before, id), issue_of(&world, id)) else {
                     failure = Some(format!("{key} claimed but missing after {:?}", o.step));
                     return;
                 };
@@ -2928,57 +3084,54 @@ proptest! {
 
         // Fold the log: who holds each issue, and until when.
         let events = log(&store);
-        let mut held: BTreeMap<String, (String, String, i64, Option<String>)> = BTreeMap::new();
-        let mut project_of: BTreeMap<String, String> = BTreeMap::new();
+        let mut held: BTreeMap<IssueId, (String, String, i64, Option<String>)> = BTreeMap::new();
         for event in &events {
             if event.kind == events::PROJECT_DELETED {
                 // A project takes the claims of all its issues with it.
                 let id = event.payload["id"].as_str().unwrap();
-                held.retain(|key, _| project_of.get(key).map(String::as_str) != Some(id));
+                held.retain(|issue, _| issue.project() != id);
                 continue;
             }
-            let Some(key) = event.issue_key.clone() else { continue };
+            let Some(issue) = event.issue.clone() else { continue };
+            let key = issue.key().to_string();
             match event.kind.as_str() {
                 events::ISSUE_CLAIMED => {
                     let who = (
                         event.payload["member"].as_str().unwrap().to_string(),
                         event.payload["session"].as_str().unwrap().to_string(),
                     );
-                    if let Some((member, session, expires_at, _)) = held.get(&key) {
+                    if let Some((member, session, expires_at, _)) = held.get(&issue) {
                         prop_assert!(
                             *expires_at <= event.at || (member, session) == (&who.0, &who.1),
                             "{key} was claimed over an active claim"
                         );
                     }
                     let url = event.payload["url"].as_str().map(str::to_string);
-                    held.insert(key, (who.0, who.1, event.payload["expires_at"].as_i64().unwrap(), url));
-                }
-                events::ISSUE_CREATED => {
-                    project_of.insert(key, event.payload["project_id"].as_str().unwrap().to_string());
+                    held.insert(issue, (who.0, who.1, event.payload["expires_at"].as_i64().unwrap(), url));
                 }
                 events::ISSUE_RELEASED => {
-                    prop_assert!(held.remove(&key).is_some(), "{key} released without a claim");
+                    prop_assert!(held.remove(&issue).is_some(), "{key} released without a claim");
                 }
                 events::ISSUE_DELETED => {
-                    held.remove(&key);
+                    held.remove(&issue);
                 }
                 // A restored issue comes back without a claim.
                 events::ISSUE_RESTORED => {
-                    prop_assert!(!held.contains_key(&key), "{key} restored with a claim");
+                    prop_assert!(!held.contains_key(&issue), "{key} restored with a claim");
                 }
                 _ => {}
             }
         }
         let world = world_of(&store);
-        for key in held.keys() {
-            prop_assert!(issue(&world, key).is_some(), "{key} is claimed in the log but gone");
+        for id in held.keys() {
+            prop_assert!(issue_of(&world, id).is_some(), "{} is claimed in the log but gone", id.key());
         }
         for now in &world.issues {
             let shown = now
                 .claim
                 .as_ref()
                 .map(|c| (c.member.clone(), c.session.clone(), c.expires_at, c.url.clone()));
-            prop_assert_eq!(shown.as_ref(), held.get(&now.key), "{}", now.key);
+            prop_assert_eq!(shown.as_ref(), held.get(&now.id()), "{}", now.key);
         }
     }
 
@@ -2996,7 +3149,8 @@ proptest! {
                     continue;
                 };
                 let key = event.issue_key.as_deref().unwrap();
-                let Some(before) = issue(o.world_before, key) else { continue };
+                let id = event.issue.as_ref().unwrap();
+                let Some(before) = issue_of(o.world_before, id) else { continue };
                 let owner = before.assignee_id.as_deref().and_then(|id| {
                     o.world_before.members.iter().find(|m| m.id == id && m.kind == Kind::Agent)
                 });
@@ -3022,52 +3176,10 @@ proptest! {
     /// humans of the workspace see every shared project, whatever its agents.
     #[test]
     fn law_18_agent_access(steps in steps()) {
-        let store = run(&steps, |_, _| {});
-        let world = world_of(&store);
-        let events = log(&store);
-        let model = Projects::of(&events);
-
-        for project in &world.projects {
-            let closed = model.closed.get(project.id.as_str());
-            prop_assert_eq!(project.agent_access == AgentAccess::Selected, closed.is_some(), "the mode of {}", &project.key);
-            let listed: BTreeSet<&str> = project.agents.iter().map(String::as_str).collect();
-            prop_assert_eq!(listed, closed.cloned().unwrap_or_default(), "the agents of {}", &project.key);
-            let shut_out = |id: &str| {
-                world.members.iter().any(|m| m.id == id && m.kind == Kind::Agent && m.revoked_at.is_none())
-                    && !model.sees_project(id, &project.id)
-            };
-            for issue in world.issues.iter().filter(|i| i.project_id == project.id) {
-                prop_assert!(!issue.assignee_id.as_deref().is_some_and(shut_out), "{} is assigned to an agent shut out", issue.key);
-                prop_assert!(!issue.claim.as_ref().is_some_and(|c| shut_out(&c.member)), "{} is claimed by an agent shut out", issue.key);
-            }
-            for request in &world.requests {
-                if issue(&world, &request.issue_key).is_some_and(|i| i.project_id == project.id) {
-                    prop_assert!(!shut_out(&request.to), "{} asks an agent shut out", request.issue_key);
-                }
-            }
-            if project.owner_id.is_none() {
-                for human in world.members.iter().filter(|m| m.kind == Kind::Human) {
-                    let seen = store.snapshot_for(&human.id).unwrap();
-                    prop_assert_eq!(
-                        seen.projects.iter().any(|p| p.id == project.id),
-                        model.here.contains(human.id.as_str()),
-                        "{} and {}", &human.name, &project.key
-                    );
-                }
-            }
-        }
-        // Every project ever made, deleted ones included.
-        for (key, id) in &model.ids {
-            for agent in world.members.iter().filter(|m| m.kind == Kind::Agent) {
-                if !model.sees_project(&agent.id, id) {
-                    prop_assert_eq!(traces(&store, &agent.id, id, key), Vec::<String>::new(), "{} reads {}", &agent.name, key);
-                }
-            }
-        }
+        agent_access_kept(&steps)?;
     }
 }
 
-/// The keys of the issues the log has deleted, one by one or with their project.
 /// The ids a kind of delete event names, in log order (`issue_key` for issues).
 fn deleted_ids(events: &[Event], kind: &str) -> Vec<String> {
     events
@@ -3083,35 +3195,35 @@ fn deleted_ids(events: &[Event], kind: &str) -> Vec<String> {
 /// Every issue ever created, folded from the log: `None` while it exists, or
 /// the seq of the event that last removed it (its own delete or its
 /// project's). A restore, of the issue or of its project, brings it back.
-fn removals(events: &[Event]) -> BTreeMap<String, Option<i64>> {
-    let mut project_of: BTreeMap<String, String> = BTreeMap::new();
-    let mut state: BTreeMap<String, Option<i64>> = BTreeMap::new();
+fn removals(events: &[Event]) -> BTreeMap<IssueId, Option<i64>> {
+    let mut state: BTreeMap<IssueId, Option<i64>> = BTreeMap::new();
     for e in events {
         match e.kind.as_str() {
             events::ISSUE_CREATED => {
-                let key = e.issue_key.clone().unwrap();
-                let project = e.payload["project_id"].as_str().unwrap().to_string();
-                project_of.insert(key.clone(), project);
-                state.insert(key, None);
+                state.insert(e.issue.clone().unwrap(), None);
             }
             events::ISSUE_DELETED => {
-                state.insert(e.issue_key.clone().unwrap(), Some(e.seq));
+                state.insert(e.issue.clone().unwrap(), Some(e.seq));
             }
             events::ISSUE_RESTORED => {
-                state.insert(e.issue_key.clone().unwrap(), None);
+                state.insert(e.issue.clone().unwrap(), None);
             }
             events::PROJECT_DELETED => {
                 let id = e.payload["id"].as_str();
-                for (key, removed) in state.iter_mut() {
-                    if removed.is_none() && project_of.get(key).map(String::as_str) == id {
+                for (issue, removed) in state.iter_mut() {
+                    if removed.is_none() && Some(issue.project()) == id {
                         *removed = Some(e.seq);
                     }
                 }
             }
             events::PROJECT_RESTORED => {
                 for slice in e.payload["issues"].as_array().into_iter().flatten() {
-                    let key = slice["issue"]["key"].as_str().unwrap().to_string();
-                    state.insert(key, None);
+                    let issue = &slice["issue"];
+                    let id = IssueId::new(
+                        issue["project_id"].as_str().unwrap(),
+                        issue["key"].as_str().unwrap(),
+                    );
+                    state.insert(id, None);
                 }
             }
             _ => {}
@@ -3120,11 +3232,11 @@ fn removals(events: &[Event]) -> BTreeMap<String, Option<i64>> {
     state
 }
 
-/// The issues the log leaves deleted.
-fn deleted_keys(events: &[Event]) -> BTreeSet<String> {
+/// The issues the log leaves deleted, one by one or with their project.
+fn deleted_issues(events: &[Event]) -> BTreeSet<IssueId> {
     removals(events)
         .into_iter()
-        .filter_map(|(key, removed)| removed.map(|_| key))
+        .filter_map(|(issue, removed)| removed.map(|_| issue))
         .collect()
 }
 
@@ -3220,19 +3332,19 @@ fn in_a_closed_project(world: &Snapshot, past: &[Event], command: &Command) -> b
         .any(|e| in_one(&e.project_id) && named.contains(&format!("\"{}\"", e.id)))
         || world.requests.iter().any(|r| {
             named.contains(&format!("\"{}\"", r.id))
-                && issue(world, &r.issue_key).is_some_and(|i| in_one(&i.project_id))
+                && issue_of(world, &r.issue_id).is_some_and(|i| in_one(&i.project_id))
         })
         || world.files.iter().any(|a| {
             named.contains(&format!("\"{}\"", a.id))
-                && issue(world, &a.issue_key).is_some_and(|i| in_one(&i.project_id))
+                && issue_of(world, &a.issue_id).is_some_and(|i| in_one(&i.project_id))
         })
         // A removed file is not in the snapshot any more: its issue is in the log.
         || past.iter().any(|e| {
             e.kind == events::FILE_ADDED
                 && e.payload["id"].as_str().is_some_and(|id| named.contains(&format!("\"{id}\"")))
-                && e.issue_key
-                    .as_deref()
-                    .and_then(|key| issue(world, key))
+                && e.issue
+                    .as_ref()
+                    .and_then(|id| issue_of(world, id))
                     .is_some_and(|i| in_one(&i.project_id))
         })
 }
