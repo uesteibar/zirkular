@@ -10,6 +10,7 @@ import { Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { path } from './routes'
+import { useWorkspace } from './workspaces'
 
 type Code = { code: string; expires_at: number }
 
@@ -67,6 +68,7 @@ export function ConnectSheet() {
   const [hand, setHand] = useState(false)
   const [whole, setWhole] = useState(false)
   const joined = useNewAgent()
+  const workspace = useWorkspace()?.name ?? ''
   const timer = useCountdown(code?.expires_at ?? null)
   const address = window.location.origin
   const expired = !!timer?.expired
@@ -98,7 +100,7 @@ export function ConnectSheet() {
   }, [])
 
   const c = code?.code ?? '········'
-  const prompt = connectPrompt({ address, code: c, expiresAt: code?.expires_at })
+  const prompt = connectPrompt({ workspace, address, code: c, expiresAt: code?.expires_at })
   const copy = () =>
     void copyText(prompt).then((ok) => {
       if (!ok) return showToast('Copy failed', 'x')
@@ -111,7 +113,9 @@ export function ConnectSheet() {
     body = (
       <div className="connected">
         <Av member={joined} size="s72" />
-        <h3>{joined.name} is connected</h3>
+        <h3>
+          {joined.name} is connected to {workspace}
+        </h3>
         <p>It reads its feed from now on.</p>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
           <Link className="btn" to={path.member(joined.id)} onClick={close}>

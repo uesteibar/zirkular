@@ -5,6 +5,7 @@ import { Icon } from '../ui/icons'
 import { useUi } from '../ui/state'
 import { expiresIn } from '../ui/time'
 import { showToast } from '../ui/toast'
+import { useWorkspace } from './workspaces'
 
 type Invite = { link: string; expires_at: number }
 
@@ -23,6 +24,7 @@ function Invite() {
   const [problem, setProblem] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const open = useRef(true)
+  const workspace = useWorkspace()?.name ?? ''
 
   useEffect(() => {
     open.current = true
@@ -56,13 +58,13 @@ function Invite() {
   return (
     <>
       <div className="scrim" onClick={close} />
-      <div className="modal modal-sm dialog-sheet" role="dialog" aria-modal="true" aria-label="Invite a human">
+      <div className="modal modal-sm dialog-sheet" role="dialog" aria-modal="true" aria-label={`Invite a human to ${workspace}`}>
         <div className="confirm-body">
-          <h3>Invite a human</h3>
+          <h3>Invite a human to {workspace}</h3>
           <p>
             {invite
               ? 'Send this link to the person. It works once.'
-              : 'Creates a link that lets one person join this workspace. It works once and expires after a week.'}
+              : 'Creates a link that lets one person join as a member. It works once and expires after a week.'}
           </p>
         </div>
         {invite && (

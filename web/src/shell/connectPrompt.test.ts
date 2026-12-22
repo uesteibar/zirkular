@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { connectPrompt } from './connectPrompt'
 
-const base = { address: 'https://zirkular.example', code: 'K7Q-2FM' }
+const base = { workspace: 'My Home', address: 'https://zirkular.example', code: 'K7Q-2FM' }
 
 describe('connectPrompt', () => {
   it('carries the address and the code, and derives the MCP and docs addresses from the address', () => {
@@ -11,8 +11,8 @@ describe('connectPrompt', () => {
     expect(p).toContain('K7Q-2FM')
   })
 
-  it('ends the first line with the address, as its last word', () => {
-    expect(connectPrompt(base).split('\n')[0]).toMatch(/ at https:\/\/zirkular\.example$/)
+  it('says first which workspace to connect to, and where', () => {
+    expect(connectPrompt(base).split('\n')[0]).toBe('Connect yourself to the My Home workspace on Zirkular at https://zirkular.example')
   })
 
   it('names the time the code stops working, as a clock time', () => {
