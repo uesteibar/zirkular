@@ -47,9 +47,9 @@ data class EditorBlock(
     internal fun canonical(number: Int): String = when (kind) {
         BlockKind.Paragraph -> text
         BlockKind.Heading -> "#".repeat(level.coerceIn(1, MAX_HEADING)) + " " + text
-        BlockKind.Bullet -> "$indent- $text"
-        BlockKind.Numbered -> "$indent$number. $text"
-        BlockKind.Task -> "$indent- [${if (checked) "x" else " "}] $text"
+        BlockKind.Bullet -> listItem("- ")
+        BlockKind.Numbered -> listItem("$number. ")
+        BlockKind.Task -> listItem("- ", "[${if (checked) "x" else " "}] ")
         BlockKind.Quote -> "> $text"
         BlockKind.Code -> {
             // Inside an item the fences and the body start where the item's text does, or the block leaves the item.
@@ -58,6 +58,10 @@ data class EditorBlock(
         }
         BlockKind.Rule -> RULE_TEXT
     }
+
+    /** Wrapped lines start in the column after [marker], or they leave the list. */
+    private fun listItem(marker: String, box: String = ""): String =
+        indent + marker + box + text.replace("\n", "\n" + indent + " ".repeat(marker.length))
 }
 
 internal const val MAX_HEADING = 4
@@ -149,8 +153,10 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
                 val item = item(line)
                 if (item != null) {
                     flush(k - 1)
-                    found += Found(k, k, item)
-                    k++
+                    val from = k++
+                    val text = mutableListOf(item.text)
+                    while (k < flat.size && goesOn(flat[k], item)) text += flat[k++].trimStart()
+                    found += Found(from, k - 1, item.copy(text = text.joinToString("\n")))
                     continue
                 }
                 val quote = QUOTE.find(line)
@@ -179,7 +185,15 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
             return EditorDoc(blocks, src.substring(prevEnd))
         }
 
-        /** A list item on one line, as a block of the kind of list it belongs to. */
+        /** Whether [line] carries on the text of [item]: indented under it and not the start of anything else. */
+        private fun goesOn(line: String, item: EditorBlock): Boolean {
+            val start = line.trimStart()
+            val width = EditorBlock(item.kind, "", indent = line.dropLast(start.length)).indentWidth
+            return start.isNotEmpty() && width >= item.indentWidth + NEST_INDENT && item(start) == null &&
+                !start.startsWith(FENCE) && !RULE.matches(start) && !HEADING.matches(start) && !QUOTE.matches(start)
+        }
+
+        /** A list item's marker line, as a block of the kind of list it belongs to. */
         private fun item(line: String): EditorBlock? {
             TASK.find(line)?.let {
                 val (indent, mark, text) = it.destructured

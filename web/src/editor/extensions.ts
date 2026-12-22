@@ -169,16 +169,22 @@ type Render = (...args: unknown[]) => string
 const BARE_FIRST_LINE = /^\S+ (?=\n)/
 /** Blanks ahead of an item's text, left by splitting before a space: they would move where its children must start. */
 const BLANKS_AFTER_MARKER = /^(\S+ )[ \t]+/
+const MARKER_PREFIX = /^\S+ /
+/** A line break with text after it: the line must start under the item's text, or it leaves the list. */
+const WRAPPED_LINE = /\n(?=.)/g
 const ListItemNode = ListItem.extend({
   parseMarkdown: (token, helpers) => {
     const item = (ListItem.config.parseMarkdown as Parse)(token, helpers)
     return item.type ? validItem(item) : item
   },
   // Tiptap marks an empty item that has children only when it is nested; at the margin it needs the mark too.
-  renderMarkdown: (node, h, ctx) =>
-    (ListItem.config.renderMarkdown as Render)(node, h, ctx)
-      .replace(BLANKS_AFTER_MARKER, '$1')
-      .replace(BARE_FIRST_LINE, `$&${EMPTY_ITEM}`),
+  renderMarkdown: (node, h, ctx) => {
+    let written = (ListItem.config.renderMarkdown as Render)(node, h, ctx)
+    const text = h.renderChildren(node.content?.slice(0, 1) ?? [])
+    const column = ' '.repeat(MARKER_PREFIX.exec(written)?.[0].length ?? 0)
+    written = written.replace(text, () => text.replace(WRAPPED_LINE, `\n${column}`))
+    return written.replace(BLANKS_AFTER_MARKER, '$1').replace(BARE_FIRST_LINE, `$&${EMPTY_ITEM}`)
+  },
 })
 const orderedTokenizer = OrderedList.config.markdownTokenizer!
 // Numbered lists build their items themselves.

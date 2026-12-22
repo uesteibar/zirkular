@@ -251,6 +251,13 @@ class MarkdownParserTest {
         assertEquals(listOf("0 a", "1 b", "2 c", "0 d"), outline(parseMarkdown("1. a\n   - [ ] b\n     1. c\n2. d")))
     }
 
+    @Test
+    fun `reads a list with wrapped item lines as one list`() {
+        for (src in listOf("1. a\n   more\n2. b", "- a\n  more\n- b", "10. a\n    more\n11. b", "- a\n  - b\n    more\n- c")) {
+            assertEquals(src, 1, parseMarkdown(src).size)
+        }
+    }
+
     /** The text of every list item, after how deep it sits. */
     private fun outline(blocks: List<Block>, depth: Int = 0): List<String> = blocks.flatMap { block ->
         val items = when (block) {

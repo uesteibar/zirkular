@@ -5,6 +5,8 @@ import org.junit.Test
 
 private const val NESTED = "- [ ] parent\n  - [ ] child one\n  - [x] child two\n- [ ] next"
 
+private val TEN = (1..9).joinToString("") { "$it. x\n" } + "10. a\n    more"
+
 private fun doc(src: String) = EditorDoc.parse(src)
 
 private fun EditorDoc.typed(i: Int, text: String) = copy(blocks = blocks.mapIndexed { k, b -> if (k == i) b.withText(text) else b })
@@ -93,5 +95,25 @@ class EditorNestingTest {
         assertEquals("  x", d.blocks[2].text)
         assertEquals("- a\n  - b\n\n```\n  y\n```", d.typed(2, "  y").toMarkdown())
         assertEquals(listOf(0, 1, 0), depthsOf(d.blocks))
+    }
+
+    @Test
+    fun `a wrapped line stays in its item`() {
+        val d = doc("1. a\n   more\n2. b")
+        assertEquals(listOf(BlockKind.Numbered, BlockKind.Numbered), d.blocks.map { it.kind })
+        assertEquals("a\nmore", d.blocks[0].text)
+        assertEquals(2, numberOf(d.blocks, 1))
+        assertEquals("1. a!\n   more\n2. b", d.typed(0, "a!\nmore").toMarkdown())
+        assertEquals("1. a\n   more\n2. b!", d.typed(1, "b!").toMarkdown())
+    }
+
+    @Test
+    fun `a wrapped line is written under the text of every kind of item, nested or not`() {
+        for (src in listOf("- a\n  more\n- b", "- [ ] a\n  more\n- [ ] b", "- a\n  - b\n    more\n  - c", "1. a\n   more", TEN)) {
+            val d = doc(src)
+            assertEquals(src, true, d.blocks.all { it.isListItem })
+            val at = d.blocks.indexOfFirst { '\n' in it.text }
+            assertEquals(src.replace("more", "more!"), d.typed(at, d.blocks[at].text + "!").toMarkdown())
+        }
     }
 }

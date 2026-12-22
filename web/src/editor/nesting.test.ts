@@ -3,6 +3,7 @@ import { MarkdownManager } from '@tiptap/markdown'
 import { Marked, type marked } from 'marked'
 import { describe, expect, it } from 'vitest'
 import { descriptionExtensions } from './extensions'
+import { parseMarkdown } from '../ui/markdown'
 
 const manager = () => new MarkdownManager({ extensions: descriptionExtensions(), marked: new Marked() as unknown as typeof marked })
 const schema = getSchema(descriptionExtensions())
@@ -101,5 +102,24 @@ describe('an item split just before a space', () => {
       const doc = { type: 'doc', content: [item(type, ' split', item(under, 'child', item('bulletList', 'grandchild')))] }
       expect(outline(m.parse(m.serialize(tree(doc))))).toEqual(outline(doc).map((line) => line.replace(' split', 'split')))
     }
+  })
+})
+
+describe('a wrapped line in an item', () => {
+  it.each([
+    '1. a\n   more\n2. b',
+    '- a\n  more\n- b',
+    '- [ ] a\n  more\n- [ ] b',
+    '9. a\n   more\n10. b\n    more\n11. c',
+    '- a\n  - b\n    more\n  - c\n- d',
+    '1. a\n   1. b\n      more\n      again\n   2. c\n2. d',
+    '- [ ] a\n  1. b\n     more\n  2. c',
+  ])('is written under the item text and read back the same: %j', (md) => {
+    const m = manager()
+    const doc = m.parse(md)
+    const written = m.serialize(doc)
+    expect(written).toBe(md)
+    expect(m.parse(written)).toEqual(doc)
+    expect(parseMarkdown(written)).toHaveLength(1)
   })
 })
