@@ -96,11 +96,12 @@ Rules that no change may break. Each law has a property test in
     is refused and writes nothing.
 18. **Agent access.** Every project is open to all agents of its workspace or
     only to the ones it lists; a shared project starts open, a personal one
-    listing none. Nothing of a project reaches an agent it is closed to, what it read
-    before included, except the `project.agent_removed` that took it out,
-    while it is still in the workspace: not in the stream, the feed or the snapshot, deleted projects too. No
-    active agent it is closed to is assigned, asked or holds a claim in it.
-    Humans see every shared project whatever its agents.
+    listing none. Nothing of a project reaches an agent it is closed to, what it
+    read before included, except the `project.agent_removed` that took it out,
+    while it is still in the workspace: not in the stream, the feed or the
+    snapshot, deleted projects too. No active agent it is closed to is assigned,
+    asked or holds a claim in it. The humans of its workspace see every shared
+    project whatever its agents.
 19. **Archived epics.** An epic can be archived and unarchived, by humans and
     agents alike (law 7), by `epic.updated` with `archived`. It changes the
     epic only: its issues keep it and get no events. Nobody puts an issue into

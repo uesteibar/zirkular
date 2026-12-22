@@ -3640,8 +3640,8 @@ proptest! {
     /// it lists, as the log says so. To any other agent nothing of the project
     /// reaches it: not in the stream, the feed or the snapshot, what it read
     /// before included, except that it was taken out. No active agent the
-    /// project is closed to is assigned, asked or holds a claim in it. Humans
-    /// see every shared project, whatever its agents.
+    /// project is closed to is assigned, asked or holds a claim in it. The
+    /// humans of the workspace see every shared project, whatever its agents.
     #[test]
     fn law_18_agent_access(steps in steps()) {
         let store = run(&steps, |_, _| {});
@@ -3670,7 +3670,11 @@ proptest! {
             if project.owner_id.is_none() {
                 for human in world.members.iter().filter(|m| m.kind == Kind::Human) {
                     let seen = store.snapshot_for(&human.id).unwrap();
-                    prop_assert!(seen.projects.iter().any(|p| p.id == project.id), "{} misses {}", human.name, project.key);
+                    prop_assert_eq!(
+                        seen.projects.iter().any(|p| p.id == project.id),
+                        model.here.contains(human.id.as_str()),
+                        "{} and {}", &human.name, &project.key
+                    );
                 }
             }
         }
