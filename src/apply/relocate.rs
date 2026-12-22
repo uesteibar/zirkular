@@ -2,18 +2,133 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Serialize;
+use serde_json::Value;
+
 use super::personal::member_sees;
 use super::tracker::{self, LaneTops};
 use super::{restore, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, IssueDeleted, IssueMoved, IssueSlice, RequestResolved, ResolveOutcome};
 use crate::model::{
-    Event, Issue, IssueId, LinkKind, NewEvent, Project, RequestState, SYSTEM_ACTOR,
+    Event, Issue, IssueId, IssueKey, IssueLink, LinkKind, MemberId, NewEvent, Project,
+    RequestState, SYSTEM_ACTOR,
 };
 use crate::store::Tx;
 
 /// Why a request to someone who cannot use the target project is withdrawn.
 const MOVED: &str = "the issue moved to a project they cannot see";
+
+/// What a move takes and what it leaves behind, for whoever moves: it names
+/// both projects, so it goes to nobody else.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct MoveOutcome {
+    /// The issue named first, then its sub-issues.
+    pub issues: Vec<MovedIssue>,
+    pub removed: Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MovedIssue {
+    pub from: IssueKey,
+    /// The new key. In a preview, the one it would get now.
+    pub to: IssueKey,
+    pub title: String,
+}
+
+/// What the new issues do not have. Every `key` is an old one.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct Removed {
+    pub epics: Vec<LeftEpic>,
+    pub links: Vec<IssueLink>,
+    pub assignees: Vec<LeftAssignee>,
+    /// Pending requests to people who cannot use the target project.
+    pub requests: Vec<LeftRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LeftEpic {
+    pub key: IssueKey,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LeftAssignee {
+    pub key: IssueKey,
+    pub member: MemberId,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LeftRequest {
+    pub key: IssueKey,
+    pub id: String,
+    pub to: MemberId,
+    pub title: String,
+}
+
+/// Reads a move from its events: each old issue as its delete took it against
+/// the new one.
+pub(super) fn outcome<'a>(
+    tx: &mut dyn Tx,
+    events: impl Iterator<Item = (&'a str, &'a Value)>,
+) -> Result<MoveOutcome> {
+    let mut old = BTreeMap::new();
+    let mut new = vec![];
+    for (kind, payload) in events {
+        if kind == events::ISSUE_DELETED {
+            let gone: IssueDeleted = serde_json::from_value(payload.clone())?;
+            old.extend(gone.slice.map(|slice| (gone.key, slice)));
+        } else if kind == events::ISSUE_MOVED {
+            new.push(serde_json::from_value::<IssueMoved>(payload.clone())?);
+        }
+    }
+
+    let moving: BTreeSet<&str> = new.iter().map(|m| m.from.as_str()).collect();
+    let mut outcome = MoveOutcome::default();
+    for moved in &new {
+        let Some(before) = old.remove(&moved.from) else {
+            continue;
+        };
+        let key = &moved.from;
+        outcome.issues.push(MovedIssue {
+            from: key.clone(),
+            to: moved.slice.issue.key.clone(),
+            title: moved.slice.issue.title.clone(),
+        });
+        let removed = &mut outcome.removed;
+        if let Some(id) = &before.issue.epic_id {
+            let epic = tracker::find_epic_in(tx, id, &before.issue.project_id)?;
+            removed.epics.extend(epic.map(|epic| LeftEpic {
+                key: key.clone(),
+                id: epic.id,
+                name: epic.name,
+            }));
+        }
+        let stays =
+            |l: &IssueLink| !(moving.contains(l.from.as_str()) && moving.contains(l.to.as_str()));
+        let links = before.links.into_iter().map(|link| link.row);
+        removed.links.extend(links.filter(stays));
+        if moved.slice.issue.assignee_id.is_none() {
+            let member = before.issue.assignee_id;
+            removed.assignees.extend(member.map(|member| LeftAssignee {
+                key: key.clone(),
+                member,
+            }));
+        }
+        for request in before.requests.into_iter().map(|r| r.row) {
+            if !moved.slice.requests.iter().any(|r| r.row.id == request.id) {
+                removed.requests.push(LeftRequest {
+                    key: key.clone(),
+                    id: request.id,
+                    to: request.to,
+                    title: request.title,
+                });
+            }
+        }
+    }
+    Ok(outcome)
+}
 
 pub(super) fn move_to_project(
     tx: &mut dyn Tx,
@@ -267,6 +382,7 @@ fn arriving(
 mod tests {
     use crate::apply::fixtures::{payload_id, ByKey, Team, T0};
     use crate::apply::restore::RESTORE_WINDOW_MS;
+    use crate::apply::{move_outcome, preview_move};
     use crate::coalesce;
     use crate::events;
     use crate::model::{
@@ -274,6 +390,7 @@ mod tests {
         IssuePatch, LinkKind, LinkRef, Mention, Project, Relation, Request, Resolution, Status,
     };
     use crate::store::Store;
+    use serde_json::json;
     use std::collections::BTreeSet;
 
     const NOW: i64 = T0 + 1000;
@@ -816,6 +933,68 @@ mod tests {
             .map(|i| i.rank)
             .collect();
         assert_eq!(ranks.len(), 3);
+    }
+
+    #[test]
+    fn a_preview_says_what_goes_and_what_stays_behind_and_writes_nothing() {
+        let (t, _) = family();
+        let new_epic = Command::CreateEpic {
+            project_id: t.project().id,
+            name: "Launch".into(),
+            description: None,
+        };
+        let epic = payload_id(&t.run(&t.human(), new_epic, T0).unwrap()[0]);
+        let patch = IssuePatch {
+            epic_id: Some(Some(epic.clone())),
+            assignee_id: Some(Some(t.bo.clone())),
+            ..Default::default()
+        };
+        update(&t, "TST-2", patch);
+        let for_bo = ask(&t, "TST-2", &t.bo, "For Bo");
+        let mine = personal(&t, &t.ana).key;
+        let head = t.store.head_seq().unwrap();
+
+        let ana = Actor::Member(t.ana.clone());
+        let preview = preview_move(&t.store, &ana, None, "TST-1", &mine).unwrap();
+
+        let moved = |from: &str, number: i64, title: &str| json!({"from": from, "to": format!("{mine}-{number}"), "title": title});
+        let link = |from: &str, kind: &str, to: &str| json!({"from": from, "kind": kind, "to": to});
+        let titled = |key: &str| {
+            let issues = t.store.snapshot().unwrap().issues;
+            issues.into_iter().find(|i| i.key == key).unwrap().title
+        };
+        let (parent_title, sub_title) = (titled("TST-1"), titled("TST-2"));
+        assert_eq!(
+            serde_json::to_value(&preview).unwrap(),
+            json!({
+                "issues": [moved("TST-1", 1, &parent_title), moved("TST-2", 2, &sub_title)],
+                "removed": {
+                    "epics": [{"key": "TST-2", "id": epic, "name": "Launch"}],
+                    "links": [
+                        link("TST-1", "blocks", "TST-3"),
+                        link("TST-2", "relates", "TST-4"),
+                    ],
+                    "assignees": [{"key": "TST-2", "member": t.bo}],
+                    "requests": [
+                        {"key": "TST-2", "id": for_bo, "to": t.bo, "title": "For Bo"}
+                    ],
+                },
+            })
+        );
+        assert_eq!(t.store.head_seq().unwrap(), head);
+
+        let events = t.run(&t.human(), move_to("TST-1", &mine), NOW).unwrap();
+        assert_eq!(move_outcome(&t.store, &events).unwrap(), preview);
+    }
+
+    #[test]
+    fn a_preview_is_refused_as_the_move_would_be() {
+        let (t, _) = team();
+        let ana = Actor::Member(t.ana.clone());
+        let refused = preview_move(&t.store, &ana, None, "TST-1", "TST").unwrap_err();
+        assert!(refused
+            .to_string()
+            .starts_with("conflict: TST-1 is already in TST"));
     }
 
     fn draft(project_id: &str, title: &str) -> IssueDraft {

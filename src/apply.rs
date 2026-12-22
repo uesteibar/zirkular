@@ -22,6 +22,7 @@ pub mod queue;
 pub mod recurrences;
 mod relocate;
 mod requests;
+pub use relocate::MoveOutcome;
 pub mod restore;
 mod settle;
 pub use settle::SETTLE_MS;
@@ -86,6 +87,41 @@ pub fn apply_to_in(
         tx.effect(effect)?;
     }
     Ok(written)
+}
+
+/// What `Command::MoveToProject` would do now, refused as it would be, with
+/// nothing written.
+pub fn preview_move(
+    store: &dyn Store,
+    actor: &Actor,
+    workspace: Option<&str>,
+    key: &str,
+    project: &str,
+) -> Result<MoveOutcome> {
+    let command = Command::MoveToProject {
+        key: key.into(),
+        project: project.into(),
+    };
+    let mut outcome = MoveOutcome::default();
+    store.transact(&mut |tx| {
+        let who = Who::resolve(tx, actor)?.within(workspace)?;
+        let decision = decide(tx, &who, &command, crate::now_ms())?;
+        let events = decision.events.iter();
+        outcome = relocate::outcome(tx, events.map(|e| (e.kind.as_str(), &e.payload)))?;
+        Ok(vec![])
+    })?;
+    Ok(outcome)
+}
+
+/// What the move that wrote `events` did.
+pub fn move_outcome(store: &dyn Store, events: &[Event]) -> Result<MoveOutcome> {
+    let mut outcome = MoveOutcome::default();
+    store.transact(&mut |tx| {
+        let events = events.iter();
+        outcome = relocate::outcome(tx, events.map(|e| (e.kind.as_str(), &e.payload)))?;
+        Ok(vec![])
+    })?;
+    Ok(outcome)
 }
 
 /// What a command resolved to, before anything is written.
