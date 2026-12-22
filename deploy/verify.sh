@@ -27,6 +27,7 @@ start pre-reset 'deploy/test_pre_reset.sh'
 start preview 'deploy/test_preview.sh'
 start backup 'deploy/test_backup.sh'
 start rollback 'deploy/test_rollback.sh'
+start ship 'deploy/test_ship.sh'
 
 failed=()
 for i in "${!names[@]}"; do
