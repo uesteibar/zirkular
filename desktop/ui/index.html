@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zirkular</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="card">
+      <div class="brand">
+        <span class="mark">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.6" />
+            <circle cx="12.6" cy="3.6" r="1.7" fill="currentColor" />
+          </svg>
+        </span>
+        Zirkular
+      </div>
+
+      <form id="setup" hidden novalidate>
+        <h1>Connect to your server</h1>
+        <label for="address">Server address</label>
+        <input
+          id="address"
+          type="text"
+          inputmode="url"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          placeholder="https://zirkular.example.com"
+          aria-describedby="setup-error"
+        />
+        <p id="setup-error" class="error" role="alert"></p>
+        <button id="use" class="btn primary" type="submit">Connect</button>
+      </form>
+
+      <section id="connecting" hidden>
+        <p class="text">Connecting to <span class="address"></span></p>
+      </section>
+
+      <section id="unreachable" hidden>
+        <h1>Cannot reach your server</h1>
+        <p class="text address"></p>
+        <p id="unreachable-error" class="error" role="alert"></p>
+        <button id="retry" class="btn primary" type="button">Retry</button>
+        <button id="change" class="btn" type="button">Change server…</button>
+      </section>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

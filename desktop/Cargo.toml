@@ -1,0 +1,27 @@
+# The desktop window has its own workspace and lockfile: the server's `cargo test`
+# and `just verify` never compile Tauri.
+[workspace]
+
+[package]
+name = "zirkular-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[features]
+# Serve the local pages from the binary. Release builds turn it on.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "=2.8.1", features = [] }
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "=2.13.1", features = [] }
+tauri-plugin-opener = "=2.7.3"
+tauri-plugin-single-instance = "=2.5.5"
+tauri-plugin-window-state = "=2.5.1"
+url = "2"
