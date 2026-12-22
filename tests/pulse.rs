@@ -174,6 +174,11 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
+/// Lets the clock pass, so that what comes next is later than what came before.
+fn tick() {
+    std::thread::sleep(std::time::Duration::from_millis(2));
+}
+
 fn text(value: &Value) -> String {
     value
         .as_str()
@@ -221,6 +226,62 @@ async fn pulse_says_what_was_finished_and_by_whom() {
     assert_eq!(pulse["members"][0]["you"], true);
     assert_eq!(pulse["members"][1]["id"], w.tenex.id.as_str());
     assert_eq!(pulse["members"][1]["finished"], json!(["WEB-1"]));
+}
+
+/// A moved issue is a new one with no history from before the move (law 37),
+/// so the done it arrives with says nothing about the start of the period.
+/// Ana's own project is hidden from Tenex: finished there before the period or
+/// in it, Tenex is told the same (law 36).
+#[tokio::test]
+async fn pulse_counts_a_moved_issue_that_is_reopened_and_finished_again() {
+    for finished_before_the_period in [false, true] {
+        let tenex = Client::app();
+        let ana = tenex.human("Ana Maria");
+        let web = ana.project("WEB", "Website").await;
+        let (private, _) = ana.personal_project().await;
+        let old = ana.issue(&private, "Work").await;
+        if finished_before_the_period {
+            ana.set_status(&old, "done").await;
+        }
+        tick();
+        let since = now_ms();
+        tick();
+        if !finished_before_the_period {
+            ana.set_status(&old, "done").await;
+        }
+        let path = format!("/api/issues/{old}/move");
+        let (status, answer) = ana.call("POST", &path, Some(json!({"project": web}))).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let new = text(&answer["issue"]["key"]);
+        let query = format!("?since={since}");
+
+        // Arriving done finishes nothing: the copy was never moved to done.
+        assert_eq!(ana.pulse(&query).await["choices"]["everyone"], 0);
+
+        ana.set_status(&new, "in_progress").await;
+        ana.set_status(&new, "done").await;
+        for reader in [&ana, &tenex] {
+            let pulse = reader.pulse(&query).await;
+            let headline = text(&pulse["headline"]["text"]);
+            assert!(
+                headline.contains(" finished 1 issue "),
+                "done before the period: {finished_before_the_period}: {headline}"
+            );
+            let section = (pulse["members"].as_array().unwrap().iter())
+                .find(|m| m["id"] == ana.id.as_str())
+                .unwrap();
+            assert_eq!(section["finished"], json!([new]));
+            let choices = &pulse["choices"];
+            assert_eq!(choices["everyone"], 1);
+            assert_eq!(choices["all_projects"], 1);
+            for (list, id) in [("projects", &web), ("members", &ana.id)] {
+                let choice = (choices[list].as_array().unwrap().iter())
+                    .find(|c| c["id"] == id.as_str())
+                    .unwrap();
+                assert_eq!(choice["finished"], 1, "{list}");
+            }
+        }
+    }
 }
 
 #[tokio::test]

@@ -533,7 +533,12 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
 /// Done now, not done when the period started, and moved to done in it.
 fn finished<'a>(view: &View<'a>, board: &Board, in_period: &[&Event]) -> Vec<Finished<'a>> {
     let mut moved: HashMap<&IssueId, Vec<(&Event, Status, Status)>> = HashMap::new();
+    // The copies a move brought under their key in the period.
+    let mut arrived: HashSet<&IssueId> = HashSet::new();
     for event in in_period {
+        if event.kind == events::ISSUE_MOVED {
+            arrived.extend(event.issue.as_ref());
+        }
         if let (Some(id), Some((from, to))) = (event.issue.as_ref(), status_move(event)) {
             moved.entry(id).or_default().push((event, from, to));
         }
@@ -556,8 +561,11 @@ fn finished<'a>(view: &View<'a>, board: &Board, in_period: &[&Event]) -> Vec<Fin
             let id = issue.id();
             let moves = moved.get(&id)?;
             // Its status when the period started is what its first move left,
-            // unless it did not exist yet.
-            if issue.created_at <= view.start && moves.first()?.1 == Status::Done {
+            // unless it did not exist yet. A copy that arrived later did not:
+            // it keeps its creation time but no history (law 37), and what was
+            // done under the old key is not this reader's to know (law 36).
+            let existed = issue.created_at <= view.start && !arrived.contains(&id);
+            if existed && moves.first()?.1 == Status::Done {
                 return None;
             }
             let (done, ..) = moves.iter().rev().find(|(.., to)| *to == Status::Done)?;
