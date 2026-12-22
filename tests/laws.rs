@@ -4572,13 +4572,20 @@ impl Pushes {
 
         for out in &sent {
             let member = out.member.as_str();
-            let Some(settings) = humans.get(member) else {
-                return Err(format!(
-                    "pushed {:?} to {member}, who gets none",
-                    out.message
-                ));
-            };
             let issue = out.message.issue();
+            let pair = (member.to_string(), issue.to_string());
+            let Some(settings) = humans.get(member) else {
+                // Who left has what was still up taken down, and nothing else.
+                let up = matches!(self.last.get(&pair), Some(Message::Show(_)));
+                if !up || !matches!(out.message, Message::Clear(_)) {
+                    return Err(format!(
+                        "pushed {:?} to {member}, who gets none",
+                        out.message
+                    ));
+                }
+                self.last.insert(pair, out.message.clone());
+                continue;
+            };
             let items = wanted(member, issue);
             match &out.message {
                 Message::Show(show) => {
@@ -4604,15 +4611,14 @@ impl Pushes {
                     if items.iter().all(|i| i.by == member) {
                         return Err(format!("showed {member} their own doing on {issue}"));
                     }
-                    self.due.remove(&(member.to_string(), issue.to_string()));
+                    self.due.remove(&pair);
                 }
                 Message::Clear(_) if !items.is_empty() => {
                     return Err(format!("cleared {issue} for {member} with {items:?} open"));
                 }
                 Message::Clear(_) => {}
             }
-            self.last
-                .insert((member.to_string(), issue.to_string()), out.message.clone());
+            self.last.insert(pair, out.message.clone());
         }
 
         for ((member, issue), seqs) in self.due.iter().filter(|(_, s)| !s.is_empty()) {
@@ -4622,9 +4628,11 @@ impl Pushes {
         }
         for ((member, issue), message) in &self.last {
             let up = matches!(message, Message::Show(_));
-            let gone = open
-                .get(member.as_str())
-                .is_some_and(|o| !o.contains_key(issue));
+            // An ended account has no device left to clear.
+            let gone = match open.get(member.as_str()) {
+                Some(o) => !o.contains_key(issue),
+                None => store.member(member).unwrap().unwrap().revoked_at.is_none(),
+            };
             if up && gone {
                 return Err(format!("left {issue} up for {member} with nothing open"));
             }
