@@ -110,7 +110,7 @@ fun splitMentionsByAge(rows: List<InboxRow>, now: Long): MentionSections {
 
 private val VISIBILITY_KINDS = setOf(
     Kind.ISSUE_DELETED,
-    Kind.ISSUE_RESTORED,
+    Kind.ISSUE_RESTORED, Kind.ISSUE_MOVED,
     Kind.PROJECT_DELETED,
     Kind.PROJECT_RESTORED,
     Kind.PROJECT_AGENT_INVITED,

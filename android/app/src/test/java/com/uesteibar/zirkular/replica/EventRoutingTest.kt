@@ -113,6 +113,7 @@ class EventRoutingTest {
             ev(Kind.WORKSPACE_DELETED, "work"),
             ev(Kind.WORKSPACE_MEMBER_ADDED, "home"),
             ev(Kind.PROJECT_TRANSFERRED, "home"),
+            ev(Kind.ISSUE_MOVED, "work"),
         )
         for (cue in cues) assertTrue("${cue.kind} in ${cue.workspace}", isCountCue(cue, home))
 

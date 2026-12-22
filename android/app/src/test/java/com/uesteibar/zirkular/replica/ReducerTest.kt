@@ -292,6 +292,23 @@ class ReducerTest {
 
     private fun rows(vararg row: String) = JsonArray(row.map(::json))
 
+    /** A move's new issue: what a restore carries, plus the old keys it came from. */
+    private fun moved(key: String, issue: Issue, from: String): JsonObject =
+        JsonObject(slice(key, issue) + ("from" to JsonPrimitive(from)) + ("root" to JsonPrimitive(from)))
+
+    @Test
+    fun `a moved issue arrives under its new key, takes the number and says where it came from`() {
+        val before = Replica.EMPTY.copy(projects = mapOf("p1" to restoredProject))
+        val new = restoredIssue("ZIR-7").copy(number = 7)
+        val r = applyEvent(before, ev("issue.moved", moved("ZIR-7", new, "WEB-2").toString(), "ZIR-7"))
+        assertTrue(isKnownKind("issue.moved"))
+        assertEquals(new, r.issue("ZIR-7"))
+        assertEquals(whyRequest.copy(issueKey = "ZIR-7"), r.requests["r1"])
+        assertEquals(listOf("c1"), r.comments.getValue("ZIR-7").map { it.id })
+        assertEquals(8L, r.projects.getValue("p1").nextNumber)
+        assertEquals(listOf("issue.moved"), r.history.getValue("ZIR-7").map { it.kind })
+    }
+
     @Test
     fun `an issue comes back with its requests, links and mentions, as it was`() {
         val was = restoredIssue("ZIR-2")

@@ -43,6 +43,7 @@ object Kind {
     const val ISSUE_RESUMED = "issue.resumed"
     const val ISSUE_DELETED = "issue.deleted"
     const val ISSUE_RESTORED = "issue.restored"
+    const val ISSUE_MOVED = "issue.moved"
     const val ISSUE_LINKED = "issue.linked"
     const val ISSUE_UNLINKED = "issue.unlinked"
     const val ISSUE_CLAIMED = "issue.claimed"
@@ -93,7 +94,7 @@ object Kind {
         PROJECT_AGENT_INVITED, PROJECT_AGENT_REMOVED, PROJECT_AGENT_ACCESS,
         EPIC_CREATED, EPIC_UPDATED, EPIC_DELETED, EPIC_RESTORED,
         LABEL_CREATED,
-        ISSUE_CREATED, ISSUE_UPDATED, ISSUE_RANKED, ISSUE_PAUSED, ISSUE_RESUMED, ISSUE_DELETED, ISSUE_RESTORED,
+        ISSUE_CREATED, ISSUE_UPDATED, ISSUE_RANKED, ISSUE_PAUSED, ISSUE_RESUMED, ISSUE_DELETED, ISSUE_RESTORED, ISSUE_MOVED,
         ISSUE_LINKED, ISSUE_UNLINKED, ISSUE_CLAIMED, ISSUE_RELEASED,
         COMMENT_CREATED,
         FILE_ADDED, FILE_REMOVED, FILE_RESTORED,
@@ -259,6 +260,10 @@ private fun reduce(s: Replica, e: LogEvent): Replica {
             val key = e.issueKey ?: return s
             withHistory(issueRestored(s, ZkJson.decodeFromJsonElement(IssueSlice.serializer(), p)), key, e)
         }
+        Kind.ISSUE_MOVED -> {
+            val key = e.issueKey ?: return s
+            withHistory(issueMoved(s, ZkJson.decodeFromJsonElement(IssueSlice.serializer(), p)), key, e)
+        }
         Kind.ISSUE_LINKED, Kind.ISSUE_UNLINKED -> onLink(s, e)
         Kind.ISSUE_CLAIMED, Kind.ISSUE_RELEASED -> onClaim(s, e)
         Kind.FILE_ADDED, Kind.FILE_RESTORED, Kind.FILE_REMOVED -> onFile(s, e)
@@ -402,6 +407,14 @@ private fun issueRestored(s: Replica, slice: IssueSlice): Replica {
         files = s.files + slice.files.associate { it.id to toFile(it) },
         comments = if (slice.comments.isEmpty()) s.comments else s.comments + (issue.key to slice.comments.sortedBy { it.at }),
     )
+}
+
+/** A moved issue is a new one that arrives whole: it goes in as a restore does, and takes a number of its project. */
+private fun issueMoved(s: Replica, slice: IssueSlice): Replica {
+    val restored = issueRestored(s, slice)
+    val project = restored.projects[slice.issue.projectId] ?: return restored
+    val next = maxOf(project.nextNumber, slice.issue.number + 1)
+    return restored.copy(projects = restored.projects + (project.id to project.copy(nextNumber = next)))
 }
 
 /** The metadata the replica keeps of a file. An empty `comment_id` is none. */

@@ -133,6 +133,8 @@ class MentionsLogicTest {
         assertTrue(touchesInbox(descMention, "ada"))
         assertTrue(touchesInbox(ownMark, "ada"))
         assertFalse(touchesInbox(otherMark, "ada"))
+        // Someone who sees only the target project hears of no delete, only of the new issue.
+        assertTrue(touchesInbox(LogEvent(seq = 6, at = 6, actor = "bo", kind = Kind.ISSUE_MOVED, issueKey = "WEB-1"), "ada"))
     }
 
     @Test

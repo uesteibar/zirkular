@@ -76,7 +76,7 @@ private fun List<Workspace>.renamed(slugs: Map<String, String>): List<Workspace>
 /** What another workspace has waiting for the reader can change with these. */
 private val WAITING_KINDS = setOf(
     Kind.COMMENT_CREATED, Kind.INBOX_MARKED,
-    Kind.ISSUE_TEXT_SETTLED, Kind.ISSUE_DELETED, Kind.ISSUE_RESTORED,
+    Kind.ISSUE_TEXT_SETTLED, Kind.ISSUE_DELETED, Kind.ISSUE_RESTORED, Kind.ISSUE_MOVED,
     Kind.REQUEST_CREATED, Kind.REQUEST_ANSWERED, Kind.REQUEST_RESOLVED, Kind.REQUEST_REOPENED,
     Kind.PROJECT_DELETED, Kind.PROJECT_RESTORED,
 )
