@@ -13,14 +13,17 @@ import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
 import type { AgentAccess, AnswerDraft, Complexity, Issue, Replica, Status } from './types'
 import { agentAccess, agentPickMessage, lostWork as lostWorkOf, planAgentPick } from './agentAccess'
 import type { NewIssue } from '../api'
-import { dueLabel } from '../ui/dueDate'
+import { dueLabel, dueOf, dueWrite, localMoment, sameDue, type Due } from '../ui/dueDate'
 import { changePullRequests } from '../views/pullRequests/links'
 
 const me = () => useSession.getState().member!.id
 const view = () => useReplica.getState().view
 
-/** The `issue.updated` payload for a patch, with `from` read off the issue as it shows now. */
-function delta(issue: Issue, p: IssuePatch) {
+/**
+ * The `issue.updated` payload for a patch, with `from` read off the issue as it shows now. `dueAt` is the moment of the
+ * patch's due time: the server resolves it from the zone, here the caller knows it.
+ */
+function delta(issue: Issue, p: IssuePatch, dueAt: number | null = null) {
   const d: Record<string, { from: unknown; to: unknown }> = {}
   if (p.title !== undefined) d.title = { from: issue.title, to: p.title }
   if (p.description !== undefined) d.description = { from: issue.description, to: p.description }
@@ -28,6 +31,11 @@ function delta(issue: Issue, p: IssuePatch) {
   if (p.assignee_id !== undefined) d.assignee = { from: issue.assignee_id, to: p.assignee_id }
   if (p.epic_id !== undefined) d.epic = { from: issue.epic_id, to: p.epic_id }
   if (p.due_date !== undefined) d.due_date = { from: issue.due_date, to: p.due_date }
+  if (p.due_date === null || p.due_time !== undefined) {
+    d.due_time = { from: issue.due_time ?? null, to: p.due_time ?? null }
+    d.due_tz = { from: issue.due_tz ?? null, to: p.due_tz ?? null }
+    d.due_at = { from: issue.due_at ?? null, to: dueAt }
+  }
   if (p.complexity !== undefined) d.complexity = { from: issue.complexity, to: p.complexity }
   if (p.labels !== undefined) d.labels = { from: issue.labels, to: p.labels }
   if (p.pull_requests) {
@@ -61,13 +69,13 @@ function offerBack(key: string, from: Status) {
   showToast(`${key} moved to Waiting`, 'check', () => void updateIssue(key, { status: from }))
 }
 
-export async function updateIssue(key: string, p: IssuePatch): Promise<boolean> {
+export async function updateIssue(key: string, p: IssuePatch, dueAt: number | null = null): Promise<boolean> {
   const issue = view().issues[key]
   if (!issue) return false
   if (refusedAsOwned(issue, p.status)) return false
   if (p.status && statusGate.current?.(key, p.status)) return false
   if (p.note === undefined && entersWaiting(issue, p.status)) return askForNote(key, (note) => updateIssue(key, { ...p, note }))
-  const d = delta(issue, p)
+  const d = delta(issue, p, dueAt)
   // Only what really changes goes out, like the server's own no-op rule.
   for (const f of Object.keys(d)) if (JSON.stringify(d[f]!.from) === JSON.stringify(d[f]!.to)) delete d[f]
   if (!Object.keys(d).length) return true
@@ -78,13 +86,22 @@ export async function updateIssue(key: string, p: IssuePatch): Promise<boolean> 
   return ok
 }
 
-/** Set or clear the due date, and offer to put it back: the inverse is a real write too. */
-export async function setDueDate(key: string, to: string | null): Promise<boolean> {
-  const before = view().issues[key]?.due_date ?? null
-  if (before === to) return true
-  const ok = await updateIssue(key, { due_date: to })
-  if (ok) showToast(to ? `Due ${dueLabel(to)}` : 'Due date removed', 'calendar', () => void updateIssue(key, { due_date: before }))
+const hasDueTime = (key: string) => view().issues[key]?.due_at != null
+
+/** Set or clear the due date and its time, and offer to put them back: the inverse is a real write too. */
+export async function setDueDate(key: string, to: Due | null): Promise<boolean> {
+  const issue = view().issues[key]
+  const before = issue ? dueOf(issue) : null
+  if (!issue || sameDue(before, to)) return true
+  const ok = await updateIssue(key, dueWrite(to, hasDueTime(key)), to?.time ? localMoment(to.day, to.time) : null)
+  if (ok) showToast(to ? `Due ${dueLabel(to)}` : 'Due date removed', 'calendar', () => void restoreDue(key, issue))
   return ok
+}
+
+/** A time goes back in the zone it was set in, which may not be the zone of this device. */
+function restoreDue(key: string, { due_date, due_time, due_tz, due_at }: Issue): Promise<boolean> {
+  if (due_time && due_tz) return updateIssue(key, { due_date, due_time, due_tz }, due_at)
+  return updateIssue(key, dueWrite(dueOf({ due_date }), hasDueTime(key)))
 }
 
 /** Set or clear the complexity, and offer to put it back: the inverse is a real write too. */

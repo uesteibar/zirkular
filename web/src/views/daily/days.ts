@@ -1,7 +1,7 @@
 import { KIND } from '../../replica/reducer'
 import { byRank, issueNumberKey, LIST_ORDER } from '../../replica/select'
 import type { Issue, LogEvent, Status } from '../../replica/types'
-import { isClosed, isoDay } from '../../ui/dueDate'
+import { dueOf, isClosed, isoDay } from '../../ui/dueDate'
 import type { DailyGrouping } from './grouping'
 
 /** Daily works on local calendar days, `YYYY-MM-DD`, the same as due dates. */
@@ -81,13 +81,16 @@ export function dayTitle(day: string, today: string): string {
 }
 
 const isOpen = (i: Issue) => !isClosed(i.status)
-/** Due date ascending, an issue with none last. */
-const dueFirst = (a: Issue, b: Issue) => {
-  if (a.due_date === b.due_date) return 0
-  if (!a.due_date) return 1
-  if (!b.due_date) return -1
-  return a.due_date < b.due_date ? -1 : 1
+const dueDay = (i: Issue) => dueOf(i)?.day ?? null
+
+/** `null` and absent come last, the rest ascending. */
+const lastWithout = <T extends string | number>(a: T | null | undefined, b: T | null | undefined) => {
+  if (a == null || b == null) return Number(a == null) - Number(b == null)
+  return a === b ? 0 : a < b ? -1 : 1
 }
+
+/** The reader's due day ascending, an issue with none last. Inside a day, the ones with a time first, by its moment. */
+const dueFirst = (a: Issue, b: Issue) => lastWithout(dueDay(a), dueDay(b)) || lastWithout(a.due_at, b.due_at)
 
 const byPeriod = (a: Issue, b: Issue) => (a.occurrence_at !== undefined && b.occurrence_at !== undefined ? a.occurrence_at - b.occurrence_at : 0)
 
@@ -103,7 +106,7 @@ const byKey = (a: string, b: string) => {
 }
 
 /**
- * Daily's one row order, shared by every list in it: due date, then rank, then the project's place in `projectOrder`
+ * Daily's one row order, shared by every list in it: due day and time, then rank, then the project's place in `projectOrder`
  * (a project it misses last), then the period's time for copies of recurring issues, then the key. Equal ranks are
  * common across projects, and every upcoming copy has the same one, so the later keys decide the order.
  */
@@ -115,14 +118,20 @@ export function dailyOrder(projectOrder: string[]): (a: Issue, b: Issue) => numb
   return (a, b) => dueFirst(a, b) || byRank(a, b) || projectIndex(a) - projectIndex(b) || byPeriod(a, b) || byKey(a.key, b.key)
 }
 
+/** Due on a day before `today`. An issue whose time passed today is late, but its day is still today. */
+const isEarlier = (i: Issue, today: string) => {
+  const day = dueDay(i)
+  return !!day && day < today
+}
+
 export type DayIssues = { overdue: Issue[]; open: Issue[]; done: Issue[] }
 
 /** What a day lists: its own open and done issues, and on today also the open ones whose day has passed. Canceled never. */
 export function dayIssues(issues: Issue[], day: string, today: string, projectOrder: string[]): DayIssues {
-  const own = issues.filter((i) => i.due_date === day)
+  const own = issues.filter((i) => dueDay(i) === day)
   const order = dailyOrder(projectOrder)
   return {
-    overdue: day === today ? issues.filter((i) => isOpen(i) && !!i.due_date && i.due_date < today).sort(order) : [],
+    overdue: day === today ? issues.filter((i) => isOpen(i) && isEarlier(i, today)).sort(order) : [],
     open: own.filter(isOpen).sort(order),
     done: own.filter((i) => i.status === 'done').sort(order),
   }
@@ -132,8 +141,9 @@ export function dayIssues(issues: Issue[], day: string, today: string, projectOr
 export function openWork(issues: Issue[], today: string): Map<string, number> {
   const work = new Map<string, number>()
   for (const i of issues) {
-    if (!i.due_date || !isOpen(i)) continue
-    const day = i.due_date < today ? today : i.due_date
+    const due = dueDay(i)
+    if (!due || !isOpen(i)) continue
+    const day = due < today ? today : due
     work.set(day, (work.get(day) ?? 0) + 1)
   }
   return work

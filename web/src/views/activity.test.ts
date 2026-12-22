@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AgentRequest, LogEvent } from '../replica/types'
 import { activityItems, withMentions, type ActivityItem } from './activity'
 
@@ -33,9 +33,43 @@ describe('activityItems', () => {
       ev('issue.updated', { due_date: { from: '2026-12-20', to: null } }),
     ])
     expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([
-      { t: 'due', from: null, to: '2026-12-20' },
-      { t: 'due', from: '2026-12-20', to: null },
+      { t: 'due', from: null, to: { day: '2026-12-20', time: null } },
+      { t: 'due', from: { day: '2026-12-20', time: null }, to: null },
     ])
+  })
+
+  describe('a due time', () => {
+    const home = process.env.TZ
+    beforeEach(() => {
+      process.env.TZ = 'America/New_York'
+    })
+    afterEach(() => {
+      if (home === undefined) delete process.env.TZ
+      else process.env.TZ = home
+    })
+    const AT = Date.parse('2026-12-24T01:30:00Z') // Dec 24, 02:30 in Madrid; Dec 23, 20:30 here
+    const HERE = { day: '2026-12-23', time: '20:30' }
+    const MADRID = 'Europe/Madrid'
+    const changes = (payload: Record<string, unknown>) => activityItems([ev('issue.updated', payload)]).map((i) => i.kind === 'line' && i.change)
+
+    it('is told once, in the local day and time of the reader', () => {
+      expect(changes({ due_date: { from: null, to: '2026-12-24' }, due_time: { from: null, to: '02:30' }, due_tz: { from: null, to: MADRID }, due_at: { from: null, to: AT } })).toEqual([{ t: 'due', from: null, to: HERE }])
+      expect(changes({ due_date: { from: '2026-12-24', to: null }, due_time: { from: '02:30', to: null }, due_tz: { from: MADRID, to: null }, due_at: { from: AT, to: null } })).toEqual([{ t: 'due', from: HERE, to: null }])
+    })
+
+    it('changed alone is a change of the due date', () => {
+      expect(changes({ due_time: { from: '02:30', to: '03:30' }, due_at: { from: AT, to: AT + 3_600_000 } })).toEqual([{ t: 'due', from: HERE, to: { day: '2026-12-23', time: '21:30' } }])
+    })
+
+    it('put on or taken off a day that stays names that day, though the event does not carry it', () => {
+      const day = { day: '2026-12-24', time: null }
+      expect(changes({ due_time: { from: null, to: '02:30' }, due_tz: { from: null, to: MADRID }, due_at: { from: null, to: AT } })).toEqual([{ t: 'due', from: day, to: HERE }])
+      expect(changes({ due_time: { from: '02:30', to: null }, due_tz: { from: MADRID, to: null }, due_at: { from: AT, to: null } })).toEqual([{ t: 'due', from: HERE, to: day }])
+    })
+
+    it('written again for the same moment in another zone says nothing', () => {
+      expect(changes({ due_date: { from: '2026-12-24', to: '2026-12-23' }, due_time: { from: '02:30', to: '20:30' }, due_tz: { from: MADRID, to: 'America/New_York' } })).toEqual([])
+    })
   })
 
   it('reads a complexity as set, changed or removed', () => {

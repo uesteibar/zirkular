@@ -108,8 +108,12 @@ export type IssuePatch = {
   status?: Status
   assignee_id?: string | null
   epic_id?: string | null
-  /** A day, `YYYY-MM-DD`; null clears it. */
+  /** A day, `YYYY-MM-DD`; null clears it, and the time with it. */
   due_date?: string | null
+  /** `HH:MM` on that day; null leaves only the day. */
+  due_time?: string | null
+  /** The IANA zone the time is meant in. */
+  due_tz?: string
   /** `trivial`, `mid` or `deep`; null clears it. */
   complexity?: Complexity | null
   labels?: string[]
@@ -133,8 +137,10 @@ export type NewIssue = {
   epic_id?: string | null
   complexity?: Complexity | null
   labels?: string[]
-  /** `YYYY-MM-DD`. */
+  /** `YYYY-MM-DD`, alone or with `due_time` (`HH:MM`) and its zone. */
   due_date?: string | null
+  due_time?: string | null
+  due_tz?: string
   /** Ids of the uploader's own files that wait for an issue (`POST /api/files`): they become the issue's files. */
   files?: string[]
 }

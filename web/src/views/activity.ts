@@ -1,6 +1,7 @@
 import { foldTextEdits } from '../replica/coalesce'
 import { KIND } from '../replica/reducer'
 import type { AgentRequest, Complexity, LinkKind, LogEvent, Mention, Status } from '../replica/types'
+import { dayIn, dueAt, type Due } from '../ui/dueDate'
 import { bundlesOf } from './requestGroups'
 
 export type Change =
@@ -9,7 +10,7 @@ export type Change =
   | { t: 'status'; from: Status; to: Status }
   | { t: 'assign'; to: string | null }
   | { t: 'epic'; to: string | null }
-  | { t: 'due'; from: string | null; to: string | null }
+  | { t: 'due'; from: Due | null; to: Due | null }
   | { t: 'complexity'; from: Complexity | null; to: Complexity | null }
   | { t: 'label'; label: string; removed: boolean }
   | { t: 'pr'; url: string; removed: boolean }
@@ -35,6 +36,25 @@ export type ActivityItem =
 
 type Pair<T> = { from: T; to: T }
 
+type DueDelta = { due_date?: Pair<string | null>; due_time?: Pair<string | null>; due_tz?: Pair<string | null>; due_at?: Pair<number | null> }
+
+const dayOnly = (day: string | null): Due | null => (day ? { day, time: null } : null)
+
+/**
+ * What an event did to the due date, as the reader's own day and time. A day that stayed is not in the event: when a
+ * time is put on it or taken off it, that day is the one of the moment in the zone of the time.
+ */
+function dueChange({ due_date, due_tz, due_at }: DueDelta): Change | null {
+  if (!due_at) {
+    // The same moment, written in another zone: nobody sees a difference.
+    if (!due_date || due_tz) return null
+    return { t: 'due', from: dayOnly(due_date.from), to: dayOnly(due_date.to) }
+  }
+  const keptDay = () => dayIn((due_at.from ?? due_at.to)!, (due_tz?.from ?? due_tz?.to)!)
+  const side = (which: 'from' | 'to') => (due_at[which] !== null ? dueAt(due_at[which]) : dayOnly(due_date ? due_date[which] : keptDay()))
+  return { t: 'due', from: side('from'), to: side('to') }
+}
+
 function changesOf(e: LogEvent): Change[] {
   const p = e.payload as {
     title?: Pair<string>
@@ -42,18 +62,18 @@ function changesOf(e: LogEvent): Change[] {
     status?: Pair<Status>
     assignee?: Pair<string | null>
     epic?: Pair<string | null>
-    due_date?: Pair<string | null>
     complexity?: Pair<Complexity | null>
     labels?: Pair<string[]>
     pull_requests?: Pair<string[]>
-  }
+  } & DueDelta
   const out: Change[] = []
   if (p.title) out.push({ t: 'title', from: p.title.from })
   if (p.description) out.push({ t: 'description', from: p.description.from, to: p.description.to })
   if (p.status) out.push({ t: 'status', from: p.status.from, to: p.status.to })
   if (p.assignee) out.push({ t: 'assign', to: p.assignee.to })
   if (p.epic) out.push({ t: 'epic', to: p.epic.to })
-  if (p.due_date) out.push({ t: 'due', from: p.due_date.from, to: p.due_date.to })
+  const due = dueChange(p)
+  if (due) out.push(due)
   if (p.complexity) out.push({ t: 'complexity', from: p.complexity.from, to: p.complexity.to })
   if (p.labels) {
     for (const l of p.labels.to) if (!p.labels.from.includes(l)) out.push({ t: 'label', label: l, removed: false })

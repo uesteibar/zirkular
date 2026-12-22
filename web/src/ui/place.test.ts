@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listHeightOnRow, popoverLeft } from './place'
+import { listHeightOnRow, popoverLeft, popoverTop } from './place'
 
 const panel = { left: 250, right: 1434 }
 const window = { left: 0, right: 1440 }
@@ -35,5 +35,30 @@ describe('listHeightOnRow', () => {
 
   it('keeps the whole list when it fits', () => {
     expect(listHeightOnRow(rows.slice(0, 3), 300, 4)).toBeUndefined()
+  })
+})
+
+describe('popoverTop', () => {
+  const WINDOW = 800
+  /** A trigger 20 high, and a popover that is 300 now, 330 in a longer month, 390 with all it can open. */
+  const top = (at: number, now = 300) => popoverTop({ top: at, bottom: at + 20 }, { now, most: now + 30, full: 390 }, WINDOW)
+
+  it('hangs under the trigger when all it can grow to fits there, and stays there when it grows', () => {
+    expect(top(100)).toBe(126)
+    expect(top(100, 360)).toBe(126)
+  })
+
+  it('stands on the trigger when it could outgrow the room under it, and grows up from there', () => {
+    expect(top(600)).toBe(294)
+    expect(top(600, 360)).toBe(234)
+  })
+
+  it('with too little room on both sides hangs under the trigger while it fits, then moves up only as far as it must', () => {
+    expect(top(390)).toBe(416)
+    expect(top(390, 360)).toBe(402)
+  })
+
+  it('never starts above the window', () => {
+    expect(popoverTop({ top: 200, bottom: 220 }, { now: 300, most: 330, full: 390 }, 320)).toBe(8)
   })
 })

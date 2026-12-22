@@ -55,21 +55,27 @@ export function abs(at: number): string {
 
 let clock = Date.now()
 const listeners = new Set<() => void>()
-let timer: ReturnType<typeof setInterval> | undefined
+let timer: ReturnType<typeof setTimeout> | undefined
+
+/** The next tick falls when the minute on the clock changes: a due time is late from then on, not up to a minute after. */
+function tickNextMinute() {
+  timer = setTimeout(() => {
+    clock = Date.now()
+    tickNextMinute()
+    listeners.forEach((l) => l())
+  }, TICK_MS - (Date.now() % TICK_MS))
+}
 
 /** One shared timer for every age label on the page: it runs while something listens. */
 export function subscribeClock(listener: () => void): () => void {
   listeners.add(listener)
   if (listeners.size === 1) {
     clock = Date.now()
-    timer = setInterval(() => {
-      clock = Date.now()
-      listeners.forEach((l) => l())
-    }, TICK_MS)
+    tickNextMinute()
   }
   return () => {
     listeners.delete(listener)
-    if (listeners.size === 0) clearInterval(timer)
+    if (listeners.size === 0) clearTimeout(timer)
   }
 }
 

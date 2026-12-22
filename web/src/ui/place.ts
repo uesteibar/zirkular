@@ -15,6 +15,24 @@ export function popoverLeft(trigger: Span, width: number, bounds: Span): number 
   return Math.max(min, Math.min(left, max))
 }
 
+/** The room between a trigger and the popover that hangs from it. */
+const POPOVER_GAP_PX = 6
+
+/** The heights of a popover that grows: as it is, at its tallest without the reader asking for more, and with everything open. */
+type Heights = { now: number; most: number; full: number }
+
+/**
+ * Top edge for a popover that can grow. The side is chosen once, for the full height, so growing never flips it: under
+ * the trigger it grows down, above it up. With too little room on both sides it hangs under the trigger and gives way.
+ */
+export function popoverTop(trigger: { top: number; bottom: number }, { now, most, full }: Heights, windowHeight: number): number {
+  const under = trigger.bottom + POPOVER_GAP_PX
+  const floor = windowHeight - POPOVER_EDGE_PX
+  if (under + full <= floor) return under
+  if (trigger.top - POPOVER_GAP_PX - full >= POPOVER_EDGE_PX) return trigger.top - POPOVER_GAP_PX - now
+  return Math.max(POPOVER_EDGE_PX, Math.min(under, floor - most))
+}
+
 /** The white content panel when the trigger is inside it, otherwise the whole window. */
 export function boundsFor(trigger: Span): Span {
   const panel = document.querySelector('.main')?.getBoundingClientRect()

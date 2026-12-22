@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { Issue, LogEvent, Status } from '../../replica/types'
 import { dayIssues, dayTitle, glassLevel, groupDaily, monthOfWeek, nextMonday, openWork, shiftMonth, statusBeforeDone, weekOf } from './days'
 
@@ -126,6 +126,44 @@ describe('grouping in Daily', () => {
   it('puts the issues of a project missing from the order last', () => {
     const stray = issue(TODAY, 'todo', { project_id: 'gone' })
     expect(groupDaily([stray, a], 'project', ['b-proj']).map((g) => g.id)).toEqual(['b-proj', 'gone'])
+  })
+})
+
+describe('issues with a due time', () => {
+  const home = process.env.TZ
+  afterEach(() => {
+    if (home === undefined) delete process.env.TZ
+    else process.env.TZ = home
+  })
+  /** Set in Madrid: `utc` is the moment, the stored day is the one in Madrid. */
+  const timed = (due_date: string, utc: string, more: Partial<Issue> = {}) => issue(due_date, 'todo', { due_at: Date.parse(utc), ...more })
+
+  it.each(['Europe/Madrid', 'America/New_York'])('come first in their day, by moment, then the ones without a time in %s', (zone) => {
+    process.env.TZ = zone
+    const plain = issue(TODAY, 'todo', { rank: 'a' })
+    const late = timed(TODAY, `${TODAY}T19:00:00Z`, { rank: 'b' })
+    const early = timed(TODAY, `${TODAY}T14:00:00Z`, { rank: 'z' })
+    const sameTime = timed(TODAY, `${TODAY}T14:00:00Z`, { rank: 'c' })
+    expect(keys(dayIssues([plain, late, early, sameTime], TODAY, TODAY, PROJECTS).open)).toEqual(keys([sameTime, early, late, plain]))
+  })
+
+  it('stand on the day of the reader, not on the day of the zone they were set in', () => {
+    const lateNight = timed(TODAY, '2026-12-21T01:30:00Z') // 02:30 in Madrid, still Dec 20 at 20:30 in New York
+    process.env.TZ = 'Europe/Madrid'
+    expect(keys(dayIssues([lateNight], TODAY, TODAY, PROJECTS).open)).toEqual([lateNight.key])
+    process.env.TZ = 'America/New_York'
+    expect(keys(dayIssues([lateNight], '2026-12-20', '2026-12-20', PROJECTS).open)).toEqual([lateNight.key])
+    expect(keys(dayIssues([lateNight], TODAY, '2026-12-20', PROJECTS).open)).toEqual([])
+    expect(openWork([lateNight], '2026-12-20')).toEqual(new Map([['2026-12-20', 1]]))
+  })
+
+  it('whose time passed today stay in the list of today; only an earlier day is overdue there', () => {
+    process.env.TZ = 'Europe/Madrid'
+    const passed = timed(TODAY, `${TODAY}T00:15:00Z`)
+    const yesterday = timed('2026-12-20', '2026-12-20T14:00:00Z')
+    const day = dayIssues([passed, yesterday], TODAY, TODAY, PROJECTS)
+    expect(keys(day.open)).toEqual([passed.key])
+    expect(keys(day.overdue)).toEqual([yesterday.key])
   })
 })
 

@@ -461,7 +461,7 @@ describe('setDueDate', () => {
   it('shows the day at once, writes it, and Undo writes the day it was before', async () => {
     const set: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'issue.updated', issue_key: 'ZIR-1', payload: { due_date: { from: null, to: '2026-12-20' } } }
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [set] })
-    const pending = setDueDate('ZIR-1', '2026-12-20')
+    const pending = setDueDate('ZIR-1', { day: '2026-12-20', time: null })
     expect(dueOf()).toBe('2026-12-20')
     await pending
     receiveEvents([set])
@@ -471,10 +471,78 @@ describe('setDueDate', () => {
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: null }))
   })
 
-  it('writes nothing when the day does not change', async () => {
+  it('writes nothing when neither the day nor the time changes', async () => {
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
     expect(await setDueDate('ZIR-1', null)).toBe(true)
     expect(send).not.toHaveBeenCalled()
+  })
+
+  describe('with a time', () => {
+    const home = process.env.TZ
+    const MADRID = { due_date: '2026-12-24', due_time: '02:30', due_tz: 'Europe/Madrid', due_at: Date.parse('2026-12-24T01:30:00Z') }
+    const fields = () => {
+      const { due_date, due_time, due_tz, due_at } = useReplica.getState().view.issues['ZIR-1']!
+      return { due_date, due_time, due_tz, due_at }
+    }
+    /** The issue as someone in Madrid left it, read in New York, where it is still Dec 23 at 20:30. */
+    beforeEach(() => {
+      process.env.TZ = 'America/New_York'
+      const { base } = useReplica.getState()
+      const timed = { ...base, issues: { ...base.issues, 'ZIR-1': { ...base.issues['ZIR-1']!, ...MADRID } } }
+      useReplica.setState({ base: timed, view: timed })
+    })
+    afterEach(() => {
+      if (home === undefined) delete process.env.TZ
+      else process.env.TZ = home
+    })
+    /** The server's answer to a write: the event with every field that changed. */
+    const answer = (to: Partial<typeof MADRID> | Record<string, unknown>) => {
+      const before = fields() as Record<string, unknown>
+      const payload = Object.fromEntries(Object.entries(to).map(([f, v]) => [f, { from: before[f], to: v }]))
+      return { events: [{ seq: 2, at: 2_000, actor: 'u1', kind: 'issue.updated', issue_key: 'ZIR-1', payload } as LogEvent] }
+    }
+
+    it('moves the moment at once, in the zone of this device, and Undo gives back the zone it was set in', async () => {
+      const moved = { due_date: '2026-12-26', due_time: '20:30', due_tz: 'America/New_York' }
+      const at = Date.parse('2026-12-27T01:30:00Z')
+      const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(answer({ ...moved, due_at: at }))
+      const pending = setDueDate('ZIR-1', { day: '2026-12-26', time: '20:30' })
+      expect(fields()).toEqual({ ...moved, due_at: at })
+      await pending
+      expect(send).toHaveBeenLastCalledWith('ZIR-1', moved)
+      useToast.getState().toast!.undo!()
+      expect(fields()).toEqual(MADRID)
+      const { due_date, due_time, due_tz } = MADRID
+      await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date, due_time, due_tz }))
+    })
+
+    it('leaves no time behind when only the day stays, or nothing', async () => {
+      const send = vi.spyOn(api, 'updateIssue').mockReturnValue(new Promise(() => {}))
+      void setDueDate('ZIR-1', { day: '2026-12-23', time: null })
+      expect(fields()).toEqual({ due_date: '2026-12-23', due_time: null, due_tz: null, due_at: null })
+      expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: '2026-12-23', due_time: null })
+      void setDueDate('ZIR-1', null)
+      expect(fields()).toEqual({ due_date: null, due_time: null, due_tz: null, due_at: null })
+      expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: null })
+    })
+
+    it('knows its own local day and time as no change', async () => {
+      const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
+      expect(await setDueDate('ZIR-1', { day: '2026-12-23', time: '20:30' })).toBe(true)
+      expect(send).not.toHaveBeenCalled()
+    })
+  })
+
+  it('Undo of a first time takes only the time off', async () => {
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
+    await setDueDate('ZIR-1', { day: '2026-12-20', time: null })
+    const day: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'issue.updated', issue_key: 'ZIR-1', payload: { due_date: { from: null, to: '2026-12-20' } } }
+    receiveEvents([day])
+    const timed = { due_time: { from: null, to: '15:00' }, due_tz: { from: null, to: 'Europe/Madrid' }, due_at: { from: null, to: Date.parse('2026-12-20T14:00:00Z') } }
+    send.mockResolvedValue({ events: [{ ...day, seq: 3, payload: timed }] })
+    await setDueDate('ZIR-1', { day: '2026-12-20', time: '15:00' })
+    useToast.getState().toast!.undo!()
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: '2026-12-20', due_time: null }))
   })
 })
 

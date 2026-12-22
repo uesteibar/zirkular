@@ -46,7 +46,7 @@ describe('expiresIn', () => {
 
 describe('the shared clock', () => {
   it('ticks every minute for all listeners with one timer, and stops when nobody listens', () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ now: NOW - (NOW % MIN) })
     const a = vi.fn()
     const b = vi.fn()
     const offA = subscribeClock(a)
@@ -59,6 +59,20 @@ describe('the shared clock', () => {
     offA()
     offB()
     expect(vi.getTimerCount()).toBe(0)
+    vi.useRealTimers()
+  })
+
+  it('ticks when the minute on the clock changes, not a minute after the page asked', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 22, 14, 59, 40) })
+    const tick = vi.fn()
+    const off = subscribeClock(tick)
+    vi.advanceTimersByTime(19_999)
+    expect(tick).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(tick).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(MIN)
+    expect(tick).toHaveBeenCalledTimes(2)
+    off()
     vi.useRealTimers()
   })
 })
