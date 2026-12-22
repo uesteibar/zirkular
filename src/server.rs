@@ -3,21 +3,22 @@
 use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequestParts, State};
+use axum::extract::{FromRequestParts, MatchedPath, State};
 use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::issue_files::{self, IssueFiles};
-use crate::model::{Actor, Command, Event, Member};
+use crate::model::{Actor, Command, Event, Member, MyWorkspace};
+use crate::reader::{Named, Reader};
 use crate::store::Store;
 
 pub const SESSION_COOKIE: &str = "zk_session";
@@ -172,11 +173,25 @@ impl AppState {
         Ok(behind)
     }
 
+    /// Run a command as `me`, in the workspace the request names.
+    pub(crate) async fn apply(&self, me: &Reader, command: Command) -> Result<Vec<Event>> {
+        self.apply_to(me, me.slug(), command).await
+    }
+
     /// Run a command as `actor` off the async threads, then wake the streams.
-    pub(crate) async fn apply(&self, actor: &Member, command: Command) -> Result<Vec<Event>> {
+    pub(crate) async fn apply_to(
+        &self,
+        actor: &Member,
+        workspace: Option<&str>,
+        command: Command,
+    ) -> Result<Vec<Event>> {
         let store = self.store.clone();
         let actor = Actor::Member(actor.id.clone());
-        let events = blocking(move || crate::apply::apply(&*store, &actor, command)).await?;
+        let workspace = workspace.map(str::to_string);
+        let events = blocking(move || {
+            crate::apply::apply_to(&*store, &actor, workspace.as_deref(), command)
+        })
+        .await?;
         if !events.is_empty() {
             self.hub.wrote();
         }
@@ -220,6 +235,7 @@ fn rest_router(state: AppState) -> Router {
         .merge(crate::api::attachment_routes(state.upload_limit()))
         .route("/api/{*rest}", axum::routing::any(api_not_found))
         .layer(axum::middleware::from_fn(crate::api::refuse_misplaced_hold))
+        .layer(axum::middleware::from_fn(crate::reader::take_workspace))
         .with_state(state)
 }
 
@@ -379,14 +395,44 @@ where
 }
 
 /// The signed-in member: an agent by bearer token, or a human by session
-/// cookie or device token.
-pub struct Auth(pub Member);
+/// cookie or device token. `Reader::viewer` is what they may read.
+pub struct Auth(pub Reader);
+
+/// A route that names an issue by its key, which means the issue of one workspace.
+const BY_ISSUE_KEY: &str = "/{key}";
 
 impl FromRequestParts<AppState> for Auth {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
-        Ok(Auth(Caller::from_request_parts(parts, state).await?.member))
+        let member = Caller::from_request_parts(parts, state).await?.member;
+        let named = parts.extensions.get::<Named>().map(|n| n.0.clone());
+        let store = state.store.clone();
+        let me = blocking(move || Reader::load(&*store, member, named.as_deref())).await?;
+        let by_key = (parts.extensions.get::<MatchedPath>())
+            .is_some_and(|path| path.as_str().contains(BY_ISSUE_KEY));
+        if by_key {
+            me.here()?;
+        }
+        Ok(Auth(me))
+    }
+}
+
+/// Whoever is signed in, if anyone, where a visitor may come too. A session
+/// that ended is nobody's; a token that does not work is refused.
+pub struct Anyone(pub Option<Member>);
+
+impl FromRequestParts<AppState> for Anyone {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        match Caller::from_request_parts(parts, state).await {
+            Ok(caller) => Ok(Anyone(Some(caller.member))),
+            Err(Error::Unauthenticated(_)) if !parts.headers.contains_key(AUTHORIZATION) => {
+                Ok(Anyone(None))
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -515,8 +561,27 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
         .into_response())
 }
 
-async fn me(Auth(member): Auth) -> Json<Member> {
-    Json(member)
+async fn me(caller: Caller, State(state): State<AppState>) -> Result<Json<Me>> {
+    Ok(Json(Me::load(&state, caller.member).await?))
+}
+
+/// The signed-in member and the workspaces they are in.
+#[derive(Serialize)]
+pub(crate) struct Me {
+    #[serde(flatten)]
+    member: Member,
+    workspaces: Vec<MyWorkspace>,
+}
+
+impl Me {
+    pub(crate) async fn load(state: &AppState, member: Member) -> Result<Me> {
+        let store = state.store.clone();
+        blocking(move || {
+            let workspaces = store.workspaces_of(&member.id)?;
+            Ok(Me { member, workspaces })
+        })
+        .await
+    }
 }
 
 /// Short git SHA of the build (`-dirty` when built from a modified tree).

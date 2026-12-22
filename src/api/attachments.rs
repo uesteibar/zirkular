@@ -20,8 +20,9 @@ use crate::attachments::{self, Attachment};
 use crate::auth;
 use crate::error::{Error, Result};
 use crate::fetch;
-use crate::model::MemberId;
-use crate::server::{blocking, AppState, Auth};
+use crate::model::{MemberId, WorkspaceId};
+use crate::server::{blocking, AppState, Auth, Caller};
+use crate::store::Viewer;
 
 /// Where demos are served, outside `/api` and away from the session.
 pub const DEMO_PATH: &str = "/demo";
@@ -145,7 +146,7 @@ async fn upload(
             }
         }
     };
-    let attachment = keep(&state, me.id, upload).await?;
+    let attachment = keep(&state, me.id.clone(), upload).await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "attachment": attachment })),
@@ -237,11 +238,20 @@ async fn keep(state: &AppState, by: MemberId, upload: Upload) -> Result<Attachme
 }
 
 /// The attachment and its bytes, when the viewer may see it.
-async fn visible(state: &AppState, id: String, viewer: MemberId) -> Result<(Attachment, Vec<u8>)> {
+async fn visible(
+    state: &AppState,
+    id: String,
+    member: MemberId,
+    workspace: Option<WorkspaceId>,
+) -> Result<(Attachment, Vec<u8>)> {
     let store = state.store.clone();
     blocking(move || {
         let missing = || not_found("attachment", &id);
-        if !store.attachment_visible_to(&id, &viewer)? {
+        let viewer = Viewer {
+            member: &member,
+            workspace: workspace.as_deref(),
+        };
+        if !store.attachment_visible_to(&id, viewer)? {
             return Err(missing());
         }
         let attachment = store.attachment(&id)?.ok_or_else(missing)?;
@@ -286,7 +296,8 @@ async fn read(
     Auth(me): Auth,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let (attachment, bytes) = visible(&state, id, me.id).await?;
+    let (attachment, bytes) =
+        visible(&state, id, me.id.clone(), me.named().map(|w| w.id.clone())).await?;
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, content_type(&attachment.media_type));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static(NOSNIFF));
@@ -311,7 +322,7 @@ async fn ticket(
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
     let store = state.store.clone();
     let (url, expires_at) = blocking(move || {
-        if !store.attachment_visible_to(&id, &me.id)? {
+        if !store.attachment_visible_to(&id, me.viewer())? {
             return Err(not_found("attachment", &id));
         }
         let attachment = store
@@ -346,7 +357,7 @@ async fn demo(State(state): State<AppState>, Path(ticket): Path<String>) -> Resu
             "this demo link has expired: open the demo again".into(),
         ));
     };
-    let (attachment, bytes) = visible(&state, id, member).await?;
+    let (attachment, bytes) = visible(&state, id, member, None).await?;
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, content_type(&attachment.media_type));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static(NOSNIFF));
@@ -360,14 +371,14 @@ async fn demo(State(state): State<AppState>, Path(ticket): Path<String>) -> Resu
 /// names, fetched once. 404 means none: show the app's letter.
 async fn icon(
     State(state): State<AppState>,
-    Auth(me): Auth,
+    caller: Caller,
     Path(domain): Path<String>,
 ) -> Result<Response> {
     let domain = domain.trim().to_ascii_lowercase();
     let store = state.store.clone();
     let lookup = domain.clone();
     let cached = blocking(move || {
-        if !store.app_visible_to(&lookup, &me.id)? {
+        if !store.app_visible_to(&lookup, &caller.member.id)? {
             return Err(Error::NotFound(format!(
                 "no request you can see names the app {lookup}"
             )));

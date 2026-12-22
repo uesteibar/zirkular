@@ -6,6 +6,7 @@ mod devices;
 mod issue_files;
 mod push;
 mod recurrences;
+mod workspaces;
 
 pub use agents::{invite_url, refuse_misplaced_hold, HOLD_PARAM, PUBLIC_URL_ENV};
 pub use attachments::{DEMO_CSP, DEMO_PATH};
@@ -23,8 +24,9 @@ use crate::error::{Error, Result};
 use crate::issue_files::view as file_view;
 use crate::model::{
     AgentAccess, Command, Event, InboxMark, IssueDraft, IssuePatch, Kind, Label, LinkRef, Member,
-    Status,
+    Project, Status,
 };
+use crate::reader::{Reader, WORKSPACE_PARAM};
 use crate::relations;
 use crate::server::{blocking, json_body, AppState, Auth};
 use crate::store::{AssigneeFilter, Feed, IssueFilter, ParentFilter, Snapshot};
@@ -73,6 +75,7 @@ pub fn routes() -> Router<AppState> {
         .merge(devices::routes())
         .merge(push::routes())
         .merge(recurrences::routes())
+        .merge(workspaces::routes())
 }
 
 /// The routes of files, with the body limit only the upload gets.
@@ -131,9 +134,9 @@ where
 
 // ---- members ----
 
-async fn members(_auth: Auth, State(state): State<AppState>) -> Result<Json<Vec<Member>>> {
+async fn members(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Vec<Member>>> {
     let store = state.store.clone();
-    Ok(Json(blocking(move || store.members()).await?))
+    Ok(Json(blocking(move || store.members_in(me.viewer())).await?))
 }
 
 // ---- projects and epics ----
@@ -141,15 +144,24 @@ async fn members(_auth: Auth, State(state): State<AppState>) -> Result<Json<Vec<
 async fn projects(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
     let store = state.store.clone();
     let found = blocking(move || {
-        let hidden = store.hidden_from(&me.id)?;
-        Ok(store
-            .projects()?
-            .into_iter()
+        let hidden = store.hidden_in(me.viewer())?;
+        (store.projects()?.iter())
             .filter(|p| !hidden.project(&p.id))
-            .collect::<Vec<_>>())
+            .map(|p| project_view(&me, p))
+            .collect::<Result<Vec<_>>>()
     })
     .await?;
     Ok(Json(json!(found)))
+}
+
+/// A project as its reader gets it: with the slug of its workspace.
+fn project_view(me: &Reader, project: &Project) -> Result<Value> {
+    let mut view = serde_json::to_value(project).map_err(|e| Error::Internal(e.to_string()))?;
+    if let Some(fields) = view.as_object_mut() {
+        let slug = me.slug_of(&project.workspace_id);
+        fields.insert(WORKSPACE_PARAM.into(), json!(slug));
+    }
+    Ok(view)
 }
 
 #[derive(Deserialize)]
@@ -168,8 +180,8 @@ async fn create_project(
     let events = state
         .apply(&me, Command::CreateProject { key, name })
         .await?;
-    let project = read_project(&state, &me.id, &payload_id(&events)?).await?;
-    Ok(written("project", project, &events))
+    let project = read_project(&state, &me, &payload_id(&events)?).await?;
+    Ok(written("project", project_view(&me, &project)?, &events))
 }
 
 #[derive(Deserialize)]
@@ -232,7 +244,7 @@ async fn update_project(
             .await?
     };
     // Who can use the project, one command each, in this order.
-    let project_id = read_project(&state, &me.id, &id).await?.id;
+    let project_id = read_project(&state, &me, &id).await?.id;
     let set_access = access.map(|(access, agents)| Command::SetProjectAgentAccess {
         project_id: project_id.clone(),
         access,
@@ -259,8 +271,8 @@ async fn update_project(
     for command in agents {
         events.extend(state.apply(&me, command).await?);
     }
-    let project = read_project(&state, &me.id, &id).await?;
-    Ok(changed("project", project, &events))
+    let project = read_project(&state, &me, &id).await?;
+    Ok(changed("project", project_view(&me, &project)?, &events))
 }
 
 async fn delete_project(
@@ -288,30 +300,37 @@ fn restored(events: &[Event]) -> (StatusCode, Json<Value>) {
 }
 
 /// A project by id or key. One the viewer cannot see is not found.
-async fn read_project(
-    state: &AppState,
-    viewer: &str,
-    id_or_key: &str,
-) -> Result<crate::model::Project> {
+async fn read_project(state: &AppState, me: &Reader, id_or_key: &str) -> Result<Project> {
     let store = state.store.clone();
     let id_or_key = id_or_key.to_string();
-    let viewer = viewer.to_string();
-    blocking(move || visible_project(&*store, &viewer, &id_or_key)).await
+    let me = me.clone();
+    blocking(move || visible_project(&*store, &me, &id_or_key)).await
 }
 
-/// A project by id or key, as the viewer sees it: a personal project they
-/// are not in answers like one that does not exist.
+/// A project by id or key, as the reader sees it: a personal project they
+/// are not in answers like one that does not exist. An id says its workspace;
+/// a key needs one.
 fn visible_project(
     store: &dyn crate::store::Store,
-    viewer: &str,
+    me: &Reader,
     id_or_key: &str,
-) -> Result<crate::model::Project> {
-    let hidden = store.hidden_from(viewer)?;
-    store
-        .project_by_id(id_or_key)?
-        .or(store.project_by_key(&normalized_key(id_or_key))?)
-        .filter(|p| !hidden.project(&p.id))
-        .ok_or_else(|| not_found("project", id_or_key))
+) -> Result<Project> {
+    let by_id = store.project_by_id(id_or_key)?;
+    if let Some(found) = visible(store, me, by_id)? {
+        return Ok(found);
+    }
+    me.here()?;
+    let by_key = store.project_by_key(&normalized_key(id_or_key))?;
+    visible(store, me, by_key)?.ok_or_else(|| not_found("project", id_or_key))
+}
+
+fn visible(
+    store: &dyn crate::store::Store,
+    me: &Reader,
+    project: Option<Project>,
+) -> Result<Option<Project>> {
+    let hidden = store.hidden_in(me.viewer())?;
+    Ok(project.filter(|p| !hidden.project(&p.id)))
 }
 
 async fn epics(
@@ -321,7 +340,7 @@ async fn epics(
 ) -> Result<Json<Value>> {
     let store = state.store.clone();
     let epics = blocking(move || {
-        let found = visible_project(&*store, &me.id, &project)?;
+        let found = visible_project(&*store, &me, &project)?;
         store.epics(Some(&found.id))
     })
     .await?;
@@ -424,9 +443,14 @@ fn payload_id(events: &[Event]) -> Result<String> {
 
 // ---- labels ----
 
-async fn labels(_auth: Auth, State(state): State<AppState>) -> Result<Json<Vec<Label>>> {
+async fn labels(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Vec<Label>>> {
     let store = state.store.clone();
-    Ok(Json(blocking(move || store.labels()).await?))
+    let mut labels = blocking(move || store.labels()).await?;
+    labels.retain(|l| match me.named() {
+        Some(named) => named.id == l.workspace_id,
+        None => me.slug_of(&l.workspace_id).is_some(),
+    });
+    Ok(Json(labels))
 }
 
 #[derive(Deserialize)]
@@ -499,9 +523,9 @@ async fn issues(
     }
     let store = state.store.clone();
     let issues = blocking(move || {
-        let hidden = store.hidden_from(&me.id)?;
+        let hidden = store.hidden_in(me.viewer())?;
         let project_id = match &q.project {
-            Some(p) => Some(visible_project(&*store, &me.id, p)?.id),
+            Some(p) => Some(visible_project(&*store, &me, p)?.id),
             None => None,
         };
         let epic_id = match &q.epic {
@@ -525,18 +549,23 @@ async fn issues(
             Some(FILTER_ME) => Some(AssigneeFilter::Member(me.id.clone())),
             Some(FILTER_NONE) => Some(AssigneeFilter::Unassigned),
             Some(id) => Some(AssigneeFilter::Member(
-                store.member(id)?.ok_or_else(|| not_found("member", id))?.id,
+                (store.members_in(me.viewer())?.into_iter())
+                    .find(|m| m.id == id)
+                    .ok_or_else(|| not_found("member", id))?
+                    .id,
             )),
         };
         let label = match &q.label {
-            Some(l) => Some(
-                store
-                    .labels()?
-                    .into_iter()
-                    .map(|known| known.name)
-                    .find(|known| known.eq_ignore_ascii_case(l.trim()))
-                    .ok_or_else(|| not_found("label", l))?,
-            ),
+            Some(l) => {
+                let here = &me.here()?.id;
+                Some(
+                    (store.labels()?.into_iter())
+                        .filter(|known| known.workspace_id == *here)
+                        .map(|known| known.name)
+                        .find(|known| known.eq_ignore_ascii_case(l.trim()))
+                        .ok_or_else(|| not_found("label", l))?,
+                )
+            }
             None => None,
         };
         let found = store.issues(&IssueFilter {
@@ -549,13 +578,15 @@ async fn issues(
             blocked: q.blocked,
             parent: match q.parent.as_deref() {
                 Some(FILTER_NONE) => Some(ParentFilter::TopLevel),
-                Some(p) => Some(ParentFilter::Of(
-                    store
-                        .issue(&normalized_key(p))?
-                        .filter(|i| !hidden.issue(&i.key))
-                        .ok_or_else(|| not_found("issue", p))?
-                        .key,
-                )),
+                Some(p) => {
+                    me.here()?;
+                    Some(ParentFilter::Of(
+                        (store.issue(&normalized_key(p))?)
+                            .filter(|i| !hidden.issue(&i.key))
+                            .ok_or_else(|| not_found("issue", p))?
+                            .key,
+                    ))
+                }
                 None => None,
             },
             due_from,
@@ -654,7 +685,7 @@ async fn issue(
     let key = normalized_key(&key);
     let store = state.store.clone();
     let (issue, comments, requests, history, relations, files) = blocking(move || {
-        let hidden = store.hidden_from(&me.id)?;
+        let hidden = store.hidden_in(me.viewer())?;
         let issue = store
             .issue(&key)?
             .filter(|i| !hidden.issue(&i.key))
@@ -772,7 +803,7 @@ async fn update_issue(
     let store = state.store.clone();
     let (issue, relations, files) = blocking(move || {
         let issue = store.issue(&key)?.ok_or_else(|| not_found("issue", &key))?;
-        let hidden = store.hidden_from(&me.id)?;
+        let hidden = store.hidden_in(me.viewer())?;
         let relations = relations::view(&*store, &issue, &hidden)?;
         let files = store.issue_files(&key)?;
         Ok((issue, relations, files))
@@ -976,7 +1007,7 @@ fn require_human(me: &Member) -> Result<()> {
 async fn my_inbox(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
     require_human(&me)?;
     let store = state.store.clone();
-    let rows = blocking(move || store.inbox(&me.id)).await?;
+    let rows = blocking(move || store.inbox_in(me.viewer())).await?;
     Ok(Json(json!({ "rows": rows })))
 }
 
@@ -1012,7 +1043,7 @@ async fn mark_inbox(
         .collect();
     let events = state.apply(&me, Command::MarkInbox { marks }).await?;
     let store = state.store.clone();
-    let rows = blocking(move || store.inbox(&me.id)).await?;
+    let rows = blocking(move || store.inbox_in(me.viewer())).await?;
     Ok(changed("rows", rows, &events))
 }
 
@@ -1037,7 +1068,7 @@ async fn my_events(
         .unwrap_or(DEFAULT_FEED_LIMIT)
         .clamp(1, MAX_FEED_LIMIT);
     let store = state.store.clone();
-    let mut feed = blocking(move || coalesce::feed(&*store, &me.id, after, limit)).await?;
+    let mut feed = blocking(move || coalesce::feed(&*store, me.viewer(), after, limit)).await?;
     // This feed is for agents, who read text: a picture's bytes are for screens.
     for event in &mut feed.events {
         if let Some(payload) = event.payload.as_object_mut() {
@@ -1049,13 +1080,21 @@ async fn my_events(
 
 async fn snapshot(Auth(me): Auth, State(state): State<AppState>) -> Result<Json<Value>> {
     let store = state.store.clone();
-    let snapshot: Snapshot = blocking(move || store.snapshot_for(&me.id)).await?;
+    let (me, snapshot): (Reader, Snapshot) = blocking(move || {
+        let snapshot = store.snapshot_in(me.viewer())?;
+        Ok((me, snapshot))
+    })
+    .await?;
     let files: Vec<Value> = snapshot.files.iter().map(file_view).collect();
+    let projects = (snapshot.projects.iter())
+        .map(|p| project_view(&me, p))
+        .collect::<Result<Vec<_>>>()?;
     let mut snapshot =
         serde_json::to_value(snapshot).map_err(|e| Error::Internal(e.to_string()))?;
     // The web needs each file's address, not only its metadata.
     if let Some(fields) = snapshot.as_object_mut() {
         fields.insert("files".into(), files.into());
+        fields.insert("projects".into(), projects.into());
     }
     Ok(Json(snapshot))
 }

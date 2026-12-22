@@ -18,6 +18,7 @@ use super::{normalized_key, not_found, payload_id, query, written, Params};
 use crate::error::{Error, Result};
 use crate::issue_files::{self, Range};
 use crate::model::{Command, IssueFile, PendingFile};
+use crate::reader::Reader;
 use crate::server::{blocking, AppState, Auth};
 
 const NOSNIFF: &str = "nosniff";
@@ -96,7 +97,7 @@ async fn upload_pending(
         size: i64::try_from(staged.size).unwrap_or(i64::MAX),
         content_type: staged.content_type.to_string(),
         sha256: staged.sha256.clone(),
-        by: me.id,
+        by: me.id.clone(),
         at: crate::now_ms(),
     };
     // The bytes are in place before the row exists, and the sweep waits.
@@ -145,9 +146,9 @@ async fn upload(
     // Before any byte is written: somebody who cannot see the issue cannot
     // make the server store anything for it.
     let store = state.store.clone();
-    let (viewer, checked) = (me.id.clone(), key.clone());
+    let (viewer, checked) = (me.clone(), key.clone());
     blocking(move || {
-        let hidden = store.hidden_from(&viewer)?;
+        let hidden = store.hidden_in(viewer.viewer())?;
         store
             .issue(&checked)?
             .filter(|i| !hidden.issue(&i.key))
@@ -190,11 +191,11 @@ struct Readable {
 /// Who can read the issue can read its files; a file that waits for its issue
 /// is its uploader's alone. For anybody else the file is not there, like a
 /// project they cannot see.
-async fn readable(state: &AppState, viewer: &str, id: &str) -> Result<Readable> {
+async fn readable(state: &AppState, me: &Reader, id: &str) -> Result<Readable> {
     let store = state.store.clone();
-    let (viewer, id) = (viewer.to_string(), id.to_string());
+    let (viewer, id) = (me.clone(), id.to_string());
     blocking(move || {
-        let hidden = store.hidden_from(&viewer)?;
+        let hidden = store.hidden_in(viewer.viewer())?;
         if let Some(file) = store.issue_file(&id)? {
             return Some(file)
                 .filter(|a| !hidden.issue(&a.issue_key))
@@ -206,7 +207,7 @@ async fn readable(state: &AppState, viewer: &str, id: &str) -> Result<Readable> 
         }
         store
             .pending_file(&id)?
-            .filter(|p| p.by == viewer)
+            .filter(|p| p.by == viewer.id)
             .map(|p| Readable {
                 name: p.name,
                 sha256: p.sha256,
@@ -223,7 +224,7 @@ async fn serve_file(
     Path((id, _name)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let record = readable(&state, &me.id, &id).await?;
+    let record = readable(&state, &me, &id).await?;
     let file = state.issue_files()?.open_file(&record.sha256).await?;
     let etag = format!("\"{}\"", record.sha256);
     let cache = format!("private, max-age={}, immutable", issue_files::CACHE_SECS);

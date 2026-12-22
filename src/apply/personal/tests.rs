@@ -1,7 +1,7 @@
 use crate::apply::fixtures::{payload_id, Team, T0};
 use crate::events;
 use crate::model::{Actor, AgentAccess, Block, Command, IssueDraft, IssuePatch, Status};
-use crate::store::Store;
+use crate::store::{Store, Viewer};
 
 fn personal_of(team: &Team, member: &str) -> crate::model::Project {
     team.store
@@ -448,7 +448,10 @@ fn an_attachment_is_seen_by_its_uploader_and_by_whoever_sees_an_issue_showing_it
     team.run(&team.agent(), ask(&team.issue, &team.bo, "att_open"), T0)
         .unwrap();
 
-    let sees = |id: &str, who: &str| team.store.attachment_visible_to(id, who).unwrap();
+    let sees = |id: &str, who: &str| {
+        let viewer = Viewer::everywhere(who);
+        team.store.attachment_visible_to(id, viewer).unwrap()
+    };
     assert!(sees("att_secret", &team.ana) && sees("att_secret", &team.bot));
     assert!(!sees("att_secret", &team.bo) && !sees("att_secret", &team.scout));
     assert!([&team.ana, &team.bo, &team.scout]
@@ -456,6 +459,16 @@ fn an_attachment_is_seen_by_its_uploader_and_by_whoever_sees_an_issue_showing_it
         .all(|m| sees("att_open", m)));
     assert!(sees("att_unused", &team.bot) && !sees("att_unused", &team.ana));
     assert!(!sees("att_missing", &team.bot));
+
+    // Once a request shows it, it belongs to that issue: an uploader who can
+    // no longer see the issue loses it too.
+    let out = Command::RemoveProjectAgent {
+        project_id: project.id.clone(),
+        member: team.bot.clone(),
+    };
+    team.run(&team.human(), out, T0).unwrap();
+    assert!(!sees("att_secret", &team.bot));
+    assert!(sees("att_open", &team.bot) && sees("att_unused", &team.bot));
 }
 
 fn tst(team: &Team) -> crate::model::Project {

@@ -39,6 +39,13 @@ struct Client {
     credential: Credential,
 }
 
+/// The account in an answer of `/api/me`, without its workspaces.
+fn account(me: &Value) -> Value {
+    let mut account = me.clone();
+    account.as_object_mut().unwrap().remove("workspaces");
+    account
+}
+
 fn session_secret(res: &axum::response::Response) -> Option<String> {
     let cookie = res.headers().get(header::SET_COOKIE)?.to_str().ok()?;
     let pair = cookie.split(';').next()?;
@@ -188,7 +195,7 @@ async fn a_paired_phone_gets_a_token_that_acts_as_its_human() {
     assert_eq!(status, StatusCode::CREATED, "{paired}");
     let token = paired["token"].as_str().unwrap();
     assert!(token.starts_with("zkd_"), "{token}");
-    assert_eq!(paired["member"], me);
+    assert_eq!(paired["member"], account(&me));
     let device = &paired["device"];
     assert!(device["id"].as_str().unwrap().starts_with("d_"));
     assert_eq!(device["name"], PHONE);
@@ -329,7 +336,7 @@ async fn a_device_signs_in_with_a_password_without_opening_a_session() {
         .await;
     assert_eq!(res.status(), StatusCode::CREATED, "{signed}");
     assert!(res.headers().get(header::SET_COOKIE).is_none());
-    assert_eq!(signed["member"], me);
+    assert_eq!(signed["member"], account(&me));
     assert_eq!(signed["device"]["current"], true);
     let phone = ada.with(Credential::Bearer(signed["token"].as_str().unwrap().into()));
     assert_eq!(phone.get("/api/me").await, (StatusCode::OK, me));

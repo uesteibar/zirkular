@@ -71,7 +71,13 @@ pub(super) fn hold_answer(
 /// Hold `answer` to request `id` as `actor`, and say when it is due: read from
 /// the row in the transaction that queued it, so it is that row's deadline and
 /// never a later one's.
-pub fn hold(store: &dyn Store, actor: &Actor, id: &str, answer: AnswerDraft) -> Result<i64> {
+pub fn hold(
+    store: &dyn Store,
+    actor: &Actor,
+    workspace: Option<&str>,
+    id: &str,
+    answer: AnswerDraft,
+) -> Result<i64> {
     let now = crate::now_ms();
     let command = Command::HoldAnswer {
         id: id.to_string(),
@@ -79,7 +85,7 @@ pub fn hold(store: &dyn Store, actor: &Actor, id: &str, answer: AnswerDraft) -> 
     };
     let mut due_at = None;
     store.transact(&mut |tx| {
-        let written = super::apply_in(tx, actor, &command, now)?;
+        let written = super::apply_to_in(tx, actor, workspace, &command, now)?;
         due_at = tx.queued_action(ANSWERED, id)?.map(|held| held.due_at);
         Ok(written)
     })?;

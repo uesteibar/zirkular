@@ -364,7 +364,7 @@ fn user_create(home: &Path, args: &UserCreate) -> Result<()> {
 
 fn invite(home: &Path, url: Option<String>, json: bool) -> Result<()> {
     let store = open_existing(home)?;
-    let issued = access::create_invite(&store, &Actor::System)?;
+    let issued = access::create_invite(&store, &Actor::System, None)?;
     let base = url
         .or_else(|| std::env::var(crate::api::PUBLIC_URL_ENV).ok())
         .unwrap_or_else(|| format!("http://127.0.0.1:{DEFAULT_PORT}"));
@@ -385,7 +385,7 @@ fn invite(home: &Path, url: Option<String>, json: bool) -> Result<()> {
 
 fn connect_code(home: &Path, json: bool) -> Result<()> {
     let store = open_existing(home)?;
-    let issued = access::create_connect_code(&store, &Actor::System)?;
+    let issued = access::create_connect_code(&store, &Actor::System, None)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&issued)?);
     } else {

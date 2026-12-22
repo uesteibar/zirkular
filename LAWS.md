@@ -110,9 +110,10 @@ Rules that no change may break. Each law has a property test in
     as the note of an approve or a reject, and words alone are refused. A
     recorded answer is the same JSON in the log, the read model and the feed.
     A request shows only attachments its asker uploaded, each as what it is
-    (an image as an image, an HTML demo as a demo), and an attachment is
-    visible to its uploader and to whoever may see an issue whose request
-    shows it (laws 15 and 18), to nobody else. An HTML demo opens only
+    (an image as an image, an HTML demo as a demo). An attachment is visible
+    to its uploader until a request shows it, and from then on to whoever may
+    see an issue whose request shows it (laws 15, 18 and 30), to nobody else.
+    An HTML demo opens only
     through a ticket given to someone who may see it, served from `/demo/`
     with a sandbox CSP (scripts in an opaque origin, no network) and no
     cookie read or set; on the app's origin HTML is only ever a download.

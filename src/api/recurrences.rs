@@ -14,9 +14,8 @@ use serde_json::{json, Value};
 use super::{changed, not_found, nullable, payload_id, query, visible_project, Body, Params};
 use crate::apply::recurrences as copies;
 use crate::error::{Error, Result};
-use crate::model::{
-    Command, IssueKey, Kind, Member, Recurrence, RecurrenceDraft, RecurrencePatch, Status,
-};
+use crate::model::{Command, IssueKey, Kind, Recurrence, RecurrenceDraft, RecurrencePatch, Status};
+use crate::reader::Reader;
 use crate::recur::{self, RuleKind};
 use crate::server::{blocking, json_body, AppState, Auth};
 use crate::store::{IssueFilter, Store};
@@ -73,19 +72,19 @@ fn view(store: &dyn Store, recurrence: Recurrence, now: i64) -> Result<View> {
 }
 
 /// A recurrence the viewer can see, as read now.
-fn visible(store: &dyn Store, viewer: &str, id: &str) -> Result<Recurrence> {
-    let hidden = store.hidden_from(viewer)?;
+fn visible(store: &dyn Store, me: &Reader, id: &str) -> Result<Recurrence> {
+    let hidden = store.hidden_in(me.viewer())?;
     store
         .recurrence(id)?
         .filter(|r| !hidden.project(&r.project_id))
         .ok_or_else(|| not_found("recurrence", id))
 }
 
-async fn read_view(state: &AppState, viewer: &Member, id: String) -> Result<View> {
+async fn read_view(state: &AppState, me: &Reader, id: String) -> Result<View> {
     let store = state.store.clone();
-    let viewer = viewer.id.clone();
+    let me = me.clone();
     blocking(move || {
-        let recurrence = visible(&*store, &viewer, &id)?;
+        let recurrence = visible(&*store, &me, &id)?;
         view(&*store, recurrence, crate::now_ms())
     })
     .await
@@ -163,7 +162,7 @@ async fn recurrences(
 ) -> Result<Json<Value>> {
     let store = state.store.clone();
     let views = blocking(move || {
-        let found = visible_project(&*store, &me.id, &project)?;
+        let found = visible_project(&*store, &me, &project)?;
         let now = crate::now_ms();
         store
             .recurrences(Some(&found.id))?
@@ -244,7 +243,7 @@ async fn recurrence(
 ) -> Result<Json<Value>> {
     let store = state.store.clone();
     let (recurrence, copies) = blocking(move || {
-        let recurrence = visible(&*store, &me.id, &id)?;
+        let recurrence = visible(&*store, &me, &id)?;
         let mut copies = store.issues(&IssueFilter {
             recurrence: Some(id),
             ..IssueFilter::default()
@@ -433,10 +432,10 @@ async fn occurrences(
     let store = state.store.clone();
     let found = blocking(move || {
         let project = match project {
-            Some(project) => Some(visible_project(&*store, &me.id, &project)?.id),
+            Some(project) => Some(visible_project(&*store, &me, &project)?.id),
             None => None,
         };
-        let hidden = store.hidden_from(&me.id)?;
+        let hidden = store.hidden_in(me.viewer())?;
         let now = crate::now_ms();
         let mut found = vec![];
         for recurrence in store.recurrences(project.as_deref())? {

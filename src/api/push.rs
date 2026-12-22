@@ -179,7 +179,7 @@ async fn update_notifications(
     let me = human(caller)?.member;
     let patch = json_body(body)?;
     state
-        .apply(&me, Command::UpdateNotifications { patch })
+        .apply_to(&me, None, Command::UpdateNotifications { patch })
         .await?;
     let store = state.store.clone();
     Ok(Json(

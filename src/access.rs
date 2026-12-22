@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::apply::apply;
+use crate::apply::{apply, apply_to};
 use crate::auth::{
     check_password, hash_password, hash_secret, random_hex, start_session, DEVICE_TOKEN_PREFIX,
     TOKEN_PREFIX,
@@ -70,7 +70,12 @@ pub struct IssuedCode {
     pub expires_at: i64,
 }
 
-fn issue(store: &dyn Store, actor: &Actor, kind: CodeKind) -> Result<IssuedCode> {
+fn issue(
+    store: &dyn Store,
+    actor: &Actor,
+    workspace: Option<&str>,
+    kind: CodeKind,
+) -> Result<IssuedCode> {
     let code = match kind {
         CodeKind::Invite => new_invite_code(),
         CodeKind::Connect | CodeKind::Pair => new_connect_code(),
@@ -87,7 +92,7 @@ fn issue(store: &dyn Store, actor: &Actor, kind: CodeKind) -> Result<IssuedCode>
             code_hash: hash.clone(),
         },
     };
-    apply(store, actor, command)?;
+    apply_to(store, actor, workspace, command)?;
     let stored = store
         .code(kind, &hash)?
         .ok_or_else(|| Error::Internal("issued code is missing".into()))?;
@@ -97,16 +102,26 @@ fn issue(store: &dyn Store, actor: &Actor, kind: CodeKind) -> Result<IssuedCode>
     })
 }
 
-pub fn create_invite(store: &dyn Store, actor: &Actor) -> Result<IssuedCode> {
-    issue(store, actor, CodeKind::Invite)
+/// Lets a human in to the workspace named by slug, or to the actor's only one.
+pub fn create_invite(
+    store: &dyn Store,
+    actor: &Actor,
+    workspace: Option<&str>,
+) -> Result<IssuedCode> {
+    issue(store, actor, workspace, CodeKind::Invite)
 }
 
-pub fn create_connect_code(store: &dyn Store, actor: &Actor) -> Result<IssuedCode> {
-    issue(store, actor, CodeKind::Connect)
+/// `create_invite`, for an agent.
+pub fn create_connect_code(
+    store: &dyn Store,
+    actor: &Actor,
+    workspace: Option<&str>,
+) -> Result<IssuedCode> {
+    issue(store, actor, workspace, CodeKind::Connect)
 }
 
 pub fn create_pairing_code(store: &dyn Store, actor: &Actor) -> Result<IssuedCode> {
-    issue(store, actor, CodeKind::Pair)
+    issue(store, actor, None, CodeKind::Pair)
 }
 
 /// What anyone holding an invite link may learn about it.
@@ -139,6 +154,14 @@ pub fn invite_status(store: &dyn Store, code: &str, now: i64) -> Result<InviteSt
         invited_by: store.member(&found.created_by)?,
         expires_at: Some(found.expires_at),
     })
+}
+
+/// What brings whoever is signed in to the workspace of a code.
+pub fn join(kind: CodeKind, code: &str) -> Command {
+    Command::JoinWorkspace {
+        kind,
+        code_hash: code_hash(kind, code),
+    }
 }
 
 /// A new human, signed in: the member and the session secret for the cookie.
@@ -295,7 +318,7 @@ mod tests {
     #[test]
     fn a_connected_agent_gets_a_working_token_once_and_the_code_is_spent() {
         let (store, ana) = store_with_human();
-        let issued = create_connect_code(&store, &ana).unwrap();
+        let issued = create_connect_code(&store, &ana, None).unwrap();
         // People type codes in lower case.
         let (token, agent) = connect(
             &store,
@@ -321,7 +344,7 @@ mod tests {
     #[test]
     fn an_invite_reports_who_invited_and_why_it_stopped_working() {
         let (store, ana) = store_with_human();
-        let issued = create_invite(&store, &ana).unwrap();
+        let issued = create_invite(&store, &ana, None).unwrap();
         let now = crate::now_ms();
 
         let status = invite_status(&store, &issued.code, now).unwrap();
@@ -349,7 +372,7 @@ mod tests {
             Some(CodeProblem::Used)
         );
         let past_expiry = issued.expires_at;
-        let expired = create_invite(&store, &ana).unwrap();
+        let expired = create_invite(&store, &ana, None).unwrap();
         assert_eq!(
             invite_status(&store, &expired.code, past_expiry + 1_000_000_000)
                 .unwrap()
@@ -365,7 +388,7 @@ mod tests {
     #[test]
     fn short_passwords_do_not_spend_the_invite() {
         let (store, ana) = store_with_human();
-        let issued = create_invite(&store, &ana).unwrap();
+        let issued = create_invite(&store, &ana, None).unwrap();
         let err = accept_invite(&store, &issued.code, "Bo", "bo@example.com", "short").unwrap_err();
         assert_eq!(err.code(), "invalid");
         accept_invite(&store, &issued.code, "Bo", "bo@example.com", "long enough").unwrap();

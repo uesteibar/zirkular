@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::header::{HOST, SET_COOKIE};
+use axum::http::header::{AUTHORIZATION, HOST, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
@@ -11,16 +12,21 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::workspaces::{mine, remove};
 use super::{changed, normalized_key, not_found, payload_id, query, written, Body, Params};
 use crate::access;
 use crate::decision::visual_hint;
 use crate::error::{Error, Result};
-use crate::events::{ResolveOutcome, WORKSPACE_MEMBER_REMOVED};
+use crate::events::ResolveOutcome;
 use crate::model::{
-    Actor, AnswerDraft, App, Block, BlockValue, Command, Event, Request, RequestState, Resolution,
+    Actor, AnswerDraft, App, Block, BlockValue, CodeKind, Command, Member, MyWorkspace, Request,
+    RequestState, Resolution,
 };
-use crate::server::{blocking, is_https, json_body, session_cookie, AppState, Auth};
-use crate::store::{RequestFilter, Viewer};
+use crate::reader::Reader;
+use crate::server::{
+    blocking, is_https, json_body, session_cookie, Anyone, AppState, Auth, Caller, Me,
+};
+use crate::store::RequestFilter;
 
 /// Where invite links point, when the server cannot tell from the request.
 pub const PUBLIC_URL_ENV: &str = "ZIRKULAR_PUBLIC_URL";
@@ -86,7 +92,9 @@ async fn create_invite(
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<Value>)> {
     let store = state.store.clone();
-    let issued = blocking(move || access::create_invite(&*store, &Actor::Member(me.id))).await?;
+    let issued =
+        blocking(move || access::create_invite(&*store, &Actor::Member(me.id.clone()), me.slug()))
+            .await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -115,12 +123,30 @@ struct Acceptance {
     password: String,
 }
 
+/// With a body, a new human signs in. Without one, whoever is signed in comes
+/// in to the invite's workspace with the account they have.
 async fn accept_invite(
+    Anyone(me): Anyone,
     State(state): State<AppState>,
     Path(code): Path<String>,
     headers: HeaderMap,
-    body: Body<Acceptance>,
+    body: std::result::Result<Option<Json<Acceptance>>, JsonRejection>,
 ) -> Result<Response> {
+    let body =
+        match (body, me) {
+            (Ok(None), Some(me)) => {
+                join(&state, &me, CodeKind::Invite, code).await?;
+                let me = Me::load(&state, me).await?;
+                return Ok((StatusCode::CREATED, Json(me)).into_response());
+            }
+            (Ok(None), None) => return Err(Error::Invalid(
+                "a new account needs a JSON body with name, email and password; someone who has \
+                 one signs in first and then accepts without a body"
+                    .into(),
+            )),
+            (Ok(Some(body)), _) => Ok(body),
+            (Err(e), _) => Err(e),
+        };
     let Acceptance {
         name,
         email,
@@ -145,8 +171,10 @@ async fn create_connect_code(
     State(state): State<AppState>,
 ) -> Result<(StatusCode, Json<access::IssuedCode>)> {
     let store = state.store.clone();
-    let issued =
-        blocking(move || access::create_connect_code(&*store, &Actor::Member(me.id))).await?;
+    let issued = blocking(move || {
+        access::create_connect_code(&*store, &Actor::Member(me.id.clone()), me.slug())
+    })
+    .await?;
     Ok((StatusCode::CREATED, Json(issued)))
 }
 
@@ -154,15 +182,28 @@ async fn create_connect_code(
 #[serde(deny_unknown_fields)]
 struct Connection {
     code: String,
-    name: String,
-    avatar: String,
+    /// What a new agent is called and looks like. An agent that comes in with
+    /// its token already has both.
+    name: Option<String>,
+    avatar: Option<String>,
     /// Optional; null or empty is no image.
     #[serde(default)]
     avatar_image: Option<String>,
 }
 
+/// Takes the member in to the code's workspace.
+async fn join(state: &AppState, me: &Member, kind: CodeKind, code: String) -> Result<MyWorkspace> {
+    let command = access::join(kind, &code);
+    let events = state.apply_to(me, None, command).await?;
+    mine(state, me, &payload_id(&events)?).await
+}
+
+/// With a token, the agent that has it comes in to one more workspace. Without
+/// one, a new agent gets its token.
 async fn connect(
+    Anyone(me): Anyone,
     State(state): State<AppState>,
+    headers: HeaderMap,
     body: Body<Connection>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let Connection {
@@ -171,6 +212,18 @@ async fn connect(
         avatar,
         avatar_image,
     } = json_body(body)?;
+    // A browser's session is not an agent's: only a token says who connects.
+    if let Some(me) = me.filter(|_| headers.contains_key(AUTHORIZATION)) {
+        let workspace = join(&state, &me, CodeKind::Connect, code).await?;
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({ "member": me, "workspace": workspace })),
+        ));
+    }
+    let needed = |field: Option<String>, name: &str| {
+        field.ok_or_else(|| Error::Invalid(format!("a new agent needs `{name}`")))
+    };
+    let (name, avatar) = (needed(name, "name")?, needed(avatar, "avatar")?);
     let (token, member) = as_system(&state, move |store| {
         access::connect(store, &code, &name, &avatar, avatar_image.as_deref())
     })
@@ -207,8 +260,9 @@ async fn read_member(state: &AppState, id: &str) -> Result<crate::model::Member>
     blocking(move || store.member(&id)?.ok_or_else(|| not_found("member", &id))).await
 }
 
+/// An account's own: no workspace has a say in it.
 async fn update_member(
-    Auth(me): Auth,
+    caller: Caller,
     State(state): State<AppState>,
     Path(id): Path<String>,
     body: Body<ProfileChanges>,
@@ -220,8 +274,9 @@ async fn update_member(
         avatar_image,
     } = json_body(body)?;
     let events = state
-        .apply(
-            &me,
+        .apply_to(
+            &caller.member,
+            None,
             Command::UpdateMember {
                 id: id.clone(),
                 name,
@@ -235,28 +290,13 @@ async fn update_member(
     Ok(changed("member", read_member(&state, &id).await?, &events))
 }
 
+/// Today's apps call this one: it takes a member out of the workspace.
 async fn revoke_member(
     Auth(me): Auth,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
-    let events = state
-        .apply(&me, Command::RemoveMember { member: id.clone() })
-        .await?;
-    let store = state.store.clone();
-    let member = blocking(move || {
-        let known = store.members_in(Viewer::everywhere(&me.id))?;
-        let member = known.into_iter().find(|m| m.id == id);
-        member.ok_or_else(|| not_found("member", &id))
-    })
-    .await?;
-    // What they left behind changed too, some of it out of sight of whoever
-    // removed them.
-    let events: Vec<Event> = events
-        .into_iter()
-        .filter(|e| e.kind == WORKSPACE_MEMBER_REMOVED)
-        .collect();
-    Ok(changed("member", member, &events))
+    remove(&state, &me, id).await
 }
 
 // ---- requests ----
@@ -347,7 +387,7 @@ async fn requests(
     let store = state.store.clone();
     Ok(Json(
         blocking(move || {
-            let hidden = store.hidden_from(&me.id)?;
+            let hidden = store.hidden_in(me.viewer())?;
             Ok(store
                 .requests(&filter)?
                 .into_iter()
@@ -467,10 +507,12 @@ async fn answer_request(
     // Nothing is written yet: the answer goes into the log at `held_until`,
     // unless the request is reopened first.
     let store = state.store.clone();
-    let actor = Actor::Member(me.id.clone());
     let target = id.clone();
-    let due_at =
-        blocking(move || crate::apply::queue::hold(&*store, &actor, &target, answer)).await?;
+    let due_at = blocking(move || {
+        let actor = Actor::Member(me.id.clone());
+        crate::apply::queue::hold(&*store, &actor, me.slug(), &target, answer)
+    })
+    .await?;
     let mut written = changed("request", read_request(&state, &id).await?, &[]);
     if let Some(fields) = written.0.as_object_mut() {
         fields.insert("held_until".into(), json!(due_at));
@@ -549,12 +591,7 @@ async fn resolve_request(
 
 // ---- pausing ----
 
-async fn set_paused(
-    me: crate::model::Member,
-    state: AppState,
-    key: String,
-    paused: bool,
-) -> Result<Json<Value>> {
+async fn set_paused(me: Reader, state: AppState, key: String, paused: bool) -> Result<Json<Value>> {
     let key = normalized_key(&key);
     let command = if paused {
         Command::PauseIssue { key: key.clone() }

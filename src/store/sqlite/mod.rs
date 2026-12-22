@@ -1010,21 +1010,19 @@ impl Store for SqliteStore {
         read::attachment(&self.conn(), id)
     }
 
-    fn attachment_visible_to(&self, id: &str, viewer: &str) -> Result<bool> {
+    fn attachment_visible_to(&self, id: &str, viewer: Viewer) -> Result<bool> {
         let conn = self.conn();
         let Some(attachment) = read::attachment(&conn, id)? else {
             return Ok(false);
         };
-        if attachment.created_by == viewer {
-            return Ok(true);
-        }
         // Ids are quoted in the blocks' JSON, so one id never matches inside another.
-        any_issue_visible(
+        let shown = any_issue_visible(
             &conn,
             viewer,
             "SELECT issue_key FROM requests WHERE instr(blocks, ?1) > 0",
             &format!("\"{id}\""),
-        )
+        )?;
+        Ok(shown.unwrap_or(attachment.created_by == viewer.member))
     }
 
     fn files(&self) -> &Files {
@@ -1067,10 +1065,11 @@ impl Store for SqliteStore {
     fn app_visible_to(&self, domain: &str, viewer: &str) -> Result<bool> {
         any_issue_visible(
             &self.conn(),
-            viewer,
+            Viewer::everywhere(viewer),
             "SELECT issue_key FROM requests WHERE json_extract(app, '$.domain') = ?1",
             domain,
         )
+        .map(|visible| visible == Some(true))
     }
 
     fn app_icon(&self, domain: &str) -> Result<Option<AppIcon>> {
@@ -1101,17 +1100,25 @@ impl Store for SqliteStore {
     }
 }
 
-/// Whether any issue the query finds for `arg` is visible to the viewer.
-fn any_issue_visible(conn: &Connection, viewer: &str, sql: &str, arg: &str) -> Result<bool> {
-    let hidden = scope::hidden_in(conn, Viewer::everywhere(viewer))?;
+/// Whether any issue the query finds for `arg` is visible to the viewer, or
+/// nothing when it finds none.
+fn any_issue_visible(
+    conn: &Connection,
+    viewer: Viewer,
+    sql: &str,
+    arg: &str,
+) -> Result<Option<bool>> {
+    let hidden = scope::hidden_in(conn, viewer)?;
     let mut stmt = conn.prepare(sql)?;
     let keys = stmt.query_map([arg], |r| r.get::<_, String>(0))?;
+    let mut found = None;
     for key in keys {
         if !hidden.issue(&key?) {
-            return Ok(true);
+            return Ok(Some(true));
         }
+        found = Some(false);
     }
-    Ok(false)
+    Ok(found)
 }
 
 fn prefixed_member_columns() -> String {

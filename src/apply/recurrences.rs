@@ -35,7 +35,7 @@ pub(super) fn create_recurrence(
     if who.kind.is_none() {
         return Err(Error::Forbidden("a recurrence is made by a member".into()));
     }
-    let project = project_ref(tx, &draft.project_id)?
+    let project = project_ref(tx, who, &draft.project_id)?
         .ok_or_else(|| Error::NotFound(format!("project {} not found", draft.project_id)))?;
     let settings = tx.notification_settings(&who.id)?;
     let tz = zone_given_or_default(draft.tz.as_deref(), who.is_agent(), &settings);

@@ -1,0 +1,667 @@
+//! HTTP behaviour of workspaces: who gets in, what each member reads, and
+//! which workspace a call means.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use zirkular::apply::apply;
+use zirkular::auth;
+use zirkular::model::{Actor, Command};
+use zirkular::server::{router, SESSION_COOKIE};
+use zirkular::store::SqliteStore;
+
+const PASSWORD: &str = "correct horse";
+/// How long a stream with nothing more to say is listened to.
+const QUIET: Duration = Duration::from_millis(200);
+
+#[derive(Clone)]
+enum Credential {
+    None,
+    Bearer(String),
+    Cookie(String),
+}
+
+#[derive(Clone)]
+struct Client {
+    store: Arc<SqliteStore>,
+    credential: Credential,
+}
+
+impl Client {
+    fn with(&self, credential: Credential) -> Client {
+        Client {
+            store: self.store.clone(),
+            credential,
+        }
+    }
+
+    fn visitor(&self) -> Client {
+        self.with(Credential::None)
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> axum::response::Response {
+        let mut req = Request::builder().method(method).uri(path);
+        req = match &self.credential {
+            Credential::None => req,
+            Credential::Bearer(t) => req.header(header::AUTHORIZATION, format!("Bearer {t}")),
+            Credential::Cookie(s) => req.header(header::COOKIE, format!("{SESSION_COOKIE}={s}")),
+        };
+        let body = match body {
+            Some(b) => {
+                req = req.header(header::CONTENT_TYPE, "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        router(self.store.clone())
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let res = self.send(method, path, body).await;
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    /// The body of a read that works.
+    async fn read(&self, path: &str) -> Value {
+        let (status, body) = self.call("GET", path, None).await;
+        assert_eq!(status, StatusCode::OK, "GET {path}: {body}");
+        body
+    }
+
+    /// The body of a write that makes something.
+    async fn make(&self, path: &str, body: Value) -> Value {
+        let (status, answer) = self.call("POST", path, Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "POST {path}: {answer}");
+        answer
+    }
+
+    async fn id(&self) -> String {
+        text(&self.read("/api/me").await["id"])
+    }
+
+    /// What the stream carries until it goes quiet.
+    async fn stream(&self, path: &str) -> Vec<Value> {
+        let res = self.send("GET", path, None).await;
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        let mut body = res.into_body();
+        let mut events = vec![];
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout(QUIET, body.frame()).await {
+            let bytes = frame.into_data().unwrap();
+            events.extend(
+                std::str::from_utf8(&bytes)
+                    .unwrap()
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("data: "))
+                    .map(|data| serde_json::from_str::<Value>(data).unwrap()),
+            );
+        }
+        events
+    }
+
+    /// A new human, through an invite to `workspace`.
+    async fn invite(&self, workspace: &str, name: &str) -> Client {
+        let made = self
+            .make(&format!("/api/invites?workspace={workspace}"), json!({}))
+            .await;
+        let res = self
+            .visitor()
+            .send(
+                "POST",
+                &format!("/api/invites/{}/accept", text(&made["code"])),
+                Some(json!({
+                    "name": name,
+                    "email": format!("{}@example.com", name.to_lowercase()),
+                    "password": PASSWORD,
+                })),
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let cookie = res.headers()[header::SET_COOKIE].to_str().unwrap();
+        let (_, secret) = cookie.split(';').next().unwrap().split_once('=').unwrap();
+        self.with(Credential::Cookie(secret.into()))
+    }
+
+    async fn connect_code(&self, workspace: &str) -> Value {
+        self.make(
+            &format!("/api/connect-codes?workspace={workspace}"),
+            json!({}),
+        )
+        .await["code"]
+            .clone()
+    }
+
+    /// A new agent, through a connect code of `workspace`.
+    async fn connect(&self, workspace: &str, name: &str) -> Client {
+        let code = self.connect_code(workspace).await;
+        let made = self
+            .visitor()
+            .make(
+                "/api/connect",
+                json!({"code": code, "name": name, "avatar": "orbit"}),
+            )
+            .await;
+        self.with(Credential::Bearer(text(&made["token"])))
+    }
+}
+
+fn text(value: &Value) -> String {
+    value
+        .as_str()
+        .unwrap_or_else(|| panic!("no text: {value}"))
+        .to_string()
+}
+
+/// One field of every element, sorted.
+fn all(list: &Value, field: &str) -> Vec<String> {
+    let mut found: Vec<String> = (list.as_array().unwrap().iter())
+        .map(|item| text(&item[field]))
+        .collect();
+    found.sort();
+    found
+}
+
+/// The first human of an instance, who owns its first workspace.
+async fn ada() -> Client {
+    let nobody = Client {
+        store: Arc::new(SqliteStore::open_in_memory().unwrap()),
+        credential: Credential::None,
+    };
+    let email = "ada@example.com";
+    apply(
+        &*nobody.store,
+        &Actor::System,
+        Command::JoinHuman {
+            name: "Ada".into(),
+            email: email.into(),
+            role: None,
+            password_hash: auth::hash_password(PASSWORD).unwrap(),
+        },
+    )
+    .unwrap();
+    let res = nobody
+        .send(
+            "POST",
+            "/api/login",
+            Some(json!({"email": email, "password": PASSWORD})),
+        )
+        .await;
+    let cookie = res.headers()[header::SET_COOKIE].to_str().unwrap();
+    let (_, secret) = cookie.split(';').next().unwrap().split_once('=').unwrap();
+    nobody.with(Credential::Cookie(secret.into()))
+}
+
+/// Two workspaces of Ada's, each with a project, a label and an issue. Bob is
+/// only in `home`, Zed only in `zirkular`, and Kit the agent in both.
+struct World {
+    ada: Client,
+    bob: Client,
+    zed: Client,
+    kit: Client,
+}
+
+const WHICH: &str = "You are in 2 workspaces, so say which one: add workspace. \
+                     Yours: zirkular (Zirkular), home (Home).";
+
+async fn world() -> World {
+    let ada = ada().await;
+    ada.make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
+        .await;
+    let bob = ada.invite("home", "Bob").await;
+    let zed = ada.connect("zirkular", "Zed").await;
+    let kit = ada.connect("zirkular", "Kit").await;
+    let code = ada.connect_code("home").await;
+    kit.make("/api/connect", json!({"code": code})).await;
+    for (workspace, key, label) in [("zirkular", "ZIR", "infra"), ("home", "HOM", "chores")] {
+        ada.make(
+            &format!("/api/projects?workspace={workspace}"),
+            json!({"key": key, "name": format!("Project {key}")}),
+        )
+        .await;
+        ada.make(
+            &format!("/api/labels?workspace={workspace}"),
+            json!({"name": label}),
+        )
+        .await;
+        ada.make(
+            &format!("/api/issues?workspace={workspace}"),
+            json!({"project": key, "title": format!("In {workspace}"), "labels": [label]}),
+        )
+        .await;
+    }
+    World { ada, bob, zed, kit }
+}
+
+// ---- workspaces and who runs them ----
+
+#[tokio::test]
+async fn whoever_makes_a_workspace_owns_it_and_has_a_personal_project_in_it() {
+    let ada = ada().await;
+    let made = ada
+        .make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
+        .await;
+    assert_eq!(made["workspace"]["role"], "owner");
+    let mine = ada.read("/api/workspaces").await;
+    assert_eq!(all(&mine, "slug"), ["home", "zirkular"]);
+    assert_eq!(all(&mine, "role"), ["owner", "owner"]);
+    assert_eq!(ada.read("/api/me").await["workspaces"], mine);
+    let projects = ada.read("/api/projects").await;
+    assert_eq!(all(&projects, "workspace"), ["home", "zirkular"]);
+    assert_eq!(all(&projects, "owner_id"), [ada.id().await, ada.id().await]);
+}
+
+#[tokio::test]
+async fn an_owner_renames_a_workspace_changes_a_role_and_removes_a_member() {
+    let World { ada, bob, kit, .. } = world().await;
+    let (status, body) = ada
+        .call(
+            "PATCH",
+            "/api/workspaces/home",
+            Some(json!({"name": "House", "slug": "house"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["workspace"]["slug"], "house");
+    assert_eq!(body["workspace"]["name"], "House");
+
+    let role = format!("/api/workspaces/house/members/{}", bob.id().await);
+    let (status, body) = ada
+        .call("PATCH", &role, Some(json!({"role": "owner"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(bob.read("/api/workspaces").await[0]["role"], "owner");
+
+    let agent = format!("/api/workspaces/house/members/{}", kit.id().await);
+    let (status, body) = bob.call("DELETE", &agent, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        all(&kit.read("/api/workspaces").await, "slug"),
+        ["zirkular"]
+    );
+}
+
+#[tokio::test]
+async fn only_an_owner_runs_a_workspace_and_only_a_human_makes_one() {
+    let World { ada, bob, kit, .. } = world().await;
+    let ada_there = format!("/api/workspaces/home/members/{}", ada.id().await);
+    let calls = [
+        ("PATCH", "/api/workspaces/home", Some(json!({"name": "X"}))),
+        ("PATCH", ada_there.as_str(), Some(json!({"role": "member"}))),
+        ("DELETE", ada_there.as_str(), None),
+    ];
+    for (method, path, body) in calls {
+        for client in [&bob, &kit] {
+            let (status, answer) = client.call(method, path, body.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {answer}");
+        }
+    }
+    let (status, _) = kit
+        .call(
+            "POST",
+            "/api/workspaces",
+            Some(json!({"name": "Mine", "slug": "mine"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn todays_revoke_route_removes_from_the_workspace_it_names() {
+    let World { ada, kit, .. } = world().await;
+    let revoke = format!("/api/members/{}/revoke", kit.id().await);
+    let (status, body) = ada.call("POST", &revoke, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["message"], WHICH);
+    let (status, _) = ada
+        .call("POST", &format!("{revoke}?workspace=home"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        all(&kit.read("/api/workspaces").await, "slug"),
+        ["zirkular"]
+    );
+}
+
+// ---- getting in ----
+
+#[tokio::test]
+async fn an_agent_comes_in_to_a_second_workspace_with_the_token_it_has() {
+    let ada = ada().await;
+    ada.make("/api/workspaces", json!({"name": "Home", "slug": "home"}))
+        .await;
+    let kit = ada.connect("zirkular", "Kit").await;
+    let id = kit.id().await;
+    let code = ada.connect_code("home").await;
+    let joined = kit.make("/api/connect", json!({"code": code})).await;
+    assert_eq!(joined["member"]["id"], json!(id));
+    assert_eq!(joined["workspace"]["slug"], "home");
+    assert_eq!(joined["token"], Value::Null);
+    assert_eq!(
+        all(&kit.read("/api/projects").await, "workspace"),
+        ["home", "zirkular"],
+        "a personal project in each"
+    );
+
+    let spare = ada.connect_code("home").await;
+    let (status, body) = kit
+        .call("POST", "/api/connect", Some(json!({"code": spare})))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    ada.visitor()
+        .make(
+            "/api/connect",
+            json!({"code": spare, "name": "New", "avatar": "grid"}),
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn a_signed_in_human_accepts_an_invite_without_a_body() {
+    let World { ada, bob, .. } = world().await;
+    let id = bob.id().await;
+    let made = ada.make("/api/invites?workspace=zirkular", json!({})).await;
+    let accept = format!("/api/invites/{}/accept", text(&made["code"]));
+    let (status, _) = ada.visitor().call("POST", &accept, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "nobody to let in");
+    let (status, body) = bob.call("POST", &accept, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["id"], json!(id));
+    assert_eq!(
+        all(&bob.read("/api/workspaces").await, "slug"),
+        ["home", "zirkular"]
+    );
+}
+
+// ---- what each member reads ----
+
+#[tokio::test]
+async fn a_member_reads_only_what_their_workspaces_hold() {
+    let World { bob, zed, .. } = world().await;
+    for (client, workspace, key, label, people) in [
+        (&bob, "home", "HOM", "chores", ["Ada", "Bob", "Kit"]),
+        (&zed, "zirkular", "ZIR", "infra", ["Ada", "Kit", "Zed"]),
+    ] {
+        assert_eq!(all(&client.read("/api/members").await, "name"), people);
+        assert_eq!(
+            client.read("/api/labels").await,
+            json!([{"name": label, "workspace": workspace}])
+        );
+        let issue = format!("{key}-1");
+        assert_eq!(
+            all(&client.read("/api/issues").await, "key"),
+            std::slice::from_ref(&issue)
+        );
+        let snapshot = client.read("/api/snapshot").await;
+        assert_eq!(all(&snapshot["members"], "name"), people);
+        assert_eq!(snapshot["labels"], json!([label]));
+        assert_eq!(all(&snapshot["issues"], "key"), [issue]);
+        for project in [&client.read("/api/projects").await, &snapshot["projects"]] {
+            assert_eq!(all(project, "workspace"), [workspace, workspace]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn neither_the_feed_nor_the_stream_carries_another_workspace() {
+    let World { bob, zed, .. } = world().await;
+    for (client, theirs, other) in [(&bob, "HOM-1", "ZIR"), (&zed, "ZIR-1", "HOM")] {
+        let streamed = client.stream("/api/sync?after=0").await;
+        let fed = client.read("/api/me/events?limit=500").await["events"].clone();
+        for events in [&json!(streamed), &fed] {
+            let text = events.to_string();
+            assert!(!text.contains(other), "{text}");
+        }
+        assert!(json!(streamed).to_string().contains(theirs));
+    }
+}
+
+#[tokio::test]
+async fn naming_a_workspace_narrows_a_read_to_it() {
+    let World { ada, bob, kit, .. } = world().await;
+    let here = |path: &str| format!("{path}?workspace=home");
+    assert_eq!(
+        all(&kit.read("/api/issues").await, "key"),
+        ["HOM-1", "ZIR-1"]
+    );
+    assert_eq!(all(&kit.read(&here("/api/issues")).await, "key"), ["HOM-1"]);
+    assert_eq!(
+        all(&kit.read(&here("/api/members")).await, "name"),
+        ["Ada", "Bob", "Kit"]
+    );
+    assert_eq!(
+        all(&kit.read(&here("/api/labels")).await, "name"),
+        ["chores"]
+    );
+    assert_eq!(
+        all(&kit.read(&here("/api/projects")).await, "workspace"),
+        ["home", "home"]
+    );
+    let snapshot = kit.read(&here("/api/snapshot")).await;
+    assert_eq!(all(&snapshot["issues"], "key"), ["HOM-1"]);
+    assert_eq!(all(&snapshot["workspaces"], "slug"), ["home"]);
+
+    let hi = format!("Hi @{{{}}}", ada.id().await);
+    bob.make("/api/issues/HOM-1/comments", json!({"body": hi}))
+        .await;
+    for (path, narrowed) in [
+        ("/api/me/inbox", false),
+        ("/api/me/inbox?workspace=home", false),
+        ("/api/me/inbox?workspace=zirkular", true),
+    ] {
+        let rows = ada.read(path).await["rows"].clone();
+        assert_eq!(rows == json!([]), narrowed, "{path}: {rows}");
+    }
+    for path in [
+        "/api/sync?after=0&workspace=home",
+        "/api/sync?workspace=home",
+    ] {
+        let events = json!(kit.stream(path).await).to_string();
+        assert!(
+            events.contains("HOM-1") && !events.contains("ZIR"),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn someone_removed_reads_nothing_of_the_workspace_but_that_they_left() {
+    let World { ada, bob, kit, .. } = world().await;
+    let id = kit.id().await;
+    let seen = kit.read("/api/snapshot").await["seq"].as_i64().unwrap();
+    let (status, _) = ada
+        .call(
+            "DELETE",
+            &format!("/api/workspaces/home/members/{id}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    bob.make("/api/issues", json!({"project": "HOM", "title": "After"}))
+        .await;
+    let events = kit.stream(&format!("/api/sync?after={seen}")).await;
+    let kinds: Vec<_> = events.iter().map(|e| text(&e["kind"])).collect();
+    assert_eq!(kinds, ["workspace.member_removed"]);
+    assert_eq!(all(&kit.read("/api/issues").await, "key"), ["ZIR-1"]);
+    let (status, _) = kit.call("GET", "/api/issues/HOM-1", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Those who stay still know who wrote what they read.
+    let members = bob.read("/api/members").await;
+    let left = members.as_array().unwrap().iter().find(|m| m["id"] == *id);
+    assert!(left.unwrap()["revoked_at"].is_i64());
+}
+
+// ---- which workspace a call means ----
+
+#[tokio::test]
+async fn in_two_workspaces_a_call_by_key_says_which_and_writes_nothing_without_it() {
+    let World { ada, kit, .. } = world().await;
+    let before = ada.read("/api/snapshot").await["seq"].clone();
+    let marks =
+        json!({"marks": [{"issue_key": "HOM-1", "read_through": 1, "archived_through": 0}]});
+    let calls = [
+        (&kit, "GET", "/api/issues/HOM-1", None),
+        (&kit, "GET", "/api/projects/HOM/epics", None),
+        (&kit, "GET", "/api/issues?project=HOM", None),
+        (&kit, "GET", "/api/issues?label=chores", None),
+        (&kit, "GET", "/api/issues?parent=HOM-1", None),
+        (
+            &kit,
+            "PATCH",
+            "/api/issues/HOM-1",
+            Some(json!({"title": "New"})),
+        ),
+        (
+            &kit,
+            "POST",
+            "/api/issues/HOM-1/comments",
+            Some(json!({"body": "Hi"})),
+        ),
+        (
+            &kit,
+            "POST",
+            "/api/issues",
+            Some(json!({"project": "HOM", "title": "T"})),
+        ),
+        (&kit, "POST", "/api/labels", Some(json!({"name": "new"}))),
+        (
+            &kit,
+            "POST",
+            "/api/projects",
+            Some(json!({"key": "NEW", "name": "New"})),
+        ),
+        (&ada, "POST", "/api/me/inbox/marks", Some(marks)),
+    ];
+    for (client, method, path, body) in &calls {
+        let (status, answer) = client.call(method, path, body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {path}: {answer}");
+        assert_eq!(answer["error"]["message"], WHICH, "{method} {path}");
+    }
+    for path in ["/api/invites", "/api/connect-codes"] {
+        let (status, answer) = ada.call("POST", path, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(answer["error"]["message"], WHICH, "{path}");
+    }
+    assert_eq!(ada.read("/api/snapshot").await["seq"], before);
+    for (client, method, path, body) in calls {
+        let and = if path.contains('?') { '&' } else { '?' };
+        let named = format!("{path}{and}workspace=home");
+        let (status, answer) = client.call(method, &named, body).await;
+        assert!(status.is_success(), "{method} {named}: {status} {answer}");
+    }
+}
+
+#[tokio::test]
+async fn with_one_workspace_naming_it_changes_nothing() {
+    let World { bob, .. } = world().await;
+    for path in [
+        "/api/issues/HOM-1",
+        "/api/issues?project=HOM",
+        "/api/members",
+    ] {
+        let and = if path.contains('?') { '&' } else { '?' };
+        assert_eq!(
+            bob.read(path).await,
+            bob.read(&format!("{path}{and}workspace=home")).await
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_workspace_the_caller_is_not_in_answers_like_one_that_does_not_exist() {
+    let World { bob, .. } = world().await;
+    let calls = [
+        ("GET", "/api/snapshot?workspace=", None),
+        ("GET", "/api/sync?workspace=", None),
+        ("GET", "/api/issues/ZIR-1?workspace=", None),
+        ("POST", "/api/labels?workspace=", Some(json!({"name": "x"}))),
+        ("PATCH", "/api/workspaces/", Some(json!({"name": "x"}))),
+    ];
+    for (method, path, body) in calls {
+        let mut answers = vec![];
+        for slug in ["zirkular", "nowhere"] {
+            let (status, answer) = bob
+                .call(method, &format!("{path}{slug}"), body.clone())
+                .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}{slug}");
+            answers.push(answer.to_string().replace(slug, "_"));
+        }
+        assert_eq!(answers[0], answers[1], "{method} {path}");
+    }
+}
+
+#[tokio::test]
+async fn an_id_says_its_workspace_and_one_that_disagrees_does_not_find_it() {
+    let World { ada, kit, .. } = world().await;
+    let projects = ada.read("/api/projects?workspace=home").await;
+    let project = (projects.as_array().unwrap().iter())
+        .find(|p| p["key"] == "HOM")
+        .unwrap();
+    let project = text(&project["id"]);
+    let epics = format!("/api/projects/{project}/epics");
+    let epic = kit.make(&epics, json!({"name": "Garden"})).await;
+    let epic = format!("/api/epics/{}", text(&epic["epic"]["id"]));
+    for (method, path, body) in [
+        ("GET", &epics, None),
+        ("PATCH", &epic, Some(json!({"name": "Yard"}))),
+    ] {
+        for (workspace, found) in [
+            ("", true),
+            ("?workspace=home", true),
+            ("?workspace=zirkular", false),
+        ] {
+            let (status, answer) = kit
+                .call(method, &format!("{path}{workspace}"), body.clone())
+                .await;
+            let expected = if found {
+                StatusCode::OK
+            } else {
+                StatusCode::NOT_FOUND
+            };
+            assert_eq!(status, expected, "{method} {path}{workspace}: {answer}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_accounts_own_routes_take_no_notice_of_a_workspace() {
+    let World { ada, .. } = world().await;
+    let id = ada.id().await;
+    for (method, path, body) in [
+        ("GET", "/api/me".to_string(), None),
+        ("GET", "/api/me/notifications".to_string(), None),
+        ("GET", "/api/devices".to_string(), None),
+        (
+            "PATCH",
+            format!("/api/members/{id}"),
+            Some(json!({"name": "Ada L."})),
+        ),
+    ] {
+        for workspace in ["", "?workspace=home", "?workspace=nowhere"] {
+            let (status, answer) = ada
+                .call(method, &format!("{path}{workspace}"), body.clone())
+                .await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{method} {path}{workspace}: {answer}"
+            );
+        }
+    }
+}

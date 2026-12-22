@@ -38,7 +38,7 @@ use zirkular::model::{
 };
 use zirkular::push::payload::{Message, Open};
 use zirkular::push::{notify, quiet};
-use zirkular::store::{IssueFilter, Snapshot, SqliteStore, Store};
+use zirkular::store::{IssueFilter, Snapshot, SqliteStore, Store, Viewer};
 use zirkular::Error;
 
 const CASES: u32 = 256;
@@ -2863,10 +2863,13 @@ proptest! {
                     .map(|r| r.issue_key.as_str())
                     .collect();
                 for viewer in &world.members {
-                    let expected = viewer.id == uploader.id
-                        || shown_on.iter().any(|key| may_see_issue(&world, &viewer.id, key));
+                    let expected = if shown_on.is_empty() {
+                        viewer.id == uploader.id
+                    } else {
+                        shown_on.iter().any(|key| may_see_issue(&world, &viewer.id, key))
+                    };
                     prop_assert_eq!(
-                        store.attachment_visible_to(&id, &viewer.id).unwrap(),
+                        store.attachment_visible_to(&id, Viewer::everywhere(&viewer.id)).unwrap(),
                         expected,
                         "{} to {}", id, viewer.name
                     );
@@ -2904,7 +2907,7 @@ proptest! {
             };
             for owner in &world.members {
                 let (demo, picture) = (demo_of(&owner.id), image_of(&owner.id));
-                let visible = store.attachment_visible_to(&demo, &viewer.id).unwrap();
+                let visible = store.attachment_visible_to(&demo, Viewer::everywhere(&viewer.id)).unwrap();
 
                 let (ticket, made) = send(signed("POST", &format!("/api/attachments/{demo}/ticket")));
                 let expected = if visible { StatusCode::CREATED } else { StatusCode::NOT_FOUND };
@@ -2916,7 +2919,7 @@ proptest! {
                 } else {
                     prop_assert_eq!(read.status, StatusCode::NOT_FOUND);
                 }
-                if store.attachment_visible_to(&picture, &viewer.id).unwrap() {
+                if store.attachment_visible_to(&picture, Viewer::everywhere(&viewer.id)).unwrap() {
                     let (refused, _) = send(signed("POST", &format!("/api/attachments/{picture}/ticket")));
                     prop_assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
                 }

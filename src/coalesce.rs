@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use crate::error::Result;
 use crate::events;
 use crate::model::Event;
-use crate::store::{Feed, Store};
+use crate::store::{Feed, Store, Viewer};
 
 /// How long a pause may be before the next save counts as a new edit.
 pub const WINDOW_MS: i64 = 10 * 60 * 1000;
@@ -82,8 +82,8 @@ pub fn history(store: &dyn Store, issue_key: &str) -> Result<Vec<Event>> {
 /// A page of the member's feed with runs of text edits folded. A run that was
 /// already read up to the cursor is not read again: what comes after it is a
 /// new item, so an edit made after the agent looked is never swallowed.
-pub fn feed(store: &dyn Store, member: &str, after: i64, limit: usize) -> Result<Feed> {
-    let page = store.feed(member, after, limit)?;
+pub fn feed(store: &dyn Store, viewer: Viewer, after: i64, limit: usize) -> Result<Feed> {
+    let page = store.feed_in(viewer, after, limit)?;
     let mut histories: HashMap<String, Vec<Event>> = HashMap::new();
     let mut events: Vec<Event> = Vec::with_capacity(page.events.len());
     for e in page.events {
@@ -322,7 +322,9 @@ mod tests {
         }
 
         fn bobs_feed(&self, after: i64) -> Vec<Event> {
-            feed(&self.store, self.bob.id(), after, 100).unwrap().events
+            feed(&self.store, Viewer::everywhere(self.bob.id()), after, 100)
+                .unwrap()
+                .events
         }
     }
 
@@ -371,9 +373,9 @@ mod tests {
     fn an_edit_after_the_cursor_is_new_even_when_it_continues_an_edit_already_read() {
         let t = Team::new();
         t.describe("Hey", 1000);
-        let first = feed(&t.store, t.bob.id(), 0, 100).unwrap();
+        let first = feed(&t.store, Viewer::everywhere(t.bob.id()), 0, 100).unwrap();
         t.describe("Hey you", 2000);
-        let second = feed(&t.store, t.bob.id(), first.next, 100).unwrap();
+        let second = feed(&t.store, Viewer::everywhere(t.bob.id()), first.next, 100).unwrap();
         assert_eq!(second.events.len(), 1);
         assert_eq!(
             second.events[0].payload[DESCRIPTION],
@@ -404,7 +406,7 @@ mod tests {
         let mut after = 0;
         let mut delivered = vec![];
         loop {
-            let page = feed(&t.store, t.bob.id(), after, 2).unwrap();
+            let page = feed(&t.store, Viewer::everywhere(t.bob.id()), after, 2).unwrap();
             delivered.extend(
                 page.events
                     .iter()

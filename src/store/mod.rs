@@ -284,9 +284,9 @@ pub trait Store: Send + Sync + 'static {
     /// Attachments are kept beside the log, never in it: requests name them.
     fn add_attachment(&self, attachment: &Attachment) -> Result<()>;
     fn attachment(&self, id: &str) -> Result<Option<Attachment>>;
-    /// Whether the viewer may see the attachment: they uploaded it, or a
-    /// request on an issue they can see shows it.
-    fn attachment_visible_to(&self, id: &str, viewer: &str) -> Result<bool>;
+    /// Whether the viewer may see the attachment: a request on an issue they
+    /// can see shows it, or no request does and they uploaded it.
+    fn attachment_visible_to(&self, id: &str, viewer: Viewer) -> Result<bool>;
     /// Where attachment and icon bytes are kept.
     fn files(&self) -> &Files;
 

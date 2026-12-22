@@ -126,16 +126,26 @@ fn project_key(key: &str) -> Result<String> {
     }
 }
 
-/// A project by id or by key (`ZIR`, in any case).
-pub(super) fn project_ref(tx: &mut dyn Tx, id_or_key: &str) -> Result<Option<Project>> {
-    match tx.project_by_id(id_or_key)? {
-        Some(project) => Ok(Some(project)),
-        None => tx.project_by_key(&id_or_key.trim().to_uppercase()),
+/// A project as a caller names it: by id, or by key (`ZIR`, in any case). A
+/// key only means something inside one workspace.
+pub(super) fn project_ref(tx: &mut dyn Tx, who: &Who, id_or_key: &str) -> Result<Option<Project>> {
+    if let Some(project) = tx.project_by_id(id_or_key)? {
+        return Ok(Some(project));
     }
+    who.place()?;
+    tx.project_by_key(&id_or_key.trim().to_uppercase())
+}
+
+fn named_project(tx: &mut dyn Tx, who: &Who, id_or_key: &str) -> Result<Project> {
+    project_ref(tx, who, id_or_key)?.ok_or_else(|| no_project(id_or_key))
 }
 
 pub(super) fn find_project(tx: &mut dyn Tx, id: &str) -> Result<Project> {
-    project_ref(tx, id)?.ok_or_else(|| Error::NotFound(format!("project {id} not found")))
+    tx.project_by_id(id)?.ok_or_else(|| no_project(id))
+}
+
+fn no_project(id: &str) -> Error {
+    Error::NotFound(format!("project {id} not found"))
 }
 
 fn find_epic(tx: &mut dyn Tx, id: &str) -> Result<Epic> {
@@ -183,7 +193,7 @@ pub(super) fn update_project(
     name: Option<&str>,
     icon: Option<&str>,
 ) -> Result<Decision> {
-    let project = find_project(tx, id)?;
+    let project = named_project(tx, who, id)?;
     let name = match name {
         Some(name) => changed(&project.name, name_field(name, "name")?),
         None => None,
@@ -211,7 +221,7 @@ pub(super) fn update_project(
 
 pub(super) fn delete_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Result<Decision> {
     who.require_human()?;
-    let project = find_project(tx, id)?;
+    let project = named_project(tx, who, id)?;
     let filter = IssueFilter {
         project_id: Some(project.id.clone()),
         ..IssueFilter::default()
@@ -246,7 +256,7 @@ pub(super) fn create_epic(
     name: &str,
     description: Option<&str>,
 ) -> Result<Decision> {
-    let project = find_project(tx, project_id)?;
+    let project = named_project(tx, who, project_id)?;
     let payload = EpicCreated {
         id: format!("e_{}", crate::auth::random_hex(6)),
         project_id: project.id,
@@ -348,7 +358,7 @@ pub(super) fn create_issue(
     now: i64,
     draft: &IssueDraft,
 ) -> Result<Decision> {
-    let project = project_ref(tx, &draft.project_id)?
+    let project = project_ref(tx, who, &draft.project_id)?
         .ok_or_else(|| Error::Unprocessable(format!("project {} not found", draft.project_id)))?;
     let title = title_field(&draft.title)?;
     let description = text_field(draft.description.as_deref().unwrap_or(""), "description")?;

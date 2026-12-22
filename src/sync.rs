@@ -14,6 +14,7 @@ use tokio::sync::watch;
 
 use crate::error::{Error, Result};
 use crate::model::Event;
+use crate::reader::Reader;
 use crate::server::{blocking, AppState, Auth};
 use crate::store::Store;
 
@@ -53,7 +54,7 @@ pub async fn sync(
         store: state.store.clone(),
         hub: state.hub.clone(),
         closing: state.hub.closing(),
-        viewer: me.id,
+        me,
         after,
         pending: VecDeque::new(),
     };
@@ -70,7 +71,7 @@ struct Follower {
     hub: Arc<crate::hub::Hub>,
     closing: watch::Receiver<bool>,
     /// Whose stream this is: it carries what they may see, and nothing else.
-    viewer: String,
+    me: Reader,
     /// The seq of the last event handed out.
     after: i64,
     pending: VecDeque<Event>,
@@ -96,8 +97,8 @@ impl Follower {
             let mut written = std::pin::pin!(hub.next_write());
             written.as_mut().enable();
 
-            let (store, after, viewer) = (self.store.clone(), self.after, self.viewer.clone());
-            match blocking(move || store.events_after_for(&viewer, after, REPLAY_CHUNK)).await {
+            let (store, after, me) = (self.store.clone(), self.after, self.me.clone());
+            match blocking(move || store.events_after_in(me.viewer(), after, REPLAY_CHUNK)).await {
                 Ok((batch, _)) if !batch.is_empty() => self.pending = batch.into(),
                 // Nothing to show, but the log went on: do not read it again.
                 Ok((_, next)) if next > self.after => self.after = next,
