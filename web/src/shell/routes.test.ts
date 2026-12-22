@@ -32,6 +32,7 @@ describe('redirectTo', () => {
     ['/project/p1/epic/e1', '/home/project/p1/epic/e1'],
     ['/inbox', '/home/inbox'],
     ['/my', '/home/my'],
+    ['/pulse', '/home/pulse'],
   ])('sends the old %s to the same page of the workspace used last', (from, to) => {
     expect(redirectTo(from, MINE, 'home')).toBe(to)
   })
@@ -68,6 +69,7 @@ describe('samePageIn', () => {
     ['/home/member/m1', '/lab/members'],
     ['/home/settings', '/lab/settings'],
     ['/home/my', '/lab/my'],
+    ['/home/pulse', '/lab/pulse'],
   ])('goes from %s to %s', (from, to) => expect(samePageIn('lab', from)).toBe(to))
 
   it.each(['/home/issue/ZIR-1', '/home/project/p1', '/home/nothing'])('goes from %s to My issues: the other workspace has no such page', (from) => {

@@ -74,6 +74,7 @@ export function useGlobalKeys() {
         goPending.current = false
         if (e.key === 'd') void navigate(path.decisions())
         if (e.key === 'i') void navigate(path.inbox())
+        if (e.key === 'p') void navigate(path.pulse)
         if (e.key === 'm') void navigate(path.my)
         return
       }

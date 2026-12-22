@@ -5,11 +5,12 @@ import { path } from './routes'
 export const PALETTE_ISSUES = 6
 export const PALETTE_ISSUES_SEARCHING = 12
 
-export type Command = { id: 'decisions' | 'inbox' | 'my' | 'projects' | 'members' | 'new-issue' | 'new-project' | 'connect' | 'delete-issue' | 'edit-title' | 'edit-description' | 'create-epic' | 'add-sub-issue'; label: string; icon: string; to?: () => string; hint?: string }
+export type Command = { id: 'decisions' | 'inbox' | 'pulse' | 'my' | 'projects' | 'members' | 'new-issue' | 'new-project' | 'connect' | 'delete-issue' | 'edit-title' | 'edit-description' | 'create-epic' | 'add-sub-issue'; label: string; icon: string; to?: () => string; hint?: string }
 
 const COMMANDS: Command[] = [
   { id: 'decisions', label: 'Go to Decisions', icon: 'split', to: () => path.decisions(), hint: 'G D' },
   { id: 'inbox', label: 'Go to Mentions', icon: 'inbox', to: () => path.inbox(), hint: 'G I' },
+  { id: 'pulse', label: 'Go to Pulse', icon: 'activity', to: () => path.pulse, hint: 'G P' },
   { id: 'my', label: 'Go to My issues', icon: 'user-round', to: () => path.my, hint: 'G M' },
   { id: 'projects', label: 'Go to Projects', icon: 'box', to: () => path.projects },
   { id: 'members', label: 'Go to Members', icon: 'users', to: () => path.members },

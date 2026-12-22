@@ -176,6 +176,10 @@ export function Sidebar() {
             <Badge count={inbox.count} dot={inbox.dot} />
           </span>
         </Link>
+        <Link className={cls(on(path.pulse))} to={path.pulse} {...railTip(rail, 'Pulse')}>
+          <Icon name="activity" />
+          <span className="nav-label">Pulse</span>
+        </Link>
         <Link className={cls(on(path.my))} to={path.my} {...railTip(rail, 'My issues')}>
           <Icon name="user-round" />
           <span className="nav-label">My issues</span>
@@ -303,6 +307,7 @@ export function Tabbar() {
   return (
     <nav className="tabbar" aria-label="Sections">
       {tab('inbox', inbox.to, 'inbox', 'Inbox', <Badge count={inbox.count} dot={inbox.dot} />, inbox.name)}
+      {tab('pulse', path.pulse, 'activity', 'Pulse')}
       {tab('my', path.my, 'user-round', 'My issues')}
       {tab('projects', path.projects, 'box', 'Projects')}
       <MoreTab on={current === 'more'} />

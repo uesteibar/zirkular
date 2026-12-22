@@ -7,6 +7,7 @@ describe('tabAt', () => {
     ['/home/decisions/r_1', 'inbox'],
     ['/home/inbox', 'inbox'],
     ['/home/inbox/ZIR-1', 'inbox'],
+    ['/home/pulse', 'pulse'],
     ['/home/my', 'my'],
     ['/home/projects', 'projects'],
     ['/home/all', 'projects'],

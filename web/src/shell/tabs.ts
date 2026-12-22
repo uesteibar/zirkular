@@ -1,12 +1,13 @@
 import { isAt, ROUTE } from './routes'
 
-export type Tab = 'inbox' | 'my' | 'projects' | 'more'
+export type Tab = 'inbox' | 'pulse' | 'my' | 'projects' | 'more'
 
 /** Where an issue opened from nowhere in particular is filed. */
 export const DEFAULT_TAB: Tab = 'projects'
 
 const TAB_ROUTES: [Tab, string[]][] = [
   ['inbox', [ROUTE.decisions, ROUTE.inbox]],
+  ['pulse', [ROUTE.pulse]],
   ['my', [ROUTE.my]],
   ['projects', [ROUTE.projects, ROUTE.project, ROUTE.all]],
   ['more', [ROUTE.members, ROUTE.member, ROUTE.settings]],

@@ -5,6 +5,7 @@ import { currentWorkspace } from './workspace'
 const PAGE = {
   decisions: 'decisions',
   inbox: 'inbox',
+  pulse: 'pulse',
   my: 'my',
   all: 'all',
   projects: 'projects',
@@ -25,6 +26,7 @@ export const ROUTE = {
   decisions: `${WORKSPACE}/${PAGE.decisions}`,
   decision: `${WORKSPACE}/${PAGE.decisions}/:id`,
   inbox: `${WORKSPACE}/${PAGE.inbox}`,
+  pulse: `${WORKSPACE}/${PAGE.pulse}`,
   my: `${WORKSPACE}/${PAGE.my}`,
   all: `${WORKSPACE}/${PAGE.all}`,
   projects: `${WORKSPACE}/${PAGE.projects}`,
@@ -51,6 +53,9 @@ const paths = (slug: () => string) => {
   return {
     decisions: (id?: string) => under(PAGE.decisions, id),
     inbox: (key?: string) => under(PAGE.inbox, key),
+    get pulse() {
+      return at(PAGE.pulse)
+    },
     get my() {
       return at(PAGE.my)
     },
@@ -105,6 +110,7 @@ export function redirectTo(pathname: string, mine: readonly string[], last: stri
 const KEPT: Record<string, string> = {
   [PAGE.decisions]: PAGE.decisions,
   [PAGE.inbox]: PAGE.inbox,
+  [PAGE.pulse]: PAGE.pulse,
   [PAGE.my]: PAGE.my,
   [PAGE.all]: PAGE.all,
   [PAGE.projects]: PAGE.projects,
