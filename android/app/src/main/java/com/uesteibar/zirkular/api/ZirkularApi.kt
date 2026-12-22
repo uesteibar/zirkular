@@ -389,8 +389,7 @@ class ZirkularApi(
     suspend fun updateMember(credentials: Credentials, id: String, patch: MemberPatch): ChangedMember =
         patchJsonSignedIn(credentials.account, "/api/members/${pathPart(id)}", patch.toJsonObject(), ChangedMember.serializer())
 
-    suspend fun revokeMember(credentials: Credentials, id: String): ChangedMember =
-        postEmptySignedIn(credentials, "/api/members/${pathPart(id)}/revoke", ChangedMember.serializer())
+
 
     suspend fun devices(credentials: Credentials): List<Device> =
         ZkJson.decodeFromString(

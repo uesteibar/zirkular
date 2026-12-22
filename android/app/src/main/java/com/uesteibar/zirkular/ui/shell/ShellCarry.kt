@@ -20,6 +20,9 @@ class ShellCarry(val toasts: ZkToastState, val writeScope: CoroutineScope) {
 
     /** The side of the Inbox last on screen. */
     var segment: InboxSegment = InboxSegment.Decisions
+
+    /** What to say when the next workspace opens, in place of where the phone is now. */
+    var arrival: String? = null
 }
 
 @Composable

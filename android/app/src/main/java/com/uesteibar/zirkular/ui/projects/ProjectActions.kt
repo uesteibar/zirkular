@@ -29,6 +29,7 @@ enum class ProjectMenuAction {
     NewEpic,
     Recurring,
     ArchivedEpics,
+    Transfer,
     Delete,
 }
 
@@ -53,7 +54,8 @@ data class EpicMenuEntry(
     val destructive: Boolean = false,
 )
 
-fun projectMenuEntries(replica: Replica, project: Project, me: Member?): List<ProjectMenuEntry> {
+/** [canTransfer]: there is another workspace to take a project to ([transferTargets]). */
+fun projectMenuEntries(replica: Replica, project: Project, me: Member?, canTransfer: Boolean = false): List<ProjectMenuEntry> {
     val personal = isPersonal(project)
     val archivedCount = archivedEpics(replica, project.id).size
     return buildList {
@@ -69,6 +71,9 @@ fun projectMenuEntries(replica: Replica, project: Project, me: Member?): List<Pr
         add(ProjectMenuEntry(ProjectMenuAction.Recurring, "Recurring (${projectRecurrences(replica, project.id).size})", requiresWrite = false))
         if (archivedCount > 0) {
             add(ProjectMenuEntry(ProjectMenuAction.ArchivedEpics, "Archived epics ($archivedCount)", requiresWrite = false))
+        }
+        if (!personal && canTransfer) {
+            add(ProjectMenuEntry(ProjectMenuAction.Transfer, "Transfer to workspace…", requiresWrite = true))
         }
         if (!personal) {
             add(ProjectMenuEntry(ProjectMenuAction.Delete, "Delete project…", requiresWrite = true, destructive = true))

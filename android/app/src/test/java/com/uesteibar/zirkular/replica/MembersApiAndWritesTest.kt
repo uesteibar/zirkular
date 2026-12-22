@@ -84,7 +84,6 @@ class MembersApiAndWritesTest {
     fun memberDeviceConnectAndInviteApiRoutesWork() = runTest {
         val memberJson = """{"member":{"id":"m_ada","kind":"human","name":"Ada","short":"Ada","avatar":"AD","avatar_image":null},"events":[]}"""
         reply(200, memberJson)
-        reply(200, """{"member":{"id":"a_bot","kind":"agent","name":"Bot","short":"Bot","avatar":"orbit","revoked_at":500},"events":[]}""")
         reply(200, """{"devices":[{"id":"d_1","name":"Pixel 8","platform":"android","created_at":10,"last_used_at":20,"current":true}]}""")
         reply(204, "")
         reply(201, """{"code":"ABC-123","expires_at":9999,"url":"zirkular://pair?server=http%3A%2F%2Flocal&code=ABC-123"}""")
@@ -92,7 +91,6 @@ class MembersApiAndWritesTest {
         reply(201, """{"url":"http://local/invite/tok","code":"tok","expires_at":7777}""")
 
         api.updateMember(creds, "m_ada", MemberPatch(avatarImage = SetTo(null)))
-        api.revokeMember(creds, "a_bot")
         val devs = api.devices(creds)
         api.revokeDevice(creds, "d_1")
         val pair = api.createPairingCode(creds)
@@ -105,9 +103,7 @@ class MembersApiAndWritesTest {
         assertTrue("avatar_image" in b1!!)
         assertEquals(JsonNull, b1["avatar_image"])
 
-        val (r2, _) = takeJson()
-        assertEquals("POST", r2.method)
-        assertEquals("/api/members/a_bot/revoke", r2.target)
+
 
         val (r3, _) = takeJson()
         assertEquals("GET", r3.method)
@@ -136,7 +132,7 @@ class MembersApiAndWritesTest {
     }
 
     @Test
-    fun setAvatarAndRevokeMemberApplyOptimisticOverlaysAndCommit() = runTest {
+    fun setAvatarAndRemoveMemberApplyOptimisticOverlaysAndCommit() = runTest {
         val initial = Replica(
             seq = 10,
             members = mapOf(ada.id to ada, bot.id to bot),
@@ -158,9 +154,9 @@ class MembersApiAndWritesTest {
 
         reply(
             200,
-            """{"member":{"id":"a_bot","kind":"agent","name":"Bot","short":"Bot","avatar":"orbit","revoked_at":200},"events":[{"seq":12,"at":200,"actor":"m_ada","kind":"member.revoked","payload":{"id":"a_bot"}}]}""",
+            """{"member":{"id":"a_bot","kind":"agent","name":"Bot","short":"Bot","avatar":"orbit","revoked_at":200},"events":[{"seq":12,"at":200,"actor":"m_ada","kind":"workspace.member_removed","payload":{"member":"a_bot"}}]}""",
         )
-        val res2 = writes.revokeMember(bot.id)
+        val res2 = writes.removeMember("home", bot.id)
         assertTrue(res2 is WriteResult.Ok)
         assertNotNull(store.state.value.view.members[bot.id]?.revokedAt)
     }

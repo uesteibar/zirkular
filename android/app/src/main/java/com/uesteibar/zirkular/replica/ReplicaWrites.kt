@@ -554,13 +554,13 @@ class ReplicaWrites(
         }
     }
 
-    /** Revokes an agent's token optimistically (`POST /api/members/{id}/revoke`). */
-    suspend fun revokeMember(memberId: String): WriteResult<Member> {
+    /** Takes a member out of the open [workspace] optimistically. */
+    suspend fun removeMember(workspace: String, memberId: String): WriteResult<Member> {
         val local = listOf(
-            localEvent(actorId(), Kind.MEMBER_REVOKED, null, buildJsonObject { put("id", memberId) }, store.now()),
+            localEvent(actorId(), Kind.WORKSPACE_MEMBER_REMOVED, null, buildJsonObject { put("member", memberId) }, store.now()),
         )
         return store.commit(local) { creds ->
-            val changed = api.revokeMember(creds, memberId)
+            val changed = api.removeFromWorkspace(creds, workspace, memberId)
             WrittenOutcome(changed.member, changed.events)
         }
     }

@@ -41,12 +41,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.WorkspaceWaiting
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.connect.ServerUrl
 import com.uesteibar.zirkular.debug.SyncDebugScreen
 import com.uesteibar.zirkular.gallery.ComponentsGallery
 import com.uesteibar.zirkular.replica.ConnectionState
+import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.isoDay
@@ -101,6 +103,8 @@ import com.uesteibar.zirkular.ui.issue.issueRoute
 import com.uesteibar.zirkular.ui.issue.ISSUE_ROUTE_PATTERN
 import com.uesteibar.zirkular.ui.issue.IssueNavTargets
 import com.uesteibar.zirkular.ui.issue.IssueScreen
+import com.uesteibar.zirkular.ui.projects.TransferSheet
+import com.uesteibar.zirkular.ui.projects.transferTargets
 import com.uesteibar.zirkular.ui.recurring.OPEN_LABEL
 import com.uesteibar.zirkular.ui.recurring.RecurrenceReads
 import com.uesteibar.zirkular.ui.recurring.recurringCreatedMessage
@@ -113,12 +117,17 @@ import com.uesteibar.zirkular.ui.recurring.recurringRoute
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.ui.workspaces.AlsoNewLine
+import com.uesteibar.zirkular.ui.workspaces.RemoveMemberSheet
 import com.uesteibar.zirkular.ui.workspaces.UnderWorkspacePill
+import com.uesteibar.zirkular.ui.workspaces.WORKSPACE_SETTINGS_ROUTE
 import com.uesteibar.zirkular.ui.workspaces.WaitingCount
 import com.uesteibar.zirkular.ui.workspaces.WaitingDot
+import com.uesteibar.zirkular.ui.workspaces.WorkspaceActions
+import com.uesteibar.zirkular.ui.workspaces.WorkspaceFormSheet
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicator
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceIndicatorSection
 import com.uesteibar.zirkular.ui.workspaces.WorkspacePill
+import com.uesteibar.zirkular.ui.workspaces.WorkspaceSettingsScreen
 import com.uesteibar.zirkular.ui.workspaces.WorkspaceSwitcher
 import com.uesteibar.zirkular.ui.workspaces.newsSegment
 import java.time.LocalDate
@@ -129,6 +138,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 private val ISSUE_TOAST_CLEARANCE = 84.dp
+private const val MEMBER_ROUTE = "member/{id}"
 
 /** The signed-in app: pages under the floating pill, the search button and the pill's menu. */
 @Composable
@@ -141,6 +151,7 @@ fun Shell(
     onPickIndicator: (WorkspaceIndicator) -> Unit,
     replica: ReplicaStore,
     writes: ReplicaWrites,
+    workspaceActions: WorkspaceActions,
     api: ZirkularApi,
     onRefreshSession: () -> Unit,
     onSignOut: () -> Unit,
@@ -157,7 +168,7 @@ fun Shell(
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val place = Place.of(route) ?: when {
-        route?.startsWith("member/") == true -> Place.Members
+        route?.startsWith("member/") == true || route == WORKSPACE_SETTINGS_ROUTE -> Place.Members
         route?.startsWith("project/") == true -> Place.Projects
         else -> Place.start
     }
@@ -171,6 +182,9 @@ fun Shell(
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
     var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
     var switcherOpen by rememberSaveable { mutableStateOf(false) }
+    var newWorkspaceOpen by rememberSaveable { mutableStateOf(false) }
+    var transferring by remember { mutableStateOf<Project?>(null) }
+    var removing by remember { mutableStateOf<Member?>(null) }
     val toastState = carry.toasts
     val recurrenceReads = remember(api, session.credentials) { RecurrenceReads(api, session.credentials) }
     val ctxMenuState = rememberIssueContextMenuState()
@@ -218,7 +232,7 @@ fun Shell(
                 recentItems.recordProject(pid)
                 searchContext = SearchContext(projectId = pid.takeIf { it != ALL_SCOPE })
             }
-            "member/{id}" -> {
+            MEMBER_ROUTE -> {
                 val mid = entry?.arguments?.getString("id").orEmpty()
                 recentItems.recordMember(mid)
                 searchContext = SearchContext()
@@ -282,6 +296,8 @@ fun Shell(
         listsUi.selectDailyDay(MY_SCOPE, today)
         if (screen == ShellLink.NewIssueToday) newIssue = NewIssueOrigin(onMyIssues = true, dueDate = isoDay(today))
     }
+    val onTransferProject = { id: String -> transferring = replicaState.view.projects[id] }
+        .takeIf { transferTargets(session.workspaces, session.workspace).isNotEmpty() }
     LaunchedEffect(openLink) {
         when (val target = (openLink ?: return@LaunchedEffect).target) {
             is LinkTarget.Issue -> open(issueRoute(target.key))
@@ -468,6 +484,7 @@ fun Shell(
                                     onOpenProjectAgents = { id -> nav.navigate("project/$id/agents") },
                                     onOpenArchivedEpics = { id -> nav.navigate("project/$id/archived") },
                                     onOpenRecurring = { id -> nav.navigate(recurringListRoute(id)) },
+                                    onTransferProject = onTransferProject,
                                 )
                                 Place.Search -> SearchScreen(
                                     meId = session.member.id,
@@ -516,7 +533,6 @@ fun Shell(
                                     onBack = { nav.popBackStack() },
                                     onOpenIssue = { key -> nav.navigate("issue/$key") },
                                     onOpenRequest = { id -> nav.navigate("request/$id") },
-                                    onRevoked = {},
                                     onProfileUpdated = onRefreshSession,
                                     onSignOut = onSignOut,
                                     onToast = ::showToast,
@@ -551,7 +567,7 @@ fun Shell(
                         }
                     }
                     composable(
-                        route = "member/{id}",
+                        route = MEMBER_ROUTE,
                         arguments = listOf(navArgument("id") { type = NavType.StringType }),
                     ) { backStackEntry ->
                         val id = backStackEntry.arguments?.getString("id").orEmpty()
@@ -566,13 +582,24 @@ fun Shell(
                             onBack = { nav.popBackStack() },
                             onOpenIssue = { key -> nav.navigate("issue/$key") },
                             onOpenRequest = { reqId -> nav.navigate("request/$reqId") },
-                            onRevoked = { m ->
-                                nav.popBackStack()
-                                showToast("${m.short} is signed out")
-                            },
                             onProfileUpdated = onRefreshSession,
                             onSignOut = onSignOut,
                             onToast = ::showToast,
+                            workspace = session.workspace?.name.orEmpty(),
+                            onRemove = { m: Member -> removing = m }.takeIf { session.workspace?.isOwned == true },
+                        )
+                    }
+                    composable(WORKSPACE_SETTINGS_ROUTE) {
+                        WorkspaceSettingsScreen(
+                            workspace = session.workspace ?: return@composable,
+                            host = ServerUrl.display(session.server),
+                            meId = session.member.id,
+                            replica = replica,
+                            actions = workspaceActions,
+                            writeScope = scope,
+                            onRemove = { removing = it },
+                            onToast = { showToast(it) },
+                            onBack = { nav.popBackStack() },
                         )
                     }
                     composable(
@@ -601,6 +628,7 @@ fun Shell(
                             onOpenRecurring = { pid -> nav.navigate(recurringListRoute(pid)) },
                             occurrences = recurrenceReads::occurrences,
                             onOpenRecurrence = { pid, rid -> nav.navigate(recurringRoute(pid, rid)) },
+                            onTransferProject = onTransferProject,
                             onProjectDeleted = {
                                 if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
                                     nav.goTo(Place.Projects)
@@ -649,6 +677,7 @@ fun Shell(
                             onOpenRecurring = { pid -> nav.navigate(recurringListRoute(pid)) },
                             occurrences = recurrenceReads::occurrences,
                             onOpenRecurrence = { pid, rid -> nav.navigate(recurringRoute(pid, rid)) },
+                            onTransferProject = onTransferProject,
                             onProjectDeleted = {
                                 if (!nav.popBackStack(Place.Projects.route, inclusive = false)) {
                                     nav.goTo(Place.Projects)
@@ -817,7 +846,45 @@ fun Shell(
                 switcherOpen = false
                 if (it.id != session.workspace?.id) onOpenWorkspace(it.slug)
             },
+            onSettings = {
+                switcherOpen = false
+                nav.navigate(WORKSPACE_SETTINGS_ROUTE) { launchSingleTop = true }
+            },
+            onCreate = {
+                switcherOpen = false
+                newWorkspaceOpen = true
+            },
             onDismiss = { switcherOpen = false },
+        )
+        WorkspaceFormSheet(
+            visible = newWorkspaceOpen,
+            editing = null,
+            host = ServerUrl.display(session.server),
+            writeRefusedReason = replicaState.writeRefusedReason,
+            scope = scope,
+            onSubmit = workspaceActions::create,
+            onDismiss = { newWorkspaceOpen = false },
+        )
+        TransferSheet(
+            project = transferring,
+            workspaces = session.workspaces,
+            open = session.workspace,
+            view = replicaState.view,
+            actions = workspaceActions,
+            scope = scope,
+            onDismiss = { transferring = null },
+        )
+        RemoveMemberSheet(
+            member = removing,
+            meId = session.member.id,
+            workspace = session.workspace,
+            actions = workspaceActions,
+            scope = scope,
+            onRemoved = {
+                removing = null
+                if (route == MEMBER_ROUTE) nav.popBackStack()
+            },
+            onDismiss = { removing = null },
         )
         NewIssueSheet(
             origin = newIssue,

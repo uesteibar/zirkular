@@ -1,0 +1,87 @@
+package com.uesteibar.zirkular.ui.workspaces
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.connect.ServerUrl
+import com.uesteibar.zirkular.session.StoredSession
+import com.uesteibar.zirkular.ui.components.ZkButton
+import com.uesteibar.zirkular.ui.components.ZkButtonKind
+import com.uesteibar.zirkular.ui.components.ZkEmptyState
+import com.uesteibar.zirkular.ui.components.ZkSpinner
+import com.uesteibar.zirkular.ui.components.ZkToastHost
+import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.shell.ShellCarry
+
+private enum class Answer { Waiting, None, Unreachable }
+
+/**
+ * The app for someone in no workspace: they left or deleted the last one. A session from before
+ * workspaces looks the same until the server is asked, so it is asked first.
+ */
+@Composable
+fun NoWorkspacePage(
+    session: StoredSession,
+    carry: ShellCarry,
+    actions: WorkspaceActions,
+    /** False when the server does not answer. */
+    onRefresh: suspend () -> Boolean,
+    onSignOut: () -> Unit,
+) {
+    var tries by remember { mutableIntStateOf(0) }
+    var answer by remember(tries) { mutableStateOf(Answer.Waiting) }
+    var creating by remember { mutableStateOf(false) }
+    LaunchedEffect(tries) { answer = if (onRefresh()) Answer.None else Answer.Unreachable }
+    val server = ServerUrl.display(session.server)
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (answer == Answer.Waiting) {
+            ZkSpinner()
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (answer == Answer.None) {
+                    ZkEmptyState(
+                        icon = ZkIcons.Box,
+                        title = "You are in no workspace",
+                        message = "Create one, or ask someone for an invite link.",
+                        actionLabel = "Create a workspace",
+                        onAction = { creating = true },
+                    )
+                } else {
+                    ZkEmptyState(
+                        icon = ZkIcons.WifiOff,
+                        title = "Cannot reach $server",
+                        message = "Your workspaces are not known on this phone yet.",
+                        actionLabel = "Try again",
+                        onAction = { tries++ },
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                ZkButton("Sign out", onClick = onSignOut, kind = ZkButtonKind.Text)
+            }
+        }
+        ZkToastHost(carry.toasts, Modifier.align(Alignment.BottomCenter).navigationBarsPadding(), bottomPadding = 16.dp)
+        WorkspaceFormSheet(
+            visible = creating,
+            editing = null,
+            host = server,
+            writeRefusedReason = null,
+            scope = carry.writeScope,
+            onSubmit = actions::create,
+            onDismiss = { creating = false },
+        )
+    }
+}

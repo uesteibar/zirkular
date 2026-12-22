@@ -60,6 +60,16 @@ class ProjectActionsLogicTest {
     }
 
     @Test
+    fun sharedProjectOffersTransferOnlyWhenThereIsSomewhereToTakeIt() {
+        fun actions(project: Project, canTransfer: Boolean) =
+            projectMenuEntries(Replica(), project, human, canTransfer).map { it.action }
+
+        assertEquals(listOf(ProjectMenuAction.Transfer, ProjectMenuAction.Delete), actions(shared, canTransfer = true).takeLast(2))
+        assertFalse(ProjectMenuAction.Transfer in actions(shared, canTransfer = false))
+        assertFalse(ProjectMenuAction.Transfer in actions(personal, canTransfer = true))
+    }
+
+    @Test
     fun personalProjectMenuOmitsChangeIconAndDelete() {
         val replica = Replica(
             members = mapOf(human.id to human),

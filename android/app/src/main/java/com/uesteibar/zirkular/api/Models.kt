@@ -27,6 +27,7 @@ data class Member(
     val isAgent: Boolean get() = kind == KIND_AGENT
 
     companion object {
+        const val KIND_HUMAN = "human"
         const val KIND_AGENT = "agent"
     }
 }

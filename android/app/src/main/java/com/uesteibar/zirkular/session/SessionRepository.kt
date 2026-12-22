@@ -65,12 +65,13 @@ class SessionRepository(
 
     /**
      * Fetches `GET /api/me` again; a server that is away keeps what is already known. When the
-     * open workspace is gone, the one used before it opens.
+     * open workspace is gone, the one used before it opens. False when the server did not answer.
      */
-    suspend fun refresh() {
-        val credentials = credentials() ?: return
-        val me = runCatching { api.me(credentials) }.getOrNull() ?: return
+    suspend fun refresh(): Boolean {
+        val credentials = credentials() ?: return false
+        val me = runCatching { api.me(credentials) }.getOrNull() ?: return false
         change(credentials) { it.copy(member = me.member).inWorkspaces(me.workspaces) }
+        return true
     }
 
     /**

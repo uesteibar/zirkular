@@ -18,13 +18,16 @@ import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.ui.components.ZkOverlayHost
-import com.uesteibar.zirkular.ui.components.ZkToastState
+
 import com.uesteibar.zirkular.ui.connect.ConnectScreen
 import com.uesteibar.zirkular.ui.shell.PairLinkSheet
 import com.uesteibar.zirkular.ui.shell.PairLinkViewModel
 import com.uesteibar.zirkular.ui.shell.Shell
+import com.uesteibar.zirkular.ui.shell.ShellCarry
 import com.uesteibar.zirkular.ui.shell.rememberShellCarry
 import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.workspaces.NoWorkspacePage
+import com.uesteibar.zirkular.ui.workspaces.WorkspaceActions
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -60,9 +63,18 @@ fun AppRoot(app: ZirkularApp) {
                     key(s.session.token) {
                         val carry = rememberShellCarry()
                         val workspace = s.session.workspace
-                        SwitchedToast(workspace, carry.toasts)
+                        val actions = remember(carry) { WorkspaceActions(app.workspaceWrites, app.writes, carry, app.links::open) }
+                        SwitchedToast(workspace, carry)
                         // So does another workspace, once the replica is its own.
-                        if (replicaKey == s.session.replicaKey) key(workspace?.id) {
+                        if (workspace == null) {
+                            NoWorkspacePage(
+                                session = s.session,
+                                carry = carry,
+                                actions = actions,
+                                onRefresh = app.sessions::refresh,
+                                onSignOut = { app.scope.launch { app.sessions.signOut() } },
+                            )
+                        } else if (replicaKey == s.session.replicaKey) key(workspace.id) {
                             Shell(
                                 session = s.session,
                                 carry = carry,
@@ -72,6 +84,7 @@ fun AppRoot(app: ZirkularApp) {
                                 onPickIndicator = app::persistWorkspaceIndicator,
                                 replica = app.replica,
                                 writes = app.writes,
+                                workspaceActions = actions,
                                 api = app.sessions.api,
                                 savedLayouts = app.savedLayouts,
                                 onPersistLayout = app::persistLayout,
@@ -93,14 +106,20 @@ fun AppRoot(app: ZirkularApp) {
     }
 }
 
-/** Says where the phone is now, whatever switched it; an Undo on screen stays instead. */
+/** Says where the phone is now, or what took it there; an Undo on screen stays instead. */
 @Composable
-private fun SwitchedToast(workspace: Workspace?, toasts: ZkToastState) {
+private fun SwitchedToast(workspace: Workspace?, carry: ShellCarry) {
     var last by remember { mutableStateOf(workspace) }
     LaunchedEffect(workspace?.id) {
         val left = last
         last = workspace
-        if (left == null || workspace == null || left.id == workspace.id) return@LaunchedEffect
-        if (toasts.current?.actionLabel == null) toasts.show("Switched to ${workspace.name}")
+        if (left?.id == workspace?.id) return@LaunchedEffect
+        val arrival = carry.arrival
+        carry.arrival = null
+        when {
+            arrival != null -> carry.toasts.show(arrival)
+            left == null || workspace == null -> Unit
+            carry.toasts.current?.actionLabel == null -> carry.toasts.show("Switched to ${workspace.name}")
+        }
     }
 }

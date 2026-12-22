@@ -1,0 +1,76 @@
+package com.uesteibar.zirkular.ui.workspaces
+
+import com.uesteibar.zirkular.api.Member
+import com.uesteibar.zirkular.api.Workspace
+import com.uesteibar.zirkular.replica.Project
+import com.uesteibar.zirkular.replica.ReplicaWrites
+import com.uesteibar.zirkular.replica.WriteResult
+import com.uesteibar.zirkular.session.WorkspaceWrites
+import com.uesteibar.zirkular.ui.shell.AppLink
+import com.uesteibar.zirkular.ui.shell.LinkTarget
+import com.uesteibar.zirkular.ui.shell.Place
+import com.uesteibar.zirkular.ui.shell.ShellCarry
+import kotlinx.coroutines.launch
+
+/**
+ * What the workspace sheets do. Each call answers null once it is done, with the phone maybe in another
+ * workspace by then, or the server's refusal, which the sheet that asked shows.
+ */
+class WorkspaceActions(
+    private val writes: WorkspaceWrites,
+    private val replicaWrites: ReplicaWrites,
+    private val carry: ShellCarry,
+    private val openLink: (AppLink) -> Unit,
+) {
+    suspend fun create(name: String, slug: String): String? {
+        val left = carry.place
+        carry.place = Place.Projects
+        return arriving("$name created") { writes.create(name, slug) }.also { if (it != null) carry.place = left }
+    }
+
+    suspend fun save(workspace: Workspace, name: String, slug: String): String? =
+        writes.update(workspace.slug, name, slug).refusal() ?: said("Workspace saved")
+
+    suspend fun setRole(workspace: Workspace, member: Member, role: String): String? =
+        writes.setRole(workspace.slug, member.id, role).refusal()
+
+    suspend fun delete(workspace: Workspace): String? {
+        writes.delete(workspace.slug).refusal()?.let { return it }
+        carry.toasts.showUndo("${workspace.name} deleted") {
+            carry.writeScope.launch {
+                val refusal = arriving("${workspace.name} restored") { writes.restore(workspace.slug) }
+                if (refusal != null) carry.toasts.show(refusal)
+            }
+        }
+        return null
+    }
+
+    suspend fun remove(workspace: Workspace, member: Member): String? =
+        replicaWrites.removeMember(workspace.slug, member.id).refusal() ?: said("${member.short} removed")
+
+    suspend fun leave(workspace: Workspace, me: Member): String? =
+        arriving("You left ${workspace.name}") { writes.remove(workspace.slug, me.id) }
+
+    /** Takes the project to [to], and the reader after it. */
+    suspend fun transfer(project: Project, to: Workspace): String? {
+        writes.transfer(project.id, to.slug).refusal()?.let { return it }
+        carry.arrival = "${project.key} is in ${to.name} now"
+        openLink(AppLink(to.slug, LinkTarget.Project(project.id)))
+        return null
+    }
+
+    suspend fun membersOf(workspace: Workspace): WriteResult<List<Member>> = writes.membersOf(workspace.slug)
+
+    /** Runs a write that ends in another workspace, which says [words] when it opens. */
+    private suspend fun arriving(words: String, write: suspend () -> WriteResult<*>): String? {
+        carry.arrival = words
+        return write().refusal().also { if (it != null) carry.arrival = null }
+    }
+
+    private fun said(words: String): String? {
+        carry.toasts.show(words)
+        return null
+    }
+
+    private fun WriteResult<*>.refusal(): String? = (this as? WriteResult.Refused)?.message
+}

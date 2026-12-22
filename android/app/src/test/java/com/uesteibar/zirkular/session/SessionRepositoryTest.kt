@@ -19,6 +19,7 @@ import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -257,6 +258,21 @@ class SessionRepositoryTest {
         reply(200, member("Ada", "work", "home", "club"))
         repo.refresh()
         assertEquals("club", repo.credentials()?.workspace)
+    }
+
+    @Test
+    fun `a refresh tells a member in no workspace from a server that does not answer`() = runBlocking {
+        replyConnected("zkd_a", "work")
+        val repo = repository()
+        repo.pair(base, code = "ONE")
+
+        reply(500, """{"error":{"code":"internal","message":"busy"}}""")
+        assertFalse(repo.refresh())
+        assertEquals("work", repo.credentials()?.workspace)
+
+        reply(200, member("Ada"))
+        assertTrue(repo.refresh())
+        assertNull(repo.credentials()?.workspace)
     }
 
     @Test

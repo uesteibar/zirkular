@@ -32,10 +32,13 @@ import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.ui.theme.ZkLift
 import com.uesteibar.zirkular.ui.theme.zkFloating
 
+private const val MESSAGE_LINES = 6
+
 /**
  * A small card at the bottom of the screen that asks one thing: [title], an optional
  * [message], then [dismissLabel] beside [confirmLabel] (ink). Without [confirmLabel] it only
- * tells something, with one button. A tap on the scrim or back dismisses, unless [busy].
+ * tells something, with one button. [warnings] say what the reader loses, and [problem] why the
+ * last try did not work. A tap on the scrim or back dismisses, unless [busy].
  */
 @Composable
 fun ZkConfirmSheet(
@@ -48,6 +51,9 @@ fun ZkConfirmSheet(
     onConfirm: () -> Unit = {},
     dismissLabel: String = "Cancel",
     busy: Boolean = false,
+    warnings: List<String> = emptyList(),
+    problem: String? = null,
+    enabled: Boolean = true,
 ) {
     val dismiss = { if (!busy) onDismiss() }
     ZkOverlay(visible, dismiss) { transition ->
@@ -81,13 +87,17 @@ fun ZkConfirmSheet(
                 ZkText(title, style = Zk.type.heading, maxLines = 3)
                 if (message != null) {
                     Spacer(Modifier.height(6.dp))
-                    ZkText(message, style = Zk.type.secondary, color = c.t3, maxLines = 4)
+                    ZkText(message, style = Zk.type.secondary, color = c.t3, maxLines = MESSAGE_LINES)
+                }
+                (warnings + listOfNotNull(problem)).forEach {
+                    Spacer(Modifier.height(10.dp))
+                    ZkText(it, style = Zk.type.secondary, maxLines = MESSAGE_LINES)
                 }
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ZkButton(dismissLabel, onClick = dismiss, modifier = Modifier.weight(1f), kind = ZkButtonKind.Secondary, enabled = !busy)
                     if (confirmLabel != null) {
-                        ZkButton(confirmLabel, onClick = onConfirm, modifier = Modifier.weight(1f), busy = busy)
+                        ZkButton(confirmLabel, onClick = onConfirm, modifier = Modifier.weight(1f), enabled = enabled, busy = busy)
                     }
                 }
             }

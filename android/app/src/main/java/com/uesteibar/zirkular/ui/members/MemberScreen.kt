@@ -96,10 +96,13 @@ fun MemberScreen(
     onBack: () -> Unit,
     onOpenIssue: (String) -> Unit,
     onOpenRequest: (String) -> Unit,
-    onRevoked: (Member) -> Unit,
     onProfileUpdated: () -> Unit,
     onSignOut: () -> Unit,
     onToast: (String, (() -> Unit)?) -> Unit,
+    /** The name of the open workspace. */
+    workspace: String = "",
+    /** Asks before someone else is taken out of the workspace. Null when the reader cannot do it. */
+    onRemove: ((Member) -> Unit)? = null,
     /** On your own page: what this phone alone keeps. */
     phoneSettings: (@Composable () -> Unit)? = null,
 ) {
@@ -118,8 +121,7 @@ fun MemberScreen(
     var avatarBusy by remember { mutableStateOf(false) }
     var connectPhoneOpen by rememberSaveable { mutableStateOf(false) }
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
-    var revokeAgentConfirm by remember(memberId) { mutableStateOf(false) }
-    var revokeAgentBusy by remember(memberId) { mutableStateOf(false) }
+
 
     // Devices state (only loaded on own profile; not held in the replica).
     var devices by remember(memberId) { mutableStateOf<List<Device>?>(null) }
@@ -147,7 +149,8 @@ fun MemberScreen(
 
     val isAgent = member?.isAgent == true
     val isRevoked = (member?.revokedAt ?: 0L) != 0L
-    val showOverflow = member != null && (isMe || (isAgent && !isRevoked))
+    val remove = onRemove.takeIf { !isMe && !isRevoked }
+    val showOverflow = member != null && (isMe || remove != null || (isAgent && !isRevoked))
 
     Column(Modifier.fillMaxSize().background(Zk.colors.bg)) {
         Box(Modifier.fillMaxWidth()) {
@@ -196,20 +199,18 @@ fun MemberScreen(
                                     onToast(if (ok) "${target.id} copied" else "Copy failed", null)
                                 },
                             )
-                            ZkPopoverDivider()
-                            ZkPopoverItem(
-                                label = "Revoke token",
-                                icon = ZkIcons.KeyRound,
-                                strong = true,
-                                onClick = {
-                                    moreOpen = false
-                                    revokeAgentConfirm = true
-                                    scope.launch {
-                                        val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                                        listState.animateScrollToItem(lastIdx)
-                                    }
-                                },
-                            )
+                            if (remove != null) {
+                                ZkPopoverDivider()
+                                ZkPopoverItem(
+                                    label = "Remove from $workspace…",
+                                    icon = ZkIcons.UserRoundX,
+                                    strong = true,
+                                    onClick = {
+                                        moreOpen = false
+                                        remove(target)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -413,39 +414,18 @@ fun MemberScreen(
                         }
                     }
 
-                    // Agent: Token revocation zone
-                    if (isAgent && !isRevoked) {
-                        item(key = "token-zone") {
+                    if (remove != null) {
+                        item(key = "remove-zone") {
                             ZoneBlock(
-                                title = "Token",
-                                description = "Revoking signs ${member.short} out. Its issues and history stay.",
+                                title = "Remove from $workspace",
+                                description = "Issues here are unassigned. Comments and history stay.",
                             ) {
-                                if (writeRefused != null) {
-                                    ZkWriteDisabledNote(writeRefused, Modifier.padding(bottom = 10.dp))
-                                }
-                                InlineRevokeConfirm(
-                                    triggerLabel = "Revoke token",
-                                    triggerIcon = ZkIcons.KeyRound,
-                                    confirming = revokeAgentConfirm,
-                                    onConfirmingChange = { revokeAgentConfirm = it },
-                                    enabled = writeRefused == null && !revokeAgentBusy,
-                                    busy = revokeAgentBusy,
-                                    onConfirm = {
-                                        revokeAgentBusy = true
-                                        scope.launch {
-                                            when (val res = writes.revokeMember(member.id)) {
-                                                is WriteResult.Ok -> {
-                                                    revokeAgentBusy = false
-                                                    onRevoked(member)
-                                                }
-                                                is WriteResult.Refused -> {
-                                                    revokeAgentBusy = false
-                                                    revokeAgentConfirm = false
-                                                    onToast(res.message, null)
-                                                }
-                                            }
-                                        }
-                                    },
+                                ZkWriteDisabledNote(writeRefused, Modifier.padding(bottom = 10.dp))
+                                PillActionButton(
+                                    label = "Remove…",
+                                    icon = ZkIcons.UserRoundX,
+                                    enabled = writeRefused == null,
+                                    onClick = { remove(member) },
                                 )
                             }
                         }
@@ -587,7 +567,7 @@ private fun MemberHero(
                 )
                 val revokedAt = member.revokedAt
                 if (revokedAt != null && revokedAt > 0L) {
-                    MetaTag(icon = ZkIcons.KeyRound, label = "Token revoked ${relShort(revokedAt, now)}")
+                    MetaTag(icon = ZkIcons.UserRoundX, label = "Removed ${relShort(revokedAt, now)}")
                 } else if (member.createdAt > 0L) {
                     MetaTag(icon = null, label = "Joined ${relShort(member.createdAt, now)}")
                 }
@@ -730,8 +710,9 @@ private fun DeviceRow(
     }
 }
 
+/** A choice at the end of a page that is hard to take back, under a line. */
 @Composable
-private fun ZoneBlock(
+internal fun ZoneBlock(
     title: String,
     description: String,
     content: @Composable () -> Unit,

@@ -76,9 +76,10 @@ fun ProjectMenuPopover(
     project: Project,
     me: Member?,
     writeRefusedReason: String?,
+    canTransfer: Boolean,
     onAction: (ProjectMenuAction) -> Unit,
 ) {
-    val entries = remember(replica, project, me) { projectMenuEntries(replica, project, me) }
+    val entries = remember(replica, project, me, canTransfer) { projectMenuEntries(replica, project, me, canTransfer) }
     val canWrite = writeRefusedReason == null
     ZkPopoverMenu(expanded = expanded, onDismiss = onDismiss) {
         if (writeRefusedReason != null) {
@@ -296,6 +297,7 @@ private fun projectMenuIcon(action: ProjectMenuAction): ImageVector = when (acti
     ProjectMenuAction.NewEpic -> ZkIcons.Layers
     ProjectMenuAction.Recurring -> ZkIcons.Repeat
     ProjectMenuAction.ArchivedEpics -> ZkIcons.Archive
+    ProjectMenuAction.Transfer -> ZkIcons.ArrowRight
     ProjectMenuAction.Delete -> ZkIcons.Trash2
 }
 
@@ -323,6 +325,7 @@ fun ProjectPageMenu(
     onOpenProjectAgents: (String) -> Unit,
     onOpenArchivedEpics: (String) -> Unit,
     onOpenRecurring: (String) -> Unit,
+    onTransferProject: ((String) -> Unit)?,
     onLeaveEpic: () -> Unit,
 ) {
     if (epic != null) {
@@ -343,8 +346,11 @@ fun ProjectPageMenu(
             project = project,
             me = me,
             writeRefusedReason = writeRefusedReason,
+            canTransfer = onTransferProject != null,
             onAction = { action ->
-                handleProjectMenuAction(action, project, mgmt, onOpenProjectAgents, onOpenArchivedEpics, onOpenRecurring)
+                handleProjectMenuAction(
+                    action, project, mgmt, onOpenProjectAgents, onOpenArchivedEpics, onOpenRecurring, onTransferProject,
+                )
             },
         )
     }

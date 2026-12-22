@@ -81,6 +81,8 @@ fun ProjectsScreen(
     onOpenProjectAgents: (String) -> Unit,
     onOpenArchivedEpics: (String) -> Unit,
     onOpenRecurring: (String) -> Unit = {},
+    /** Null while there is no other workspace to take a project to. */
+    onTransferProject: ((String) -> Unit)? = null,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val localScope = rememberCoroutineScope()
@@ -151,6 +153,7 @@ fun ProjectsScreen(
                         onDismissMenu = { openProjectMenuId = null },
                         onOpenEpicMenu = { openEpicMenuId = it },
                         onDismissEpicMenu = { openEpicMenuId = null },
+                        canTransfer = onTransferProject != null,
                         onOpenProject = { onOpenProject(personal.id) },
                         onOpenEpic = { epicId -> onOpenEpic(personal.id, epicId) },
                         onProjectAction = { action ->
@@ -161,6 +164,7 @@ fun ProjectsScreen(
                                 onOpenProjectAgents = onOpenProjectAgents,
                                 onOpenArchivedEpics = onOpenArchivedEpics,
                                 onOpenRecurring = onOpenRecurring,
+                                onTransferProject = onTransferProject,
                             )
                         },
                         onEpicAction = { epic, action ->
@@ -200,6 +204,7 @@ fun ProjectsScreen(
                             onDismissMenu = { openProjectMenuId = null },
                             onOpenEpicMenu = { openEpicMenuId = it },
                             onDismissEpicMenu = { openEpicMenuId = null },
+                            canTransfer = onTransferProject != null,
                             onOpenProject = { onOpenProject(project.id) },
                             onOpenEpic = { epicId -> onOpenEpic(project.id, epicId) },
                             onProjectAction = { action ->
@@ -210,6 +215,7 @@ fun ProjectsScreen(
                                     onOpenProjectAgents = onOpenProjectAgents,
                                     onOpenArchivedEpics = onOpenArchivedEpics,
                                     onOpenRecurring = onOpenRecurring,
+                                    onTransferProject = onTransferProject,
                                 )
                             },
                             onEpicAction = { epic, action ->
@@ -287,6 +293,7 @@ private fun LazyListScope.projectBlock(
     onDismissMenu: () -> Unit,
     onOpenEpicMenu: (String) -> Unit,
     onDismissEpicMenu: () -> Unit,
+    canTransfer: Boolean,
     onOpenProject: () -> Unit,
     onOpenEpic: (String) -> Unit,
     onProjectAction: (ProjectMenuAction) -> Unit,
@@ -306,6 +313,7 @@ private fun LazyListScope.projectBlock(
             writeRefused = writeRefused,
             onClick = onOpenProject,
             onOpenMenu = onOpenMenu,
+            canTransfer = canTransfer,
             onDismissMenu = onDismissMenu,
             onAction = onProjectAction,
         )
@@ -343,6 +351,7 @@ private fun ProjectListRow(
     me: Member?,
     writeRefused: String?,
     onClick: () -> Unit,
+    canTransfer: Boolean,
     onOpenMenu: () -> Unit,
     onDismissMenu: () -> Unit,
     onAction: (ProjectMenuAction) -> Unit,
@@ -392,6 +401,7 @@ private fun ProjectListRow(
                 project = project,
                 me = me,
                 writeRefusedReason = writeRefused,
+                canTransfer = canTransfer,
                 onAction = onAction,
             )
         }
@@ -462,6 +472,7 @@ internal fun handleProjectMenuAction(
     onOpenProjectAgents: (String) -> Unit,
     onOpenArchivedEpics: (String) -> Unit,
     onOpenRecurring: (String) -> Unit,
+    onTransferProject: ((String) -> Unit)?,
 ) {
     when (action) {
         ProjectMenuAction.Rename -> mgmt.renamingProjectId = project.id
@@ -470,6 +481,7 @@ internal fun handleProjectMenuAction(
         ProjectMenuAction.NewEpic -> mgmt.creatingEpicProjectId = project.id
         ProjectMenuAction.Recurring -> onOpenRecurring(project.id)
         ProjectMenuAction.ArchivedEpics -> onOpenArchivedEpics(project.id)
+        ProjectMenuAction.Transfer -> onTransferProject?.invoke(project.id)
         ProjectMenuAction.Delete -> mgmt.deletingProjectId = project.id
     }
 }

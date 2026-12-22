@@ -23,6 +23,7 @@ import com.uesteibar.zirkular.session.SessionRepository
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.session.SessionStore
 import com.uesteibar.zirkular.session.WaitingStore
+import com.uesteibar.zirkular.session.WorkspaceWrites
 import com.uesteibar.zirkular.session.layoutPrefKey
 import com.uesteibar.zirkular.session.sanitizeLayoutForPage
 import com.uesteibar.zirkular.shortcuts.ShortcutPublisher
@@ -82,6 +83,8 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     private val accountChanges = Channel<Unit>(Channel.CONFLATED)
 
     val writes: ReplicaWrites by lazy { ReplicaWrites(replica, sessions.api, waiting) }
+
+    val workspaceWrites: WorkspaceWrites by lazy { WorkspaceWrites(sessions) }
 
     /** How much waits in each workspace: the switcher and its indicator read it. */
     val waiting: WaitingStore by lazy { WaitingStore(sessions.api::workspacesWaiting, scope) }

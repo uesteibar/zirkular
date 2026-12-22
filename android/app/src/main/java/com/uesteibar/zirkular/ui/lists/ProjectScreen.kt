@@ -120,6 +120,7 @@ fun ProjectScreen(
     onOpenProjectAgents: (String) -> Unit = {},
     onOpenArchivedEpics: (String) -> Unit = {},
     onOpenRecurring: (String) -> Unit = {},
+    onTransferProject: ((String) -> Unit)? = null,
     onProjectDeleted: () -> Unit = onBack,
     highlightedIssueKey: String? = null,
     onIssueLongPress: ((CtxMenuAnchor) -> Unit)? = null,
@@ -235,6 +236,7 @@ fun ProjectScreen(
                     onOpenProjectAgents = onOpenProjectAgents,
                     onOpenArchivedEpics = onOpenArchivedEpics,
                     onOpenRecurring = onOpenRecurring,
+                    onTransferProject = onTransferProject,
                     onLeaveEpic = { onSelectEpic(null) },
                 )
             }
