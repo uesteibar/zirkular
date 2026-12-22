@@ -22,6 +22,7 @@ export type Change =
   | { t: 'claimed'; session: string; label: string | null }
   | { t: 'released' }
   | { t: 'restored' }
+  | { t: 'moveUndone' }
   | { t: 'reopened'; requestId: string }
   | { t: 'file'; id: string; name: string; how: 'added' | 'removed' | 'restored' }
 
@@ -111,6 +112,8 @@ export function activityItems(
   const claims = history.filter((e) => e.kind === KIND.issueClaimed || e.kind === KIND.issueReleased)
   // A comment shows the files it carries, so their arrival is not told twice.
   const inComments = new Set(history.flatMap((e) => (e.kind === KIND.commentCreated && Array.isArray(e.payload.attachments) ? (e.payload.attachments as string[]) : [])))
+  // A move takes the old issue away as a delete does, so its Undo arrives as a restore.
+  let movedAway = false
   const items = history.flatMap((ev): ActivityItem[] => {
     switch (ev.kind) {
       case KIND.fileAdded:
@@ -144,8 +147,11 @@ export function activityItems(
         return [{ kind: 'line', ev, change: { t: 'resumed' } }]
       case KIND.issueMoved:
         return [{ kind: 'line', ev, change: { t: 'moved', from: ev.payload.from as string } }]
+      case KIND.issueDeleted:
+        movedAway = ev.payload.moved === true
+        return []
       case KIND.issueRestored:
-        return [{ kind: 'line', ev, change: { t: 'restored' } }]
+        return [{ kind: 'line', ev, change: { t: movedAway ? 'moveUndone' : 'restored' } }]
       case KIND.requestReopened:
         return [{ kind: 'line', ev, change: { t: 'reopened', requestId: ev.payload.id as string } }]
       case KIND.commentCreated:

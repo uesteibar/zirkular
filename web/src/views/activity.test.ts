@@ -75,6 +75,17 @@ describe('activityItems', () => {
     expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'restored' }, { t: 'reopened', requestId: 'r1' }])
   })
 
+  it('reads an Undo of a move as that, not as a delete taken back', () => {
+    const slice = { issue: {}, comments: [], requests: [], links: [], mentions: [] }
+    const items = activityItems([
+      ev('issue.deleted', { key: 'ZIR-1', title: 't', project_id: 'p1', moved: true }),
+      ev('issue.restored', slice),
+      ev('issue.deleted', { key: 'ZIR-1', title: 't', project_id: 'p1' }),
+      ev('issue.restored', slice),
+    ])
+    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'moveUndone' }, { t: 'restored' }])
+  })
+
   it('reads a move as one line that says which key the issue had', () => {
     const items = activityItems([ev('issue.moved', { from: 'ZIR-31', root: 'ZIR-31' })])
     expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'moved', from: 'ZIR-31' }])

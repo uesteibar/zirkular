@@ -38,6 +38,8 @@ function changeText(c: Change): string {
       return 'released the claim'
     case 'restored':
       return 'restored it'
+    case 'moveUndone':
+      return 'undid the move'
     case 'moved':
       return `moved it from ${c.from}`
     case 'reopened':

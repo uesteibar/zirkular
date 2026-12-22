@@ -233,6 +233,9 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
     case 'released':
       body = <>{who} released the claim</>
       break
+    case 'moveUndone':
+      body = <>{who} undid the move</>
+      break
     case 'restored':
       body = <>{who} restored the issue after deleting it</>
       break
@@ -240,7 +243,7 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       // The old key opens nothing, so it is not a link.
       body = (
         <>
-          {who} moved this from <span className="mono">{change.from}</span>
+          {who} moved this from <b>{change.from}</b>
         </>
       )
       break
