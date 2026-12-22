@@ -113,3 +113,36 @@ relay-deploy:
 # Put SEAL_KEY (generated once) and FCM_SERVICE_ACCOUNT on the relay Worker. Run after relay-deploy.
 relay-secrets:
     deploy/relay-secrets.sh
+
+# The desktop app (desktop/): a window around a Zirkular server. It has its own Cargo workspace and is not part of verify.
+desktop-dev:
+    cd desktop && cargo run --locked --features custom-protocol
+
+# Desktop format, lint and unit tests, as the Desktop workflow runs them.
+desktop-test:
+    cd desktop && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
+
+# Release binary at desktop/target/release/zirkular-desktop. Needs webkit2gtk-4.1.
+[linux]
+desktop-build:
+    cd desktop && cargo build --release --locked --features custom-protocol
+
+# Zirkular.app under desktop/target/release/bundle/macos, signed ad hoc unless APPLE_SIGNING_IDENTITY is set.
+[macos]
+desktop-build:
+    cargo install tauri-cli --version 2.13.1 --locked --root desktop/target/tools
+    cd desktop && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" target/tools/bin/cargo-tauri build --bundles app -- --locked
+
+# Build and install for this user: binary, launcher entry and icon under ~/.local.
+[linux]
+desktop-install: desktop-build
+    install -Dm755 desktop/target/release/zirkular-desktop "$HOME/.local/bin/zirkular-desktop"
+    install -Dm644 web/public/icons/icon.svg "$HOME/.local/share/icons/hicolor/scalable/apps/zirkular-desktop.svg"
+    mkdir -p "$HOME/.local/share/applications"
+    sed "s|@BIN@|$HOME/.local/bin/zirkular-desktop|" desktop/zirkular-desktop.desktop > "$HOME/.local/share/applications/zirkular-desktop.desktop"
+
+# Build and copy Zirkular.app to /Applications, replacing the one there.
+[macos]
+desktop-install: desktop-build
+    rm -rf /Applications/Zirkular.app
+    ditto desktop/target/release/bundle/macos/Zirkular.app /Applications/Zirkular.app

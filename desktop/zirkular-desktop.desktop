@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Zirkular
+Comment=Zirkular in its own window
+Exec="@BIN@"
+Icon=zirkular-desktop
+Categories=Office;
+Terminal=false
+StartupWMClass=zirkular-desktop
