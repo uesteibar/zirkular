@@ -53,6 +53,9 @@ import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.session.elsewhere
+import com.uesteibar.zirkular.ui.move.rememberKeyMoves
+import com.uesteibar.zirkular.ui.move.ProjectMoveState
+import com.uesteibar.zirkular.ui.move.ProjectMoveHost
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import com.uesteibar.zirkular.ui.components.ZkMenuDivider
@@ -177,6 +180,8 @@ fun Shell(
     val toastState = carry.toasts
     val recurrenceReads = remember(api, session.credentials) { RecurrenceReads(api, session.credentials) }
     val ctxMenuState = rememberIssueContextMenuState()
+    val projectMove = remember { ProjectMoveState() }
+    val keyMoves = rememberKeyMoves()
     val persistedLayouts by savedLayouts.collectAsStateWithLifecycle()
     val persistedShowSubIssues by savedShowSubIssues.collectAsStateWithLifecycle()
     val listsUi = remember {
@@ -210,10 +215,12 @@ fun Shell(
         val at = Place.of(route) ?: return@LaunchedEffect
         if (placed && at.staysOnSwitch) carry.place = at
     }
-    LaunchedEffect(entry) {
+    val openIssueKey = entry?.takeIf { route == ISSUE_ROUTE_PATTERN }
+        ?.let { keyMoves.shown(it.id, it.arguments?.getString("key").orEmpty()) }
+    LaunchedEffect(entry, openIssueKey) {
         when (route) {
             ISSUE_ROUTE_PATTERN -> {
-                val key = entry?.arguments?.getString("key").orEmpty()
+                val key = openIssueKey.orEmpty()
                 recentItems.recordIssue(key)
                 searchContext = SearchContext(openIssueKey = key)
             }
@@ -332,7 +339,7 @@ fun Shell(
                     exitTransition = { fadeOut(tween(120)) },
                 ) {
                     composable(ISSUE_ROUTE_PATTERN) { back ->
-                        val key = back.arguments?.getString("key").orEmpty()
+                        val key = keyMoves.shown(back.id, back.arguments?.getString("key").orEmpty())
                         val mentionRow = inboxUi.activeMentionRow?.takeIf { it.issueKey == key }
                         val fy = remember(mentionRow) { mentionRow?.let(::forYou) }
                         val canWrite = replicaState.writeRefusedReason == null
@@ -409,6 +416,7 @@ fun Shell(
                             timelineNewestFirst = listsUi.timelineNewestFirst,
                             onToggleTimelineOrder = listsUi::toggleTimelineOrder,
                             repeatPreview = recurrenceReads::preview,
+                            onMoveToProject = { projectMove.pick(key) },
                         )
                     }
                     Place.entries.filter { it.available }.forEach { p ->
@@ -768,6 +776,16 @@ fun Shell(
             replica = replica,
             writes = writes,
             toasts = toastState.asToaster(),
+            writeScope = scope,
+            onMoveToProject = { projectMove.pick(it) },
+        )
+        ProjectMoveHost(
+            state = projectMove,
+            keys = keyMoves,
+            replica = replica,
+            writes = writes,
+            me = session.member.id,
+            toasts = toastState,
             writeScope = scope,
         )
         ZkToastHost(

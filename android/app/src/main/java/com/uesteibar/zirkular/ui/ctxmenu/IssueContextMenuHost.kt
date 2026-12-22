@@ -107,6 +107,7 @@ fun IssueContextMenuHost(
     writes: ReplicaWrites,
     toasts: Toaster,
     writeScope: CoroutineScope,
+    onMoveToProject: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val replicaState by replica.state.collectAsStateWithLifecycle()
@@ -191,6 +192,7 @@ fun IssueContextMenuHost(
                         writeRefusedReason = writeRefusedReason,
                         state = state,
                         ctxActions = ctxActions,
+                        onMoveToProject = onMoveToProject,
                     )
                 }
             }
@@ -207,6 +209,7 @@ fun IssueContextMenuHost(
                     writeRefusedReason = writeRefusedReason,
                     state = state,
                     ctxActions = ctxActions,
+                    onMoveToProject = onMoveToProject,
                 )
             }
         }
@@ -233,6 +236,7 @@ private fun ColumnScope.CtxMenuItems(
     writeRefusedReason: String?,
     state: IssueContextMenuState,
     ctxActions: CtxMenuActions,
+    onMoveToProject: (String) -> Unit,
 ) {
     if (writeRefusedReason != null) {
         ZkWriteDisabledNote(
@@ -254,6 +258,10 @@ private fun ColumnScope.CtxMenuItems(
                     if (!enabled) return@ZkPopoverItem
                     when (val action = entry.action) {
                         is CtxMenuAction.Pick -> state.openPicker(issueKey, action.property)
+                        CtxMenuAction.MoveToProject -> {
+                            state.dismissMenu()
+                            onMoveToProject(issueKey)
+                        }
                         CtxMenuAction.CopyLink -> {
                             state.dismissMenu()
                             ctxActions.copyLink(server, issueKey)
@@ -283,6 +291,7 @@ private fun iconFor(action: CtxMenuAction): ImageVector = when (action) {
         Property.Parent -> ZkIcons.CornerDownRight
         Property.Due -> ZkIcons.Calendar
     }
+    CtxMenuAction.MoveToProject -> ZkIcons.FolderInput
     CtxMenuAction.CopyLink -> ZkIcons.Link
     CtxMenuAction.CopyKey -> ZkIcons.Hash
     CtxMenuAction.Delete -> ZkIcons.Trash2

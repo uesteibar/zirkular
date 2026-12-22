@@ -80,8 +80,11 @@ class ParityTest {
     }
 
     private companion object {
-        /** What happens to workspaces is not in the story yet: the web's reducer, which writes `expected.json`, has to know it first. */
-        val NOT_RECORDED = Kind.OF_WORKSPACE + Kind.PROJECT_TRANSFERRED
+        /**
+         * Not in the recorded story yet: what happens to workspaces (the web's reducer, which writes `expected.json`,
+         * has to know it first), and a move between projects, which the reducer's own tests hold.
+         */
+        val NOT_RECORDED = Kind.OF_WORKSPACE + Kind.PROJECT_TRANSFERRED + Kind.ISSUE_MOVED
 
         /** What only the phone keeps. */
         const val PHONE_ONLY = "comments"

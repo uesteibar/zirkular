@@ -54,6 +54,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.mentionsOf
 import com.uesteibar.zirkular.replica.referencedFileIds
+import com.uesteibar.zirkular.ui.move.MOVE_LABEL
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.SavedCaret
@@ -127,6 +128,7 @@ fun IssueScreen(
     timelineNewestFirst: Boolean,
     onToggleTimelineOrder: () -> Unit,
     repeatPreview: suspend (RecurrencePreviewBody) -> RecurrencePreview,
+    onMoveToProject: () -> Unit,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val r = state.view
@@ -265,6 +267,10 @@ fun IssueScreen(
                                 copy("Key", key, COPIED_KEY)
                             })
                             if (ctx.canWrite) {
+                                ZkPopoverItem(MOVE_LABEL, icon = ZkIcons.FolderInput, onClick = {
+                                    menu = false
+                                    onMoveToProject()
+                                })
                                 ZkPopoverItem("Attach file", icon = ZkIcons.Paperclip, onClick = {
                                     menu = false
                                     picker.launch("*/*")

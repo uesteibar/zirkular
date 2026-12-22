@@ -1,5 +1,9 @@
 package com.uesteibar.zirkular.ui.components
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
@@ -54,6 +58,8 @@ fun ZkConfirmSheet(
     warnings: List<String> = emptyList(),
     problem: String? = null,
     enabled: Boolean = true,
+    /** What a plain [message] cannot say (facts with icons). It scrolls when the sheet would outgrow the screen. */
+    body: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val dismiss = { if (!busy) onDismiss() }
     ZkOverlay(visible, dismiss) { transition ->
@@ -73,6 +79,7 @@ fun ZkConfirmSheet(
             Column(
                 modifier
                     .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(12.dp)
                     .graphicsLayer {
@@ -88,6 +95,9 @@ fun ZkConfirmSheet(
                 if (message != null) {
                     Spacer(Modifier.height(6.dp))
                     ZkText(message, style = Zk.type.secondary, color = c.t3, maxLines = MESSAGE_LINES)
+                }
+                if (body != null) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), content = body)
                 }
                 (warnings + listOfNotNull(problem)).forEach {
                     Spacer(Modifier.height(10.dp))

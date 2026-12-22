@@ -27,7 +27,7 @@ class CtxMenuTest {
     fun `menu groups and items match the web context menu order`() {
         assertEquals(3, CTX_MENU_GROUPS.size)
         assertEquals(
-            listOf("Status", "Assignee", "Labels", "Epic", "Complexity", "Make sub-issue of…"),
+            listOf("Status", "Assignee", "Labels", "Epic", "Complexity", "Make sub-issue of…", "Move to project…"),
             CTX_MENU_GROUPS[0].map { it.label },
         )
         assertEquals(
@@ -39,8 +39,11 @@ class CtxMenuTest {
                 Property.Complexity,
                 Property.Parent,
             ),
-            CTX_MENU_GROUPS[0].map { (it.action as CtxMenuAction.Pick).property },
+            CTX_MENU_GROUPS[0].dropLast(1).map { (it.action as CtxMenuAction.Pick).property },
         )
+        // The move has a picker of its own, and the server must be there for it.
+        assertEquals(CtxMenuAction.MoveToProject, CTX_MENU_GROUPS[0].last().action)
+        assertTrue(CTX_MENU_GROUPS[0].last().requiresOnline)
         assertTrue(CTX_MENU_GROUPS[0].all { it.hasChevron && !it.destructive })
 
         assertEquals(listOf("Copy link", "Copy key"), CTX_MENU_GROUPS[1].map { it.label })

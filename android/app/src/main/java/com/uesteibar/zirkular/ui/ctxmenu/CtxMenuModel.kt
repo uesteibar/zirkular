@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.ctxmenu
 
+import com.uesteibar.zirkular.ui.move.MOVE_LABEL
 import com.uesteibar.zirkular.ui.pickers.Property
 
 /**
@@ -13,6 +14,7 @@ fun effectiveLongPressMs(systemLongPressMs: Long): Long = maxOf(CTX_LONG_PRESS_M
 /** What tapping a context menu item does. */
 sealed interface CtxMenuAction {
     data class Pick(val property: Property) : CtxMenuAction
+    data object MoveToProject : CtxMenuAction
     data object CopyLink : CtxMenuAction
     data object CopyKey : CtxMenuAction
     data object Delete : CtxMenuAction
@@ -25,7 +27,7 @@ data class CtxMenuEntry(
     val destructive: Boolean = false,
     val requiresOnline: Boolean = false,
 ) {
-    val hasChevron: Boolean get() = action is CtxMenuAction.Pick
+    val hasChevron: Boolean get() = action is CtxMenuAction.Pick || action is CtxMenuAction.MoveToProject
     fun isEnabled(writeRefusedReason: String?): Boolean = !requiresOnline || writeRefusedReason == null
 }
 
@@ -38,6 +40,7 @@ val CTX_MENU_GROUPS: List<List<CtxMenuEntry>> = listOf(
         CtxMenuEntry("epic", "Epic", CtxMenuAction.Pick(Property.Epic)),
         CtxMenuEntry("complexity", "Complexity", CtxMenuAction.Pick(Property.Complexity)),
         CtxMenuEntry("parent", "Make sub-issue of…", CtxMenuAction.Pick(Property.Parent)),
+        CtxMenuEntry("project", MOVE_LABEL, CtxMenuAction.MoveToProject, requiresOnline = true),
     ),
     listOf(
         CtxMenuEntry("link", "Copy link", CtxMenuAction.CopyLink),
@@ -63,7 +66,7 @@ data class CtxMenuPlacement(
 )
 
 /**
- * Estimates the popover card height in dp: 9 rows (44 dp each) + 2 dividers (11 dp each) +
+ * Estimates the popover card height in dp: 10 rows (44 dp each) + 2 dividers (11 dp each) +
  * vertical padding (12 dp), plus the offline note banner when shown.
  */
 fun estimateCtxMenuHeightDp(offlineNoteVisible: Boolean): Float {

@@ -100,4 +100,19 @@ class ProjectMoveTest {
         val moved = listOf(KeyMove("ZIR-31", "WEB-14"))
         assertEquals("ZIR-31", movedKey("ZIR-31", moved, since = moved.size))
     }
+
+    @Test
+    fun `a page open during a move and its Undo stays on the issue, a page opened later keeps its key`() {
+        val keys = KeyMoves()
+        assertEquals("ZIR-31", keys.shown("entry-1", "ZIR-31"))
+
+        keys.add(listOf(KeyMove("ZIR-31", "WEB-14")))
+        assertEquals("WEB-14", keys.shown("entry-1", "ZIR-31"))
+        assertEquals("ZIR-31", keys.shown("entry-2", "ZIR-31"))
+        assertEquals("WEB-14", keys.shown("entry-3", "WEB-14"))
+
+        keys.add(listOf(KeyMove("WEB-14", "ZIR-31")))
+        assertEquals("ZIR-31", keys.shown("entry-1", "ZIR-31"))
+        assertEquals("ZIR-31", keys.shown("entry-3", "WEB-14"))
+    }
 }
