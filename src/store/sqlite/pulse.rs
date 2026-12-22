@@ -11,7 +11,7 @@ use crate::model::{Event, IssueId, RequestState};
 use crate::pulse::{left_at, Board, Since, CHOICE_AGE, IGNORED_KINDS, MAX_AGE};
 use crate::store::{IssueFilter, RequestFilter, Viewer};
 
-use super::{event_from_row, links, read, scope, EVENT_COLUMNS};
+use super::{event_from_row, links, read, scope};
 
 /// The activity on issues up to the time of read (`?1`), as a SQL condition.
 /// The kinds left out follow it, one parameter each.
@@ -21,6 +21,19 @@ fn activity() -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("issue_id IS NOT NULL AND at <= ?1 AND kind NOT IN ({ignored})")
+}
+
+/// The columns of `EVENT_COLUMNS`, with the payload only of an event that moved a
+/// status: the rules read nothing else from it, and parsing every text is most
+/// of the time a Pulse would take.
+fn columns() -> String {
+    format!(
+        "seq, at, actor, kind, issue_key,
+         CASE WHEN kind = '{updated}' AND instr(payload, '\"status\"') > 0
+              THEN payload ELSE '{{}}' END,
+         issue_id, workspace_id",
+        updated = events::ISSUE_UPDATED,
+    )
 }
 
 /// `now` and the ignored kinds, then `more`: what a query on `activity` binds.
@@ -93,7 +106,8 @@ fn events_after(
     now: i64,
 ) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {EVENT_COLUMNS} FROM events WHERE {} AND at > ?{} ORDER BY seq",
+        "SELECT {} FROM events WHERE {} AND at > ?{} ORDER BY seq",
+        columns(),
         activity(),
         IGNORED_KINDS.len() + 2,
     ))?;
@@ -122,9 +136,10 @@ fn moves(
         .collect();
     let done = serde_json::to_string(&done)?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT {EVENT_COLUMNS} FROM events
+        "SELECT {} FROM events
          WHERE issue_id IN (SELECT value FROM json_each(?1)) AND kind = ?2 AND at <= ?3
-         ORDER BY seq"
+         ORDER BY seq",
+        columns(),
     ))?;
     let rows = stmt.query_map(params![done, events::ISSUE_UPDATED, now], event_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
