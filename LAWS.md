@@ -328,6 +328,14 @@ Rules that no change may break. Each law has a property test in
     Inbox marks are only theirs. A limit outside 1 to 500 is refused, and a
     project the reader does not see, a deleted one and one never made answer the
     same `not_found`.
+36. **Pulse.** Reading the Pulse writes nothing. It tells nobody what they cannot
+    see: it names only issues and projects the reader sees, and nothing done in a
+    project they do not see changes a word or a number of their answer. The same
+    log, reader, filters and time give the same answer. An issue is counted as
+    finished when it is done, was not done at the start of the period and was
+    moved to done in it. The finished issues of the members' sections add up to
+    the headline's. A filtered answer lists nothing the unfiltered one does not,
+    and each choice counts what the headline says once it is picked.
 37. **Moving.** An issue that moves to another project of its workspace is a new
     issue under a key never used, and the old key is deleted with no redirect.
     Its sub-issues move with it. It keeps what it had (title, description,

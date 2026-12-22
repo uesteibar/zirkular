@@ -36,6 +36,7 @@ use zirkular::model::{
     Status, Workspace, WorkspaceRole, DEFAULT_CLAIM_TTL_SECS, DEFAULT_TZ, GLYPHS,
     MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
 };
+use zirkular::pulse::{compose, Ask, Board, Since};
 use zirkular::push::payload::{Message, Open};
 use zirkular::push::{notify, quiet};
 use zirkular::store::{IssueFilter, Snapshot, SqliteStore, Store, Tx, Viewer};
@@ -9441,5 +9442,417 @@ proptest! {
         movers.store.rebuild_projections().unwrap();
         let after = (movers.store.snapshot().unwrap(), histories(&movers.store));
         prop_assert_eq!(before, after);
+    }
+}
+
+/// `steps()` with issues to work on from the start and more of them moved and
+/// linked along the way, so that runs finish and block things.
+fn working_steps() -> impl Strategy<Value = Vec<Step>> {
+    let by = |actor, command| Step { actor, command };
+    // Mostly in the shared project of the setup, after the personal ones.
+    let place = prop_oneof![4 => Just(2usize), 1 => 0..2usize];
+    let made = (place, prop::option::of(0..2usize)).prop_map(move |(project, assignee)| {
+        by(
+            ActorSpec::Member(0),
+            CommandSpec::CreateIssue {
+                project,
+                title: "Work".into(),
+                description: None,
+                status: Some(Status::Todo),
+                assignee,
+                epic: None,
+                due_date: None,
+                complexity: None,
+                labels: vec![],
+            },
+        )
+    });
+    let anyone = || prop_oneof![2 => Just(ActorSpec::System), 1 => actor_spec()];
+    let statuses = [
+        Status::InProgress,
+        Status::InReview,
+        Status::Done,
+        Status::Done,
+    ];
+    let moved = (anyone(), index(), prop::sample::select(statuses.to_vec())).prop_map(
+        move |(actor, issue, status)| {
+            by(
+                actor,
+                CommandSpec::MoveIssue {
+                    issue,
+                    status: Some(status),
+                    before: None,
+                    after: None,
+                    note: None,
+                },
+            )
+        },
+    );
+    let linked = (anyone(), index(), index()).prop_map(move |(actor, issue, other)| {
+        by(
+            actor,
+            CommandSpec::UpdateIssue {
+                issue,
+                title: None,
+                description: None,
+                status: None,
+                assignee: None,
+                epic: None,
+                due_date: None,
+                complexity: None,
+                labels: None,
+                pr_add: vec![],
+                pr_remove: vec![],
+                add_link: Some((Relation::BlockedBy, other)),
+                remove_link: None,
+                close_sub_issues: false,
+                note: None,
+            },
+        )
+    });
+    let extra = (
+        any::<prop::sample::Index>(),
+        prop_oneof![3 => moved, 1 => linked],
+    );
+    let parts = (
+        prop::collection::vec(made, 1..6),
+        steps(),
+        prop::collection::vec(extra, 0..25),
+    );
+    parts.prop_map(|(made, random, extra)| {
+        let mut steps = setup();
+        steps.extend(made);
+        let start = steps.len();
+        steps.extend(random);
+        for (at, step) in extra {
+            steps.insert(start + at.index(steps.len() - start + 1), step);
+        }
+        steps
+    })
+}
+
+/// What a reader's Pulse is composed from, and one answer of it.
+struct PulseRead {
+    board: Board,
+    ask: Ask,
+}
+
+impl PulseRead {
+    fn new(store: &SqliteStore, reader: &str, since: Since, now: i64) -> PulseRead {
+        let here = store.workspaces().unwrap().remove(0);
+        let viewer = Viewer {
+            member: reader,
+            workspace: Some(&here.id),
+        };
+        PulseRead {
+            board: store.pulse_in(viewer, since, now).unwrap(),
+            ask: Ask {
+                workspace: here.slug,
+                reader: reader.to_string(),
+                now,
+                tz: DEFAULT_TZ.to_string(),
+                since,
+                projects: vec![],
+                members: vec![],
+            },
+        }
+    }
+
+    fn answer(&self, projects: &[String], members: &[String]) -> Result<Value, Error> {
+        let ask = Ask {
+            projects: projects.to_vec(),
+            members: members.to_vec(),
+            ..self.ask.clone()
+        };
+        compose(&self.board, &ask).map(|pulse| serde_json::to_value(pulse).unwrap())
+    }
+}
+
+/// The issues the headline counts as finished.
+fn headline_finished(answer: &Value) -> BTreeSet<String> {
+    let pieces = answer["headline"]["pieces"].as_array().unwrap();
+    let after = pieces
+        .iter()
+        .position(|p| p["text"] == " finished ")
+        .unwrap();
+    strings(&pieces[after + 1]["issues"])
+}
+
+fn strings(list: &Value) -> BTreeSet<String> {
+    let items = list.as_array().into_iter().flatten();
+    items.filter_map(Value::as_str).map(String::from).collect()
+}
+
+/// Every issue key an answer says, wherever it says it.
+fn keys_said(answer: &Value, said: &mut BTreeSet<String>) {
+    match answer {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                match name.as_str() {
+                    "issues" | "finished" | "in_progress" | "in_review" | "waiting" | "by" => {
+                        said.extend(strings(value));
+                    }
+                    "issue" => said.extend(value.as_str().map(String::from)),
+                    _ => {}
+                }
+                keys_said(value, said);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| keys_said(item, said)),
+        _ => {}
+    }
+}
+
+/// The entries of `list` by their `field`.
+fn named_by<'a>(list: &'a Value, field: &str) -> BTreeMap<String, &'a Value> {
+    let items = list.as_array().unwrap().iter();
+    items
+        .map(|item| (item[field].as_str().unwrap().to_string(), item))
+        .collect()
+}
+
+/// Work in a project, up to done, with a blocked issue and a comment beside it.
+fn work_in(store: &SqliteStore, project: &str, member: &str, from: i64) {
+    let actor = Actor::Member(member.to_string());
+    let mut at = from;
+    let mut apply = |command: Command| {
+        at += 1;
+        store
+            .transact(&mut |tx| apply_here(tx, &actor, &command, at))
+            .unwrap()
+    };
+    let draft = |title: &str| {
+        Command::CreateIssue(IssueDraft {
+            project_id: project.to_string(),
+            title: title.to_string(),
+            status: Some(Status::Todo),
+            assignee_id: Some(member.to_string()),
+            ..IssueDraft::default()
+        })
+    };
+    let key = |events: Vec<Event>| events[0].issue.as_ref().unwrap().key().to_string();
+    let done = key(apply(draft("Unseen")));
+    for status in [Status::InProgress, Status::Done] {
+        apply(Command::UpdateIssue {
+            key: done.clone(),
+            patch: IssuePatch {
+                status: Some(status),
+                ..IssuePatch::default()
+            },
+        });
+    }
+    let blocker = key(apply(draft("Unseen blocker")));
+    let blocked = key(apply(draft("Unseen blocked")));
+    apply(Command::UpdateIssue {
+        key: blocked,
+        patch: IssuePatch {
+            add_links: vec![LinkRef {
+                relation: Relation::BlockedBy,
+                key: blocker,
+            }],
+            ..IssuePatch::default()
+        },
+    });
+    apply(Command::CreateComment {
+        issue_key: done,
+        body: "Unseen".into(),
+        attachments: vec![],
+        reply_to: None,
+    });
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES / 2))]
+
+    /// Law 36. Pulse: a read writes nothing, says nothing its reader cannot
+    /// see, repeats, adds up, and every filter narrows it.
+    #[test]
+    fn law_36_pulse(
+        steps in working_steps(),
+        from in prop::option::of(any::<prop::sample::Index>()),
+        projects in prop::collection::vec(index(), 0..3),
+        members in prop::collection::vec(index(), 0..3),
+    ) {
+        // The period starts right after one of the steps, or before them all.
+        let from = from.filter(|_| !steps.is_empty()).map(|at| at.index(steps.len()));
+        let store = SqliteStore::open_in_memory_copy().unwrap();
+        let mut trail = Trail::default();
+        let mut uploaded = BTreeSet::new();
+        // What the states between the steps show: what was done when the period
+        // started, and who last moved each issue to done since.
+        let mut done_then: BTreeSet<IssueId> = BTreeSet::new();
+        let mut moved: BTreeMap<IssueId, String> = BTreeMap::new();
+        let done_in = |world: &Snapshot| -> BTreeSet<IssueId> {
+            let done = world.issues.iter().filter(|i| i.status == Status::Done);
+            done.map(Issue::id).collect()
+        };
+        let mut last = world_of(&store);
+        for index in 0..steps.len() {
+            let outcome = execute(&store, &steps, index, Reads::Commands, &mut trail);
+            let events = outcome.events().to_vec();
+            upload_for_newcomers(&store, &mut uploaded);
+            if !events.is_empty() {
+                let after = world_of(&store);
+                if from.is_none_or(|from| index > from) {
+                    for id in done_in(&after).difference(&done_in(&last)) {
+                        if last.issues.iter().any(|i| i.id() == *id) {
+                            let by = events.iter().rev().find(|e| e.issue.as_ref() == Some(id));
+                            moved.insert(id.clone(), by.unwrap().actor.clone());
+                        }
+                    }
+                }
+                last = after;
+            }
+            if from == Some(index) {
+                done_then = done_in(&last);
+            }
+        }
+
+        let end = clock_after(&steps);
+        let now = end + 1_000;
+        let since = from.map_or(Since::Span(86_400_000), |at| Since::At(clock(&steps, at)));
+        let world = world_of(&store);
+        let untouched = state(&store);
+        let readers = world.members.iter().filter(|m| m.revoked_at.is_none());
+        for reader in readers {
+            let seen: Vec<&Project> = (world.projects.iter())
+                .filter(|p| may_see_project(&world, &reader.id, p))
+                .collect();
+            let hidden: Vec<&Project> = (world.projects.iter())
+                .filter(|p| !may_see_project(&world, &reader.id, p))
+                .collect();
+            let read = PulseRead::new(&store, &reader.id, since, now);
+            let whole = read.answer(&[], &[]).unwrap();
+
+            // The same log gives the same answer.
+            let again = PulseRead::new(&store, &reader.id, since, now);
+            prop_assert_eq!(&again.answer(&[], &[]).unwrap(), &whole);
+
+            // It names only what the reader sees.
+            let visible: BTreeSet<String> = (world.issues.iter())
+                .filter(|i| seen.iter().any(|p| p.id == i.project_id))
+                .map(|i| i.key.clone())
+                .collect();
+            let mut said = BTreeSet::new();
+            keys_said(&whole, &mut said);
+            prop_assert!(said.is_subset(&visible), "{said:?} of {visible:?}");
+            for id in named_by(&whole["choices"]["projects"], "id").keys() {
+                prop_assert!(seen.iter().any(|p| p.id == *id), "project {id}");
+            }
+            for project in &hidden {
+                let refused = read.answer(std::slice::from_ref(&project.id), &[]);
+                prop_assert_eq!(refused.unwrap_err().code(), "not_found");
+            }
+
+            // Finished is done now, not done then, and moved to done since.
+            let expected: BTreeSet<String> = (world.issues.iter())
+                .filter(|i| i.status == Status::Done && visible.contains(&i.key))
+                .filter(|i| !done_then.contains(&i.id()))
+                .filter(|i| {
+                    let by = moved.get(&i.id());
+                    let credited = i.assignee_id.as_ref().or(by);
+                    by.is_some() && world.members.iter().any(|m| Some(&m.id) == credited)
+                })
+                .map(|i| i.key.clone())
+                .collect();
+            prop_assert_eq!(&headline_finished(&whole), &expected, "{}", &reader.name);
+
+            // A filtered answer adds up, lists nothing new, and counts as its
+            // choices say.
+            let projects: Vec<String> = (projects.iter())
+                .filter_map(|n| nth(&seen, *n))
+                .map(|p| p.id.clone())
+                .collect();
+            let members: Vec<String> = (members.iter())
+                .filter_map(|n| nth(&world.members, *n))
+                .map(|m| m.id.clone())
+                .collect();
+            let narrow = read.answer(&projects, &members).unwrap();
+            for answer in [&whole, &narrow] {
+                let sections = answer["members"].as_array().unwrap();
+                let each: Vec<String> = (sections.iter())
+                    .flat_map(|s| strings(&s["finished"]))
+                    .collect();
+                let headline = headline_finished(answer);
+                prop_assert_eq!(each.len(), headline.len());
+                prop_assert_eq!(each.into_iter().collect::<BTreeSet<_>>(), headline);
+            }
+            prop_assert!(headline_finished(&narrow).is_subset(&headline_finished(&whole)));
+            let all_sections = named_by(&whole["members"], "id");
+            for (id, section) in named_by(&narrow["members"], "id") {
+                let Some(all) = all_sections.get(&id) else {
+                    return Err(TestCaseError::fail(format!("a new section for {id}")));
+                };
+                for list in ["finished", "in_progress", "in_review", "waiting"] {
+                    prop_assert!(strings(&section[list]).is_subset(&strings(&all[list])), "{list}");
+                }
+            }
+            for list in ["blocked", "needs_you", "quiet"] {
+                let all = whole[list].as_array().unwrap();
+                let narrow = narrow[list].as_array().unwrap();
+                prop_assert!(narrow.iter().all(|item| all.contains(item)), "{list}");
+            }
+            for (id, choice) in named_by(&narrow["choices"]["projects"], "id") {
+                let picked = read.answer(&[id], &members).unwrap();
+                prop_assert_eq!(&choice["finished"], &json!(headline_finished(&picked).len()));
+            }
+            for (id, choice) in named_by(&narrow["choices"]["members"], "id") {
+                let picked = read.answer(&projects, &[id]).unwrap();
+                prop_assert_eq!(&choice["finished"], &json!(headline_finished(&picked).len()));
+            }
+            let any_project = read.answer(&[], &members).unwrap();
+            let anyone = read.answer(&projects, &[]).unwrap();
+            prop_assert_eq!(
+                &narrow["choices"]["all_projects"],
+                &json!(headline_finished(&any_project).len())
+            );
+            prop_assert_eq!(
+                &narrow["choices"]["everyone"],
+                &json!(headline_finished(&anyone).len())
+            );
+        }
+
+        // Reading wrote nothing.
+        prop_assert_eq!(&state(&store), &untouched);
+
+        // What happens where a reader does not look changes nothing for them.
+        for (turn, reader) in world.members.iter().enumerate() {
+            if reader.revoked_at.is_some() {
+                continue;
+            }
+            // Later than the work of the turns before, and before the read.
+            let at = end + 100 * i64::try_from(turn).unwrap();
+            let now = at + 100;
+            let world = world_of(&store);
+            let projects: Vec<String> = (projects.iter())
+                .filter_map(|n| {
+                    let seen: Vec<&Project> = (world.projects.iter())
+                        .filter(|p| may_see_project(&world, &reader.id, p))
+                        .collect();
+                    nth(&seen, *n).map(|p| p.id.clone())
+                })
+                .collect();
+            let members: Vec<String> = (members.iter())
+                .filter_map(|n| nth(&world.members, *n))
+                .map(|m| m.id.clone())
+                .collect();
+            let read = PulseRead::new(&store, &reader.id, since, now);
+            let whole = read.answer(&[], &[]).unwrap();
+            let narrow = read.answer(&projects, &members).unwrap();
+            for project in &world.projects {
+                if may_see_project(&world, &reader.id, project) {
+                    continue;
+                }
+                let worker = world.members.iter().find(|m| {
+                    m.kind == Kind::Human && may_see_project(&world, &m.id, project)
+                });
+                if let Some(worker) = worker {
+                    work_in(&store, &project.id, &worker.id, at);
+                }
+            }
+            let after = PulseRead::new(&store, &reader.id, since, now);
+            prop_assert_eq!(&after.answer(&[], &[]).unwrap(), &whole, "{}", &reader.name);
+            prop_assert_eq!(&after.answer(&projects, &members).unwrap(), &narrow);
+        }
     }
 }
