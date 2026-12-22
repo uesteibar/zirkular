@@ -14,6 +14,7 @@ const BODY_LIMIT: usize = 16 * 1024;
 pub enum Refusal {
     /// No answer: the reason in words.
     Unreachable(String),
+    Certificate,
     NotZirkular,
     Status(u16),
     Redirect(String),
@@ -25,6 +26,9 @@ impl fmt::Display for Refusal {
             Self::Unreachable(why) => {
                 write!(f, "Cannot reach that address: {why}.")
             }
+            Self::Certificate => f.write_str(
+                "That server's certificate is not trusted. Check the address, and that the server's certificate is valid for it.",
+            ),
             Self::NotZirkular => {
                 f.write_str("No Zirkular server answers there. Check the address.")
             }
@@ -78,6 +82,15 @@ fn unreachable(error: reqwest::Error) -> Refusal {
     let mut cause: &dyn std::error::Error = &error;
     while let Some(next) = cause.source() {
         cause = next;
+    }
+    unanswered(&cause.to_string())
+}
+
+/// Why there was no answer, from what the TLS or network library says.
+fn unanswered(cause: &str) -> Refusal {
+    // Neither TLS library says it in a type, only in words.
+    if cause.to_lowercase().contains("certificate") {
+        return Refusal::Certificate;
     }
     Refusal::Unreachable(cause.to_string())
 }
@@ -167,5 +180,14 @@ mod tests {
                 "{status}"
             );
         }
+    }
+
+    #[test]
+    fn a_bad_certificate_says_what_to_fix() {
+        // What OpenSSL says, on Linux.
+        let openssl = "error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:";
+        assert_eq!(unanswered(openssl), Refusal::Certificate);
+        let refused = "Connection refused (os error 111)";
+        assert_eq!(unanswered(refused), Refusal::Unreachable(refused.into()));
     }
 }
