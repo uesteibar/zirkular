@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { matchPath, useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { togglePause } from '../replica/actions'
 import { pauseOffered } from '../replica/select'
 import { useReplica } from '../replica/store'
@@ -8,7 +8,7 @@ import { useMenu } from '../ui/menu'
 import { isMobile, useUi } from '../ui/state'
 import { removeIssue } from '../views/removeIssue'
 import { openIssueMenu, type IssueMenuKind } from './issueMenus'
-import { path } from './routes'
+import { isAt, issueAt, path, projectAt, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
 
 const GO_WINDOW_MS = 900
@@ -18,9 +18,8 @@ const TYPING = /^(input|textarea|select)$/i
 const SELECTED = 'sel'
 const HOVERABLE = '.row[data-key], .kcard[data-key]'
 
-const isIssueRoute = (p: string) => !!matchPath('/issue/:key', p)
 /** Pages that handle their own keys, Esc included. */
-const OWN_KEYS = [path.decisions(), path.inbox()]
+const OWN_KEYS = [ROUTE.decisions, ROUTE.inbox]
 
 /** The app-wide keyboard shortcuts. Views with their own keys (Decisions, the Inbox) handle those themselves. */
 export function useGlobalKeys() {
@@ -52,10 +51,10 @@ export function useGlobalKeys() {
         return
       }
       if (ui.palette || ui.connect || ui.newIssue || useMenu.getState().menu) return
-      const project = matchPath({ path: '/project/:id', end: false }, here.current)
+      const project = projectAt(here.current)
       if (mod && e.key.toLowerCase() === 'b' && project) {
         e.preventDefault()
-        ui.toggleLayout(project.params.id!)
+        ui.toggleLayout(project)
         return
       }
       const t = e.target as HTMLElement
@@ -63,13 +62,14 @@ export function useGlobalKeys() {
         if (e.key === 'Escape') t.blur()
         return
       }
-      if (mod && e.key === 'Backspace' && isIssueRoute(here.current)) {
+      if (mod && e.key === 'Backspace' && issueAt(here.current)) {
         e.preventDefault()
-        removeIssue(matchPath('/issue/:key', here.current)!.params.key!, navigate)
+        removeIssue(issueAt(here.current)!, navigate)
         return
       }
       if (mod || e.altKey) return
       const route = here.current
+      const openIssue = issueAt(route)
       if (goPending.current) {
         goPending.current = false
         if (e.key === 'd') void navigate(path.decisions())
@@ -93,19 +93,18 @@ export function useGlobalKeys() {
         return
       }
       if (e.key === 'Escape') {
-        const m = matchPath('/issue/:key', route)
-        if (m) {
-          const i = useReplica.getState().view.issues[m.params.key!]
+        if (openIssue) {
+          const i = useReplica.getState().view.issues[openIssue]
           void navigate(i ? path.project(i.project_id, i.epic_id) : path.decisions())
-        } else if (matchPath('/decisions/:id', route)) void navigate(path.decisions())
+        } else if (isAt(ROUTE.decision, route)) void navigate(path.decisions())
         return
       }
-      if (OWN_KEYS.some((p) => route.startsWith(p))) return
+      if (OWN_KEYS.some((r) => isAt(r, route, true))) return
 
-      const issueKey = isIssueRoute(route) ? matchPath('/issue/:key', route)!.params.key! : hover.current
+      const issueKey = openIssue ?? hover.current
       const kind = PROPERTY_KEYS[e.key]
       if (kind && issueKey) {
-        const scope = isIssueRoute(route)
+        const scope = openIssue
           ? document.querySelector(window.innerWidth <= 760 ? '.mprops' : '.props')
           : document.querySelector(`.row[data-key="${issueKey}"], .kcard[data-key="${issueKey}"]`)
         // The menu hangs from the property's control; a property the card or row does not show hangs from the card or row.
@@ -131,12 +130,12 @@ export function useGlobalKeys() {
         rows[selected.current]?.click()
         return
       }
-      if (isIssueRoute(route) && (e.key === 't' || e.key === 'd')) {
+      if (openIssue && (e.key === 't' || e.key === 'd')) {
         e.preventDefault()
         startEditing(e.key === 't' ? 'title' : 'description')
         return
       }
-      if (isIssueRoute(route) && e.key === 'p' && pauseOffered(useReplica.getState().view, issueKey!)) void togglePause(issueKey!)
+      if (openIssue && e.key === 'p' && pauseOffered(useReplica.getState().view, openIssue)) void togglePause(openIssue)
     }
     document.addEventListener('keydown', onKey)
     return () => {

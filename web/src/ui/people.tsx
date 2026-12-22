@@ -12,8 +12,6 @@ export const useMember = (id: string | null | undefined): Member | undefined =>
 export const useProject = (id: string | null | undefined): Project | undefined =>
   useReplica((s) => (id ? s.view.projects[id] : undefined))
 
-export const memberPath = (id: string) => `/member/${id}`
-
 const describe = (m: Member) => m.name + (m.kind === 'agent' ? ' · agent' : '')
 
 type AvProps = { member?: Member; size?: 's16' | 's28' | 's40' | 's72' }
@@ -79,7 +77,7 @@ export function AvLink({ id, size }: { id: string; size?: AvProps['size'] }) {
   const m = useMember(id)
   if (!m) return <Av size={size} />
   return (
-    <Link className="av-link" to={memberPath(id)} title={describe(m)}>
+    <Link className="av-link" to={path.member(id)} title={describe(m)}>
       <Av member={m} size={size} />
     </Link>
   )
@@ -93,7 +91,7 @@ export function Mention({ id, tight }: { id: string | null | undefined; tight?: 
   if (!id) return <span className="muted">nobody</span>
   if (m) {
     return (
-      <Link className={tight ? 'mention tight' : 'mention'} to={memberPath(id)} title={describe(m)}>
+      <Link className={tight ? 'mention tight' : 'mention'} to={path.member(id)} title={describe(m)}>
         <Av member={m} size="s16" />
         <span>{m.short}</span>
       </Link>
@@ -115,7 +113,7 @@ export function NameLink({ id }: { id: string }) {
   const m = useMember(id)
   if (!m) return <span className="name-link">someone</span>
   return (
-    <Link className="name-link" to={memberPath(id)}>
+    <Link className="name-link" to={path.member(id)}>
       {m.short}
     </Link>
   )

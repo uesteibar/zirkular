@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { matchPath, useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useReplica } from '../replica/store'
 import { Icon, StatusIcon } from '../ui/icons'
 import { AvById, Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { paletteResults, type Command } from './paletteItems'
-import { path } from './routes'
+import { issueAt, path, projectAt } from './routes'
 import { startEditing } from '../editor/editing'
 import { openNewEpic } from './epics'
 import { startSubIssue } from '../views/issue/SubIssues'
@@ -18,8 +18,8 @@ type Entry = { key: string; run: () => void; node: ReactNode }
 export function Palette() {
   const navigate = useNavigate()
   const here = useLocation().pathname
-  const openIssue = matchPath('/issue/:key', here)?.params.key ?? null
-  const projectId = matchPath('/project/:id/*', here)?.params.id ?? (openIssue ? useReplica.getState().view.issues[openIssue]?.project_id : null) ?? null
+  const openIssue = issueAt(here)
+  const projectId = projectAt(here) ?? (openIssue ? useReplica.getState().view.issues[openIssue]?.project_id : null) ?? null
   const close = () => useUi.getState().setPalette(false)
   const view = useReplica((s) => s.view)
   const [query, setQuery] = useState('')
@@ -34,7 +34,7 @@ export function Palette() {
   }
   const runCommand = (c: Command) => {
     close()
-    if (c.to) void navigate(c.to)
+    if (c.to) void navigate(c.to())
     else if (c.id === 'delete-issue' && openIssue) removeIssue(openIssue, navigate)
     else if (c.id === 'add-sub-issue' && openIssue) startSubIssue(openIssue)
     else if (c.id === 'edit-title') startEditing('title')

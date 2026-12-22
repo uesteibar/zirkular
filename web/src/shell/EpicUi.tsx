@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { matchPath, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { useReplica } from '../replica/store'
 import type { Epic, Issue } from '../replica/types'
-import { path } from './routes'
+import { epicAt, path } from './routes'
 import { Icon } from '../ui/icons'
 import { openMenu } from '../ui/menu'
 import { boundsFor, popoverLeft } from '../ui/place'
@@ -160,7 +160,7 @@ export function DeleteEpicHost() {
 }
 
 function removeEpicNow(epic: Epic, navigate: ReturnType<typeof useNavigate>) {
-  const here = matchPath('/project/:id/epic/:epicId', window.location.pathname)?.params.epicId === epic.id
+  const here = epicAt(window.location.pathname) === epic.id
   closeDeleteEpic()
   const pending = deleteEpic(epic.id)
   if (!pending) return

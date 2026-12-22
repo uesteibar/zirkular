@@ -12,7 +12,7 @@ import { ProjectIcon } from '../ui/ProjectIcon'
 import { ProjectIconButton } from './IconPicker'
 import { AvById } from '../ui/people'
 import { useUi } from '../ui/state'
-import { path } from './routes'
+import { path, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
@@ -258,7 +258,7 @@ export function Sidebar() {
           </SectionToggle>
         </div>
         {!sectionsClosed[SECTION_WORKSPACE] && (
-          <NavLink className={cls(on('/members') || (on('/member/:id') && !on(path.member(me.id))))} to={path.members} {...railTip(rail, 'Members')}>
+          <NavLink className={cls(on(ROUTE.members) || (on(ROUTE.member) && !on(path.member(me.id))))} to={path.members} {...railTip(rail, 'Members')}>
             <Icon name="users" />
             <span className="nav-label">Members</span>
           </NavLink>

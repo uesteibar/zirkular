@@ -1,19 +1,120 @@
-/** Every path in the app, in one place. */
-export const path = {
-  decisions: (id?: string) => (id ? `/decisions/${id}` : '/decisions'),
-  inbox: (key?: string) => (key ? `/inbox/${key}` : '/inbox'),
-  my: '/my',
-  all: '/all',
-  projects: '/projects',
-  project: (id: string, epicId?: string | null) => (epicId ? `/project/${id}/epic/${epicId}` : `/project/${id}`),
-  archivedEpics: (id: string) => `/project/${id}/archived`,
-  recurring: (id: string) => `/project/${id}/recurring`,
-  recurrence: (id: string, recurrenceId: string) => `/project/${id}/recurring/${recurrenceId}`,
-  issue: (key: string) => `/issue/${key}`,
-  members: '/members',
-  member: (id: string) => `/member/${id}`,
-  invite: (code: string) => `/invite/${code}`,
+import { matchPath } from 'react-router'
+import { currentWorkspace } from './workspace'
+
+/** The pages of a workspace, by the first segment after its slug. */
+const PAGE = {
+  decisions: 'decisions',
+  inbox: 'inbox',
+  my: 'my',
+  all: 'all',
+  projects: 'projects',
+  project: 'project',
+  issue: 'issue',
+  members: 'members',
+  member: 'member',
+  settings: 'settings',
 } as const
+
+const PAGES: readonly string[] = Object.values(PAGE)
+
+const WORKSPACE = '/:workspace'
+
+/** The shape of each page's path, for `matchPath`. */
+export const ROUTE = {
+  workspace: WORKSPACE,
+  decisions: `${WORKSPACE}/${PAGE.decisions}`,
+  decision: `${WORKSPACE}/${PAGE.decisions}/:id`,
+  inbox: `${WORKSPACE}/${PAGE.inbox}`,
+  my: `${WORKSPACE}/${PAGE.my}`,
+  all: `${WORKSPACE}/${PAGE.all}`,
+  projects: `${WORKSPACE}/${PAGE.projects}`,
+  project: `${WORKSPACE}/${PAGE.project}/:id`,
+  epic: `${WORKSPACE}/${PAGE.project}/:id/epic/:epicId`,
+  issue: `${WORKSPACE}/${PAGE.issue}/:key`,
+  members: `${WORKSPACE}/${PAGE.members}`,
+  member: `${WORKSPACE}/${PAGE.member}/:id`,
+  settings: `${WORKSPACE}/${PAGE.settings}`,
+} as const
+
+/** Whether `pathname` is the page of `route`, or one under it when `under` is set. */
+export const isAt = (route: string, pathname: string, under = false) => !!matchPath({ path: route, end: !under }, pathname)
+
+/** The key of the issue whose page is open. */
+export const issueAt = (pathname: string): string | null => matchPath(ROUTE.issue, pathname)?.params.key ?? null
+/** The id of the project whose page, or a page under it, is open. */
+export const projectAt = (pathname: string): string | null => matchPath({ path: ROUTE.project, end: false }, pathname)?.params.id ?? null
+export const epicAt = (pathname: string): string | null => matchPath(ROUTE.epic, pathname)?.params.epicId ?? null
+
+const paths = (slug: () => string) => {
+  const at = (page: string) => (slug() ? `/${slug()}/${page}` : `/${page}`)
+  const under = (page: string, id?: string) => at(id ? `${page}/${id}` : page)
+  return {
+    decisions: (id?: string) => under(PAGE.decisions, id),
+    inbox: (key?: string) => under(PAGE.inbox, key),
+    get my() {
+      return at(PAGE.my)
+    },
+    get all() {
+      return at(PAGE.all)
+    },
+    get projects() {
+      return at(PAGE.projects)
+    },
+    project: (id: string, epicId?: string | null) => at(epicId ? `${PAGE.project}/${id}/epic/${epicId}` : `${PAGE.project}/${id}`),
+    archivedEpics: (id: string) => at(`${PAGE.project}/${id}/archived`),
+    recurring: (id: string) => at(`${PAGE.project}/${id}/recurring`),
+    recurrence: (id: string, recurrenceId: string) => at(`${PAGE.project}/${id}/recurring/${recurrenceId}`),
+    issue: (key: string) => at(`${PAGE.issue}/${key}`),
+    get members() {
+      return at(PAGE.members)
+    },
+    member: (id: string) => at(`${PAGE.member}/${id}`),
+    get settings() {
+      return at(PAGE.settings)
+    },
+  }
+}
+
+/** Every path in the app, in one place. A page's path starts with the workspace on screen. */
+export const path = paths(currentWorkspace)
+
+/** The pages outside every workspace. */
+export const outside = { signup: '/signup', invite: (code: string) => `/invite/${code}` } as const
+
+/** The same pages in another workspace. */
+export const pathIn = (slug: string) => paths(() => slug)
+
+const firstSegments = (pathname: string) => pathname.split('/').filter(Boolean)
+
+/**
+ * Where a path from before workspaces, or no path at all, leads: the same page in the workspace used last, or in the
+ * first one. Null when the path already names a workspace of mine, or nothing at all. A slug can be a page's name, so
+ * `/inbox` is the workspace called inbox when there is one, and `/inbox/ZIR-1` is still the old Inbox.
+ */
+export function redirectTo(pathname: string, mine: readonly string[], last: string | null): string | null {
+  const home = last && mine.includes(last) ? last : mine[0]
+  if (!home) return null
+  const [first, second] = firstSegments(pathname)
+  if (!first) return pathIn(home).decisions()
+  if (!PAGES.includes(first)) return null
+  if (mine.includes(first) && (!second || PAGES.includes(second))) return null
+  return `/${home}${pathname}`
+}
+
+/** What a switch keeps: these pages exist in every workspace. An issue or a project does not. */
+const KEPT: Record<string, string> = {
+  [PAGE.decisions]: PAGE.decisions,
+  [PAGE.inbox]: PAGE.inbox,
+  [PAGE.my]: PAGE.my,
+  [PAGE.all]: PAGE.all,
+  [PAGE.projects]: PAGE.projects,
+  [PAGE.members]: PAGE.members,
+  [PAGE.member]: PAGE.members,
+  [PAGE.settings]: PAGE.settings,
+}
+
+/** The page a switch to the workspace `slug` lands on: the same kind of page when it has one, else My issues. */
+export const samePageIn = (slug: string, pathname: string) => `/${slug}/${KEPT[firstSegments(pathname)[1] ?? ''] ?? PAGE.my}`
 
 /** An issue key as a link carries it: `ZIR-12`. Request ids (`r_…`) and group ids (`issue:…`) never match. */
 const ISSUE_KEY = /^[a-z][a-z0-9]*-\d+$/i

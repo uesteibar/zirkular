@@ -1,6 +1,6 @@
 import { EditorContent } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
-import { matchPath, useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { markdownOf, useRichEditor } from '../editor/useRichEditor'
 import { assignablePeople } from '../replica/agentAccess'
 import { personalProject, projectsPersonalFirst } from '../replica/personal'
@@ -27,7 +27,7 @@ import { showToast } from '../ui/toast'
 import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
 import { defaultAssignee, firstDay, recurrenceOf } from './newIssue'
 import { NewIssueFiles } from './NewIssueFiles'
-import { path } from './routes'
+import { epicAt, isAt, issueAt, path, projectAt, ROUTE } from './routes'
 
 /** The dialog offers the open statuses; canceled is for existing issues. */
 const MODAL_STATUS_COUNT = 5
@@ -48,11 +48,9 @@ function useOrigin() {
   // Outside a project the issue goes to the personal one, when there is one.
   const me = useSession((s) => s.member?.id)
   const first = (me ? personalProject(view.projects, me)?.id : undefined) ?? sortedProjects(view)[0]?.id ?? ''
-  const proj = matchPath('/project/:id/*', pathname)
-  const epic = matchPath('/project/:id/epic/:epicId', pathname)
-  const issue = matchPath('/issue/:key', pathname)
-  const project = proj?.params.id ?? (issue ? view.issues[issue.params.key!]?.project_id : undefined) ?? first
-  return { project: view.projects[project] ? project : first, epic: epic?.params.epicId ?? null }
+  const issue = issueAt(pathname)
+  const project = projectAt(pathname) ?? (issue ? view.issues[issue]?.project_id : undefined) ?? first
+  return { project: view.projects[project] ? project : first, epic: epicAt(pathname) }
 }
 
 export function NewIssue() {
@@ -142,7 +140,7 @@ function Dialog({ status, project: asked, due: preset, repeatFirst }: { status: 
     keepPending(scope, link)
     close()
     useUi.getState().setFlash(key)
-    if (!matchPath(`/project/${d.project}/*`, pathname) && !matchPath(path.all, pathname) && !matchPath(path.my, pathname)) void navigate(path.project(d.project))
+    if (projectAt(pathname) !== d.project && !isAt(ROUTE.all, pathname) && !isAt(ROUTE.my, pathname)) void navigate(path.project(d.project))
     showToast(`${key} created`)
   }
   const createRef = useRef(create)
