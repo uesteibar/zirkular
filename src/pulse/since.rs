@@ -86,8 +86,10 @@ impl Since {
     }
 }
 
-/// `36h` or `3d` as ms. Too long to count is still a span, so it is refused.
+/// `36h` or `3d` as ms, also written `-36h`: agents often count back that way.
+/// Too long to count is still a span, so it is refused.
 fn span_of(given: &str) -> Option<i64> {
+    let given = given.strip_prefix('-').unwrap_or(given);
     let (count, unit) = match given.strip_suffix('h') {
         Some(count) => (count, HOUR),
         None => (given.strip_suffix('d')?, DAY),
@@ -176,6 +178,8 @@ mod tests {
             (Some("7d"), Since::Span(7 * D)),
             (Some("168h"), Since::Span(7 * D)),
             (Some("36h"), Since::Span(36 * H)),
+            (Some("-24h"), Since::Span(24 * H)),
+            (Some("-3d"), Since::Span(3 * D)),
             (Some("30d"), Since::Span(30 * D)),
             (Some("720h"), Since::Span(30 * D)),
             (Some("left"), Since::Left),
@@ -203,7 +207,10 @@ mod tests {
             "721h",
             "2w",
             "yesterday",
-            "-1h",
+            "--1h",
+            "-0h",
+            "-31d",
+            "-1797838135086",
             "1.5h",
             "2027-01-15",
             &too_old,
