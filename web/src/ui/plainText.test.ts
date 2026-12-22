@@ -8,4 +8,8 @@ describe('plainText', () => {
     const body = '**Can** you check *this*?\n\n- `ZIR-4` and [the docs](https://example.test)\n\n@{m_1} and @{m_9} in @{p_1}'
     expect(plainText(body, (id) => names[id])).toBe('Can you check this? ZIR-4 and the docs @Tenex and @m_9 in @Zirkular')
   })
+
+  it('reads what is nested under list items too', () => {
+    expect(plainText('- [ ] a\n  - b\n    1. c\n- [ ] d', () => undefined)).toBe('a b c d')
+  })
 })

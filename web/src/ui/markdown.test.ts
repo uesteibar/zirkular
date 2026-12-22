@@ -45,6 +45,59 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('1. a\n2. b')[0]).toMatchObject({ t: 'ol' })
   })
 
+  const text = (t: string) => [{ t: 'text' as const, text: t }]
+  const paragraph = (t: string) => ({ t: 'p' as const, children: text(t) })
+
+  it('keeps tasks nested under a task, as deep as they go', () => {
+    expect(parseMarkdown('- [ ] a\n  - [x] b\n    - [ ] c\n- [ ] d')).toEqual([
+      {
+        t: 'tasks',
+        items: [
+          {
+            checked: false,
+            children: text('a'),
+            nested: [{ t: 'tasks', items: [{ checked: true, children: text('b'), nested: [{ t: 'tasks', items: [{ checked: false, children: text('c') }] }] }] }],
+          },
+          { checked: false, children: text('d') },
+        ],
+      },
+    ])
+  })
+
+  it('nests bullets, numbers and tasks in one another', () => {
+    expect(parseMarkdown('- [ ] a\n  - b\n  - [ ] c\n1. d\n   - e')).toEqual([
+      {
+        t: 'tasks',
+        items: [
+          {
+            checked: false,
+            children: text('a'),
+            nested: [
+              { t: 'ul', items: [text('b')] },
+              { t: 'tasks', items: [{ checked: false, children: text('c') }] },
+            ],
+          },
+        ],
+      },
+      { t: 'ol', items: [text('d')], nested: [[{ t: 'ul', items: [text('e')] }]] },
+    ])
+  })
+
+  it('keeps a code block and a second paragraph inside their item', () => {
+    expect(parseMarkdown('- [ ] a\n  ```\n    x\n\n  y\n  ```\n\n  more\n\n- [ ] b')).toEqual([
+      { t: 'tasks', items: [{ checked: false, children: text('a'), nested: [{ t: 'pre', text: '  x\n\ny' }, paragraph('more')] }] },
+      { t: 'tasks', items: [{ checked: false, children: text('b') }] },
+    ])
+  })
+
+  it('reads an indented line right under an item as more of that item', () => {
+    expect(parseMarkdown('- a\n  b')).toEqual([{ t: 'ul', items: [[...text('a'), { t: 'br' }, ...text('b')]] }])
+  })
+
+  it('shows an empty item that has children as empty, not as the mark it is written with', () => {
+    expect(parseMarkdown('- [ ] a\n  - &nbsp;\n    - b')[0]).toMatchObject({ items: [{ nested: [{ t: 'ul', items: [[]] }] }] })
+  })
+
   it('keeps a fenced block verbatim, with no inline parsing inside', () => {
     expect(parseMarkdown('```\n**x** @{m_1}\n```')).toEqual([{ t: 'pre', text: '**x** @{m_1}' }])
   })

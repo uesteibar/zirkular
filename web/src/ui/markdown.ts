@@ -12,12 +12,15 @@ export type Inline =
   /** A picture or video of one of the issue files; which one is told by the file's type. */
   | { t: 'file'; id: string; alt: string }
 
+type TaskBlockItem = { checked: boolean; children: Inline[]; nested?: Block[] }
+
 export type Block =
   | { t: 'p'; children: Inline[] }
   | { t: 'h'; level: number; children: Inline[] }
-  | { t: 'ul' | 'ol'; items: Inline[][] }
+  /** `nested` is what sits indented under an item, at the item's index; absent when nothing does. */
+  | { t: 'ul' | 'ol'; items: Inline[][]; nested?: (Block[] | undefined)[] }
   | { t: 'quote'; children: Inline[] }
-  | { t: 'tasks'; items: { checked: boolean; children: Inline[] }[] }
+  | { t: 'tasks'; items: TaskBlockItem[] }
   | { t: 'pre'; text: string; lang?: string }
   | { t: 'hr' }
 
@@ -29,6 +32,11 @@ const TASK = /^\s*[-*]\s+\[([ xX])\]\s+(.*)$/
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
 const HEADING = /^(#{1,4})\s+(.*)$/
 const QUOTE = /^>\s?(.*)$/
+/** How much deeper than an item's marker a line starts to be part of that item. */
+const NEST_INDENT = 2
+const TAB_WIDTH = 4
+/** What the editor writes for an item that has children and no text of its own. */
+const EMPTY_ITEM = '&nbsp;'
 
 // One alternative per inline form; the first that matches at the earliest position wins.
 const INLINE =
@@ -117,6 +125,38 @@ function lines(src: string[]): Inline[] {
   return src.flatMap((l, k) => (k ? [{ t: 'br' } as Inline, ...parseInline(l)] : parseInline(l)))
 }
 
+const indentOf = (line: string) => /^[ \t]*/.exec(line)![0].replace(/\t/g, ' '.repeat(TAB_WIDTH)).length
+
+/** The text of the item whose marker is on line `at`, what is nested under it, and the last line it takes. */
+function item(input: string[], at: number, text: string): { children: Inline[]; nested?: Block[]; end: number } {
+  const inside = indentOf(input[at]!) + NEST_INDENT
+  const body: string[] = []
+  let end = at
+  for (let k = at + 1; k < input.length; k++) {
+    const line = input[k]!
+    if (!line.trim()) {
+      body.push('')
+      continue
+    }
+    if (indentOf(line) < inside) break
+    body.push(line)
+    end = k
+  }
+  body.length = end - at
+
+  const children = text === EMPTY_ITEM ? [] : parseInline(text)
+  if (!body.length) return { children, end }
+  const depth = indentOf(body.find((l) => l.trim())!)
+  const nested = parseMarkdown(body.map((l) => ' '.repeat(Math.max(0, indentOf(l) - depth)) + l.replace(/^[ \t]*/, '')).join('\n'))
+  // A line of text right under the marker's line goes on with the item's own text.
+  const [first] = nested
+  if (body[0] && first?.t === 'p') {
+    nested.shift()
+    children.push({ t: 'br' }, ...first.children)
+  }
+  return nested.length ? { children, nested, end } : { children, end }
+}
+
 export function parseMarkdown(src: string): Block[] {
   const blocks: Block[] = []
   const input = src.replace(/\r\n?/g, '\n').split('\n')
@@ -153,10 +193,12 @@ export function parseMarkdown(src: string): Block[] {
     }
     if (TASK.test(line)) {
       flush()
-      const items: { checked: boolean; children: Inline[] }[] = []
+      const items: TaskBlockItem[] = []
       for (; k < input.length && TASK.test(input[k]!); k++) {
         const t = TASK.exec(input[k]!)!
-        items.push({ checked: t[1] !== ' ', children: parseInline(t[2]!) })
+        const { end, ...read } = item(input, k, t[2]!)
+        items.push({ checked: t[1] !== ' ', ...read })
+        k = end
       }
       k--
       blocks.push({ t: 'tasks', items })
@@ -165,10 +207,14 @@ export function parseMarkdown(src: string): Block[] {
     const list = BULLET.test(line) ? { t: 'ul' as const, re: BULLET } : NUMBERED.test(line) ? { t: 'ol' as const, re: NUMBERED } : null
     if (list) {
       flush()
-      const items: Inline[][] = []
-      for (; k < input.length && list.re.test(input[k]!); k++) items.push(parseInline(list.re.exec(input[k]!)![1]!))
+      const read: ReturnType<typeof item>[] = []
+      for (; k < input.length && list.re.test(input[k]!) && !TASK.test(input[k]!); k++) {
+        read.push(item(input, k, list.re.exec(input[k]!)![1]!))
+        k = read[read.length - 1]!.end
+      }
       k--
-      blocks.push({ t: list.t, items })
+      const items = read.map((r) => r.children)
+      blocks.push(read.some((r) => r.nested) ? { t: list.t, items, nested: read.map((r) => r.nested) } : { t: list.t, items })
       continue
     }
     const quote = QUOTE.exec(line)

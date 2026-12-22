@@ -24,6 +24,7 @@ export function plainText(src: string, nameOf: (id: string) => string | undefine
         }
       })
       .join('')
+  const withNested = (own: Inline[], nested: Block[] = []): string => [inline(own), ...nested.map(block)].join(' ')
   const block = (b: Block): string => {
     switch (b.t) {
       case 'p':
@@ -32,9 +33,9 @@ export function plainText(src: string, nameOf: (id: string) => string | undefine
         return inline(b.children)
       case 'ul':
       case 'ol':
-        return b.items.map(inline).join(' ')
+        return b.items.map((i, k) => withNested(i, b.nested?.[k])).join(' ')
       case 'tasks':
-        return b.items.map((i) => inline(i.children)).join(' ')
+        return b.items.map((i) => withNested(i.children, i.nested)).join(' ')
       case 'pre':
         return b.text
       case 'hr':

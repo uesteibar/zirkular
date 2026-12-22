@@ -48,7 +48,10 @@ function block(b: Block, k: number): ReactNode {
       return (
         <List key={k} className="md-list">
           {b.items.map((it, i) => (
-            <li key={i}>{inline(it)}</li>
+            <li key={i}>
+              {inline(it)}
+              {b.nested?.[i]?.map(block)}
+            </li>
           ))}
         </List>
       )
@@ -59,7 +62,10 @@ function block(b: Block, k: number): ReactNode {
           {b.items.map((it, i) => (
             <li key={i} data-checked={it.checked}>
               <input type="checkbox" checked={it.checked} disabled aria-label={it.checked ? 'Done' : 'Not done'} />
-              <span>{inline(it.children)}</span>
+              <div>
+                <span>{inline(it.children)}</span>
+                {it.nested?.map(block)}
+              </div>
             </li>
           ))}
         </ul>
