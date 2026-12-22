@@ -290,8 +290,8 @@ fun IssueScreen(
                 ZkEmptyState(ZkIcons.Search, "Issue not found", message = "$key is not here. It may have been deleted.")
             } else {
                 val history = r.history[key].orEmpty()
-                val timeline = remember(history, r.mentions, r.files, key, held, timelineNewestFirst) {
-                    timeline(activityItems(history, key, held), mentionsOf(r, key), newestFirst = timelineNewestFirst)
+                val timeline = remember(history, r.mentions, r.files, r.requests, key, held, timelineNewestFirst) {
+                    timeline(activityItems(history, key, held, r.requests), mentionsOf(r, key), newestFirst = timelineNewestFirst)
                 }
                 val heldFocus = when (pickerFocus.held) {
                     is IssueSavedFocus.Description -> IssueFocus.Description
@@ -346,6 +346,7 @@ fun IssueScreen(
                             onDownload = ::download,
                             forYouComments = forYouComments,
                             focusCommentId = focusCommentId,
+                            viewport = { scroll.viewportSize },
                             newestFirst = timelineNewestFirst,
                             onToggleOrder = onToggleTimelineOrder,
                         )
