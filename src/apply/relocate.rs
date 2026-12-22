@@ -6,7 +6,7 @@ use super::tracker::{self, LaneTops};
 use super::{Decision, Who};
 use crate::error::Result;
 use crate::events::{self, IssueMoved, IssueSlice};
-use crate::model::{IssueId, Project};
+use crate::model::{Issue, IssueId, LinkKind, Project};
 use crate::store::Tx;
 
 pub(super) fn move_to_project(
@@ -18,23 +18,65 @@ pub(super) fn move_to_project(
 ) -> Result<Decision> {
     let issue = tracker::find_issue(tx, who, key)?;
     let target = tracker::named_project(tx, who, project)?;
-    let slice = tracker::unclaimed_slice(tx, &issue.id())?.ok_or_else(|| tracker::no_issue(key))?;
-    let new_key = format!("{}-{}", target.key, target.next_number);
-    let keys = BTreeMap::from([(issue.key.clone(), new_key.clone())]);
-    let rank = LaneTops::default().next(tx, &target.id, issue.status)?;
-    let payload = IssueMoved {
-        from: issue.key.clone(),
-        root: issue.key.clone(),
-        slice: arriving(slice, &target, &keys, target.next_number, rank, now),
-    };
-    let id = IssueId::new(&target.id, &new_key);
+    let going = going(tx, &issue)?;
+
+    let numbers = going.iter().zip(target.next_number..);
+    let keys: BTreeMap<String, String> = numbers
+        .map(|(s, number)| (s.issue.key.clone(), format!("{}-{number}", target.key)))
+        .collect();
+    let ranks = ranks_in(tx, &target, &going)?;
+
+    let mut events = vec![];
+    for slice in &going {
+        let issue = &slice.issue;
+        events.push(tracker::deleted_event(tx, who, now, issue)?);
+    }
+    for ((slice, rank), number) in going.into_iter().zip(ranks).zip(target.next_number..) {
+        let from = slice.issue.key.clone();
+        let id = IssueId::new(&target.id, &keys[&from]);
+        let payload = IssueMoved {
+            from,
+            root: issue.key.clone(),
+            slice: arriving(slice, &target, &keys, number, rank, now),
+        };
+        events.push(who.event_on(now, events::ISSUE_MOVED, Some(&id), &payload)?);
+    }
     Ok(Decision {
-        events: vec![
-            tracker::deleted_event(tx, who, now, &issue)?,
-            who.event_on(now, events::ISSUE_MOVED, Some(&id), &payload)?,
-        ],
+        events,
         ..Decision::default()
     })
+}
+
+/// What a move takes: the issue named, first, and its sub-issues.
+fn going(tx: &mut dyn Tx, issue: &Issue) -> Result<Vec<IssueSlice>> {
+    let links = tx.issue_links(&issue.id())?;
+    let mut subs = vec![];
+    for link in links {
+        if link.kind == LinkKind::Parent && link.to == issue.key {
+            subs.extend(tracker::unclaimed_slice(
+                tx,
+                &issue.id().beside(&link.from),
+            )?);
+        }
+    }
+    subs.sort_by_key(|s| s.issue.number);
+    let named = tracker::unclaimed_slice(tx, &issue.id())?;
+    let mut going = vec![named.ok_or_else(|| tracker::no_issue(&issue.key))?];
+    going.extend(subs);
+    Ok(going)
+}
+
+/// The rank each issue gets in `target`: the top of its status, in the order
+/// they were in.
+fn ranks_in(tx: &mut dyn Tx, target: &Project, going: &[IssueSlice]) -> Result<Vec<String>> {
+    let mut bottom_first: Vec<usize> = (0..going.len()).collect();
+    bottom_first.sort_by(|a, b| going[*b].issue.rank.cmp(&going[*a].issue.rank));
+    let mut tops = LaneTops::default();
+    let mut ranks = vec![String::new(); going.len()];
+    for i in bottom_first {
+        ranks[i] = tops.next(tx, &target.id, going[i].issue.status)?;
+    }
+    Ok(ranks)
 }
 
 /// The slice of an issue as it is in `target`. `keys` gives every issue that
@@ -92,7 +134,9 @@ mod tests {
     use crate::apply::fixtures::{payload_id, ByKey, Team, T0};
     use crate::coalesce;
     use crate::events;
-    use crate::model::{Block, Command, Comment, IssueDraft, Status};
+    use crate::model::{
+        Block, Command, Comment, IssueDraft, IssuePatch, LinkKind, LinkRef, Relation, Status,
+    };
     use crate::store::Store;
 
     const NOW: i64 = T0 + 1000;
@@ -151,7 +195,7 @@ mod tests {
             &t.human(),
             Command::UpdateIssue {
                 key: t.issue.clone(),
-                patch: crate::model::IssuePatch {
+                patch: IssuePatch {
                     description: Some("Why it matters".into()),
                     status: Some(Status::InReview),
                     ..Default::default()
@@ -235,7 +279,122 @@ mod tests {
         );
     }
 
-    #[allow(dead_code)]
+    fn create(t: &Team, project_id: &str, title: &str) -> String {
+        let events = t
+            .run(
+                &t.human(),
+                Command::CreateIssue(draft(project_id, title)),
+                T0,
+            )
+            .unwrap();
+        events[0].issue_key.clone().unwrap()
+    }
+
+    fn update(t: &Team, key: &str, patch: IssuePatch) {
+        t.run(
+            &t.human(),
+            Command::UpdateIssue {
+                key: key.into(),
+                patch,
+            },
+            T0 + 1,
+        )
+        .unwrap();
+    }
+
+    fn link(t: &Team, key: &str, relation: Relation, other: &str) {
+        let add_links = vec![LinkRef {
+            relation,
+            key: other.into(),
+        }];
+        update(
+            t,
+            key,
+            IssuePatch {
+                add_links,
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Every link, as (kind, from, to).
+    fn links(t: &Team) -> Vec<(LinkKind, String, String)> {
+        let links = t.store.snapshot().unwrap().links;
+        links.into_iter().map(|l| (l.kind, l.from, l.to)).collect()
+    }
+
+    fn mentioned(t: &Team) -> Vec<(String, String)> {
+        let mentions = t.store.snapshot().unwrap().mentions;
+        mentions.into_iter().map(|m| (m.from, m.to)).collect()
+    }
+
+    /// `TST-1` with the sub-issue `TST-2`. `TST-1` blocks `TST-3`, `TST-2`
+    /// relates to `TST-4`, and `TST-2` names `TST-1` and `TST-3`.
+    fn family() -> (Team, String) {
+        let (t, other) = team();
+        let here = t.project().id;
+        let sub = create(&t, &here, "Sub");
+        let blocked = create(&t, &here, "Blocked");
+        let related = create(&t, &here, "Related");
+        link(&t, &sub, Relation::Parent, &t.issue);
+        link(&t, &t.issue, Relation::Blocks, &blocked);
+        link(&t, &sub, Relation::Relates, &related);
+        update(
+            &t,
+            &sub,
+            IssuePatch {
+                description: Some("Part of TST-1, before TST-3".into()),
+                ..Default::default()
+            },
+        );
+        (t, other)
+    }
+
+    fn pair(from: &str, to: &str) -> (String, String) {
+        (from.into(), to.into())
+    }
+
+    #[test]
+    fn sub_issues_go_with_their_parent_and_links_to_those_left_go() {
+        let (t, _) = family();
+
+        let events = t.run(&t.human(), move_to("TST-1", "OTH"), NOW).unwrap();
+
+        let told: Vec<(&str, &str)> = events
+            .iter()
+            .map(|e| (e.kind.as_str(), e.issue_key.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (events::ISSUE_DELETED, "TST-1"),
+                (events::ISSUE_DELETED, "TST-2"),
+                (events::ISSUE_MOVED, "OTH-1"),
+                (events::ISSUE_MOVED, "OTH-2"),
+            ]
+        );
+        assert_eq!(events[3].payload["root"], "TST-1");
+        assert_eq!(
+            links(&t),
+            [(LinkKind::Parent, "OTH-2".into(), "OTH-1".into())]
+        );
+        // The text is as it was: a key that names nothing any more is no mention.
+        assert_eq!(mentioned(&t), [pair("OTH-2", "TST-3")]);
+    }
+
+    #[test]
+    fn a_sub_issue_moved_alone_leaves_its_parent() {
+        let (t, _) = family();
+
+        t.run(&t.human(), move_to("TST-2", "OTH"), NOW).unwrap();
+
+        assert_eq!(
+            links(&t),
+            [(LinkKind::Blocks, "TST-1".into(), "TST-3".into())]
+        );
+        assert!(t.store.issue(&t.store.id_of("TST-1")).unwrap().is_some());
+    }
+
     fn draft(project_id: &str, title: &str) -> IssueDraft {
         IssueDraft {
             project_id: project_id.into(),
