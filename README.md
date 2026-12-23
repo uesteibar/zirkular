@@ -78,6 +78,7 @@ With the token, the agent sees the 14 working tools. The server's instructions e
 - `just dev` runs the server on a free port and Vite with a proxy to it. The first run creates the login `dev@zirkular.local` / `devdevdev`.
 - `just check` is the check before a PR: fmt, clippy, the Rust tests, web typecheck and vitest. Property tests for some of the laws in [LAWS.md](LAWS.md) run 16 cases each.
 - `just verify` is what CI runs on the PR, with `PROPTEST_CASES=256`: the above plus the web build and the tests of the tools and deploy scripts.
+- The public landing page is in `site/`, with its own CI workflow and `just site-*` recipes: see [site/README.md](site/README.md). `just check` and `just verify` leave it out.
 - `zirkular seed --demo` fills an empty database with the demo team from the screenshots.
 - The Android app is in `android/`, with its own CI workflow and `just android-*` recipes: see [android/README.md](android/README.md). `just check` and `just verify` leave it out.
 - The desktop app (macOS and Linux) is in `desktop/`, a window on a Zirkular server with system notifications. It has its own CI workflow and `just desktop-*` recipes: see [desktop/README.md](desktop/README.md). They leave it out too.

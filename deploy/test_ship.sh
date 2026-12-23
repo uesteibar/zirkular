@@ -657,13 +657,13 @@ case_ci_waits_for_the_run_of_a_fresh_push() {
   succeeded 1
 }
 
-# ci.yml skips a commit that changes only android/, desktop/ or relay/.
+# ci.yml skips a commit that changes only android/, desktop/, relay/ or site/.
 case_ci_takes_an_ancestor_for_ignored_folders() {
   reset
   local green
   green=$(full_sha a)
   commit_to_main android/app.kt
-  commit_to_main desktop/main.rs relay/index.ts
+  commit_to_main desktop/main.rs relay/index.ts site/page.mjs
   ci default
   ci "$green" "completed success https://ci/ancestor"
   shipped

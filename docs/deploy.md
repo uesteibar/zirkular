@@ -19,7 +19,7 @@ Every deploy keeps the old binary as `bin/zirkular.prev`, polls `/api/health` fo
 - It ships only when no run failed and at least one succeeded. A push and a pull request on the same commit make two runs.
 - A run that is queued or in progress is waited for, at most 30 minutes (`ZK_CI_WAIT`, seconds). Right after a push it waits up to a minute for GitHub to list the run (`ZK_CI_APPEAR_WAIT`). The ship holds the lock meanwhile: to roll back, kill the waiting ship first.
 - It refuses when a run failed or was cancelled, when `gh` cannot answer, and when the checkout changed during the wait. To retry a flaky run, re-run it on GitHub, then `just ship` again.
-- CI skips a commit that changes only `android/`, `desktop/` or `relay/`. Such a commit ships on the newest earlier run of `main`, if nothing outside those folders differs since.
+- CI skips a commit that changes only `android/`, `desktop/`, `relay/` or `site/`. Such a commit ships on the newest earlier run of `main`, if nothing outside those folders differs since.
 - A rehearsal of the scripts with `ZK_SHIP_SKIP_GUARDS=1` skips this check with the other guards. Prod never skips it.
 
 ## Local settings

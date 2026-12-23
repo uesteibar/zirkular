@@ -1,14 +1,14 @@
 name: CI
 
-# Android, the desktop app and the push relay have their own workflows (android.yml, desktop.yml, relay.yml);
-# nothing here checks android/, desktop/ or relay/.
+# Android, the desktop app, the push relay and the public site have their own workflows (android.yml,
+# desktop.yml, relay.yml, site.yml); nothing here checks android/, desktop/, relay/ or site/.
 # `just ship` runs no tests: it wants the `verify` job green on the commit it ships. deploy/ci-gate.sh
 # knows the `paths-ignore` below, so keep the two alike.
 on:
   push:
-    paths-ignore: ["android/**", "desktop/**", "relay/**"]
+    paths-ignore: ["android/**", "desktop/**", "relay/**", "site/**"]
   pull_request:
-    paths-ignore: ["android/**", "desktop/**", "relay/**"]
+    paths-ignore: ["android/**", "desktop/**", "relay/**", "site/**"]
 
 jobs:
   verify:

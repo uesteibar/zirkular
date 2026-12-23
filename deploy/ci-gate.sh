@@ -4,7 +4,7 @@
 
 CI_WORKFLOW=ci.yml
 # What ci.yml's `paths-ignore` lists: a commit that changes only these gets no run.
-CI_IGNORED=(android desktop relay)
+CI_IGNORED=(android desktop relay site)
 CI_WAIT_SECONDS="${ZK_CI_WAIT:-1800}"            # for a run that is queued or in progress
 CI_APPEAR_SECONDS="${ZK_CI_APPEAR_WAIT:-60}"     # for GitHub to list the run of a fresh push
 CI_POLL_SECONDS="${ZK_CI_POLL:-20}"

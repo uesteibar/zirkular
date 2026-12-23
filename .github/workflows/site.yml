@@ -1,0 +1,39 @@
+name: Site
+
+# The public site (site/) is styled by the web app's build, so a change to the app's styles runs this
+# too: the drift check fails when the site's mock app writes a class the app no longer defines.
+on:
+  push:
+    paths:
+      - "site/**"
+      - "web/src/styles/**"
+      - "deploy/site-deploy.sh"
+      - "deploy/test_site_scripts.sh"
+      - ".github/workflows/site.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - "web/src/styles/**"
+      - "deploy/site-deploy.sh"
+      - "deploy/test_site_scripts.sh"
+      - ".github/workflows/site.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      # Builds the web app, runs the drift check and writes site/dist/.
+      - run: node site/build.mjs
+      - run: node --test site/test/*.test.mjs
+      - run: deploy/test_site_scripts.sh
