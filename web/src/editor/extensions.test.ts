@@ -1,18 +1,13 @@
 import { Editor, getExtensionField, getSchema, sortExtensions, type JSONContent } from '@tiptap/core'
-import { MarkdownManager } from '@tiptap/markdown'
 import { EditorState, TextSelection, type Command } from '@tiptap/pm/state'
 import { liftListItem, sinkListItem, splitListItem } from '@tiptap/pm/schema-list'
-import { Marked, type marked } from 'marked'
 import { describe, expect, it } from 'vitest'
 import { descriptionExtensions } from './extensions'
 import { inlineOnly } from './paste'
+import { readMarkdown } from './readMarkdown'
+import { writeMarkdown } from './writeMarkdown'
 
-// Each manager gets its own marked: tokenizers registered on the shared one would leak between tests.
-const manager = () => new MarkdownManager({ extensions: descriptionExtensions(), marked: new Marked() as unknown as typeof marked })
-const roundTrip = (md: string) => {
-  const m = manager()
-  return m.serialize(m.parse(md)).trim()
-}
+const roundTrip = (md: string) => writeMarkdown(readMarkdown(md))
 
 describe('the description editor reads and writes the stored Markdown', () => {
   it.each([
@@ -40,20 +35,19 @@ describe('the description editor reads and writes the stored Markdown', () => {
   })
 
   it('turns a mention into a node and not text', () => {
-    const doc = JSON.stringify(manager().parse('Ask @{m_1}.'))
+    const doc = JSON.stringify(readMarkdown('Ask @{m_1}.'))
     expect(doc).toContain('"type":"mention"')
     expect(doc).toContain('"id":"m_1"')
   })
 
   it('turns an issue key into an issue node', () => {
-    const doc = JSON.stringify(manager().parse('See ZIR-12.'))
+    const doc = JSON.stringify(readMarkdown('See ZIR-12.'))
     expect(doc).toContain('"type":"issueMention"')
     expect(doc).toContain('"key":"ZIR-12"')
   })
 
   it('leaves a key that is no issue as text', () => {
-    const m = new MarkdownManager({ extensions: descriptionExtensions({ knownIssue: (key) => key === 'ZIR-1' }), marked: new Marked() as unknown as typeof marked })
-    const doc = JSON.stringify(m.parse('UTF-8 and ZIR-1'))
+    const doc = JSON.stringify(readMarkdown('UTF-8 and ZIR-1', { knownIssue: (key) => key === 'ZIR-1' }))
     expect(doc.match(/"type":"issueMention"/g)).toHaveLength(1)
   })
 })
@@ -63,7 +57,7 @@ describe('files of the issue in the editor', () => {
 
   it('keeps a picture of an issue file as it was written, and as a node, not text', () => {
     expect(roundTrip(`Look:\n\n${shot}`)).toBe(`Look:\n\n${shot}`)
-    expect(JSON.stringify(manager().parse(shot))).toContain('"type":"issueFile"')
+    expect(JSON.stringify(readMarkdown(shot))).toContain('"type":"issueFile"')
   })
 
   it('keeps a picture in the middle of a sentence where it is', () => {
@@ -73,12 +67,12 @@ describe('files of the issue in the editor', () => {
   it('keeps a picture from anywhere else as the text it was, so saving the description loses nothing', () => {
     const md = '![cat](https://x.test/cat.png)'
     expect(roundTrip(md)).toContain('https://x.test/cat.png')
-    expect(JSON.stringify(manager().parse(md))).not.toContain('"type":"issueFile"')
+    expect(JSON.stringify(readMarkdown(md))).not.toContain('"type":"issueFile"')
   })
 
   it('writes nothing for a file still going up, so a save in the meantime holds no half-made text', () => {
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a ' }, { type: 'fileUpload', attrs: { token: 'u1' } }, { type: 'text', text: ' b' }] }] }
-    expect(manager().serialize(doc).trim()).toBe('a  b')
+    expect(writeMarkdown(doc)).toBe('a  b')
   })
 })
 
@@ -90,8 +84,7 @@ const checked = (doc: JSONContent) => {
 }
 /** Puts the caret at the start of `word`, runs one editor command and returns the Markdown that would be saved. */
 const edit = (md: string, word: string, command: Command) => {
-  const m = manager()
-  const doc = checked(m.parse(md))
+  const doc = checked(readMarkdown(md))
   let at = -1
   doc.descendants((node, pos) => {
     if (at < 0 && node.isText && node.text!.includes(word)) at = pos + node.text!.indexOf(word)
@@ -99,7 +92,7 @@ const edit = (md: string, word: string, command: Command) => {
   let state = EditorState.create({ doc, selection: TextSelection.create(doc, at) })
   expect(command(state, (tr) => (state = state.apply(tr)))).toBe(true)
   state.doc.check()
-  return m.serialize(state.doc.toJSON()).trim()
+  return writeMarkdown(state.doc.toJSON())
 }
 
 const NESTED = '- [ ] parent\n  - [ ] child one\n  - [x] child two\n- [ ] next'
@@ -118,13 +111,13 @@ describe('what Markdown nests under a task item', () => {
     ['text after a nested list', '- [ ] a\n  - [ ] b\n\n  more of a\n- [ ] c'],
     ['an empty bullet that has its own child', '- [ ] a\n  - &nbsp;\n    - b'],
   ])('is a valid document with %s, written back as it was', (_, md) => {
-    checked(manager().parse(md))
+    checked(readMarkdown(md))
     expect(roundTrip(md)).toBe(md)
   })
 
   it('is a valid document with text after a task list inside a bullet', () => {
     const md = '- [ ] w\n  - a\n    - [ ] p\n\n    more of a\n- [ ] last'
-    checked(manager().parse(md))
+    checked(readMarkdown(md))
     expect(roundTrip(roundTrip(md))).toBe(roundTrip(md))
     expect(roundTrip(md)).toContain('more of a')
   })
@@ -134,7 +127,7 @@ describe('what Markdown nests under a task item', () => {
     ['an empty numbered item', '- [ ] a\n  1. \n  2. c'],
     ['an emptied quote', '- [ ] a\n  >\n- [ ] b'],
   ])('is a valid document with %s', (_, md) => {
-    checked(manager().parse(md))
+    checked(readMarkdown(md))
     expect(roundTrip(roundTrip(md))).toBe(roundTrip(md))
   })
 
@@ -151,7 +144,7 @@ describe('what Markdown nests under a task item', () => {
 
 /** Press a key in a headless editor: the handlers run in the order the editor's keymaps do, until one takes it. */
 const press = (md: string, word: string, key: string) => {
-  const editor = new Editor({ element: null, extensions: descriptionExtensions(), content: md, contentType: 'markdown' })
+  const editor = new Editor({ element: null, extensions: descriptionExtensions(), content: readMarkdown(md) })
   let at = 0
   editor.state.doc.descendants((node, pos) => {
     if (node.isText && node.text!.includes(word)) at = pos + node.text!.indexOf(word)
@@ -163,7 +156,7 @@ const press = (md: string, word: string, key: string) => {
     const keys = getExtensionField<(() => Record<string, (props: { editor: Editor }) => boolean>) | undefined>(extension, 'addKeyboardShortcuts', context)?.call(context)
     if (keys?.[key]?.({ editor })) break
   }
-  return editor.getMarkdown()
+  return writeMarkdown(editor.getJSON())
 }
 
 describe('Tab and Shift-Tab act on the item the caret is in', () => {
@@ -189,17 +182,15 @@ describe('Tab and Shift-Tab act on the item the caret is in', () => {
   })
 })
 
-const parse = (md: string) => new MarkdownManager({ extensions: descriptionExtensions() }).parse(md)
-
 describe('inlineOnly', () => {
   it('lets one line of pasted text go into the paragraph the caret is in, marks and all', () => {
-    const nodes = inlineOnly(parse('see [the docs](https://example.com/a) now'))
+    const nodes = inlineOnly(readMarkdown('see [the docs](https://example.com/a) now'))
     expect(nodes?.map((n) => n.text)).toEqual(['see ', 'the docs', ' now'])
     expect(nodes?.[1]?.marks?.[0]).toMatchObject({ type: 'link', attrs: { href: 'https://example.com/a' } })
   })
 
   it('makes a pasted web address a link', () => {
-    const nodes = inlineOnly(parse('https://example.org/p'))
+    const nodes = inlineOnly(readMarkdown('https://example.org/p'))
     expect(nodes?.[0]?.marks?.[0]).toMatchObject({ type: 'link', attrs: { href: 'https://example.org/p' } })
   })
 
@@ -209,6 +200,6 @@ describe('inlineOnly', () => {
     ['a heading', '## Scope'],
     ['a code block', '```\nlet a\n```'],
   ])('leaves %s to be pasted as blocks', (_name, md) => {
-    expect(inlineOnly(parse(md))).toBeNull()
+    expect(inlineOnly(readMarkdown(md))).toBeNull()
   })
 })

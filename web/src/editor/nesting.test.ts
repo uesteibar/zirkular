@@ -1,11 +1,10 @@
 import { getSchema, type JSONContent } from '@tiptap/core'
-import { MarkdownManager } from '@tiptap/markdown'
-import { Marked, type marked } from 'marked'
 import { describe, expect, it } from 'vitest'
 import { descriptionExtensions } from './extensions'
 import { parseMarkdown } from '../ui/markdown'
+import { readMarkdown } from './readMarkdown'
+import { writeMarkdown } from './writeMarkdown'
 
-const manager = () => new MarkdownManager({ extensions: descriptionExtensions(), marked: new Marked() as unknown as typeof marked })
 const schema = getSchema(descriptionExtensions())
 /** The document with the schema's defaults filled in, so that what was built and what was read compare. */
 const tree = (doc: JSONContent) => schema.nodeFromJSON(doc).toJSON() as JSONContent
@@ -54,17 +53,16 @@ function outline(node: JSONContent, depth = -1, marker = ''): string[] {
   return (node.content ?? []).flatMap((child) => outline(child, deeper, mark))
 }
 
-const read = (md: string) => outline(manager().parse(md))
+const read = (md: string) => outline(readMarkdown(md))
 
 describe('nested lists survive a write and a read', () => {
   it('for any mix of task, bulleted and numbered lists, three deep', () => {
-    const m = manager()
-    const pick = random(214)
+      const pick = random(214)
     const differing: string[] = []
     for (let i = 0; i < DOCUMENTS; i++) {
       const doc = tree(build(pick))
-      const md = m.serialize(doc)
-      if (JSON.stringify(tree(m.parse(md))) !== JSON.stringify(doc)) differing.push(md)
+      const md = writeMarkdown(doc)
+      if (JSON.stringify(tree(readMarkdown(md))) !== JSON.stringify(doc)) differing.push(md)
     }
     differing.sort((a, b) => a.length - b.length)
     expect({ differing: differing.length, shortest: differing.slice(0, 5) }).toEqual({ differing: 0, shortest: [] })
@@ -83,9 +81,8 @@ describe('nested lists survive a write and a read', () => {
     ['tasks two spaces under a step', '1. a\n  - [ ] b\n  - [ ] c', ['1. a', '  [] b', '  [] c']],
     ['a step starting past one straight under a step', '1. a\n   9. b', ['1. a', '  1. b']],
   ])('keeps %s as written', (_, md, items) => {
-    const m = manager()
-    expect(outline(m.parse(md))).toEqual(items)
-    expect(read(m.serialize(m.parse(md)))).toEqual(items)
+      expect(outline(readMarkdown(md))).toEqual(items)
+    expect(read(writeMarkdown(readMarkdown(md)))).toEqual(items)
   })
 })
 
@@ -97,10 +94,9 @@ describe('an item split just before a space', () => {
   })
 
   it.each(LISTS)('keeps what is nested in a %s where it was', (type) => {
-    const m = manager()
-    for (const under of LISTS) {
+      for (const under of LISTS) {
       const doc = { type: 'doc', content: [item(type, ' split', item(under, 'child', item('bulletList', 'grandchild')))] }
-      expect(outline(m.parse(m.serialize(tree(doc))))).toEqual(outline(doc).map((line) => line.replace(' split', 'split')))
+      expect(outline(readMarkdown(writeMarkdown(tree(doc))))).toEqual(outline(doc).map((line) => line.replace(' split', 'split')))
     }
   })
 })
@@ -115,11 +111,10 @@ describe('a wrapped line in an item', () => {
     '1. a\n   1. b\n      more\n      again\n   2. c\n2. d',
     '- [ ] a\n  1. b\n     more\n  2. c',
   ])('is written under the item text and read back the same: %j', (md) => {
-    const m = manager()
-    const doc = m.parse(md)
-    const written = m.serialize(doc)
+      const doc = readMarkdown(md)
+    const written = writeMarkdown(doc)
     expect(written).toBe(md)
-    expect(m.parse(written)).toEqual(doc)
+    expect(readMarkdown(written)).toEqual(doc)
     expect(parseMarkdown(written)).toHaveLength(1)
   })
 })

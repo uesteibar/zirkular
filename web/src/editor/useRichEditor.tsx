@@ -1,6 +1,6 @@
 import type { Node as TiptapNode } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type ReactNodeViewProps } from '@tiptap/react'
-import { useEffect, useMemo, useRef, type ComponentType } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { useReplica } from '../replica/store'
 import { fileIdOfUrl } from '../replica/files'
 import { FileMedia } from '../ui/file-media'
@@ -8,11 +8,11 @@ import { IssueRef } from '../ui/issue-ref'
 import { Mention } from '../ui/people'
 import { descriptionExtensions, FILE_NODE, FILE_UPLOAD_NODE, ISSUE_NODE, MENTION_NODE } from './extensions'
 import { filesOf, uploadInto, type FileUploader } from './fileUploads'
+import { keepSource } from './keepSource'
 import { isBareUrl } from './links'
 import { inlineOnly } from './paste'
+import { readMarkdown } from './readMarkdown'
 import { closeTriggerMenu, trackTriggers } from './triggerMenu'
-
-const MARKDOWN = 'markdown'
 
 /** `@{id}` shows the same chip as everywhere else. */
 function MentionView({ node }: ReactNodeViewProps) {
@@ -60,10 +60,23 @@ const NODE_VIEWS: Record<string, ComponentType<ReactNodeViewProps>> = {
   [FILE_UPLOAD_NODE]: UploadView,
 }
 
-export const markdownOf = (editor: Editor) => editor.getMarkdown().trim()
-export const setMarkdown = (editor: Editor, text: string) => editor.commands.setContent(text, { contentType: MARKDOWN, emitUpdate: false })
-
 const issueExists = (key: string) => !!useReplica.getState().view.issues[key]
+const read = (text: string) => readMarkdown(text, { knownIssue: issueExists })
+
+/** The stored text each editor was given: what it saves is that text wherever nothing was changed. */
+const sources = new WeakMap<Editor, string>()
+const LEADING_BLANK_LINES = /^(?:[^\S\n]*\n)+/
+
+/** The indent of a first line is part of the text, so only empty lines are taken off the start. */
+export const markdownOf = (editor: Editor) =>
+  keepSource(sources.get(editor) ?? '', editor.getJSON(), { knownIssue: issueExists })
+    .replace(LEADING_BLANK_LINES, '')
+    .trimEnd()
+
+export const setMarkdown = (editor: Editor, text: string) => {
+  sources.set(editor, text)
+  return editor.commands.setContent(read(text), { emitUpdate: false })
+}
 
 export type RichEditorOptions = {
   content: string
@@ -94,10 +107,11 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
     [placeholder],
   )
 
+  const [initial] = useState(() => ({ text: content, doc: read(content) }))
   const editor = useEditor({
     extensions,
-    content,
-    contentType: MARKDOWN,
+    content: initial.doc,
+    onBeforeCreate: ({ editor: ed }) => void sources.set(ed, initial.text),
     editorProps: {
       attributes: { class: 'ed-prose', 'aria-label': label, role: 'textbox', 'aria-multiline': 'true' },
       // Plain text that is Markdown becomes what it says. A paste from a web page carries HTML and goes the usual way,
@@ -110,12 +124,12 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
           return true
         }
         const text = event.clipboardData?.getData('text/plain')
-        if (!text || event.clipboardData?.getData('text/html') || view.state.selection.$from.parent.type.spec.code) return false
+        if (!text?.trim() || event.clipboardData?.getData('text/html') || view.state.selection.$from.parent.type.spec.code) return false
         if (isBareUrl(text) && !view.state.selection.empty) return false
         const ed = editorRef.current
         if (!ed) return false
-        const inline = inlineOnly(ed.markdown?.parse(text) ?? { type: 'doc' })
-        return inline ? ed.commands.insertContent(inline) : ed.commands.insertContent(text, { contentType: MARKDOWN })
+        const doc = read(text)
+        return ed.commands.insertContent(inlineOnly(doc) ?? doc.content!)
       },
       handleDrop: (view, event, _slice, moved) => {
         const files = !moved && latest.current.uploader ? filesOf(event.dataTransfer) : []

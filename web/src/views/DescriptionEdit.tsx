@@ -83,7 +83,8 @@ function DescriptionField({ id, text, write, uploader, history }: FieldProps) {
     },
     onChange: (md) => {
       typed.current = true
-      mine.current.add(md)
+      // The server trims what it stores, so the text comes back either way.
+      mine.current.add(md).add(md.trim())
       save.change(md)
     },
     onBlur: () => {
@@ -106,7 +107,7 @@ function DescriptionField({ id, text, write, uploader, history }: FieldProps) {
       else setMarkdown(ed, description)
       return
     }
-    if (markdownOf(ed) !== description.trim()) setMarkdown(ed, description)
+    if (markdownOf(ed).trim() !== description.trim()) setMarkdown(ed, description)
   }, [text, history, me])
 
   const focus = useEditing((s) => s.field === 'description')

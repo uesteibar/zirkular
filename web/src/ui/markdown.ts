@@ -24,26 +24,26 @@ export type Block =
   | { t: 'pre'; text: string; lang?: string }
   | { t: 'hr' }
 
-const SAFE_HREF = /^(https?:\/\/|mailto:|\/)/i
-const FENCE = '```'
-const BULLET = /^\s*[-*]\s+(.*)$/
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/
-const TASK = /^\s*[-*]\s+\[([ xX])\]\s+(.*)$/
-const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
-const HEADING = /^(#{1,4})\s+(.*)$/
-const QUOTE = /^>\s?(.*)$/
+export const SAFE_HREF = /^(https?:\/\/|mailto:|\/)/i
+export const FENCE = '```'
+export const BULLET = /^\s*[-*]\s+(.*)$/
+export const NUMBERED = /^\s*\d+[.)]\s+(.*)$/
+export const TASK = /^\s*[-*]\s+\[([ xX])\]\s+(.*)$/
+export const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
+export const HEADING = /^(#{1,4})\s+(.*)$/
+export const QUOTE = /^>\s?(.*)$/
 /** How much deeper than an item's marker a line starts to be part of that item. */
 const NEST_INDENT = 2
 const TAB_WIDTH = 4
-/** What the editor writes for an item that has children and no text of its own. */
-const EMPTY_ITEM = '&nbsp;'
+/** What the editor writes for an empty item that a bare marker would not keep one. */
+export const EMPTY_ITEM = '&nbsp;'
 
-// One alternative per inline form; the first that matches at the earliest position wins.
-const INLINE =
+// One alternative per inline form; the first that matches at the earliest position wins. The editor reads with it too.
+export const INLINE =
   /@\{(\w+)\}|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])|\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+)(?![\w-])|!\[([^\]\n]*)\]\(([^)\s]+)\)|(?<!\w)([hH][tT][tT][pP][sS]?:\/\/[^\s<>"'`]+)/
 
 /** A bare URL leaves its sentence punctuation and any unmatched closing paren in the surrounding text. */
-function trimUrl(raw: string): string {
+export function trimUrl(raw: string): string {
   let url = raw
   for (;;) {
     const next = url.replace(/[.,;:!?]$/, '')
@@ -127,8 +127,8 @@ function lines(src: string[]): Inline[] {
 
 const indentOf = (line: string) => /^[ \t]*/.exec(line)![0].replace(/\t/g, ' '.repeat(TAB_WIDTH)).length
 
-/** The text of the item whose marker is on line `at`, what is nested under it, and the last line it takes. */
-function item(input: string[], at: number, text: string): { children: Inline[]; nested?: Block[]; end: number } {
+/** What is nested under the item whose marker is on line `at`, moved to the margin, and the last line it takes. */
+export function itemBody(input: string[], at: number): { body: string[]; end: number } {
   const inside = indentOf(input[at]!) + NEST_INDENT
   const body: string[] = []
   let end = at
@@ -143,11 +143,17 @@ function item(input: string[], at: number, text: string): { children: Inline[]; 
     end = k
   }
   body.length = end - at
-
-  const children = text === EMPTY_ITEM ? [] : parseInline(text)
-  if (!body.length) return { children, end }
+  if (!body.length) return { body, end }
   const depth = indentOf(body.find((l) => l.trim())!)
-  const nested = parseMarkdown(body.map((l) => ' '.repeat(Math.max(0, indentOf(l) - depth)) + l.replace(/^[ \t]*/, '')).join('\n'))
+  return { body: body.map((l) => ' '.repeat(Math.max(0, indentOf(l) - depth)) + l.replace(/^[ \t]*/, '')), end }
+}
+
+/** The text of the item whose marker is on line `at`, what is nested under it, and the last line it takes. */
+function item(input: string[], at: number, text: string): { children: Inline[]; nested?: Block[]; end: number } {
+  const children = text === EMPTY_ITEM ? [] : parseInline(text)
+  const { body, end } = itemBody(input, at)
+  if (!body.length) return { children, end }
+  const nested = parseMarkdown(body.join('\n'))
   // A line of text right under the marker's line goes on with the item's own text.
   const [first] = nested
   if (body[0] && first?.t === 'p') {

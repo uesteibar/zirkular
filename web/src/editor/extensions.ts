@@ -1,27 +1,21 @@
-import { Extension, InputRule, Node, type JSONContent } from '@tiptap/core'
-import { ListItem, OrderedList, TaskItem, TaskList } from '@tiptap/extension-list'
-import { Markdown } from '@tiptap/markdown'
+import { Extension, InputRule, Node } from '@tiptap/core'
+import { Code } from '@tiptap/extension-code'
+import { CodeBlock } from '@tiptap/extension-code-block'
+import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Plugin, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Placeholder } from '@tiptap/extensions'
 import StarterKit from '@tiptap/starter-kit'
 import { DESCRIPTION_PLACEHOLDER } from './placeholder'
-import { fileIdOfUrl } from '../replica/files'
-import { tokenizeNumberedList } from './numberedList'
 import { checklistMarker, typedLink, type TypedLink } from './links'
+import { FILE_NODE, FILE_UPLOAD_NODE, ISSUE_NODE, MENTION_NODE } from './nodeNames'
 
-export const MENTION_NODE = 'mention'
+export { FILE_NODE, FILE_UPLOAD_NODE, ISSUE_NODE, MENTION_NODE }
+
 const HEADING_LEVELS: (1 | 2 | 3 | 4)[] = [1, 2, 3, 4]
-const MENTION = /^@\{(\w+)\}/
 
-export const ISSUE_NODE = 'issueMention'
-const ISSUE_KEY_AT_START = /^[A-Z][A-Z0-9]{1,9}-\d+(?![\w-])/
-const ISSUE_KEY_ANYWHERE = /(?<![\w-])[A-Z][A-Z0-9]{1,9}-\d+(?![\w-])/
 const ISSUE_KEY_THEN_SPACE = /(?<![\w-])([A-Z][A-Z0-9]{1,9}-\d+) $/
 
-export const FILE_NODE = 'issueFile'
-export const FILE_UPLOAD_NODE = 'fileUpload'
-const IMAGE_AT_START = /^!\[([^\]\n]*)\]\(([^)\s]+)\)/
 
 export type DescriptionOptions = {
   /** What an empty editor says. */
@@ -40,18 +34,6 @@ export const MentionNode = Node.create({
   addAttributes: () => ({ id: { default: '' } }),
   parseHTML: () => [{ tag: 'span[data-mention]' }],
   renderHTML: ({ node }) => ['span', { 'data-mention': node.attrs.id }, `@{${node.attrs.id}}`],
-  markdownTokenName: MENTION_NODE,
-  markdownTokenizer: {
-    name: MENTION_NODE,
-    level: 'inline',
-    start: (src) => src.indexOf('@{'),
-    tokenize: (src) => {
-      const m = MENTION.exec(src)
-      return m ? { type: MENTION_NODE, raw: m[0], id: m[1] } : undefined
-    },
-  },
-  parseMarkdown: (token) => ({ type: MENTION_NODE, attrs: { id: (token as unknown as { id: string }).id } }),
-  renderMarkdown: (node) => `@{${node.attrs?.id}}`,
 })
 
 /** An issue key in the stored Markdown (`ZIR-12`): an atom in the editor, the same bare key going back out. */
@@ -65,18 +47,6 @@ const issueMentionNode = (knownIssue: (key: string) => boolean) =>
     addAttributes: () => ({ key: { default: '' } }),
     parseHTML: () => [{ tag: 'span[data-issue]' }],
     renderHTML: ({ node }) => ['span', { 'data-issue': node.attrs.key }, node.attrs.key],
-    markdownTokenName: ISSUE_NODE,
-    markdownTokenizer: {
-      name: ISSUE_NODE,
-      level: 'inline',
-      start: (src) => src.search(ISSUE_KEY_ANYWHERE),
-      tokenize: (src) => {
-        const m = ISSUE_KEY_AT_START.exec(src)
-        return m && knownIssue(m[0]) ? { type: ISSUE_NODE, raw: m[0], key: m[0] } : undefined
-      },
-    },
-    parseMarkdown: (token) => ({ type: ISSUE_NODE, attrs: { key: (token as unknown as { key: string }).key } }),
-    renderMarkdown: (node) => String(node.attrs?.key),
     // A key typed and followed by a space turns into the mention.
     addInputRules() {
       return [
@@ -92,10 +62,7 @@ const issueMentionNode = (knownIssue: (key: string) => boolean) =>
     },
   })
 
-/**
- * `![alt](url)` of one of the issue's files: an atom in the editor, the same text going back out.
- * A picture from anywhere else stays the text it was: nothing the editor does may drop an address.
- */
+/** `![alt](url)` of one of the issue's files: an atom in the editor, the same text going back out. */
 export const IssueFileNode = Node.create({
   name: FILE_NODE,
   group: 'inline',
@@ -105,22 +72,6 @@ export const IssueFileNode = Node.create({
   addAttributes: () => ({ src: { default: '' }, alt: { default: '' } }),
   parseHTML: () => [{ tag: 'span[data-file]' }],
   renderHTML: ({ node }) => ['span', { 'data-file': node.attrs.src }, node.attrs.alt],
-  markdownTokenName: FILE_NODE,
-  markdownTokenizer: {
-    name: FILE_NODE,
-    level: 'inline',
-    start: (src) => src.indexOf('!['),
-    tokenize: (src) => {
-      const m = IMAGE_AT_START.exec(src)
-      if (!m) return undefined
-      return fileIdOfUrl(m[2]!) ? { type: FILE_NODE, raw: m[0], alt: m[1], src: m[2] } : { type: 'text', raw: m[0], text: m[0] }
-    },
-  },
-  parseMarkdown: (token) => {
-    const t = token as unknown as { src: string; alt: string }
-    return { type: FILE_NODE, attrs: { src: t.src, alt: t.alt } }
-  },
-  renderMarkdown: (node) => `![${node.attrs?.alt ?? ''}](${node.attrs?.src})`,
 })
 
 /** A file still going up, standing where it will appear. It is never written out: a save in the meantime holds nothing of it. */
@@ -133,96 +84,18 @@ export const FileUploadNode = Node.create({
   addAttributes: () => ({ token: { default: '' }, name: { default: '' } }),
   parseHTML: () => [],
   renderHTML: ({ node }) => ['span', { 'data-upload': node.attrs.token }, node.attrs.name],
-  renderMarkdown: () => '',
 })
-
-/** What a list item with a child but no text of its own is written as: a bare marker would read as a heading underline. */
-const EMPTY_ITEM = '&nbsp;'
-const INLINE_NODES = new Set(['text', 'hardBreak', MENTION_NODE, ISSUE_NODE, FILE_NODE])
-
-/**
- * A list item as the schema wants it, starting with a paragraph. The stock parsers can leave text after a sub-list
- * bare, give an empty numbered item nothing at all, and read the mark of an empty item back as that literal text.
- */
-function validItem(item: JSONContent): JSONContent {
-  const content: JSONContent[] = []
-  let loose: JSONContent[] | null = null
-  for (const child of item.content ?? []) {
-    if (!INLINE_NODES.has(child.type!)) {
-      content.push(child.type === 'blockquote' && !child.content?.length ? { ...child, content: [{ type: 'paragraph' }] } : child)
-      loose = null
-    } else if (loose) loose.push(child)
-    else content.push({ type: 'paragraph', content: (loose = [child]) })
-  }
-  const first = content[0]
-  if (first?.type !== 'paragraph') content.unshift({ type: 'paragraph' })
-  else if (first.content?.length === 1 && first.content[0]!.text === EMPTY_ITEM) delete first.content
-  return { ...item, content }
-}
 
 const BULLET_ITEM = 'listItem'
 const TASK_ITEM = 'taskItem'
 
-type Parse = (...args: unknown[]) => JSONContent
-type Render = (...args: unknown[]) => string
-/** A marker with nothing after it on its line. */
-const BARE_FIRST_LINE = /^\S+ (?=\n)/
-/** Blanks ahead of an item's text, left by splitting before a space: they would move where its children must start. */
-const BLANKS_AFTER_MARKER = /^(\S+ )[ \t]+/
-const MARKER_PREFIX = /^\S+ /
-/** A line break with text after it: the line must start under the item's text, or it leaves the list. */
-const WRAPPED_LINE = /\n(?=.)/g
-const ListItemNode = ListItem.extend({
-  parseMarkdown: (token, helpers) => {
-    const item = (ListItem.config.parseMarkdown as Parse)(token, helpers)
-    return item.type ? validItem(item) : item
-  },
-  // Tiptap marks an empty item that has children only when it is nested; at the margin it needs the mark too.
-  renderMarkdown: (node, h, ctx) => {
-    let written = (ListItem.config.renderMarkdown as Render)(node, h, ctx)
-    const text = h.renderChildren(node.content?.slice(0, 1) ?? [])
-    const column = ' '.repeat(MARKER_PREFIX.exec(written)?.[0].length ?? 0)
-    written = written.replace(text, () => text.replace(WRAPPED_LINE, `\n${column}`))
-    return written.replace(BLANKS_AFTER_MARKER, '$1').replace(BARE_FIRST_LINE, `$&${EMPTY_ITEM}`)
-  },
-})
-const orderedTokenizer = OrderedList.config.markdownTokenizer!
-// Numbered lists build their items themselves.
-const OrderedListNode = OrderedList.extend({
-  // Lettered and roman lists are left to Tiptap's reader.
-  markdownTokenizer: {
-    ...orderedTokenizer,
-    tokenize: (src, tokens, lexer) => tokenizeNumberedList(src, tokens, lexer) ?? orderedTokenizer.tokenize(src, tokens, lexer),
-  },
-  parseMarkdown: (token, helpers) => {
-    const list = (OrderedList.config.parseMarkdown as Parse)(token, helpers)
-    return list.type ? { ...list, content: list.content?.map(validItem) } : list
-  },
-  // Only a list starting at 1 may follow a line of text directly: any other, nested, needs a blank line first.
-  renderMarkdown: (node, h, ctx) => {
-    const written = (OrderedList.config.renderMarkdown as Render)(node, h, ctx)
-    const nested = ctx.parentType === BULLET_ITEM || ctx.parentType === TASK_ITEM
-    return nested && (node.attrs?.start ?? 1) !== 1 ? `\n${written}` : written
-  },
-})
+/** The reader has code inside bold, italics and links, so code takes other marks with it. */
+const CodeMark = Code.extend({ excludes: '' })
 
-/** A list's first marker with nothing but blanks after it. */
-const BLANKS_AFTER_BARE_MARKER = /^( {0,3}[-*+])[ \t]+(?=\n)/
-
-/** marked reads `- ` with nothing after it as text, not as an empty item, so what is nested under it falls out. */
-const EmptyFirstItem = Extension.create({
-  name: 'emptyFirstItem',
-  markdownTokenizer: {
-    name: 'emptyFirstItem',
-    level: 'block',
-    start: () => -1,
-    tokenize: (src, _tokens, lexer) => {
-      if (!BLANKS_AFTER_BARE_MARKER.test(src)) return undefined
-      const trimmed = src.replace(BLANKS_AFTER_BARE_MARKER, '$1')
-      const [list] = lexer.blockTokens(trimmed)
-      if (list?.type !== 'list') return undefined
-      return { ...list, raw: src.slice(0, list.raw!.length + src.length - trimmed.length) }
-    },
+/** `open`: the stored fence has no closing line, and is written back without one. */
+const CodeBlockNode = CodeBlock.extend({
+  addAttributes() {
+    return { ...this.parent?.(), open: { default: false, rendered: false } }
   },
 })
 
@@ -235,7 +108,6 @@ const innermostItem = ({ selection: { $from } }: EditorState) => {
 }
 
 const TaskItemNode = TaskItem.extend({
-  parseMarkdown: (token, helpers) => validItem((TaskItem.config.parseMarkdown as Parse)(token, helpers)),
   addKeyboardShortcuts() {
     const keys = this.parent?.() ?? {}
     // These keys run before a bullet's: from a bullet under a task they would move the task, not the bullet.
@@ -276,7 +148,7 @@ const CodeLanguageLabel = Extension.create({
           const marks: Decoration[] = []
           doc.descendants((node, pos) => {
             if (node.type.name === CODE_BLOCK && node.attrs.language) {
-              marks.push(Decoration.node(pos, pos + node.nodeSize, { 'data-language': String(node.attrs.language) }))
+              marks.push(Decoration.node(pos, pos + node.nodeSize, { 'data-language': String(node.attrs.language).split(/\s/)[0]! }))
             }
           })
           return DecorationSet.create(doc, marks)
@@ -314,14 +186,12 @@ export const descriptionExtensions = ({ knownIssue = () => true, placeholder = D
     underline: false,
     // No empty paragraph kept after a list or a code block: it only adds blank space at the end.
     trailingNode: false,
-    listItem: false,
-    orderedList: false,
+    code: false,
+    codeBlock: false,
     link: { openOnClick: false, autolink: true, HTMLAttributes: { target: '_blank', rel: 'noreferrer noopener' } },
   }),
-  Markdown,
-  ListItemNode,
-  OrderedListNode,
-  EmptyFirstItem,
+  CodeMark,
+  CodeBlockNode,
   TaskList,
   TaskItemNode.configure({ nested: true }),
   ChecklistFromBullet,
