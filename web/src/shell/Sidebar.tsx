@@ -20,6 +20,7 @@ import type { Project } from '../replica/types'
 import { openProjectMenu, useRowMenu } from './projectMenu'
 import { personalProject } from '../replica/personal'
 import { PersonalProjectRow } from './personalProject'
+import { changeServer, useAppWindow } from './appWindow'
 import { SidebarHandle } from './SidebarHandle'
 import { MoreTab } from './MoreTab'
 import { railTip } from './railTip'
@@ -70,16 +71,18 @@ function useBuild() {
 }
 
 const ACCOUNT_PROFILE = 'profile'
+const ACCOUNT_CHANGE_SERVER = 'change-server'
 const ACCOUNT_SIGN_OUT = 'sign-out'
 const ACCOUNT_BUILD = 'build'
 const SECTION_PROJECTS = 'projects'
 const SECTION_WORKSPACE = 'workspace'
 
 /** The user row opens a small menu: Profile, Sign out, and the running build. */
-function AccountButton({ active }: { active: boolean }) {
+export function AccountButton({ active }: { active: boolean }) {
   const me = useSession((s) => s.member!)
   const navigate = useNavigate()
   const build = useBuild()
+  const os = useAppWindow((s) => s.os)
   const rail = useUi((s) => s.sideRail)
   const open = (anchor: Element) =>
     openMenu(anchor, {
@@ -89,6 +92,8 @@ function AccountButton({ active }: { active: boolean }) {
       search: false,
       items: [
         { id: ACCOUNT_PROFILE, label: 'Profile', lead: <Icon name="user-round" size="sm" /> },
+        // The Mac app has this in its menu bar.
+        ...(os === 'linux' ? [{ id: ACCOUNT_CHANGE_SERVER, label: 'Change server…', lead: <Icon name="globe" size="sm" /> }] : []),
         { id: ACCOUNT_SIGN_OUT, label: 'Sign out', lead: <Icon name="log-out" size="sm" /> },
         ...(build
           ? [{ id: ACCOUNT_BUILD, label: `Build ${build.sha}`, group: 'Version', disabled: true, reason: `Built ${build.built_at}` }]
@@ -97,6 +102,7 @@ function AccountButton({ active }: { active: boolean }) {
       selected: () => [],
       onPick: (id) => {
         if (id === ACCOUNT_PROFILE) void navigate(path.member(me.id))
+        else if (id === ACCOUNT_CHANGE_SERVER) changeServer()
         else void useSession.getState().logout()
       },
     })
@@ -133,8 +139,6 @@ export function Sidebar() {
   const me = useSession((s) => s.member!)
   const view = useReplica((s) => s.view)
   const { pathname } = useLocation()
-  const setPalette = useUi((s) => s.setPalette)
-  const toggleSideRail = useUi((s) => s.toggleSideRail)
   const sectionsClosed = useUi((s) => s.sectionsClosed)
   const rail = useUi((s) => s.sideRail)
   const inbox = useInboxNav()
@@ -149,20 +153,10 @@ export function Sidebar() {
         <div className="ws">
           <WorkspaceButton />
           <div className="ws-acts">
-            <button className="icon-btn ghost" onClick={() => setPalette(true)} data-tip="Search  ⌘K" aria-label="Search">
-              <Icon name="search" />
-            </button>
             <button className="icon-btn ghost" onClick={() => requestNewIssue()} data-tip="New issue  C" aria-label="New issue">
               <Icon name="square-pen" />
             </button>
-            <button className="icon-btn ghost" onClick={toggleSideRail} data-tip="Collapse sidebar  [" aria-label="Collapse sidebar">
-              <Icon name="panel-left" />
-            </button>
           </div>
-          {/* In the rail this one floats on its right edge, shown while the chip is pointed at or focused. */}
-          <button className="rail-expand" onClick={toggleSideRail} data-tip="Expand sidebar  [" data-tip-side="right" aria-label="Expand sidebar">
-            <Icon name="panel-left" size="sm" />
-          </button>
         </div>
         <Link
           className={cls(on(path.decisions()) || on(path.inbox()), inbox.count || inbox.dot ? ' has-count' : '')}

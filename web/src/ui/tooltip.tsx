@@ -4,6 +4,11 @@ const TIP_ATTR = 'data-tip'
 /** `data-tip-side="right"` puts the tip beside the element, centred on it, instead of above. */
 const SIDE_ATTR = 'data-tip-side'
 const SIDE_RIGHT = 'right'
+/** More to say than a name: the key that does the same, and a line below. Each goes in an element of that class. */
+const PARTS = [
+  { attr: 'data-tip-key', className: 'tip-key' },
+  { attr: 'data-tip-note', className: 'tip-note' },
+]
 const SIDE_GAP_PX = 8
 /** Set on the body while a card or row is being dragged. */
 const DRAGGING_CLASS = 'dragging'
@@ -37,6 +42,10 @@ export function Tooltips() {
       el.className = 'tip'
       el.setAttribute('role', 'tooltip')
       el.textContent = t.getAttribute(TIP_ATTR)
+      for (const { attr, className } of PARTS) {
+        const text = t.getAttribute(attr)
+        if (text) el.appendChild(Object.assign(document.createElement('span'), { className, textContent: text }))
+      }
       document.body.appendChild(el)
       const r = t.getBoundingClientRect()
       if (t.getAttribute(SIDE_ATTR) === SIDE_RIGHT) {

@@ -1,5 +1,5 @@
 /* Login and signed-in placeholder. Tokens come from app.css. */
-.auth{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--wash)}
+.auth{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:calc(24px + var(--win-top)) 24px 24px;background:var(--wash)}
 .auth-card{width:100%;max-width:340px;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:22px 22px 24px;display:flex;flex-direction:column}
 .auth-card.wide{max-width:520px}
 .auth-card .ws{gap:9px;padding:0 0 18px}
@@ -36,7 +36,7 @@
 /* ZIR-188: workspaces. Each one has its own gray, in the switcher and wherever it is named. */
 .ws-chip[data-shade="1"]{background:#71717a}
 .ws-chip[data-shade="2"]{background:#a1a1aa}
-.ws-btn{gap:6px;padding:0 4px 0 6px;margin-right:94px}
+.ws-btn{gap:6px;padding:0 4px 0 6px}
 .ws-btn .ws-name{margin-left:2px}
 .ws-btn .ws-caret{flex:none;margin-left:-3px}
 .mi-lead .ws-chip{width:18px;height:18px;font-size:10px}
@@ -53,7 +53,6 @@
 .ws-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ink)}
 button.tab{border:0;background:none;padding:0;font-family:inherit;cursor:pointer}
 .tab .ws-dot{position:absolute;top:8px;left:calc(50% + 9px);width:8px;height:8px}
-.app.rail .ws-dot{position:absolute;left:22px;top:3px;width:8px;height:8px;box-shadow:0 0 0 2px var(--side)}
 
 /* ZIR-188: a workspace's address, its settings, and the ways in. */
 .slug-f{display:inline-flex;align-items:center;min-width:0;height:30px;padding:0 8px;border:1px solid var(--line2);border-radius:7px;background:#fff;font-size:var(--fs-md)}

@@ -9,8 +9,9 @@ import { ToastView } from '../ui/toast-view'
 import { useUi } from '../ui/state'
 import { useReply } from '../views/replyTarget'
 import { lastDeleted, restoreDeleted } from './deletedWorkspace'
+import { Frame } from './Frame'
 import { pathIn, redirectTo } from './routes'
-import { Shell } from './Shell'
+import { EmptyPanels, Shell } from './Shell'
 import { useWaitingFeed } from './waiting'
 import { NewWorkspaceDialog } from './WorkspaceDialogs'
 import { closeWorkspace, lastWorkspace, openWorkspace, slugNow, useWorkspaces } from './workspaces'
@@ -36,7 +37,7 @@ export function WorkspaceGate() {
 
   if (to) return <Navigate to={to + search + hash} replace />
   if (!target) return <NoWorkspace slug={slug} />
-  return open === id ? <Shell key={id} /> : null
+  return <Frame workspace={target}>{open === id ? <Shell key={id} /> : <EmptyPanels />}</Frame>
 }
 
 /** The same address with the slug its workspace has now. */

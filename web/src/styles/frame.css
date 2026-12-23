@@ -1,0 +1,59 @@
+/* What stays while the workspace inside it changes: the bar across the top and the column of workspaces.
+   Both are the gray that the white panel sits on. A phone has neither. */
+:root{--bar-h:42px;--win-top:0px}
+.frame{display:grid;grid-template:auto minmax(0,1fr) / auto minmax(0,1fr);height:100vh;height:100dvh;background:var(--side)}
+.frame > :is(.app,.auth){grid-column:2;grid-row:2}
+
+/* --lead is what the buttons at the left take. The search leaves it free on both sides, so it stays in the middle. */
+.bar{grid-column:1/-1;position:relative;display:flex;align-items:center;gap:2px;height:var(--bar-h);padding-left:var(--bar-room);--bar-room:10px;--lead:50px}
+.bar.has-history{--lead:110px}
+.b-btn{all:unset;box-sizing:border-box;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--t2);cursor:pointer}
+.b-btn:enabled:hover{background:rgba(24,24,27,.07);color:var(--t1)}
+.b-btn:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+.b-btn:disabled{color:var(--t4);cursor:default}
+.find{all:unset;box-sizing:border-box;position:absolute;left:50%;top:7px;transform:translateX(-50%);width:min(560px,calc(100% - 2*var(--lead)));height:28px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border:1px solid var(--line2);border-radius:7px;background:#fff;color:var(--t3);font-size:13px;cursor:text;transition:border-color .12s}
+.find:hover{border-color:var(--t4)}
+.find:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
+.find span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.find kbd{border:0;background:none;padding:0 2px;min-width:0}
+
+.wsrail{grid-column:1;grid-row:2;display:flex;flex-direction:column;align-items:center;gap:12px;box-sizing:border-box;width:60px;padding:6px 0 10px;overflow-y:auto;scrollbar-width:none}
+.wsrail::-webkit-scrollbar{display:none}
+.w-btn,.w-add{all:unset;box-sizing:border-box;position:relative;flex:none;width:34px;height:34px;border-radius:9px;cursor:pointer}
+.w-btn .ws-chip{width:34px;height:34px;border-radius:9px;font-size:15px;transition:transform .16s var(--ease)}
+.w-btn[aria-current]::before{content:"";position:absolute;inset:-4px;border:2px solid var(--ink);border-radius:13px}
+.w-btn:focus-visible{outline:2px solid #8e8e98;outline-offset:4px}
+.w-dot{position:absolute;right:-4px;top:-4px;width:10px;height:10px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2.5px var(--side);transform:scale(0);transition:transform .24s var(--ease)}
+.w-dot.show{transform:none}
+.w-add{display:grid;place-items:center;color:var(--t3)}
+.w-add:hover{background:rgba(24,24,27,.07);color:var(--t1)}
+.w-add:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+@media (prefers-reduced-motion:no-preference){
+  .w-btn:not([aria-current]):hover .ws-chip{transform:scale(1.06)}
+}
+
+.tip-key{margin-left:8px;font:11px var(--mono);opacity:.65}
+.tip-note{display:block;opacity:.75}
+
+/* Folded, the sidebar has room for one thing in its header: the workspace's chip or, when the column has that, New issue. */
+.frame:not(.with-column) .app.rail .ws-acts,.with-column .app.rail .ws-btn{opacity:0;visibility:hidden;transition:opacity .1s,visibility 0s .1s}
+.with-column .app.rail .ws-acts{right:5px}
+
+/* The finder opens where the field is, with its input over it. */
+@media (min-width:761px){
+  .palette{top:4px;transform-origin:50% 0;animation:drop .18s var(--ease)}
+  .palette input{height:44px}
+}
+@keyframes drop{from{opacity:.4;transform:translateX(-50%) scaleX(.94) scaleY(.6)}}
+
+/* The Mac app's window buttons lie over the page, at the left of its top. A page with a bar makes room in it.
+   A page without one moves down, under a strip that moves the window. */
+.win-strip{display:none}
+.win-buttons{--win-top:var(--bar-h)}
+.win-buttons .win-strip{display:block;position:fixed;inset:0 0 auto;height:var(--bar-h);background:var(--side)}
+.win-buttons .bar{background:var(--side);--bar-room:78px;--lead:178px}
+.win-buttons .rq-viewer-top{padding-left:78px}
+@media (max-width:760px){
+  .bar,.wsrail{display:none}
+  .app{padding-top:var(--win-top)}
+}
