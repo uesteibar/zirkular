@@ -701,7 +701,7 @@ async fn a_mention_reaches_the_phone_and_reading_it_clears_it_there() {
     let show = json!({
         "v": 1, "type": "show", "issue": issue, "workspace": "zirkular", "title": "Ship push", "count": 1,
         "alert": true,
-        "newest": {"kind": "mention", "actor": "Bo", "text": "Look, @Ada"},
+        "newest": {"kind": "mention", "actor": "Bo", "actor_id": bo.id().await, "text": "Look, @Ada"},
         "open": {"issue": issue},
     });
     assert_eq!(

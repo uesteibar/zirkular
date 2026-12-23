@@ -323,6 +323,7 @@ mod tests {
             newest: Newest {
                 kind: Kind::Mention,
                 actor: "Bo Lee".into(),
+                actor_id: "m_bo".into(),
                 text: "@Ana Ruiz have a look".into(),
             },
             open: Open::Issue(ISSUE.into()),

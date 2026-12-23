@@ -182,11 +182,12 @@ fn quiet_now() -> Value {
     json!({"quiet": {"enabled": true, "tz": "UTC", "from": at(-1), "to": at(2)}})
 }
 
-fn show(issue: &str, title: &str, count: usize, alert: bool) -> Value {
+async fn show(by: &Client, issue: &str, title: &str, count: usize, alert: bool) -> Value {
+    let by = by.id().await;
     json!({
         "v": 1, "type": "show", "issue": issue, "workspace": WORKSPACE, "title": title,
         "count": count, "alert": alert,
-        "newest": {"kind": "mention", "actor": "Bo", "text": "Look, @Ada"},
+        "newest": {"kind": "mention", "actor": "Bo", "actor_id": by, "text": "Look, @Ada"},
         "open": {"issue": issue},
     })
 }
@@ -215,12 +216,18 @@ async fn it_says_what_is_up_then_carries_what_the_phone_gets() {
 
     bo.mentions(&ada, &first).await;
     ada.notifier_runs().await;
-    assert_eq!(feed.message().await, show(&first, "Ship push", 1, true));
+    assert_eq!(
+        feed.message().await,
+        show(&bo, &first, "Ship push", 1, true).await
+    );
 
     // Within the alert gap the notification is replaced without a sound.
     bo.mentions(&ada, &first).await;
     ada.notifier_runs().await;
-    assert_eq!(feed.message().await, show(&first, "Ship push", 2, false));
+    assert_eq!(
+        feed.message().await,
+        show(&bo, &first, "Ship push", 2, false).await
+    );
 
     let mut second = ada.listen().await;
     assert_eq!(second.up().await.1, std::slice::from_ref(&first));
@@ -245,9 +252,14 @@ async fn it_is_for_the_signed_in_human_and_carries_only_theirs() {
     ada.mentions(&bo, &issue).await;
     ada.notifier_runs().await;
 
-    assert_eq!(hers.message().await, show(&issue, "Ship push", 1, true));
+    assert_eq!(
+        hers.message().await,
+        show(&bo, &issue, "Ship push", 1, true).await
+    );
     // Replying is not reading: hers stays up, and his first message is his own.
-    assert_eq!(his.message().await["newest"]["actor"], "Ada");
+    let newest = his.message().await["newest"].clone();
+    assert_eq!(newest["actor"], "Ada");
+    assert_eq!(newest["actor_id"], ada.id().await);
 
     let phone = ada.phone(PHONE).await;
     assert_eq!(phone.listen().await.up().await.1, [issue]);
@@ -287,7 +299,10 @@ async fn it_follows_the_settings_as_the_phone_does() {
     ada.notifier_runs().await;
 
     // One show, when quiet hours let go of it, and its clear: nothing sooner.
-    assert_eq!(feed.message().await, show(&issue, "Ship push", 2, true));
+    assert_eq!(
+        feed.message().await,
+        show(&bo, &issue, "Ship push", 2, true).await
+    );
     assert_eq!(feed.message().await, clear(&issue));
 }
 
@@ -334,7 +349,10 @@ async fn a_break_is_made_up_with_a_show_for_what_is_up_and_was_shown_since() {
         replayed.sort_by_key(|m| m["count"].as_u64());
         assert_eq!(
             replayed,
-            [show(&new, "New", 1, true), show(&grows, "Grows", 2, true)]
+            [
+                show(&bo, &new, "New", 1, true).await,
+                show(&bo, &grows, "Grows", 2, true).await
+            ]
         );
     }
 
@@ -422,7 +440,10 @@ async fn a_replay_is_silent_in_quiet_hours_and_respects_the_kinds_as_they_are_no
     // What quiet hours hold is not replayed: the count is what was shown.
     let mut feed = ada.listen_after(0).await;
     feed.up().await;
-    assert_eq!(feed.message().await, show(&issue, "Ship push", 1, false));
+    assert_eq!(
+        feed.message().await,
+        show(&bo, &issue, "Ship push", 1, false).await
+    );
 
     // Still up on the phone, so still listed, but no longer shown anew.
     ada.patch(

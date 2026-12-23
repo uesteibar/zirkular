@@ -36,6 +36,9 @@ pub struct Newest {
     pub kind: Kind,
     /// The name of who asked, mentioned or answered.
     pub actor: String,
+    /// Their member id, by which a device finds their picture. The push never
+    /// carries the picture.
+    pub actor_id: String,
     pub text: String,
 }
 
@@ -102,6 +105,7 @@ impl Message {
                 "newest": {
                     "kind": show.newest.kind,
                     "actor": show.newest.actor,
+                    "actor_id": show.newest.actor_id,
                     "text": show.newest.text,
                 },
                 "open": match &show.open {
@@ -222,6 +226,7 @@ mod tests {
             newest: Newest {
                 kind: Kind::Reply,
                 actor: "Tenex".into(),
+                actor_id: "m_tenex".into(),
                 text: text.into(),
             },
             open: Open::Issue("ZIR-12".into()),
@@ -239,6 +244,7 @@ mod tests {
             newest: Newest {
                 kind: Kind::Request,
                 actor: "Forge".into(),
+                actor_id: "m_forge".into(),
                 text: "Pick a name".into(),
             },
             count: 1,
@@ -252,13 +258,13 @@ mod tests {
             parsed(&request),
             json!({"v": 1, "type": "show", "issue": "ZIR-12", "workspace": "home", "title": "Push", "count": 1,
                    "alert": true, "newest": {"kind": "request", "actor": "Forge",
-                   "text": "Pick a name"}, "open": {"request": "r_abc"}})
+                   "actor_id": "m_forge", "text": "Pick a name"}, "open": {"request": "r_abc"}})
         );
         assert_eq!(
             parsed(&show("Push", "Looks good")),
             json!({"v": 1, "type": "show", "issue": "ZIR-12", "workspace": "home", "title": "Push", "count": 3,
                    "alert": true, "newest": {"kind": "reply", "actor": "Tenex",
-                   "text": "Looks good"}, "open": {"issue": "ZIR-12"}})
+                   "actor_id": "m_tenex", "text": "Looks good"}, "open": {"issue": "ZIR-12"}})
         );
         assert_eq!(
             parsed(&Message::Clear {

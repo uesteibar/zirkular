@@ -386,6 +386,7 @@ fn shown(
         newest: Newest {
             kind,
             actor: name(&newest.actor).unwrap_or_else(|| newest.actor.clone()),
+            actor_id: newest.actor.clone(),
             text: one_line(&newest.text, name),
         },
         open,
@@ -603,10 +604,11 @@ mod tests {
         }
     }
 
-    fn newest(kind: Kind, actor: &str, text: &str) -> Newest {
+    fn newest(kind: Kind, by: (&str, &str), text: &str) -> Newest {
         Newest {
             kind,
-            actor: actor.into(),
+            actor: by.1.into(),
+            actor_id: by.0.into(),
             text: text.into(),
         }
     }
@@ -645,7 +647,7 @@ mod tests {
             &team,
             1,
             true,
-            newest(Kind::Mention, BO_NAME, &text),
+            newest(Kind::Mention, (&team.bo, BO_NAME), &text),
             Open::Issue(team.issue.clone()),
         );
         assert_eq!(out, [to(&team.ana, Message::Show(expected))]);
@@ -662,7 +664,10 @@ mod tests {
         let out = shows(&team, T0);
 
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].newest, newest(Kind::Reply, BO_NAME, "Not yet"));
+        assert_eq!(
+            out[0].newest,
+            newest(Kind::Reply, (&team.bo, BO_NAME), "Not yet")
+        );
     }
 
     #[test]
@@ -680,7 +685,10 @@ mod tests {
 
         let text = format!("Owner: @{ANA_NAME}");
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].newest, newest(Kind::Mention, BO_NAME, &text));
+        assert_eq!(
+            out[0].newest,
+            newest(Kind::Mention, (&team.bo, BO_NAME), &text)
+        );
     }
 
     #[test]
@@ -695,7 +703,7 @@ mod tests {
             &team,
             1,
             true,
-            newest(Kind::Request, BOT_NAME, "Which name?"),
+            newest(Kind::Request, (&team.bot, BOT_NAME), "Which name?"),
             Open::Request(id),
         );
         assert_eq!(out, [to(&team.ana, Message::Show(expected))]);
@@ -1078,7 +1086,7 @@ mod tests {
             &team,
             2,
             true,
-            newest(Kind::Mention, BO_NAME, &text),
+            newest(Kind::Mention, (&team.bo, BO_NAME), &text),
             Open::Issue(team.issue.clone()),
         );
         assert_eq!(at_eight, [expected]);
