@@ -45,8 +45,9 @@ same and have no property test.
     non-empty `where`) or withdraw it. Only humans hear of that, no agent. A
     transfer (law 34) also withdraws the ones it leaves with nobody to answer
     them, and so does a move to another project (law 37); their asker hears of
-    that. An Undo of the move puts them back as they were. No request stays or
-    comes back pending when who asked cannot see its project: whatever takes
+    that. An Undo of the move puts them back as they were. Except in a deleted
+    workspace, which keeps its pending requests for its restore (law 17), no
+    request stays or comes back pending when who asked cannot see its project: whatever takes
     their access withdraws it, and a restore or an Undo that brings one back
     withdraws it then. Access given again does not reopen it.
 11. **Keys.** Project and issue keys are unique inside a workspace and never
