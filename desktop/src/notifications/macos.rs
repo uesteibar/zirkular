@@ -12,17 +12,21 @@ use objc2::{
     runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject},
     AllocAnyThread, DefinedClass,
 };
-use objc2_foundation::{NSActivityOptions, NSArray, NSBundle, NSError, NSProcessInfo, NSString};
+use objc2_foundation::{
+    NSActivityOptions, NSArray, NSBundle, NSError, NSProcessInfo, NSString, NSURL,
+};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
-    UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
-    UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound,
-    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNNotificationAttachment, UNNotificationDefaultActionIdentifier,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+    UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 
 use super::{
     center::{Desktop, Permission},
     message::Note,
+    picture::Picture,
     Event,
 };
 
@@ -78,6 +82,46 @@ pub fn ask() {
         &block,
     );
     let _ = answer.recv_timeout(ASK_TIMEOUT);
+}
+
+/// The file as macOS attaches it; it moves the file into its own store.
+fn attachment(picture: &Picture) -> Option<Retained<UNNotificationAttachment>> {
+    let path = NSString::from_str(picture.path().to_str()?);
+    let url = NSURL::fileURLWithPath(&path);
+    // SAFETY: no options, so there is no dictionary whose type could be wrong.
+    unsafe {
+        UNNotificationAttachment::attachmentWithIdentifier_URL_options_error(
+            &NSString::from_str(""),
+            &url,
+            None,
+        )
+    }
+    .map_err(|e| eprintln!("notifications: no picture: {}", e.localizedDescription()))
+    .ok()
+}
+
+/// Puts `content` up. `Ok(Some(_))` is macOS saying no; `Err` is no answer, so
+/// it may still show and must not be sent again.
+fn add(
+    center: &UNUserNotificationCenter,
+    identifier: &str,
+    content: &UNMutableNotificationContent,
+) -> Result<Option<String>, String> {
+    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+        &NSString::from_str(identifier),
+        content,
+        None,
+    );
+    let (sender, answer) = mpsc::channel();
+    let block = RcBlock::new(move |error: *mut NSError| {
+        // SAFETY: null, or a live object for the length of the call.
+        let error = unsafe { error.as_ref() };
+        let _ = sender.send(error.map(|e| e.localizedDescription().to_string()));
+    });
+    center.addNotificationRequest_withCompletionHandler(&request, Some(&block));
+    answer
+        .recv_timeout(CALL_TIMEOUT)
+        .map_err(|e| format!("macOS did not answer: {e}"))
 }
 
 type Report = Box<dyn Fn(Event<String>) + Send + Sync>;
@@ -212,22 +256,19 @@ impl Desktop for UserNotifications {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
         let identifier = note.key.identifier();
-        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-            &NSString::from_str(&identifier),
-            &content,
-            None,
-        );
-        let (sender, answer) = mpsc::channel();
-        let block = RcBlock::new(move |error: *mut NSError| {
-            // SAFETY: null, or a live object for the length of the call.
-            let error = unsafe { error.as_ref() };
-            let _ = sender.send(error.map(|e| e.localizedDescription().to_string()));
-        });
-        center.addNotificationRequest_withCompletionHandler(&request, Some(&block));
-        match answer.recv_timeout(CALL_TIMEOUT) {
-            Ok(None) => Ok(identifier),
-            Ok(Some(error)) => Err(error),
-            Err(e) => Err(format!("macOS did not answer: {e}")),
+        // Without it the notification still shows: an error here costs the picture.
+        if let Some(attachment) = note.picture.as_ref().and_then(attachment) {
+            content.setAttachments(&NSArray::from_retained_slice(&[attachment]));
+            match add(center, &identifier, &content)? {
+                None => return Ok(identifier),
+                // macOS said no, so nothing is up: once more, without it.
+                Some(error) => eprintln!("notifications: not with its picture: {error}"),
+            }
+            content.setAttachments(&NSArray::new());
+        }
+        match add(center, &identifier, &content)? {
+            None => Ok(identifier),
+            Some(error) => Err(error),
         }
     }
 

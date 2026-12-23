@@ -37,6 +37,7 @@ The page comes from the server you choose. The web app is the only interface.
 ## Notifications
 
 - While the app is open, also minimized, what needs you shows as a system notification: one per issue.
+- Each shows the picture of who wrote the newest item.
 - A click opens the request, or else the issue. Reading it anywhere takes it down.
 - On by default. Turn them off on your Profile page: **Notifications on this computer**.
 - Nothing shows while the app is closed, and a new start does not repeat what was missed.

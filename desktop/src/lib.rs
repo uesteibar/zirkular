@@ -333,6 +333,7 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let on = config_dir(&handle).map_or(true, |dir| saved::notify(&dir));
+            notifications::sweep_pictures(&handle);
             notifications::run(inbox, on, move |path, token| {
                 open_notification(&handle, path, token)
             });

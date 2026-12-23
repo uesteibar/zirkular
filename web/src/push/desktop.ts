@@ -6,6 +6,7 @@
  */
 import { api, ApiError } from '../api'
 import { goTo } from '../shell/navigator'
+import { pictureFor } from './desktopPicture'
 
 /** A click on a notification. Matches `OPEN_EVENT` in desktop/src/notifications/message.rs. */
 export const OPEN_EVENT = 'zirkular:open'
@@ -24,7 +25,10 @@ type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unkno
 type Named = { workspace: string; issue: string }
 
 /** What the stream sends, as far as the page reads it: the app checks the rest. */
-type StreamMessage = { type: 'up'; issues: Named[] } | ({ type: 'show' | 'clear' } & Named)
+type StreamMessage =
+  | { type: 'up'; issues: Named[] }
+  | ({ type: 'show'; newest?: { actor_id?: string } } & Named)
+  | ({ type: 'clear' } & Named)
 
 const invoker = (): Invoke | undefined =>
   typeof window === 'undefined' ? undefined : (window as Window & { __TAURI_INTERNALS__?: { invoke: Invoke } }).__TAURI_INTERNALS__?.invoke
@@ -47,20 +51,21 @@ export function switchDesktopNotifications(on: boolean): Promise<DesktopNotifica
 let handed: Promise<unknown> = Promise.resolve()
 
 /** One at a time, so that a `clear` never overtakes its `show`. What the app refuses is dropped. */
-function hand(command: string, args: Record<string, unknown>) {
+function hand(command: string, args: () => Record<string, unknown> | Promise<Record<string, unknown>>) {
   const invoke = invoker()
   if (!invoke) return
-  handed = handed.then(() => invoke(command, args)).catch(() => {})
+  handed = handed.then(async () => invoke(command, await args())).catch(() => {})
 }
 
 function handMessage(message: StreamMessage) {
   switch (message.type) {
     case 'up':
-      return hand('notifications_up', { issues: message.issues })
+      return hand('notifications_up', () => ({ issues: message.issues }))
     case 'show':
-      return hand('show_notification', { message })
+      // An app that takes no picture ignores it.
+      return hand('show_notification', async () => ({ message, picture: await pictureFor(message) }))
     case 'clear':
-      return hand('clear_notification', { workspace: message.workspace, issue: message.issue })
+      return hand('clear_notification', () => ({ workspace: message.workspace, issue: message.issue }))
   }
 }
 
@@ -131,5 +136,5 @@ export function startDesktopNotifications(): () => void {
 export function endDesktopNotifications(): void {
   if (!inDesktopApp()) return
   sessionStorage.removeItem(LAST_ID_KEY)
-  hand('notifications_up', { issues: [] })
+  hand('notifications_up', () => ({ issues: [] }))
 }

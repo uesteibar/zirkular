@@ -4,7 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::message::{Key, Note};
+use super::{
+    message::{Key, Note},
+    picture::Picture,
+};
 
 /// What the system says about showing notifications.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub trait Desktop {
 struct Up<Id> {
     id: Id,
     path: String,
+    /// Kept as long as the notification: its file goes when this entry does.
+    _picture: Option<Picture>,
 }
 
 pub struct Center<D: Desktop> {
@@ -82,8 +87,17 @@ impl<D: Desktop> Center<D> {
         }
         let previous = self.up.get(&note.key).map(|up| &up.id);
         let id = self.desk.show(&note, previous)?;
-        let Note { key, path, .. } = note;
-        self.up.insert(key, Up { id, path });
+        let Note {
+            key, path, picture, ..
+        } = note;
+        self.up.insert(
+            key,
+            Up {
+                id,
+                path,
+                _picture: picture,
+            },
+        );
         Ok(())
     }
 
@@ -131,6 +145,10 @@ impl<D: Desktop> Center<D> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notifications::picture::{
+        self,
+        tests::{folder, uri},
+    };
 
     #[derive(Debug, PartialEq)]
     enum Call {
@@ -190,6 +208,7 @@ mod tests {
             body: String::new(),
             sound: true,
             path: format!("/{workspace}/issue/{issue}"),
+            picture: None,
         }
     }
 
@@ -288,6 +307,40 @@ mod tests {
         center.set(true);
         center.show(note("home", "ZIR-1", "wanted")).unwrap();
         assert_eq!(calls(&mut center), [Call::Show("wanted".into(), None)]);
+    }
+
+    #[test]
+    fn a_picture_is_kept_for_as_long_as_its_notification_is_up() {
+        let dir = folder("center");
+        let pictured = |issue: &str| Note {
+            picture: picture::save(&dir, &uri(192, 192, 0)),
+            ..note("home", issue, "with a face")
+        };
+        let files = || std::fs::read_dir(&dir).map_or(0, |entries| entries.count());
+        let mut center = center(true);
+        center.show(pictured("ZIR-1")).unwrap();
+        center.show(pictured("ZIR-1")).unwrap();
+        assert_eq!(files(), 1, "the replaced one's file is gone");
+        center.desk.broken = true;
+        assert!(center.show(pictured("ZIR-1")).is_err());
+        assert_eq!(files(), 1);
+        center.desk.broken = false;
+        center.clear(&key("home", "ZIR-1"));
+        assert_eq!(files(), 0);
+        for issue in ["ZIR-1", "ZIR-2", "ZIR-3"] {
+            center.show(pictured(issue)).unwrap();
+        }
+        center.closed(&2);
+        center.keep(&HashSet::from([key("home", "ZIR-3")]));
+        assert_eq!(files(), 1);
+        center.clear_all();
+        assert_eq!(files(), 0);
+        center.show(pictured("ZIR-1")).unwrap();
+        center.forget_all();
+        assert_eq!(files(), 0);
+        center.set(false);
+        center.show(pictured("ZIR-1")).unwrap();
+        assert_eq!(files(), 0);
     }
 
     #[test]

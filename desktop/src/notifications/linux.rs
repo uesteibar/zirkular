@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
+use url::Url;
 use zbus::{
     blocking::{connection::Builder, fdo::DBusProxy, Connection, MessageIterator},
     message::{Message, Type},
@@ -138,6 +139,14 @@ impl Desktop for Dbus {
             hints.insert("sound-name", Value::from(SOUND));
         } else {
             hints.insert("suppress-sound", Value::from(true));
+        }
+        // Shown in place of the app icon; a service that cannot read it shows that.
+        if let Some(uri) = note
+            .picture
+            .as_ref()
+            .and_then(|picture| Url::from_file_path(picture.path()).ok())
+        {
+            hints.insert("image-path", Value::from(String::from(uri)));
         }
         let replaces = previous.copied().unwrap_or_default();
         self.call(

@@ -9,14 +9,16 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod message;
+mod picture;
 
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},
     time::Duration,
 };
 
-use tauri::{Manager, Runtime, State, Webview};
+use tauri::{AppHandle, Manager, Runtime, State, Webview};
 
 use center::{Center, Desktop, Status};
 pub use message::open_script;
@@ -119,6 +121,21 @@ impl Notifications {
     }
 }
 
+/// Where the pictures of what is up are kept.
+const PICTURES: &str = "notification-pictures";
+
+fn pictures<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    Some(app.path().app_cache_dir().ok()?.join(PICTURES))
+}
+
+/// Removes the pictures an earlier run left. Only once this is known to be the
+/// one running app.
+pub fn sweep_pictures<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(dir) = pictures(app) {
+        picture::sweep(&dir);
+    }
+}
+
 /// Starts the thread. `open` brings the window to a clicked notification's page.
 pub fn run(inbox: Inbox, on: bool, open: impl Fn(String, Option<String>) + Send + 'static) {
     let Inbox(desk, asks) = inbox;
@@ -204,9 +221,17 @@ pub fn show_notification(
     webview: Webview,
     notifications: State<'_, Notifications>,
     message: Show,
+    // Any value: a bad picture costs the picture, never the notification.
+    picture: Option<serde_json::Value>,
 ) -> Result<(), String> {
     from_the_server(&webview)?;
-    notifications.send(Ask::Show(message.note().ok_or(NOT_A_NOTIFICATION)?));
+    let mut note = message.note().ok_or(NOT_A_NOTIFICATION)?;
+    note.picture = picture
+        .as_ref()
+        .and_then(|uri| uri.as_str())
+        .zip(pictures(webview.app_handle()))
+        .and_then(|(uri, dir)| picture::save(&dir, uri));
+    notifications.send(Ask::Show(note));
     Ok(())
 }
 

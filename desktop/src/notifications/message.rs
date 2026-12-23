@@ -4,6 +4,8 @@
 
 use serde::Deserialize;
 
+use super::picture::Picture;
+
 /// One notification per issue and workspace: two workspaces may use one key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
@@ -83,6 +85,8 @@ pub struct Note {
     pub sound: bool,
     /// The page a click opens, on the chosen server.
     pub path: String,
+    /// Of who wrote the newest item. Not in the message: see `picture`.
+    pub picture: Option<Picture>,
 }
 
 impl Show {
@@ -114,6 +118,7 @@ impl Show {
             body,
             sound: self.alert,
             path,
+            picture: None,
         })
     }
 }
