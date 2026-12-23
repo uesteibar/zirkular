@@ -219,8 +219,14 @@ async fn pulse_says_what_was_finished_and_by_whom() {
     assert!(pulse["since"].as_i64() < pulse["until"].as_i64(), "{pulse}");
     assert_eq!(
         pulse["headline"]["text"],
-        "In the last 24 hours, you and Tenex finished 1 issue across all projects."
+        "In the last 24 hours, you and Tenex finished 1 issue in Website."
     );
+    // The selectors carry who and what their words stand for.
+    let slots: Vec<&Value> = (pulse["headline"]["pieces"].as_array().unwrap().iter())
+        .filter(|p| p["slot"] == "members" || p["slot"] == "projects")
+        .map(|p| &p["ids"])
+        .collect();
+    assert_eq!(slots, [&json!([w.ana.id, w.tenex.id]), &json!([w.web])]);
     assert_eq!(pulse["choices"]["everyone_label"], "You and Tenex");
     assert_eq!(list(&pulse["periods"], "id"), ["24h", "7d"]);
     // The reader made the issue, so they have a section, and theirs is first.
@@ -433,7 +439,7 @@ async fn pulse_is_of_one_workspace() {
     assert!(!first.to_string().contains("plants"), "{first}");
     assert_eq!(
         first["headline"]["text"],
-        "In the last 24 hours, you and Tenex finished 1 issue across all projects."
+        "In the last 24 hours, you and Tenex finished 1 issue in Website."
     );
 }
 

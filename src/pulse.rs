@@ -453,50 +453,6 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
         .collect();
     let everyone = everyone_words(reader, &others);
 
-    let headline = {
-        let said: Vec<String> = finished
-            .iter()
-            .filter(|f| wanted(&f.by.id))
-            .map(|f| f.issue.key.clone())
-            .collect();
-        let who = named(
-            in_members
-                .iter()
-                .map(|m| if m.id == reader.id { "you" } else { &m.name })
-                .collect(),
-            &everyone,
-            "member",
-        );
-        let which = named(
-            view.in_projects
-                .iter()
-                .map(|id| view.projects[id.as_str()].name.as_str())
-                .collect(),
-            "all projects",
-            "project",
-        );
-        let mut pieces = vec![
-            Piece::text(period.lead()),
-            Piece::slot(Slot::Period, period.words(start, &view.clock)),
-            Piece::text(", "),
-            Piece::slot(Slot::Members, who),
-            Piece::text(" finished "),
-            if said.is_empty() {
-                Piece::text("no issues")
-            } else {
-                Piece::issues(count(said.len(), "issue"), said)
-            },
-            Piece::text(if view.in_projects.is_empty() {
-                " across "
-            } else {
-                " in "
-            }),
-            Piece::slot(Slot::Projects, which),
-        ];
-        pieces.extend(headline_rest(&view, &decisions, &wanted, &blocked));
-        Line::of(pieces)
-    };
-
     let choices = Choices {
         projects: {
             let lately: HashSet<&str> = active
@@ -531,6 +487,94 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
         all_projects: all_finished.iter().filter(|f| wanted(&f.by.id)).count(),
         everyone: finished.len(),
         everyone_label: capital(&everyone),
+    };
+
+    // The headline names only who and what had activity, while the filters
+    // offer everything: of the picked ones, or else of all.
+    let (who, who_ids) = if in_members.is_empty() {
+        let active: Vec<&Member> = offered.iter().copied().filter(|m| has_said(m)).collect();
+        active_words(reader, &active, others.len() + 1, &everyone)
+    } else {
+        let active: Vec<&Member> = in_members.iter().copied().filter(|m| has_said(m)).collect();
+        let spoken = if active.is_empty() {
+            &in_members
+        } else {
+            &active
+        };
+        let names = spoken
+            .iter()
+            .map(|m| if m.id == reader.id { "you" } else { &m.name })
+            .collect();
+        (
+            named(names, &everyone, "member"),
+            active.iter().map(|m| m.id.clone()).collect(),
+        )
+    };
+    // Where the wanted members did something, whatever the projects filter.
+    let happened: HashSet<&str> = in_period
+        .iter()
+        .filter(|e| view.members.contains_key(e.actor.as_str()) && wanted(&e.actor))
+        .filter_map(|e| view.issue_of(e))
+        .chain(
+            all_finished
+                .iter()
+                .filter(|f| wanted(&f.by.id))
+                .map(|f| f.issue),
+        )
+        .map(|i| i.project_id.as_str())
+        .collect();
+    let (preposition, which, which_ids) = {
+        let active = |id: &&str| happened.contains(*id);
+        let name = |id: &str| view.projects[id].name.as_str();
+        let picked: Vec<&str> = view.in_projects.iter().map(String::as_str).collect();
+        let pool: Vec<&str> = if picked.is_empty() {
+            projects.iter().map(|p| p.id.as_str()).collect()
+        } else {
+            picked.clone()
+        };
+        let doing: Vec<&str> = pool.iter().copied().filter(active).collect();
+        if picked.is_empty() && (doing.is_empty() || doing.len() == pool.len()) {
+            // All of them: pictured in the order the filter offers them.
+            let ids = if doing.is_empty() {
+                Vec::new()
+            } else {
+                choices.projects.iter().map(|p| p.id.clone()).collect()
+            };
+            (" across ", "all projects".to_string(), ids)
+        } else {
+            let spoken = if doing.is_empty() { &picked } else { &doing };
+            let words = named(
+                spoken.iter().map(|id| name(id)).collect(),
+                "all projects",
+                "project",
+            );
+            let ids = doing.iter().map(|id| id.to_string()).collect();
+            (" in ", words, ids)
+        }
+    };
+
+    let headline = {
+        let said: Vec<String> = finished
+            .iter()
+            .filter(|f| wanted(&f.by.id))
+            .map(|f| f.issue.key.clone())
+            .collect();
+        let mut pieces = vec![
+            Piece::text(period.lead()),
+            Piece::slot(Slot::Period, period.words(start, &view.clock)),
+            Piece::text(", "),
+            Piece::slot(Slot::Members, who).standing_for(who_ids),
+            Piece::text(" finished "),
+            if said.is_empty() {
+                Piece::text("no issues")
+            } else {
+                Piece::issues(count(said.len(), "issue"), said)
+            },
+            Piece::text(preposition),
+            Piece::slot(Slot::Projects, which).standing_for(which_ids),
+        ];
+        pieces.extend(headline_rest(&view, &decisions, &wanted, &blocked));
+        Line::of(pieces)
     };
 
     let mut periods = Vec::new();
@@ -640,19 +684,57 @@ fn everyone_words(reader: &Member, others: &[&Member]) -> String {
     }
 }
 
+/// The words for the members who did something, when none is picked, and whose
+/// pictures go with them, in the order of the words. No word takes in somebody
+/// who did nothing, except as `the agents`, `your agents` and `agents`.
+/// `active` is in the order they are offered, so the reader is first, and
+/// `population` is how many members `everyone` stands for.
+fn active_words(
+    reader: &Member,
+    active: &[&Member],
+    population: usize,
+    everyone: &str,
+) -> (String, Vec<MemberId>) {
+    let (humans, agents): (Vec<&Member>, Vec<&Member>) =
+        active.iter().partition(|m| m.kind == Kind::Human);
+    let reader_is_human = reader.kind == Kind::Human;
+    let reads = active.iter().any(|m| m.id == reader.id);
+    let words = match (active, humans.as_slice(), agents.len()) {
+        _ if active.is_empty() || active.len() == population => everyone.to_string(),
+        ([_], ..) if reads => "you".to_string(),
+        ([one], ..) => one.name.clone(),
+        ([_, other], ..) if reads => format!("you and {}", other.name),
+        ([a, b], ..) if both(&a.name, &b.name).is_some() => {
+            both(&a.name, &b.name).unwrap_or_default()
+        }
+        (_, [_], 2..) if reader_is_human && reads => "you and your agents".to_string(),
+        (_, [], 2..) if reader_is_human => "your agents".to_string(),
+        (_, [_, _, ..], 1..) => "humans and agents".to_string(),
+        (_, [one], 2..) => format!("{} and the agents", one.name),
+        _ => count(active.len(), "member"),
+    };
+    let mut said = active.to_vec();
+    if let [human] = humans.as_slice() {
+        // The one the words name first.
+        if words == format!("{} and the agents", human.name) {
+            said.sort_by_key(|m| m.id != human.id);
+        }
+    }
+    (words, said.iter().map(|m| m.id.clone()).collect())
+}
+
+/// Two names, while they are short enough to be said.
+fn both(first: &str, second: &str) -> Option<String> {
+    let both = format!("{first} and {second}");
+    (both.chars().count() <= TWO_NAMES).then_some(both)
+}
+
 /// A filter in words: all of them, one or two by name, else how many.
 fn named(names: Vec<&str>, all: &str, one: &str) -> String {
     match names.as_slice() {
         [] => all.to_string(),
         [name] => name.to_string(),
-        [first, second] => {
-            let both = format!("{first} and {second}");
-            if both.chars().count() <= TWO_NAMES {
-                both
-            } else {
-                count(2, one)
-            }
-        }
+        [first, second] => both(first, second).unwrap_or_else(|| count(2, one)),
         more => count(more.len(), one),
     }
 }

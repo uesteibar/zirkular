@@ -28,6 +28,11 @@ pub struct Piece {
     pub issues: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slot: Option<Slot>,
+    /// The members or projects the words of a selector stand for, in their
+    /// order: whose pictures go beside them. Empty when they stand for nobody
+    /// in particular.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
     /// What plain text says in place of `text`, for words that name one issue.
     #[serde(skip)]
     full: Option<String>,
@@ -39,6 +44,7 @@ impl Piece {
             text: text.into(),
             issues: None,
             slot: None,
+            ids: Vec::new(),
             full: None,
         }
     }
@@ -56,6 +62,11 @@ impl Piece {
             slot: Some(slot),
             ..Piece::text(text)
         }
+    }
+
+    /// The same words, standing for those members or projects.
+    pub fn standing_for(self, ids: Vec<String>) -> Piece {
+        Piece { ids, ..self }
     }
 
     /// One issue by name: the page shows `short`, plain text says its key and

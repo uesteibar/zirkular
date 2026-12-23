@@ -305,7 +305,7 @@ fn the_headline_counts_what_was_finished_and_what_is_waiting_and_blocked() {
     let pulse = w.ask().get();
     assert_eq!(
         pulse.headline.text,
-        "In the last 24 hours, humans and agents finished 3 issues across all projects. \
+        "In the last 24 hours, Lark and Wren finished 3 issues across all projects. \
          1 decision is waiting for you and 1 issue is blocked."
     );
     let finished = &pulse.headline.pieces[5];
@@ -361,7 +361,7 @@ fn one_of_a_thing_is_said_in_the_singular() {
     w.decision("r2", "WEB-3", LARK, ROBIN, "And?");
     assert_eq!(
         w.ask().headline(),
-        "In the last 24 hours, humans and agents finished 1 issue across all projects. \
+        "In the last 24 hours, Lark finished 1 issue in Website. \
          2 decisions are waiting for you and 2 issues are blocked."
     );
 }
@@ -524,6 +524,265 @@ fn with_no_member_picked_the_words_say_who_there_is() {
     }
 }
 
+/// A world of the members `there`, with a comment in Website by each of `active`.
+fn members_world(there: &[Who], active: &[&str]) -> World {
+    let mut w = World::new();
+    let like = w.board.members[0].clone();
+    w.board.members = there
+        .iter()
+        .map(|(id, kind)| Member {
+            id: id.to_string(),
+            name: capital(id),
+            kind: *kind,
+            ..like.clone()
+        })
+        .collect();
+    w.issue("WEB-1", "Plan", Status::Todo, None);
+    for id in active {
+        w.comment(NOW - HOUR, id, "WEB-1");
+    }
+    w
+}
+
+/// The words of a filter's selector in the headline, and the ids they stand for.
+fn slot_of(pulse: &Pulse, slot: Slot) -> (&str, Vec<&str>) {
+    let piece = pulse
+        .headline
+        .pieces
+        .iter()
+        .find(|p| p.slot == Some(slot))
+        .unwrap();
+    (&piece.text, piece.ids.iter().map(String::as_str).collect())
+}
+
+#[test]
+fn with_no_member_picked_the_headline_names_only_who_did_something() {
+    const R: Who = (ROBIN, Kind::Human);
+    const A: Who = (ANA, Kind::Human);
+    const BEA: Who = ("bea", Kind::Human);
+    const CID: Who = ("cid", Kind::Human);
+    const L: Who = (LARK, Kind::Agent);
+    const W: Who = (WREN, Kind::Agent);
+    const TERN: Who = ("tern", Kind::Agent);
+    type Case = (
+        &'static str,
+        &'static [Who],
+        &'static [&'static str],
+        &'static str,
+        &'static [&'static str],
+    );
+    let cases: &[Case] = &[
+        // Nobody: the words for everyone there is, and nobody to picture.
+        (ROBIN, &[R, A, L], &[], "humans and agents", &[]),
+        (ROBIN, &[R, A, L], &[ROBIN], "you", &[ROBIN]),
+        (ROBIN, &[R, A, L], &[LARK], "Lark", &[LARK]),
+        (
+            ROBIN,
+            &[R, A, L],
+            &[ROBIN, ANA],
+            "you and Ana",
+            &[ROBIN, ANA],
+        ),
+        (
+            ROBIN,
+            &[R, A, L],
+            &[ROBIN, LARK],
+            "you and Lark",
+            &[ROBIN, LARK],
+        ),
+        (
+            ROBIN,
+            &[R, A, L, W],
+            &[LARK, WREN],
+            "Lark and Wren",
+            &[LARK, WREN],
+        ),
+        (
+            ROBIN,
+            &[R, A, L, W],
+            &[ANA, LARK],
+            "Lark and Ana",
+            &[LARK, ANA],
+        ),
+        (
+            ROBIN,
+            &[R, A, L, W],
+            &[ROBIN, LARK, WREN],
+            "you and your agents",
+            &[ROBIN, LARK, WREN],
+        ),
+        (
+            ROBIN,
+            &[R, A, L, W, TERN],
+            &[LARK, WREN, "tern"],
+            "your agents",
+            &[LARK, "tern", WREN],
+        ),
+        (
+            ROBIN,
+            &[R, A, L, W],
+            &[ROBIN, ANA, LARK],
+            "humans and agents",
+            &[ROBIN, LARK, ANA],
+        ),
+        (
+            ROBIN,
+            &[R, A, BEA, L],
+            &[ANA, "bea", LARK],
+            "humans and agents",
+            &[LARK, ANA, "bea"],
+        ),
+        (
+            ROBIN,
+            &[R, A, L, W, TERN],
+            &[ANA, LARK, WREN],
+            "Ana and the agents",
+            &[ANA, LARK, WREN],
+        ),
+        (
+            ROBIN,
+            &[R, A, BEA, CID, L],
+            &[ROBIN, ANA, "bea"],
+            "3 members",
+            &[ROBIN, ANA, "bea"],
+        ),
+        (
+            ROBIN,
+            &[R, A, BEA],
+            &[ROBIN, ANA, "bea"],
+            "everyone",
+            &[ROBIN, ANA, "bea"],
+        ),
+        (LARK, &[R, L, W], &[LARK], "you", &[LARK]),
+        (
+            LARK,
+            &[R, L, W],
+            &[ROBIN, LARK, WREN],
+            "Robin and the agents",
+            &[ROBIN, LARK, WREN],
+        ),
+        (
+            LARK,
+            &[R, L, W, TERN],
+            &[LARK, WREN, "tern"],
+            "3 members",
+            &[LARK, "tern", WREN],
+        ),
+        (
+            LARK,
+            &[R, L, W, TERN],
+            &[ROBIN, LARK, WREN],
+            "Robin and the agents",
+            &[ROBIN, LARK, WREN],
+        ),
+    ];
+    for (reader, there, active, words, ids) in cases {
+        let w = members_world(there, active);
+        let pulse = w.ask().by(reader).get();
+        assert_eq!(
+            slot_of(&pulse, Slot::Members),
+            (*words, ids.to_vec()),
+            "{reader} of {there:?}, active {active:?}"
+        );
+        // What the filter offers does not change.
+        assert_eq!(pulse.choices.members.len(), there.len());
+    }
+
+    let mut w = members_world(&[R, A, L, W], &[ANA, LARK]);
+    w.board.members[1].name = "Ana of the very long name".to_string();
+    assert_eq!(
+        slot_of(&w.ask().get(), Slot::Members),
+        ("2 members", vec![LARK, ANA])
+    );
+}
+
+#[test]
+fn with_no_project_picked_the_headline_names_only_where_something_happened() {
+    let mut w = World::new();
+    for (id, key, name) in [("p_ops", "OPS", "Operations"), ("p_old", "OLD", "Archive")] {
+        w.board.projects.push(Project {
+            id: id.to_string(),
+            key: key.to_string(),
+            name: name.to_string(),
+            ..w.board.projects[0].clone()
+        });
+    }
+    for key in ["WEB-1", "APP-1", "OPS-1", "OLD-1"] {
+        w.issue(key, "Plan", Status::Todo, None);
+    }
+    let said = |w: &World| {
+        let pulse = w.ask().get();
+        assert_eq!(pulse.choices.projects.len(), 4);
+        let (words, ids) = slot_of(&pulse, Slot::Projects);
+        let across = format!(" across {words}.");
+        let before = if pulse.headline.text.ends_with(&across) {
+            "across"
+        } else {
+            "in"
+        };
+        assert!(pulse
+            .headline
+            .text
+            .ends_with(&format!(" {before} {words}.")));
+        (
+            format!("{before} {words}"),
+            ids.into_iter().map(str::to_string).collect::<Vec<_>>(),
+        )
+    };
+    let expect = |words: &str, ids: &[&str]| {
+        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        (words.to_string(), ids)
+    };
+    assert_eq!(said(&w), expect("across all projects", &[]));
+    w.comment(NOW - HOUR, LARK, "WEB-1");
+    assert_eq!(said(&w), expect("in Website", &["p_web"]));
+    w.comment(NOW - HOUR, LARK, "APP-1");
+    assert_eq!(
+        said(&w),
+        expect("in Mobile and Website", &["p_app", "p_web"])
+    );
+    w.comment(NOW - HOUR, LARK, "OPS-1");
+    assert_eq!(
+        said(&w),
+        expect("in 3 projects", &["p_app", "p_ops", "p_web"])
+    );
+    w.comment(NOW - HOUR, LARK, "OLD-1");
+    assert_eq!(
+        said(&w),
+        expect("across all projects", &["p_old", "p_app", "p_ops", "p_web"])
+    );
+}
+
+#[test]
+fn picked_members_and_projects_are_named_when_they_did_something() {
+    let mut w = a_day();
+    let said = |w: &World, members: &[&str], projects: &[&str]| {
+        let pulse = w.ask().members(members).projects(projects).get();
+        let (who, member_ids) = slot_of(&pulse, Slot::Members);
+        let (which, project_ids) = slot_of(&pulse, Slot::Projects);
+        format!("{who} {member_ids:?} / {which} {project_ids:?}")
+    };
+    assert_eq!(
+        said(&w, &[LARK, ANA], &[]),
+        r#"Lark ["lark"] / Website ["p_web"]"#
+    );
+    // None of the picked did anything: all of them are named, none pictured.
+    assert_eq!(said(&w, &[ANA], &[]), r#"Ana [] / all projects []"#);
+    // Whose projects are active is a matter of the members picked.
+    assert_eq!(
+        said(&w, &[WREN], &["WEB", "APP"]),
+        r#"Wren ["wren"] / Mobile ["p_app"]"#
+    );
+    assert_eq!(
+        said(&w, &[ANA], &["WEB", "APP"]),
+        r#"Ana [] / Mobile and Website []"#
+    );
+    // A finished issue credited to them counts, without an event of their own.
+    w.issue("APP-2", "Wren's", Status::Done, Some(ANA));
+    w.moved(NOW - HOUR, ROBIN, "APP-2", Status::InReview, Status::Done);
+    assert_eq!(said(&w, &[ANA], &[]), r#"Ana ["ana"] / Mobile ["p_app"]"#);
+}
+
 #[test]
 fn two_names_are_said_whole_when_they_are_all_there_is() {
     let mut w = World::new();
@@ -553,6 +812,10 @@ fn whoever_left_counts_in_the_words_only_with_something_in_the_period() {
 #[test]
 fn a_member_filter_reads_as_one_name_two_names_or_a_count() {
     let mut w = a_day();
+    // Everyone did something.
+    for id in [ROBIN, ANA] {
+        w.comment(NOW - HOUR, id, "WEB-1");
+    }
     let said = |w: &World, members: &[&str]| {
         let text = w.ask().members(members).headline();
         let who = text.split(", ").nth(1).unwrap();
@@ -580,6 +843,9 @@ fn a_project_filter_reads_as_one_name_two_names_or_a_count() {
         name: "Operations".to_string(),
         ..w.board.projects[0].clone()
     });
+    // Something happened in all of them.
+    w.issue("OPS-1", "Renew", Status::Todo, None);
+    w.comment(NOW - HOUR, LARK, "OPS-1");
     let said = |w: &World, projects: &[&str]| {
         let text = w.ask().projects(projects).headline();
         let across = text.split(" across ").nth(1);
@@ -715,7 +981,7 @@ fn since_you_left_starts_at_that_time_and_is_offered_only_then() {
     assert_eq!(pulse.period.text, "you left at 08:30");
     assert_eq!(
         pulse.headline.text,
-        "Since you left at 08:30, humans and agents finished 2 issues across all projects."
+        "Since you left at 08:30, Lark and Wren finished 2 issues across all projects."
     );
     assert_eq!(pulse.periods[0].text, "Since you left at 08:30");
     let offered: Vec<&str> = pulse.periods.iter().map(|p| p.id.as_str()).collect();
