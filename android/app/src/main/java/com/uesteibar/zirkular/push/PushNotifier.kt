@@ -36,6 +36,8 @@ class PushNotifier(private val context: Context) : PushNotifications {
         createChannels()
         val notification = NotificationCompat.Builder(context, spec.channel.id)
             .setSmallIcon(R.drawable.ic_stat_zirkular)
+            // A picture that cannot be drawn costs the picture, never the notification.
+            .setLargeIcon(spec.author?.let { runCatching { avatarBitmap(context, it) }.getOrNull() })
             .setContentTitle(spec.title)
             .setContentText(spec.text)
             .setSubText(spec.workspace)

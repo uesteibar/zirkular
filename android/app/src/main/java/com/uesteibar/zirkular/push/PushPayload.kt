@@ -15,7 +15,8 @@ enum class PushKind(val wire: String) {
     Reply("reply"),
 }
 
-data class PushNewest(val kind: PushKind, val actor: String, val text: String)
+/** [actorId] finds the author's picture; a server from before it names none. */
+data class PushNewest(val kind: PushKind, val actor: String, val text: String, val actorId: String? = null)
 
 /** Where a tap goes: the issue, or its one open request. */
 sealed interface PushOpen {
@@ -63,7 +64,7 @@ object PushPayload {
             title = root.text("title") ?: return null,
             count = root.int("count") ?: return null,
             alert = root.bool("alert") ?: return null,
-            newest = PushNewest(kind, newest.text("actor") ?: return null, newest.text("text") ?: return null),
+            newest = PushNewest(kind, newest.text("actor") ?: return null, newest.text("text") ?: return null, newest.text("actor_id")),
             open = open?.text("request")?.let { PushOpen.Request(it) }
                 ?: open?.text("issue")?.let { PushOpen.Issue(it) }
                 ?: return null,

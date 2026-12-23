@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.push
 
+import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.ui.shell.AppLink
 import com.uesteibar.zirkular.ui.shell.LinkTarget
@@ -24,6 +25,8 @@ data class NotificationSpec(
     val link: String,
     /** The name of the workspace it is from, when that is not the open one. */
     val workspace: String? = null,
+    /** Who wrote the newest item, when the phone knows them: their picture goes on the notification. */
+    val author: Member? = null,
 )
 
 /**
@@ -35,7 +38,7 @@ object NotificationRules {
     const val SUMMARY_ID = -1
 
     /** [from] is the name to show for the push's workspace: see [otherWorkspace]. */
-    fun specFor(m: PushMessage.Show, from: String? = null): NotificationSpec {
+    fun specFor(m: PushMessage.Show, from: String? = null, author: Member? = null): NotificationSpec {
         val more = if (m.count > 1) " · ${m.count} new" else ""
         val tag = tagFor(m.workspace, m.issue)
         return NotificationSpec(
@@ -53,6 +56,7 @@ object NotificationRules {
             silent = !m.alert,
             link = AppLink(m.workspace, targetOf(m.open)).text,
             workspace = from,
+            author = author,
         )
     }
 

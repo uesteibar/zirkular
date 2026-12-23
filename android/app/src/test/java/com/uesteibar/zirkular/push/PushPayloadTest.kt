@@ -72,4 +72,16 @@ class PushPayloadTest {
 
         assertEquals(3, (m as PushMessage.Show).count)
     }
+
+    @Test
+    fun `who wrote is named by id, and a server from before that is still read`() {
+        fun actorId(extra: String) = (PushPayload.parse(
+            """{"v":1,"type":"show","issue":"ZIR-12","title":"t","count":1,"alert":true,
+            "newest":{"kind":"mention","actor":"Bo","text":"x"$extra},"open":{"issue":"ZIR-12"}}""",
+        ) as PushMessage.Show).newest.actorId
+
+        assertEquals("m_bo", actorId(""","actor_id":"m_bo""""))
+        assertNull(actorId(""))
+        assertNull(actorId(""","actor_id":7"""))
+    }
 }

@@ -1,19 +1,24 @@
 package com.uesteibar.zirkular.push
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.session.AesGcmBox
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import javax.crypto.KeyGenerator
 
 class PushHandlerTest {
@@ -27,11 +32,62 @@ class PushHandlerTest {
     }
     private val shown = mutableListOf<NotificationSpec>()
     private val cleared = mutableListOf<String>()
+    private val bo = Member(id = "m_bo", kind = "human", name = "Bo", short = "Bo", avatar = "BO")
+    /** How the author is looked up: a test replaces it. */
+    private var author: suspend (slug: String?, actorId: String) -> Member? = { _, id -> bo.takeIf { id == bo.id } }
     private val handler by lazy {
         PushHandler(store, object : PushNotifications {
             override fun show(spec: NotificationSpec) { shown += spec }
             override fun clear(tag: String) { cleared += tag }
-        }, otherWorkspace = { slug -> "Work".takeIf { slug == "work" } })
+        }, otherWorkspace = { slug -> "Work".takeIf { slug == "work" } }, author = { slug, id -> author(slug, id) }, lookups = scope)
+    }
+
+    private fun by(actorId: String) = show.replace("\"actor\":\"Tenex\"", "\"actor\":\"Tenex\",\"actor_id\":\"$actorId\"")
+
+    private suspend fun deliver(plain: String) = handler.handle(WebPushSender.encryptBase64Url(keys, plain))
+
+    @Test
+    fun `a show carries the member who wrote the newest item`() = runBlocking {
+        on()
+
+        deliver(by("m_bo"))
+
+        assertEquals(bo, shown.single().author)
+    }
+
+    @Test
+    fun `a member the phone does not know, or a server that names none, shows without one`() = runBlocking {
+        on()
+
+        deliver(by("m_who"))
+        deliver(show)
+
+        assertEquals(listOf(null, null), shown.map { it.author })
+    }
+
+    @Test
+    fun `a lookup that fails still shows the notification, once`() = runBlocking {
+        on()
+        author = { _, _ -> throw IOException("unreadable") }
+
+        deliver(by("m_bo"))
+
+        assertNull(shown.single().author)
+    }
+
+    @Test
+    fun `a lookup that does not end, even one that cannot be cancelled, is not waited for`() = runBlocking {
+        on()
+        val never = CountDownLatch(1)
+        author = { _, _ ->
+            never.await()
+            bo
+        }
+
+        withTimeout(PushHandler.AUTHOR_WAIT_MS * 3) { deliver(by("m_bo")) }
+
+        assertNull(shown.single().author)
+        never.countDown()
     }
 
     @After

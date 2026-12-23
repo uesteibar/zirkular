@@ -3,6 +3,8 @@ package com.uesteibar.zirkular.push
 import android.content.Context
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.replica.ReplicaCache
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
 import com.uesteibar.zirkular.session.SessionRepository
@@ -18,8 +20,11 @@ import okhttp3.OkHttpClient
 /** Push on this phone: its config, keys, registration and notifications, made by hand like the app's other objects. */
 class PushHub(
     private val context: Context,
-    sessions: SessionRepository,
+    private val sessions: SessionRepository,
     http: OkHttpClient,
+    /** The replica in memory: empty when a push is what started the app. */
+    private val openReplica: () -> Replica,
+    private val keptReplicas: ReplicaCache,
     val config: PushConfig = PushConfig.fromBuild(),
 ) {
     val store: PushStore by lazy {
@@ -42,12 +47,19 @@ class PushHub(
     }
 
     val handler: PushHandler by lazy {
-        PushHandler(store, notifier) { slug ->
-            // A push can be what starts the app, before the stored session is read.
-            val session = (sessions.state.first { it !is SessionState.Loading } as? SessionState.SignedIn)?.session
-            NotificationRules.otherWorkspace(slug, session?.workspace, session?.workspaces.orEmpty())
-        }
+        PushHandler(
+            store,
+            notifier,
+            otherWorkspace = { slug ->
+                val session = session()
+                NotificationRules.otherWorkspace(slug, session?.workspace, session?.workspaces.orEmpty())
+            },
+            author = { slug, actorId -> authorOf(session(), slug, actorId, openReplica(), keptReplicas) },
+        )
     }
+
+    /** A push can be what starts the app, before the stored session is read. */
+    private suspend fun session() = (sessions.state.first { it !is SessionState.Loading } as? SessionState.SignedIn)?.session
 
     /** Starts Firebase from this build's own values. Nothing is read from a file the app ships with. */
     fun initFirebase() {

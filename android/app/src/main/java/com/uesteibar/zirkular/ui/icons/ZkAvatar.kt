@@ -27,6 +27,13 @@ import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.ui.theme.Zk
 import java.util.Base64
 
+// The shapes of an avatar, shared with the one a notification draws (push/AvatarPicture.kt).
+/** An agent's corner radius, as a share of its size; a person is a circle. */
+internal const val AGENT_CORNER = 0.28f
+internal const val GLYPH_SHARE = 0.66f
+internal const val INITIALS_SHARE = 0.38f
+internal const val INITIALS_LENGTH = 2
+
 private const val AVATAR_CACHE_ENTRIES = 64
 private val decodedAvatarCache = LruCache<String, ImageBitmap>(AVATAR_CACHE_ENTRIES)
 
@@ -65,7 +72,7 @@ fun ZkAvatar(
     image: String? = null,
 ) {
     val c = Zk.colors
-    val shape = if (isAgent) RoundedCornerShape(size * 0.28f) else CircleShape
+    val shape = if (isAgent) RoundedCornerShape(size * AGENT_CORNER) else CircleShape
     val bitmap = remember(image) { image?.takeIf { it.isNotBlank() }?.let(::decodeAvatarBitmap) }
     if (bitmap != null) {
         Box(
@@ -82,14 +89,14 @@ fun ZkAvatar(
     }
     if (isAgent) {
         Box(modifier.size(size).clip(shape).background(c.ink), contentAlignment = Alignment.Center) {
-            ZkIcon(ZkGlyphs.named(avatar), tint = c.onInk, size = size * 0.66f)
+            ZkIcon(ZkGlyphs.named(avatar), tint = c.onInk, size = size * GLYPH_SHARE)
         }
         return
     }
     Box(modifier.size(size).clip(shape).background(c.avatar), contentAlignment = Alignment.Center) {
-        val fontSize = with(LocalDensity.current) { (size * 0.38f).toSp() }
+        val fontSize = with(LocalDensity.current) { (size * INITIALS_SHARE).toSp() }
         BasicText(
-            avatar.take(2),
+            avatar.take(INITIALS_LENGTH),
             style = Zk.type.label.copy(
                 color = c.t2,
                 fontSize = fontSize,
@@ -117,7 +124,7 @@ internal fun decodeBase64DataUri(uri: String): ByteArray? {
     return runCatching { Base64.getMimeDecoder().decode(payload) }.getOrNull()?.takeIf { it.isNotEmpty() }
 }
 
-private fun decodeAvatarBitmap(uri: String): ImageBitmap? {
+internal fun decodeAvatarBitmap(uri: String): ImageBitmap? {
     synchronized(decodedAvatarCache) {
         decodedAvatarCache.get(uri)?.let { return it }
     }

@@ -68,7 +68,9 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         SessionRepository(SessionStore(data, AesGcmBox { KeystoreKey.getOrCreate(KEY_ALIAS) }), http, scope)
     }
 
-    val push: PushHub by lazy { PushHub(this, sessions, http) }
+    private val replicaCache by lazy { FileReplicaCache(File(noBackupFilesDir, REPLICA_DIR)) }
+
+    val push: PushHub by lazy { PushHub(this, sessions, http, openReplica = { replica.state.value.view }, keptReplicas = replicaCache) }
 
     /** Whether the "get notified" card is up: after pairing, once, when this build can push. */
     val pushCardOpen = MutableStateFlow(false)
@@ -77,7 +79,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         ReplicaStore(
             backend = ApiReplicaBackend(sessions.api),
             stream = OkHttpSyncStream(http, onUnauthorized = sessions::onUnauthorized),
-            cache = FileReplicaCache(File(noBackupFilesDir, REPLICA_DIR)),
+            cache = replicaCache,
             scope = scope,
             initialForeground = false,
             onLog = { Log.i("ZkSync", it) },
