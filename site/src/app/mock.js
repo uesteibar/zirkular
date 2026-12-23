@@ -758,7 +758,16 @@
     ibList.innerHTML = html;
     reqs.forEach(function (r) { r.fresh = false; });
   }
+  var detailOf = null;   // the id of the request the detail pane shows
   function renderDetail(keepScroll) {
+    var field = document.activeElement;
+    // Someone is writing here: a member's move must not replace the field under their cursor. Only the receipt may leave.
+    if (tab === 'decisions' && detailOf !== null && detailOf === selId && field && field.matches('textarea, input') && ibDetail.contains(field)) {
+      var gone = !receipt && ibDetail.querySelector('.rq-receipt');
+      if (gone) { gone.remove(); ibDetail.classList.remove('has-receipt'); }
+      return;
+    }
+    detailOf = null;
     var top = ibDetail.scrollTop, rc = receiptHTML();
     if (tab === 'mentions') {
       ibDetail.className = 'ib-detail';
@@ -769,7 +778,7 @@
     var r = byId(selId);
     ibDetail.className = 'ib-detail' + (r ? ' rq-a rq-d' : '') + (rc ? ' has-receipt' : '');
     ibDetail.innerHTML = rc + (r ? detailHTML(r) : emptyHTML('Nothing waits for you', 'When an agent needs a decision, it lands here.'));
-    if (r) r.readNow = false;
+    if (r) { r.readNow = false; detailOf = r.id; }
     grow(ibDetail.querySelector('.rq-doc-text'));
     ibDetail.scrollTop = keepScroll ? top : 0;
   }
