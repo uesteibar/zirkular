@@ -54,7 +54,11 @@ let handed: Promise<unknown> = Promise.resolve()
 function hand(command: string, args: () => Record<string, unknown> | Promise<Record<string, unknown>>) {
   const invoke = invoker()
   if (!invoke) return
-  handed = handed.then(async () => invoke(command, await args())).catch(() => {})
+  next(async () => invoke(command, await args()))
+}
+
+function next(step: () => unknown) {
+  handed = handed.then(step).catch(() => {})
 }
 
 function handMessage(message: StreamMessage) {
@@ -91,7 +95,8 @@ function followStream(): () => void {
     }
     source.onmessage = (m) => {
       handMessage(JSON.parse(m.data) as StreamMessage)
-      sessionStorage.setItem(LAST_ID_KEY, m.lastEventId)
+      // Only once the app has it: a reload while its picture is being drawn asks for it again.
+      next(() => sessionStorage.setItem(LAST_ID_KEY, m.lastEventId))
     }
     source.onerror = () => {
       source?.close()
@@ -137,4 +142,6 @@ export function endDesktopNotifications(): void {
   if (!inDesktopApp()) return
   sessionStorage.removeItem(LAST_ID_KEY)
   hand('notifications_up', () => ({ issues: [] }))
+  // Again once what was still on its way has been handed, and has recorded its id.
+  next(() => sessionStorage.removeItem(LAST_ID_KEY))
 }

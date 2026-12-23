@@ -178,9 +178,37 @@ describe('following the stream', () => {
     inApp()
     await start()
     Source.last.message('41', show)
+    await settle()
     stop!()
     await start()
     expect(Source.last.url).toBe(`${STREAM}?after=41`)
+  })
+
+  it('asks again for a message the app did not have yet when the page reloaded', async () => {
+    let shown = () => {}
+    inApp({ show_notification: () => new Promise<void>((done) => (shown = done)) })
+    await start()
+    Source.last.message('41', show)
+    await settle()
+    stop!()
+    await start()
+    expect(Source.last.url).toBe(STREAM)
+    shown()
+    await settle()
+  })
+
+  it('replays nothing after a sign-out, even with a message still on its way to the app', async () => {
+    let shown = () => {}
+    inApp({ show_notification: () => new Promise<void>((done) => (shown = done)) })
+    await start()
+    Source.last.message('41', show)
+    await settle()
+    endDesktopNotifications()
+    stop!()
+    shown()
+    await settle()
+    await start()
+    expect(Source.last.url).toBe(STREAM)
   })
 
   it('keeps trying while the server is away', async () => {
@@ -212,6 +240,7 @@ describe('following the stream', () => {
     const app = inApp()
     await start()
     Source.last.message('41', show)
+    await settle()
     stop!()
     endDesktopNotifications()
     await settle()
