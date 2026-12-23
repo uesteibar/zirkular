@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { EMPTY_REPLICA, type Issue, type Member, type Replica } from '../replica/types'
-import { paletteResults, PALETTE_ISSUES } from './paletteItems'
+import { EMPTY_REPLICA, type Issue, type Member, type Project, type Replica } from '../replica/types'
+import { paletteResults, paletteSections, PALETTE_ISSUES } from './paletteItems'
 
 const issue = (n: number, title: string, updated: number): Issue => ({
   key: `ZIR-${n}`,
@@ -99,5 +99,41 @@ describe('the palette entries of the Inbox', () => {
       ['Go to Decisions', 'G D'],
       ['Go to Mentions', 'G I'],
     ])
+  })
+})
+
+describe('projects in the palette', () => {
+  const project = (id: string, key: string, name: string, created: number, owner?: string): Project => ({
+    id,
+    key,
+    name,
+    next_number: 1,
+    created_at: created,
+    owner_id: owner,
+  })
+  const projects = [project('old', 'WEB', 'Website', 1), project('new', 'APP', 'Mobile web app', 3), project('mine', 'ANE', 'Ane web notes', 2, 'u1')]
+  const r: Replica = { ...replica([issue(1, 'Web login', 1)]), projects: Object.fromEntries(projects.map((p) => [p.id, p])) }
+  const found = (q: string) => paletteResults(r, q, null, null, 'u1').projects.map((p) => p.id)
+
+  it('matches a part of the name or of the key, whatever the case', () => {
+    expect(found('SITE')).toEqual(['old'])
+    expect(found('ap')).toEqual(['new'])
+  })
+
+  it('lists none until something is typed', () => {
+    expect(found('')).toEqual([])
+    expect(found('  ')).toEqual([])
+  })
+
+  it('puts the personal project first, then the oldest', () => {
+    expect(found('web')).toEqual(['mine', 'old', 'new'])
+  })
+
+  it('groups commands, then projects, then issues, then members', () => {
+    const all: Replica = { ...r, members: { u2: member('u2', 'Webster') } }
+    const titles = (q: string) => paletteSections(paletteResults(all, q, null, null, 'u1')).map((s) => s.title)
+    expect(titles('web')).toEqual(['Projects', 'Issues', 'Members'])
+    expect(titles('e')).toEqual(['Commands', 'Projects', 'Issues', 'Members'])
+    expect(titles('login')).toEqual(['Issues'])
   })
 })

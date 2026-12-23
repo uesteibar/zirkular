@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useReplica } from '../replica/store'
+import type { Issue, Member, Project } from '../replica/types'
+import { useSession } from '../session'
 import { Icon, StatusIcon } from '../ui/icons'
 import { AvById, Av } from '../ui/people'
+import { ProjectIcon } from '../ui/ProjectIcon'
 import { useUi } from '../ui/state'
-import { paletteResults, type Command } from './paletteItems'
+import { paletteResults, paletteSections, type Command, type PaletteSection } from './paletteItems'
 import { roleLine } from './roles'
 import { issueAt, path, projectAt } from './routes'
 import { useWorkspace } from './workspaces'
@@ -29,7 +32,9 @@ export function Palette() {
   const [sel, setSel] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const { commands, issues, members } = useMemo(() => paletteResults(view, query, openIssue, projectId), [view, query, openIssue, projectId])
+  const memberId = useSession((s) => s.member?.id)
+
+  const results = useMemo(() => paletteResults(view, query, openIssue, projectId, memberId), [view, query, openIssue, projectId, memberId])
 
   const go = (to: string) => {
     close()
@@ -48,55 +53,70 @@ export function Palette() {
     else requestNewIssue()
   }
 
-  const sections: { title: string; entries: Entry[] }[] = [
-    {
-      title: 'Commands',
-      entries: commands.map((c) => ({
-        key: c.id,
-        run: () => runCommand(c),
-        node: (
-          <>
-            <Icon name={c.icon} />
-            <span>{c.label}</span>
-            {c.hint && <span className="pal-hint">{c.hint}</span>}
-          </>
-        ),
-      })),
-    },
-    {
-      title: 'Issues',
-      entries: issues.map((i) => ({
-        key: i.key,
-        run: () => go(path.issue(i.key)),
-        node: (
-          <>
-            <StatusIcon status={i.status} />
-            <span className="key">{i.key}</span>
-            <span className="r-title">
-              <span>{i.title}</span>
-            </span>
-            <AvById id={i.assignee_id} />
-          </>
-        ),
-      })),
-    },
-    {
-      title: 'Members',
-      entries: members.map((m) => ({
-        key: m.id,
-        run: () => go(path.member(m.id)),
-        node: (
-          <>
-            <Av member={m} />
-            <span>{m.name}</span>
-            <span className="muted" style={{ marginLeft: 'auto' }}>
-              {roleLine(workspace, m)}
-            </span>
-          </>
-        ),
-      })),
-    },
-  ].filter((s) => s.entries.length)
+  const commandEntry = (c: Command): Entry => ({
+    key: c.id,
+    run: () => runCommand(c),
+    node: (
+      <>
+        <Icon name={c.icon} />
+        <span>{c.label}</span>
+        {c.hint && <span className="pal-hint">{c.hint}</span>}
+      </>
+    ),
+  })
+  const projectEntry = (p: Project): Entry => ({
+    key: p.id,
+    run: () => go(path.project(p.id)),
+    node: (
+      <>
+        <ProjectIcon id={p.id} />
+        <span className="r-title">
+          <span>{p.name}</span>
+        </span>
+        <span className="key">{p.key}</span>
+      </>
+    ),
+  })
+  const issueEntry = (i: Issue): Entry => ({
+    key: i.key,
+    run: () => go(path.issue(i.key)),
+    node: (
+      <>
+        <StatusIcon status={i.status} />
+        <span className="key">{i.key}</span>
+        <span className="r-title">
+          <span>{i.title}</span>
+        </span>
+        <AvById id={i.assignee_id} />
+      </>
+    ),
+  })
+  const memberEntry = (m: Member): Entry => ({
+    key: m.id,
+    run: () => go(path.member(m.id)),
+    node: (
+      <>
+        <Av member={m} />
+        <span>{m.name}</span>
+        <span className="muted" style={{ marginLeft: 'auto' }}>
+          {roleLine(workspace, m)}
+        </span>
+      </>
+    ),
+  })
+  const entriesOf = (s: PaletteSection): Entry[] => {
+    switch (s.title) {
+      case 'Commands':
+        return s.items.map(commandEntry)
+      case 'Projects':
+        return s.items.map(projectEntry)
+      case 'Issues':
+        return s.items.map(issueEntry)
+      case 'Members':
+        return s.items.map(memberEntry)
+    }
+  }
+  const sections = paletteSections(results).map((s) => ({ title: s.title, entries: entriesOf(s) }))
   const flat = sections.flatMap((s) => s.entries)
   const at = Math.min(sel, Math.max(0, flat.length - 1))
 
@@ -129,7 +149,7 @@ export function Palette() {
             id="pal-q"
             autoFocus
             autoComplete="off"
-            placeholder="Search issues, people or commands"
+            placeholder="Search or run a command"
             defaultValue=""
             onChange={(e) => {
               setQuery(e.target.value)
