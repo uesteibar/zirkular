@@ -401,6 +401,18 @@ class ZkAutoCase(unittest.TestCase):
         con.commit()
         con.close()
 
+    def session_rows(self, query):
+        """Rows of state.db's sessions table; none while the fake hermes has not created it yet."""
+        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
+        try:
+            return con.execute(query).fetchall()
+        except sqlite3.OperationalError as e:
+            if str(e) != "no such table: sessions":
+                raise
+            return []
+        finally:
+            con.close()
+
     def archived(self, sid):
         con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
         try:
@@ -512,9 +524,7 @@ class StartTests(ZkAutoCase):
         self.board.add_issue("ZIR-1")
         self.once()
         self.wait_chats(1)
-        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
-        self.assertTrue(wait_for(lambda: con.execute("SELECT title FROM sessions").fetchall() == [(named("ZIR-1"),)]))
-        con.close()
+        self.assertTrue(wait_for(lambda: self.session_rows("SELECT title FROM sessions") == [(named("ZIR-1"),)]))
         self.assertEqual(self.chats()[0]["source"], "cli")
 
     def test_a_new_session_renews_the_claim_with_its_link_once_the_id_is_known(self):
@@ -653,11 +663,7 @@ class WorkspaceTests(ZkAutoCase):
         return [r for r in self.board.requests if r["path"].startswith("/api/issues/")]
 
     def titles(self):
-        con = sqlite3.connect(self.home / "state.db", timeout=SESSION_PROMPT_WAIT)
-        try:
-            return sorted(t for (t,) in con.execute("SELECT title FROM sessions WHERE title IS NOT NULL"))
-        finally:
-            con.close()
+        return sorted(t for (t,) in self.session_rows("SELECT title FROM sessions WHERE title IS NOT NULL"))
 
     def baseline(self):
         """The first pass only records the end of the feed."""
