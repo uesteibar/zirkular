@@ -149,7 +149,7 @@ export function Member() {
                 const other = agent ? r.to : r.from
                 return (
                   <div
-                    className="row"
+                    className="row req-row"
                     key={r.id}
                     role="link"
                     onClick={() => void navigate(r.to === me ? path.decisions(r.id) : path.issue(r.issue_key))}
@@ -157,7 +157,7 @@ export function Member() {
                     <Icon name={kindOf(r).icon} size="sm" />
                     <span className="key">{r.issue_key}</span>
                     <span className="r-title">
-                      <span>{r.title}</span>
+                      <span className="r-text">{r.title}</span>
                     </span>
                     <span className="r-meta" />
                     <AvById id={other} />
