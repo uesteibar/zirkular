@@ -130,6 +130,14 @@ impl World {
         self.board.events.push(event);
     }
 
+    /// `actor` creates the issue.
+    fn made(&mut self, at: i64, actor: &str, key: &str) {
+        let issue = self.board.issues.iter_mut().find(|i| i.key == key).unwrap();
+        issue.creator_id = actor.to_string();
+        issue.created_at = at;
+        self.event(at, actor, events::ISSUE_CREATED, key, json!({}));
+    }
+
     fn comment(&mut self, at: i64, actor: &str, key: &str) {
         self.event(at, actor, events::COMMENT_CREATED, key, json!({}));
     }
@@ -838,14 +846,11 @@ fn who_finished_nothing_says_what_they_touched() {
 }
 
 #[test]
-fn the_reader_and_a_filer_say_what_they_answered_and_filed() {
+fn the_reader_and_a_creator_say_what_they_answered_and_created() {
     let mut w = World::new();
-    for key in ["WEB-1", "WEB-2", "WEB-3"] {
-        w.issue(key, key, Status::Todo, None);
-    }
     for (i, key) in ["WEB-1", "WEB-2", "WEB-3"].into_iter().enumerate() {
-        let at = NOW - HOUR + i as i64 * MINUTE;
-        w.event(at, LARK, events::ISSUE_CREATED, key, json!({}));
+        w.issue(key, key, Status::Todo, None);
+        w.made(NOW - HOUR + i as i64 * MINUTE, LARK, key);
     }
     w.event(
         NOW - HOUR,
@@ -857,14 +862,165 @@ fn the_reader_and_a_filer_say_what_they_answered_and_filed() {
     let pulse = w.ask().get();
     assert_eq!(
         section(&pulse, LARK).result.text,
-        "filed 3 issues in Website, all in one go at 11:00"
+        "created 3 issues in Website, all in one go at 11:00"
     );
     assert_eq!(section(&pulse, ROBIN).result.text, "answered 1 question");
     // Under one project its name goes without saying.
     let pulse = w.ask().projects(&["WEB"]).get();
     assert_eq!(
         section(&pulse, LARK).result.text,
-        "filed 3 issues, all in one go at 11:00"
+        "created 3 issues, all in one go at 11:00"
+    );
+}
+
+#[test]
+fn one_or_two_created_issues_are_said_without_tails() {
+    let mut w = World::new();
+    w.issue("WEB-1", "Login", Status::Todo, None);
+    w.made(NOW - HOUR, LARK, "WEB-1");
+    let pulse = w.ask().get();
+    let lark = section(&pulse, LARK);
+    assert_eq!(lark.result.text, "created WEB-1 \"Login\"");
+    assert_eq!(lark.last_at, Some(NOW - HOUR));
+
+    w.issue("WEB-2", "Search", Status::Todo, None);
+    w.made(NOW - HOUR, LARK, "WEB-2");
+    let pulse = w.ask().get();
+    assert_eq!(section(&pulse, LARK).result.text, "created 2 issues");
+}
+
+#[test]
+fn what_was_created_is_said_after_the_rest_for_everyone() {
+    let mut w = a_day();
+    for key in ["WEB-7", "WEB-8", "WEB-9"] {
+        w.issue(key, key, Status::Todo, None);
+    }
+    w.made(NOW - 6 * HOUR, LARK, "WEB-7");
+    w.made(NOW - 4 * HOUR, LARK, "WEB-8");
+    w.made(NOW - 2 * HOUR, LARK, "WEB-9");
+    w.made(NOW - 2 * HOUR, WREN, "WEB-7");
+    // Ana only worked and created; the reader answered, finished and created.
+    w.comment(NOW - HOUR, ANA, "WEB-1");
+    for key in ["APP-7", "APP-8"] {
+        w.issue(key, key, Status::Todo, None);
+        w.made(NOW - 2 * HOUR, ANA, key);
+    }
+    w.event(
+        NOW - HOUR,
+        ROBIN,
+        events::REQUEST_ANSWERED,
+        "WEB-1",
+        json!({}),
+    );
+    w.done("APP-2", "Icons", ROBIN, NOW - 3 * HOUR, NOW - HOUR);
+    w.done("APP-3", "Splash", ROBIN, NOW - 3 * HOUR, NOW - HOUR);
+    w.issue("APP-4", "Dark mode", Status::Todo, None);
+    w.made(NOW - HOUR, ROBIN, "APP-4");
+
+    let pulse = w.ask().get();
+    let said = |id: &str| section(&pulse, id).result.text.clone();
+    assert_eq!(
+        said(LARK),
+        "finished 2 issues and created 3 issues in Website"
+    );
+    assert_eq!(
+        said(WREN),
+        "finished APP-1 \"Dark mode\" and created WEB-7 \"WEB-7\""
+    );
+    assert_eq!(
+        said(ANA),
+        "updated WEB-1 \"Ship the login page\" and created 2 issues"
+    );
+    assert_eq!(
+        said(ROBIN),
+        "answered 1 question, finished 2 issues and created APP-4 \"Dark mode\""
+    );
+}
+
+#[test]
+fn setting_up_a_new_issue_is_part_of_creating_it() {
+    let mut w = World::new();
+    w.issue("WEB-1", "Login", Status::Todo, None);
+    w.issue("WEB-2", "Older", Status::Todo, None);
+    let made = NOW - HOUR;
+    w.made(made, LARK, "WEB-1");
+    let at = made + 10 * MINUTE;
+    let edit = json!({"assignee": {"from": null, "to": WREN}});
+    w.event(at, LARK, events::ISSUE_UPDATED, "WEB-1", edit);
+    w.event(at, LARK, events::FILE_ADDED, "WEB-1", json!({}));
+    // A link is on its `from` end: here the older issue.
+    let link = json!({"kind": "blocks", "from": "WEB-2", "to": "WEB-1"});
+    w.event(at, LARK, events::ISSUE_LINKED, "WEB-2", link.clone());
+    w.event(at, LARK, events::ISSUE_UNLINKED, "WEB-2", link);
+    let pulse = w.ask().get();
+    let lark = section(&pulse, LARK);
+    assert_eq!(lark.result.text, "created WEB-1 \"Login\"");
+    assert_eq!(lark.last_at, Some(made));
+}
+
+#[test]
+fn what_comes_later_or_from_someone_else_or_moves_it_is_work() {
+    let made = NOW - HOUR;
+    let soon = made + MINUTE;
+    let edit = || json!({"title": {"from": "a", "to": "b"}});
+    let said = |actor: &str, at: i64, kind: &str, payload: Value| {
+        let mut w = World::new();
+        w.issue("WEB-1", "Login", Status::Todo, None);
+        w.made(made, LARK, "WEB-1");
+        w.event(at, actor, kind, "WEB-1", payload);
+        section(&w.ask().get(), actor).result.text.clone()
+    };
+    let worked = "updated WEB-1 \"Login\" and created WEB-1 \"Login\"";
+    let later = made + 10 * MINUTE + 1;
+    assert_eq!(said(LARK, later, events::ISSUE_UPDATED, edit()), worked);
+    assert_eq!(said(LARK, soon, events::COMMENT_CREATED, json!({})), worked);
+    let status = json!({"status": {"from": "todo", "to": "in_progress"}});
+    assert_eq!(said(LARK, soon, events::ISSUE_UPDATED, status), worked);
+    assert_eq!(
+        said(WREN, soon, events::ISSUE_UPDATED, edit()),
+        "updated WEB-1 \"Login\""
+    );
+}
+
+#[test]
+fn what_is_done_on_a_recurring_copy_is_never_its_setup() {
+    let mut w = World::new();
+    w.issue("WEB-1", "Water the plants", Status::Todo, None);
+    w.board.issues[0].creator_id = LARK.to_string();
+    w.board.issues[0].created_at = NOW - HOUR;
+    w.board.issues[0].occurrence_at = Some(NOW - HOUR);
+    let edit = json!({"labels": {"from": [], "to": ["home"]}});
+    w.event(NOW - HOUR, LARK, events::ISSUE_UPDATED, "WEB-1", edit);
+    assert_eq!(
+        section(&w.ask().get(), LARK).result.text,
+        "updated WEB-1 \"Water the plants\""
+    );
+}
+
+#[test]
+fn a_path_cuts_where_the_finished_work_was_but_not_what_was_created() {
+    let mut w = World::new();
+    w.done("WEB-1", "Login: form", LARK, NOW - 5 * HOUR, NOW - 4 * HOUR);
+    w.done(
+        "WEB-2",
+        "Login: errors",
+        LARK,
+        NOW - 5 * HOUR,
+        NOW - 4 * HOUR,
+    );
+    w.issue("APP-1", "Dark mode", Status::Todo, None);
+    w.made(NOW - 2 * HOUR, LARK, "APP-1");
+    for i in 0..6 {
+        w.comment(NOW - 5 * HOUR + i * MINUTE, LARK, "WEB-1");
+        w.comment(NOW - HOUR + i * MINUTE, LARK, "WEB-2");
+        w.comment(NOW - 9 * HOUR + i * MINUTE, LARK, "APP-1");
+    }
+    let pulse = w.ask().get();
+    let lark = section(&pulse, LARK);
+    assert_eq!(lark.facts[0].kind, FactKind::Activity);
+    assert_eq!(
+        lark.result.text,
+        "finished 2 issues and created APP-1 \"Dark mode\""
     );
 }
 

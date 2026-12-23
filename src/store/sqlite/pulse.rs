@@ -30,15 +30,18 @@ fn activity() -> String {
 }
 
 /// The columns of `EVENT_COLUMNS`, with the payload only of an event that moved a
-/// status: the rules read nothing else from it, and parsing every text is most
-/// of the time a Pulse would take.
+/// status or changed a link: the rules read nothing else from it, and parsing
+/// every text is most of the time a Pulse would take.
 fn columns() -> String {
     format!(
         "seq, at, actor, kind, issue_key,
          CASE WHEN kind = '{updated}' AND instr(payload, '\"status\"') > 0
+                OR kind IN ('{linked}', '{unlinked}')
               THEN payload ELSE '{{}}' END,
          issue_id, workspace_id",
         updated = events::ISSUE_UPDATED,
+        linked = events::ISSUE_LINKED,
+        unlinked = events::ISSUE_UNLINKED,
     )
 }
 

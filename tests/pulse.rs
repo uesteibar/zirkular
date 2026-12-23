@@ -535,3 +535,42 @@ async fn pulse_does_not_count_a_recurring_copy_as_anyones_doing() {
         format!("finished {copy} \"Water the plants\"")
     );
 }
+
+#[tokio::test]
+async fn pulse_counts_setting_up_a_new_issue_as_creating_it() {
+    let tenex = Client::app();
+    let ana = tenex.human("Ana Maria");
+    let web = ana.project("WEB", "Website").await;
+    ana.make("/api/labels", json!({"name": "ui"})).await;
+    let older = tenex.issue(&web, "Older").await;
+    let parent = tenex.issue(&web, "Parent").await;
+    let made = ana
+        .make(
+            "/api/issues",
+            json!({"project_id": web, "title": "Login", "parent": parent}),
+        )
+        .await;
+    let new = text(&made["issue"]["key"]);
+    let path = format!("/api/issues/{new}");
+    ana.change(
+        &path,
+        json!({
+            "assignee_id": ana.id,
+            "labels": ["ui"],
+            "due_date": "2030-01-01",
+            "complexity": "mid",
+            "description": "The form and its errors",
+            "add_links": [{"relation": "blocked_by", "key": older}],
+        }),
+    )
+    .await;
+    let pulse = ana.pulse("").await;
+    let mine = section(&pulse, &ana.id);
+    assert_eq!(mine["result"]["text"], format!("created {new} \"Login\""));
+
+    let comments = format!("{path}/comments");
+    ana.make(&comments, json!({"body": "Which fields?"})).await;
+    let pulse = ana.pulse("").await;
+    let worked = format!("updated {new} \"Login\" and created {new} \"Login\"");
+    assert_eq!(section(&pulse, &ana.id)["result"]["text"], worked);
+}

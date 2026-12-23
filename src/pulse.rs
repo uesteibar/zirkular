@@ -18,7 +18,7 @@ pub use member::{Fact, FactKind, Section};
 pub use since::{left_at, PeriodId, Since, MAX_AGE};
 pub use text::{Line, Piece, Slot};
 
-use text::{capital, count, Clock, DAY};
+use text::{capital, count, Clock, DAY, MINUTE};
 use topic::Topics;
 
 use crate::error::{Error, Result};
@@ -37,6 +37,10 @@ pub const IGNORED_KINDS: [&str; 6] = [
     events::INBOX_MARKED,
     events::NOTIFICATIONS_UPDATED,
 ];
+
+/// What the creator of an issue does to its fields, links and files this long
+/// after creating it is still creating it.
+const SETUP: i64 = 10 * MINUTE;
 
 /// A member filter value that means the reader.
 const ME: &str = "me";
@@ -197,6 +201,31 @@ impl<'a> View<'a> {
     fn issue_of(&self, event: &Event) -> Option<&'a Issue> {
         self.by_id.get(event.issue.as_ref()?).copied()
     }
+
+    /// Whether the event is part of creating an issue rather than work on one:
+    /// its creator setting it up. A status move and a comment are work.
+    fn sets_up(&self, event: &Event) -> bool {
+        let Some(issue) = self.issue_of(event) else {
+            return false;
+        };
+        // A copy of a recurrence was not created by anyone.
+        let new = |i: &Issue| {
+            i.occurrence_at.is_none()
+                && i.creator_id == event.actor
+                && event.at - i.created_at <= SETUP
+        };
+        match event.kind.as_str() {
+            events::ISSUE_UPDATED => status_move(event).is_none() && new(issue),
+            events::FILE_ADDED | events::FILE_REMOVED | events::FILE_RESTORED => new(issue),
+            // The event is on one end of the link: either may be the new one.
+            events::ISSUE_LINKED | events::ISSUE_UNLINKED => ["from", "to"].iter().any(|end| {
+                let key = event.payload.get(end).and_then(|k| k.as_str());
+                key.and_then(|k| self.by_id.get(&IssueId::new(&issue.project_id, k)))
+                    .is_some_and(|i| new(i))
+            }),
+            _ => false,
+        }
+    }
 }
 
 /// The status an `issue.updated` moved between.
@@ -301,7 +330,7 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
             .events
             .iter()
             .filter(|e| e.at <= now && !IGNORED_KINDS.contains(&e.kind.as_str()))
-            .filter(|e| view.issue_of(e).is_some())
+            .filter(|e| view.issue_of(e).is_some() && !view.sets_up(e))
             .collect();
         active.sort_by_key(|e| (e.at, e.seq));
         active

@@ -83,7 +83,12 @@ pub(super) fn section(
         .copied()
         .filter(|e| e.actor == member.id)
         .collect();
-    let touched = issues_of(view, mine.iter().copied());
+    // Creating an issue is its own thing: it is not work on it.
+    let (made, work): (Vec<&Event>, Vec<&Event>) = mine
+        .iter()
+        .copied()
+        .partition(|e| e.kind == events::ISSUE_CREATED);
+    let touched = issues_of(view, work.iter().copied());
     let fin: Vec<&Finished> = finished
         .iter()
         .copied()
@@ -101,12 +106,9 @@ pub(super) fn section(
     let in_review = own(Status::InReview);
     let waiting = own(Status::Waiting);
 
-    let path = if you { None } else { path(view, &mine) };
-    let mut result = result(view, member, &mine, &touched, &fin);
+    let path = if you { None } else { path(view, &work) };
     // The path says where the time went: the result need not.
-    if path.is_some() && result.first().is_some_and(|p| p.text == "finished ") {
-        result.truncate(2);
-    }
+    let result = result(view, member, &work, &made, &touched, &fin, path.is_none());
 
     let mut facts = Vec::new();
     let mut fact = |kind, pieces: Vec<Piece>| {
@@ -129,7 +131,8 @@ pub(super) fn section(
         }
     }
     // What the result already said of the one issue they touched.
-    let said = touched.len() == 1
+    let said = made.is_empty()
+        && touched.len() == 1
         && in_progress.is_empty()
         && in_review.len() == 1
         && in_review[0].id() == touched[0].id();
@@ -264,21 +267,25 @@ fn issues_of<'a, 'e>(view: &View<'a>, events: impl Iterator<Item = &'e Event>) -
         .collect()
 }
 
-/// The sentence: answers, finished work and filed issues, else what was
-/// touched.
+/// The sentence: answers and finished work, else what was touched; then what
+/// was created. `spread` says where the finished issues were.
 fn result(
     view: &View,
     member: &Member,
-    mine: &[&Event],
+    work: &[&Event],
+    made: &[&Event],
     touched: &[&Issue],
     fin: &[&Finished],
+    with_spread: bool,
 ) -> Vec<Piece> {
     let you = member.id == view.reader.id;
-    let of_kind =
-        |kind: &str| -> Vec<&Event> { mine.iter().copied().filter(|e| e.kind == kind).collect() };
     let mut pieces = Vec::new();
 
-    let answers = of_kind(events::REQUEST_ANSWERED);
+    let answers: Vec<&Event> = work
+        .iter()
+        .copied()
+        .filter(|e| e.kind == events::REQUEST_ANSWERED)
+        .collect();
     if you && !answers.is_empty() {
         let on = issues_of(view, answers.iter().copied());
         pieces.push(Piece::text("answered "));
@@ -297,37 +304,13 @@ fn result(
             pieces.push(title(view, one));
         } else {
             pieces.push(numbered(&done));
-            if !you {
+            if !you && with_spread {
                 pieces.extend(spread(view, &done));
             }
         }
     }
 
-    let filings = of_kind(events::ISSUE_CREATED);
-    let filed = issues_of(view, filings.iter().copied());
-    if filed.len() > 2 && (you || fin.is_empty()) {
-        let lead = if pieces.is_empty() {
-            "filed "
-        } else {
-            " and filed "
-        };
-        pieces.push(Piece::text(lead));
-        pieces.push(numbered(&filed));
-        let project = &filed[0].project_id;
-        if filed.iter().all(|i| &i.project_id == project) && view.in_projects.len() != 1 {
-            pieces.push(Piece::text(format!(
-                " in {}",
-                view.projects[&**project].name
-            )));
-        }
-        let (first, last) = (filings[0].at, filings[filings.len() - 1].at);
-        if last - first < SLOT {
-            let when = view.clock.when(first);
-            pieces.push(Piece::text(format!(", all in one go {when}")));
-        }
-    }
-
-    if pieces.is_empty() {
+    if pieces.is_empty() && !touched.is_empty() {
         let one = touched.len() == 1;
         pieces.push(Piece::text(if one { "updated " } else { "worked on " }));
         if touched.len() <= 2 {
@@ -337,10 +320,44 @@ fn result(
             pieces.extend(spread(view, touched));
         }
         if one
+            && made.is_empty()
             && touched[0].assignee_id.as_deref() == Some(&member.id)
             && touched[0].status == Status::InReview
         {
             pieces.push(Piece::text(", now in review"));
+        }
+    }
+
+    if !made.is_empty() {
+        let lead = if pieces.is_empty() {
+            "created "
+        } else {
+            " and created "
+        };
+        pieces.push(Piece::text(lead));
+        pieces.extend(created(view, made));
+    }
+    pieces
+}
+
+/// The issues these events created: one by name, several counted, and more than
+/// two with where and when.
+fn created(view: &View, made: &[&Event]) -> Vec<Piece> {
+    let issues = issues_of(view, made.iter().copied());
+    if let [one] = issues[..] {
+        return vec![title(view, one)];
+    }
+    let mut pieces = vec![numbered(&issues)];
+    if issues.len() > 2 {
+        let project = &issues[0].project_id;
+        if issues.iter().all(|i| &i.project_id == project) && view.in_projects.len() != 1 {
+            let name = &view.projects[&**project].name;
+            pieces.push(Piece::text(format!(" in {name}")));
+        }
+        let (first, last) = (made[0].at, made[made.len() - 1].at);
+        if last - first < SLOT {
+            let when = view.clock.when(first);
+            pieces.push(Piece::text(format!(", all in one go {when}")));
         }
     }
     pieces
