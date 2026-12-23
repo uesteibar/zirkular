@@ -69,7 +69,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -543,6 +542,9 @@ fun ProjectBoard(
                     countsByStatus = countsByStatus,
                     activeColumn = activeColumn,
                     stripState = stripState,
+                    doneOpen = doneOpen,
+                    onToggleDone = onToggleDone,
+                    onToggleCanceled = onToggleCanceled,
                     onSelectColumn = { idx ->
                         coroutineScope.launch { animateToColumn(idx, durationMs = 240) }
                     },
@@ -696,14 +698,6 @@ fun ProjectBoard(
                         ) { status ->
                             val isCollapsedDone = status == IssueStatus.Done.wire && !doneOpen
                             Column(Modifier.width(colWidthDp).fillMaxHeight()) {
-                                BoardColumnHeader(
-                                    status = status,
-                                    count = countsByStatus[status] ?: 0,
-                                    doneOpen = doneOpen,
-                                    onToggleDone = onToggleDone,
-                                    onToggleCanceled = onToggleCanceled,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                )
                                 if (by == Grouping.None || isCollapsedDone) {
                                     val key = CellKey(defaultLane.id, status)
                                     val colIssues = if (by == Grouping.None) {
@@ -810,7 +804,9 @@ fun ProjectBoard(
 /**
  * Horizontal status strip directly under the board's view controls: one chip per status
  * (glyph, name, count). The current column is filled in the neutral accent gray (`c.sel`),
- * the others are plain. Tapping a chip animates to that column.
+ * the others are plain. Tapping a chip animates to that column. The strip is the column's title,
+ * so the current Done or Canceled chip also carries that column's toggle: tapping it again
+ * expands or collapses Done, or hides Canceled.
  */
 @Composable
 private fun BoardStatusStrip(
@@ -818,6 +814,9 @@ private fun BoardStatusStrip(
     countsByStatus: Map<String, Int>,
     activeColumn: Int,
     stripState: LazyListState,
+    doneOpen: Boolean,
+    onToggleDone: () -> Unit,
+    onToggleCanceled: () -> Unit,
     onSelectColumn: (Int) -> Unit,
 ) {
     val c = Zk.colors
@@ -835,12 +834,20 @@ private fun BoardStatusStrip(
             val isSelected = idx == activeColumn
             val label = STATUS_LABEL[status] ?: status
             val count = countsByStatus[status] ?: 0
+            val isDone = status == IssueStatus.Done.wire
+            val isCanceled = status == IssueStatus.Canceled.wire
+            val toggle: (() -> Unit)? = when {
+                !isSelected -> null
+                isDone -> onToggleDone
+                isCanceled -> onToggleCanceled
+                else -> null
+            }
             Row(
                 Modifier
                     .height(32.dp)
                     .clip(CircleShape)
                     .background(if (isSelected) c.sel else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelectColumn(idx) }
+                    .clickable(role = Role.Tab) { if (toggle != null) toggle() else onSelectColumn(idx) }
                     .semantics { selected = isSelected }
                     .padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -859,60 +866,14 @@ private fun BoardStatusStrip(
                     style = Zk.type.caption,
                     color = if (isSelected) c.t2 else c.t4,
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BoardColumnHeader(
-    status: String,
-    count: Int,
-    doneOpen: Boolean,
-    onToggleDone: () -> Unit,
-    onToggleCanceled: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val c = Zk.colors
-    val label = STATUS_LABEL[status] ?: status
-    val isDone = status == IssueStatus.Done.wire
-    val isCanceled = status == IssueStatus.Canceled.wire
-    val toggle: (() -> Unit)? = when {
-        isDone -> onToggleDone
-        isCanceled -> onToggleCanceled
-        else -> null
-    }
-
-    Row(
-        modifier
-            .height(36.dp)
-            .then(
                 if (toggle != null) {
-                    Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = toggle)
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        StatusGlyph(issueStatusOf(status), size = 15.dp)
-        ZkText(
-            text = label,
-            modifier = Modifier.semantics { heading() },
-            style = Zk.type.label,
-            color = c.t1,
-        )
-        ZkText(text = "$count", style = Zk.type.secondary, color = c.t3)
-        if (isDone) {
-            ZkIcon(
-                icon = if (doneOpen) ZkIcons.ChevronDown else ZkIcons.ChevronRight,
-                tint = c.t3,
-                size = 14.dp,
-            )
-        } else if (isCanceled) {
-            ZkIcon(icon = ZkIcons.ChevronRight, tint = c.t3, size = 14.dp)
+                    ZkIcon(
+                        icon = if (isDone && doneOpen) ZkIcons.ChevronDown else ZkIcons.ChevronRight,
+                        tint = c.t3,
+                        size = 14.dp,
+                    )
+                }
+            }
         }
     }
 }
