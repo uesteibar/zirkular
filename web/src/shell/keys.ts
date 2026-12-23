@@ -4,9 +4,11 @@ import { togglePause } from '../replica/actions'
 import { pauseOffered } from '../replica/select'
 import { useReplica } from '../replica/store'
 import { startEditing } from '../editor/editing'
+import { copyPageLink } from '../ui/clipboard'
 import { useMenu } from '../ui/menu'
 import { isMobile, useUi } from '../ui/state'
 import { removeIssue } from '../views/removeIssue'
+import { isCopyLinkChord } from './copyLinkChord'
 import { openIssueMenu, type IssueMenuKind } from './issueMenus'
 import { isAt, issueAt, path, projectAt, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
@@ -48,6 +50,12 @@ export function useGlobalKeys() {
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         ui.setPalette(!ui.palette)
+        return
+      }
+      // Before the guards below: it works while typing, and with the palette, a menu or a dialog open.
+      if (isCopyLinkChord(e)) {
+        e.preventDefault()
+        if (!e.repeat) void copyPageLink()
         return
       }
       if (ui.palette || ui.connect || ui.newIssue || useMenu.getState().menu) return
