@@ -256,3 +256,28 @@ describe('pasted Markdown', () => {
     expect(edited('x', paste)).toBe(`x${table}`)
   })
 })
+
+describe('typing onto the end of an address moves the link with it', () => {
+  const STORED = '* one\n\nsee https://example.com/a\n\n* two'
+
+  it.each([
+    ['more of the address', 'bc'],
+    ['a full stop, which is not part of it', '.'],
+  ])('saves %s as typed', (_, typed) => {
+    expect(edited(STORED, typeAfter('https://example.com/a', typed))).toBe(`* one\n\nsee https://example.com/a${typed}\n\n* two`)
+  })
+
+  it('keeps the target of a label shorter than its address', () => {
+    const md = 'see [https://example.com](https://example.com/a) now'
+    expect(edited(md, typeAfter('now', '!'))).toBe(`${md}!`)
+  })
+
+  it('keeps the brackets of an address that is bold in part', () => {
+    const link = { type: 'link', attrs: { href: 'https://example.com/ab' } }
+    const doc = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'https://example.com/a', marks: [link] }, { type: 'text', text: 'b', marks: [{ type: 'bold' }, link] }] }],
+    }
+    expect(writeMarkdown(doc)).toBe('[https://example.com/a**b**](https://example.com/ab)')
+  })
+})

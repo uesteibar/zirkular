@@ -76,11 +76,15 @@ function segment(content: JSONContent[]): string {
   const bare = (href: string, from: number) => {
     const run = nodes.slice(from, from + extent({ type: 'link', attrs: { href } }, from))
     const after = nodes[from + run.length]
+    const words = run.map((n) => n.text).join('')
+    // Words that run on past their address were typed onto its end: the link is now what they say, less any
+    // punctuation the reader leaves outside it.
+    const typedOn = words.length > href.length && trimUrl(words).startsWith(href)
     return (
-      run.every((n) => n.type === 'text' && !n.marks?.some((m) => m.type === 'code')) &&
-      run.map((n) => n.text).join('') === href &&
-      BARE_ADDRESS.test(href) &&
-      trimUrl(href) === href &&
+      // A mark on only part of the address would be written inside it.
+      run.every((n) => n.type === 'text' && n.marks!.every((m) => m.type !== 'code' && run.every((o) => has(o, m)))) &&
+      BARE_ADDRESS.test(words) &&
+      (typedOn || (words === href && trimUrl(href) === href)) &&
       !/\w$/.test(out) &&
       AFTER_ADDRESS.test(after ? atomText(after) : '')
     )
