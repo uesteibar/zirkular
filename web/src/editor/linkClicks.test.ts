@@ -11,6 +11,8 @@ const press = (a: Anchor | null, keys: Partial<MouseEvent> = {}) => ({
   button: 0,
   shiftKey: false,
   altKey: false,
+  clientX: 10,
+  clientY: 10,
   metaKey: false,
   ctrlKey: false,
   target: { closest: (selector: string) => (selector === 'a' ? a : null) },
@@ -41,6 +43,13 @@ describe('a click on a link in the description', () => {
     expect(down.preventDefault).toHaveBeenCalled()
     expect(click.preventDefault).toHaveBeenCalled()
     expect(open.mock.calls).toEqual([['https://example.com/']])
+  })
+
+  it('does not open after a drag that starts and ends on it', () => {
+    const { open, run } = setup()
+    run('mousedown', press(textLink))
+    run('click', press(textLink, { clientX: 50 }))
+    expect(open).not.toHaveBeenCalled()
   })
 
   it.each([
