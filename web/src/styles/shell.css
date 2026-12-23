@@ -9,6 +9,9 @@
 .auth-card .btn{align-self:stretch}
 .auth-card pre.snippet{margin:0}
 .auth-text{margin:-6px 0 18px;color:var(--t2);font-size:var(--fs-md);line-height:1.5}
+.auth-server{all:unset;align-self:center;margin-top:14px;color:var(--t3);font-size:var(--fs-sm);cursor:pointer}
+.auth-server:hover{color:var(--t1)}
+.auth-server:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 .auth-error{min-height:18px;margin:-4px 0 10px;color:#b42318;font-size:var(--fs-sm)}
 
 /* Markdown extras inside descriptions, comments and requests. */

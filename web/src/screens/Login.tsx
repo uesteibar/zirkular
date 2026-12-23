@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useSession } from '../session'
+import { ChangeServerButton } from '../shell/ChangeServerButton'
 import { Mark } from '../ui/icons'
 
 export function AuthFrame({ title, children }: { title: string; children: React.ReactNode }) {
@@ -14,6 +15,7 @@ export function AuthFrame({ title, children }: { title: string; children: React.
         </div>
         <h1>{title}</h1>
         {children}
+        <ChangeServerButton />
       </div>
     </main>
   )

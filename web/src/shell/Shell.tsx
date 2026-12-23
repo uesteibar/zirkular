@@ -8,6 +8,7 @@ import { closeMenu, MenuHost } from '../ui/menu'
 import { ToastView } from '../ui/toast-view'
 import { useUi } from '../ui/state'
 import { DeleteEpicHost, NewEpicHost } from './EpicUi'
+import { ChangeServerButton } from './ChangeServerButton'
 import { ConnectSheet } from './ConnectSheet'
 import { InviteDialog } from './InviteDialog'
 import { IconPickerHost } from './IconPicker'
@@ -126,6 +127,7 @@ function Failed() {
         <button className="btn primary lg" onClick={() => window.location.reload()}>
           Try again
         </button>
+        <ChangeServerButton />
       </section>
     </main>
   )

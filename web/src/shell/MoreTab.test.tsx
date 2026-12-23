@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Workspace, WorkspaceWaiting } from '../api'
 import { closeMenu, filterItems, useMenu } from '../ui/menu'
+import { useAppWindow } from './appWindow'
 import { MoreTab, openMore } from './MoreTab'
 import { useWaiting } from './waiting'
 import { useWorkspaces } from './workspaces'
@@ -16,6 +18,8 @@ afterEach(() => {
   closeMenu()
   useMenu.setState({ lastClosed: null })
   useWaiting.setState({ rows: [] })
+  useAppWindow.setState({ os: null })
+  vi.unstubAllGlobals()
 })
 
 describe('the More tab of a phone', () => {
@@ -63,6 +67,18 @@ describe('the menu of the More tab', () => {
     stop?.()
     useWaiting.setState({ rows: [row('lab', 3)] })
     expect(drawn).toHaveLength(2)
+  })
+
+  // A narrow window of the Linux app: no sidebar, so no account menu, and its menu bar is hidden.
+  it('ends with the way to another server in the Linux app', () => {
+    useAppWindow.setState({ os: 'linux' })
+    const invoke = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke })
+
+    expect(rows([home]).at(-1)).toBe('Change server…')
+    const menu = useMenu.getState().menu!
+    void menu.onPick(menu.items.at(-1)!.id)
+    expect(invoke.mock.calls).toEqual([['change_server']])
   })
 
   it('has no list of workspaces when I am in one', () => {

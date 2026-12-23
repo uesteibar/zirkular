@@ -20,7 +20,7 @@ import type { Project } from '../replica/types'
 import { openProjectMenu, useRowMenu } from './projectMenu'
 import { personalProject } from '../replica/personal'
 import { PersonalProjectRow } from './personalProject'
-import { changeServer, useAppWindow } from './appWindow'
+import { CHANGE_SERVER_LABEL, changeServer, offersChangeServer, useAppWindow } from './appWindow'
 import { SidebarHandle } from './SidebarHandle'
 import { MoreTab } from './MoreTab'
 import { railTip } from './railTip'
@@ -92,8 +92,7 @@ export function AccountButton({ active }: { active: boolean }) {
       search: false,
       items: [
         { id: ACCOUNT_PROFILE, label: 'Profile', lead: <Icon name="user-round" size="sm" /> },
-        // The Mac app has this in its menu bar.
-        ...(os === 'linux' ? [{ id: ACCOUNT_CHANGE_SERVER, label: 'Change server…', lead: <Icon name="globe" size="sm" /> }] : []),
+        ...(offersChangeServer(os) ? [{ id: ACCOUNT_CHANGE_SERVER, label: CHANGE_SERVER_LABEL, lead: <Icon name="globe" size="sm" /> }] : []),
         { id: ACCOUNT_SIGN_OUT, label: 'Sign out', lead: <Icon name="log-out" size="sm" /> },
         ...(build
           ? [{ id: ACCOUNT_BUILD, label: `Build ${build.sha}`, group: 'Version', disabled: true, reason: `Built ${build.built_at}` }]

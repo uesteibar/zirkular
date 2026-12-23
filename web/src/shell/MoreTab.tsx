@@ -1,6 +1,7 @@
 import { useSession } from '../session'
 import { Icon } from '../ui/icons'
 import { openMenu, type MenuItem } from '../ui/menu'
+import { CHANGE_SERVER_LABEL, changeServer, offersChangeServer, useAppWindow } from './appWindow'
 import { goTo } from './navigator'
 import { path } from './routes'
 import { useElsewhere, useWaiting } from './waiting'
@@ -10,6 +11,7 @@ import { useWorkspaces, workspaceNow } from './workspaces'
 const TITLE = 'More'
 const TITLE_WITH_NEWS = 'More, new in another workspace'
 const PROFILE = 'profile'
+const CHANGE_SERVER = 'change-server'
 
 function items(): MenuItem[] {
   const rows = workspaceRows()
@@ -20,6 +22,7 @@ function items(): MenuItem[] {
     createWorkspaceItem(),
     { ...membersItem(), divided: true },
     { id: PROFILE, label: 'Profile', lead: <Icon name="user-round" size="sm" /> },
+    ...(offersChangeServer(useAppWindow.getState().os) ? [{ id: CHANGE_SERVER, label: CHANGE_SERVER_LABEL, lead: <Icon name="globe" size="sm" /> }] : []),
   ]
 }
 
@@ -37,6 +40,7 @@ export function openMore(anchor: Element) {
     startOnSelected: true,
     onPick: (id) => {
       if (id === PROFILE) goTo(path.member(useSession.getState().member!.id))
+      else if (id === CHANGE_SERVER) changeServer()
       else pickWorkspaceItem(id)
     },
   })

@@ -67,6 +67,11 @@ export function startAppWindow(): () => void {
   }
 }
 
+export const CHANGE_SERVER_LABEL = 'Change server…'
+
+/** The Linux app hides its menu bar under the page's bar, so the page has this. The Mac app keeps its menu bar. */
+export const offersChangeServer = (os: Os | null): boolean => os === 'linux'
+
 export const changeServer = () => tryTo(COMMAND.changeServer)
 
 const holdsWindow = (e: MouseEvent) =>
