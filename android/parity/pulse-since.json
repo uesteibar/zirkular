@@ -1,0 +1,22 @@
+{
+  "words": [
+    { "name": "today", "now": "2026-12-23T10:12", "at": "2026-12-23T07:15", "words": "07:15" },
+    { "name": "yesterday", "now": "2026-12-23T10:12", "at": "2026-12-22T07:15", "words": "Tuesday at 07:15" },
+    { "name": "a few minutes back, over midnight", "now": "2026-12-23T00:05", "at": "2026-12-22T23:45", "words": "Tuesday at 23:45" },
+    { "name": "six days back", "now": "2026-12-23T10:12", "at": "2026-12-17T00:00", "words": "Thursday at 00:00" },
+    { "name": "a week back", "now": "2026-12-23T10:12", "at": "2026-12-16T23:45", "words": "16 December at 23:45" },
+    { "name": "older", "now": "2026-12-23T10:12", "at": "2026-12-09T07:15", "words": "9 December at 07:15" },
+    { "name": "last year", "now": "2027-01-10T10:12", "at": "2026-12-31T18:30", "words": "31 December at 18:30" }
+  ],
+  "starts": [
+    { "name": "rounds down to a quarter", "now": "2026-12-23T10:12", "from": "2026-12-22T10:12", "start": "2026-12-22T10:00" },
+    { "name": "a quarter stays", "now": "2026-12-23T10:12", "from": "2026-12-23T07:45", "start": "2026-12-23T07:45" },
+    { "name": "a week ago is before the first day", "now": "2026-12-23T10:12", "from": "2026-12-16T10:12", "start": "2026-12-17T00:00" },
+    { "name": "not after now", "now": "2026-12-23T10:12", "from": "2026-12-23T11:00", "start": "2026-12-23T10:00" }
+  ],
+  "onDay": [
+    { "name": "another day keeps the time", "now": "2026-12-23T10:12", "at": "2026-12-22T18:30", "day": "2026-12-19", "gives": "2026-12-19T18:30" },
+    { "name": "today stops at now", "now": "2026-12-23T10:12", "at": "2026-12-22T18:30", "day": "2026-12-23", "gives": "2026-12-23T10:00" },
+    { "name": "today before now keeps the time", "now": "2026-12-23T10:12", "at": "2026-12-22T07:15", "day": "2026-12-23", "gives": "2026-12-23T07:15" }
+  ]
+}

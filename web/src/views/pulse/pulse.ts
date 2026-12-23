@@ -1,7 +1,8 @@
 /** The rules of the Pulse page: what it asks for, and how it says the answer. Nothing here touches the page or the network. */
 
-/** The periods the page can ask for. `left` is since the reader was last here, and is offered only when that is known. */
-export const PERIOD = { left: 'left', day: '24h', week: '7d' } as const
+/** The periods the page can ask for. `left` is since the reader was last here, and is offered only when that is known.
+ * `since` is what the answer calls a picked moment: it is asked for as epoch ms. */
+export const PERIOD = { left: 'left', day: '24h', week: '7d', since: 'since' } as const
 
 export const SLOT = { period: 'period', members: 'members', projects: 'projects' } as const
 export type Slot = (typeof SLOT)[keyof typeof SLOT]
@@ -61,13 +62,13 @@ export const known = (picked: readonly string[], data: ById) => picked.filter((i
 export const only = (picked: readonly string[], id: string): string[] => (picked.length === 1 && picked[0] === id ? [] : [id])
 
 /** The query of the request. Picks that are gone are left out, as the server refuses an id it does not know. */
-export function pulseQuery(picks: Picks, data: Known, tz: string): Record<string, string> {
+export function pulseQuery(picks: Picks, data: Known, tz: string, now = Date.now()): Record<string, string> {
   // Everyone has members: without any, the data is not here yet, and no pick is known to be gone.
   const loaded = Object.keys(data.members).length > 0
   const projects = loaded ? known(picks.projects, data.projects) : picks.projects
   const members = loaded ? known(picks.members, data.members) : picks.members
   return {
-    since: picks.period,
+    since: momentOf(picks.period) !== null && pickedMoment(picks.period, now) === null ? PERIOD.day : picks.period,
     tz,
     ...(projects.length ? { projects: projects.join() } : {}),
     ...(members.length ? { members: members.join() } : {}),
@@ -136,6 +137,60 @@ export function whenLabel(at: number, now: number): string {
   if (days <= WEEKDAY_DAYS) return `${d.toLocaleDateString(LOCALE, { weekday: 'short' })} ${time}`
   return `${d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' })}, ${time}`
 }
+
+/** A picked moment is kept as epoch ms. Null for a named period. */
+export const momentOf = (period: string): number | null => (/^\d+$/.test(period) ? Number(period) : null)
+
+/** The server takes a time up to 30 days back. The margin keeps a clock that differs from being refused. */
+const KEPT_MS = 30 * DAY_MS - 60 * 60_000
+
+/** The moment the reader picked, while the server would still take it. */
+export function pickedMoment(period: string, now: number): number | null {
+  const at = momentOf(period)
+  return at !== null && now - at <= KEPT_MS ? at : null
+}
+
+/** What follows "Since", in the words of the headline (`Clock::since` in `src/pulse/text.rs`). */
+export function sinceWords(at: number, now: number): string {
+  const d = new Date(at)
+  const time = d.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })
+  const days = Math.round((midnight(now) - midnight(at)) / DAY_MS)
+  if (days <= 0) return time
+  if (days <= WEEKDAY_DAYS) return `${d.toLocaleDateString(LOCALE, { weekday: 'long' })} at ${time}`
+  return `${d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long' })} at ${time}`
+}
+
+const PICKER_DAYS = 7
+const QUARTER_MIN = 15
+
+/** The midnights of the days a moment can be picked on: today and the six before. */
+export function sinceDays(now: number): number[] {
+  return Array.from({ length: PICKER_DAYS }, (_, i) => {
+    const d = new Date(midnight(now))
+    d.setDate(d.getDate() - (PICKER_DAYS - 1 - i))
+    return d.getTime()
+  })
+}
+
+/** The quarter of the clock a moment is in. */
+const quarterOf = (at: number) => {
+  const d = new Date(at)
+  d.setMinutes(Math.floor(d.getMinutes() / QUARTER_MIN) * QUARTER_MIN, 0, 0)
+  return d.getTime()
+}
+
+/** Where the picker starts for a period that began at `from`. */
+export const sinceStart = (from: number, now: number) => Math.max(sinceDays(now)[0]!, quarterOf(Math.min(from, now)))
+
+/** The time of `at` on the day that starts at `day`, and not after now. */
+export function onDay(at: number, day: number, now: number): number {
+  const time = new Date(at)
+  const d = new Date(day)
+  d.setHours(time.getHours(), time.getMinutes(), 0, 0)
+  return Math.min(d.getTime(), quarterOf(now))
+}
+
+export const sameDay = (a: number, b: number) => midnight(a) === midnight(b)
 
 export const offlineLabel = (until: number, now: number) => `Offline · as of ${whenLabel(until, now)}`
 

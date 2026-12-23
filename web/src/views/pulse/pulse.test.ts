@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { capitalized, everyoneLabel, finishedLabel, known, menuChoices, offlineLabel, only, pictured, pulseQuery, readPicks, refreshWait, shownIssues, spoken, whenLabel, type Picks, type Piece } from './pulse'
+import { capitalized, everyoneLabel, finishedLabel, known, menuChoices, offlineLabel, only, pictured, pulseQuery, readPicks, refreshWait, momentOf, onDay, pickedMoment, shownIssues, sinceDays, sinceStart, sinceWords, spoken, whenLabel, type Picks, type Piece } from './pulse'
 
 const picks = (over: Partial<Picks> = {}): Picks => ({ period: '24h', projects: [], members: [], ...over })
 const at = (day: number, hour: number, minute: number) => new Date(2026, 2, day, hour, minute).getTime()
@@ -164,4 +166,44 @@ describe('refreshWait', () => {
     ['what is left of five seconds after it asked', 1_000_000, 1_002_000, 3000],
     ['at once when five seconds went by', 1_000_000, 1_005_000, 0],
   ])('waits %s', (_, last, now, wait) => expect(refreshWait(last, now)).toBe(wait))
+})
+
+/* Shared with the phone's `PulseRulesTest`: both are held to the same cases, on the reader's wall clock. */
+type SinceCases = {
+  words: { name: string; now: string; at: string; words: string }[]
+  starts: { name: string; now: string; from: string; start: string }[]
+  onDay: { name: string; now: string; at: string; day: string; gives: string }[]
+}
+const cases = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../android/parity/pulse-since.json', import.meta.url)), 'utf8')) as SinceCases
+const wall = (text: string) => new Date(text).getTime()
+
+describe('a picked moment', () => {
+  it.each(cases.words)('is said as the headline says it: $name', (c) => expect(sinceWords(wall(c.at), wall(c.now))).toBe(c.words))
+
+  it.each(cases.starts)('starts where the period does: $name', (c) => expect(sinceStart(wall(c.from), wall(c.now))).toBe(wall(c.start)))
+
+  it.each(cases.onDay)('moves to another day: $name', (c) => expect(onDay(wall(c.at), wall(`${c.day}T00:00`), wall(c.now))).toBe(wall(c.gives)))
+
+  it('can be on any of the last seven days', () => {
+    const days = sinceDays(wall('2026-12-23T10:12'))
+    expect(days).toHaveLength(7)
+    expect([days[0], days.at(-1)]).toEqual([wall('2026-12-17T00:00'), wall('2026-12-23T00:00')])
+  })
+
+  const now = wall('2026-12-23T10:12')
+  const DAY = 24 * 60 * 60_000
+  it.each([
+    ['a moment of last week', String(now - 5 * DAY), now - 5 * DAY],
+    ['one almost 30 days old', String(now - 29 * DAY), now - 29 * DAY],
+    ['one within an hour of the 30 days the server takes', String(now - 30 * DAY + 60_000), null],
+    ['one older than that', String(now - 31 * DAY), null],
+    ['a named period', '7d', null],
+  ])('is still picked with %s', (_, period, at) => expect(pickedMoment(period, now)).toBe(at))
+
+  it('is asked for while it is picked, and for the last 24 hours once it is too old', () => {
+    const data = { projects: {}, members: { m1: {} } }
+    expect(pulseQuery(picks({ period: String(now - DAY) }), data, 'UTC', now).since).toBe(String(now - DAY))
+    expect(pulseQuery(picks({ period: String(now - 31 * DAY) }), data, 'UTC', now).since).toBe('24h')
+    expect(momentOf('24h')).toBeNull()
+  })
 })
