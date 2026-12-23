@@ -9,6 +9,7 @@ import { Mention } from '../ui/people'
 import { descriptionExtensions, FILE_NODE, FILE_UPLOAD_NODE, ISSUE_NODE, MENTION_NODE } from './extensions'
 import { filesOf, uploadInto, type FileUploader } from './fileUploads'
 import { keepSource } from './keepSource'
+import { linkClicks, openLink } from './linkClicks'
 import { isBareUrl } from './links'
 import { inlineOnly } from './paste'
 import { readMarkdown } from './readMarkdown'
@@ -90,10 +91,12 @@ export type RichEditorOptions = {
   onChange?: (markdown: string, editor: Editor) => void
   /** Where pasted and dropped files go. Without it, files are left to the browser. */
   uploader?: FileUploader
+  /** A plain click or tap on a link opens it. Without it, only ⌘/Ctrl+click does. Read once, when the editor is made. */
+  followLinks?: boolean
 }
 
 /** The one editor of the app: Markdown in, Markdown out, with `@` mentions of people and issues and a `/` menu. */
-export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, onBlur, onChange, uploader }: RichEditorOptions) {
+export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, onBlur, onChange, uploader, followLinks }: RichEditorOptions) {
   const editorRef = useRef<Editor | null>(null)
   const latest = useRef({ onSubmit, onFocus, onBlur, onChange, uploader })
   latest.current = { onSubmit, onFocus, onBlur, onChange, uploader }
@@ -116,6 +119,7 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
       attributes: { class: 'ed-prose', 'aria-label': label, role: 'textbox', 'aria-multiline': 'true' },
       // Plain text that is Markdown becomes what it says. A paste from a web page carries HTML and goes the usual way,
       // and so does an address pasted over selected text: that makes the selection a link.
+      handleDOMEvents: followLinks ? linkClicks() : {},
       handlePaste: (view, event) => {
         const files = latest.current.uploader ? filesOf(event.clipboardData, { textWins: true }) : []
         if (files.length && editorRef.current) {
@@ -141,7 +145,7 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
       },
       handleClick: (_view, _pos, event) => {
         const a = (event.target as Element).closest('a')
-        if (a && (event.metaKey || event.ctrlKey)) window.open(a.href, '_blank', 'noreferrer noopener')
+        if (a && (event.metaKey || event.ctrlKey)) openLink(a.href)
         return false
       },
       handleKeyDown: (_view, event) => {

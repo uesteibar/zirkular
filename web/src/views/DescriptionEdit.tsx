@@ -73,6 +73,7 @@ function DescriptionField({ id, text, write, uploader, history }: FieldProps) {
     content: text,
     label: 'Description',
     uploader,
+    followLinks: true,
     onFocus: () => {
       focused.current = true
       typed.current = false
