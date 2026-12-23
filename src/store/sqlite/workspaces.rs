@@ -178,7 +178,8 @@ fn identify(conn: &Connection) -> Result<()> {
 }
 
 /// Every project with this key that ever was in the workspace. One made in no
-/// workspace counts everywhere: it may still land here.
+/// workspace counts everywhere: it may still land here. A project's key is the
+/// last it was given: an empty personal project may have given one up (law 11).
 pub fn projects_ever_keyed(
     conn: &Connection,
     workspace_id: &str,
@@ -186,14 +187,21 @@ pub fn projects_ever_keyed(
 ) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "SELECT json_extract(e.payload, '$.id') FROM events e
-         WHERE e.kind = ?1 AND json_extract(e.payload, '$.key') = ?2
+         WHERE e.kind = ?1
+           AND ?2 = COALESCE(
+                 (SELECT json_extract(u.payload, '$.key.to') FROM events u
+                  WHERE u.scope = json_extract(e.payload, '$.id') AND u.kind = ?5
+                    AND json_extract(u.payload, '$.key.to') IS NOT NULL
+                  ORDER BY u.seq DESC LIMIT 1),
+                 json_extract(e.payload, '$.key'))
            AND (e.workspace_id IS NULL OR e.workspace_id = ?3
                 OR EXISTS (SELECT 1 FROM events t
                            WHERE t.kind = ?4 AND t.scope = json_extract(e.payload, '$.id')
                              AND json_extract(t.payload, '$.to') = ?3))",
     )?;
-    let kinds = (events::PROJECT_CREATED, events::PROJECT_TRANSFERRED);
-    let rows = stmt.query_map(params![kinds.0, key, workspace_id, kinds.1], |r| r.get(0))?;
+    let (created, moved) = (events::PROJECT_CREATED, events::PROJECT_TRANSFERRED);
+    let params = params![created, key, workspace_id, moved, events::PROJECT_UPDATED];
+    let rows = stmt.query_map(params, |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

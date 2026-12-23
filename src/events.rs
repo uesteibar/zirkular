@@ -224,6 +224,10 @@ pub struct ProjectUpdated {
     /// Empty strings stand for "none": the default box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Change>,
+    /// Only an empty personal project changes its key, to make way for a
+    /// project transferred in (law 11). No caller edits a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<Change>,
 }
 
 /// What was deleted, so the event reads without the project, which is gone.

@@ -1,12 +1,14 @@
 //! A project moves to another workspace (law 34): it keeps its id, its key and
 //! everything in it, and what cannot follow it is cleared in the same command.
 
-use super::personal::{agents_with_access, leave, let_go, member_sees, withdrawal};
+use super::personal::{
+    agents_with_access, leave, let_go, member_sees, with_keys_taken, withdrawal,
+};
 use super::tracker::{delta, named_project};
-use super::workspaces::only_an_owner;
+use super::workspaces::{only_an_owner, owners};
 use super::{Decision, Who};
 use crate::error::{Error, Result};
-use crate::events::{self, IssueUpdated, LabelCreated, ProjectTransferred};
+use crate::events::{self, Change, IssueUpdated, LabelCreated, ProjectTransferred, ProjectUpdated};
 use crate::model::{sorted_labels, Membership, NewEvent, Project};
 use crate::store::{IssueFilter, Tx};
 use crate::workspace;
@@ -15,7 +17,7 @@ use crate::workspace;
 const MOVED: &str = "the project moved to another workspace";
 
 /// The project goes to the workspace `to`, for an owner of both. `clear` adds
-/// what cannot come along.
+/// what cannot come along, and refuses a key that is in the way.
 pub(super) fn transfer_project(
     tx: &mut dyn Tx,
     who: &Who,
@@ -45,15 +47,6 @@ pub(super) fn transfer_project(
     if !to.owner {
         return Err(only_an_owner(&to.name, "brings a project into it"));
     }
-    let used = tx.projects_ever_keyed(&to.id, &project.key)?;
-    if used.iter().any(|id| *id != project.id) {
-        return Err(Error::Conflict(format!(
-            "{to} has, or had, another project with the key {key}, and a workspace never uses a \
-             key twice: {what} cannot go there, because a project keeps its key",
-            to = to.name,
-            key = project.key,
-        )));
-    }
     let payload = ProjectTransferred {
         id: project.id,
         from: from.id.clone(),
@@ -67,8 +60,9 @@ pub(super) fn transfer_project(
 
 /// Clear, before a project moves in this decision, what cannot come along:
 /// whatever is in the name of someone who does not see it where it goes, and
-/// labels that are not there. It reads the store as it is: the actor may share
-/// no workspace with some of the people it clears.
+/// labels that are not there; and what is in its way, its key. It reads the
+/// store as it is: the actor may share no workspace with some of the people it
+/// clears, and sees no personal project of an agent.
 pub(super) fn clear(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Result<()> {
     let Some(at) = (decision.events.iter()).position(|e| e.kind == events::PROJECT_TRANSFERRED)
     else {
@@ -80,11 +74,74 @@ pub(super) fn clear(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decisio
         workspace_id: moved.to,
         ..project.clone()
     };
-    let mut cleared = without_outsiders(tx, who, now, &project, &there)?;
+    let mut cleared = make_way(tx, who, now, &there)?;
+    cleared.extend(without_outsiders(tx, who, now, &project, &there)?);
     cleared.extend(withdrawn(tx, who, now, &there)?);
     cleared.extend(relabelled(tx, who, now, &there)?);
     decision.events.splice(at..at, cleared);
     Ok(())
+}
+
+/// A key that is, or was, another project's where this one goes keeps it out
+/// (law 11), unless that is a personal project that never had an issue: it
+/// takes another key.
+fn make_way(tx: &mut dyn Tx, who: &Who, now: i64, there: &Project) -> Result<Vec<NewEvent>> {
+    let (to, key) = (&there.workspace_id, &there.key);
+    let mut empty = vec![];
+    let (mut filled, mut other) = (false, false);
+    for id in tx.projects_ever_keyed(to, key)? {
+        if id == there.id {
+            continue;
+        }
+        match tx.project_by_id(&id)? {
+            Some(Project {
+                owner_id: Some(owner),
+                workspace_id,
+                next_number,
+                ..
+            }) if workspace_id == *to => match next_number {
+                1 => empty.push((id, owner)),
+                _ => filled = true,
+            },
+            _ => other = true,
+        }
+    }
+    if filled || other {
+        let place = who.places.iter().find(|p| p.id == *to);
+        let to = place.map_or(to.as_str(), |p| p.name.as_str());
+        let what = format!("{key} ({})", there.name);
+        return Err(Error::Conflict(if filled {
+            format!(
+                "{what} cannot go to {to}: a member's personal project there already has issues \
+                 with the key {key}, and a project keeps its key"
+            )
+        } else {
+            format!(
+                "{to} has, or had, another project with the key {key}, and a workspace never \
+                 uses a key twice: {what} cannot go there, because a project keeps its key"
+            )
+        }));
+    }
+    let mut events = vec![];
+    for (id, owner) in empty {
+        let short = tx.member(&owner)?.map(|m| m.short).unwrap_or_default();
+        let owners = owners(tx, to)?;
+        let free = with_keys_taken(tx, to, &owners, |taken| {
+            crate::personal::project_key(&short, taken)
+        })?;
+        let update = ProjectUpdated {
+            id,
+            name: None,
+            icon: None,
+            key: Some(Change {
+                from: key.clone(),
+                to: free,
+            }),
+        };
+        let updated = who.event(now, events::PROJECT_UPDATED, &update)?;
+        events.push(updated.in_workspace(to));
+    }
+    Ok(events)
 }
 
 /// Agents that lose the project are told so; what they or anyone else who
@@ -747,5 +804,209 @@ mod tests {
         assert_eq!(written[0].workspace_id, Some(home));
         let back = team.store.issue(&id).unwrap().unwrap();
         assert_eq!(back.labels, ["bug", "docs"]);
+    }
+
+    const ACME: &str = "acme";
+    const KEY: &str = "ACME";
+
+    /// Ana's shared project ACME, in "Zirkular".
+    fn shared_acme(team: &Team) -> String {
+        let command = Command::CreateProject {
+            key: KEY.into(),
+            name: "Acme".into(),
+        };
+        payload_id(&in_first(team, &team.human(), command)[0])
+    }
+
+    /// Ana's second workspace, "Acme".
+    fn acme_workspace(team: &Team) -> String {
+        let command = Command::CreateWorkspace {
+            name: "Acme".into(),
+            slug: ACME.into(),
+        };
+        payload_id(&team.run(&team.human(), command, T0).unwrap()[0])
+    }
+
+    /// The agent "Acme PDE" comes in to "Acme".
+    fn acme_agent(team: &Team) -> String {
+        let command = Command::JoinAgent {
+            name: "Acme PDE".into(),
+            avatar: "orbit".into(),
+            avatar_image: None,
+        };
+        payload_id(&team.run_in(&team.human(), ACME, command, T0).unwrap()[0])
+    }
+
+    fn personal(team: &Team, workspace: &str, member: &str) -> Project {
+        let all = team.store.projects().unwrap().into_iter();
+        let mut theirs =
+            all.filter(|p| p.workspace_id == workspace && p.owner_id.as_deref() == Some(member));
+        theirs.next().unwrap()
+    }
+
+    fn keyed(team: &Team, workspace: &str, key: &str) -> Option<String> {
+        let found = team.store.project_by_key(workspace, key).unwrap();
+        found.map(|p| p.id)
+    }
+
+    /// As in a log written before a new personal project stepped aside: the
+    /// agent's has the key the shared project has in "Zirkular".
+    fn in_the_way(team: &Team) -> (String, String, String) {
+        let workspace = acme_workspace(team);
+        let agent = acme_agent(team);
+        (shared_acme(team), workspace, agent)
+    }
+
+    #[test]
+    fn an_empty_personal_project_gives_its_key_to_the_project_transferred_in() {
+        let team = Team::new();
+        let (shared, acme, agent) = in_the_way(&team);
+        let holder = personal(&team, &acme, &agent);
+        assert_eq!(holder.key, KEY);
+
+        let written = transfer(&team, KEY, ACME).unwrap();
+
+        // Forge and Scout are not in "Acme": they are taken out, as ever.
+        assert_eq!(
+            kinds(&written),
+            [
+                events::PROJECT_UPDATED,
+                events::PROJECT_AGENT_REMOVED,
+                events::PROJECT_AGENT_REMOVED,
+                events::PROJECT_TRANSFERRED
+            ]
+        );
+        assert_eq!(
+            written[0].payload,
+            json!({ "id": holder.id, "key": { "from": "ACME", "to": "ACME2" } })
+        );
+        assert_eq!(keyed(&team, &acme, "ACME"), Some(shared.clone()));
+        assert_eq!(keyed(&team, &acme, "ACME2"), Some(holder.id.clone()));
+        let projects = team.store.projects().unwrap();
+        team.store.rebuild_projections().unwrap();
+        assert_eq!(team.store.projects().unwrap(), projects);
+    }
+
+    #[test]
+    fn a_project_that_gave_its_key_up_and_the_one_that_took_it_keep_their_new_keys() {
+        let team = Team::new();
+        let (shared, acme, _) = in_the_way(&team);
+        transfer(&team, KEY, ACME).unwrap();
+
+        let back = Command::TransferProject {
+            project: shared.clone(),
+            to: "zirkular".into(),
+        };
+        team.run_in(&team.human(), ACME, back, T0 + 2).unwrap();
+        let again = transfer(&team, &shared, ACME).unwrap();
+
+        assert!(!kinds(&again).contains(&events::PROJECT_UPDATED));
+        assert_eq!(keyed(&team, &acme, KEY), Some(shared));
+        for key in [KEY, "ACME2"] {
+            let command = Command::CreateProject {
+                key: key.into(),
+                name: "Other".into(),
+            };
+            let taken = team.run_in(&team.human(), ACME, command, T0).unwrap_err();
+            assert_eq!(taken.message(), format!("project key {key} is taken"));
+        }
+    }
+
+    #[test]
+    fn a_personal_project_that_had_an_issue_keeps_its_key_and_the_refusal_says_so() {
+        let team = Team::new();
+        let (_, acme, agent) = in_the_way(&team);
+        let holder = personal(&team, &acme, &agent);
+        let draft = IssueDraft {
+            project_id: holder.id.clone(),
+            title: "Mine".into(),
+            ..IssueDraft::default()
+        };
+        let filed = team.run_in(&member(&agent), ACME, Command::CreateIssue(draft), T0);
+        let delete = Command::DeleteIssue {
+            key: filed.unwrap()[0].issue_key.clone().unwrap(),
+        };
+        team.run_in(&member(&agent), ACME, delete, T0).unwrap();
+        let head = team.store.head_seq().unwrap();
+
+        let refused = transfer(&team, KEY, ACME).unwrap_err();
+
+        assert_eq!(
+            (refused.code(), refused.message().as_str()),
+            (
+                "conflict",
+                "ACME (Acme) cannot go to Acme: a member's personal project there already \
+                 has issues with the key ACME, and a project keeps its key"
+            )
+        );
+        assert_eq!(team.store.head_seq().unwrap(), head);
+    }
+
+    #[test]
+    fn a_new_personal_project_leaves_the_key_of_a_project_that_could_come() {
+        let team = Team::new();
+        shared_acme(&team);
+        let acme = acme_workspace(&team);
+
+        let agent = acme_agent(&team);
+
+        assert_eq!(personal(&team, &acme, &agent).key, "ACME2");
+        let written = transfer(&team, KEY, ACME).unwrap();
+        assert!(!kinds(&written).contains(&events::PROJECT_UPDATED));
+    }
+
+    #[test]
+    fn so_does_the_owners_own_in_a_workspace_they_just_made() {
+        let team = Team::new();
+        // Bo's workspace has a shared ANA from before Ana came to own it too.
+        let bo = member(&team.bo);
+        let command = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: HOME.into(),
+        };
+        team.run(&bo, command, T0).unwrap();
+        let command = Command::CreateProject {
+            key: "ANA".into(),
+            name: "Shared".into(),
+        };
+        team.run_in(&bo, HOME, command, T0).unwrap();
+        let code_hash = hashed("ana");
+        let command = Command::CreateInvite {
+            code_hash: code_hash.clone(),
+        };
+        team.run_in(&bo, HOME, command, T0).unwrap();
+        let kind = CodeKind::Invite;
+        let join = Command::JoinWorkspace { kind, code_hash };
+        team.run(&team.human(), join, T0).unwrap();
+        let promote = Command::SetWorkspaceRole {
+            member: team.ana.clone(),
+            role: WorkspaceRole::Owner,
+        };
+        team.run_in(&bo, HOME, promote, T0).unwrap();
+
+        let acme = acme_workspace(&team);
+
+        assert_eq!(personal(&team, &acme, &team.ana).key, "ANA2");
+    }
+
+    #[test]
+    fn a_workspace_whose_projects_could_never_come_takes_no_key() {
+        let team = Team::new();
+        shared_acme(&team);
+        let command = Command::CreateWorkspace {
+            name: "Acme".into(),
+            slug: ACME.into(),
+        };
+        let written = team.run(&member(&team.bo), command, T0).unwrap();
+        let acme = payload_id(&written[0]);
+        let command = Command::JoinAgent {
+            name: "Acme PDE".into(),
+            avatar: "orbit".into(),
+            avatar_image: None,
+        };
+        let joined = team.run_in(&member(&team.bo), ACME, command, T0).unwrap();
+
+        let agent = payload_id(&joined[0]);
+        assert_eq!(personal(&team, &acme, &agent).key, KEY);
     }
 }

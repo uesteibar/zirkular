@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 use crate::apply::MoveOutcome;
 use crate::coalesce;
 use crate::error::{Error, Result};
+use crate::events::PROJECT_UPDATED;
 use crate::issue_files::view as file_view;
 use crate::model::{
     Actor, AgentAccess, Command, Comment, Epic, Event, InboxMark, Issue, IssueDraft, IssueId,
@@ -326,6 +327,14 @@ async fn transfer_project(
     let (store, member) = (state.store.clone(), me.member.clone());
     let there = blocking(move || Reader::load(&*store, member, Some(&to))).await?;
     let project = read_project(&state, &there, &id).await?;
+    // A personal project that gave its key up may be one they never see.
+    let (store, me) = (state.store.clone(), there.clone());
+    let hidden = blocking(move || store.hidden_in(me.viewer())).await?;
+    let mut events = events;
+    events.retain(|e| {
+        let given_up = e.kind == PROJECT_UPDATED;
+        !(given_up && hidden.project(e.payload["id"].as_str().unwrap_or_default()))
+    });
     let places = state.places().await?;
     Ok(written(&places, "project", places.of(&project), &events))
 }

@@ -32,7 +32,7 @@ use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile, IssueId,
     IssueLink, Kind, Label, LaneEntry, Member, MemberId, Membership, MyWorkspace, NewEvent,
     NotificationSettings, PendingAction, PendingFile, Project, ProjectId, Recurrence,
-    ReleaseReason, Request, Status, Workspace, WorkspaceId, SYSTEM_ACTOR,
+    ReleaseReason, Request, Status, Workspace, WorkspaceId, WorkspaceRole, SYSTEM_ACTOR,
 };
 use crate::store::{Hidden, IssueFilter, Tx, Viewer};
 
@@ -204,38 +204,66 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
         .into_iter()
         .map(serde_json::from_value)
         .collect::<std::result::Result<_, _>>()?;
-    for WorkspaceMemberAdded { id, member, .. } in added {
+    for WorkspaceMemberAdded { id, member, .. } in &added {
         let has_one = tx
             .workspace_projects(&id)?
             .iter()
-            .any(|p| p.owner_id.as_ref() == Some(&member));
+            .any(|p| p.owner_id.as_ref() == Some(member));
         if has_one {
             continue;
         }
-        let short = match new.iter().find(|m| m.id == member) {
+        let short = match new.iter().find(|m| m.id == *member) {
             Some(joined) => joined.short.clone(),
             None => tx.member(&member)?.map(|m| m.short).unwrap_or_default(),
         };
-        let mut failure = None;
-        let payload = crate::personal::project_created(&member, &short, |key| {
-            tx.project_key_used(&id, key).unwrap_or_else(|e| {
-                failure = Some(e);
-                false
-            })
-        });
-        if let Some(e) = failure {
-            return Err(e);
-        }
+        // The owners it will have: a new workspace has none yet.
+        let mut owners = workspaces::owners(tx, id)?;
+        let new_owners = added.iter();
+        let new_owners = new_owners.filter(|a| a.id == *id && a.role == WorkspaceRole::Owner);
+        owners.extend(new_owners.map(|a| a.member.clone()));
+        let payload = with_keys_taken(tx, id, &owners, |taken| {
+            crate::personal::project_created(member, &short, taken)
+        })?;
         decision.events.push(NewEvent {
-            workspace_id: Some(id),
+            workspace_id: Some(id.clone()),
             at: now,
-            actor: member,
+            actor: member.clone(),
             kind: events::PROJECT_CREATED.into(),
             issue: None,
             payload: serde_json::to_value(payload)?,
         });
     }
     Ok(())
+}
+
+/// Run `pick` with what says whether a key is taken for a personal project in
+/// `workspace`: one used there (law 11), and one a shared project could bring,
+/// from a workspace that one of `owners` owns too. No other workspace is looked
+/// at, so a key tells nothing about it.
+pub(super) fn with_keys_taken<T>(
+    tx: &mut dyn Tx,
+    workspace: &str,
+    owners: &[MemberId],
+    pick: impl FnOnce(&mut dyn FnMut(&str) -> bool) -> T,
+) -> Result<T> {
+    let mut coming = BTreeSet::new();
+    for owner in owners {
+        for theirs in tx.workspaces_of(owner)? {
+            if theirs.role == WorkspaceRole::Owner {
+                let projects = tx.workspace_projects(&theirs.id)?.into_iter();
+                coming.extend(projects.filter(|p| p.owner_id.is_none()).map(|p| p.key));
+            }
+        }
+    }
+    let mut failure = None;
+    let picked = pick(&mut |key| {
+        coming.contains(key)
+            || tx.project_key_used(workspace, key).unwrap_or_else(|e| {
+                failure = Some(e);
+                false
+            })
+    });
+    failure.map_or(Ok(picked), Err)
 }
 
 /// Whoever was in a restored workspace and whose account ended while it was

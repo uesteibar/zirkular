@@ -342,6 +342,7 @@ pub(super) fn update_project(
         id: project.id,
         name,
         icon,
+        key: None,
     };
     Ok(Decision {
         events: vec![who.event(now, events::PROJECT_UPDATED, &payload)?],

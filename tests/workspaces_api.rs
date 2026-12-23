@@ -1370,6 +1370,39 @@ async fn a_transfer_that_cannot_be_says_why_and_writes_nothing() {
     assert_eq!(seq(ada.read("/api/snapshot").await), before);
 }
 
+#[tokio::test]
+async fn a_key_an_empty_personal_project_gives_up_is_told_to_those_who_see_it_alone() {
+    let ada = ada().await;
+    ada.make("/api/workspaces", json!({"name": "Acme", "slug": "acme"}))
+        .await;
+    let pde = ada.connect("acme", "Acme PDE").await;
+    // Made after the agent came in, so its personal project has the key.
+    ada.make(
+        "/api/projects?workspace=zirkular",
+        json!({"key": "ACME", "name": "Acme"}),
+    )
+    .await;
+    let seen = ada.read("/api/snapshot").await["seq"].clone();
+
+    let (status, answer) = transfer(&ada, "ACME", "acme").await;
+
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert_eq!(answer["project"]["key"], "ACME");
+    assert_eq!(answer["project"]["workspace"], "acme");
+    assert_eq!(
+        kinds(answer["events"].as_array().unwrap()),
+        ["project.transferred"]
+    );
+    let told = ada.stream(&format!("/api/sync?after={seen}")).await;
+    assert_eq!(kinds(&told), ["project.transferred"]);
+    let theirs = pde.stream(&format!("/api/sync?after={seen}")).await;
+    let renamed = theirs.iter().find(|e| e["kind"] == "project.updated");
+    assert_eq!(
+        renamed.unwrap()["payload"]["key"],
+        json!({"from": "ACME", "to": "ACME2"})
+    );
+}
+
 // ---- reads narrowed to projects ----
 
 /// An issue in `project` of `zirkular` where Zed mentions Ada and asks them something.

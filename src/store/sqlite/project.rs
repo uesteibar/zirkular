@@ -237,6 +237,12 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     params![Some(to).filter(|icon| !icon.is_empty()), p.id],
                 )?;
             }
+            if let Some(Change { to, .. }) = p.key {
+                conn.execute(
+                    "UPDATE projects SET key = ?1 WHERE id = ?2",
+                    params![to, p.id],
+                )?;
+            }
         }
         // Like `issue.deleted`, for everything under the project. `involvement`
         // stays, for the same reason.
