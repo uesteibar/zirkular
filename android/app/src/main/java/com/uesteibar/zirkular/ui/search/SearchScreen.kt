@@ -201,8 +201,8 @@ fun SearchScreen(
                         commandSection("Go to", output.goTo, canWrite, ::runCommand)
                         commandSection("Create", output.create, canWrite, ::runCommand)
                     } else {
-                        issuesSection(output.issues, view, onOpenIssue)
                         projectsSection(output.projects, onOpenProject)
+                        issuesSection(output.issues, view, onOpenIssue)
                         membersSection(output.members, onOpenMember)
                         commandSection("Go to", output.goTo, canWrite, ::runCommand)
                         commandSection("Create", output.create, canWrite, ::runCommand)
