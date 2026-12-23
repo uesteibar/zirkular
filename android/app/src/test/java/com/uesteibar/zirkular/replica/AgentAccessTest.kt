@@ -121,6 +121,20 @@ class AgentAccessTest {
             agentPickMessage(r, restricted, removePlan),
         )
 
+        fun asked(id: String, from: String, state: String = AgentRequest.PENDING, issueKey: String = "AND-1") =
+            AgentRequest(id = id, issueKey = issueKey, from = from, to = ada.id, title = id, state = state, createdAt = 1)
+        fun toast(vararg requests: AgentRequest) =
+            agentPickMessage(r.copy(requests = requests.associateBy { it.id }), restricted, removePlan)
+        val others = arrayOf(asked("q2", tenex.id, AgentRequest.ANSWERED), asked("q3", pixel.id), asked("q4", tenex.id, issueKey = "ZIR-1"))
+        assertEquals(
+            "Tenex can no longer use Android app. AND-1 unassigned, AND-2 released, 1 question withdrawn",
+            toast(asked("q1", tenex.id), *others),
+        )
+        assertEquals(
+            "Tenex can no longer use Android app. AND-1 unassigned, AND-2 released, 2 questions withdrawn",
+            toast(asked("q1", tenex.id), asked("q5", tenex.id, issueKey = "AND-2"), *others),
+        )
+
         val invitePlan = planAgentPick(r, restricted, moss.id)
         assertEquals(ProjectPatch(invite = listOf(moss.id)), invitePlan.body)
         assertEquals(ProjectPatch(remove = listOf(moss.id)), invitePlan.undo)

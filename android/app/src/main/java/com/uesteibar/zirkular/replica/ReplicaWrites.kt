@@ -645,7 +645,20 @@ class ReplicaWrites(
                         at = now,
                     )
                 }
-            unassigned + released
+            val withdrawn = work.withdrawn.map { request ->
+                localEvent(
+                    actor = actor,
+                    kind = Kind.REQUEST_RESOLVED,
+                    issueKey = request.issueKey,
+                    payload = buildJsonObject {
+                        put("id", request.id)
+                        put("outcome", OUTCOME_WITHDRAWN)
+                        put("reason", ASKER_GONE)
+                    },
+                    at = now,
+                )
+            }
+            unassigned + released + withdrawn
         }
 
         val sent = scope.async {

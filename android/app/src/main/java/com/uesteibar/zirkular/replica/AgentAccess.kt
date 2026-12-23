@@ -92,8 +92,11 @@ fun planAgentPick(r: Replica, project: Project, pick: String): AgentPick {
     return plan(ProjectPatch(invite = listOf(pick)), ProjectPatch(remove = listOf(pick)), AgentAccess.SELECTED, listed + pick)
 }
 
-/** What an agent taken out of a project loses there: the issues assigned to it, and the claims it holds on others. */
-data class LostWork(val unassigned: List<String>, val released: List<String>)
+/** Why the server withdraws the questions of someone who can no longer see their project. */
+const val ASKER_GONE = "who asked can no longer see the project"
+
+/** What an agent taken out of a project loses there: the issues assigned to it, the claims it holds on others and the questions it has pending. */
+data class LostWork(val unassigned: List<String>, val released: List<String>, val withdrawn: List<AgentRequest>)
 
 fun lostWork(r: Replica, projectId: String, agentId: String): LostWork {
     val issues = r.issues.values
@@ -102,6 +105,9 @@ fun lostWork(r: Replica, projectId: String, agentId: String): LostWork {
     return LostWork(
         unassigned = issues.filter { it.assigneeId == agentId }.map { it.key },
         released = issues.filter { it.assigneeId != agentId && it.claim?.member == agentId }.map { it.key },
+        withdrawn = r.requests.values.filter {
+            it.state == AgentRequest.PENDING && it.from == agentId && r.issues[it.issueKey]?.projectId == projectId
+        },
     )
 }
 
@@ -116,6 +122,8 @@ fun agentPickMessage(r: Replica, project: Project, pick: AgentPick): String {
         val parts = buildList {
             if (work.unassigned.isNotEmpty()) add("${namedKeys(work.unassigned)} unassigned")
             if (work.released.isNotEmpty()) add("${namedKeys(work.released)} released")
+            val questions = work.withdrawn.size
+            if (questions > 0) add("$questions ${if (questions == 1) "question" else "questions"} withdrawn")
         }
         val suffix = if (parts.isNotEmpty()) ". ${parts.joinToString(", ")}" else ""
         return "${lost.short} can no longer use ${project.name}$suffix"

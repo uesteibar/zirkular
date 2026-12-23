@@ -571,7 +571,7 @@ private fun onIssue(s: Replica, e: LogEvent): Replica {
     return withHistory(s.copy(requests = requests, mentions = mentions, files = files, comments = comments, issues = s.issues + (key to next)), key, e)
 }
 
-private const val OUTCOME_WITHDRAWN = "withdrawn"
+internal const val OUTCOME_WITHDRAWN = "withdrawn"
 
 /** The answer an event carries: values or own words, by the event's actor at its time. */
 private fun toAnswer(p: JsonObject, e: LogEvent): Answer =

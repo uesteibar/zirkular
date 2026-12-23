@@ -9,7 +9,7 @@ import com.uesteibar.zirkular.replica.projectIssues
 data class LeftBehind(
     /** Issues whose assignee is not there. */
     val assigned: Int,
-    /** Open requests to someone who is not there. */
+    /** Open requests from or to someone who is not there. */
     val requests: Int,
 )
 
@@ -19,7 +19,7 @@ fun leftBehind(view: Replica, projectId: String, there: Set<String>): LeftBehind
     val keys = issues.mapTo(HashSet()) { it.key }
     return LeftBehind(
         assigned = issues.count { it.assigneeId != null && it.assigneeId !in there },
-        requests = view.requests.values.count { it.state == AgentRequest.PENDING && it.issueKey in keys && it.to !in there },
+        requests = view.requests.values.count { it.state == AgentRequest.PENDING && it.issueKey in keys && (it.from !in there || it.to !in there) },
     )
 }
 
@@ -31,8 +31,8 @@ fun transferWarning(lost: LeftBehind, target: String): List<String> = listOfNotN
     },
     when (lost.requests) {
         0 -> null
-        1 -> "1 open request to someone who is not there will be withdrawn."
-        else -> "${lost.requests} open requests to people who are not there will be withdrawn."
+        1 -> "1 open request from or to someone who is not there will be withdrawn."
+        else -> "${lost.requests} open requests from or to people who are not there will be withdrawn."
     },
 )
 

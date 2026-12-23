@@ -23,8 +23,8 @@ class TransferTest {
         updatedAt = 1,
     )
 
-    private fun request(id: String, issueKey: String, to: String, state: String = AgentRequest.PENDING) =
-        AgentRequest(id = id, issueKey = issueKey, from = "forge", to = to, title = id, state = state, createdAt = 1)
+    private fun request(id: String, issueKey: String, to: String, state: String = AgentRequest.PENDING, from: String = "forge") =
+        AgentRequest(id = id, issueKey = issueKey, from = from, to = to, title = id, state = state, createdAt = 1)
 
     private fun workspace(name: String, role: String) =
         Workspace(id = "w_$name", slug = name.lowercase(), name = name, role = role)
@@ -48,15 +48,27 @@ class TransferTest {
     }
 
     @Test
+    fun `an open request counts once when who asked or who is asked is not there`() {
+        val requests = listOf(
+            request("r1", "p1-1", to = "ana", from = "rex"),
+            request("r2", "p1-1", to = "bo", from = "rex"),
+            request("r3", "p1-1", to = "ana", from = "rex", state = AgentRequest.ANSWERED),
+        )
+        val view = Replica(issues = listOf(issue(1, null)).associateBy { it.key }, requests = requests.associateBy { it.id })
+
+        assertEquals(LeftBehind(assigned = 0, requests = 2), leftBehind(view, "p1", there = setOf("ana")))
+    }
+
+    @Test
     fun `the warning says what is lost, in the singular too, and nothing when nothing is`() {
         val cases = mapOf(
             LeftBehind(0, 0) to emptyList(),
             LeftBehind(1, 0) to listOf("1 issue is assigned to someone who is not in Home; it will be unassigned."),
             LeftBehind(3, 1) to listOf(
                 "3 issues are assigned to people who are not in Home; they will be unassigned.",
-                "1 open request to someone who is not there will be withdrawn.",
+                "1 open request from or to someone who is not there will be withdrawn.",
             ),
-            LeftBehind(0, 2) to listOf("2 open requests to people who are not there will be withdrawn."),
+            LeftBehind(0, 2) to listOf("2 open requests from or to people who are not there will be withdrawn."),
         )
 
         cases.forEach { (lost, lines) -> assertEquals(lines, transferWarning(lost, target = "Home")) }

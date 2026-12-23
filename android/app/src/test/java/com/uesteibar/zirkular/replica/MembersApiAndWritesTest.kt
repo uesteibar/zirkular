@@ -174,6 +174,9 @@ class MembersApiAndWritesTest {
             members = mapOf(ada.id to ada, bot.id to bot),
             projects = mapOf(project.id to project),
             issues = mapOf(issue.key to issue),
+            requests = mapOf(
+                "r_1" to AgentRequest(id = "r_1", issueKey = issue.key, from = bot.id, to = ada.id, title = "Ship it?", state = AgentRequest.PENDING, createdAt = 1),
+            ),
         )
         val store = makeStore(backgroundScope, initial)
         store.start(session)
@@ -184,13 +187,14 @@ class MembersApiAndWritesTest {
         reply(200, """{"events":[{"seq":12,"at":101,"actor":"m_ada","kind":"project.agent_access","payload":{"id":"p_1","access":"all"}}]}""")
 
         val handle = writes.pickAllowedAgent(backgroundScope, project.id, bot.id)!!
-        assertEquals("Bot can no longer use Zirkular. ZIR-1 unassigned", handle.message)
+        assertEquals("Bot can no longer use Zirkular. ZIR-1 unassigned, 1 question withdrawn", handle.message)
         assertTrue(handle.await() is WriteResult.Ok)
 
         // Optimistic view shows restricted project and unassigned/released issue.
         assertEquals(AgentAccess.SELECTED, store.state.value.view.projects[project.id]?.agentAccess)
         assertNull(store.state.value.view.issues["ZIR-1"]?.assigneeId)
         assertNull(store.state.value.view.issues["ZIR-1"]?.claim)
+        assertEquals(AgentRequest.WITHDRAWN, store.state.value.view.requests["r_1"]?.state)
 
         val (r1, b1) = takeJson()
         assertEquals("PATCH", r1.method)
