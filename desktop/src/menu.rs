@@ -9,6 +9,8 @@ pub const CHANGE_SERVER: &str = "change-server";
 pub const BACK: &str = "back";
 pub const RELOAD: &str = "reload";
 pub const QUIT: &str = "quit";
+#[cfg(in_app_updates)]
+pub const CHECK_UPDATES: &str = "check-updates";
 
 fn item<R: Runtime>(
     app: &AppHandle<R>,
@@ -26,8 +28,10 @@ fn item<R: Runtime>(
 
 #[cfg(target_os = "macos")]
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let zirkular = SubmenuBuilder::new(app, "Zirkular")
-        .about(None)
+    let zirkular = SubmenuBuilder::new(app, "Zirkular").about(None);
+    #[cfg(in_app_updates)]
+    let zirkular = zirkular.item(&item(app, CHECK_UPDATES, "Check for updates…", None)?);
+    let zirkular = zirkular
         .separator()
         .item(&item(app, CHANGE_SERVER, "Change server…", None)?)
         .separator()

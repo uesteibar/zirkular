@@ -10,6 +10,8 @@ mod links;
 mod menu;
 mod notifications;
 mod saved;
+#[cfg(any(test, in_app_updates))]
+mod updates;
 
 use std::{
     collections::HashSet,
@@ -289,6 +291,11 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
         (menu::CHANGE_SERVER, _) => change_server(app),
         (menu::BACK, Some(window)) => window.eval("history.back()"),
         (menu::RELOAD, Some(window)) => window.reload(),
+        #[cfg(in_app_updates)]
+        (menu::CHECK_UPDATES, _) => {
+            updates::check(app, true);
+            Ok(())
+        }
         (menu::QUIT, _) => {
             app.exit(0);
             Ok(())
@@ -338,6 +345,8 @@ pub fn run() {
                 open_notification(&handle, path, token)
             });
             open_window(app.handle())?;
+            #[cfg(in_app_updates)]
+            updates::start(app.handle())?;
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -1,0 +1,10 @@
+{
+  "bundle": { "createUpdaterArtifacts": true },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQyOTZDNjAxQ0Q1QjExRkUKUldUK0VWdk5BY2FXMGp6M1pXb21PbFlONFJwWUYwaWwxSXVpTEZZRXAvRWFqRFZpdUtEL2hvcSsK",
+      "endpoints": ["https://github.com/uesteibar/zirkular/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
+  }
+}

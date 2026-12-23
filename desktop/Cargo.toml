@@ -12,6 +12,8 @@ publish = false
 [features]
 # Serve the local pages from the binary. Release builds turn it on.
 custom-protocol = ["tauri/custom-protocol"]
+# The in-app updater. Only the Mac release turns it on; on Linux it adds nothing.
+updater = ["dep:rfd", "dep:tauri-plugin-updater"]
 
 [build-dependencies]
 tauri-build = { version = "=2.8.1", features = [] }
@@ -59,3 +61,8 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
     "UNNotificationTrigger",
     "UNUserNotificationCenter",
 ] }
+rfd = { version = "=0.18.0", default-features = false, optional = true }
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = [
+    "native-tls",
+    "system-proxy",
+], optional = true }

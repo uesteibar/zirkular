@@ -1,0 +1,200 @@
+//! The in-app updater: what it says and when it says nothing.
+
+use std::sync::{Mutex, MutexGuard};
+
+#[cfg(in_app_updates)]
+mod macos;
+#[cfg(in_app_updates)]
+pub use macos::{check, start};
+
+/// The way out when the app cannot update itself.
+const RELEASES: &str = "https://github.com/uesteibar/zirkular/releases";
+
+/// What a dialog says.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Message {
+    pub title: String,
+    pub text: String,
+}
+
+fn message(title: impl Into<String>, text: impl Into<String>) -> Message {
+    Message {
+        title: title.into(),
+        text: text.into(),
+    }
+}
+
+pub fn offer(version: &str) -> Message {
+    message(
+        format!("Zirkular {version} is available"),
+        "Zirkular restarts to finish the update.",
+    )
+}
+
+pub fn download_failed(version: &str) -> Message {
+    message(
+        format!("Zirkular {version} could not be downloaded"),
+        format!("Try again later, or get it from {RELEASES}"),
+    )
+}
+
+pub fn install_failed(version: &str) -> Message {
+    message(
+        format!("Zirkular {version} could not be installed"),
+        format!(
+            "Move Zirkular to the Applications folder and try again, or get it from {RELEASES}"
+        ),
+    )
+}
+
+/// What a check leads to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next<U> {
+    Offer(U),
+    Say(Message),
+}
+
+/// `None`: show nothing. Only who asked is told that there is nothing, or that the check failed.
+pub fn next<U, E>(found: Result<Option<U>, E>, asked: bool, current: &str) -> Option<Next<U>> {
+    match found {
+        Ok(Some(update)) => Some(Next::Offer(update)),
+        Ok(None) => asked.then(|| {
+            Next::Say(message(
+                "You have the newest version",
+                format!("Zirkular {current} is up to date."),
+            ))
+        }),
+        Err(_) => asked.then(|| {
+            Next::Say(message(
+                "Could not check for updates",
+                format!("Check your connection and try again. Releases are at {RELEASES}"),
+            ))
+        }),
+    }
+}
+
+/// One check, with its dialog and its update, at a time.
+#[derive(Default)]
+pub struct Gate(Mutex<State>);
+
+#[derive(Default)]
+enum State {
+    #[default]
+    Idle,
+    Checking {
+        asked: bool,
+    },
+    /// The check is over; its dialog or its update is not.
+    Answering,
+}
+
+impl Gate {
+    /// `None` while another check holds the gate. If that one is still looking, it now answers
+    /// aloud when `asked`.
+    pub fn enter(&self, asked: bool) -> Option<Turn<'_>> {
+        let mut state = self.state();
+        match &mut *state {
+            State::Idle => {
+                *state = State::Checking { asked };
+                Some(Turn(self))
+            }
+            State::Checking { asked: already } => {
+                *already |= asked;
+                None
+            }
+            State::Answering => None,
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().expect("the update lock is poisoned")
+    }
+}
+
+/// The gate is free again when this is dropped.
+pub struct Turn<'a>(&'a Gate);
+
+impl Turn<'_> {
+    /// The check is over: whether the person asked, when it started or while it ran.
+    pub fn answer(&self) -> bool {
+        let before = std::mem::replace(&mut *self.0.state(), State::Answering);
+        matches!(before, State::Checking { asked: true })
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *self.0.state() = State::Idle;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(next: Option<Next<&str>>) -> Message {
+        match next {
+            Some(Next::Say(message)) => message,
+            other => panic!("expected a message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_check_at_start_shows_nothing_without_a_newer_version() {
+        assert_eq!(next::<&str, ()>(Ok(None), false, "1.0.0"), None);
+        assert_eq!(next::<&str, _>(Err(()), false, "1.0.0"), None);
+    }
+
+    #[test]
+    fn a_check_the_person_asked_for_is_answered() {
+        let newest = said(next::<&str, ()>(Ok(None), true, "1.0.0"));
+        assert_eq!(newest.title, "You have the newest version");
+        assert!(newest.text.contains("1.0.0"));
+        let failed = said(next::<&str, _>(Err("tls handshake eof"), true, "1.0.0"));
+        assert_eq!(failed.title, "Could not check for updates");
+        assert!(!failed.text.contains("tls"));
+    }
+
+    #[test]
+    fn a_newer_version_is_offered_whoever_asked() {
+        for asked in [false, true] {
+            let found = next::<_, ()>(Ok(Some("update")), asked, "1.0.0");
+            assert_eq!(found, Some(Next::Offer("update")));
+        }
+        assert_eq!(offer("1.2.3").title, "Zirkular 1.2.3 is available");
+    }
+
+    #[test]
+    fn a_failed_update_leaves_the_releases_page_as_the_way_out() {
+        for message in [download_failed("1.2.3"), install_failed("1.2.3")] {
+            assert!(message.text.contains(RELEASES), "{}", message.text);
+        }
+        // An app run from the disk image cannot be written to.
+        assert!(install_failed("1.2.3").text.contains("Applications"));
+    }
+
+    #[test]
+    fn checks_never_overlap_and_a_click_during_one_is_answered_by_it() {
+        let gate = Gate::default();
+        let turn = gate.enter(false).expect("nothing is running");
+        assert!(gate.enter(true).is_none());
+        assert!(turn.answer());
+    }
+
+    #[test]
+    fn a_check_nobody_clicked_during_stays_unasked() {
+        let gate = Gate::default();
+        let turn = gate.enter(false).expect("nothing is running");
+        assert!(!turn.answer());
+    }
+
+    #[test]
+    fn nothing_starts_until_the_dialog_is_done_with() {
+        let gate = Gate::default();
+        let turn = gate.enter(false).expect("nothing is running");
+        turn.answer();
+        assert!(gate.enter(true).is_none());
+        drop(turn);
+        assert!(gate.enter(true).is_some());
+    }
+}
