@@ -3,7 +3,7 @@
  * escapes and no entities: the reader has neither. `keepSource.ts` puts the stored spelling back where nothing changed.
  */
 import type { JSONContent } from '@tiptap/core'
-import { EMPTY_ITEM, FENCE, trimUrl } from '../ui/markdown'
+import { EMPTY_ITEM, FENCE, NEST_INDENT, trimUrl } from '../ui/markdown'
 import { FILE_NODE, ISSUE_NODE, MENTION_NODE } from './nodeNames'
 
 /** A line of the written text, and which top-level block it belongs to. */
@@ -18,6 +18,8 @@ type Place = { last: boolean; final: boolean }
 type Mark = NonNullable<JSONContent['marks']>[number]
 
 const BULLET = '- '
+/** For an item starting with a dash: after `- `, dashes make a rule. */
+const OTHER_BULLET = '* '
 const RULE = '---'
 const QUOTE = '>'
 /** Outermost first, when two marks cover the same words. */
@@ -28,6 +30,8 @@ const LIST_TYPES = new Set(['bulletList', 'orderedList', 'taskList'])
 const BARE_ADDRESS = /^https?:\/\/[^\s<>"'`]+$/i
 /** What may follow a bare address without becoming part of it. */
 const AFTER_ADDRESS = /^(?:$|[\s<>"'`]|[.,;:!?)]+(?:\s|$))/
+/** Enough indentation for the reader to take a line under a list into its last item. */
+const JOINS_THE_ITEM = /^(?:\t|[ \t]{2,})[ \t]*/
 const EDGE_SPACES = /^(\s*)([\s\S]*?)(\s*)$/
 
 const same = (a: Mark, b: Mark) => a.type === b.type && a.attrs?.href === b.attrs?.href
@@ -174,7 +178,10 @@ function block(node: JSONContent, place: Place): string[] {
       return (lines.length ? lines : ['']).map((line) => (line ? `${QUOTE} ${line}` : QUOTE))
     }
     case 'bulletList':
-      return items(() => [BULLET, BULLET.length])
+      return items((item) => {
+        const [head = ''] = textLines(item.content?.[0]?.content)
+        return [head.startsWith('-') ? OTHER_BULLET : BULLET, BULLET.length]
+      })
     case 'taskList':
       // What is nested under a task starts under its bullet, not under its box.
       return items((item) => [`${BULLET}[${item.attrs?.checked ? 'x' : ' '}] `, BULLET.length])
@@ -191,20 +198,28 @@ function block(node: JSONContent, place: Place): string[] {
 /** An empty paragraph is nothing in Markdown. */
 const writes = (node: JSONContent) => node.type !== 'paragraph' || !!node.content?.length
 
+/** The lines of one of several blocks. */
+function among(nodes: JSONContent[], k: number, place: Place): string[] {
+  const node = nodes[k]!
+  const end = k === nodes.length - 1
+  const lines = block(node, { last: place.last && end, final: place.final && end })
+  // A paragraph after a list must stay out of it.
+  if (node.type === 'paragraph' && LIST_TYPES.has(nodes[k - 1]?.type ?? '')) lines[0] = lines[0]!.replace(JOINS_THE_ITEM, ' '.repeat(NEST_INDENT - 1))
+  return lines
+}
+
 /** Blocks one after another, with an empty line where `apart` says they would read as one without it. */
 function siblings(nodes: JSONContent[], place: Place, apart: (prev: JSONContent | undefined, next: JSONContent) => boolean): string[] {
   return nodes.flatMap((node, k) => {
-    const end = k === nodes.length - 1
-    const lines = block(node, { last: place.last && end, final: place.final && end })
+    const lines = among(nodes, k, place)
     return k && apart(nodes[k - 1], node) && (node.type === 'paragraph' || node.type === 'blockquote' || LIST_TYPES.has(node.type!)) ? ['', ...lines] : lines
   })
 }
 
 export function writeLines(doc: JSONContent): Line[] {
   const nodes = (doc.content ?? []).filter(writes)
-  return nodes.flatMap((node, k) => {
-    const end = k === nodes.length - 1
-    const lines = block(node, { last: end, final: end }).map((text) => ({ text, block: k }))
+  return nodes.flatMap((_, k) => {
+    const lines = among(nodes, k, { last: true, final: true }).map((text) => ({ text, block: k }))
     return k ? [{ text: '', block: k }, ...lines] : lines
   })
 }

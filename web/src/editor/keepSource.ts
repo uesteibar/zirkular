@@ -19,6 +19,44 @@ const INDENT = /^\s*/
 const ORDERED = /\d+[.)]/
 const BOX = /\[[ xX]\]/
 
+/** What the text says about a node; the editor's other attributes are its own. */
+const SAID = ['level', 'start', 'language', 'open', 'checked', 'id', 'key', 'src', 'alt']
+const ITEMS = new Set(['listItem', 'taskItem'])
+
+/**
+ * A document as far as its text can say it, to compare the one on screen with one that was read: no default
+ * attributes and no empty paragraphs but an item's own. `loose` also forgets the spaces a line starts with, which the
+ * reader does not draw.
+ */
+function shape(node: JSONContent, loose: boolean): unknown[] {
+  const children: unknown[] = []
+  let text = ''
+  let marks = ''
+  let lineStart = true
+  const flush = () => {
+    if (text) children.push([text, marks])
+    text = ''
+  }
+  node.content?.forEach((child, k) => {
+    if (child.type === 'paragraph' && !child.content?.length && !(k === 0 && ITEMS.has(node.type!))) return
+    const own = JSON.stringify((child.marks ?? []).map((m) => [m.type, m.attrs?.href]).sort())
+    if (child.type === 'text') {
+      const value = loose && lineStart ? child.text!.trimStart() : child.text!
+      if (!value) return
+      if (own !== marks) flush()
+      marks = own
+      text += value
+      lineStart = false
+      return
+    }
+    flush()
+    children.push([shape(child, loose), own])
+    lineStart = child.type === 'hardBreak'
+  })
+  flush()
+  return [node.type, SAID.map((name) => node.attrs?.[name] || null), children]
+}
+
 const indent = (line: string) => INDENT.exec(line)![0].length
 /** The marker and no indentation, numbers and ticks ignored: two lines of the same kind. */
 const kind = (line: string) => PREFIX.exec(line)![0].replace(ORDERED, '1.').replace(BOX, '[]').replace(/\s+/g, ' ').trim()
@@ -180,6 +218,13 @@ const byBlock = (list: Entry[]): Unit[] => {
   return units
 }
 
+const CANDIDATES = [
+  [byLine, false],
+  [byLine, true],
+  [byBlock, false],
+  [byBlock, true],
+] as const
+
 /** `source` is the stored text the document was read from. */
 export function keepSource(source: string, doc: JSONContent, options: ReadOptions = {}): string {
   const loaded = readMarkdown(source, options)
@@ -194,16 +239,20 @@ export function keepSource(source: string, doc: JSONContent, options: ReadOption
   // A fence left open takes in whatever is written after it, and the stored lines must still answer one to one.
   if (base.length !== original.lines.length || !nextLines.length) return written
   const next = entries(nextLines)
-  const meaning = JSON.stringify(readMarkdown(written, options))
-  // Closest to the stored spelling first; each must read as the document on screen.
-  for (const [unit, plain] of [
-    [byLine, false],
-    [byLine, true],
-    [byBlock, false],
-    [byBlock, true],
-  ] as const) {
+  const read = (markdown: string) => readMarkdown(markdown, options)
+  const reads = (tree: JSONContent, loose: boolean) => JSON.stringify(shape(tree, loose))
+  const onScreen = reads(doc, false)
+  const tried: [markdown: string, tree: JSONContent][] = []
+  // Closest to the stored spelling first. One that reads as the document on screen is the answer.
+  for (const [unit, plain] of CANDIDATES) {
     const merged = merge(original, base, next, unit, plain)
-    if (JSON.stringify(readMarkdown(merged, options)) === meaning) return merged
+    const tree = read(merged)
+    if (reads(tree, false) === onScreen) return merged
+    tried.push([merged, tree])
   }
-  return written
+  const asWritten = read(written)
+  if (reads(asWritten, false) === onScreen) return written
+  // The document holds something no text says: keep the stored lines as long as they mean what the editor writes.
+  const meaning = reads(asWritten, true)
+  return tried.find(([, tree]) => reads(tree, true) === meaning)?.[0] ?? written
 }

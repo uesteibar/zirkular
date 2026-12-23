@@ -281,3 +281,33 @@ describe('typing onto the end of an address moves the link with it', () => {
     expect(writeMarkdown(doc)).toBe('[https://example.com/a**b**](https://example.com/ab)')
   })
 })
+
+describe('an indented paragraph after a list stays outside it', () => {
+  const outline = (doc: JSONContent) => doc.content!.map((node) => node.type)
+
+  it.each([
+    ['  - w\n  *it*', 'w', '  - w!\n  *it*'],
+    ['\t- *it*\n    &nbsp;', 'it', '\t- *it!*\n    &nbsp;'],
+    ['R&D a<b\n  - \n\n  end', 'a<b', 'R&D a<b!\n  - \n\n  end'],
+    ['  - w\n  *it*', 'it', '  - w\n  *it!*'],
+    ['R&D a<b\n  - \n\n  end', 'end', 'R&D a<b\n  - \n\n  end!'],
+  ])('after an edit of %j at %j', (md, word, saved) => {
+    expect(edited(md, typeAfter(word, '!'))).toBe(saved)
+    expect(outline(readMarkdown(saved))).toEqual(outline(readMarkdown(md)))
+  })
+
+  it.each(['  - w\n  *it*', '\t- *it*\n    &nbsp;', 'R&D a<b\n  - \n\n  end'])('is written outside it from %j', (md) => {
+    expect(outline(readMarkdown(rewrite(md)))).toEqual(outline(readMarkdown(md)))
+  })
+
+  it('does not turn a bullet of dashes into a rule', () => {
+    expect(rewrite('* ---')).toBe('* ---')
+    expect(edited('* ---\n\n  ```', typeAfter('---', 'x'))).toBe('* ---x\n\n  ```')
+  })
+
+  it('keeps the other lines when a space is typed where the writer cannot put it', () => {
+    const saved = edited('  * w\n  end', (state) => state.tr.insertText(' ', at(state, 'end') - 2).insertText('!', at(state, 'end') + 4))
+    expect(saved.startsWith('  * w\n')).toBe(true)
+    expect(outline(readMarkdown(saved))).toEqual(['bulletList', 'paragraph'])
+  })
+})

@@ -33,7 +33,7 @@ export const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
 export const HEADING = /^(#{1,4})\s+(.*)$/
 export const QUOTE = /^>\s?(.*)$/
 /** How much deeper than an item's marker a line starts to be part of that item. */
-const NEST_INDENT = 2
+export const NEST_INDENT = 2
 const TAB_WIDTH = 4
 /** What the editor writes for an empty item that a bare marker would not keep one. */
 export const EMPTY_ITEM = '&nbsp;'
