@@ -1173,8 +1173,8 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 .group-h .group-add:hover{background:var(--hover);color:var(--t1)}
 .group-h .group-sum{margin-left:auto}
 .lgroup:has(.lrows.over) > .group-h{background:#efeff2}
-/* The title keeps a floor, so that in a narrow window the labels give way first. */
-.row{grid-template-columns:var(--keyw,7ch) 14px minmax(88px,1fr) minmax(0,340px) 24px 48px;height:44px;padding:0 18px;border-bottom:0;column-gap:8px}
+/* The title keeps a floor, wide enough for a mark before its words, so that in a narrow window the labels give way first. */
+.row{grid-template-columns:var(--keyw,7ch) 14px minmax(160px,1fr) minmax(0,340px) 24px 48px;height:44px;padding:0 18px;border-bottom:0;column-gap:8px}
 .row .key{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}
 .r-title{font-weight:500;color:var(--t1)}
 .row .r-title{padding-left:4px}
