@@ -1,13 +1,14 @@
-//! GTK: the menu bar, full screen and the script a page starts with.
+//! GTK: the menu bar, its keys, full screen and the script a page starts with.
 
 use gtk::{gdk::WindowState, glib::Propagation, prelude::*};
-use tauri::{Runtime, WebviewWindow};
+use tauri::{Manager, Runtime, WebviewWindow};
 use webkit2gtk::{
     UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime,
     WebViewExt,
 };
 
 use super::Top;
+use crate::menu;
 
 /// A hidden menu bar stays hidden when the window is shown again.
 pub fn set_top<R: Runtime>(window: &WebviewWindow<R>, top: Top) -> tauri::Result<()> {
@@ -15,6 +16,22 @@ pub fn set_top<R: Runtime>(window: &WebviewWindow<R>, top: Top) -> tauri::Result
         Top::Page => window.hide_menu(),
         Top::System => window.show_menu(),
     }
+}
+
+/// GTK refuses the key of a menu item while the menu bar is hidden, so the window
+/// holds the keys itself. One press still runs once, menu bar or not.
+pub fn hold_keys<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
+    let keys = gtk::AccelGroup::new();
+    for key in menu::KEYS {
+        let (code, mods) = gtk::accelerator_parse(key.gtk);
+        let app = window.app_handle().clone();
+        keys.connect_accel_group(code, mods, gtk::AccelFlags::empty(), move |_, _, _, _| {
+            crate::on_menu(&app, key.item);
+            true
+        });
+    }
+    window.gtk_window()?.add_accel_group(&keys);
+    Ok(())
 }
 
 /// Every page from now on runs `source` before its own scripts, frames not.

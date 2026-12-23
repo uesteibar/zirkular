@@ -126,6 +126,8 @@ pub fn set_top<R: Runtime>(app: &AppHandle<R>, top: Top) {
 /// The window exists and nothing is drawn yet.
 pub fn start<R: Runtime>(window: &WebviewWindow<R>, top: Top) -> tauri::Result<()> {
     platform::set_top(window, top)?;
+    #[cfg(target_os = "linux")]
+    platform::hold_keys(window)?;
     platform::watch_fullscreen(window)
 }
 
