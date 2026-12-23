@@ -329,9 +329,10 @@ same and have no property test.
     writes nothing, for a personal project and when the key is, or ever was,
     another project's in the workspace it goes to (law 11). A personal project
     there that never had an issue does not count: it takes another key first,
-    by its own event, and no other key changes. In the same command, what is in the name of someone who does not see it there
-    is cleared, each by its own event: assignees, claims, listed agents, and
-    pending requests to them or from them. A recurrence whose maker does not see it there
+    by its own event, and no other key changes. In the same command, what is in
+    the name of someone who does not see it there is cleared, each by its own
+    event: assignees, claims, listed agents, and pending requests to them or
+    from them. A recurrence whose maker does not see it there
     waits for someone to take it over (law 29). A label its issues have and the
     workspace has not is made there. Who sees a project is decided by where it
     is now, for its whole history: whoever is only in the workspace it left
