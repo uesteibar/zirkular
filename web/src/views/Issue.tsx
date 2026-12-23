@@ -110,7 +110,7 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
       break
     case 'createdByRecurrence':
       lead = (
-        <span className="ic as-av">
+        <span className="ic">
           <Icon name="repeat" />
         </span>
       )

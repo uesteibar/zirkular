@@ -340,8 +340,6 @@ code{font:var(--fs-sm)/1 var(--mono);background:var(--hover);border-radius:4px;p
 .ev .st{margin:0 -1px}
 .ev .ic{width:20px;height:20px;display:grid;place-items:center;flex:none;background:#fff;box-shadow:0 0 0 3px #fff;color:var(--t3)}
 .ev .ic .i{width:14px;height:14px}
-/* An icon standing where the avatar would, at its size. */
-.ev .ic.as-av{width:18px;height:18px}
 .ev-in{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .banner .ev-in{display:block;min-width:0}
 .banner .ev-in > [data-tip]{white-space:nowrap}
