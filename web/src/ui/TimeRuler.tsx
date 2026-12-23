@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { pad } from './dueDate'
 import { fling, glide, KEY_MIN, LAST_MINUTE, LAST_STEP, laterBy, minutesOf, stepAt, STEP_MIN, stepOf, STEPS, STEPS_PER_HOUR, type Motion } from './dueTime'
 import { isMobile, reducedMotion } from './state'
@@ -19,18 +19,20 @@ const WHEEL_PX = 40
 const MOVING_STEPS = 0.5
 const HOURS = 24
 const RULER_KEY_MIN: Record<string, number> = { ...KEY_MIN, ArrowRight: STEP_MIN, ArrowLeft: -STEP_MIN }
-const KEY_ENDS: Record<string, string> = { Home: stepAt(0), End: stepAt(LAST_STEP) }
 
-const TICKS = Array.from({ length: STEPS + 1 }, (_, i) => {
-  const hour = i / STEPS_PER_HOUR
-  return Number.isInteger(hour) ? (
-    <i key={i} className="hour" style={{ left: `calc(var(--step) * ${i})` }}>
-      <span>{pad(hour % HOURS)}</span>
-    </i>
-  ) : (
-    <i key={i} style={{ left: `calc(var(--step) * ${i})` }} />
-  )
-})
+/** The ticks of the day. The ones past `last` are dim: the ruler cannot go there. */
+const ticks = (last: number) =>
+  Array.from({ length: STEPS + 1 }, (_, i) => {
+    const hour = i / STEPS_PER_HOUR
+    const off = last < LAST_STEP && i > last ? ' off' : ''
+    return Number.isInteger(hour) ? (
+      <i key={i} className={'hour' + off} style={{ left: `calc(var(--step) * ${i})` }}>
+        <span>{pad(hour % HOURS)}</span>
+      </i>
+    ) : (
+      <i key={i} className={off.trim() || undefined} style={{ left: `calc(var(--step) * ${i})` }} />
+    )
+  })
 
 type Drag = { id: number; startX: number; x: number; at: number; speed: number; moved: boolean; caught: boolean }
 type Props = {
@@ -39,6 +41,8 @@ type Props = {
   open: boolean
   onTime: (time: string) => void
   onEnter: () => void
+  /** The latest step it can go to, for a day that is not over. */
+  last?: number
 }
 
 /**
@@ -46,7 +50,7 @@ type Props = {
  * thrown, and rests on a tick; a tap, the wheel and the arrow keys move it too. Its place is drawn outside React: a
  * frame of a throw renders nothing until the time under the pin changes.
  */
-export function TimeRuler({ time, open, onTime, onEnter }: Props) {
+export function TimeRuler({ time, open, onTime, onEnter, last = LAST_STEP }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const track = useRef<HTMLDivElement>(null)
   const px = isMobile() ? STEP_PX_PHONE : STEP_PX
@@ -59,6 +63,7 @@ export function TimeRuler({ time, open, onTime, onEnter }: Props) {
   const frame = useRef(0)
   const tell = useRef(onTime)
   tell.current = onTime
+  const marks = useMemo(() => ticks(last), [last])
 
   const draw = (at: number) => {
     place.current = at
@@ -92,7 +97,7 @@ export function TimeRuler({ time, open, onTime, onEnter }: Props) {
   }
   /** Sent by hand to a step: the time is known at once, the ruler follows. */
   const send = (to: number) => {
-    const step = Math.max(0, Math.min(LAST_STEP, Math.round(to)))
+    const step = Math.max(0, Math.min(last, Math.round(to)))
     goTo(step)
     say(stepAt(step))
   }
@@ -156,7 +161,7 @@ export function TimeRuler({ time, open, onTime, onEnter }: Props) {
     d.moved = true
     d.x = e.clientX
     d.at = e.timeStamp
-    draw(Math.max(0, Math.min(LAST_STEP, place.current + by)))
+    draw(Math.max(0, Math.min(last, place.current + by)))
     say(stepAt(place.current))
   }
   const onUp = (e: PointerEvent<HTMLDivElement>) => {
@@ -164,7 +169,7 @@ export function TimeRuler({ time, open, onTime, onEnter }: Props) {
     if (!d || d.id !== e.pointerId) return
     drag.current = null
     const settle = (speed: number) => {
-      const motion = fling(place.current, speed)
+      const motion = fling(place.current, speed, last)
       goal.current = motion(Infinity).place
       run(motion, (at) => say(stepAt(at)))
     }
@@ -181,10 +186,10 @@ export function TimeRuler({ time, open, onTime, onEnter }: Props) {
       return onEnter()
     }
     const by = RULER_KEY_MIN[e.key]
-    const to = by ? laterBy(time, by) : KEY_ENDS[e.key]
+    const to = by ? laterBy(time, by) : e.key === 'Home' ? stepAt(0) : e.key === 'End' ? stepAt(last) : null
     if (!to) return
     e.preventDefault()
-    onTime(to)
+    onTime(stepOf(to) > last ? stepAt(last) : to)
   }
 
   return (
@@ -197,7 +202,7 @@ export function TimeRuler({ time, open, onTime, onEnter }: Props) {
         tabIndex={0}
         aria-label="Time of day"
         aria-valuemin={0}
-        aria-valuemax={LAST_MINUTE}
+        aria-valuemax={last < LAST_STEP ? last * STEP_MIN : LAST_MINUTE}
         aria-valuenow={minutesOf(time)}
         aria-valuetext={time}
         onPointerDown={onDown}
@@ -207,7 +212,7 @@ export function TimeRuler({ time, open, onTime, onEnter }: Props) {
         onKeyDown={onKeyDown}
       >
         <div ref={track} className="ruler-track">
-          {TICKS}
+          {marks}
         </div>
         <b className="ruler-pin" />
       </div>

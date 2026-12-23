@@ -109,3 +109,7 @@ describe('glide', () => {
     expect(at(900)).toEqual({ place: stepOf('07:40'), resting: true })
   })
 })
+
+describe('a ruler with a last step', () => {
+  it('rests there when thrown past it', () => expect(fling(30, FULL_SPEED, 40)(Infinity).place).toBe(40))
+})

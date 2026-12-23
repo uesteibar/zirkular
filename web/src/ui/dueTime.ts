@@ -78,9 +78,9 @@ export function glide(from: number, to: number, slowing = GLIDE_MS): Motion {
 }
 
 /** A ruler let go at `from` with a speed. The step it rests on is chosen at once, so it slows into it and never turns back. */
-export function fling(from: number, speed: number): Motion {
+export function fling(from: number, speed: number, last = LAST_STEP): Motion {
   const thrown = clamp(speed, -FULL_SPEED, FULL_SPEED)
-  const rest = clamp(Math.round(from + thrown * COAST_MS), 0, LAST_STEP)
+  const rest = clamp(Math.round(from + thrown * COAST_MS), 0, last)
   // The first instant keeps the speed of the hand.
   return glide(from, rest, thrown ? clamp((rest - from) / thrown, GLIDE_MS, COAST_MS) : GLIDE_MS)
 }
