@@ -83,7 +83,11 @@ export function Clamp({ lines, className, children }: { lines: number; className
         ref={box}
         className={'clamp-box' + (animating ? ' moving' : '')}
         style={{ maxHeight }}
-        onFocusCapture={() => cut && !expanded && open()}
+        onFocusCapture={() => {
+          if (expanded) return
+          if (cut) open()
+          else setPhase('open')
+        }}
       >
         <div ref={inner}>{children}</div>
         {cut && <div className={'clamp-fade' + (expanded ? ' off' : '')} aria-hidden="true" />}
