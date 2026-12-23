@@ -7,7 +7,7 @@ import {
   pickerSelection,
   planAgentPick,
 } from './agentAccess'
-import { EMPTY_REPLICA, type Issue, type Member, type Project, type Replica } from './types'
+import { EMPTY_REPLICA, type AgentRequest, type Issue, type Member, type Project, type Replica } from './types'
 
 const member = (id: string, kind: 'human' | 'agent', created_at: number, revoked = false): Member => ({
   id,
@@ -138,6 +138,20 @@ describe('the Allowed agents picker', () => {
     expect(agentPickMessage(r, lab, planAgentPick(r, lab, 'scout'))).toBe('Scout can use lab')
     expect(agentPickMessage(r, lab, planAgentPick(r, lab, ALL_AGENTS_ROW))).toBe('Every agent can use lab')
     expect(agentPickMessage(r, ops, planAgentPick(r, ops, ALL_AGENTS_ROW))).toBe('New agents will not see ops')
+  })
+
+  it('says how many of its pending questions there are withdrawn', () => {
+    const r = replica()
+    r.issues = { 'OPS-1': issue('OPS-1', 'ops', { assignee_id: 'moss' }), 'LAB-1': issue('LAB-1', 'lab') }
+    const asked = (id: string, issue_key: string, from: string, state = 'pending') => ({ id, issue_key, from, state }) as AgentRequest
+    const ops = r.projects.ops!
+    const toast = () => agentPickMessage(r, ops, planAgentPick(r, ops, 'moss'))
+    r.requests = Object.fromEntries(
+      [asked('r1', 'OPS-1', 'moss'), asked('r2', 'OPS-1', 'moss', 'answered'), asked('r3', 'OPS-1', 'scout'), asked('r4', 'LAB-1', 'moss')].map((q) => [q.id, q]),
+    )
+    expect(toast()).toBe('Moss can no longer use ops. OPS-1 unassigned, 1 question withdrawn')
+    r.requests.r5 = asked('r5', 'OPS-1', 'moss')
+    expect(toast()).toBe('Moss can no longer use ops. OPS-1 unassigned, 2 questions withdrawn')
   })
 
   it('counts the issues once there are too many to name', () => {

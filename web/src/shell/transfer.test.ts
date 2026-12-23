@@ -21,11 +21,11 @@ describe('what a transfer says it clears', () => {
     [{ assigned: 0, requests: 0 }, []],
     [
       { assigned: 1, requests: 1 },
-      ['1 issue is assigned to someone who is not in Acme; it will be unassigned.', '1 open request to someone who is not there will be withdrawn.'],
+      ['1 issue is assigned to someone who is not in Acme; it will be unassigned.', '1 open request from or to someone who is not there will be withdrawn.'],
     ],
     [
       { assigned: 2, requests: 3 },
-      ['2 issues are assigned to people who are not in Acme; they will be unassigned.', '3 open requests to people who are not there will be withdrawn.'],
+      ['2 issues are assigned to people who are not in Acme; they will be unassigned.', '3 open requests from or to people who are not there will be withdrawn.'],
     ],
   ])('%o', (left, lines) => {
     expect(transferLosses(left, 'Acme')).toEqual(lines)

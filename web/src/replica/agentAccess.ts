@@ -70,7 +70,10 @@ export function planAgentPick(r: Replica, project: Project, pick: string): Agent
   return plan({ invite: [pick] }, { remove: [pick] }, SELECTED_AGENTS, [...listed, pick])
 }
 
-/** What an agent taken out of a project loses there: the issues assigned to it, and the claims it holds on others. */
+/** Why the server withdraws the questions of someone who can no longer see their project. */
+export const ASKER_GONE = 'who asked can no longer see the project'
+
+/** What an agent taken out of a project loses there: the issues assigned to it, the claims it holds on others and the questions it has pending. */
 export function lostWork(r: Replica, projectId: string, agentId: string) {
   const issues = Object.values(r.issues)
     .filter((i) => i.project_id === projectId)
@@ -78,6 +81,7 @@ export function lostWork(r: Replica, projectId: string, agentId: string) {
   return {
     unassigned: issues.filter((i) => i.assignee_id === agentId).map((i) => i.key),
     released: issues.filter((i) => i.assignee_id !== agentId && i.claim?.member === agentId).map((i) => i.key),
+    withdrawn: Object.values(r.requests).filter((q) => q.state === 'pending' && q.from === agentId && r.issues[q.issue_key]?.project_id === projectId),
   }
 }
 
@@ -92,6 +96,7 @@ export function agentPickMessage(r: Replica, project: Project, pick: AgentPick):
     const parts = [
       ...(work.unassigned.length ? [`${named(work.unassigned)} unassigned`] : []),
       ...(work.released.length ? [`${named(work.released)} released`] : []),
+      ...(work.withdrawn.length ? [`${work.withdrawn.length} ${work.withdrawn.length === 1 ? 'question' : 'questions'} withdrawn`] : []),
     ]
     return `${lost.short} can no longer use ${project.name}${parts.length ? `. ${parts.join(', ')}` : ''}`
   }

@@ -13,7 +13,7 @@ export function transferLosses({ assigned, requests }: LeftBehind, target: strin
   const lines = []
   if (assigned === 1) lines.push(`1 issue is assigned to someone who is not in ${target}; it will be unassigned.`)
   if (assigned > 1) lines.push(`${assigned} issues are assigned to people who are not in ${target}; they will be unassigned.`)
-  if (requests === 1) lines.push('1 open request to someone who is not there will be withdrawn.')
-  if (requests > 1) lines.push(`${requests} open requests to people who are not there will be withdrawn.`)
+  if (requests === 1) lines.push('1 open request from or to someone who is not there will be withdrawn.')
+  if (requests > 1) lines.push(`${requests} open requests from or to people who are not there will be withdrawn.`)
   return lines
 }

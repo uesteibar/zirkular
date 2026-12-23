@@ -5,7 +5,7 @@ import type { AgentRequest, Issue, Replica } from './types'
 const issue = (key: string, project_id: string, assignee_id: string | null, status = 'todo') =>
   ({ key, project_id, assignee_id, status }) as Issue
 
-const request = (id: string, issue_key: string, to: string, state = 'pending') => ({ id, issue_key, to, state }) as AgentRequest
+const request = (id: string, issue_key: string, to: string, state = 'pending', from = 'ana') => ({ id, issue_key, from, to, state }) as AgentRequest
 
 const view = (issues: Issue[], requests: AgentRequest[] = []) =>
   ({
@@ -38,7 +38,15 @@ describe('what a project loses when it goes to another workspace', () => {
     expect(leftBehind(v, 'web', ['ana'])).toEqual({ assigned: 0, requests: 1 })
   })
 
+  it('counts an open request once when who asked or who is asked is not there', () => {
+    const v = view(
+      [issue('WEB-1', 'web', null)],
+      [request('r1', 'WEB-1', 'ana', 'pending', 'rex'), request('r2', 'WEB-1', 'bo', 'pending', 'rex'), request('r3', 'WEB-1', 'ana', 'answered', 'rex')],
+    )
+    expect(leftBehind(v, 'web', ['ana'])).toEqual({ assigned: 0, requests: 2 })
+  })
+
   it('is nothing when everyone is there', () => {
-    expect(leftBehind(view([issue('WEB-1', 'web', 'bo')]), 'web', ['bo'])).toEqual({ assigned: 0, requests: 0 })
+    expect(leftBehind(view([issue('WEB-1', 'web', 'bo')], [request('r1', 'WEB-1', 'bo', 'pending', 'bo')]), 'web', ['bo'])).toEqual({ assigned: 0, requests: 0 })
   })
 })

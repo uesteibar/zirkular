@@ -11,7 +11,7 @@ import { askWaitingNote, entersWaiting } from './waiting'
 import { KIND, type IssueSlice } from './reducer'
 import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
 import type { AgentAccess, AnswerDraft, Complexity, Issue, Replica, Status } from './types'
-import { agentAccess, agentPickMessage, lostWork as lostWorkOf, planAgentPick } from './agentAccess'
+import { ASKER_GONE, agentAccess, agentPickMessage, lostWork as lostWorkOf, planAgentPick } from './agentAccess'
 import type { NewIssue } from '../api'
 import { dueLabel, dueOf, dueWrite, localMoment, sameDue, type Due } from '../ui/dueDate'
 import { changePullRequests } from '../views/pullRequests/links'
@@ -465,6 +465,7 @@ export function pickAllowedAgent(projectId: string, pick: string): Undoable | nu
       ...[...work.unassigned, ...work.released]
         .filter((key) => r.issues[key]?.claim?.member === agent.id)
         .map((key) => localEvent(me(), KIND.issueReleased, key, { member: agent.id, reason: 'released' })),
+      ...work.withdrawn.map((q) => localEvent(me(), KIND.requestResolved, q.issue_key, { id: q.id, outcome: 'withdrawn', reason: ASKER_GONE })),
     ]
   })
   const sent = commit([access(plan.access, plan.agents), ...lostWork], () => api.updateProjectAgents(projectId, plan.body))

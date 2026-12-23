@@ -221,14 +221,14 @@ export function RemoveMemberDialog({ workspace, member, onClose, onRemoved }: { 
   if (mine) {
     return (
       <ConfirmDialog title={`Leave ${workspace.name}?`} action="Leave workspace" problem={problem} busy={busy} onClose={onClose} onConfirm={() => void leave()}>
-        <p>Issues assigned to you here are unassigned. Your comments and history stay. To come back you need a new invite.</p>
+        <p>Issues assigned to you here are unassigned and your open questions are withdrawn. Your comments and history stay. To come back you need a new invite.</p>
       </ConfirmDialog>
     )
   }
   return (
     <ConfirmDialog title={`Remove ${member.name} from ${workspace.name}?`} action={`Remove ${member.short}`} onClose={onClose} onConfirm={remove}>
       <p>
-        Issues assigned to {member.short} here are unassigned. Comments and history stay. To come back, {member.short} needs a new{' '}
+        Issues assigned to {member.short} here are unassigned, and open questions from {member.short} are withdrawn. Comments and history stay. To come back, {member.short} needs a new{' '}
         {member.kind === 'agent' ? 'connect code' : 'invite'}.
       </p>
     </ConfirmDialog>

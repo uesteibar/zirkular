@@ -318,6 +318,19 @@ describe('allowed agents', () => {
     expect(assignee()).toBeNull()
   })
 
+  const ask = () =>
+    receiveEvents([{ ...at(5, 'request.created', { id: 'r1', to: 'u1', title: 'Ship it?', blocks: [{ type: 'approval', id: 'ok' }] }, 'OPS-1'), actor: 'a1' }])
+  const question = () => useReplica.getState().view.requests['r1']!.state
+
+  it('its questions are withdrawn at once, and stay so after Undo', () => {
+    vi.spyOn(api, 'updateProjectAgents').mockResolvedValue({ events: [] })
+    ask()
+    const handle = pickAllowedAgent('p1', 'a1')!
+    expect(question()).toBe('withdrawn')
+    void handle.undo()
+    expect(question()).toBe('withdrawn')
+  })
+
   it('a pick the server refuses leaves the project and its issues as they were', async () => {
     vi.spyOn(api, 'updateProjectAgents').mockRejectedValue(new Error('no'))
     pickAllowedAgent('p1', 'a1')
