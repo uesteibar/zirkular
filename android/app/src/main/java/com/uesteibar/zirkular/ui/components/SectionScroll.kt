@@ -22,16 +22,18 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 fun scrollToSection(listState: LazyListState, index: Int?, onDone: () -> Unit): Modifier {
     val done by rememberUpdatedState(onDone)
-    if (index == null) return Modifier
-    LaunchedEffect(listState, index) {
-        snapshotFlow {
-            val layout = listState.layoutInfo
-            layout.totalItemsCount to layout.visibleItemsInfo.map { it.size }
+    if (index != null) {
+        LaunchedEffect(listState, index) {
+            snapshotFlow {
+                val layout = listState.layoutInfo
+                layout.totalItemsCount to layout.visibleItemsInfo.map { it.size }
+            }
+                .distinctUntilChanged()
+                .collect { (count, _) -> if (index < count) listState.scrollToItem(index) }
         }
-            .distinctUntilChanged()
-            .collect { (count, _) -> if (index < count) listState.scrollToItem(index) }
+        DisposableEffect(Unit) { onDispose { done() } }
     }
-    DisposableEffect(Unit) { onDispose { done() } }
+    // Always on the list: taking it off at the first touch would restart the list's own gesture and lose that drag.
     return Modifier.pointerInput(Unit) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)

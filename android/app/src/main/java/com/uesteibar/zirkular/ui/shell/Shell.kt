@@ -305,24 +305,32 @@ fun Shell(
         if (screen == ShellLink.NewIssueToday) newIssue = NewIssueOrigin(onMyIssues = true, dueDate = isoDay(today))
     }
     fun openWorkspaceSettings() = nav.navigate(WORKSPACE_SETTINGS_ROUTE) { launchSingleTop = true }
+    // A tab comes back with the pages that were opened over it, but Search names one page: show that one.
+    fun showPlace(to: Place) {
+        nav.goTo(to)
+        nav.popBackStack(to.route, inclusive = false)
+    }
     fun openFromSearch(command: SearchCommand) {
         nav.popBackStack()
         when (command.id) {
-            SearchCommandId.GoInbox -> nav.goTo(Place.Inbox)
-            SearchCommandId.GoPulse -> nav.goTo(Place.Pulse)
-            SearchCommandId.GoMyIssues -> nav.goTo(Place.MyIssues)
-            SearchCommandId.GoDaily -> open(ShellLink.Daily)
-            SearchCommandId.GoProjects -> nav.goTo(Place.Projects)
+            SearchCommandId.GoInbox -> showPlace(Place.Inbox)
+            SearchCommandId.GoPulse -> showPlace(Place.Pulse)
+            SearchCommandId.GoMyIssues -> showPlace(Place.MyIssues)
+            SearchCommandId.GoDaily -> {
+                open(ShellLink.Daily)
+                nav.popBackStack(Place.MyIssues.route, inclusive = false)
+            }
+            SearchCommandId.GoProjects -> showPlace(Place.Projects)
             SearchCommandId.GoAllProjects -> nav.navigate("project/$ALL_SCOPE")
-            SearchCommandId.GoMembers -> nav.goTo(Place.Members)
-            SearchCommandId.GoProfile -> nav.goTo(Place.Profile)
+            SearchCommandId.GoMembers -> showPlace(Place.Members)
+            SearchCommandId.GoProfile -> showPlace(Place.Profile)
             SearchCommandId.GoNotificationSettings -> {
                 profileSection = ProfileSection.Notifications
-                nav.goTo(Place.Profile)
+                showPlace(Place.Profile)
             }
             SearchCommandId.GoDeviceSettings -> {
                 profileSection = ProfileSection.Devices
-                nav.goTo(Place.Profile)
+                showPlace(Place.Profile)
             }
             SearchCommandId.GoWorkspaceSettings -> openWorkspaceSettings()
             SearchCommandId.GoMembersAndRoles -> {
