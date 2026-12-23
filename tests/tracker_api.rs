@@ -1620,6 +1620,46 @@ async fn saves_made_while_typing_read_as_one_edit_in_the_history_and_the_feed() 
 }
 
 #[tokio::test]
+async fn a_feed_page_shortened_by_folding_is_filled_with_what_comes_after() {
+    let c = Client::app();
+    let reader = c.another("Forge");
+    let project = c.project("ZIR").await;
+    let key = c.issue(&project, "T", "todo").await;
+    c.patch(
+        &format!("/api/issues/{key}"),
+        json!({"assignee_id": reader.id}),
+    )
+    .await;
+    let (_, seen) = reader.get("/api/me/events?limit=100").await;
+    let after = seen["next"].as_i64().unwrap();
+    for text in ["H", "Hey"] {
+        c.patch(&format!("/api/issues/{key}"), json!({"description": text}))
+            .await;
+    }
+    c.post(&format!("/api/issues/{key}/comments"), json!({"body": "x"}))
+        .await;
+
+    let (status, page) = reader
+        .get(&format!("/api/me/events?after={after}&limit=2"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let events = page["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2, "{page}");
+    assert_eq!(events[0]["kind"], "issue.updated");
+    assert_eq!(
+        events[0]["payload"]["description"],
+        json!({"from": "", "to": "Hey"})
+    );
+    assert_eq!(events[1]["kind"], "comment.created");
+
+    let next = page["next"].as_i64().unwrap();
+    let (_, rest) = reader
+        .get(&format!("/api/me/events?after={next}&limit=2"))
+        .await;
+    assert_eq!(rest["events"], json!([]));
+}
+
+#[tokio::test]
 async fn links_are_named_through_update_and_read_back_on_both_issues() {
     let c = Client::app();
     let zir = c.project("ZIR").await;

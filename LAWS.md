@@ -395,10 +395,10 @@ member feed served by REST and MCP. Consecutive edits of one issue by one
 member, of the same single field (`title` or `description`), at most 10 minutes
 apart, with nothing else on the issue between them, read as one event: `from` of
 the first, `to` of the last, `seq` and `at` of the last. A run that was already
-read up to the cursor is not read again, so a later edit is always new. The sync
-stream is raw, and so is the project feed (law 35): folding would leave a page
-shorter than `limit` while more events remain, and a reader takes a short page
-for the end.
+read up to the cursor is not read again, so a later edit is always new. A page of
+the member feed is filled after folding: it is shorter than `limit` only when
+the log has nothing more for that reader, so a short page still means caught up.
+The sync stream is raw, and so is the project feed (law 35).
 
 ## Bend proofs
 

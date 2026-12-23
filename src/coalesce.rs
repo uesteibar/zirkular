@@ -82,35 +82,68 @@ pub fn history(store: &dyn Store, issue: &IssueId) -> Result<Vec<Event>> {
 /// A page of the member's feed with runs of text edits folded. A run that was
 /// already read up to the cursor is not read again: what comes after it is a
 /// new item, so an edit made after the agent looked is never swallowed.
+///
+/// The page is filled after folding: it is shorter than `limit` only when the
+/// log has nothing more for this viewer, so a short page means caught up.
 pub fn feed(store: &dyn Store, viewer: Viewer, after: i64, limit: usize) -> Result<Feed> {
-    let page = store.feed_in(viewer, after, limit)?;
-    let mut histories: HashMap<IssueId, Vec<Event>> = HashMap::new();
-    let mut events: Vec<Event> = Vec::with_capacity(page.events.len());
-    for e in page.events {
-        let before = match (text_field(&e), &e.issue) {
-            (Some(_), Some(issue)) => {
-                if !histories.contains_key(issue) {
-                    histories.insert(issue.clone(), store.issue_history(issue)?);
-                }
-                histories[issue].iter().rev().find(|p| p.seq < e.seq)
-            }
-            _ => None,
-        };
-        let joined = before
-            .filter(|p| continues(p, &e))
-            .and_then(|p| events.iter().rposition(|kept| kept.seq == p.seq));
-        match joined {
-            Some(at) => {
-                let kept = events.remove(at);
-                events.push(merge(kept, e));
-            }
-            None => events.push(e),
-        }
+    if limit == 0 {
+        return store.feed_in(viewer, after, 0);
     }
-    Ok(Feed {
-        events,
-        next: page.next,
+    fill(store, after, limit, |cursor| {
+        store.feed_in(viewer, cursor, limit)
     })
+}
+
+/// `raw` reads the next batch of at most `limit` events after a cursor.
+fn fill(
+    store: &dyn Store,
+    after: i64,
+    limit: usize,
+    mut raw: impl FnMut(i64) -> Result<Feed>,
+) -> Result<Feed> {
+    let mut histories: HashMap<IssueId, Vec<Event>> = HashMap::new();
+    let mut events: Vec<Event> = Vec::new();
+    let mut cursor = after;
+    loop {
+        // Always a whole `limit`, so a long run of saves is not a query per save.
+        let page = raw(cursor)?;
+        let exhausted = page.events.len() < limit;
+        for e in page.events {
+            let seq = e.seq;
+            let before = match (text_field(&e), &e.issue) {
+                (Some(_), Some(issue)) => {
+                    // One read for an earlier batch may not reach this event.
+                    let known = histories.get(issue).and_then(|h| h.last());
+                    if known.is_none_or(|last| last.seq < e.seq) {
+                        histories.insert(issue.clone(), store.issue_history(issue)?);
+                    }
+                    histories[issue].iter().rev().find(|p| p.seq < e.seq)
+                }
+                _ => None,
+            };
+            let joined = before
+                .filter(|p| continues(p, &e))
+                .and_then(|p| events.iter().rposition(|kept| kept.seq == p.seq));
+            match joined {
+                Some(at) => {
+                    let kept = events.remove(at);
+                    events.push(merge(kept, e));
+                }
+                None => events.push(e),
+            }
+            // Not the batch's `next`: that would skip what is left of the batch.
+            if events.len() == limit {
+                return Ok(Feed { events, next: seq });
+            }
+        }
+        if exhausted {
+            return Ok(Feed {
+                events,
+                next: page.next,
+            });
+        }
+        cursor = page.next;
+    }
 }
 
 #[cfg(test)]
@@ -434,5 +467,69 @@ mod tests {
                 "no text is skipped between items"
             );
         }
+    }
+
+    /// The seq the issue of `t` was created at: a reader there has seen nothing after it.
+    fn created(t: &Team) -> i64 {
+        t.store.issue_history(&t.store.id_of(&t.key)).unwrap()[0].seq
+    }
+
+    fn bobs_page(t: &Team, after: i64, limit: usize) -> Feed {
+        feed(&t.store, Viewer::everywhere(t.bob.id()), after, limit).unwrap()
+    }
+
+    #[test]
+    fn a_page_is_filled_after_folding_so_nothing_behind_it_is_left_unread() {
+        let t = Team::new();
+        t.describe("One", 1000);
+        t.describe("Two", 2000);
+        t.comment(&t.ann, 3000);
+
+        let page = bobs_page(&t, created(&t), 2);
+        let kinds: Vec<_> = page.events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, [events::ISSUE_UPDATED, events::COMMENT_CREATED]);
+        assert_eq!(
+            page.events[0].payload[DESCRIPTION],
+            json!({ "from": "", "to": "Two" })
+        );
+        assert_eq!(page.next, page.events[1].seq);
+
+        let rest = bobs_page(&t, page.next, 2);
+        assert!(rest.events.is_empty());
+        assert!(rest.next >= page.next);
+    }
+
+    #[test]
+    fn a_page_short_after_folding_means_the_reader_is_caught_up() {
+        let t = Team::new();
+        t.describe("One", 1000);
+        t.describe("Two", 2000);
+        let history = t.store.issue_history(&t.store.id_of(&t.key)).unwrap();
+        let last_save = history.last().unwrap().seq;
+
+        let page = bobs_page(&t, created(&t), 2);
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0].seq, last_save);
+        assert_eq!(page.next, last_save);
+        assert!(bobs_page(&t, page.next, 2).events.is_empty());
+    }
+
+    #[test]
+    fn a_comment_written_while_a_page_is_filled_still_keeps_two_edits_apart() {
+        let t = Team::new();
+        let after = created(&t);
+        t.describe("One", 1000);
+        t.describe("Two", 2000);
+        let mut batches = 0;
+        let page = fill(&t.store, after, 2, |cursor| {
+            batches += 1;
+            if batches == 2 {
+                t.comment(&t.bob, 2500); // Not in Bob's feed, but it ended the run.
+                t.describe("Three", 3000);
+            }
+            t.store.feed_in(Viewer::everywhere(t.bob.id()), cursor, 2)
+        })
+        .unwrap();
+        assert_eq!(page.events.len(), 2);
     }
 }
