@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { nextAfterArchive, bulkTargets, type InboxRow } from '../inbox/rows'
 import { nextEntryId } from '../inboxReceipt'
 import type { InboxEntry } from '../requestGroups'
-import { cleared, hiddenNote, knownPicks, narrow, offeredProjects, scopeName, toggled, untouched } from './scope'
+import { cleared, heldOrder, hiddenNote, knownPicks, narrow, offeredProjects, scopeName, toggled, untouched, waitingLine } from './scope'
 
 const PROJECTS = { a: { name: 'Apple' }, b: { name: 'Berry' }, c: { name: 'Cherry' } }
 type Item = { id: string; project?: string }
@@ -45,9 +45,26 @@ describe('picking', () => {
     expect(scopeName(knownPicks(['b'], PROJECTS), PROJECTS)).toBe('Berry')
     expect(scopeName(knownPicks(['b', 'a'], PROJECTS), PROJECTS)).toBe('2 projects')
   })
-  it('offers, in the order given, the projects with something on the page and the picked ones', () => {
-    const offered = offeredProjects(['a', 'b', 'c'], items.slice(1, 2), of, knownPicks(['c'], PROJECTS))
-    expect(offered).toEqual([{ id: 'b', count: 1 }, { id: 'c', count: 0 }])
+  it('offers every project, those with something waiting first, each group in the order given', () => {
+    expect(offeredProjects(['a', 'd', 'c', 'b'], items.slice(1), of)).toEqual([
+      { id: 'c', count: 1 },
+      { id: 'b', count: 2 },
+      { id: 'a', count: 0 },
+      { id: 'd', count: 0 },
+    ])
+  })
+  it('keeps the rows of an open list where they are, with their new counts', () => {
+    const before = offeredProjects(['a', 'b', 'c'], items.slice(1, 2), of)
+    const now = offeredProjects(['a', 'b', 'd'], items.slice(0, 1), of)
+    expect(heldOrder(before, now)).toEqual([
+      { id: 'b', count: 0 },
+      { id: 'a', count: 1 },
+      { id: 'd', count: 0 },
+    ])
+  })
+  it('says what waits behind a row', () => {
+    expect([0, 1, 3].map((n) => waitingLine(n, 'decisions'))).toEqual(['No decisions', '1 decision', '3 decisions'])
+    expect([0, 1, 3].map((n) => waitingLine(n, 'inbox'))).toEqual(['No notifications', '1 notification', '3 notifications'])
   })
 })
 

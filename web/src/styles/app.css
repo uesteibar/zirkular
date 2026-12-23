@@ -75,7 +75,14 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .scope{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;height:28px;padding:0 8px;border:0;border-radius:7px;background:none;font:inherit;font-weight:500;color:var(--t3);cursor:pointer}
 .scope:hover{background:var(--hover);color:var(--t1)}
 .scope.has,.scope[data-menu-open]{background:var(--sel);color:var(--t1)}
-.scope span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scope-words{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The ring between two tiles takes the colour behind them. */
+.scope .pu-tiles{margin-right:0}
+.scope .pu-tiles .pu-tile{box-shadow:0 0 0 1.5px #fff}
+.scope:hover .pu-tiles .pu-tile{box-shadow:0 0 0 1.5px var(--hover)}
+.scope:is(.has,[data-menu-open]) .pu-tiles .pu-tile{box-shadow:0 0 0 1.5px var(--sel)}
+.scope > .i{transition:transform .2s var(--ease)}
+.scope[data-menu-open] > .i{transform:rotate(180deg)}
 .scope-hidden{display:flex;align-items:center;gap:8px;padding:14px 16px;font-size:var(--fs-sm);color:var(--t3)}
 .scope-hidden button{border:0;background:none;padding:0;font:inherit;color:var(--t1);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 @media (max-width:760px){

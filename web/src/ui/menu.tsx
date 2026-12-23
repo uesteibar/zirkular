@@ -38,6 +38,8 @@ export type MenuConfig = {
   selected: () => string[]
   multi?: boolean
   search?: boolean
+  /** On a phone the search field waits for a tap: its keyboard would cover the rows. */
+  quietSearch?: boolean
   placeholder?: string
   shortcut?: string
   onPick: (id: string) => void
@@ -173,7 +175,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
   useEffect(() => {
     // A picker takes over the keyboard: a field behind it would keep the keyboard up for the wrong thing.
     if (sheet && document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    inputRef.current?.focus({ preventScroll: true })
+    if (!(sheet && menu.quietSearch)) inputRef.current?.focus({ preventScroll: true })
   }, [])
 
   // A long list is cut between two rows, never through one.

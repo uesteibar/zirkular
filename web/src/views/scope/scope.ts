@@ -28,14 +28,31 @@ export function scopeName(picked: ReadonlySet<string>, projects: Projects): stri
   return picked.size === 1 ? projects[first]!.name : `${picked.size} projects`
 }
 
-/** The projects the list offers, in the order of `ordered`: those with something on the page, and the picked ones. */
-export function offeredProjects<T>(ordered: string[], items: T[], projectOf: ProjectOf<T>, picked: ReadonlySet<string>) {
+export type Offered = { id: string; count: number }
+
+/** Every project of `ordered`, with what waits in each: those with something first, then the rest, both as given. */
+export function offeredProjects<T>(ordered: string[], items: T[], projectOf: ProjectOf<T>): Offered[] {
   const counts = new Map<string, number>()
   for (const item of items) {
     const id = projectOf(item)
     if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) + 1)
   }
-  return ordered.filter((id) => counts.has(id) || picked.has(id)).map((id) => ({ id, count: counts.get(id) ?? 0 }))
+  const offered = ordered.map((id) => ({ id, count: counts.get(id) ?? 0 }))
+  return [...offered.filter((p) => p.count), ...offered.filter((p) => !p.count)]
+}
+
+/** The rows of an open list: they take the new counts, and none moves. One that is gone leaves, a new one goes last. */
+export function heldOrder(before: readonly Offered[], now: Offered[]): Offered[] {
+  const fresh = new Map(now.map((p) => [p.id, p]))
+  const had = new Set(before.map((p) => p.id))
+  return [...before.flatMap((p) => fresh.get(p.id) ?? []), ...now.filter((p) => !had.has(p.id))]
+}
+
+const NOUN = { decisions: 'decision', inbox: 'notification' }
+
+/** The line under a row of the list. */
+export function waitingLine(count: number, page: keyof typeof NOUN): string {
+  return `${count || 'No'} ${NOUN[page]}${count === 1 ? '' : 's'}`
 }
 
 /** How many hidden rows a bulk action would have changed, had they been shown. */
