@@ -119,6 +119,7 @@
       if (!S) return;
       var c = S / 2, tile = host.clientWidth / 2;
       var r0 = tile * 1.34, gap = tile * 0.3, rMax = Math.min(c - 2, r0 + gap * (N - 1));
+      if (rMax <= 0) return;   // a full-size screenshot shrinks the page to a few pixels for a moment
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, S, S);
       ctx.lineWidth = 1;
