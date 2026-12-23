@@ -19,6 +19,11 @@ describe('latestActivity', () => {
     expect(latestActivity(history, 'r1')).toEqual({ actor: 'tenex', at: 1000, what: 'commented' })
   })
 
+  it('gives the creation of a recurring copy to nobody', () => {
+    const history = [ev(1, KIND.issueCreated, { recurrence_id: 'rc1' }, 'unai')]
+    expect(latestActivity(history, 'r1')).toEqual({ actor: null, at: 1000, what: 'Created by a recurrence' })
+  })
+
   it('names a due date change', () => {
     const set = [ev(1, KIND.issueUpdated, { due_date: { from: null, to: '2026-12-24' } }, 'unai')]
     const moved = [ev(1, KIND.issueUpdated, { due_date: { from: '2026-12-24', to: '2026-12-31' } }, 'unai')]

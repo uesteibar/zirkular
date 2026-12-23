@@ -114,7 +114,12 @@ function Facts({ r, keys }: { r: AgentRequest; keys: boolean }) {
           <span className="rq-d-issue-act">
             <Icon name="activity" size="sm" />
             <span>
-              <b>{actor?.short}</b> {activity.what}
+              {activity.actor && (
+                <>
+                  <b>{actor?.short}</b>{' '}
+                </>
+              )}
+              {activity.what}
             </span>
             <When at={activity.at} />
           </span>

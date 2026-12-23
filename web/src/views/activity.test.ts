@@ -19,6 +19,11 @@ describe('activityItems', () => {
     expect(items.map((i) => i.kind === 'line' && i.change.t)).toEqual(['status', 'assign'])
   })
 
+  it('tells the creation of a recurring copy apart: nobody made it by hand', () => {
+    const items = activityItems([ev('issue.created', {}), ev('issue.created', { recurrence_id: 'rc1' })])
+    expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([{ t: 'created' }, { t: 'createdByRecurrence' }])
+  })
+
   it('says which labels were added and which removed', () => {
     const items = activityItems([ev('issue.updated', { labels: { from: ['a', 'b'], to: ['b', 'c'] } })])
     expect(items.map((i) => i.kind === 'line' && i.change)).toEqual([

@@ -6,6 +6,8 @@ import { bundlesOf } from './requestGroups'
 
 export type Change =
   | { t: 'created' }
+  /** A recurring copy was made: by the schedule, not by whoever set it up. */
+  | { t: 'createdByRecurrence' }
   | { t: 'moved'; from: string }
   | { t: 'status'; from: Status; to: Status }
   | { t: 'assign'; to: string | null }
@@ -26,6 +28,8 @@ export type Change =
   | { t: 'moveUndone' }
   | { t: 'reopened'; requestId: string }
   | { t: 'file'; id: string; name: string; how: 'added' | 'removed' | 'restored' }
+
+export const CREATED_BY_RECURRENCE = 'Created by a recurrence'
 
 export type ActivityItem =
   | { kind: 'line'; ev: LogEvent; change: Change }
@@ -158,7 +162,7 @@ export function activityItems(
         return [{ kind: 'line', ev, change }]
       }
       case KIND.issueCreated:
-        return [{ kind: 'line', ev, change: { t: 'created' } }]
+        return [{ kind: 'line', ev, change: { t: ev.payload.recurrence_id ? 'createdByRecurrence' : 'created' } }]
       case KIND.issueUpdated:
         return changesOf(ev).map((change) => ({ kind: 'line' as const, ev, change }))
       case KIND.issuePaused:

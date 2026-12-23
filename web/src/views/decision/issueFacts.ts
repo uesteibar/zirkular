@@ -1,13 +1,16 @@
 import { STATUS_LABEL } from '../../replica/select'
 import type { LogEvent } from '../../replica/types'
-import { activityItems, type ActivityItem, type Change } from '../activity'
+import { activityItems, CREATED_BY_RECURRENCE, type ActivityItem, type Change } from '../activity'
 
-export type Activity = { actor: string; at: number; what: string }
+/** `actor` is null for what nobody did, and `what` then stands on its own. */
+export type Activity = { actor: string | null; at: number; what: string }
 
 function changeText(c: Change): string {
   switch (c.t) {
     case 'created':
       return 'created the issue'
+    case 'createdByRecurrence':
+      return CREATED_BY_RECURRENCE
     case 'status':
       return `moved it to ${STATUS_LABEL[c.to]}`
     case 'assign':
@@ -56,7 +59,9 @@ const itemText = (item: ActivityItem): string =>
 export function latestActivity(history: LogEvent[], requestId: string): Activity | null {
   const items = activityItems(history).filter((i) => !(i.kind === 'request' && i.requestId === requestId))
   const last = items[items.length - 1]
-  return last ? { actor: last.ev.actor, at: last.ev.at, what: itemText(last) } : null
+  if (!last) return null
+  const nobody = last.kind === 'line' && last.change.t === 'createdByRecurrence'
+  return { actor: nobody ? null : last.ev.actor, at: last.ev.at, what: itemText(last) }
 }
 
 const HEADING = /^#{1,6}\s/

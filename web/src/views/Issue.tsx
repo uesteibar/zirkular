@@ -37,7 +37,7 @@ import { BundleCard, LINE_ATTR, OPEN_LINE } from './BundleCard'
 import { ReqCard } from './requests'
 import { askers, waitingBanners } from './requestGroups'
 import { removeIssue } from './removeIssue'
-import { activityItems, type ActivityItem } from './activity'
+import { activityItems, CREATED_BY_RECURRENCE, type ActivityItem } from './activity'
 import { LabelChips, Rail } from './issue/Rail'
 import { DescriptionEdit, TitleEdit } from './IssueEdit'
 import { stopEditing } from '../editor/editing'
@@ -107,6 +107,14 @@ function Line({ item }: { item: Extract<ActivityItem, { kind: 'line' }> }) {
   switch (change.t) {
     case 'created':
       body = <>{who} created the issue</>
+      break
+    case 'createdByRecurrence':
+      lead = (
+        <span className="ic as-av">
+          <Icon name="repeat" />
+        </span>
+      )
+      body = <>{CREATED_BY_RECURRENCE}</>
       break
     case 'assign':
       body = change.to ? (
