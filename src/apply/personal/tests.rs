@@ -4,7 +4,7 @@ use crate::events;
 use crate::model::{Actor, AgentAccess, Block, Command, IssueDraft, IssuePatch, Status};
 use crate::store::{Store, Viewer};
 
-fn personal_of(team: &Team, member: &str) -> crate::model::Project {
+pub(super) fn personal_of(team: &Team, member: &str) -> crate::model::Project {
     team.store
         .projects()
         .unwrap()
@@ -13,7 +13,7 @@ fn personal_of(team: &Team, member: &str) -> crate::model::Project {
         .expect("every member has a personal project")
 }
 
-fn draft(project_id: &str, title: &str) -> IssueDraft {
+pub(super) fn draft(project_id: &str, title: &str) -> IssueDraft {
     IssueDraft {
         project_id: project_id.into(),
         title: title.into(),
@@ -31,7 +31,7 @@ fn draft(project_id: &str, title: &str) -> IssueDraft {
     }
 }
 
-fn invite(team: &Team, owner: &str, project: &str, agent: &str) {
+pub(super) fn invite(team: &Team, owner: &str, project: &str, agent: &str) {
     team.run(
         &Actor::Member(owner.into()),
         Command::InviteProjectAgent {

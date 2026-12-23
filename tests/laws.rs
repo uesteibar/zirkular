@@ -2656,6 +2656,12 @@ fn agent_access_kept(steps: &[Step]) -> Result<(), TestCaseError> {
                     "{} asks an agent shut out",
                     request.issue_key
                 );
+                prop_assert!(
+                    request.state != RequestState::Pending
+                        || model.sees_project(&request.from, &project.id),
+                    "{} waits for an answer whoever asked cannot read",
+                    request.issue_key
+                );
             }
         }
         if project.owner_id.is_none() {
@@ -2686,6 +2692,33 @@ fn agent_access_kept(steps: &[Step]) -> Result<(), TestCaseError> {
         }
     }
     Ok(())
+}
+
+/// Law 18 for what someone asked before they were shut out, which the random
+/// runs seldom reach: by losing the project, and by getting it back deleted.
+#[test]
+fn law_18_questions_of_whoever_is_shut_out() {
+    let by = |command| Step {
+        actor: ActorSpec::Member(0),
+        command,
+    };
+    let mut removed = setup();
+    removed.push(by(CommandSpec::RemoveAgent {
+        project: 2,
+        member: 1,
+    }));
+    let mut restored = setup();
+    restored.extend([
+        by(CommandSpec::DeleteIssue { issue: 0 }),
+        by(CommandSpec::RemoveMember { target: 1 }),
+        by(CommandSpec::RestoreIssue { deleted: 0 }),
+    ]);
+    for steps in [removed, restored] {
+        let last = run(&steps, |_, _| {});
+        // Both were asked and are still in the record.
+        assert_eq!(world_of(&last).requests.len(), 2);
+        agent_access_kept(&steps).unwrap();
+    }
 }
 
 /// Law 18 when two projects share a key (ZIR-231). Someone who comes in with an
@@ -2970,12 +3003,20 @@ proptest! {
             }
         }
         let mut moved_away: BTreeSet<&IssueId> = BTreeSet::new();
-        let closing = events.iter().filter(|e| {
-            [events::REQUEST_ANSWERED, events::REQUEST_RESOLVED, events::REQUEST_REOPENED,
-             events::ISSUE_DELETED, events::ISSUE_RESTORED]
-                .contains(&e.kind.as_str())
-        });
-        for event in closing {
+        // Who can see what, up to the event at hand.
+        let mut projects = Projects::default();
+        for event in &events {
+            projects.apply(event);
+            let closing = [
+                events::REQUEST_ANSWERED,
+                events::REQUEST_RESOLVED,
+                events::REQUEST_REOPENED,
+                events::ISSUE_DELETED,
+                events::ISSUE_RESTORED,
+            ];
+            if !closing.contains(&event.kind.as_str()) {
+                continue;
+            }
             if event.kind == events::ISSUE_DELETED {
                 if event.payload["moved"] == true {
                     moved_away.insert(event.issue.as_ref().unwrap());
@@ -3035,7 +3076,10 @@ proptest! {
                 }
                 Some(other) => {
                     prop_assert_eq!(other, "withdrawn");
-                    if !moves.contains(&event.at) {
+                    // Whoever else withdraws it did so by moving its issue,
+                    // or by shutting whoever asked out of its project.
+                    let project = event.issue.as_ref().unwrap().project();
+                    if !moves.contains(&event.at) && projects.sees_project(&asked.from, project) {
                         prop_assert_eq!(&event.actor, &asked.from);
                     }
                 }

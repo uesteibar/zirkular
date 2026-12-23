@@ -5,7 +5,8 @@
 
 use std::collections::BTreeSet;
 
-use super::personal::member_sees;
+use super::personal::{member_sees, withdrawal, ASKER_GONE};
+use super::relocate::usable_by;
 use super::tracker::{find_epic_in, find_project, first_rank};
 use super::transfer::{missing_labels, spelled};
 use super::{links, relocate, Decision, Who};
@@ -88,6 +89,7 @@ pub(super) fn restore_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> 
     let mut events = missing_labels(tx, who, now, &project, slice.issue.labels.clone())?;
     slice.issue.labels = spelled(tx, &project, &slice.issue.labels)?;
     events.push(who.event_on(now, events::ISSUE_RESTORED, id.as_ref(), &slice)?);
+    events.extend(unheard(tx, who, now, &project, &slice)?);
     Ok(Decision {
         events,
         ..Decision::default()
@@ -118,6 +120,7 @@ pub(super) fn together(
     for (id, mut slice) in back {
         slice.issue.labels = spelled(tx, &project, &slice.issue.labels)?;
         events.push(who.event_on(now, events::ISSUE_RESTORED, id.as_ref(), &slice)?);
+        events.extend(unheard(tx, who, now, &project, &slice)?);
     }
     Ok(events)
 }
@@ -235,12 +238,18 @@ pub(super) fn restore_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) ->
         .into_iter()
         .map(|slice| fitted(tx, &project, slice, &Back::Project(&keys)))
         .collect::<Result<_>>()?;
+    let mut closed = vec![];
+    for slice in &contents.issues {
+        closed.extend(unheard(tx, who, now, &project, slice)?);
+    }
     let payload = ProjectRestored {
         id: project.id,
         contents,
     };
+    let mut events = vec![who.event(now, events::PROJECT_RESTORED, &payload)?];
+    events.extend(closed);
     Ok(Decision {
-        events: vec![who.event(now, events::PROJECT_RESTORED, &payload)?],
+        events,
         ..Decision::default()
     })
 }
@@ -312,6 +321,25 @@ fn fitted(
     Ok(slice)
 }
 
+/// A request comes back as it left, but does not go on waiting for an answer
+/// that whoever asked could not read.
+fn unheard(
+    tx: &mut dyn Tx,
+    who: &Who,
+    now: i64,
+    project: &Project,
+    slice: &IssueSlice,
+) -> Result<Vec<NewEvent>> {
+    let mut events = vec![];
+    for Kept { row: request, .. } in &slice.requests {
+        if request.state == RequestState::Pending && !usable_by(tx, project, &request.from)? {
+            let id = request.id.clone();
+            events.push(withdrawal(who, now, &slice.issue.id(), id, ASKER_GONE)?);
+        }
+    }
+    Ok(events)
+}
+
 /// Whether an issue is there once the restore is done.
 fn present(
     tx: &mut dyn Tx,
@@ -359,7 +387,7 @@ pub(super) fn reopen_request(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
     let issue = tx.issue(&request.issue_id)?;
     if let Some(issue) = issue {
         let project = super::tracker::find_project(tx, &issue.project_id)?;
-        if !super::relocate::usable_by(tx, &project, &request.from)? {
+        if !usable_by(tx, &project, &request.from)? {
             return Err(Error::Conflict(
                 "who asked cannot see the project this issue is in, so the answer cannot be \
                  taken back: nobody would read the next one. Write it in a comment"

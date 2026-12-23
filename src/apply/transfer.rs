@@ -1,14 +1,12 @@
 //! A project moves to another workspace (law 34): it keeps its id, its key and
 //! everything in it, and what cannot follow it is cleared in the same command.
 
-use super::personal::{agents_with_access, leave, let_go, member_sees};
+use super::personal::{agents_with_access, leave, let_go, member_sees, withdrawal};
 use super::tracker::{delta, named_project};
 use super::workspaces::only_an_owner;
 use super::{Decision, Who};
 use crate::error::{Error, Result};
-use crate::events::{
-    self, IssueUpdated, LabelCreated, ProjectTransferred, RequestResolved, ResolveOutcome,
-};
+use crate::events::{self, IssueUpdated, LabelCreated, ProjectTransferred};
 use crate::model::{sorted_labels, Membership, NewEvent, Project};
 use crate::store::{IssueFilter, Tx};
 use crate::workspace;
@@ -105,30 +103,23 @@ fn without_outsiders(
             continue;
         }
         events.extend(if agents.contains(&id) {
-            leave(tx, who, now, project, &id)?
+            leave(tx, who, now, project, &id, MOVED)?
         } else {
-            let_go(tx, who, now, project, &id)?
+            let_go(tx, who, now, project, &id, MOVED)?
         });
     }
     Ok(events)
 }
 
-/// The open requests to people who lose the project are closed.
+/// The open requests to people who lose the project are closed. Those whose
+/// asker loses it too are closed already, by `let_go`.
 fn withdrawn(tx: &mut dyn Tx, who: &Who, now: i64, there: &Project) -> Result<Vec<NewEvent>> {
     let mut events = vec![];
     for request in tx.pending_requests(&there.id)? {
-        if member_sees(tx, there, &request.to)? {
+        if member_sees(tx, there, &request.to)? || !member_sees(tx, there, &request.from)? {
             continue;
         }
-        let payload = RequestResolved {
-            id: request.id,
-            outcome: ResolveOutcome::Withdrawn,
-            answer: None,
-            where_: None,
-            reason: Some(MOVED.into()),
-        };
-        let issue = Some(&request.issue_id);
-        events.push(who.event_on(now, events::REQUEST_RESOLVED, issue, &payload)?);
+        events.push(withdrawal(who, now, &request.issue_id, request.id, MOVED)?);
     }
     Ok(events)
 }
@@ -353,6 +344,7 @@ mod tests {
                 events::PROJECT_AGENT_REMOVED,
                 events::ISSUE_RELEASED,
                 events::REQUEST_RESOLVED,
+                events::REQUEST_RESOLVED,
                 events::PROJECT_TRANSFERRED
             ]
         );
@@ -372,7 +364,8 @@ mod tests {
             withdrawal.reason.as_deref(),
             Some("the project moved to another workspace")
         );
-        assert_eq!(request(&team, &asked_ana).state, RequestState::Pending);
+        // Ana could still answer, but Bot would never read it.
+        assert_eq!(request(&team, &asked_ana).state, RequestState::Withdrawn);
     }
 
     #[test]
@@ -676,6 +669,21 @@ mod tests {
             (bo.email.as_deref(), bo.revoked_at),
             (Some("bo@example.com"), None)
         );
+    }
+
+    #[test]
+    fn a_request_is_closed_once_when_who_asked_and_who_is_asked_both_lose_the_project() {
+        let team = Team::new();
+        home(&team);
+        let asked = ask(&team, &team.bot, &team.bo);
+
+        let written = transfer(&team, "TST", HOME).unwrap();
+
+        let closed: Vec<_> = (written.iter())
+            .filter(|e| e.kind == events::REQUEST_RESOLVED)
+            .map(|e| (payload_id(e), e.payload["reason"].clone()))
+            .collect();
+        assert_eq!(closed, [(asked, json!(super::MOVED))]);
     }
 
     #[test]

@@ -25,8 +25,8 @@ use crate::attachments::Attachment;
 use crate::error::{Error, Result};
 use crate::events::{
     self, Delta, IssueReleased, IssueSlice, IssueUpdated, MemberJoined, ProjectAgent,
-    ProjectAgentAccess, WorkspaceMemberAdded, WorkspaceMemberRemoved, WorkspaceSeat,
-    WorkspaceStanding, PROJECT_KINDS,
+    ProjectAgentAccess, RequestResolved, ResolveOutcome, WorkspaceMemberAdded,
+    WorkspaceMemberRemoved, WorkspaceSeat, WorkspaceStanding, PROJECT_KINDS,
 };
 use crate::model::{
     AgentAccess, Code, CodeKind, Command, Comment, Effect, Epic, Event, Issue, IssueFile, IssueId,
@@ -37,7 +37,12 @@ use crate::model::{
 use crate::store::{Hidden, IssueFilter, Tx, Viewer};
 
 #[cfg(test)]
+mod asker;
+#[cfg(test)]
 mod tests;
+
+/// Why a request is withdrawn when who asked can no longer see its project.
+pub(super) const ASKER_GONE: &str = "who asked can no longer see the project";
 
 pub(super) fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Decision> {
     let hidden = tx.hidden_in(Viewer {
@@ -248,23 +253,33 @@ fn absent(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Resu
 }
 
 /// What is left behind by each member who leaves a workspace in this decision:
-/// they come off the projects that list them, and what they were assigned or
-/// had claimed there is free. Their own personal project keeps what is in it,
-/// out of everyone's sight, for when they come back.
+/// they come off the projects that list them, what they were assigned or had
+/// claimed there is free, and what they asked there is withdrawn. Their own
+/// personal project keeps what is in it, out of everyone's sight, for when they
+/// come back: but nothing asked in it goes on waiting.
 fn farewell(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Result<()> {
     let left: Vec<WorkspaceMemberRemoved> = (decision.events.iter())
         .filter(|e| e.kind == events::WORKSPACE_MEMBER_REMOVED)
         .map(|e| serde_json::from_value(e.payload.clone()))
         .collect::<std::result::Result<_, _>>()?;
-    for WorkspaceMemberRemoved { id, member } in left {
-        for project in tx.workspace_projects(&id)? {
-            if project.owner_id.as_ref() == Some(&member) {
-                continue;
-            }
-            let events = if project.agents.contains(&member) {
-                leave(tx, who, now, &project, &member)?
+    for WorkspaceMemberRemoved { id, member } in &left {
+        for project in tx.workspace_projects(id)? {
+            let events = if project.owner_id.as_ref() == Some(member) {
+                let mut events = vec![];
+                for request in tx.pending_requests(&project.id)? {
+                    // Whoever else leaves too is seen to in their own turn.
+                    let theirs = request.from != *member
+                        && left.iter().any(|l| l.id == *id && l.member == request.from);
+                    if !theirs {
+                        let issue = &request.issue_id;
+                        events.push(withdrawal(who, now, issue, request.id, ASKER_GONE)?);
+                    }
+                }
+                events
+            } else if project.agents.contains(member) {
+                leave(tx, who, now, &project, member, ASKER_GONE)?
             } else {
-                let_go(tx, who, now, &project, &member)?
+                let_go(tx, who, now, &project, member, ASKER_GONE)?
             };
             decision.events.extend(events);
         }
@@ -317,7 +332,7 @@ pub(super) fn remove_agent(
         return Ok(Decision::default());
     }
     Ok(Decision {
-        events: leave(tx, who, now, &project, member)?,
+        events: leave(tx, who, now, &project, member, ASKER_GONE)?,
         ..Decision::default()
     })
 }
@@ -400,7 +415,7 @@ fn restrict(
     };
     events.push(who.event(now, events::PROJECT_AGENT_ACCESS, &payload)?);
     for agent in had.iter().filter(|a| !agents.contains(a)) {
-        events.extend(leave(tx, who, now, project, agent)?);
+        events.extend(leave(tx, who, now, project, agent, ASKER_GONE)?);
     }
     Ok(Decision {
         events,
@@ -455,6 +470,7 @@ pub(super) fn leave(
     now: i64,
     project: &Project,
     member: &str,
+    why: &str,
 ) -> Result<Vec<NewEvent>> {
     let payload = ProjectAgent {
         id: project.id.clone(),
@@ -462,18 +478,20 @@ pub(super) fn leave(
         member: member.into(),
     };
     let mut events = vec![who.event(now, events::PROJECT_AGENT_REMOVED, &payload)?];
-    events.extend(let_go(tx, who, now, project, member)?);
+    events.extend(let_go(tx, who, now, project, member, why)?);
     Ok(events)
 }
 
-/// What a member was assigned in a project is unassigned and what they claimed
-/// is released.
+/// What a member was assigned in a project is unassigned, what they claimed is
+/// released and what they asked is withdrawn, for `why`: they could not read
+/// the answer.
 pub(super) fn let_go(
     tx: &mut dyn Tx,
     who: &Who,
     now: i64,
     project: &Project,
     member: &str,
+    why: &str,
 ) -> Result<Vec<NewEvent>> {
     let mut events = vec![];
     let in_project = |filter: IssueFilter| IssueFilter {
@@ -506,7 +524,30 @@ pub(super) fn let_go(
         };
         events.push(who.event_on(now, events::ISSUE_RELEASED, Some(&issue.id()), &released)?);
     }
+    for request in tx.pending_requests(&project.id)? {
+        if request.from == member {
+            events.push(withdrawal(who, now, &request.issue_id, request.id, why)?);
+        }
+    }
     Ok(events)
+}
+
+/// The event that closes a pending request nobody is waiting on any more.
+pub(super) fn withdrawal(
+    who: &Who,
+    now: i64,
+    issue: &IssueId,
+    request: String,
+    why: &str,
+) -> Result<NewEvent> {
+    let payload = RequestResolved {
+        id: request,
+        outcome: ResolveOutcome::Withdrawn,
+        answer: None,
+        where_: None,
+        reason: Some(why.into()),
+    };
+    who.event_on(now, events::REQUEST_RESOLVED, Some(issue), &payload)
 }
 
 /// An agent that is in the project's workspace.
