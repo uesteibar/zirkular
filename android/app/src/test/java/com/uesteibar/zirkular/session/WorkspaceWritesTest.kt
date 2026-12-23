@@ -60,6 +60,50 @@ class WorkspaceWritesTest {
         scope.cancel()
     }
 
+    private fun pictured(slug: String, picture: String) = workspace(slug).dropLast(1) + ""","avatar_image":"$picture"}"""
+
+    @Test
+    fun `a picture set on a workspace is kept, offline too, and removing it sends null`() = runBlocking {
+        connect(workspace("work"), workspace("home"))
+        val before = server.requestCount
+        reply(200, """{"workspace":${pictured("work", PICTURE)},"events":[]}""")
+        reply(200, me(pictured("work", PICTURE), workspace("home")))
+
+        writes.setPicture(open!!, PICTURE)
+
+        repeat(before) { server.takeRequest() }
+        val set = server.takeRequest()
+        assertEquals("PATCH /api/workspaces/work", "${set.method} ${set.url.encodedPath}")
+        assertEquals("""{"avatar_image":"$PICTURE"}""", set.body?.utf8())
+        // What a phone with no network reads at its next start.
+        assertEquals(PICTURE, store.load()?.workspace?.avatarImage)
+
+        server.takeRequest()
+        reply(200, """{"workspace":${workspace("work")},"events":[]}""")
+        reply(200, me(workspace("work"), workspace("home")))
+
+        writes.setPicture(open!!, null)
+
+        assertEquals("""{"avatar_image":null}""", server.takeRequest().body?.utf8())
+        assertNull(open?.avatarImage)
+    }
+
+    @Test
+    fun `an undo after a rename elsewhere reaches the workspace at its new address`() = runBlocking {
+        connect(workspace("work"))
+        val asItWas = open!!
+        reply(200, me("""{"id":"w_work","slug":"job","name":"Job","role":"owner"}"""))
+        sessions.refresh()
+        val before = server.requestCount
+        reply(200, """{"workspace":{"id":"w_work","slug":"job","name":"Job"},"events":[]}""")
+        reply(200, me("""{"id":"w_work","slug":"job","name":"Job","role":"owner"}"""))
+
+        writes.setPicture(asItWas, PICTURE)
+
+        repeat(before) { server.takeRequest() }
+        assertEquals("/api/workspaces/job", server.takeRequest().url.encodedPath)
+    }
+
     @Test
     fun `a workspace just created is the one that opens`() = runBlocking {
         connect(workspace("work"))
@@ -177,5 +221,6 @@ class WorkspaceWritesTest {
     private companion object {
         const val DELETED_AT = 1_000_000L
         const val TEN_MINUTES = 600_000L
+        const val PICTURE = "data:image/png;base64,AAAA"
     }
 }

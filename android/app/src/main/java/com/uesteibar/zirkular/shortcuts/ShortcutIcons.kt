@@ -3,15 +3,20 @@ package com.uesteibar.zirkular.shortcuts
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.Icon
 import androidx.annotation.ColorRes
+import androidx.compose.ui.graphics.asAndroidBitmap
 import com.uesteibar.zirkular.R
+import com.uesteibar.zirkular.ui.icons.decodeAvatarBitmap
 import com.uesteibar.zirkular.ui.workspaces.WORKSPACE_SHADES
 
 // An adaptive icon is 108 dp, of which the launcher's mask leaves at least the 66 dp in the middle.
 private const val ICON_DP = 108f
+private const val SHOWN_DP = 72f
 private const val LETTER_DP = 38f
 private const val PLUS_ARM_DP = 13f
 private const val PLUS_STROKE_DP = 4f
@@ -27,7 +32,13 @@ fun ShortcutIcon.draw(context: Context): Icon {
     val middle = size / 2f
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     when (this) {
-        is ShortcutIcon.Chip -> {
+        is ShortcutIcon.Chip -> picture?.let(::decodeAvatarBitmap)?.let {
+            // White behind a transparent picture. It fills the 72 dp the launcher shows, not the whole icon.
+            canvas.drawColor(Color.WHITE)
+            val half = SHOWN_DP * density / 2f
+            val shown = RectF(middle - half, middle - half, middle + half, middle + half)
+            canvas.drawBitmap(it.asAndroidBitmap(), null, shown, Paint(Paint.FILTER_BITMAP_FLAG))
+        } ?: run {
             canvas.drawColor(context.getColor(shade(at)))
             paint.color = context.getColor(R.color.shortcut_letter)
             paint.typeface = context.resources.getFont(R.font.geist)

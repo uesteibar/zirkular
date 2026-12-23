@@ -3,6 +3,7 @@ package com.uesteibar.zirkular.api
 import com.uesteibar.zirkular.connect.PLATFORM
 import com.uesteibar.zirkular.replica.MoveBody
 import com.uesteibar.zirkular.replica.Snapshot
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -369,6 +370,15 @@ class ZirkularApi(
             "$WORKSPACES/${pathPart(workspace)}",
             WorkspaceBody(name, slug),
             WorkspaceBody.serializer(),
+            ChangedWorkspace.serializer(),
+        ).workspace
+
+    /** Gives a workspace a picture, a `data:` URI; null takes it away, so it is sent as null and not left out. */
+    suspend fun setWorkspacePicture(credentials: Credentials, workspace: String, picture: String?): Workspace =
+        patchJsonSignedIn(
+            credentials.account,
+            "$WORKSPACES/${pathPart(workspace)}",
+            JsonObject(mapOf("avatar_image" to JsonPrimitive(picture))),
             ChangedWorkspace.serializer(),
         ).workspace
 

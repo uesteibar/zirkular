@@ -16,8 +16,8 @@ private const val NEW_ISSUE_LABEL = "New issue"
 data class AppShortcut(val id: String, val label: String, val link: AppLink, val icon: ShortcutIcon)
 
 sealed interface ShortcutIcon {
-    /** A workspace's [initial] on its grey; [at] is its place in the member's list, as on its chip. */
-    data class Chip(val initial: String, val at: Int) : ShortcutIcon
+    /** A workspace's chip: its [picture], or its [initial] on the grey of its place [at] in the member's list. */
+    data class Chip(val initial: String, val at: Int, val picture: String? = null) : ShortcutIcon
     data object Plus : ShortcutIcon
 }
 
@@ -38,5 +38,5 @@ private fun shortcut(workspace: Workspace, at: Int) = AppShortcut(
     id = workspace.id,
     label = workspace.name,
     link = AppLink(workspace.slug, LinkTarget.Workspace),
-    icon = ShortcutIcon.Chip(workspaceInitial(workspace.name), at),
+    icon = ShortcutIcon.Chip(workspaceInitial(workspace.name), at, workspace.avatarImage),
 )

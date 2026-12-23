@@ -32,6 +32,20 @@ class WorkspaceActions(
     suspend fun save(workspace: Workspace, name: String, slug: String): String? =
         writes.update(workspace.slug, name, slug).refusal() ?: said("Workspace saved")
 
+    /** Sets the picture, or removes it with null, and says so; a removal has an Undo. */
+    suspend fun setPicture(workspace: Workspace, picture: String?) {
+        val refusal = writes.setPicture(workspace, picture).refusal()
+        val removed = workspace.avatarImage.takeIf { picture == null }
+        when {
+            refusal != null -> carry.toasts.show(refusal)
+            picture != null -> carry.toasts.show("Picture updated")
+            removed == null -> carry.toasts.show("Picture removed")
+            else -> carry.toasts.showUndo("Picture removed") {
+                carry.writeScope.launch { writes.setPicture(workspace, removed).refusal()?.let(carry.toasts::show) }
+            }
+        }
+    }
+
     suspend fun setRole(workspace: Workspace, member: Member, role: String): String? =
         writes.setRole(workspace.slug, member.id, role).refusal()
 

@@ -61,6 +61,8 @@ data class Workspace(
     val role: String = WorkspaceRole.MEMBER,
     /** The member ids of its owners; everyone else in it is a plain member. */
     val owners: List<String> = emptyList(),
+    /** Its picture, a `data:` URI; null shows the first letter of its name. */
+    @SerialName("avatar_image") val avatarImage: String? = null,
 ) {
     val isOwned: Boolean get() = role == WorkspaceRole.OWNER
 

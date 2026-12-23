@@ -630,6 +630,7 @@ fun Shell(
                     composable(WORKSPACE_SETTINGS_ROUTE) {
                         WorkspaceSettingsScreen(
                             workspace = session.workspace ?: return@composable,
+                            workspaces = session.workspaces,
                             host = ServerUrl.display(session.server),
                             meId = session.member.id,
                             replica = replica,

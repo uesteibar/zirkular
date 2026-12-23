@@ -22,6 +22,15 @@ class WorkspaceWrites(private val sessions: SessionRepository, private val now: 
     suspend fun update(workspace: String, name: String, slug: String): WriteResult<Workspace> =
         write { updateWorkspace(it, workspace, name, slug) }.then { sessions.refresh() }
 
+    /**
+     * Sets or, with null, removes the picture. The address is looked up by id, so that an Undo
+     * still reaches a workspace renamed since.
+     */
+    suspend fun setPicture(workspace: Workspace, picture: String?): WriteResult<Workspace> {
+        val slug = sessions.session()?.workspaces?.find { it.id == workspace.id }?.slug ?: workspace.slug
+        return write { setWorkspacePicture(it, slug, picture) }.then { sessions.refresh() }
+    }
+
     /** The server can still [restore] it for a while: see [StoredSession.restorable]. */
     suspend fun delete(workspace: Workspace): WriteResult<Unit> =
         write { deleteWorkspace(it, workspace.slug) }.then {

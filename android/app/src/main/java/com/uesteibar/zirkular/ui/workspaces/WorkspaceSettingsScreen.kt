@@ -49,6 +49,7 @@ import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.members.PictureSheet
 import com.uesteibar.zirkular.ui.members.PillActionButton
 import com.uesteibar.zirkular.ui.members.ZoneBlock
 import com.uesteibar.zirkular.ui.shell.pillContentPadding
@@ -70,6 +71,7 @@ private const val ONLY_OWNER = "The only owner"
 @Composable
 fun WorkspaceSettingsScreen(
     workspace: Workspace,
+    workspaces: List<Workspace>,
     host: String,
     meId: String,
     replica: ReplicaStore,
@@ -90,6 +92,10 @@ fun WorkspaceSettingsScreen(
     var addressFirst by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Member?>(null) }
+    var picturing by remember { mutableStateOf(false) }
+    var savingPicture by remember { mutableStateOf(false) }
+    // The chip keeps the grey of its place in the member's list, as in the menu.
+    val at = workspaces.indexOfFirst { it.id == workspace.id }
     val humans = activeMembers(state.view, Member.KIND_HUMAN)
     val members = humans + activeMembers(state.view, Member.KIND_AGENT)
 
@@ -119,6 +125,16 @@ fun WorkspaceSettingsScreen(
                     addressFirst = address
                     editing = true
                 }.takeIf { canChange }
+                ZkRow(
+                    "Picture",
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            WorkspaceChip(workspace, at, Modifier.alpha(if (savingPicture) DISABLED_ALPHA else 1f), size = 28.dp)
+                            if (canChange) ZkIcon(ZkIcons.ChevronRight, tint = Zk.colors.t4, size = 16.dp)
+                        }
+                    },
+                    onClick = { picturing = true }.takeIf { canChange && !savingPicture },
+                )
                 ZkRow("Name", trailing = { Setting(workspace.name, canChange) }, onClick = edit(address = false))
                 ZkRow("Address", trailing = { Setting("$host/${workspace.slug}", canChange) }, onClick = edit(address = true))
                 if (workspace.isOwned) {
@@ -154,6 +170,30 @@ fun WorkspaceSettingsScreen(
         }
     }
 
+    fun save(picture: String?) {
+        savingPicture = true
+        writeScope.launch {
+            actions.setPicture(workspace, picture)
+            savingPicture = false
+        }
+    }
+    PictureSheet(
+        visible = picturing,
+        title = "Workspace picture",
+        line = if (workspace.avatarImage != null) {
+            "Everyone in the workspace sees this picture."
+        } else {
+            "Without a picture, it shows its first letter."
+        },
+        hasPicture = workspace.avatarImage != null,
+        busy = savingPicture,
+        writeRefusedReason = writeRefused,
+        onDismiss = { picturing = false },
+        onImageEncoded = { save(it) },
+        onRemove = { save(null) },
+    ) {
+        WorkspaceChip(workspace, at, size = 76.dp)
+    }
     RoleSheet(
         member = picking,
         meId = meId,

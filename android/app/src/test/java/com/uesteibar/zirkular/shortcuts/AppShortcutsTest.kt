@@ -56,6 +56,15 @@ class AppShortcutsTest {
     }
 
     @Test
+    fun `a workspace with a picture has it on its shortcut in place of its letter`() {
+        val pictured = workspaces("home", "work").map { if (it.slug == "work") it.copy(avatarImage = "data:image/png;base64,AAAA") else it }
+
+        val icons = appShortcuts(session(pictured, "work")).map { (it.icon as? ShortcutIcon.Chip)?.picture }
+
+        assertEquals(listOf("data:image/png;base64,AAAA", null, null), icons)
+    }
+
+    @Test
     fun `nobody signed in, or no workspace known yet, has none`() {
         assertEquals(emptyList<AppShortcut>(), appShortcuts(null))
         assertEquals(emptyList<AppShortcut>(), appShortcuts(session(emptyList())))

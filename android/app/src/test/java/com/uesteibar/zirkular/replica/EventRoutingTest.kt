@@ -68,6 +68,15 @@ class EventRoutingTest {
     }
 
     @Test
+    fun `a new picture, of the open workspace or another, asks again what the member's workspaces are`() {
+        for (slug in listOf("home", "work")) {
+            val pictured = ev(Kind.WORKSPACE_UPDATED, slug, """{"id":"w_$slug","avatar_image":{"to":"data:image/png;base64,AAAA"}}""")
+
+            assertTrue(slug, route(listOf(pictured), place).accountChanged)
+        }
+    }
+
+    @Test
     fun `an event from a workspace the phone has not heard of asks again where the member is, and reloads`() {
         // The log is read with today's slugs, so a rename made while the phone was away shows first as a stranger.
         val routed = route(listOf(ev(Kind.LABEL_CREATED, "house", """{"name":"a"}""")), place)

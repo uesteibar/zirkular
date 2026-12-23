@@ -31,7 +31,7 @@ internal fun WorkspaceRow(workspace: Workspace, at: Int, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WorkspaceChip(workspace.name, at, size = 28.dp)
+        WorkspaceChip(workspace, at, size = 28.dp)
         ZkText(workspace.name, Modifier.weight(1f))
         ZkText(roleLabel(workspace.role), style = Zk.type.secondary, color = Zk.colors.t3)
     }

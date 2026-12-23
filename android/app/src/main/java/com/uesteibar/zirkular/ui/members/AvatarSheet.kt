@@ -56,6 +56,36 @@ internal fun AvatarSheet(
     onImageEncoded: (String) -> Unit,
     onRemove: () -> Unit,
 ) {
+    val hasPicture = !member.avatarImage.isNullOrBlank()
+    PictureSheet(
+        visible = visible,
+        title = "Your picture",
+        line = if (hasPicture) "Everyone sees this picture." else "Without a picture, people see your initials.",
+        hasPicture = hasPicture,
+        busy = busy,
+        writeRefusedReason = writeRefusedReason,
+        onDismiss = onDismiss,
+        onImageEncoded = onImageEncoded,
+        onRemove = onRemove,
+    ) {
+        ZkAvatar(member, size = 76.dp)
+    }
+}
+
+/** The sheet that sets a picture, a member's or a workspace's: [preview] is what it looks like now, [line] what it says of it. */
+@Composable
+internal fun PictureSheet(
+    visible: Boolean,
+    title: String,
+    line: String,
+    hasPicture: Boolean,
+    busy: Boolean,
+    writeRefusedReason: String?,
+    onDismiss: () -> Unit,
+    onImageEncoded: (String) -> Unit,
+    onRemove: () -> Unit,
+    preview: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var encoding by remember { mutableStateOf(false) }
@@ -113,7 +143,7 @@ internal fun AvatarSheet(
 
     MemberBottomSheet(
         visible = visible,
-        title = "Your picture",
+        title = title,
         onDismiss = onDismiss,
     ) {
         Column(
@@ -121,15 +151,11 @@ internal fun AvatarSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.alpha(if (busy || encoding) 0.45f else 1f)) {
-                ZkAvatar(member, size = 76.dp)
+                preview()
             }
             Spacer(Modifier.height(10.dp))
             ZkText(
-                text = if (!member.avatarImage.isNullOrBlank()) {
-                    "Everyone sees this picture."
-                } else {
-                    "Without a picture, people see your initials."
-                },
+                text = line,
                 style = Zk.type.secondary,
                 color = Zk.colors.t3,
             )
@@ -173,7 +199,7 @@ internal fun AvatarSheet(
                 }
             },
         )
-        if (!member.avatarImage.isNullOrBlank()) {
+        if (hasPicture) {
             AvatarSheetOption(
                 icon = ZkIcons.Trash2,
                 label = "Remove picture",

@@ -27,7 +27,7 @@ fun WorkspaceMenu(
     workspaces.forEachIndexed { at, workspace ->
         ZkMenuRow(
             label = workspace.name,
-            leading = { WorkspaceChip(workspace.name, at) },
+            leading = { WorkspaceChip(workspace, at) },
             onClick = { onOpen(workspace) }.takeIf { severalToPick },
             checked = severalToPick && workspace.id == open?.id,
             news = others.firstOrNull { it.slug == workspace.slug }?.count ?: 0,
