@@ -1,0 +1,94 @@
+/**
+ * The desktop app's window. An app that offers it leaves its title bar to the page:
+ * the page draws the bar, and the window moves by it. Page and app are released
+ * apart, so an app that does not offer it leaves the page as it is in a browser.
+ */
+import type { MouseEvent, PointerEvent } from 'react'
+import { create } from 'zustand'
+import { invoker } from '../push/desktop'
+
+/** What the app sets before any script of the page. Matches desktop/src. */
+type Offer = { topBar?: number; os: Os; fullscreen: boolean }
+type Os = 'mac' | 'linux'
+
+export type AppWindow = {
+  /** `null` outside an app that says it. */
+  os: Os | null
+  /** The page's bar is the window's title bar. */
+  topBar: boolean
+  fullscreen: boolean
+}
+
+/** The window went into full screen or out of it. */
+export const FULLSCREEN_EVENT = 'zirkular:fullscreen'
+
+const COMMAND = { useTopBar: 'use_top_bar', move: 'move_window', zoom: 'zoom_window', changeServer: 'change_server' } as const
+
+/** The Mac's window buttons lie over the page: app.css keeps their place free. */
+const BUTTONS_CLASS = 'win-buttons'
+/** Less than this is a click by an unsteady hand. */
+const DRAG_PX = 3
+const CONTROLS = 'button, a, input'
+
+const offer = () => (window as Window & { __ZIRKULAR_APP__?: Offer }).__ZIRKULAR_APP__
+
+export const useAppWindow = create<AppWindow>(() => ({ os: null, topBar: false, fullscreen: false }))
+
+/** Whether the keys here are a Mac's: ⌘ where others have Ctrl. */
+export function onMac(): boolean {
+  const { os } = useAppWindow.getState()
+  return os ? os === 'mac' : /Mac/.test(navigator.userAgent)
+}
+
+function run(command: string): Promise<unknown> {
+  const invoke = invoker()
+  return invoke ? invoke(command) : Promise.reject(new Error('This is not the desktop app'))
+}
+
+/** What the app refuses changes nothing in the page. */
+const tryTo = (command: string) => void run(command).catch(() => {})
+
+/** Before the first frame, so that nothing is drawn under the window buttons. */
+export function startAppWindow(): () => void {
+  const app = offer()
+  if (!app) return () => {}
+  const unfollow = useAppWindow.subscribe(({ os, topBar, fullscreen }) =>
+    document.documentElement.classList.toggle(BUTTONS_CLASS, os === 'mac' && topBar && !fullscreen),
+  )
+  useAppWindow.setState({ os: app.os, topBar: Boolean(app.topBar), fullscreen: app.fullscreen })
+  if (app.topBar) void run(COMMAND.useTopBar).catch(() => useAppWindow.setState({ topBar: false }))
+
+  const turn = (e: Event) => useAppWindow.setState({ fullscreen: (e as CustomEvent<boolean>).detail })
+  window.addEventListener(FULLSCREEN_EVENT, turn)
+  return () => {
+    unfollow()
+    window.removeEventListener(FULLSCREEN_EVENT, turn)
+    document.documentElement.classList.remove(BUTTONS_CLASS)
+  }
+}
+
+export const changeServer = () => tryTo(COMMAND.changeServer)
+
+const holdsWindow = (e: MouseEvent) =>
+  e.button === 0 && useAppWindow.getState().topBar && !(e.target as Element).closest(CONTROLS)
+
+/** For a part of the page that stands where the title bar was: its empty places move the window. */
+export const windowHandle = {
+  onPointerDown(e: PointerEvent) {
+    if (!holdsWindow(e)) return
+    const { clientX, clientY } = e
+    const done = new AbortController()
+    const { signal } = done
+    const move = (at: globalThis.PointerEvent) => {
+      if (Math.hypot(at.clientX - clientX, at.clientY - clientY) < DRAG_PX) return
+      done.abort()
+      tryTo(COMMAND.move)
+    }
+    window.addEventListener('pointermove', move, { signal })
+    window.addEventListener('pointerup', () => done.abort(), { signal })
+    window.addEventListener('pointercancel', () => done.abort(), { signal })
+  },
+  onDoubleClick(e: MouseEvent) {
+    if (holdsWindow(e)) tryTo(COMMAND.zoom)
+  },
+}

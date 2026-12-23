@@ -30,7 +30,7 @@ type StreamMessage =
   | ({ type: 'show'; newest?: { actor_id?: string } } & Named)
   | ({ type: 'clear' } & Named)
 
-const invoker = (): Invoke | undefined =>
+export const invoker = (): Invoke | undefined =>
   typeof window === 'undefined' ? undefined : (window as Window & { __TAURI_INTERNALS__?: { invoke: Invoke } }).__TAURI_INTERNALS__?.invoke
 
 export const inDesktopApp = (): boolean => invoker() !== undefined
