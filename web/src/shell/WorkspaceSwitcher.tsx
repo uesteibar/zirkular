@@ -1,15 +1,15 @@
+import type { Workspace } from '../api'
 import { Icon } from '../ui/icons'
-import { openMenu, type MenuItem } from '../ui/menu'
+import { openMenu, type MenuConfig, type MenuItem } from '../ui/menu'
 import { useUi } from '../ui/state'
 import { goTo } from './navigator'
 import { ROLE_NAMES } from './roles'
 import { path, samePageIn } from './routes'
-import { elsewhere, useElsewhere, useWaiting } from './waiting'
+import { elsewhere, useWaiting } from './waiting'
 import { WorkspaceChip } from './WorkspaceChip'
-import { useWorkspace, useWorkspaces, workspaceNow } from './workspaces'
+import { inColumn, useWorkspace, useWorkspaces, workspaceNow } from './workspaces'
 
 const TITLE = 'Workspaces'
-const NEWS = 'New in another workspace'
 const SETTINGS = 'settings'
 const MEMBERS = 'members'
 const INVITE = 'invite'
@@ -24,8 +24,8 @@ export const settingsItem = (label: string): MenuItem => ({ id: SETTINGS, label,
 export const membersItem = (): MenuItem => ({ id: MEMBERS, label: 'Members', lead: icon('users') })
 export const createWorkspaceItem = (): MenuItem => ({ id: CREATE, label: 'Create a workspace', lead: icon('plus') })
 
-const actionItems = (name: string): MenuItem[] => [
-  { ...settingsItem('Workspace settings'), group: name, divided: true },
+const actionItems = (name: string, divided: boolean): MenuItem[] => [
+  { ...settingsItem('Workspace settings'), group: name, divided },
   membersItem(),
   { id: INVITE, label: 'Invite a human', lead: icon('plus') },
   { id: CONNECT, label: 'Connect an agent', lead: icon('plug') },
@@ -56,44 +56,54 @@ export function workspaceRows(): MenuItem[] {
   }))
 }
 
-/** A workspace opens on the kind of page I am on; any other row does what it says. */
-export function pickWorkspaceItem(id: string) {
-  const { list, open } = useWorkspaces.getState()
-  const to = list.find((w) => w.id === id)
-  if (!to) act(id)
-  else if (id !== open) goTo(samePageIn(to.slug, window.location.pathname))
+/** Opens it on the kind of page I am on. */
+export function switchTo(to: Workspace) {
+  if (to.id !== useWorkspaces.getState().open) goTo(samePageIn(to.slug, window.location.pathname))
 }
 
-/** My workspaces, what can be done in the one on screen, and a new one. */
-export function openSwitcher(anchor: Element) {
+/** The one at this place in the list, from 0, if there is one. */
+export function openWorkspaceAt(place: number) {
+  const to = useWorkspaces.getState().list[place]
+  if (to) switchTo(to)
+}
+
+/** A workspace opens; any other row does what it says. */
+export function pickWorkspaceItem(id: string) {
+  const to = useWorkspaces.getState().list.find((w) => w.id === id)
+  if (to) switchTo(to)
+  else act(id)
+}
+
+/** What can be done in the workspace on screen, and a new one. Without a column it starts with the only one I have. */
+export function openSwitcher(anchor: Element, place?: Pick<MenuConfig, 'beside'>) {
   const itemsNow = (): MenuItem[] => {
     const here = workspaceNow()
-    return [...workspaceRows(), ...(here ? actionItems(here.name) : []), { ...createWorkspaceItem(), divided: true }]
+    const rows = inColumn(useWorkspaces.getState().list) ? [] : workspaceRows()
+    return [...rows, ...(here ? actionItems(here.name, rows.length > 0) : []), { ...createWorkspaceItem(), divided: true }]
   }
   openMenu(anchor, {
+    ...place,
     sig: 'workspace',
     kind: 'pick',
     title: TITLE,
     search: false,
     items: itemsNow(),
     itemsNow,
-    onItemsChange: useWaiting.subscribe,
     selected: () => [useWorkspaces.getState().open ?? ''],
     startOnSelected: true,
     onPick: pickWorkspaceItem,
   })
 }
 
-/** The workspace on screen, over the sidebar. Closed, it says that another one has something new; its menu says which one and how much. */
+/** The workspace on screen, over the sidebar. Its chip is in the column when there is one. */
 export function WorkspaceButton() {
   const workspace = useWorkspace()
-  const news = useElsewhere().length > 0
+  const column = useWorkspaces((s) => inColumn(s.list))
   if (!workspace) return null
   return (
     <button className="ws-btn" aria-haspopup="menu" onClick={(e) => openSwitcher(e.currentTarget)}>
-      <WorkspaceChip workspace={workspace} />
+      {!column && <WorkspaceChip workspace={workspace} />}
       <span className="ws-name">{workspace.name}</span>
-      {news && <i className="ws-dot" title={NEWS} role="img" aria-label={NEWS} />}
       <Icon name="chevron-down" size="sm" className="ws-caret" />
     </button>
   )

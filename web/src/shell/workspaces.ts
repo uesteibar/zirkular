@@ -72,6 +72,9 @@ export function slugNow(slug: string): string {
   return list.find((w) => w.id === former[slug])?.slug ?? slug
 }
 
+/** They stand in a column of their own, above a phone's width, when there is one to go to. */
+export const inColumn = (list: readonly Workspace[]) => list.length > 1
+
 const openOf = (s: WorkspacesStore) => s.list.find((w) => w.id === s.open)
 
 /** The workspace on screen. */

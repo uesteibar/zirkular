@@ -49,6 +49,22 @@ describe('the menu of the More tab', () => {
     expect(rows([home, lab])).toEqual(['home', 'lab 2', 'home settings', 'Create a workspace', '—', 'Members', 'Profile'])
   })
 
+  it('draws again with the new count when something arrives in another workspace, until it closes', () => {
+    useWorkspaces.setState({ list: [home, lab], open: home.id })
+    openMore(anchor)
+    const menu = useMenu.getState().menu!
+    const drawn: (number | undefined)[] = []
+    const draw = () => drawn.push(filterItems(menu, '').find((x) => x.id === lab.id)?.count)
+    draw()
+    const stop = menu.onItemsChange?.(draw)
+    useWaiting.setState({ rows: [row('lab', 2)] })
+    expect(drawn).toEqual([undefined, 2])
+
+    stop?.()
+    useWaiting.setState({ rows: [row('lab', 3)] })
+    expect(drawn).toHaveLength(2)
+  })
+
   it('has no list of workspaces when I am in one', () => {
     expect(rows([home])).toEqual(['home settings', 'Create a workspace', '—', 'Members', 'Profile'])
   })

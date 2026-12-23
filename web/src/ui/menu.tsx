@@ -38,6 +38,8 @@ export type MenuConfig = {
   title: string
   items: MenuItem[]
   selected: () => string[]
+  /** Opens to the right of its anchor instead of under it. */
+  beside?: boolean
   multi?: boolean
   search?: boolean
   /** On a phone the search field waits for a tap: its keyboard would cover the rows. */
@@ -76,6 +78,8 @@ export const useMenu = create<MenuStore>(() => ({ menu: null, lastClosed: null }
 
 /** The vertical padding of `.menu-list`. */
 const LIST_PAD_PX = 4
+/** The room between an anchor and the menu beside it. */
+const BESIDE_GAP_PX = 12
 const REOPEN_GUARD_MS = 250
 /** Where typing `@` opens the mention menu: a press there only closes it, and the caret stays. */
 const MENTION_HOSTS = '.ed-desc, .ed-comment'
@@ -169,6 +173,10 @@ function MenuView({ menu }: { menu: OpenMenu }) {
     if (sheet || !ref.current) return
     const { offsetWidth: w, offsetHeight: h } = ref.current
     const r = menu.anchor
+    if (menu.beside) {
+      setPos({ left: r.right + BESIDE_GAP_PX, top: Math.max(8, Math.min(r.top, window.innerHeight - h - 8)), bottom: 0, up: false })
+      return
+    }
     const left = menu.kind === 'mention' ? Math.min(Math.max(8, r.left), window.innerWidth - w - 8) : popoverLeft(r, w, boundsFor(r))
     let top = r.bottom + 6
     let up = false

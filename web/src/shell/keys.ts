@@ -12,6 +12,8 @@ import { isCopyLinkChord } from './copyLinkChord'
 import { openIssueMenu, type IssueMenuKind } from './issueMenus'
 import { isAt, issueAt, path, projectAt, ROUTE } from './routes'
 import { requestNewIssue } from './Topbar'
+import { chordPlace, placeOf } from './workspaceKeys'
+import { openWorkspaceAt } from './WorkspaceSwitcher'
 
 const GO_WINDOW_MS = 900
 const TOGGLE_SIDEBAR_KEY = '['
@@ -19,6 +21,8 @@ const PROPERTY_KEYS: Record<string, IssueMenuKind> = { s: 'status', a: 'assignee
 const TYPING = /^(input|textarea|select)$/i
 const SELECTED = 'sel'
 const HOVERABLE = '.row[data-key], .kcard[data-key]'
+/** An open dialog may hold what someone typed. The finder holds nothing. */
+const DIALOG = '[aria-modal="true"]:not(.palette)'
 
 /** Pages that handle their own keys, Esc included. */
 const OWN_KEYS = [ROUTE.decisions, ROUTE.inbox]
@@ -58,6 +62,12 @@ export function useGlobalKeys() {
         if (!e.repeat) void copyPageLink()
         return
       }
+      const place = chordPlace(e)
+      if (place !== null) {
+        e.preventDefault()
+        if (!e.repeat && !document.querySelector(DIALOG)) openWorkspaceAt(place)
+        return
+      }
       if (ui.palette || ui.connect || ui.newIssue || useMenu.getState().menu) return
       const project = projectAt(here.current)
       if (mod && e.key.toLowerCase() === 'b' && project) {
@@ -84,6 +94,13 @@ export function useGlobalKeys() {
         if (e.key === 'i') void navigate(path.inbox())
         if (e.key === 'p') void navigate(path.pulse)
         if (e.key === 'm') void navigate(path.my)
+        const place = placeOf(e.key)
+        if (place !== null) {
+          // Decisions and the Inbox listen on the window: a digit there answers the request on the page.
+          e.stopPropagation()
+          e.preventDefault()
+          openWorkspaceAt(place)
+        }
         return
       }
       if (e.key === 'g') {
