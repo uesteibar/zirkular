@@ -102,10 +102,8 @@ fun SearchScreen(
     recentStore: RecentItemsStore,
     context: SearchContext,
     onClose: () -> Unit,
-    onGoInbox: () -> Unit,
-    onGoMyIssues: () -> Unit,
-    onGoProjects: () -> Unit,
-    onGoMembers: () -> Unit,
+    /** Opens the page of a command in the Go to group. */
+    onGo: (SearchCommand) -> Unit,
     onOpenIssue: (String) -> Unit,
     onOpenProject: (String) -> Unit,
     onOpenEpic: (projectId: String, epicId: String) -> Unit,
@@ -141,11 +139,11 @@ fun SearchScreen(
 
     fun runCommand(cmd: SearchCommand) {
         if (cmd.requiresWrite && !canWrite) return
+        if (cmd.group == SearchCommandGroup.GoTo) {
+            onGo(cmd)
+            return
+        }
         when (cmd.id) {
-            SearchCommandId.GoInbox -> onGoInbox()
-            SearchCommandId.GoMyIssues -> onGoMyIssues()
-            SearchCommandId.GoProjects -> onGoProjects()
-            SearchCommandId.GoMembers -> onGoMembers()
             SearchCommandId.CreateIssue -> onCreateIssue()
             SearchCommandId.CreateProject -> newProjectOpen = true
             SearchCommandId.CreateEpic -> effectiveProjectId?.let { newEpicProjectId = it }
@@ -156,6 +154,8 @@ fun SearchScreen(
             SearchCommandId.EditTitle -> context.openIssueKey?.let { editingTitleKey = it }
             SearchCommandId.AddSubIssue -> context.openIssueKey?.let { addingSubIssueKey = it }
             SearchCommandId.DeleteIssue -> context.openIssueKey?.let { confirmingDeleteKey = it }
+            // The Go to group, handled above.
+            else -> Unit
         }
     }
 
@@ -546,9 +546,19 @@ private fun wireStatus(status: String): IssueStatus =
 
 private fun commandIcon(id: SearchCommandId): ImageVector = when (id) {
     SearchCommandId.GoInbox -> ZkIcons.Inbox
+    SearchCommandId.GoPulse -> ZkIcons.Activity
     SearchCommandId.GoMyIssues -> ZkIcons.UserRound
+    SearchCommandId.GoDaily -> ZkIcons.Calendar
     SearchCommandId.GoProjects -> ZkIcons.Box
+    SearchCommandId.GoAllProjects -> ZkIcons.LayoutGrid
     SearchCommandId.GoMembers -> ZkIcons.Users
+    SearchCommandId.GoProfile -> ZkIcons.UserRound
+    SearchCommandId.GoWorkspaceSettings -> ZkIcons.Settings
+    SearchCommandId.GoNotificationSettings -> ZkIcons.Settings
+    SearchCommandId.GoDeviceSettings -> ZkIcons.Smartphone
+    SearchCommandId.GoMembersAndRoles -> ZkIcons.Users
+    SearchCommandId.GoRecurring -> ZkIcons.Repeat
+    SearchCommandId.GoArchivedEpics -> ZkIcons.Archive
     SearchCommandId.CreateIssue -> ZkIcons.Plus
     SearchCommandId.CreateProject -> ZkIcons.Plus
     SearchCommandId.CreateEpic -> ZkIcons.Layers

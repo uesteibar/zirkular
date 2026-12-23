@@ -23,9 +23,19 @@ const val RECENT_ITEMS_LIMIT = 8
 
 enum class SearchCommandId {
     GoInbox,
+    GoPulse,
     GoMyIssues,
+    GoDaily,
     GoProjects,
+    GoAllProjects,
     GoMembers,
+    GoProfile,
+    GoWorkspaceSettings,
+    GoNotificationSettings,
+    GoDeviceSettings,
+    GoMembersAndRoles,
+    GoRecurring,
+    GoArchivedEpics,
     CreateIssue,
     CreateProject,
     CreateEpic,
@@ -48,6 +58,10 @@ data class SearchCommand(
     val matchText: String,
     val requiresWrite: Boolean = false,
     val destructive: Boolean = false,
+    /** Listed only once something is typed. */
+    val searchOnly: Boolean = false,
+    /** The project whose page this leads to. */
+    val projectId: String? = null,
 )
 
 /** Where Search was opened from, driving contextual commands. */
@@ -73,11 +87,33 @@ data class SearchOutput(
             members.isEmpty()
 }
 
-private val GO_TO_COMMANDS = listOf(
-    SearchCommand(SearchCommandId.GoInbox, SearchCommandGroup.GoTo, "Inbox", "Go to Inbox"),
-    SearchCommand(SearchCommandId.GoMyIssues, SearchCommandGroup.GoTo, "My issues", "Go to My issues"),
-    SearchCommand(SearchCommandId.GoProjects, SearchCommandGroup.GoTo, "Projects", "Go to Projects"),
-    SearchCommand(SearchCommandId.GoMembers, SearchCommandGroup.GoTo, "Members", "Go to Members"),
+private fun goTo(
+    id: SearchCommandId,
+    label: String,
+    searchOnly: Boolean = false,
+    matchText: String = "Go to $label",
+    projectId: String? = null,
+) = SearchCommand(id, SearchCommandGroup.GoTo, label, matchText, searchOnly = searchOnly, projectId = projectId)
+
+private val PAGE_COMMANDS = listOf(
+    // One Inbox holds what the web splits into Decisions and Mentions.
+    goTo(SearchCommandId.GoInbox, "Inbox", matchText = "Go to Inbox, Go to Decisions, Go to Mentions"),
+    goTo(SearchCommandId.GoPulse, "Pulse"),
+    goTo(SearchCommandId.GoMyIssues, "My issues"),
+    goTo(SearchCommandId.GoDaily, "Daily", searchOnly = true),
+    goTo(SearchCommandId.GoProjects, "Projects"),
+    goTo(SearchCommandId.GoAllProjects, "All projects"),
+    goTo(SearchCommandId.GoMembers, "Members"),
+    goTo(SearchCommandId.GoProfile, "Profile", searchOnly = true),
+    goTo(SearchCommandId.GoWorkspaceSettings, "Workspace settings", searchOnly = true),
+    goTo(SearchCommandId.GoNotificationSettings, "Notification settings", searchOnly = true),
+    goTo(SearchCommandId.GoDeviceSettings, "Device settings", searchOnly = true),
+    goTo(SearchCommandId.GoMembersAndRoles, "Workspace members and roles", searchOnly = true),
+)
+
+private fun projectPageCommands(projectId: String) = listOf(
+    goTo(SearchCommandId.GoRecurring, "Recurring issues", searchOnly = true, projectId = projectId),
+    goTo(SearchCommandId.GoArchivedEpics, "Archived epics", searchOnly = true, projectId = projectId),
 )
 
 private val BASE_CREATE_COMMANDS = listOf(
@@ -114,7 +150,8 @@ fun searchResults(
     fun matches(cmd: SearchCommand): Boolean =
         q.isEmpty() || cmd.matchText.lowercase().contains(q) || cmd.label.lowercase().contains(q)
 
-    val goTo = GO_TO_COMMANDS.filter(::matches)
+    val goTo = (PAGE_COMMANDS + effectiveProjectId?.let(::projectPageCommands).orEmpty())
+        .filter { matches(it) && (q.isNotEmpty() || !it.searchOnly) }
 
     val createOffered = buildList {
         add(BASE_CREATE_COMMANDS[0])

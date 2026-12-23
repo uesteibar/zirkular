@@ -98,9 +98,82 @@ class SearchResultsTest {
     fun filtersGoToAndCreateCommandsByLabelAndMatchText() {
         val r = Replica()
         assertEquals(listOf(SearchCommandId.GoProjects), searchResults(r, "u1", "go to projects").goTo.map { it.id })
-        assertEquals(listOf(SearchCommandId.GoMembers), searchResults(r, "u1", "members").goTo.map { it.id })
+        assertEquals(
+            listOf(SearchCommandId.GoMembers, SearchCommandId.GoMembersAndRoles),
+            searchResults(r, "u1", "members").goTo.map { it.id },
+        )
         assertEquals(listOf(SearchCommandId.CreateProject), searchResults(r, "u1", "create project").create.map { it.id })
         assertEquals(listOf(SearchCommandId.ConnectAgent), searchResults(r, "u1", "agent").create.map { it.id })
+    }
+
+    private fun goTo(query: String, context: SearchContext = SearchContext(), replica: Replica = Replica()) =
+        searchResults(replica, "u1", query, context).goTo.map { it.id }
+
+    @Test
+    fun emptySearchListsThePagesWithoutThoseThatNeedTyping() {
+        assertEquals(
+            listOf(
+                SearchCommandId.GoInbox,
+                SearchCommandId.GoPulse,
+                SearchCommandId.GoMyIssues,
+                SearchCommandId.GoProjects,
+                SearchCommandId.GoAllProjects,
+                SearchCommandId.GoMembers,
+            ),
+            goTo(""),
+        )
+    }
+
+    @Test
+    fun everyPageIsFoundByItsName() {
+        mapOf(
+            "pulse" to SearchCommandId.GoPulse,
+            "all projects" to SearchCommandId.GoAllProjects,
+            "daily" to SearchCommandId.GoDaily,
+            "profile" to SearchCommandId.GoProfile,
+            "workspace settings" to SearchCommandId.GoWorkspaceSettings,
+            "notification" to SearchCommandId.GoNotificationSettings,
+            "device" to SearchCommandId.GoDeviceSettings,
+            "roles" to SearchCommandId.GoMembersAndRoles,
+        ).forEach { (query, id) -> assertEquals(query, listOf(id), goTo(query)) }
+    }
+
+    @Test
+    fun theOneInboxAnswersToDecisionsAndMentionsToo() {
+        listOf("inbox", "decisions", "mentions", "go to mentions").forEach { query ->
+            assertEquals(query, listOf(SearchCommandId.GoInbox), goTo(query))
+        }
+    }
+
+    @Test
+    fun settingsListsEverySettingsPage() {
+        assertEquals(
+            listOf(
+                SearchCommandId.GoWorkspaceSettings,
+                SearchCommandId.GoNotificationSettings,
+                SearchCommandId.GoDeviceSettings,
+            ),
+            goTo("settings"),
+        )
+    }
+
+    @Test
+    fun aProjectsPagesAreOfferedOnlyInsideThatProject() {
+        val p1 = project("p1", "ZIR", "Zirkular")
+        val r = Replica(
+            projects = mapOf(p1.id to p1),
+            issues = mapOf("ZIR-1" to issue(1, "Fix login", 1)),
+        )
+        assertEquals(emptyList<SearchCommandId>(), goTo("recurring", replica = r))
+        assertEquals(emptyList<SearchCommandId>(), goTo("archived", replica = r))
+        assertEquals(emptyList<SearchCommandId>(), goTo("", SearchContext(projectId = "p1"), r).filter { it.name.startsWith("GoRecurring") })
+
+        listOf(SearchContext(projectId = "p1"), SearchContext(openIssueKey = "ZIR-1")).forEach { context ->
+            val recurring = searchResults(r, "u1", "recurring", context).goTo.single()
+            assertEquals(SearchCommandId.GoRecurring to "p1", recurring.id to recurring.projectId)
+            val archived = searchResults(r, "u1", "archived", context).goTo.single()
+            assertEquals(SearchCommandId.GoArchivedEpics to "p1", archived.id to archived.projectId)
+        }
     }
 
     @Test

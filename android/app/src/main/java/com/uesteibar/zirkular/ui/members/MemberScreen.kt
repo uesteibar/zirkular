@@ -55,6 +55,7 @@ import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
+import com.uesteibar.zirkular.ui.components.scrollToSection
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.push.NotificationsSection
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
@@ -78,6 +79,22 @@ import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.ui.theme.zkFloating
 import kotlinx.coroutines.launch
+
+/** The settings sections of your own profile that Search leads to. */
+enum class ProfileSection { Notifications, Devices }
+
+/**
+ * The index of [section]'s first item in your own profile's list: the hero, then Handling and Waiting
+ * (a header, their rows and a divider each, when they have any), Notifications, a divider and Devices.
+ */
+fun profileSectionIndex(section: ProfileSection, claims: Int, waiting: Int): Int {
+    fun sized(rows: Int) = if (rows > 0) rows + 2 else 0
+    val notifications = 1 + sized(claims) + sized(waiting)
+    return when (section) {
+        ProfileSection.Notifications -> notifications
+        ProfileSection.Devices -> notifications + 2
+    }
+}
 
 /**
  * Member detail page (`member/{id}`) and Profile (`profile` when [memberId] == [meId]).
@@ -104,6 +121,9 @@ fun MemberScreen(
     workspace: String = "",
     /** Asks before someone else is taken out of the workspace. Null when the reader cannot do it. */
     onRemove: ((Member) -> Unit)? = null,
+    /** A settings section of your own profile to bring into view. */
+    section: ProfileSection? = null,
+    onSectionShown: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -237,9 +257,15 @@ fun MemberScreen(
                 val claims = claimsByMember(view, member.id, now)
                 val waiting = if (!isRevoked) waitingRequestsForMember(view, member) else emptyList()
 
+                val sectionScroll = scrollToSection(
+                    listState = listState,
+                    index = section?.takeIf { isMe }?.let { profileSectionIndex(it, claims.size, waiting.size) },
+                    onDone = onSectionShown,
+                )
+
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.weight(1f).fillMaxWidth().then(sectionScroll),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
                     // Hero

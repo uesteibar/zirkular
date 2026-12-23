@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import com.uesteibar.zirkular.api.WorkspaceRole
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.activeMembers
+import com.uesteibar.zirkular.ui.components.scrollToSection
 import com.uesteibar.zirkular.ui.components.ZkActionSheet
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkPageTitle
@@ -57,6 +59,9 @@ import kotlinx.coroutines.launch
 
 const val WORKSPACE_SETTINGS_ROUTE = "workspace/settings"
 
+/** The Members header: after the title and General. */
+private const val MEMBERS_ITEM = 2
+
 private const val DISABLED_ALPHA = 0.4f
 private const val AGENT = "Agent"
 private const val ONLY_OWNER = "The only owner"
@@ -73,6 +78,9 @@ fun WorkspaceSettingsScreen(
     onRemove: (Member) -> Unit,
     onToast: (String) -> Unit,
     onBack: () -> Unit,
+    /** Whether to bring Members and their roles into view. */
+    showMembers: Boolean = false,
+    onMembersShown: () -> Unit = {},
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -97,7 +105,13 @@ fun WorkspaceSettingsScreen(
             }
             return@Column
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = pillContentPadding(top = 4.dp, extraBottom = 12.dp)) {
+        val listState = rememberLazyListState()
+        val membersScroll = scrollToSection(listState, MEMBERS_ITEM.takeIf { showMembers }, onMembersShown)
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth().then(membersScroll),
+            state = listState,
+            contentPadding = pillContentPadding(top = 4.dp, extraBottom = 12.dp),
+        ) {
             item(key = "title") { ZkPageTitle("Workspace settings") }
             item(key = "general") {
                 ZkSectionHeader("General")

@@ -124,4 +124,13 @@ class MembersHelpersTest {
         assertTrue(qr.width >= 21)
         assertEquals(qr.width, qr.height)
     }
+
+    @Test
+    fun aProfileSectionSitsBelowWhateverTheMemberHasOpen() {
+        // Hero, then Notifications, its divider and Devices.
+        assertEquals(1, profileSectionIndex(ProfileSection.Notifications, claims = 0, waiting = 0))
+        assertEquals(3, profileSectionIndex(ProfileSection.Devices, claims = 0, waiting = 0))
+        // Handling and Waiting add a header, their rows and a divider each.
+        assertEquals(8, profileSectionIndex(ProfileSection.Notifications, claims = 2, waiting = 1))
+    }
 }

@@ -40,6 +40,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.uesteibar.zirkular.ui.search.SearchCommandId
+import com.uesteibar.zirkular.ui.search.SearchCommand
+import com.uesteibar.zirkular.ui.members.ProfileSection
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.WorkspaceWaiting
 import com.uesteibar.zirkular.api.ZirkularApi
@@ -201,6 +204,9 @@ fun Shell(
     LaunchedEffect(persistedShowSubIssues) { listsUi.hydrateShowSubIssues(persistedShowSubIssues) }
     val recentItems = remember { RecentItemsStore() }
     var searchContext by remember { mutableStateOf(SearchContext()) }
+    // The section Search asked a settings page to show, until that page has shown it.
+    var profileSection by remember { mutableStateOf<ProfileSection?>(null) }
+    var showWorkspaceMembers by remember { mutableStateOf(false) }
     val inboxUi = remember { InboxUiState(onPersistScope).apply { segment = carry.segment } }
     LaunchedEffect(inboxUi) { snapshotFlow { inboxUi.segment }.collect { carry.segment = it } }
     val persistedScopes by savedScopes.collectAsStateWithLifecycle()
@@ -297,6 +303,40 @@ fun Shell(
         listsUi.selectLayout(MY_SCOPE, ProjectLayout.Daily)
         listsUi.selectDailyDay(MY_SCOPE, today)
         if (screen == ShellLink.NewIssueToday) newIssue = NewIssueOrigin(onMyIssues = true, dueDate = isoDay(today))
+    }
+    fun openWorkspaceSettings() = nav.navigate(WORKSPACE_SETTINGS_ROUTE) { launchSingleTop = true }
+    fun openFromSearch(command: SearchCommand) {
+        nav.popBackStack()
+        when (command.id) {
+            SearchCommandId.GoInbox -> nav.goTo(Place.Inbox)
+            SearchCommandId.GoPulse -> nav.goTo(Place.Pulse)
+            SearchCommandId.GoMyIssues -> nav.goTo(Place.MyIssues)
+            SearchCommandId.GoDaily -> open(ShellLink.Daily)
+            SearchCommandId.GoProjects -> nav.goTo(Place.Projects)
+            SearchCommandId.GoAllProjects -> nav.navigate("project/$ALL_SCOPE")
+            SearchCommandId.GoMembers -> nav.goTo(Place.Members)
+            SearchCommandId.GoProfile -> nav.goTo(Place.Profile)
+            SearchCommandId.GoNotificationSettings -> {
+                profileSection = ProfileSection.Notifications
+                nav.goTo(Place.Profile)
+            }
+            SearchCommandId.GoDeviceSettings -> {
+                profileSection = ProfileSection.Devices
+                nav.goTo(Place.Profile)
+            }
+            SearchCommandId.GoWorkspaceSettings -> openWorkspaceSettings()
+            SearchCommandId.GoMembersAndRoles -> {
+                showWorkspaceMembers = true
+                openWorkspaceSettings()
+            }
+            SearchCommandId.GoRecurring -> command.projectId?.let { nav.navigate(recurringListRoute(it)) }
+            SearchCommandId.GoArchivedEpics -> command.projectId?.let { nav.navigate("project/$it/archived") }
+            // Not pages: Search runs these itself.
+            SearchCommandId.CreateIssue, SearchCommandId.CreateProject, SearchCommandId.CreateEpic,
+            SearchCommandId.ConnectAgent, SearchCommandId.EditTitle, SearchCommandId.AddSubIssue,
+            SearchCommandId.DeleteIssue,
+            -> Unit
+        }
     }
     val onTransferProject = { id: String -> transferring = replicaState.view.projects[id] }
         .takeIf { transferTargets(session.workspaces, session.workspace).isNotEmpty() }
@@ -487,10 +527,7 @@ fun Shell(
                                     recentStore = recentItems,
                                     context = searchContext,
                                     onClose = { nav.popBackStack() },
-                                    onGoInbox = { nav.popBackStack(); nav.goTo(Place.Inbox) },
-                                    onGoMyIssues = { nav.popBackStack(); nav.goTo(Place.MyIssues) },
-                                    onGoProjects = { nav.popBackStack(); nav.goTo(Place.Projects) },
-                                    onGoMembers = { nav.popBackStack(); nav.goTo(Place.Members) },
+                                    onGo = ::openFromSearch,
                                     onOpenIssue = { key -> nav.popBackStack(); nav.navigate("issue/$key") },
                                     onOpenProject = { id -> nav.popBackStack(); nav.navigate("project/$id") },
                                     onOpenEpic = { pid, eid -> nav.popBackStack(); nav.navigate("project/$pid/epic/$eid") },
@@ -528,6 +565,8 @@ fun Shell(
                                     onProfileUpdated = onRefreshSession,
                                     onSignOut = onSignOut,
                                     onToast = ::showToast,
+                                    section = profileSection,
+                                    onSectionShown = { profileSection = null },
                                 )
                                 Place.ConnectAgent -> ConnectAgentSheet(
                                     visible = true,
@@ -591,6 +630,8 @@ fun Shell(
                             onRemove = { removing = it },
                             onToast = { showToast(it) },
                             onBack = { nav.popBackStack() },
+                            showMembers = showWorkspaceMembers,
+                            onMembersShown = { showWorkspaceMembers = false },
                         )
                     }
                     composable(
@@ -838,7 +879,7 @@ fun Shell(
                 },
                 onSettings = {
                     menuOpen = false
-                    nav.navigate(WORKSPACE_SETTINGS_ROUTE) { launchSingleTop = true }
+                    openWorkspaceSettings()
                 },
                 onCreate = {
                     menuOpen = false
