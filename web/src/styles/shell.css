@@ -39,6 +39,10 @@
 /* ZIR-188: workspaces. Each one has its own gray, in the switcher and wherever it is named. */
 .ws-chip[data-shade="1"]{background:#71717a}
 .ws-chip[data-shade="2"]{background:#a1a1aa}
+/* A picture: white behind what is transparent, and a hairline so a white one keeps its edge. */
+.ws-chip.has-img{position:relative;overflow:hidden;background:#fff}
+.ws-chip.has-img img{display:block;width:100%;height:100%;object-fit:cover}
+.ws-chip.has-img::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(24,24,27,.12)}
 .ws-btn{gap:6px;padding:0 4px 0 6px}
 .ws-btn .ws-name{margin-left:2px}
 .ws-btn .ws-caret{flex:none;margin-left:-3px}
@@ -67,6 +71,13 @@ button.tab{border:0;background:none;padding:0;font-family:inherit;cursor:pointer
 .ws-set{border-bottom:1px solid var(--line)}
 .ws-set:last-child{border-bottom:0}
 .ws-set > span:first-child{flex:none}
+.ws-pic{display:flex;align-items:center;gap:8px;width:300px;min-height:34px}
+.ws-pick{all:unset;flex:none;display:block;border-radius:9px}
+button.ws-pick{cursor:pointer}
+.ws-pick:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
+.ws-pick:disabled{opacity:.6;cursor:default}
+.ws-pick .ws-chip{width:34px;height:34px;border-radius:9px;font-size:15px}
+.ws-pick-error{margin:0;padding:8px 14px;border-bottom:1px solid var(--line)}
 .ws-in,.ws-set .slug-f{box-sizing:border-box;width:300px;height:34px}
 .ws-in{min-width:0;padding:0 8px;border:1px solid var(--line2);border-radius:7px;background:#fff;color:var(--t1);font:inherit}
 .ws-in:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
@@ -87,6 +98,8 @@ button.tab{border:0;background:none;padding:0;font-family:inherit;cursor:pointer
 .confirm-body .confirm-problem{color:#b42318}
 @media (max-width:760px){
   .ws-in,.ws-set .slug-f{flex:1;width:auto;height:44px;font-size:16px}
+  .ws-pic{flex:1;width:auto;min-width:0;min-height:44px}
+  .ws-pic .btn{height:36px}
   .ws-set > span:first-child{width:58px}
   .slug-f input{font-size:16px}
   .key-row .slug-f{height:44px;font-size:16px}

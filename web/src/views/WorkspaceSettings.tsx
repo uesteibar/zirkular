@@ -16,6 +16,7 @@ import { Icon } from '../ui/icons'
 import { openMenu } from '../ui/menu'
 import { Av } from '../ui/people'
 import { showToast } from '../ui/toast'
+import { WorkspacePicture } from './WorkspacePicture'
 
 const REMOVE = 'remove'
 
@@ -57,6 +58,7 @@ function GeneralRead({ workspace }: { workspace: Workspace }) {
   return (
     <div className="box">
       <div className="box-h">General</div>
+      <WorkspacePicture workspace={workspace} />
       <div className="nf-row ws-set">
         <span>Name</span>
         <span className="ws-val">{workspace.name}</span>
@@ -104,6 +106,7 @@ function General({ workspace }: { workspace: Workspace }) {
   return (
     <form className="box" onSubmit={(e) => void save(e)}>
       <div className="box-h">General</div>
+      <WorkspacePicture workspace={workspace} />
       <label className="nf-row ws-set">
         <span>Name</span>
         <input

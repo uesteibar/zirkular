@@ -227,7 +227,7 @@ export type PairingCode = { code: string; expires_at: number; url: string }
 export type WorkspaceRole = 'owner' | 'member'
 
 /** A workspace of the caller's. `owners` are member ids: every other human in it is a plain member. */
-export type Workspace = { id: string; slug: string; name: string; role: WorkspaceRole; owners: string[] }
+export type Workspace = { id: string; slug: string; name: string; role: WorkspaceRole; owners: string[]; avatar_image?: string }
 
 /** How much waits for the caller in one workspace: unread Inbox rows and pending requests. */
 export type WorkspaceWaiting = { slug: string; name: string; role: WorkspaceRole; unread: number; pending: number }
@@ -350,7 +350,7 @@ export const api = {
   /** Every workspace of mine with what waits for me there. */
   waiting: () => request<WorkspaceWaiting[]>('/api/me/workspaces'),
   createWorkspace: (body: { name: string; slug: string }) => post<Written & { workspace: Workspace }>('/api/workspaces', body),
-  updateWorkspace: (slug: string, body: { name?: string; slug?: string }) => patch<Written & { workspace: Workspace }>(workspacePath(slug), body),
+  updateWorkspace: (slug: string, body: { name?: string; slug?: string; avatar_image?: string | null }) => patch<Written & { workspace: Workspace }>(workspacePath(slug), body),
   /** 204. Refused while it holds a shared project. */
   deleteWorkspace: (slug: string) => request<void>(workspacePath(slug), { method: 'DELETE' }),
   /** Undo a delete within ten minutes, by an owner of it. */
