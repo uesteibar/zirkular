@@ -48,7 +48,7 @@ Issues, projects, requests and events in results say their `workspace`: send tha
         "Every project says which agents can use it: `agent_access` is `all`, or `selected` and then only the agents in `agents` can see it or anything in it; to any other agent it does not exist (`not_found`). Shared projects start as `all`. \
 Every member also has a personal project (`owner_id` is set, the name is the member's first name): only its owner among the humans can see it, and it starts `selected` with no agents. It cannot be deleted. \
 Humans choose with `update_project` (`agent_access`, `agents`, or `invite` / `remove`); a personal project, only its owner. Only an agent that can use a project is assigned, asked or mentioned in it. \
-Taken out of a project, you lose what you were assigned or claimed there, and your feed has `project.agent_removed` with its `key`. \
+Taken out of a project, you lose what you were assigned or claimed there, your pending requests there are withdrawn, and your feed has `project.agent_removed` with its `key`. \
 A human can move a shared project to another workspace: it keeps its keys and its issues, and from then on you name it with that one; if you are not in it, you are taken out of the project the same way. \
 A shared project can wear an `icon` (the name is in the project; `update_project` sets it, an empty one clears it); a personal project always shows its lock.",
     ),

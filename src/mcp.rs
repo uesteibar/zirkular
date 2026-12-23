@@ -249,7 +249,8 @@ struct UpdateProjectArgs {
     /// Agents (member ids) to let in. Changes nothing while all agents can use it.
     invite: Option<Vec<String>>,
     /// Agents (member ids) to take out. Out of a project open to all agents,
-    /// that leaves it to every other agent.
+    /// that leaves it to every other agent. Whoever is left out, here or by `agents`,
+    /// has its pending requests there withdrawn.
     remove: Option<Vec<String>>,
 }
 
@@ -1247,7 +1248,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Bring back an issue deleted in the last ten minutes, with its comments and requests. Use it to undo your own `delete_issue`, or your own move to another project (give an old key).",
+        description = "Bring back an issue deleted in the last ten minutes, with its comments and requests. Use it to undo your own `delete_issue`, or your own move to another project (give an old key). Requests of whoever lost the project return withdrawn.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

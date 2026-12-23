@@ -45,7 +45,10 @@ same and have no property test.
     non-empty `where`) or withdraw it. Only humans hear of that, no agent. A
     transfer (law 34) also withdraws the ones it leaves with nobody to answer
     them, and so does a move to another project (law 37); their asker hears of
-    that. An Undo of the move puts them back as they were.
+    that. An Undo of the move puts them back as they were. No request stays or
+    comes back pending when who asked cannot see its project: whatever takes
+    their access withdraws it, and a restore or an Undo that brings one back
+    withdraws it then. Access given again does not reopen it.
 11. **Keys.** Project and issue keys are unique inside a workspace and never
     reused there, also after the project or issue is deleted; two workspaces
     may have the same ones, and the same labels. A key in a command or a text
@@ -118,7 +121,8 @@ same and have no property test.
     read before included, except the `project.agent_removed` that took it out,
     while it is still in the workspace: not in the stream, the feed or the
     snapshot, deleted projects too. No active agent it is closed to is assigned,
-    asked or holds a claim in it. The humans of its workspace see every shared
+    asked or holds a claim in it, and no question it asked there is pending
+    (law 10). The humans of its workspace see every shared
     project whatever its agents.
 19. **Archived epics.** An epic can be archived and unarchived, by humans and
     agents alike (law 7), by `epic.updated` with `archived`. It changes the
@@ -321,7 +325,7 @@ same and have no property test.
     another project's in the workspace it goes to (law 11); no key changes. In
     the same command, what is in the name of someone who does not see it there
     is cleared, each by its own event: assignees, claims, listed agents, and
-    pending requests to them. A recurrence whose maker does not see it there
+    pending requests to them or from them. A recurrence whose maker does not see it there
     waits for someone to take it over (law 29). A label its issues have and the
     workspace has not is made there. Who sees a project is decided by where it
     is now, for its whole history: whoever is only in the workspace it left
