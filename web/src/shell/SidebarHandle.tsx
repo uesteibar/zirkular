@@ -8,7 +8,7 @@ const SNAP_ANIMATION_MS = 220
 const RESIZING_CLASS = 'side-resizing'
 const RAIL_LABEL = 'icons only'
 
-type Press = { startX: number; grab: number; moved: boolean }
+type Press = { startX: number; startWidth: number; moved: boolean }
 
 /** The sidebar's right edge: drag to set its width, drag far left to fold it to the rail, double-click to reset. */
 export function SidebarHandle() {
@@ -20,8 +20,8 @@ export function SidebarHandle() {
     if (e.button !== 0) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
-    const edge = e.currentTarget.previousElementSibling!.getBoundingClientRect().right
-    press.current = { startX: e.clientX, grab: e.clientX - edge, moved: false }
+    const { width } = e.currentTarget.previousElementSibling!.getBoundingClientRect()
+    press.current = { startX: e.clientX, startWidth: width, moved: false }
   }
   const move = (e: React.PointerEvent<HTMLDivElement>) => {
     const p = press.current
@@ -32,7 +32,7 @@ export function SidebarHandle() {
       ui.setSideDragging(true)
       document.body.classList.add(RESIZING_CLASS)
     }
-    const x = e.clientX - p.grab
+    const x = p.startWidth + e.clientX - p.startX
     const shape = sidebarAt(x, ui.sideWidth)
     if (shape.rail !== ui.sideRail) {
       // Crossing the snap line is one jump: it glides, the rest of the drag does not.
