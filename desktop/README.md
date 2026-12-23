@@ -3,7 +3,13 @@
 A window around a Zirkular server, for macOS (arm64) and Linux (Wayland, webkit2gtk-4.1).
 The page comes from the server you choose. The web app is the only interface.
 
-## Build and install
+## Install on a Mac
+
+- Download `Zirkular-X.Y.Z-arm64.dmg` from the [latest release](https://github.com/uesteibar/zirkular/releases/latest). Apple silicon only.
+- Open it and drag Zirkular to Applications.
+- It is signed and notarized, so it opens like any other app.
+
+## Build from source (Linux, or your own Mac build)
 
 - Needs Rust and `just`, and:
   - Linux (Arch): `webkit2gtk-4.1 base-devel openssl`
@@ -11,20 +17,31 @@ The page comes from the server you choose. The web app is the only interface.
 - `just desktop-install`
   - Linux: `~/.local/bin/zirkular-desktop`, plus a launcher entry and icon under `~/.local/share`
   - macOS: `/Applications/Zirkular.app`, replacing the one there
-- macOS signing is ad hoc. To use your own identity, set `APPLE_SIGNING_IDENTITY`.
+- A Mac build from source is signed ad hoc. To use your own identity, set `APPLE_SIGNING_IDENTITY`.
 - `just desktop-dev` runs it from source. `just desktop-test` checks it.
-
-## Download the Mac app instead
-
-- Needs a GitHub login. Open the latest green run of the [Desktop workflow](https://github.com/uesteibar/zirkular/actions/workflows/desktop.yml?query=branch%3Amain) and download **Zirkular-macos** at the bottom. GitHub keeps it for 90 days.
-- Unzip until you get `Zirkular.app`, and move it to `/Applications`.
-- The app is not notarized by Apple, so macOS blocks a downloaded copy. To allow it, run
-  `xattr -dr com.apple.quarantine /Applications/Zirkular.app` once, then open it.
 
 ## Update
 
-- Quit the app, `git pull`, `just desktop-install`. With the download: quit it and replace the app.
-- The server updates the web app by itself; reinstall only when `desktop/` changes.
+- Mac app from a release: it looks for a newer release when it starts.
+  - **Update and restart** installs it. **Later** asks again at the next start.
+  - **Zirkular → Check for updates…** looks now.
+  - It can only update a copy it can write to, so run it from Applications, not from the dmg.
+  - If an update fails, get it from [Releases](https://github.com/uesteibar/zirkular/releases).
+- Built from source: it has no updater. Quit it, `git pull`, `just desktop-install`.
+- The server updates the web app by itself; the desktop app changes only when `desktop/` does.
+
+## Cut a Mac release
+
+- Tag a commit on `main` and push the tag: `git tag desktop-v1.2.3 && git push origin desktop-v1.2.3`.
+- The version comes from the tag. No commit is needed.
+- The [Desktop workflow](https://github.com/uesteibar/zirkular/actions/workflows/desktop.yml) builds, signs, notarizes and publishes **Zirkular for Mac 1.2.3**.
+- Go up: installed apps only take a higher version, and the last release published is "Latest".
+- Android releases are never "Latest": the updater reads `releases/latest`.
+- Repository secrets it needs:
+  - `APPLE_CERTIFICATE` (the Developer ID Application `.p12`, base64), `APPLE_CERTIFICATE_PASSWORD`
+  - `APPLE_API_ISSUER`, `APPLE_API_KEY` (the key id), `APPLE_API_KEY_B64` (the `.p8`, base64), for notarization
+  - `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, for updates
+- Keep the updater key safe. Installed apps take only updates signed with it; its public half is in `tauri.release.conf.json`.
 
 ## Server address
 
@@ -64,4 +81,5 @@ The page comes from the server you choose. The web app is the only interface.
   `misc:focus_on_activate = true` (Omarchy's default). Sway does not.
 - Downloads go to the Downloads folder without a notice.
 - No zoom shortcuts: Tauri's would need the server's page to call into the app.
-- No auto-update, tray icon or offline use.
+- The released Mac app is for Apple silicon only.
+- No auto-update on Linux. No tray icon or offline use.
