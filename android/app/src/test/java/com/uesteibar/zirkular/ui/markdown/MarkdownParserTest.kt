@@ -53,6 +53,20 @@ class MarkdownParserTest {
     }
 
     @Test
+    fun `keeps the number a numbered list starts at`() {
+        assertEquals(listOf(Block.Numbered(listOf(listOf(text("a")), listOf(text("b"))), start = 5)), parseMarkdown("5. a\n6. b"))
+        assertEquals(listOf(Block.Numbered(listOf(listOf(text("a"))), start = 1)), parseMarkdown("1. a"))
+    }
+
+    @Test
+    fun `keeps the start of a numbered list nested in another`() {
+        assertEquals(
+            listOf(Block.Bullets(listOf(listOf(text("a"))), listOf(listOf(Block.Numbered(listOf(listOf(text("b"))), start = 5))))),
+            parseMarkdown("- a\n  5. b"),
+        )
+    }
+
+    @Test
     fun `keeps a fenced block verbatim, with no inline parsing inside`() {
         assertEquals(listOf(Block.Pre("**x** @{m_1}")), parseMarkdown("```\n**x** @{m_1}\n```"))
     }

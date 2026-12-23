@@ -22,7 +22,8 @@ sealed interface Block {
     data class Heading(val level: Int, val children: List<Inline>) : Block
     /** [nested] is what sits under each item, in the order of [items]; empty when nothing does. */
     data class Bullets(val items: List<List<Inline>>, val nested: List<List<Block>> = emptyList()) : Block
-    data class Numbered(val items: List<List<Inline>>, val nested: List<List<Block>> = emptyList()) : Block
+    /** [start] is the number the first item was written with; the items count on from it. */
+    data class Numbered(val items: List<List<Inline>>, val nested: List<List<Block>> = emptyList(), val start: Int = 1) : Block
     data class Quote(val children: List<Inline>) : Block
     data class Task(val checked: Boolean, val children: List<Inline>, val nested: List<Block> = emptyList())
     data class Tasks(val items: List<Task>) : Block
@@ -34,6 +35,7 @@ internal val SAFE_HREF = Regex("^(https?://|mailto:|/)", RegexOption.IGNORE_CASE
 private const val FENCE = "```"
 private val BULLET = Regex("""^\s*[-*]\s+(.*)$""")
 private val NUMBERED = Regex("""^\s*\d+[.)]\s+(.*)$""")
+private val NUMBER_OF_MARKER = Regex("""^\s*(\d+)""")
 private val TASK = Regex("""^\s*[-*]\s+\[([ xX])\]\s+(.*)$""")
 private val RULE = Regex("""^\s*([-*_])(\s*\1){2,}\s*$""")
 private val HEADING = Regex("""^(#{1,4})\s+(.*)$""")
@@ -159,6 +161,9 @@ private fun item(input: List<String>, at: Int, text: String): Item {
     return Item(children + Inline.Br + first.children, nested.drop(1), end)
 }
 
+/** The number a numbered line was written with. Called only on lines that [NUMBERED] matches. */
+private fun numberOf(line: String): Int = NUMBER_OF_MARKER.find(line)!!.groupValues[1].toIntOrNull() ?: 1
+
 fun parseMarkdown(src: String): List<Block> {
     val blocks = mutableListOf<Block>()
     val input = src.replace(Regex("\r\n?"), "\n").split('\n')
@@ -222,7 +227,7 @@ fun parseMarkdown(src: String): List<Block> {
             }
             val items = read.map { it.children }
             val nested = if (read.all { it.nested.isEmpty() }) emptyList() else read.map { it.nested }
-            blocks += if (bullets) Block.Bullets(items, nested) else Block.Numbered(items, nested)
+            blocks += if (bullets) Block.Bullets(items, nested) else Block.Numbered(items, nested, start = numberOf(line))
             continue
         }
         if (QUOTE.matches(line)) {

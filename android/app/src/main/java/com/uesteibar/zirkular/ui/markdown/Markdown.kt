@@ -91,7 +91,7 @@ private fun BlockView(block: Block, style: TextStyle, r: Replica, creds: Credent
             Nested(block.nested.getOrNull(i).orEmpty(), style, r, creds, links)
         }
         is Block.Numbered -> block.items.forEachIndexed { i, it ->
-            ListItem("${i + 1}.", it, style, r, creds, links)
+            ListItem("${block.start + i}.", it, style, r, creds, links)
             Nested(block.nested.getOrNull(i).orEmpty(), style, r, creds, links)
         }
         is Block.Tasks -> block.items.forEach { task ->
