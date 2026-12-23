@@ -132,4 +132,12 @@ class IssueTextTest {
         assertEquals("mentioned this in ZIR-2 Search by label", say("Search by label"))
         assertEquals("mentioned this in ZIR-2", say(null))
     }
+
+    @Test
+    fun `a line starts with who did it, except for a recurring copy, which nobody made`() {
+        assertEquals(Part.Actor("u1", NAMES.member("u1")), lineParts(Change.Created, "u1", NAMES).first())
+        assertEquals(Part.Person("u1", NAMES.member("u1")), lineParts(Change.Paused, "u1", NAMES).first())
+        assertEquals(listOf<Part>(Part.Quiet("Created by a recurrence")), lineParts(Change.CreatedByRecurrence, "u1", NAMES))
+    }
+
 }

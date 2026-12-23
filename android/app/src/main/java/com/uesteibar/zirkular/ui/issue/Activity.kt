@@ -31,6 +31,9 @@ enum class FileHow { Added, Removed, Restored }
 /** What one line of the Activity tells, as in the web's `activity.ts`. Statuses and complexities stay in their wire form. */
 sealed interface Change {
     data object Created : Change
+
+    /** A recurring copy was made: by the schedule, not by whoever set it up. */
+    data object CreatedByRecurrence : Change
     data class Status(val from: String, val to: String) : Change
     data class Assign(val to: String?) : Change
     data class Epic(val to: String?) : Change
@@ -220,7 +223,7 @@ fun activityItems(
                 val incoming = viewed != null && to == viewed && ev.issueKey != viewed
                 line(if (incoming) Change.Link(kind, from, removed, incoming = true) else Change.Link(kind, to, removed, incoming = false))
             }
-            Kind.ISSUE_CREATED -> line(Change.Created)
+            Kind.ISSUE_CREATED -> line(if (ev.fields.text("recurrence_id").isNullOrEmpty()) Change.Created else Change.CreatedByRecurrence)
             Kind.ISSUE_UPDATED -> changesOf(ev, zone).map { ActivityItem.Line(ev, it) }
             Kind.ISSUE_PAUSED -> line(Change.Paused)
             Kind.ISSUE_RESUMED -> line(Change.Resumed)

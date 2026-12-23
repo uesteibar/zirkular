@@ -127,6 +127,7 @@ private fun ChangeNames.day(due: Due) = due(due).replace(" ", NBSP)
 /** What a line of Activity says after the name of who did it, in the web's words. */
 fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> = when (change) {
     Change.Created -> quiet("created the issue")
+    Change.CreatedByRecurrence -> quiet("Created by a recurrence")
     is Change.Assign -> when {
         change.to == null -> quiet("removed the assignee")
         change.to == actor -> quiet("assigned it to themself")
@@ -167,6 +168,20 @@ fun changeParts(change: Change, actor: String, names: ChangeNames): List<Part> =
             FileHow.Restored -> "restored "
         },
     ) + Part.Name(change.name)
+}
+
+/**
+ * A whole line of Activity: who did it, then what. Under an icon instead of their avatar, who did it shows it in the
+ * sentence. A recurring copy's creation is nobody's doing, so it names no one.
+ */
+fun lineParts(change: Change, actor: String, names: ChangeNames): List<Part> {
+    val what = changeParts(change, actor, names)
+    val who = when (change) {
+        Change.CreatedByRecurrence -> return what
+        Change.Paused, Change.Resumed -> Part.Person(actor, names.member(actor))
+        else -> Part.Actor(actor, names.member(actor))
+    }
+    return listOf(who, Part.Quiet(" ")) + what
 }
 
 /** What the line of a mention from another issue says after the name of who wrote it. */

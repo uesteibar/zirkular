@@ -155,6 +155,13 @@ class ActivityTest {
     }
 
     @Test
+    fun `the creation of a recurring copy is told apart, as nobody made it by hand`() {
+        val byHand = e.ev(Kind.ISSUE_CREATED, "{}", issueKey = "ZIR-1")
+        val copy = e.ev(Kind.ISSUE_CREATED, """{"recurrence_id":"rc1"}""", issueKey = "ZIR-1")
+        assertEquals(listOf(Change.Created, Change.CreatedByRecurrence), lines(listOf(byHand, copy)))
+    }
+
+    @Test
     fun `comments, requests, pauses and restores keep their order among the lines`() {
         val created = e.ev(Kind.ISSUE_CREATED, "{}", issueKey = "ZIR-1")
         val paused = e.ev(Kind.ISSUE_PAUSED, "{}", issueKey = "ZIR-1")

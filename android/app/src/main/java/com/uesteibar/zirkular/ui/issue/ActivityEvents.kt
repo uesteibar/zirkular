@@ -38,13 +38,10 @@ internal fun ChangeLine(item: ActivityItem.Line, ends: LineEnds, ctx: IssueConte
     val icon = when (change) {
         Change.Paused -> ZkIcons.Pause
         Change.Resumed -> ZkIcons.Play
+        Change.CreatedByRecurrence -> ZkIcons.Repeat
         else -> null
     }
-    // With an icon on the line, who did it shows their avatar in the sentence.
-    val parts = remember(change, actor, names, icon) {
-        val who = names.member(actor)
-        listOf(if (icon == null) Part.Actor(actor, who) else Part.Person(actor, who), Part.Quiet(" ")) + changeParts(change, actor, names)
-    }
+    val parts = remember(change, actor, names) { lineParts(change, actor, names) }
     var showDiff by remember(item.ev.seq, item.ev.at) { mutableStateOf(false) }
     OnLine(ends, ActivityDimens.eventPad, marks = { if (icon == null) LineAvatar(actor, ctx) else LineIcon(icon) }) {
         if (change is Change.Description) {
