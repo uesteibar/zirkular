@@ -83,10 +83,13 @@ internal fun tilesWidthEm(count: Int) = count * TILE_EM - (count - 1) * OVERLAP_
 internal const val CHEVRON_WIDTH_EM = BEFORE_CHEVRON_EM + CHEVRON_EM + AFTER_CHEVRON_EM
 
 /** What the pictures of the selector [slot] show. The period has one, of itself. */
-internal fun tilesOf(slot: String, answer: PulseAnswer): List<String> = when (slot) {
-    PulseSlot.PERIOD -> listOf(answer.period.id)
-    PulseSlot.MEMBERS -> pictured(answer.selected.members, answer.choices.members)
-    else -> pictured(answer.selected.projects, answer.choices.projects)
+internal fun tilesOf(slot: String, answer: PulseAnswer): List<String> {
+    val ids = answer.headline.pieces.find { it.slot == slot }?.ids.orEmpty()
+    return when (slot) {
+        PulseSlot.PERIOD -> listOf(answer.period.id)
+        PulseSlot.MEMBERS -> pictured(answer.selected.members, answer.choices.members, ids)
+        else -> pictured(answer.selected.projects, answer.choices.projects, ids)
+    }
 }
 
 @Composable

@@ -54,9 +54,12 @@ fun menuChoices(before: List<PulseChoice>, now: List<PulseChoice>): List<PulseCh
 
 internal const val PICTURES = 3
 
-/** Whose pictures a selector shows: the selected ones, or the first choices when none is. */
-fun pictured(selected: List<String>, choices: List<PulseChoice>): List<String> =
-    selected.ifEmpty { choices.map { it.id } }.take(PICTURES)
+/**
+ * Whose pictures a selector shows: those its words stand for. A cached answer, an older server, or words for
+ * nobody in particular have none: then the selected ones, or the first choices when none is.
+ */
+fun pictured(selected: List<String>, choices: List<PulseChoice>, ids: List<String> = emptyList()): List<String> =
+    ids.ifEmpty { selected.ifEmpty { choices.map { it.id } } }.take(PICTURES)
 
 /** The words from [start] to [end] of a [Spoken] text: they open [issues], or they are the selector [slot]. */
 data class SpokenMark(val start: Int, val end: Int, val issues: List<String>, val slot: String?)

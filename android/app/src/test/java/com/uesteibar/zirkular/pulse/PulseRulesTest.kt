@@ -74,6 +74,13 @@ class PulseRulesTest {
         assertEquals(listOf("d", "c", "b"), pictured(listOf("d", "c", "b", "a"), choices))
     }
 
+    @Test fun `a selector pictures who its words stand for, and goes by the selection when that is not said`() {
+        val choices = listOf("a", "b", "c", "d").map { PulseChoice(it, it) }
+        assertEquals(listOf("b"), pictured(listOf("a", "b"), choices, listOf("b")))
+        assertEquals(listOf("d", "c", "b"), pictured(emptyList(), choices, listOf("d", "c", "b", "a")))
+        assertEquals(listOf("d"), pictured(listOf("d"), choices, emptyList()))
+    }
+
     @Test fun `the pieces join into one text that knows which words open something`() {
         val said = spoken(
             listOf(

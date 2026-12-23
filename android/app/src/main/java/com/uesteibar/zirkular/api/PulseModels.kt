@@ -33,7 +33,13 @@ object PulseFactKind {
 
 /** Words of a sentence. With [issues] they open those issues, and with [slot] they are a selector. */
 @Serializable
-data class PulsePiece(val text: String, val issues: List<String> = emptyList(), val slot: String? = null)
+data class PulsePiece(
+    val text: String,
+    val issues: List<String> = emptyList(),
+    val slot: String? = null,
+    /** On a filter's selector, who its words stand for. */
+    val ids: List<String> = emptyList(),
+)
 
 /** A sentence, whole and in pieces. */
 @Serializable
