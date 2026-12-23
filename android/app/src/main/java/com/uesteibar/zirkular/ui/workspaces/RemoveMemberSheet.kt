@@ -22,10 +22,14 @@ fun RemoveMemberSheet(
         title = { if (it.id == meId) "Leave ${workspace.name}?" else "Remove ${it.name} from ${workspace.name}?" },
         message = {
             if (it.id == meId) {
-                "Issues assigned to you here are unassigned. Your comments and history stay. To come back you need a new invite."
+                "Issues assigned to you here are unassigned, and questions waiting for you are withdrawn. Your comments and history stay. To come back you need a new invite."
             } else {
                 "Issues assigned to ${it.short} here are unassigned" +
-                    (if (it.isAgent) ", and open questions from ${it.short} are withdrawn" else "") +
+                    (if (it.isAgent) {
+                        ", and open questions from ${it.short} are withdrawn"
+                    } else {
+                        ", and questions waiting for ${it.short} are withdrawn"
+                    }) +
                     ". Comments and history stay. " +
                     "To come back, ${it.short} needs a new ${if (it.isAgent) "connect code" else "invite"}."
             }
