@@ -90,7 +90,7 @@ internal fun tilesOf(slot: String, answer: PulseAnswer): List<String> = when (sl
 }
 
 @Composable
-internal fun Tiles(slot: String, ids: List<String>, answer: PulseAnswer, replica: Replica, em: Dp) {
+internal fun Tiles(slot: String, ids: List<String>, answer: PulseAnswer?, replica: Replica, em: Dp, behind: Color = Zk.colors.bg) {
     val ring = max(1.5.dp, em * RING_EM)
     val tile = em * TILE_EM
     Row(horizontalArrangement = Arrangement.spacedBy(-em * OVERLAP_EM)) {
@@ -99,7 +99,7 @@ internal fun Tiles(slot: String, ids: List<String>, answer: PulseAnswer, replica
                 if (i > 0) {
                     val round = slot == PulseSlot.MEMBERS && replica.members[id]?.isAgent != true
                     val edge = tile + ring * 2
-                    Box(Modifier.requiredSize(edge).background(Zk.colors.bg, if (round) CircleShape else tileShape(edge)))
+                    Box(Modifier.requiredSize(edge).background(behind, if (round) CircleShape else tileShape(edge)))
                 }
                 PulseTile(slot, id, answer, replica, tile)
             }
@@ -110,8 +110,9 @@ internal fun Tiles(slot: String, ids: List<String>, answer: PulseAnswer, replica
 private fun tileShape(size: Dp) = RoundedCornerShape(size * TILE_CORNER)
 
 @Composable
-internal fun PulseTile(slot: String, id: String, answer: PulseAnswer, replica: Replica, size: Dp) = when (slot) {
-    PulseSlot.PERIOD -> PeriodTile(id, answer, size)
+internal fun PulseTile(slot: String, id: String, answer: PulseAnswer?, replica: Replica, size: Dp) = when (slot) {
+    // Only the period is drawn from an answer of Pulse.
+    PulseSlot.PERIOD -> PeriodTile(id, checkNotNull(answer), size)
     PulseSlot.MEMBERS -> MemberFace(id, replica, size)
     else -> ProjectTile(replica.projects[id], size)
 }

@@ -46,8 +46,8 @@ internal const val YOU = "You"
 private const val ALL_KEY = "all"
 
 /** Lists with more rows than this get a field that filters them by name. */
-private const val ROWS_WITHOUT_SEARCH = 8
-private val RowPicture = 28.dp
+internal const val ROWS_WITHOUT_SEARCH = 8
+internal val RowPicture = 28.dp
 
 internal fun slotLabel(slot: String) = when (slot) {
     PulseSlot.PERIOD -> "Period"

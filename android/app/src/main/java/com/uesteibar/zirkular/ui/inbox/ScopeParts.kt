@@ -5,20 +5,28 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.uesteibar.zirkular.api.PulseSlot
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.projectsPersonalFirst
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
@@ -26,7 +34,11 @@ import com.uesteibar.zirkular.ui.components.ZkPickerCheckRow
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
-import com.uesteibar.zirkular.ui.components.projectIconOf
+import com.uesteibar.zirkular.ui.pulse.PulseTile
+import com.uesteibar.zirkular.ui.pulse.ROWS_WITHOUT_SEARCH
+import com.uesteibar.zirkular.ui.pulse.RowPicture
+import com.uesteibar.zirkular.ui.pulse.SelectorChevron
+import com.uesteibar.zirkular.ui.pulse.Tiles
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 
@@ -46,33 +58,65 @@ data class PageScope(
     val onShowAll: () -> Unit,
 )
 
-/** The title switcher: the current scope under the page title, which opens the project list. */
+/**
+ * The title switcher: the tiles and the name of the current scope under the page title, which opens the project list.
+ * It looks like a selector of Pulse, at the size of the text around it.
+ *
+ * @param tiles the projects to picture, [open] while the list is.
+ */
 @Composable
-fun ScopeSwitcher(name: String, filtered: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ScopeSwitcher(
+    name: String,
+    filtered: Boolean,
+    tiles: List<String>,
+    replica: Replica,
+    open: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val c = Zk.colors
     val tint = if (filtered) c.t1 else c.t3
+    val behind = if (filtered) c.sel else c.bg
+    val style = Zk.type.body.copy(fontWeight = FontWeight.Medium)
+    val em = with(LocalDensity.current) { style.fontSize.toDp() }
     Row(
         modifier
             .height(34.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (filtered) c.sel else c.bg)
+            .background(behind)
             .clickable(role = Role.Button, onClickLabel = "Choose projects", onClick = onClick)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        ZkText(name, Modifier.weight(1f, fill = false), style = Zk.type.body.copy(fontWeight = FontWeight.Medium), color = tint, maxLines = 1)
-        ZkIcon(ZkIcons.ChevronDown, tint = tint, size = 16.dp)
+        if (tiles.isNotEmpty()) {
+            Tiles(PulseSlot.PROJECTS, tiles, answer = null, replica, em, behind)
+            Spacer(Modifier.width(6.dp))
+        }
+        ZkText(name, Modifier.weight(1f, fill = false), style = style, color = tint, maxLines = 1)
+        Spacer(Modifier.width(3.dp))
+        SelectorChevron(open, tint, em)
     }
 }
 
+/** The rows of the list while it is open, which new counts do not move. */
+private class HeldProjects {
+    private var rows = emptyList<OfferedProject>()
+
+    fun with(now: List<OfferedProject>): List<OfferedProject> = heldOrder(rows, now).also { rows = it }
+}
+
 /**
- * The project list: "All projects" with the total, checked while none is picked, then each offered
- * project with its count and a checkbox. Picking a project keeps it open; "All projects" clears and closes; so do Back and a tap outside.
+ * The project list, as Pulse's: "All projects" with the total, checked while none is picked, then each project with
+ * what waits in it and a checkbox. Picking a project keeps it open; "All projects" clears and closes; so do Back and a
+ * tap outside.
+ *
+ * @param opening a new one for each time it opens: the rows start in the order of then.
  */
 @Composable
 fun ScopePickerCard(
     visible: Boolean,
+    opening: Int,
+    page: ScopePage,
     replica: Replica,
     total: Int,
     offered: List<OfferedProject>,
@@ -81,33 +125,42 @@ fun ScopePickerCard(
     onAll: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val held = remember(opening) { HeldProjects() }
+    val rows = held.with(offered)
+    var query by remember(opening) { mutableStateOf("") }
+    val wanted = query.trim()
     ZkPickerCard(
         visible = visible,
         title = "Projects",
         onDismiss = onDismiss,
-        query = "",
-        onQueryChange = {},
-        searchable = false,
+        query = query,
+        onQueryChange = { query = it },
+        searchPlaceholder = "Filter by name",
+        autoFocus = false,
+        searchable = rows.size > ROWS_WITHOUT_SEARCH,
     ) {
-        item(key = "all") {
-            ZkPickerCheckRow(
-                label = ALL_PROJECTS_LABEL,
-                checked = picked.isEmpty(),
-                onClick = {
-                    onAll()
-                    onDismiss()
-                },
-                trailing = "$total",
-            ) { ZkIcon(ZkIcons.Kanban, tint = Zk.colors.t2) }
+        if (wanted.isEmpty()) {
+            item(key = "all") {
+                ZkPickerCheckRow(
+                    label = ALL_PROJECTS_LABEL,
+                    checked = picked.isEmpty(),
+                    onClick = {
+                        onAll()
+                        onDismiss()
+                    },
+                    detail = waitingLine(total, page),
+                    leadingSize = RowPicture,
+                ) { ZkIcon(ZkIcons.Kanban, tint = Zk.colors.t2) }
+            }
         }
-        items(offered, key = { it.id }) { o ->
-            val project = replica.projects[o.id]
+        items(rows.filter { replica.projects[it.id]?.name.orEmpty().contains(wanted, ignoreCase = true) }, key = { it.id }) { o ->
             ZkPickerCheckRow(
-                label = project?.name.orEmpty(),
+                label = replica.projects[o.id]?.name.orEmpty(),
                 checked = o.id in picked,
                 onClick = { onToggle(o.id) },
-                trailing = "${o.count}",
-            ) { ZkIcon(projectIconOf(project), tint = Zk.colors.t2) }
+                detail = waitingLine(o.count, page),
+                leadingSize = RowPicture,
+            ) { PulseTile(PulseSlot.PROJECTS, o.id, answer = null, replica, RowPicture) }
         }
     }
 }

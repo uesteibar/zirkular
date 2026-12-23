@@ -66,9 +66,25 @@ class ProjectScopeTest {
     }
 
     @Test
-    fun `offers, in the order given, the projects with something on the page and the picked ones`() {
-        val offered = offeredProjects(listOf("a", "b", "c"), items.subList(1, 2), { it.project }, setOf("c"))
-        assertEquals(listOf(OfferedProject("b", 1), OfferedProject("c", 0)), offered)
+    fun `offers every project, those with something waiting first, each group in the order given`() {
+        val offered = offeredProjects(listOf("a", "d", "c", "b"), items.drop(1), { it.project })
+        assertEquals(listOf(OfferedProject("c", 1), OfferedProject("b", 2), OfferedProject("a", 0), OfferedProject("d", 0)), offered)
+    }
+
+    @Test
+    fun `keeps the rows of an open list where they are, with their new counts`() {
+        val before = offeredProjects(listOf("a", "b", "c"), items.subList(1, 2), { it.project })
+        val now = offeredProjects(listOf("a", "b", "d"), items.subList(0, 1), { it.project })
+        assertEquals(listOf(OfferedProject("b", 0), OfferedProject("a", 1), OfferedProject("d", 0)), heldOrder(before, now))
+    }
+
+    @Test
+    fun `says what waits behind a row`() {
+        assertEquals(listOf("No decisions", "1 decision", "3 decisions"), listOf(0, 1, 3).map { waitingLine(it, ScopePage.Decisions) })
+        assertEquals(
+            listOf("No notifications", "1 notification", "3 notifications"),
+            listOf(0, 1, 3).map { waitingLine(it, ScopePage.Mentions) },
+        )
     }
 
     private fun row(key: String, unread: Boolean) =

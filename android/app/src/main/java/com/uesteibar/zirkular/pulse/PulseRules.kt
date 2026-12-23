@@ -51,7 +51,7 @@ fun menuChoices(before: List<PulseChoice>, now: List<PulseChoice>): List<PulseCh
     return before.map { fresh[it.id] ?: it } + now.filter { it.id !in had }
 }
 
-private const val PICTURES = 3
+internal const val PICTURES = 3
 
 /** Whose pictures a selector shows: the selected ones, or the first choices when none is. */
 fun pictured(selected: List<String>, choices: List<PulseChoice>): List<String> =

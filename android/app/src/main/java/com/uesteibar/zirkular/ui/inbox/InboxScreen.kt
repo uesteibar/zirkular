@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -135,6 +136,13 @@ fun InboxScreen(
     val menScope = pageScope(ScopePage.Mentions, menPicked, mentions.hidden)
     val scope = if (page == ScopePage.Decisions) decScope else menScope
     var pickerOpen by remember { mutableStateOf(false) }
+    var openings by remember { mutableIntStateOf(0) }
+    val picked = if (page == ScopePage.Decisions) decPicked else menPicked
+    val offered = if (page == ScopePage.Decisions) {
+        offeredProjects(scopeOrder(r, meId), grouped.pending, entryProject)
+    } else {
+        offeredProjects(scopeOrder(r, meId), mentionRows, rowProject)
+    }
 
     val decCount = grouped.pending.size
     val menCount = mentionsState.unreadCount
@@ -253,7 +261,13 @@ fun InboxScreen(
                     ScopeSwitcher(
                         name = scope.name,
                         filtered = scope.filtered,
-                        onClick = { pickerOpen = true },
+                        tiles = scopePictured(picked, offered),
+                        replica = r,
+                        open = pickerOpen,
+                        onClick = {
+                            openings++
+                            pickerOpen = true
+                        },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                     ZkSegmentedTabs(
@@ -351,14 +365,12 @@ fun InboxScreen(
 
         ScopePickerCard(
             visible = pickerOpen,
+            opening = openings,
+            page = page,
             replica = r,
             total = if (page == ScopePage.Decisions) grouped.pending.size else mentionRows.size,
-            offered = if (page == ScopePage.Decisions) {
-                offeredProjects(scopeOrder(r, meId), grouped.pending, entryProject, decPicked)
-            } else {
-                offeredProjects(scopeOrder(r, meId), mentionRows, rowProject, menPicked)
-            },
-            picked = if (page == ScopePage.Decisions) decPicked else menPicked,
+            offered = offered,
+            picked = picked,
             onToggle = { uiState.setPicks(page, toggled(uiState.picks(page), it)) },
             onAll = scope.onShowAll,
             onDismiss = { pickerOpen = false },
