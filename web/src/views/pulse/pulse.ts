@@ -11,8 +11,9 @@ export type FilterSlot = typeof SLOT.members | typeof SLOT.projects
 
 export type FactKind = 'activity' | 'review' | 'slow' | 'now' | 'blocked' | 'waiting' | 'needs_you'
 
-/** Words of a sentence. With `issues` they open those issues, and with `slot` they are a selector. */
-export type Piece = { text: string; issues?: string[]; slot?: Slot }
+/** Words of a sentence. With `issues` they open those issues, and with `slot` they are a selector.
+ * A filter's selector has in `ids` who its words stand for. */
+export type Piece = { text: string; issues?: string[]; slot?: Slot; ids?: string[] }
 type Line = { text: string; pieces: Piece[] }
 
 export type PulseChoice = { id: string; name: string; finished: number; /** Projects only. */ key?: string }
@@ -84,9 +85,10 @@ export function menuChoices(before: PulseChoice[], now: PulseChoice[]): PulseCho
 
 const PICTURES = 3
 
-/** Whose pictures a selector shows: the selected ones, or the first choices when none is. */
-export const pictured = (selected: readonly string[], choices: readonly { id: string }[]) =>
-  (selected.length ? selected : choices.map((c) => c.id)).slice(0, PICTURES)
+/** Whose pictures a selector shows: those its words stand for. A cached answer, an older server, or words for
+ * nobody in particular have none: then the selected ones, or the first choices when none is. */
+export const pictured = (selected: readonly string[], choices: readonly { id: string }[], ids?: readonly string[]) =>
+  (ids?.length ? ids : selected.length ? selected : choices.map((c) => c.id)).slice(0, PICTURES)
 
 /** A piece as the page draws it. `tail` is what must stay on the line of its words: a comma, a separator. */
 export type Spoken = Piece & { tail: string }

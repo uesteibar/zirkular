@@ -74,9 +74,9 @@ export const ChoiceTile = ({ slot, id }: { slot: FilterSlot; id: string }) => (
   </Tile>
 )
 
-function Tiles({ slot, answer }: { slot: Slot; answer: PulseAnswer }) {
+function Tiles({ slot, ids, answer }: { slot: Slot; ids?: string[]; answer: PulseAnswer }) {
   if (slot === SLOT.period) return <PeriodTile id={answer.period.id} answer={answer} />
-  return pictured(answer.selected[slot], answer.choices[slot]).map((id) => <ChoiceTile key={id} slot={slot} id={id} />)
+  return pictured(answer.selected[slot], answer.choices[slot], ids).map((id) => <ChoiceTile key={id} slot={slot} id={id} />)
 }
 
 /** The rows of a menu that takes several picks, the row for all of them first. */
@@ -217,7 +217,7 @@ export function Selector({ slot, words, answer, onOpen }: { slot: Slot; words: S
       <button type="button" className="pu-sel" aria-haspopup="listbox" aria-label={`${LABEL[slot]}: ${words.text}`} onClick={(e) => onOpen(slot, e.currentTarget)}>
         <Fresh key={words.text} soft={shown.current}>
           <span className="pu-tiles">
-            <Tiles slot={slot} answer={answer} />
+            <Tiles slot={slot} ids={words.ids} answer={answer} />
           </span>
           <span className="pu-words">{words.text}</span>
         </Fresh>

@@ -88,6 +88,14 @@ describe('pictured', () => {
     expect(pictured(['d'], choices)).toEqual(['d'])
     expect(pictured(['d', 'c', 'b', 'a'], choices)).toEqual(['d', 'c', 'b'])
   })
+  it('shows who the words stand for, three at most, whatever is selected', () => {
+    expect(pictured(['a', 'b'], choices, ['b'])).toEqual(['b'])
+    expect(pictured([], choices, ['d', 'c', 'b', 'a'])).toEqual(['d', 'c', 'b'])
+  })
+  it('goes by the selection when the answer does not say who the words stand for', () => {
+    expect(pictured(['d'], choices, undefined)).toEqual(['d'])
+    expect(pictured([], choices, [])).toEqual(['a', 'b', 'c'])
+  })
 })
 
 describe('spoken', () => {
