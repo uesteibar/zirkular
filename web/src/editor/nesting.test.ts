@@ -57,7 +57,7 @@ const read = (md: string) => outline(readMarkdown(md))
 
 describe('nested lists survive a write and a read', () => {
   it('for any mix of task, bulleted and numbered lists, three deep', () => {
-      const pick = random(214)
+    const pick = random(214)
     const differing: string[] = []
     for (let i = 0; i < DOCUMENTS; i++) {
       const doc = tree(build(pick))
@@ -81,7 +81,7 @@ describe('nested lists survive a write and a read', () => {
     ['tasks two spaces under a step', '1. a\n  - [ ] b\n  - [ ] c', ['1. a', '  [] b', '  [] c']],
     ['a step starting past one straight under a step', '1. a\n   9. b', ['1. a', '  1. b']],
   ])('keeps %s as written', (_, md, items) => {
-      expect(outline(readMarkdown(md))).toEqual(items)
+    expect(outline(readMarkdown(md))).toEqual(items)
     expect(read(writeMarkdown(readMarkdown(md)))).toEqual(items)
   })
 })
@@ -94,7 +94,7 @@ describe('an item split just before a space', () => {
   })
 
   it.each(LISTS)('keeps what is nested in a %s where it was', (type) => {
-      for (const under of LISTS) {
+    for (const under of LISTS) {
       const doc = { type: 'doc', content: [item(type, ' split', item(under, 'child', item('bulletList', 'grandchild')))] }
       expect(outline(readMarkdown(writeMarkdown(tree(doc))))).toEqual(outline(doc).map((line) => line.replace(' split', 'split')))
     }
@@ -111,7 +111,7 @@ describe('a wrapped line in an item', () => {
     '1. a\n   1. b\n      more\n      again\n   2. c\n2. d',
     '- [ ] a\n  1. b\n     more\n  2. c',
   ])('is written under the item text and read back the same: %j', (md) => {
-      const doc = readMarkdown(md)
+    const doc = readMarkdown(md)
     const written = writeMarkdown(doc)
     expect(written).toBe(md)
     expect(readMarkdown(written)).toEqual(doc)
