@@ -89,6 +89,15 @@ test('without a host the page names no address of its own', () => {
   assert.doesNotMatch(html, /rel="canonical"|og:url|og:image|twitter:image/);
 });
 
+// deploy/site-deploy.sh waits until the live page carries the mark of the build it just deployed.
+test('the page carries a mark that changes when the page does', async () => {
+  const mark = (page) => page.match(/<meta name="zirkular-build" content="([0-9a-f]{8})">/)?.[1];
+  assert.ok(mark(html), 'no build mark');
+  assert.equal(mark(read('index.html', await build('again'))), mark(html));
+  const moved = read('index.html', await build('moved', { env: { ZIRKULAR_SITE_HOST: HOST } }));
+  assert.notEqual(mark(moved), mark(html));
+});
+
 test('a host that is not a bare name stops the build', async () => {
   await assert.rejects(build('bad-host', { env: { ZIRKULAR_SITE_HOST: 'https://site.example.test/' } }), /ZIRKULAR_SITE_HOST/);
 });

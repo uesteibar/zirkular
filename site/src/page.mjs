@@ -148,7 +148,8 @@ function selfHost(copy) {
             ${icon('ok', 'i ic-ok')}
             <span class="copy-l" aria-live="polite">${esc(s.copy)}</span>
           </button>
-          <pre tabindex="0" aria-label="${esc(labels.commands)}"><code id="code">${lines}</code></pre>
+          <!-- Cloudflare may rewrite what looks like an email address: not the commands. -->
+          <!--email_off--><pre tabindex="0" aria-label="${esc(labels.commands)}"><code id="code">${lines}</code></pre><!--/email_off-->
         </div>
       </div>
 

@@ -117,7 +117,8 @@ export async function buildSite({
       icon640: emitSrc('img/render-640.webp'),
     },
   });
-  writeFileSync(join(outDir, 'index.html'), page);
+  // The deploy script waits until the live page carries this mark, so an older deploy does not pass its check.
+  writeFileSync(join(outDir, 'index.html'), page.replace('</head>', `<meta name="zirkular-build" content="${digest(page)}">\n</head>`));
   writeFileSync(join(outDir, '_headers'), HEADERS);
   writeFileSync(join(outDir, 'GEIST-LICENSE.txt'), source(at('site/GEIST-LICENSE.txt')));
   log(`site written to ${outDir}`);
