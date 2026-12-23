@@ -71,6 +71,60 @@ const DECISIONS_PATH = '/decisions/'
 const inWorkspace = (p) => (p.workspace ? '/' + encodeURIComponent(p.workspace) : '')
 const tagOf = (p) => (p.workspace ? p.workspace + '/' + p.issue : p.issue)
 
+// The pictures of who wrote. The page draws them and keeps them beside its replica
+// (web/src/push/pictures.ts); this worker only looks them up.
+const DB_NAME = 'zirkular'
+const STORE = 'kv'
+const PICTURES_PREFIX = 'pictures:'
+const PICTURE_TYPE = 'data:image/png;base64,'
+const PICTURE_WAIT_MS = 1000
+
+/** Every workspace's record. Never creates the database: the page could then not open its own. */
+function pictureRecords() {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open(DB_NAME)
+    opening.onupgradeneeded = () => opening.transaction.abort()
+    opening.onerror = () => reject(opening.error)
+    opening.onsuccess = () => {
+      const db = opening.result
+      try {
+        const keys = IDBKeyRange.bound(PICTURES_PREFIX, PICTURES_PREFIX + '\uffff')
+        const read = db.transaction(STORE, 'readonly').objectStore(STORE).getAll(keys)
+        read.onsuccess = () => resolve(read.result)
+        read.onerror = () => reject(read.error)
+      } catch (e) {
+        reject(e)
+      } finally {
+        db.close()
+      }
+    }
+  })
+}
+
+/** The picture of `actorId`, the one drawn last of any workspace; else the Zirkular icon, soon in any case. */
+function pictureOf(actorId) {
+  if (!actorId) return Promise.resolve(ICON)
+  let timer
+  const late = new Promise((resolve) => (timer = setTimeout(() => resolve([]), PICTURE_WAIT_MS)))
+  return Promise.race([pictureRecords(), late])
+    .then((records) => {
+      const found = records.map((r) => r && r.members && r.members[actorId]).filter((m) => m && String(m.url).startsWith(PICTURE_TYPE))
+      return found.sort((a, b) => b.at - a.at)[0]?.url ?? ICON
+    })
+    .catch(() => ICON)
+    .finally(() => clearTimeout(timer))
+}
+
+/** One push at a time for a tag: a `clear` must not overtake the `show` that is still looking for its picture. */
+const turns = new Map()
+function inTurn(tag, work) {
+  const done = (turns.get(tag) || Promise.resolve()).then(work)
+  const settled = done.catch(() => {})
+  turns.set(tag, settled)
+  settled.then(() => turns.get(tag) === settled && turns.delete(tag))
+  return done
+}
+
 /** The notification a `show` makes, or null for anything this worker does not know. */
 function notificationOf(p) {
   if (!p || p.v !== PUSH_VERSION || p.type !== PUSH_SHOW || !p.issue) return null
@@ -102,11 +156,17 @@ self.addEventListener('push', (event) => {
   const p = readPush(event)
   if (!p || p.v !== PUSH_VERSION) return
   if (p.type === PUSH_CLEAR && p.issue) {
-    event.waitUntil(self.registration.getNotifications({ tag: tagOf(p) }).then((list) => list.forEach((n) => n.close())))
+    const close = () => self.registration.getNotifications({ tag: tagOf(p) }).then((list) => list.forEach((n) => n.close()))
+    event.waitUntil(inTurn(tagOf(p), close))
     return
   }
   const n = notificationOf(p)
-  if (n) event.waitUntil(self.registration.showNotification(n.title, n.options))
+  if (!n) return
+  const show = async () => {
+    n.options.icon = await pictureOf((p.newest || {}).actor_id)
+    await self.registration.showNotification(n.title, n.options)
+  }
+  event.waitUntil(inTurn(n.options.tag, show))
 })
 
 function targetOf(data) {

@@ -12,7 +12,7 @@ type Shown = { title: string; options: Record<string, any> }
 type Fake = { tag?: string; close: () => void }
 
 /** Runs sw.js against a fake worker scope: notifications replace by tag as the browser's do. */
-function loadWorker(windows: any[] = []) {
+function loadWorker(windows: any[] = [], databases?: object) {
   const handlers: Record<string, (e: any) => void> = {}
   const up = new Map<string, Shown>()
   const shownLog: Shown[] = []
@@ -40,7 +40,7 @@ function loadWorker(windows: any[] = []) {
       openWindow: async (url: string) => void opened.push(url),
     },
   }
-  runInNewContext(SOURCE, { self: scope, URL, Response, caches: {}, fetch: vi.fn() })
+  runInNewContext(SOURCE, { self: scope, URL, Response, caches: {}, fetch: vi.fn(), setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (t: number) => clearTimeout(t), ...databases })
   const run = async (type: string, event: Record<string, any>) => {
     const waits: Promise<unknown>[] = []
     handlers[type]!({ ...event, waitUntil: (p: Promise<unknown>) => void waits.push(p) })
@@ -196,5 +196,111 @@ describe('clicking a notification', () => {
     await click(w, { issue: 'ZIR-12' })
     expect(other.focus).not.toHaveBeenCalled()
     expect(w.opened).toEqual([path.issue('ZIR-12')])
+  })
+})
+
+const ICON = '/icons/icon-192.png'
+const PNG = 'data:image/png;base64,'
+const by = (actorId: string, over: Record<string, unknown> = {}) => show({ newest: { kind: 'mention', actor: 'Bo', actor_id: actorId, text: 'Look' }, ...over })
+const records = (url: string, at = 1) => ({ build: 'b', members: { m_bo: { of: '', url, at } } })
+const iconOf = (w: ReturnType<typeof loadWorker>) => w.shownLog.at(-1)!.options.icon
+
+/** Just enough of IndexedDB: a database that may not exist, may hang, or holds `kv` records. */
+function fakeDatabases(state: { kv?: Record<string, unknown>; hangs?: boolean; store?: boolean } = {}) {
+  let exists = state.kv !== undefined
+  const later = (fn: () => void) => queueMicrotask(fn)
+  return {
+    exists: () => exists,
+    indexedDB: {
+      open: () => {
+        const request: Record<string, any> = {}
+        if (state.hangs) return request
+        later(() => {
+          if (!exists) {
+            let aborted = false
+            request.transaction = { abort: () => void (aborted = true) }
+            request.onupgradeneeded?.()
+            exists = !aborted
+            if (aborted) return request.onerror?.()
+          }
+          request.result = {
+            close: () => {},
+            transaction: () => {
+              if (state.store === false) throw new Error('NotFoundError')
+              return {
+                objectStore: () => ({
+                  getAll: (range: { from: string }) => {
+                    const get: Record<string, any> = {}
+                    later(() => {
+                      get.result = Object.entries(state.kv ?? {}).flatMap(([k, v]) => (k.startsWith(range.from) ? [v] : []))
+                      get.onsuccess()
+                    })
+                    return get
+                  },
+                }),
+              }
+            },
+          }
+          request.onsuccess()
+        })
+        return request
+      },
+    },
+    IDBKeyRange: { bound: (from: string) => ({ from }) },
+  }
+}
+
+describe('the picture of who wrote', () => {
+  it('is the one the page stored for the actor, the most recently drawn of all workspaces', async () => {
+    const db = fakeDatabases({ kv: { 'pictures:w1': records(PNG + 'old', 1), 'pictures:w2': records(PNG + 'new', 2), 'replica:w1': records(PNG + 'no', 9) } })
+    const w = loadWorker([], db)
+    await w.push(by('m_bo'))
+    expect(iconOf(w)).toBe(PNG + 'new')
+  })
+
+  it.each([
+    ['an actor it has no picture of', by('m_who'), { 'pictures:w1': records(PNG) }],
+    ['a push from a server that names no id', show(), { 'pictures:w1': records(PNG) }],
+    ['a record that is not a picture', by('m_bo'), { 'pictures:w1': records('https://evil.example/x.png') }],
+    ['a record of another shape', by('m_bo'), { 'pictures:w1': 'nonsense' }],
+  ])('is the Zirkular icon for %s', async (_name, push, kv) => {
+    const w = loadWorker([], fakeDatabases({ kv }))
+    await w.push(push)
+    expect(w.shownLog).toHaveLength(1)
+    expect(iconOf(w)).toBe(ICON)
+  })
+
+  it('does not create the database when there is none, which the page could then not open', async () => {
+    const db = fakeDatabases()
+    const w = loadWorker([], db)
+    await w.push(by('m_bo'))
+    expect(iconOf(w)).toBe(ICON)
+    expect(db.exists()).toBe(false)
+  })
+
+  it.each([
+    ['has no store', fakeDatabases({ kv: {}, store: false })],
+    ['is not there at all', undefined],
+  ])('shows as before when the database %s', async (_name, db) => {
+    const w = loadWorker([], db)
+    await w.push(by('m_bo'))
+    expect(w.shownLog).toHaveLength(1)
+    expect(iconOf(w)).toBe(ICON)
+  })
+
+  it('gives up on a database that does not answer, and a clear that comes meanwhile still takes the notification down', async () => {
+    vi.useFakeTimers()
+    try {
+      const w = loadWorker([], fakeDatabases({ hangs: true }))
+      const shown = w.push(by('m_bo'))
+      const cleared = w.push({ v: 1, type: 'clear', issue: 'ZIR-12', workspace: HOME })
+      await vi.advanceTimersByTimeAsync(1_000)
+      await Promise.all([shown, cleared])
+      expect(w.shownLog).toHaveLength(1)
+      expect(iconOf(w)).toBe(ICON)
+      expect(w.up.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

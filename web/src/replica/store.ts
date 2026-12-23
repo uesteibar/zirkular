@@ -113,6 +113,9 @@ let skippedEvent = false
 let sinceReload: LogEvent[] | null = null
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 
+/** The id of the workspace the replica holds. */
+export const replicaWorkspace = () => workspace
+
 function routed(events: LogEvent[]): Routed {
   if (!workspace) return { events, reload: false }
   const { list } = useWorkspaces.getState()

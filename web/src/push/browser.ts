@@ -1,4 +1,5 @@
 import { api } from '../api'
+import { drawPicturesSoon } from './pictures'
 
 /** What this browser can do about pushes. `blocked` is the browser's own "never" for this site, which only its settings undo. */
 export type BrowserPush = 'unsupported' | 'blocked' | 'off' | 'on'
@@ -40,6 +41,7 @@ export async function turnOnBrowserPush(): Promise<BrowserPush> {
     applicationServerKey: vapidKeyBytes(vapid_public_key),
   })
   await register(sub)
+  drawPicturesSoon()
   return 'on'
 }
 

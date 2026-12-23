@@ -1,3 +1,4 @@
+import type { Pictures } from '../push/pictures'
 import type { PulseAnswer } from '../views/pulse/pulse'
 import type { Replica } from './types'
 
@@ -7,6 +8,8 @@ const STORE = 'kv'
 const keyOf = (workspace: string) => `replica:${workspace}`
 /** The last answer of the Pulse, beside the replica: signing out clears both. */
 const pulseKeyOf = (workspace: string) => `pulse:${workspace}`
+/** The members' pictures for the service worker, which reads every key with this prefix (web/public/sw.js). */
+const picturesKeyOf = (workspace: string) => `pictures:${workspace}`
 
 /** The replica as last saved, and whose it is: a different sign-in or a fresh database must not reuse it. */
 export type Cached = Saved & { replica: Replica }
@@ -70,8 +73,28 @@ export const saveCache = (cached: Cached) => save(keyOf(cached.workspace), cache
 export const loadPulse = async (owner: string, workspace: string): Promise<PulseAnswer | null> => (await load<CachedPulse>(pulseKeyOf(workspace), owner))?.answer ?? null
 export const savePulse = (cached: CachedPulse) => save(pulseKeyOf(cached.workspace), cached)
 
-/** Forgets one workspace, or all of them. */
+export async function loadPictures(workspace: string): Promise<Pictures | undefined> {
+  if (!available()) return undefined
+  return run<Pictures | undefined>('readonly', (s) => s.get(picturesKeyOf(workspace))).catch(() => undefined)
+}
+
+let wiped = 0
+/** How many times everything was forgotten. */
+export const wipes = () => wiped
+
+/** `since` is `wipes()` from before the pictures were drawn: after a sign-out they are not written back. */
+export async function savePictures(workspace: string, pictures: Pictures, since: number): Promise<void> {
+  if (!available() || since !== wiped) return
+  try {
+    await run('readwrite', (s) => s.put(pictures, picturesKeyOf(workspace)))
+  } catch {
+    // A full or blocked disk only costs the pictures.
+  }
+}
+
+/** Forgets one workspace's replica, or everything kept. */
 export async function clearCache(workspace?: string): Promise<void> {
+  if (!workspace) wiped++
   if (!available()) return
   try {
     await run('readwrite', (s) => (workspace ? s.delete(keyOf(workspace)) : s.clear()))
