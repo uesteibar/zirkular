@@ -38,6 +38,14 @@ describe('the layout of each page', () => {
     expect(layoutOf(MY_PAGE)).toBe('list')
   })
 
+  it('opens My issues in Daily, asking for today each time it is asked', async () => {
+    const { useUi, layoutOf, MY_PAGE } = await reload()
+    useUi.getState().showDaily()
+    useUi.getState().showDaily()
+    expect(layoutOf(MY_PAGE)).toBe('daily')
+    expect(useUi.getState().todayAsked).toBe(2)
+  })
+
   it('is kept per page and survives a reload', async () => {
     const first = await reload()
     first.useUi.getState().setLayout(first.MY_PAGE, 'daily')
@@ -77,6 +85,14 @@ describe('the Daily grouping of each page', () => {
     expect(dailyGroupOf(MY_PAGE)).toBe('project')
     expect(dailyGroupOf(ALL_PAGE)).toBe('project')
     expect(dailyGroupOf(PROJECT)).toBe('status')
+  })
+
+  it('opens My issues in Daily, asking for today each time it is asked', async () => {
+    const { useUi, layoutOf, MY_PAGE } = await reload()
+    useUi.getState().showDaily()
+    useUi.getState().showDaily()
+    expect(layoutOf(MY_PAGE)).toBe('daily')
+    expect(useUi.getState().todayAsked).toBe(2)
   })
 
   it('is kept per page and survives a reload', async () => {

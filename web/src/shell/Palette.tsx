@@ -42,6 +42,7 @@ export function Palette() {
   }
   const runCommand = (c: Command) => {
     close()
+    if (c.id === 'daily') useUi.getState().showDaily()
     if (c.to) void navigate(c.to())
     else if (c.id === 'delete-issue' && openIssue) removeIssue(openIssue, navigate)
     else if (c.id === 'add-sub-issue' && openIssue) startSubIssue(openIssue)

@@ -6,7 +6,8 @@ import { useReplica } from '../replica/store'
 import type { Member } from '../replica/types'
 import { useSession } from '../session'
 import { MEMBER, OWNER, ROLE_NAMES, roleIn } from '../shell/roles'
-import { path } from '../shell/routes'
+import { path, SECTION } from '../shell/routes'
+import { ScrollSection } from '../shell/ScrollSection'
 import { Topbar } from '../shell/Topbar'
 import { DeleteWorkspaceDialog, RemoveMemberDialog, SlugField } from '../shell/WorkspaceDialogs'
 import { slugProblem } from '../shell/workspaceSlug'
@@ -31,7 +32,9 @@ export function WorkspaceSettings() {
         <div className="page">
           {/* A name or address changed elsewhere starts the form again. */}
           {owner ? <General key={workspace.name + '/' + workspace.slug} workspace={workspace} /> : <GeneralRead workspace={workspace} />}
-          <People workspace={workspace} />
+          <ScrollSection id={SECTION.people}>
+            <People workspace={workspace} />
+          </ScrollSection>
           {owner && (
             <div className="danger-zone ws-end">
               <div>

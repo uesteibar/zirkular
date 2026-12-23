@@ -7,7 +7,8 @@ import type { Member as MemberT } from '../replica/types'
 import { useSession } from '../session'
 import { Topbar } from '../shell/Topbar'
 import { OWNER, roleLine } from '../shell/roles'
-import { path } from '../shell/routes'
+import { path, SECTION } from '../shell/routes'
+import { ScrollSection } from '../shell/ScrollSection'
 import { RemoveMemberDialog } from '../shell/WorkspaceDialogs'
 import { useWorkspace } from '../shell/workspaces'
 import { Icon } from '../ui/icons'
@@ -167,8 +168,16 @@ export function Member() {
               })}
             </div>
           )}
-          {p.id === me && <NotificationsSection />}
-          {p.id === me && <Devices />}
+          {p.id === me && (
+            <ScrollSection id={SECTION.notifications}>
+              <NotificationsSection />
+            </ScrollSection>
+          )}
+          {p.id === me && (
+            <ScrollSection id={SECTION.devices}>
+              <Devices />
+            </ScrollSection>
+          )}
           {p.id === me && (
             <div className="danger-zone">
               <div>

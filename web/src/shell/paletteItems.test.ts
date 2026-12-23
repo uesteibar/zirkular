@@ -71,7 +71,39 @@ describe('paletteResults', () => {
   it('offers Create epic only inside a project', () => {
     const r = replica([])
     expect(paletteResults(r, 'epic').commands).toEqual([])
-    expect(paletteResults(r, 'epic', null, 'p').commands.map((c) => c.id)).toEqual(['create-epic'])
+    expect(paletteResults(r, 'epic', null, 'p').commands.map((c) => c.id)).toEqual(['archived-epics', 'create-epic'])
+  })
+
+  it('lists the pages on an empty finder, and keeps the rest for something typed', () => {
+    const ids = paletteResults(replica([]), '', null, 'p', 'me').commands.map((c) => c.id)
+    expect(ids).toEqual(['decisions', 'inbox', 'pulse', 'my', 'projects', 'all', 'members', 'new-issue', 'new-project', 'connect', 'create-epic'])
+  })
+
+  const found = (q: string, projectId: string | null = null) => paletteResults(replica([]), q, null, projectId, 'me').commands
+
+  it.each([
+    ['all projects', 'all', '/all'],
+    ['daily', 'daily', '/my'],
+    ['profile', 'profile', '/member/me'],
+    ['workspace settings', 'settings', '/settings'],
+    ['notification', 'notification-settings', '/member/me#notifications'],
+    ['device', 'device-settings', '/member/me#devices'],
+    ['roles', 'members-roles', '/settings#people'],
+  ])('finds the page "%s" and leads to it', (query, id, to) => {
+    const [command, ...others] = found(query)
+    expect(others).toEqual([])
+    expect(command!.id).toBe(id)
+    expect(command!.to!()).toBe(to)
+  })
+
+  it('lists the three settings areas for "settings"', () => {
+    expect(found('settings').map((c) => c.id)).toEqual(['settings', 'notification-settings', 'device-settings'])
+  })
+
+  it('offers the recurring issues and archived epics of the project it is in, and none outside one', () => {
+    expect(found('recurring')).toEqual([])
+    expect(found('archived')).toEqual([])
+    expect([...found('recurring', 'p'), ...found('archived', 'p')].map((c) => c.to!())).toEqual(['/project/p/recurring', '/project/p/archived'])
   })
 
   it('offers Delete issue only while an issue is open', () => {
@@ -82,7 +114,7 @@ describe('paletteResults', () => {
   })
 
   it('filters commands by their label', () => {
-    expect(paletteResults(replica([]), 'members').commands.map((c) => c.id)).toEqual(['members'])
+    expect(paletteResults(replica([]), 'members').commands.map((c) => c.id)).toEqual(['members', 'members-roles'])
   })
 
   it('can take the user to Projects and start a new project', () => {

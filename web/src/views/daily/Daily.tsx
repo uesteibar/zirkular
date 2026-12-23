@@ -52,6 +52,8 @@ export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) 
   // No pick follows today, so an open page rolls over at midnight.
   const [picked, setPicked] = useState<string | null>(null)
   const day = picked ?? today
+  const todayAsked = useUi((s) => s.todayAsked)
+  useEffect(() => setPicked(null), [todayAsked])
   const by = useDailyGroup(page)
   const showDone = useUi((s) => !!s.doneOpen[doneKey(scope)])
   const [completedOpen, setCompletedOpen] = useState(false)

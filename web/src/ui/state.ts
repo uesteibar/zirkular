@@ -106,6 +106,10 @@ type UiState = {
   /** The day Daily shows while it is on screen: a new issue is due that day. */
   dailyDay: string | null
   setDailyDay: (day: string | null) => void
+  /** Opens My issues in Daily, on today: the finder's "Go to Daily". The caller navigates there. */
+  showDaily: () => void
+  /** Counts those requests, so that a Daily already on screen goes back to today. */
+  todayAsked: number
   /** How the board is split into lanes. */
   groupBy: Grouping
   setGroupBy: (by: Grouping) => void
@@ -197,6 +201,11 @@ export const useUi = create<UiState>((set, get) => ({
   },
   dailyDay: null,
   setDailyDay: (dailyDay) => set({ dailyDay }),
+  showDaily() {
+    get().setLayout(MY_PAGE, 'daily')
+    set((s) => ({ todayAsked: s.todayAsked + 1 }))
+  },
+  todayAsked: 0,
   groupBy: ((g) => (GROUPINGS.find((x) => x === g) ?? 'none'))(stored(GROUP_KEY, 'none')),
   setGroupBy(groupBy) {
     remember(GROUP_KEY, groupBy)

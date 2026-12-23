@@ -20,6 +20,9 @@ const PAGES: readonly string[] = Object.values(PAGE)
 
 const WORKSPACE = '/:workspace'
 
+/** The sections of a page that a link can lead to, by the URL hash. */
+export const SECTION = { notifications: 'notifications', devices: 'devices', people: 'people' } as const
+
 /** The shape of each page's path, for `matchPath`. */
 export const ROUTE = {
   workspace: WORKSPACE,
