@@ -55,7 +55,8 @@ const CLOCK_TICK: i64 = 10;
 const NOBODY: &str = "ghost";
 const NO_ISSUE: &str = "ZIR-0";
 /// The keys and labels a town picks from: few, so that workspaces share them.
-const TOWN_KEYS: [&str; 4] = ["ZIR", "OPS", "WEB", "APP"];
+/// The last two are also the keys of personal projects in a town.
+const TOWN_KEYS: [&str; 6] = ["ZIR", "OPS", "WEB", "APP", "BOT", "EVE"];
 const TOWN_LABELS: [&str; 2] = ["bug", "chore"];
 /// An issue no town ever makes.
 const NO_TOWN_ISSUE: &str = "NONE-1";
@@ -3992,6 +3993,14 @@ impl Town {
         (self.projects.iter()).any(|p| p.key == key && p.keeps_key_in(home))
     }
 
+    /// Laws 11 and 34: whether a project gives up its key to one that comes to
+    /// `home`: a personal one there that never had an issue.
+    fn gives_way(&self, project: usize, home: usize) -> bool {
+        let it = &self.projects[project];
+        let had_issue = self.issues.iter().any(|(_, p)| *p == project);
+        it.owner.is_some() && it.home == home && !had_issue
+    }
+
     /// Law 34: the workspaces an account can take a project to.
     fn takers(&self, by: usize, project: usize) -> Vec<usize> {
         let it = &self.projects[project];
@@ -4001,7 +4010,10 @@ impl Town {
         }
         let free = |h: &usize| {
             let mut others = (0..self.projects.len()).filter(|p| *p != project);
-            !others.any(|p| self.projects[p].key == it.key && self.projects[p].keeps_key_in(*h))
+            !others.any(|p| {
+                let other = &self.projects[p];
+                other.key == it.key && other.keeps_key_in(*h) && !self.gives_way(p, *h)
+            })
         };
         let homes = (0..self.homes.len()).filter(|h| *h != it.home);
         homes.filter(owns).filter(free).collect()
@@ -4236,9 +4248,19 @@ impl Town {
         self.homes[home].roles.insert(account, Some(role));
         let personal = |e: &&Event| e.kind == events::PROJECT_CREATED && e.workspace_id == there;
         for made in events.iter().filter(personal) {
+            let key = made.payload["key"].as_str().unwrap();
+            // Law 11: one that is free, and that no shared project that an
+            // owner there could bring has.
+            assert!(!self.key_used(home, key), "{key} is used there");
+            let could_come = |p: &TownProject| {
+                let owners = self.owners(p.home);
+                p.owner.is_none() && self.owners(home).iter().any(|o| owners.contains(o))
+            };
+            let wanted = |p: &TownProject| p.key == key && could_come(p);
+            assert!(!self.projects.iter().any(wanted), "{key} could come");
             self.projects.push(TownProject {
                 id: made.payload["id"].as_str().unwrap().to_string(),
-                key: made.payload["key"].as_str().unwrap().to_string(),
+                key: key.to_string(),
                 home,
                 owner: Some(account),
                 agents: Some(BTreeSet::new()),
@@ -4545,6 +4567,7 @@ impl Town {
                 let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
                 if let Ok(events) = &result {
                     home = Some(to);
+                    self.made_way(project, to, events);
                     self.transferred(project, to, events.last().unwrap().seq);
                 }
                 (Some(expected), result)
@@ -4621,6 +4644,25 @@ impl Town {
             role if role != owner => Err("forbidden"),
             _ if !self.takers(by, project).contains(&to) => Err("conflict"),
             _ => Ok(()),
+        }
+    }
+
+    /// Laws 11 and 34: before `project` comes to `to`, whoever holds its key
+    /// there and gives way takes one the workspace has not used.
+    fn made_way(&mut self, project: usize, to: usize, events: &[Event]) {
+        let key = self.projects[project].key.clone();
+        let holders: Vec<usize> = (0..self.projects.len())
+            .filter(|p| self.projects[*p].key == key && self.gives_way(*p, to))
+            .collect();
+        let updated: Vec<&Event> = (events.iter())
+            .filter(|e| e.kind == events::PROJECT_UPDATED)
+            .collect();
+        assert_eq!(updated.len(), holders.len(), "{key}: {events:?}");
+        for (holder, event) in holders.into_iter().zip(updated) {
+            assert_eq!(event.payload["id"], self.projects[holder].id.as_str());
+            let new = event.payload["key"]["to"].as_str().unwrap();
+            assert!(!self.key_used(to, new), "{new} is used there");
+            self.projects[holder].key = new.to_string();
         }
     }
 
@@ -5239,4 +5281,129 @@ proptest! {
             }
         }
     }
+}
+
+// The town below: what starts it is five accounts in `zirkular`, with a personal
+// project each. Ada then makes `club`, where Bot comes, and `attic`.
+
+/// Bot's personal project in `club`, which took the key BOT.
+const BOTS: usize = 6;
+/// The shared project with that key, made in `attic` after Bot was in `club`.
+const WANTED: usize = 8;
+/// A step names the shared projects first, so these are what it calls them.
+const AIM_WANTED: usize = 0;
+const AIM_BOTS: usize = BOTS + 1;
+const CLUB: usize = 1;
+const ATTIC_HOME: usize = 2;
+
+fn in_the_way() -> Vec<TownOp> {
+    vec![
+        TownOp::Create { by: 0, slug: 2 },
+        TownOp::MakeCode {
+            by: 0,
+            at: At::Home(CLUB),
+            kind: CodeKind::Connect,
+        },
+        TownOp::Redeem { by: 2, code: 0 },
+        TownOp::Create { by: 0, slug: 4 },
+        TownOp::Work {
+            by: 0,
+            at: At::Home(ATTIC_HOME),
+            what: Work::Project { key: 4 },
+        },
+    ]
+}
+
+/// Ada takes the shared project to a workspace.
+fn bring(to: usize) -> TownOp {
+    TownOp::Transfer {
+        by: 0,
+        can: false,
+        at: At::Right,
+        project: AIM_WANTED,
+        to,
+    }
+}
+
+/// The keys the store has are the ones the laws say.
+fn keys_hold(town: &Town) {
+    let stored = town.store.snapshot().unwrap().projects;
+    for project in &town.projects {
+        let found = stored.iter().find(|p| p.id == project.id).unwrap();
+        assert_eq!(found.key, project.key);
+    }
+}
+
+fn replays(town: &Town) {
+    let live = state(&town.store);
+    town.store.rebuild_projections().unwrap();
+    assert_eq!(state(&town.store), live);
+    keys_hold(town);
+}
+
+/// Law 11: an empty personal project gives its key to one transferred in, a
+/// new one leaves it alone, and no human reads of the hidden one.
+#[test]
+fn law_11_only_an_empty_personal_project_changes_its_key() {
+    let mut ops = in_the_way();
+    ops.push(bring(CLUB));
+    // Kit comes to `club` too, and Eve, who makes a project there.
+    ops.push(TownOp::MakeCode {
+        by: 0,
+        at: At::Home(CLUB),
+        kind: CodeKind::Connect,
+    });
+    ops.push(TownOp::Redeem { by: 4, code: 0 });
+    let town = town(&ops, |_, _| Ok(()));
+
+    assert_eq!(town.projects[BOTS].key, "BOT2");
+    assert_eq!(town.projects[WANTED].key, "BOT");
+    assert_eq!(town.projects[WANTED].home, CLUB);
+    keys_hold(&town);
+    for account in 0..town.accounts.len() {
+        town.leak(account, None).unwrap();
+    }
+    replays(&town);
+}
+
+/// Law 34: the project goes there, back, and there again, each time with its
+/// key; the one that gave way keeps the new one.
+#[test]
+fn law_34_a_transfer_past_an_empty_personal_project_goes_both_ways() {
+    let mut ops = in_the_way();
+    ops.extend([bring(CLUB), bring(ATTIC_HOME), bring(CLUB)]);
+    let town = town(&ops, |_, told| match &told.result {
+        Err(refused) => Err(format!("refused: {refused}")),
+        Ok(_) => Ok(()),
+    });
+
+    assert_eq!(town.projects[BOTS].key, "BOT2");
+    assert_eq!(town.projects[WANTED].home, CLUB);
+    replays(&town);
+}
+
+/// Law 34: one that had an issue keeps its key, and the transfer writes
+/// nothing (the town checks that of every refusal).
+#[test]
+fn law_34_a_transfer_past_a_personal_project_with_an_issue_is_refused() {
+    let mut ops = in_the_way();
+    ops.push(TownOp::Work {
+        by: 2,
+        at: At::Right,
+        what: Work::Issue {
+            project: AIM_BOTS,
+            labelled: false,
+        },
+    });
+    ops.push(bring(CLUB));
+    let mut last = None;
+    let town = town(&ops, |_, told| {
+        last = Some(told.result.as_ref().map(|_| ()).map_err(Error::code));
+        Ok(())
+    });
+
+    assert_eq!(last, Some(Err("conflict")));
+    assert_eq!(town.projects[BOTS].key, "BOT");
+    assert_eq!(town.projects[WANTED].home, ATTIC_HOME);
+    replays(&town);
 }

@@ -55,7 +55,10 @@ same and have no property test.
     reused there, also after the project or issue is deleted; two workspaces
     may have the same ones, and the same labels. A key in a command or a text
     means the issue of that workspace, never another's. A project that went to
-    another workspace (law 34) keeps its key in both. A deleted issue leaves
+    another workspace (law 34) keeps its key in both. Only a personal project
+    that never had an issue changes key, to make way for a project transferred
+    in. A new personal project leaves alone the keys of the shared projects an
+    owner of its workspace could transfer there. A deleted issue leaves
     no trace in any projection: no issue, comments, requests or inbox entry, and
     no event after `issue.deleted` refers to it until a restore (law 17) brings
     it back. The log keeps the history. A deleted project takes its issues with
@@ -324,8 +327,9 @@ same and have no property test.
     one to the other. The project keeps its id and its key, so its issues, their
     history, files, links and mentions stay as they were. It is refused, and
     writes nothing, for a personal project and when the key is, or ever was,
-    another project's in the workspace it goes to (law 11); no key changes. In
-    the same command, what is in the name of someone who does not see it there
+    another project's in the workspace it goes to (law 11). A personal project
+    there that never had an issue does not count: it takes another key first,
+    by its own event, and no other key changes. In the same command, what is in the name of someone who does not see it there
     is cleared, each by its own event: assignees, claims, listed agents, and
     pending requests to them or from them. A recurrence whose maker does not see it there
     waits for someone to take it over (law 29). A label its issues have and the
