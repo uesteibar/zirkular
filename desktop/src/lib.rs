@@ -1,7 +1,8 @@
 //! A window on one Zirkular server. The page comes from the server; this crate
-//! picks the address, keeps the window on it, sends other links out and shows
-//! notifications. The chosen server's pages get the notification commands and no
-//! other: see `grant` and `capabilities/local.json`.
+//! picks the address, keeps the window on it, sends other links out, shows
+//! notifications and gives the page the top of the window. The chosen server's
+//! pages get the commands for those last two and no other: see `grant` and
+//! `capabilities/local.json`.
 
 mod address;
 mod answer;
@@ -10,6 +11,7 @@ mod links;
 mod menu;
 mod notifications;
 mod saved;
+mod topbar;
 #[cfg(any(test, in_app_updates))]
 mod updates;
 
@@ -30,6 +32,7 @@ use tauri_plugin_window_state::StateFlags;
 
 use links::{NewWindow, Place};
 use notifications::Notifications;
+use topbar::{Top, TopBar};
 
 const MAIN_WINDOW: &str = "main";
 const LOCAL_PAGE: &str = "index.html";
@@ -39,6 +42,10 @@ const LINKS_SCRIPT: &str = include_str!("links.js");
 const WINDOW_SIZE: (f64, f64) = (1200.0, 800.0);
 /// Narrow enough for the web app's phone layout.
 const WINDOW_MIN_SIZE: (f64, f64) = (390.0, 500.0);
+/// Where the close button goes on a Mac: the buttons sit in the middle of the
+/// page's 42 px bar. Matches the room that web/src/styles/frame.css leaves them.
+#[cfg(target_os = "macos")]
+const WINDOW_BUTTONS: (f64, f64) = (14.0, 21.0);
 
 #[derive(Default)]
 struct Shell {
@@ -74,8 +81,8 @@ fn config_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
         .map_err(|e| format!("Cannot find the settings folder: {e}."))
 }
 
-/// Lets the server's pages call the notification commands. It cannot be taken
-/// back: each command also checks that the server is still the chosen one.
+/// Lets the server's pages call the notification and window commands. It cannot
+/// be taken back: each command also checks that the server is still the chosen one.
 fn grant<R: Runtime>(app: &AppHandle<R>, server: &Url) -> tauri::Result<()> {
     let pattern = links::remote_pattern(server);
     if !lock(app).granted.insert(pattern.clone()) {
@@ -87,6 +94,7 @@ fn grant<R: Runtime>(app: &AppHandle<R>, server: &Url) -> tauri::Result<()> {
         .window(MAIN_WINDOW);
     let capability = notifications::PERMISSIONS
         .into_iter()
+        .chain(topbar::PERMISSIONS)
         .fold(capability, CapabilityBuilder::permission);
     app.add_capability(capability)
 }
@@ -102,8 +110,8 @@ fn show<R: Runtime>(app: &AppHandle<R>, turn: u64, server: Url) -> Result<(), St
         view.change = false;
     }
     if let Err(e) = grant(app, &server) {
-        // The server is usable without notifications.
-        eprintln!("notifications are not available to this server: {e}");
+        // The server is usable without them: its pages keep the window as it is.
+        eprintln!("notifications and the top bar are not available to this server: {e}");
     }
     navigate(app, server).map_err(|e| format!("Cannot open the server: {e}."))
 }
@@ -115,7 +123,8 @@ fn navigate<R: Runtime>(app: &AppHandle<R>, url: Url) -> tauri::Result<()> {
     }
 }
 
-/// The address form, from the menu. The server's pages can never get here themselves.
+/// The address form, from the menu or from the chosen server's page. Nothing is
+/// changed until someone types an address and it answers.
 fn change_server<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     {
         let mut view = lock(app);
@@ -124,6 +133,7 @@ fn change_server<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         view.turn += 1;
     }
     app.state::<Notifications>().clear_all();
+    topbar::set_top(app, topbar::LOCAL_TOP);
     navigate(app, Url::parse(LOCAL_URL).expect("LOCAL_URL is a URL"))
 }
 
@@ -137,9 +147,14 @@ struct Screen {
 #[tauri::command]
 fn screen(app: AppHandle) -> Result<Screen, String> {
     let saved = saved::load(&config_dir(&app)?);
+    let change = lock(&app).change;
+    // The address form, not the wait for a saved server.
+    if change || saved.is_none() {
+        topbar::set_top(&app, topbar::LOCAL_TOP);
+    }
     Ok(Screen {
         address: saved.map(|server| server.origin().ascii_serialization()),
-        change: lock(&app).change,
+        change,
     })
 }
 
@@ -148,7 +163,10 @@ fn screen(app: AppHandle) -> Result<Screen, String> {
 async fn connect(app: AppHandle) -> Result<(), String> {
     let turn = lock(&app).turn;
     let server = saved::load(&config_dir(&app)?).ok_or("No server is saved.")?;
-    answer::ask(&server).await.map_err(|e| e.to_string())?;
+    if let Err(e) = answer::ask(&server).await {
+        topbar::set_top(&app, topbar::LOCAL_TOP);
+        return Err(e.to_string());
+    }
     show(&app, turn, server)
 }
 
@@ -188,7 +206,8 @@ fn open_new<R: Runtime>(app: &AppHandle<R>, url: Url) {
 
 fn open_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     let (navigation, new_window, download) = (app.clone(), app.clone(), app.clone());
-    WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App(LOCAL_PAGE.into()))
+    let loads = app.clone();
+    let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App(LOCAL_PAGE.into()))
         .title("Zirkular")
         .inner_size(WINDOW_SIZE.0, WINDOW_SIZE.1)
         .min_inner_size(WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1)
@@ -196,7 +215,9 @@ fn open_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>
         .disable_drag_drop_handler()
         // macOS 14 and later: a hidden page keeps following what needs you.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
+        .initialization_script(topbar::offer_script())
         .initialization_script(LINKS_SCRIPT)
+        .on_page_load(move |_window, load| topbar::page_load(&loads, load.event(), load.url()))
         .on_navigation(move |url| links::may_navigate(lock(&navigation).place(), url))
         .on_new_window(move |url, _features| {
             open_new(&new_window, url);
@@ -214,8 +235,16 @@ fn open_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>
                 allowed
             }
             _ => true,
-        })
-        .build()
+        });
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(
+            WINDOW_BUTTONS.0,
+            WINDOW_BUTTONS.1,
+        ));
+    builder.build()
 }
 
 fn place_download<R: Runtime>(app: &AppHandle<R>, proposed: &mut PathBuf) {
@@ -290,6 +319,7 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
     let done = match (id, window) {
         (menu::CHANGE_SERVER, _) => change_server(app),
         (menu::BACK, Some(window)) => window.eval("history.back()"),
+        (menu::FORWARD, Some(window)) => window.eval("history.forward()"),
         (menu::RELOAD, Some(window)) => window.reload(),
         #[cfg(in_app_updates)]
         (menu::CHECK_UPDATES, _) => {
@@ -324,6 +354,7 @@ pub fn run() {
                 .build(),
         )
         .manage(Shell::default())
+        .manage(TopBar::default())
         .manage(notifications)
         .invoke_handler(tauri::generate_handler![
             screen,
@@ -333,7 +364,11 @@ pub fn run() {
             notifications::set_notifications,
             notifications::show_notification,
             notifications::clear_notification,
-            notifications::notifications_up
+            notifications::notifications_up,
+            topbar::use_top_bar,
+            topbar::move_window,
+            topbar::zoom_window,
+            topbar::change_server
         ])
         .menu(menu::build)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
@@ -344,7 +379,13 @@ pub fn run() {
             notifications::run(inbox, on, move |path, token| {
                 open_notification(&handle, path, token)
             });
-            open_window(app.handle())?;
+            let window = open_window(app.handle())?;
+            // With a saved server the usual way is to its page, which has no use
+            // for a menu bar: showing one first would make it flash.
+            let saved = config_dir(app.handle())
+                .ok()
+                .and_then(|dir| saved::load(&dir));
+            topbar::start(&window, saved.map_or(topbar::LOCAL_TOP, |_| Top::Page))?;
             #[cfg(in_app_updates)]
             updates::start(app.handle())?;
             Ok(())
@@ -352,9 +393,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("cannot start Zirkular");
     // Closing the only window ends the process, on macOS too.
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            app.state::<Notifications>().clear_all_now();
-        }
+    app.run(|app, event| match event {
+        RunEvent::Exit => app.state::<Notifications>().clear_all_now(),
+        #[cfg(target_os = "macos")]
+        RunEvent::WindowEvent {
+            event: tauri::WindowEvent::Resized(_),
+            ..
+        } => topbar::resized(app),
+        _ => {}
     });
 }

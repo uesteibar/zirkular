@@ -7,6 +7,7 @@ use tauri::{
 
 pub const CHANGE_SERVER: &str = "change-server";
 pub const BACK: &str = "back";
+pub const FORWARD: &str = "forward";
 pub const RELOAD: &str = "reload";
 pub const QUIT: &str = "quit";
 #[cfg(in_app_updates)]
@@ -54,6 +55,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item(app, BACK, "Back", Some("Cmd+["))?)
+        .item(&item(app, FORWARD, "Forward", Some("Cmd+]"))?)
         .item(&item(app, RELOAD, "Reload", Some("Cmd+R"))?)
         .build()?;
     let window = SubmenuBuilder::new(app, "Window")

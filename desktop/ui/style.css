@@ -51,6 +51,15 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* As high as the bar of the server's pages. */
+#strip {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 42px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .card {
   width: 100%;
   max-width: 340px;

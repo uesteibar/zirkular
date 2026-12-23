@@ -27,7 +27,7 @@ pub fn may_navigate(place: Place, url: &Url) -> bool {
     match url.scheme() {
         // What frames start as; neither can leave the page that made it.
         "about" => matches!(url.path(), "blank" | "srcdoc"),
-        "tauri" => matches!(place, Place::Local) && url.host_str() == Some(LOCAL_HOST),
+        "tauri" => matches!(place, Place::Local) && is_local(url),
         // A blob opens only in the origin that made it.
         "blob" => matches!(place, Place::Server(_)),
         _ => matches!(place, Place::Server(server) if url.origin() == server.origin()),
@@ -80,6 +80,16 @@ pub fn may_notify(server: Option<&Url>, page: &Url) -> bool {
         && !page.path().starts_with(DEMO_PATHS)
 }
 
+/// Whether the page at `page` may move and zoom the window by its bar.
+pub fn may_hold_window(server: Option<&Url>, page: &Url) -> bool {
+    is_local(page) || may_notify(server, page)
+}
+
+/// One of the app's own pages.
+pub fn is_local(url: &Url) -> bool {
+    url.scheme() == "tauri" && url.host_str() == Some(LOCAL_HOST)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +140,25 @@ mod tests {
             "file:///etc/passwd",
         ] {
             assert!(!may_navigate(Place::Local, &url(refused)), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_app_and_the_chosen_server_may_hold_the_window() {
+        let server = url("https://zirkular.example.com/");
+        for (server, page, expected) in [
+            (None, "tauri://localhost/index.html", true),
+            (Some(&server), "https://zirkular.example.com/home/my", true),
+            (None, "https://zirkular.example.com/home/my", false),
+            (Some(&server), "https://other.example.com/", false),
+            (
+                Some(&server),
+                "https://zirkular.example.com/demo/ticket",
+                false,
+            ),
+            (None, "tauri://elsewhere/index.html", false),
+        ] {
+            assert_eq!(may_hold_window(server, &url(page)), expected, "{page}");
         }
     }
 

@@ -4765,8 +4765,10 @@ dependencies = [
  "block2",
  "gtk",
  "objc2",
+ "objc2-app-kit",
  "objc2-foundation",
  "objc2-user-notifications",
+ "objc2-web-kit",
  "reqwest",
  "rfd",
  "serde",
@@ -4778,6 +4780,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "url",
+ "webkit2gtk",
  "zbus",
 ]
 

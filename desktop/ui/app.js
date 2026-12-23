@@ -37,6 +37,29 @@ byId('setup').addEventListener('submit', async (event) => {
   }
 })
 
+// The app gives the top of its window to the page on a Mac only.
+function holdWindow(strip) {
+  // Less than this is a click by an unsteady hand, and a move would eat a double click.
+  const DRAG_PX = 3
+  strip.hidden = false
+  strip.addEventListener('pointerdown', (down) => {
+    if (down.button !== 0) return
+    const done = new AbortController()
+    const { signal } = done
+    const move = (at) => {
+      if (Math.hypot(at.clientX - down.clientX, at.clientY - down.clientY) < DRAG_PX) return
+      done.abort()
+      invoke('move_window')
+    }
+    window.addEventListener('pointermove', move, { signal })
+    window.addEventListener('pointerup', () => done.abort(), { signal })
+    window.addEventListener('pointercancel', () => done.abort(), { signal })
+  })
+  strip.addEventListener('dblclick', () => invoke('zoom_window'))
+}
+
+if (window.__ZIRKULAR_APP__?.os === 'mac') holdWindow(byId('strip'))
+
 byId('retry').addEventListener('click', connect)
 byId('change').addEventListener('click', () => show('setup'))
 

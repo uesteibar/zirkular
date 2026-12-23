@@ -3,5 +3,11 @@
   "description": "The app's own pages in the main window. No remote URL is listed, so the server's pages get nothing.",
   "local": true,
   "windows": ["main"],
-  "permissions": ["allow-screen", "allow-connect", "allow-use-server"]
+  "permissions": [
+    "allow-screen",
+    "allow-connect",
+    "allow-use-server",
+    "allow-move-window",
+    "allow-zoom-window"
+  ]
 }

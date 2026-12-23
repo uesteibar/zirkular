@@ -2,7 +2,7 @@ fn main() {
     in_app_updates();
     // Naming the commands turns on the ACL for them: a page may call one only
     // when a capability grants it. `capabilities/` grants none to a remote page;
-    // the app grants the notification commands to the chosen server alone.
+    // the app grants the notification and window commands to the chosen server alone.
     let commands = tauri_build::AppManifest::new().commands(&[
         "screen",
         "connect",
@@ -12,6 +12,10 @@ fn main() {
         "show_notification",
         "clear_notification",
         "notifications_up",
+        "use_top_bar",
+        "move_window",
+        "zoom_window",
+        "change_server",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("cannot run the Tauri build script");
