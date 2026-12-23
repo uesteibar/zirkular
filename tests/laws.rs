@@ -2651,6 +2651,8 @@ fn agent_access_kept(steps: &[Step]) -> Result<(), TestCaseError> {
         }
         for request in &world.requests {
             if request.issue_id.project() == project.id {
+                // The generator also lets the operator ask, who is no member and reads no project.
+                let asked_by_member = world.members.iter().any(|m| m.id == request.from);
                 prop_assert!(
                     !shut_out(&request.to),
                     "{} asks an agent shut out",
@@ -2658,6 +2660,7 @@ fn agent_access_kept(steps: &[Step]) -> Result<(), TestCaseError> {
                 );
                 prop_assert!(
                     request.state != RequestState::Pending
+                        || !asked_by_member
                         || model.sees_project(&request.from, &project.id),
                     "{} waits for an answer whoever asked cannot read",
                     request.issue_key
