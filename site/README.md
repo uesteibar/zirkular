@@ -10,15 +10,13 @@ just site-deploy   # builds, then deploys site/dist/ to a Cloudflare Worker and 
 
 ## Layout
 
-| Path | What it is |
-|---|---|
-| `src/copy.json` | Every sentence of the page. The build writes it into the HTML; scripts read it from there |
-| `src/page.mjs` | The page and the page of the product window |
-| `src/css/`, `src/js/`, `src/img/` | The page's own styles, scripts and pictures |
-| `src/app/` | The mock app in the product window: it writes the real app's markup with mock data |
-| `lib/` | The build, the drift check and the releases |
-| `releases.json` | The download links used when the GitHub API does not answer at build time |
-| `test/` | `node --test site/test/*.test.mjs` |
+- `src/copy.json`: every sentence of the page. The build writes it into the HTML; scripts read it from there.
+- `src/page.mjs`: the page, and the page of the product window.
+- `src/css/`, `src/js/`, `src/img/`: the page's own styles, scripts and pictures.
+- `src/app/`: the mock app in the product window. It writes the real app's markup with mock data.
+- `lib/`: the build, the drift check and the releases.
+- `releases.json`: the download links used when the GitHub API does not answer at build time.
+- `test/`: `node --test site/test/*.test.mjs`.
 
 The mock app has no stylesheet of its own beyond `src/app/mock.css`: it is styled by the web app's
 current build. The **drift check** is part of the build and fails when the mock writes a class that the
@@ -30,10 +28,8 @@ the app moves around, passes. Look at the window after changes to the app's layo
 
 Neither file is in the repo.
 
-| File | Setting |
-|---|---|
-| `~/.config/zirkular/deploy.env` | `ZIRKULAR_SITE_HOST=<hostname, no scheme>` |
-| `~/.config/zirkular/cloudflare-workers.env` | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+- `~/.config/zirkular/deploy.env`: `ZIRKULAR_SITE_HOST=<hostname, no scheme>`
+- `~/.config/zirkular/cloudflare-workers.env`: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
 
 The deploy uses the relay's wrangler (`npm ci` in `relay/`), or the one in `WRANGLER_BIN`. The Worker is
 `zirkular-site`. When `ZIRKULAR_SITE_HOST` is set at build time the page gets its canonical and Open
