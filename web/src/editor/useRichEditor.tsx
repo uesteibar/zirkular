@@ -111,15 +111,19 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
   )
 
   const [initial] = useState(() => ({ text: content, doc: read(content) }))
+  // One set of handlers for the editor's life: they remember the press, and the page can render before the release.
+  const [links] = useState(() =>
+    followLinks ? { className: 'ed-prose ed-follow', handlers: linkClicks() } : { className: 'ed-prose', handlers: {} },
+  )
   const editor = useEditor({
     extensions,
     content: initial.doc,
     onBeforeCreate: ({ editor: ed }) => void sources.set(ed, initial.text),
     editorProps: {
-      attributes: { class: 'ed-prose', 'aria-label': label, role: 'textbox', 'aria-multiline': 'true' },
+      attributes: { class: links.className, 'aria-label': label, role: 'textbox', 'aria-multiline': 'true' },
       // Plain text that is Markdown becomes what it says. A paste from a web page carries HTML and goes the usual way,
       // and so does an address pasted over selected text: that makes the selection a link.
-      handleDOMEvents: followLinks ? linkClicks() : {},
+      handleDOMEvents: links.handlers,
       handlePaste: (view, event) => {
         const files = latest.current.uploader ? filesOf(event.clipboardData, { textWins: true }) : []
         if (files.length && editorRef.current) {
