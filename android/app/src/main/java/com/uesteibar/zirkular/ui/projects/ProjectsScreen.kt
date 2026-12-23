@@ -3,7 +3,6 @@ package com.uesteibar.zirkular.ui.projects
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,11 +33,9 @@ import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
-import com.uesteibar.zirkular.replica.epicProgress
 import com.uesteibar.zirkular.replica.isPersonal
 import com.uesteibar.zirkular.replica.personalProject
 import com.uesteibar.zirkular.replica.projectEpics
-import com.uesteibar.zirkular.replica.projectIssues
 import com.uesteibar.zirkular.replica.projectsPersonalFirst
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
@@ -66,7 +63,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Projects tab (`projects`): every project in the web's order (personal first, then shared by
- * creation), each with its ZIR-91 icon, open count, active epics, and `⋯` management menu.
+ * creation), each with its ZIR-91 icon, open and epic counts, and `⋯` management menu.
  */
 @Composable
 fun ProjectsScreen(
@@ -90,7 +87,6 @@ fun ProjectsScreen(
     val mgmt = rememberProjectManagementState()
     var newProjectOpen by rememberSaveable { mutableStateOf(false) }
     var openProjectMenuId by remember { mutableStateOf<String?>(null) }
-    var openEpicMenuId by remember { mutableStateOf<String?>(null) }
 
     val view = state.view
     val me = view.members[meId]
@@ -148,14 +144,10 @@ fun ProjectsScreen(
                         me = me,
                         writeRefused = writeRefused,
                         menuOpen = openProjectMenuId == personal.id,
-                        openEpicMenuId = openEpicMenuId,
                         onOpenMenu = { openProjectMenuId = personal.id },
                         onDismissMenu = { openProjectMenuId = null },
-                        onOpenEpicMenu = { openEpicMenuId = it },
-                        onDismissEpicMenu = { openEpicMenuId = null },
                         canTransfer = onTransferProject != null,
                         onOpenProject = { onOpenProject(personal.id) },
-                        onOpenEpic = { epicId -> onOpenEpic(personal.id, epicId) },
                         onProjectAction = { action ->
                             handleProjectMenuAction(
                                 action = action,
@@ -165,15 +157,6 @@ fun ProjectsScreen(
                                 onOpenArchivedEpics = onOpenArchivedEpics,
                                 onOpenRecurring = onOpenRecurring,
                                 onTransferProject = onTransferProject,
-                            )
-                        },
-                        onEpicAction = { epic, action ->
-                            handleEpicMenuAction(
-                                action = action,
-                                epic = epic,
-                                replica = view,
-                                mgmt = mgmt,
-                                actions = actions,
                             )
                         },
                     )
@@ -199,14 +182,10 @@ fun ProjectsScreen(
                             me = me,
                             writeRefused = writeRefused,
                             menuOpen = openProjectMenuId == project.id,
-                            openEpicMenuId = openEpicMenuId,
                             onOpenMenu = { openProjectMenuId = project.id },
                             onDismissMenu = { openProjectMenuId = null },
-                            onOpenEpicMenu = { openEpicMenuId = it },
-                            onDismissEpicMenu = { openEpicMenuId = null },
                             canTransfer = onTransferProject != null,
                             onOpenProject = { onOpenProject(project.id) },
-                            onOpenEpic = { epicId -> onOpenEpic(project.id, epicId) },
                             onProjectAction = { action ->
                                 handleProjectMenuAction(
                                     action = action,
@@ -216,15 +195,6 @@ fun ProjectsScreen(
                                     onOpenArchivedEpics = onOpenArchivedEpics,
                                     onOpenRecurring = onOpenRecurring,
                                     onTransferProject = onTransferProject,
-                                )
-                            },
-                            onEpicAction = { epic, action ->
-                                handleEpicMenuAction(
-                                    action = action,
-                                    epic = epic,
-                                    replica = view,
-                                    mgmt = mgmt,
-                                    actions = actions,
                                 )
                             },
                         )
@@ -288,25 +258,20 @@ private fun LazyListScope.projectBlock(
     me: Member?,
     writeRefused: String?,
     menuOpen: Boolean,
-    openEpicMenuId: String?,
     onOpenMenu: () -> Unit,
     onDismissMenu: () -> Unit,
-    onOpenEpicMenu: (String) -> Unit,
-    onDismissEpicMenu: () -> Unit,
     canTransfer: Boolean,
     onOpenProject: () -> Unit,
-    onOpenEpic: (String) -> Unit,
     onProjectAction: (ProjectMenuAction) -> Unit,
-    onEpicAction: (Epic, EpicMenuAction) -> Unit,
 ) {
-    val epics = projectEpics(view, project.id)
+    val epicCount = projectEpics(view, project.id).size
     val openCount = projectOpenCount(view, project.id)
 
     item(key = "proj-${project.id}") {
         ProjectListRow(
             project = project,
             openCount = openCount,
-            epicCount = epics.size,
+            epicCount = epicCount,
             menuOpen = menuOpen,
             view = view,
             me = me,
@@ -317,26 +282,6 @@ private fun LazyListScope.projectBlock(
             onDismissMenu = onDismissMenu,
             onAction = onProjectAction,
         )
-    }
-
-    epics.forEach { epic ->
-        item(key = "epic-${epic.id}") {
-            val epicIssues = remember(view, project.id, epic.id) {
-                projectIssues(view, project.id, epic.id)
-            }
-            val progress = remember(epicIssues) { epicProgress(epicIssues) }
-            EpicNestedRow(
-                epic = epic,
-                done = progress.done,
-                total = progress.total,
-                menuOpen = openEpicMenuId == epic.id,
-                writeRefused = writeRefused,
-                onClick = { onOpenEpic(epic.id) },
-                onOpenMenu = { onOpenEpicMenu(epic.id) },
-                onDismissMenu = onDismissEpicMenu,
-                onAction = { onEpicAction(epic, it) },
-            )
-        }
     }
 }
 
@@ -402,63 +347,6 @@ private fun ProjectListRow(
                 me = me,
                 writeRefusedReason = writeRefused,
                 canTransfer = canTransfer,
-                onAction = onAction,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun EpicNestedRow(
-    epic: Epic,
-    done: Int,
-    total: Int,
-    menuOpen: Boolean,
-    writeRefused: String?,
-    onClick: () -> Unit,
-    onOpenMenu: () -> Unit,
-    onDismissMenu: () -> Unit,
-    onAction: (EpicMenuAction) -> Unit,
-) {
-    val c = Zk.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .combinedClickable(
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onOpenMenu,
-            )
-            .padding(start = ZkDimens.page + 32.dp, end = ZkDimens.page - 8.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ZkIcon(ZkIcons.Layers, tint = c.t3, size = 15.dp)
-        ZkText(
-            text = epic.name,
-            modifier = Modifier.weight(1f),
-            style = Zk.type.label,
-            color = c.t2,
-        )
-        if (total > 0) {
-            ZkText("$done/$total", style = Zk.type.caption, color = c.t4)
-        }
-        Box {
-            ZkIconButton(
-                icon = ZkIcons.Ellipsis,
-                contentDescription = "${epic.name} menu",
-                onClick = onOpenMenu,
-                look = ZkButtonLook.Plain,
-                size = 32.dp,
-                iconSize = 15.dp,
-            )
-            EpicMenuPopover(
-                expanded = menuOpen,
-                onDismiss = onDismissMenu,
-                epic = epic,
-                writeRefusedReason = writeRefused,
                 onAction = onAction,
             )
         }
