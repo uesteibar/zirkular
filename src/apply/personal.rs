@@ -206,7 +206,7 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
         .collect::<std::result::Result<_, _>>()?;
     for WorkspaceMemberAdded { id, member, .. } in &added {
         let has_one = tx
-            .workspace_projects(&id)?
+            .workspace_projects(id)?
             .iter()
             .any(|p| p.owner_id.as_ref() == Some(member));
         if has_one {
@@ -214,7 +214,7 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
         }
         let short = match new.iter().find(|m| m.id == *member) {
             Some(joined) => joined.short.clone(),
-            None => tx.member(&member)?.map(|m| m.short).unwrap_or_default(),
+            None => tx.member(member)?.map(|m| m.short).unwrap_or_default(),
         };
         // The owners it will have: a new workspace has none yet.
         let mut owners = workspaces::owners(tx, id)?;
