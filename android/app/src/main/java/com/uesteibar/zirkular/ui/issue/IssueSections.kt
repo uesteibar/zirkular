@@ -80,7 +80,7 @@ fun DescriptionSection(issue: Issue, ctx: IssueContext, editor: EditorState, onP
     Box(box) {
         Clamp(DESCRIPTION_LINES, expandOnFocus = editor.isFocused) {
             Box(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { editor.focusEnd() }) {
-                RichEditor(editor, ctx.r, ctx.credentials, ctx.nav.links, placeholder = ADD_DESCRIPTION, onPicture = onPicture)
+                RichEditor(editor, ctx.r, ctx.credentials, ctx.nav.links, openUrls = true, placeholder = ADD_DESCRIPTION, onPicture = onPicture)
             }
         }
     }

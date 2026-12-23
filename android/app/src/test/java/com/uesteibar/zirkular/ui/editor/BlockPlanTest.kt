@@ -112,6 +112,39 @@ class BlockPlanTest {
     }
 
     @Test
+    fun `a link is a target over its drawn label, after hidden marks and a mention`() {
+        val raw = "**Ask** @{m_1} [the notes](https://example.com/notes) now"
+        val plan = planBlock(BlockKind.Paragraph, raw, replica)
+        val text = drawn(raw, plan)
+        val link = plan.targets.single { it.kind == ChipTargetKind.Url }
+        assertEquals("https://example.com/notes", link.value)
+        assertEquals("the notes", text.substring(link.start, link.end))
+    }
+
+    @Test
+    fun `a bare URL is a target without its closing punctuation`() {
+        val raw = "@{m_1} see https://example.com/a."
+        val plan = planBlock(BlockKind.Paragraph, raw, replica)
+        val link = plan.targets.single { it.kind == ChipTargetKind.Url }
+        assertEquals("https://example.com/a", link.value)
+        assertEquals("https://example.com/a", drawn(raw, plan).substring(link.start, link.end))
+    }
+
+    @Test
+    fun `a mention inside a link's label comes before the link, so a tap on it is the mention's`() {
+        val raw = "[by @{m_1}](https://example.com)"
+        val plan = planBlock(BlockKind.Paragraph, raw, replica)
+        assertEquals(listOf(ChipTargetKind.Member, ChipTargetKind.Url), plan.targets.map { it.kind })
+        val link = plan.targets.last()
+        assertEquals("by ${ATOM_SLOT}ana", drawn(raw, plan).substring(link.start, link.end))
+    }
+
+    @Test
+    fun `a relative link is not a target, so a tap on it edits`() {
+        assertEquals(emptyList<ChipTarget>(), planBlock(BlockKind.Paragraph, "[home](/zirkular)", replica).targets)
+    }
+
+    @Test
     fun `code blocks draw no chips`() {
         assertEquals(BlockPlan.EMPTY, planBlock(BlockKind.Code, "ZIR-4 @{m_1}", replica))
     }

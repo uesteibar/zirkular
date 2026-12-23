@@ -78,6 +78,7 @@ private const val ALT_OF_PICTURE = "!\\[([^\\]\\n]*)\\]"
 /**
  * The text of a description or a comment, edited as it is read: the same blocks the reader draws, each with
  * the caret in it. Looks are the reader's, so that a tap changes nothing but where the caret is.
+ * [followLinks] makes a tap on a chip follow it, and [openUrls] a tap on a link open it.
  * [onPicture] gets a picture that was pasted or dropped into a field.
  */
 @Composable
@@ -87,6 +88,7 @@ fun RichEditor(
     credentials: Credentials?,
     links: MarkdownLinks,
     followLinks: Boolean = true,
+    openUrls: Boolean = false,
     modifier: Modifier = Modifier,
     placeholder: String? = null,
     onPicture: ((Uri) -> Unit)? = null,
@@ -98,7 +100,7 @@ fun RichEditor(
         blocks.forEachIndexed { i, block ->
             val hint = if (blocks.size == 1) placeholder else null
             Box(Modifier.padding(start = LIST_INDENT * depths[i])) {
-                Block(state, blocks, i, block, replica, credentials, links, followLinks, hint, onPicture, style)
+                Block(state, blocks, i, block, replica, credentials, links, followLinks, openUrls, hint, onPicture, style)
             }
             state.uploads.filter { it.afterBlockId == block.id }.forEach { UploadStandIn(it.name) }
         }
@@ -115,6 +117,7 @@ private fun Block(
     creds: Credentials?,
     links: MarkdownLinks,
     followLinks: Boolean,
+    openUrls: Boolean,
     placeholder: String?,
     onPicture: ((Uri) -> Unit)?,
     style: TextStyle,
@@ -122,7 +125,7 @@ private fun Block(
     val c = Zk.colors
     val picture = block.picture()
     val field = @Composable { s: TextStyle, hint: String?, mod: Modifier ->
-        BlockField(state, block, s, r, links, followLinks, hint, onPicture, mod)
+        BlockField(state, block, s, r, links, followLinks, openUrls, hint, onPicture, mod)
     }
     when {
         picture != null -> {
@@ -170,6 +173,7 @@ private fun BlockField(
     r: Replica,
     links: MarkdownLinks,
     followLinks: Boolean,
+    openUrls: Boolean,
     placeholder: String?,
     onPicture: ((Uri) -> Unit)?,
     modifier: Modifier,
@@ -186,18 +190,23 @@ private fun BlockField(
     val base = if (text.startsWith(LEAD)) LEAD.length else 0
     val plan = planBlock(block.kind, text.substring(base), r)
     val layout = remember(block.id) { TextLayoutHolder() }
-    val tap = if (followLinks) {
-        Modifier.pointerInput(block.id) {
+    val tap = if (followLinks || openUrls) {
+        Modifier.pointerInput(block.id, output, followLinks, openUrls) {
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                val target = chipAt(layout.layout, output.targets, down.position) ?: return@awaitEachGesture
-                down.consume()
+                val targets = output.targets.filter { if (it.kind == ChipTargetKind.Url) openUrls else followLinks }
+                val target = chipAt(layout.layout, targets, down.position) ?: return@awaitEachGesture
+                // A chip takes the whole touch. A link leaves the press to the field, so that a long press
+                // still places the caret and selects, and only a tap is taken from it, as it ends.
+                val link = target.kind == ChipTargetKind.Url
+                if (!link) down.consume()
                 val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
                 if (up != null) {
                     val moved = (up.position - down.position).getDistance() > viewConfiguration.touchSlop
                     val held = up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
-                    up.consume()
-                    if (!moved && !held) followChip(target, replica.value, currentLinks.value)
+                    val tapped = !moved && !held
+                    if (tapped || !link) up.consume()
+                    if (tapped) followChip(target, replica.value, currentLinks.value)
                 }
             }
         }
@@ -279,7 +288,7 @@ private fun MentionAtoms(plan: BlockPlan, replica: Replica, layout: TextLayoutRe
         val atom = when (target.kind) {
             ChipTargetKind.Member -> replica.members[target.value]?.let { MentionAtom.MemberAtom(it) }
             ChipTargetKind.Project -> replica.projects[target.value]?.let { MentionAtom.ProjectAtom(it) }
-            ChipTargetKind.Issue -> null
+            ChipTargetKind.Issue, ChipTargetKind.Url -> null
         } ?: continue
         val sizePx = with(density) { atom.size.toPx() }
         val at = atomOffset(layout, base + target.start, base + target.end, atom.label, sizePx) ?: continue
@@ -322,7 +331,7 @@ private fun matchesAt(text: CharSequence, start: Int, expected: String): Boolean
     return true
 }
 
-/** The target a tap at [at] hits, testing each drawn character's box so empty space after a chip is not a hit. */
+/** The target a tap at [at] hits, testing each drawn character's box so empty space after it is not a hit. */
 private fun chipAt(layout: TextLayoutResult?, targets: List<ChipTarget>, at: Offset): ChipTarget? {
     if (layout == null) return null
     val length = layout.layoutInput.text.length
@@ -336,12 +345,13 @@ private fun chipAt(layout: TextLayoutResult?, targets: List<ChipTarget>, at: Off
     return null
 }
 
-/** Follows a chip only if the replica still knows it: an unknown key or id is not a link. */
+/** Follows a link, or a chip only if the replica still knows it: an unknown key or id is not a link. */
 private fun followChip(target: ChipTarget, replica: Replica, links: MarkdownLinks) {
     when (target.kind) {
         ChipTargetKind.Issue -> if (replica.issues.containsKey(target.value)) links.onIssue(target.value)
         ChipTargetKind.Member -> if (replica.members[target.value] != null) links.onMember(target.value)
         ChipTargetKind.Project -> if (replica.projects[target.value] != null) links.onProject(target.value)
+        ChipTargetKind.Url -> links.onUrl(target.value)
     }
 }
 

@@ -65,9 +65,9 @@ internal data class BlockEdit(val start: Int, val end: Int, val label: String? =
  */
 internal const val ATOM_SLOT = "\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0"
 
-internal enum class ChipTargetKind { Issue, Member, Project }
+internal enum class ChipTargetKind { Issue, Member, Project, Url }
 
-/** A chip in a block's visual text: [start] and [end] are offsets after the Markdown marks are hidden and mentions replaced. */
+/** What a tap may follow in a block's visual text, a chip or a link: [start] and [end] are offsets after the Markdown marks are hidden and mentions replaced. */
 internal data class ChipTarget(val kind: ChipTargetKind, val value: String, val start: Int, val end: Int)
 
 internal data class BlockPlan(
@@ -82,12 +82,16 @@ internal data class BlockPlan(
 
 private data class PendingTarget(val kind: ChipTargetKind, val value: String, val start: Int, val length: Int)
 
+/** The addresses a device can open by itself. A relative link stays text to edit. */
+private val OPENABLE_URL = Regex("^(https?://|mailto:)", RegexOption.IGNORE_CASE)
+
 private val MARKED = setOf(SpanKind.Strong, SpanKind.Em, SpanKind.Code, SpanKind.Link)
 
 /**
  * What drawing a block's raw text (without the field's invisible lead) does: the hidden marks and replaced
- * mentions, and the chips a tap may follow, at their positions in the drawn text. Unknown issue keys and
- * mention ids stay plain text and are not chips.
+ * mentions, and the chips and links a tap may follow, at their positions in the drawn text. Unknown issue keys and
+ * mention ids stay plain text and are not chips. Links come after the chips: a tap on a chip inside a link's
+ * label is the chip's.
  */
 internal fun planBlock(kind: BlockKind, raw: String, replica: Replica): BlockPlan {
     if (kind == BlockKind.Code) return BlockPlan.EMPTY
@@ -130,17 +134,20 @@ internal fun planBlock(kind: BlockKind, raw: String, replica: Replica): BlockPla
         }
         return p - delta
     }
-    val targets = pending.map { t ->
+    val chips = pending.map { t ->
         val start = visual(t.start)
         ChipTarget(t.kind, t.value, start, start + t.length)
     }
-    return BlockPlan(spans, edits, targets)
+    val links = spans
+        .filter { (it.kind == SpanKind.Link || it.kind == SpanKind.Url) && OPENABLE_URL.containsMatchIn(it.value) }
+        .map { ChipTarget(ChipTargetKind.Url, it.value, visual(it.start), visual(it.end)) }
+    return BlockPlan(spans, edits, chips + links)
 }
 
 /**
  * What is drawn for a block's raw text: the Markdown marks are hidden and what they make is styled, a mention
  * is one chip of its name. The raw text is what is kept; the caret maps through the hidden and replaced parts.
- * [targets] are the chips in the drawn text, refreshed with every transformation.
+ * [targets] are the chips and links in the drawn text, refreshed with every transformation.
  * [replicaOf] gives the newest replica: the field keeps one transformation while it lives, because a new one
  * restarts the keyboard's input session, and that can close the keyboard while the writer types (ZIR-113).
  */
@@ -152,7 +159,7 @@ internal class BlockOutput(
     private val chip = SpanStyle(fontWeight = FontWeight.Medium, background = look.chipBackground)
     private val code = SpanStyle(fontFamily = FontFamily.Monospace, background = look.codeBackground)
 
-    /** Chips in the drawn field text, including the invisible lead. A plain field read by the tap gesture. */
+    /** Chips and links in the drawn field text, including the invisible lead. A plain field read by the tap gesture. */
     var targets: List<ChipTarget> = emptyList()
 
     override fun TextFieldBuffer.transformOutput() {

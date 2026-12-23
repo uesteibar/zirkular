@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -102,7 +103,6 @@ private const val NOT_FOUND = "Recurring issue not found"
 private const val NOT_FOUND_NOTE = "It may have been deleted."
 private const val LABEL = "Label"
 
-private val NO_LINKS = MarkdownLinks({}, {}, {}, {}, {})
 
 /** The head of the Upcoming list: how many periods wait, then the next few, in the rule's zone; nothing while paused. */
 fun upcomingHead(rec: Recurrence, read: RecurrenceRead?): String {
@@ -218,6 +218,9 @@ private fun RecurringBody(
         write = { writes.updateRecurrence(id, RecurrencePatch(title = it)) is WriteResult.Ok },
         onFailure = onFailure,
     )
+    val uri = LocalUriHandler.current
+    // The description follows no chips here, so a link's address is all it asks of these.
+    val descriptionLinks = remember(uri) { MarkdownLinks({}, {}, {}, { runCatching { uri.openUri(it) } }, {}) }
     val description = rememberDescriptionEditor(
         "$id|description",
         rec.template.description,
@@ -249,8 +252,9 @@ private fun RecurringBody(
                 description,
                 r,
                 replica.activeSession()?.credentials,
-                NO_LINKS,
+                descriptionLinks,
                 followLinks = false,
+                openUrls = true,
                 modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 12.dp),
                 placeholder = DESCRIPTION_PLACEHOLDER,
             )
