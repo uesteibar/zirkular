@@ -72,6 +72,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (33, include_str!("migrations/0033_transferred_projects.sql")),
     (34, include_str!("migrations/0034_due_time.sql")),
     (35, include_str!("migrations/0035_push_shown.sql")),
+    (36, include_str!("migrations/0036_workspace_picture.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,

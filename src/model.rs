@@ -241,6 +241,9 @@ pub struct MyWorkspace {
     pub role: WorkspaceRole,
     /// Everyone else in it is a plain member.
     pub owners: Vec<MemberId>,
+    /// The workspace's picture, as a `data:` URI. Absent: it shows its letter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_image: Option<String>,
 }
 
 /// An issue label. Its workspace is named by slug.
@@ -1341,10 +1344,12 @@ pub enum Command {
         name: String,
         slug: String,
     },
-    /// An owner renames the workspace the command runs in.
+    /// An owner renames the workspace the command runs in, or changes its
+    /// picture. `avatar_image`: `None` leaves it, an empty string removes it.
     UpdateWorkspace {
         name: Option<String>,
         slug: Option<String>,
+        avatar_image: Option<String>,
     },
     /// An owner says what a member may do in the workspace the command runs in.
     SetWorkspaceRole {

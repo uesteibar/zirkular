@@ -7,7 +7,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{changed, not_found, payload_id, require_human, written, Body};
+use super::{agents::present, changed, not_found, payload_id, require_human, written, Body};
 use crate::error::Result;
 use crate::events::WORKSPACE_MEMBER_REMOVED;
 use crate::model::{Command, Event, Member, MyWorkspace, RequestState, WorkspaceRole};
@@ -112,6 +112,9 @@ async fn create_workspace(
 struct WorkspaceChanges {
     name: Option<String>,
     slug: Option<String>,
+    /// Absent leaves the picture; null or empty removes it.
+    #[serde(default, deserialize_with = "present")]
+    avatar_image: Option<Option<String>>,
 }
 
 async fn update_workspace(
@@ -121,10 +124,18 @@ async fn update_workspace(
     body: Body<WorkspaceChanges>,
 ) -> Result<Json<Value>> {
     let me = in_workspace(&state, caller, slug).await?;
-    let WorkspaceChanges { name, slug } = json_body(body)?;
-    let events = state
-        .apply(&me, Command::UpdateWorkspace { name, slug })
-        .await?;
+    let WorkspaceChanges {
+        name,
+        slug,
+        avatar_image,
+    } = json_body(body)?;
+    let command = Command::UpdateWorkspace {
+        name,
+        slug,
+        // Command: an empty string removes.
+        avatar_image: avatar_image.map(Option::unwrap_or_default),
+    };
+    let events = state.apply(&me, command).await?;
     let id = &me.here()?.id;
     Ok(changed(
         &state.places().await?,

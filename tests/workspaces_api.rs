@@ -662,6 +662,133 @@ async fn only_an_owner_runs_a_workspace_and_only_a_human_makes_one() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
+const PNG_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const WEBP_URI: &str = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+
+async fn picture(client: &Client, slug: &str, to: Value) -> (StatusCode, Value) {
+    let path = format!("/api/workspaces/{slug}");
+    client
+        .call("PATCH", &path, Some(json!({"avatar_image": to})))
+        .await
+}
+
+/// The picture `GET /api/workspaces` says a workspace has.
+async fn pictured(client: &Client, slug: &str) -> Value {
+    let all = client.read("/api/workspaces").await;
+    let found = all.as_array().unwrap().iter().find(|w| w["slug"] == slug);
+    found.unwrap()["avatar_image"].clone()
+}
+
+#[tokio::test]
+async fn an_owner_sets_replaces_and_removes_the_workspace_picture() {
+    let World { ada, bob, .. } = world().await;
+    assert_eq!(pictured(&ada, "home").await, Value::Null);
+
+    for to in [PNG_URI, WEBP_URI] {
+        let (status, body) = picture(&ada, "home", json!(to)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["workspace"]["avatar_image"], to);
+        assert_eq!(
+            kinds(body["events"].as_array().unwrap()),
+            ["workspace.updated"]
+        );
+        assert_eq!(
+            body["events"][0]["payload"]["avatar_image"],
+            json!({"to": to})
+        );
+    }
+    // Every member reads it, in the list and in the replica's snapshot.
+    assert_eq!(pictured(&bob, "home").await, WEBP_URI);
+    let snapshot = bob.read("/api/snapshot").await;
+    assert_eq!(snapshot["workspaces"][0]["avatar_image"], WEBP_URI);
+    assert_eq!(
+        bob.read("/api/me").await["workspaces"][0]["avatar_image"],
+        WEBP_URI
+    );
+    assert_eq!(pictured(&ada, "zirkular").await, Value::Null);
+
+    // A patch that leaves the picture out keeps it.
+    let rename = Some(json!({"name": "House"}));
+    let (_, body) = ada.call("PATCH", "/api/workspaces/home", rename).await;
+    assert_eq!(body["workspace"]["avatar_image"], WEBP_URI);
+    assert!(
+        body["events"][0]["payload"].get("avatar_image").is_none(),
+        "{body}"
+    );
+
+    let (status, body) = picture(&ada, "home", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["workspace"].get("avatar_image").is_none(), "{body}");
+    assert_eq!(
+        body["events"][0]["payload"]["avatar_image"],
+        json!({"to": ""})
+    );
+    assert_eq!(pictured(&bob, "home").await, Value::Null);
+}
+
+#[tokio::test]
+async fn setting_the_picture_a_workspace_has_writes_nothing() {
+    let World { ada, .. } = world().await;
+    for to in [Value::Null, json!(PNG_URI)] {
+        picture(&ada, "home", to.clone()).await;
+        let (status, body) = picture(&ada, "home", to).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["events"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn only_a_human_owner_changes_the_workspace_picture() {
+    let World { ada, bob, kit, .. } = world().await;
+    picture(&ada, "home", json!(PNG_URI)).await;
+    for client in [&bob, &kit] {
+        for to in [json!(WEBP_URI), Value::Null] {
+            let (status, body) = picture(client, "home", to).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        }
+    }
+    assert_eq!(pictured(&ada, "home").await, PNG_URI);
+}
+
+#[tokio::test]
+async fn a_workspace_picture_must_be_a_small_raster_image() {
+    let World { ada, .. } = world().await;
+    let over = format!("data:image/png;base64,{}", "A".repeat(60 * 1024));
+    for (to, says) in [
+        ("data:image/svg+xml;base64,PHN2Zy8+", "not SVG"),
+        (over.as_str(), "too large"),
+    ] {
+        let (status, body) = picture(&ada, "home", json!(to)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(text(&body["error"]["message"]).contains(says), "{body}");
+    }
+    assert_eq!(pictured(&ada, "home").await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_restored_workspace_keeps_its_picture() {
+    let world = world().await;
+    cabin(&world).await;
+    let World { ada, .. } = &world;
+    picture(ada, "cabin", json!(PNG_URI)).await;
+    let (status, body) = ada.call("DELETE", "/api/workspaces/cabin", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let restored = ada.make("/api/workspaces/cabin/restore", Value::Null).await;
+    assert_eq!(restored["workspace"]["avatar_image"], PNG_URI);
+}
+
+#[tokio::test]
+async fn an_agent_feed_and_the_waiting_counts_carry_no_picture() {
+    let World { ada, kit, .. } = world().await;
+    picture(&ada, "home", json!(PNG_URI)).await;
+    let told = kit.read("/api/me/events").await;
+    assert!(!told.to_string().contains("avatar_image"), "{told}");
+    assert!(!told.to_string().contains(PNG_URI), "{told}");
+    // The waiting counts are not the place for it.
+    let counts = ada.read("/api/me/workspaces").await;
+    assert!(!counts.to_string().contains("avatar_image"), "{counts}");
+}
+
 /// A third workspace of Ada's, with Bob and Kit in it and nothing shared.
 async fn cabin(World { ada, bob, kit, .. }: &World) {
     ada.make("/api/workspaces", json!({"name": "Cabin", "slug": "cabin"}))

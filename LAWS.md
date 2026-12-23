@@ -19,8 +19,8 @@ same and have no property test.
 6. **Human-only.** Answering a request or taking the answer back, pausing/resuming,
    inviting, creating connect codes, creating a workspace, deleting or
    restoring a project or an epic, and marking an Inbox succeed only for
-   humans. Renaming, deleting or restoring a workspace, changing a role there
-   and removing a member succeed only for its owners (law 31); the operator may
+   humans. Renaming, deleting or restoring a workspace, changing its picture
+   or a role there, and removing a member succeed only for its owners (law 31); the operator may
    also delete one. Transferring a project succeeds only for a human who owns
    both workspaces (law 34). Ending an account is the operator's, never a member's.
    Requests only go to humans.

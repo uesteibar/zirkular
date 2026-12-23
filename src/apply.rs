@@ -367,9 +367,18 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
         Command::CreateWorkspace { name, slug } => {
             workspaces::create_workspace(tx, who, now, name, slug)
         }
-        Command::UpdateWorkspace { name, slug } => {
-            workspaces::update_workspace(tx, who, now, name.as_deref(), slug.as_deref())
-        }
+        Command::UpdateWorkspace {
+            name,
+            slug,
+            avatar_image,
+        } => workspaces::update_workspace(
+            tx,
+            who,
+            now,
+            name.as_deref(),
+            slug.as_deref(),
+            avatar_image.as_deref(),
+        ),
         Command::SetWorkspaceRole { member, role } => {
             workspaces::set_role(tx, who, now, member, *role)
         }

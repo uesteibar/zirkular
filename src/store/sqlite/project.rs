@@ -116,6 +116,12 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     )?;
                 }
             }
+            if let Some(ImageChange { to }) = &p.avatar_image {
+                conn.execute(
+                    "UPDATE workspaces SET avatar_image = NULLIF(?1, '') WHERE id = ?2",
+                    params![to, p.id],
+                )?;
+            }
         }
         events::WORKSPACE_MEMBER_ADDED => {
             let p: WorkspaceMemberAdded = serde_json::from_value(event.payload.clone())?;

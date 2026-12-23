@@ -478,6 +478,17 @@ fn image() -> impl Strategy<Value = Option<String>> {
     ]
 }
 
+/// A workspace's picture: left alone, removed, or one the server takes.
+fn picture() -> impl Strategy<Value = Option<String>> {
+    prop_oneof![
+        Just(None),
+        Just(Some(String::new())),
+        image().prop_filter("one the server takes", |i| {
+            i.as_ref().is_some_and(|uri| !uri.contains("svg"))
+        }),
+    ]
+}
+
 /// A request's shape, with options that mostly suit it, and now and then a picture.
 fn request_shape() -> impl Strategy<Value = (Shape, Vec<(String, bool)>, Option<Picture>)> {
     use Shape::*;
@@ -3644,6 +3655,8 @@ enum TownOp {
         by: usize,
         at: At,
         slug: usize,
+        /// Sets, removes or leaves the picture along with the rename.
+        picture: Option<String>,
     },
     SetRole {
         by: usize,
@@ -3738,7 +3751,9 @@ fn town_ops() -> impl Strategy<Value = Vec<TownOp>> {
     ];
     let op = prop_oneof![
         3 => (who(), slug()).prop_map(|(by, slug)| TownOp::Create { by, slug }),
-        1 => (who(), at(), slug()).prop_map(|(by, at, slug)| TownOp::Rename { by, at, slug }),
+        1 => (who(), at(), slug(), picture()).prop_map(|(by, at, slug, picture)| {
+            TownOp::Rename { by, at, slug, picture }
+        }),
         3 => (who(), at(), who(), role)
             .prop_map(|(by, at, who, role)| TownOp::SetRole { by, at, who, role }),
         3 => (who(), at(), who()).prop_map(|(by, at, who)| TownOp::Remove { by, at, who }),
@@ -4330,7 +4345,12 @@ impl Town {
                 }
                 (Some(expected), result)
             }
-            TownOp::Rename { by, at, slug } => {
+            TownOp::Rename {
+                by,
+                at,
+                slug,
+                picture,
+            } => {
                 let (by, slug) = (by % count, TOWN_SLUGS[slug]);
                 let expected = self.owned(by, at).and_then(|h| {
                     if self.homes[h].slug == slug {
@@ -4341,6 +4361,7 @@ impl Town {
                 let command = Command::UpdateWorkspace {
                     name: Some(word.clone()),
                     slug: Some(slug.into()),
+                    avatar_image: picture,
                 };
                 let result = self.give(&self.actor(by), self.slug(at).as_deref(), &command);
                 home = expected.ok();

@@ -84,7 +84,8 @@ pub fn of_member(conn: &Connection, member: &str) -> Result<Vec<MyWorkspace>> {
                 (SELECT json_group_array(member_id) FROM
                    (SELECT o.member_id FROM memberships o
                     WHERE o.workspace_id = w.id AND o.role = 'owner' AND o.ended_at IS NULL
-                    ORDER BY o.joined_at, o.rowid))
+                    ORDER BY o.joined_at, o.rowid)),
+                w.avatar_image
          FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
          WHERE m.member_id = ?1 AND m.ended_at IS NULL ORDER BY w.rowid",
     )?;
@@ -96,6 +97,7 @@ pub fn of_member(conn: &Connection, member: &str) -> Result<Vec<MyWorkspace>> {
             name: r.get(2)?,
             role: WorkspaceRole::parse(&role).unwrap_or(WorkspaceRole::Member),
             owners: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+            avatar_image: r.get(5)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

@@ -93,6 +93,9 @@ pub struct WorkspaceUpdated {
     pub name: Option<Change>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slug: Option<Change>,
+    /// An empty `to` means the picture was removed. Absent in older events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_image: Option<ImageChange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

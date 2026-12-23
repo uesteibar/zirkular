@@ -314,7 +314,7 @@ struct ProfileChanges {
 }
 
 /// A field that was given, even as `null`, apart from one that was left out.
-fn present<'de, D: serde::Deserializer<'de>>(
+pub(super) fn present<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(deserializer).map(Some)

@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 
 use super::restore::{not_deleted_lately, restorable, undoable, RESTORE_WINDOW_MS};
-use super::{required, Decision, Place, Who};
+use super::{image, required, Decision, Place, Who};
 use crate::error::{Error, Result};
 use crate::events::{
-    self, Change, MemberJoined, ProjectDeleted, WorkspaceCreated, WorkspaceMemberAdded,
-    WorkspaceMemberRemoved, WorkspaceRoleChanged, WorkspaceSeat, WorkspaceStanding,
-    WorkspaceUpdated,
+    self, Change, ImageChange, MemberJoined, ProjectDeleted, WorkspaceCreated,
+    WorkspaceMemberAdded, WorkspaceMemberRemoved, WorkspaceRoleChanged, WorkspaceSeat,
+    WorkspaceStanding, WorkspaceUpdated,
 };
 use crate::model::{Kind, MemberId, Membership, NewEvent, WorkspaceRole};
 use crate::store::Tx;
@@ -142,8 +142,9 @@ pub(super) fn update_workspace(
     now: i64,
     name: Option<&str>,
     slug: Option<&str>,
+    avatar_image: Option<&str>,
 ) -> Result<Decision> {
-    let place = owned(who, "changes its name or slug")?;
+    let place = owned(who, "changes its name, slug or picture")?;
     let change = |from: &str, to: String| {
         (from != to).then(|| Change {
             from: from.into(),
@@ -155,12 +156,24 @@ pub(super) fn update_workspace(
         Some(slug) if slug != place.slug => Some(free_slug(tx, now, slug)?),
         _ => None,
     };
+    let avatar_image = match avatar_image {
+        Some(uri) => {
+            // An empty value removes the picture.
+            let to = image(Some(uri))?.unwrap_or_default();
+            let has = (tx.workspaces_of(&who.id)?.into_iter())
+                .find(|w| w.id == place.id)
+                .and_then(|w| w.avatar_image);
+            (has.unwrap_or_default() != to).then_some(ImageChange { to })
+        }
+        None => None,
+    };
     let payload = WorkspaceUpdated {
         id: place.id.clone(),
         name: name.and_then(|n| change(&place.name, n)),
         slug: slug.and_then(|s| change(&place.slug, s)),
+        avatar_image,
     };
-    if payload.name.is_none() && payload.slug.is_none() {
+    if payload.name.is_none() && payload.slug.is_none() && payload.avatar_image.is_none() {
         return Ok(Decision::default());
     }
     one(who
@@ -547,6 +560,7 @@ mod tests {
                 Command::UpdateWorkspace {
                     name: Some("Studio".into()),
                     slug: Some("studio".into()),
+                    avatar_image: None,
                 },
                 Command::SetWorkspaceRole {
                     member: team.bo.clone(),
@@ -583,6 +597,7 @@ mod tests {
             Command::UpdateWorkspace {
                 name: Some(workspace::FIRST_NAME.into()),
                 slug: Some(workspace::FIRST_SLUG.into()),
+                avatar_image: None,
             },
             Command::SetWorkspaceRole {
                 member: team.bo.clone(),
@@ -969,6 +984,7 @@ mod tests {
         let rename = Command::UpdateWorkspace {
             name: None,
             slug: Some("home".into()),
+            avatar_image: None,
         };
         assert_eq!(team.refused(&team.human(), rename, last), "conflict");
 
