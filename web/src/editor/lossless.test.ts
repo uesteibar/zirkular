@@ -1,4 +1,5 @@
 import { getSchema, type JSONContent } from '@tiptap/core'
+import { joinBackward, splitBlock } from '@tiptap/pm/commands'
 import { liftListItem, sinkListItem, splitListItem } from '@tiptap/pm/schema-list'
 import { EditorState, TextSelection, type Command, type Transaction } from '@tiptap/pm/state'
 import { describe, expect, it } from 'vitest'
@@ -193,6 +194,196 @@ describe('an edited block keeps its other text', () => {
     expect(splitListItem(state.schema.nodes.listItem!)(state, (tr) => (state = state.apply(tr)))).toBe(true)
     state = state.apply(state.tr.insertText('c'))
     expect(keepSource(md, state.doc.toJSON())).toBe('- a\n    - b\n    - c')
+  })
+})
+
+describe('several edits against the same stored text', () => {
+  it('keeps the marker of a line edited before another was added above it', () => {
+    const around = (list: string) => `## Scope ##\n\n${list}\n\n| a |\n| - |`
+    const md = around('* one\n* two\n* three')
+    let state = EditorState.create({ doc: checked(readMarkdown(md)) })
+    state = state.apply(typeAfter('two', '!')(state))
+    expect(keepSource(md, state.doc.toJSON())).toBe(around('* one\n* two!\n* three'))
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at(state, 'one') + 3)))
+    expect(splitListItem(state.schema.nodes.listItem!)(state, (tr) => (state = state.apply(tr)))).toBe(true)
+    state = state.apply(state.tr.insertText('new'))
+    expect(keepSource(md, state.doc.toJSON())).toBe(around('* one\n* new\n* two!\n* three'))
+  })
+
+  it.each([
+    ['a new step between two numbered with a paren', '1) a\n2) b\n3) c', 'a', '1) a\n2) new\n2) b\n3) c'],
+    ['a new item under a tab', '* a\n\t* b\n* c', 'b', '* a\n\t* b\n\t* new\n* c'],
+    ['a new task', '* [x] a\n* [ ] b', 'a', '* [x] a\n* [ ] new\n* [ ] b'],
+  ])('%s takes its neighbour\'s spelling', (_, md, word, saved) => {
+    let state = EditorState.create({ doc: checked(readMarkdown(md)) })
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at(state, word) + word.length)))
+    const item = md.includes('[') ? state.schema.nodes.taskItem! : state.schema.nodes.listItem!
+    expect(splitListItem(item, item.name === 'taskItem' ? { checked: false } : {})(state, (tr) => (state = state.apply(tr)))).toBe(true)
+    state = state.apply(state.tr.insertText('new'))
+    expect(keepSource(md, state.doc.toJSON())).toBe(saved)
+  })
+})
+
+/**
+ * Sessions of random edits. Every stored line starts with a word of its own, which no edit writes into, so a saved line
+ * can be traced to the stored one.
+ */
+describe('a session of edits', () => {
+  const random = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  type Rand = () => number
+  const whole = (rand: Rand, n: number) => Math.floor(rand() * n)
+  const pick = <T,>(rand: Rand, list: T[]) => list[whole(rand, list.length)]!
+
+  const stored = (rand: Rand) => {
+    let ids = 0
+    const words = () => `k${String(++ids).padStart(2, '0')} ${pick(rand, ['alpha', 'beta gamma', 'delta'])}`
+    const bullet = () => pick(rand, ['*', '-', '+'])
+    const list = () => {
+      const type = pick(rand, ['bullet', 'task', 'ordered'])
+      let number = pick(rand, [1, 1, 5])
+      let under = 1
+      return Array.from({ length: 2 + whole(rand, 3) }, (_, k) => {
+        const nested = k > 0 && rand() < 0.3
+        if (type === 'ordered') return nested ? `\t${under++}) ${words()}` : ((under = 1), `${number++}) ${words()}`)
+        return `${nested ? '\t' : ''}${bullet()} ${type === 'task' ? `[${pick(rand, [' ', 'x'])}] ` : ''}${words()}`
+      }).join('\n')
+    }
+    const paragraph = () => Array.from({ length: 1 + whole(rand, 2) }, words).join('\n')
+    return [paragraph(), list(), paragraph(), list()].slice(0, 2 + whole(rand, 3)).join('\n\n')
+  }
+
+  /** A line of the document: its words, where it starts, and what holds it. */
+  const linesOf = (state: EditorState) => {
+    const lines: { text: string; from: number; place: string; list: string; item: boolean }[] = []
+    state.doc.descendants((node, pos) => {
+      if (!node.isTextblock) return
+      const $pos = state.doc.resolve(pos + 1)
+      const place: string[] = []
+      let list = ''
+      for (let depth = 1; depth <= $pos.depth; depth++) {
+        const holder = $pos.node(depth)
+        place.push(holder.type.name)
+        if (holder.type.name.endsWith('List')) {
+          list = holder.type.name
+          // The first number of a list is what it counts from.
+          if (list === 'orderedList' && $pos.index(depth) === 0) place.push(`from ${holder.attrs.start}`)
+        }
+        if (holder.type.name === 'taskItem') place.push(String(holder.attrs.checked))
+      }
+      // Only the line a list item opens with carries its marker.
+      const opens = $pos.node(-1).type.name.endsWith('Item') && $pos.index(-1) === 0
+      let from = pos + 1
+      for (const [k, text] of node.textBetween(0, node.content.size, '\n', '\n').split('\n').entries()) {
+        lines.push({ text, from, place: `${place.join(' ')} ${opens && !k}`, list, item: opens && !k })
+        from += text.length + 1
+      }
+    })
+    return lines
+  }
+
+  const ID = /k\d\d/
+  /** A position in a line that leaves its first word whole. */
+  const within = (rand: Rand, line: { text: string; from: number }) => {
+    const first = /^k\d\d( |$)/.exec(line.text)?.[0].length ?? 0
+    return line.from + first + (rand() < 0.6 ? line.text.length - first : whole(rand, line.text.length - first + 1))
+  }
+
+  const EDITS: ((rand: Rand, state: EditorState, step: number) => [string, EditorState])[] = [
+    (rand, state, step) => {
+      const pos = within(rand, pick(rand, linesOf(state)))
+      return [`type at ${pos}`, state.apply(state.tr.insertText(rand() < 0.5 ? `z${step}` : ` z${step}`, pos))]
+    },
+    (rand, state, step) => {
+      const pos = within(rand, pick(rand, linesOf(state)))
+      let next = state.apply(state.tr.setSelection(TextSelection.create(state.doc, pos)))
+      const holder = next.selection.$from.node(-1)?.type
+      const split = holder?.name.endsWith('Item') ? splitListItem(holder, holder.name === 'taskItem' ? { checked: false } : {}) : splitBlock
+      split(next, (tr) => (next = next.apply(tr)))
+      if (rand() < 0.8) next = next.apply(next.tr.insertText(`n${step}`))
+      return [`enter at ${pos}`, next]
+    },
+    (rand, state) => {
+      const line = pick(rand, linesOf(state))
+      let next = state.apply(state.tr.setSelection(TextSelection.create(state.doc, line.from)))
+      const holder = next.selection.$from.node(-1)?.type
+      const lift = holder?.name.endsWith('Item') && rand() < 0.5
+      const command = lift ? liftListItem(holder) : joinBackward
+      command(next, (tr) => (next = next.apply(tr)))
+      return [`${lift ? 'lift' : 'backspace'} at ${line.from}`, next]
+    },
+    (rand, state) => {
+      const lines = linesOf(state)
+      const k = whole(rand, lines.length)
+      const from = within(rand, lines[k]!)
+      const to = within(rand, lines[Math.min(lines.length - 1, k + whole(rand, 3))]!)
+      if (from >= to) return ['nothing', state]
+      return [`delete ${from}-${to}`, state.apply(state.tr.delete(from, to))]
+    },
+    (rand, state) => {
+      const tasks: number[] = []
+      state.doc.descendants((node, pos) => void (node.type.name === 'taskItem' && tasks.push(pos)))
+      if (!tasks.length) return ['nothing', state]
+      const pos = pick(rand, tasks)
+      return [`tick ${pos}`, state.apply(state.tr.setNodeMarkup(pos, null, { checked: !state.doc.nodeAt(pos)!.attrs.checked }))]
+    },
+  ]
+
+  const PREFIX = /^\s*(?:(?:[-*+]|\d+[.)])(?: \[[ x]\])? )?/
+  const marker = (line: string) => /^\s*(?:([-*+])|\d+([.)]))/.exec(line)?.slice(1).join('')
+
+  /** Whether the stored line, put back where it was written, still says what was saved. */
+  const fits = (saved: string, written: string, line: string) => {
+    const back = saved.split('\n').map((l) => (l === written ? line : l))
+    return JSON.stringify(readMarkdown(back.join('\n'))) === JSON.stringify(readMarkdown(saved))
+  }
+
+  /** What the save did to a stored line it should have left alone, or to the marker of an edited one. */
+  const harmed = (md: string, seed: number) => {
+    const rand = random(seed)
+    let state = EditorState.create({ doc: checked(readMarkdown(md)) })
+    const lines = md.split('\n').filter((line) => line)
+    const loaded = linesOf(state)
+    expect(loaded.map((l) => ID.exec(l.text)?.[0])).toEqual(lines.map((l) => ID.exec(l)![0]))
+    const trail: string[] = []
+    const steps = 3 + whole(rand, 8)
+    for (let step = 0; step < steps; step++) {
+      const [what, next] = pick(rand, EDITS)(rand, state, step)
+      trail.push(what)
+      state = next
+      state.doc.check()
+      const saved = keepSource(md, state.doc.toJSON())
+      const now = linesOf(state)
+      for (const [k, line] of lines.entries()) {
+        const id = ID.exec(line)![0]
+        const shown = now.find((l) => l.text.startsWith(id))
+        if (!shown) continue
+        const was = loaded[k]!
+        const written = saved.split('\n').find((l) => l.includes(id))!
+        const samePlace = shown.place === was.place
+        // Spellings the saved line could have had: it may only lack one that would have changed what the text says.
+        const wanted: string[] = []
+        if (samePlace && shown.text === was.text) {
+          if (!saved.split('\n').includes(line)) wanted.push(line)
+        } else {
+          // The number of an ordered item follows its place in the list: it is not part of its spelling.
+          const number = /\d+(?=[.)])/.exec(PREFIX.exec(written)![0])?.[0]
+          const prefix = number ? PREFIX.exec(line)![0].replace(/\d+(?=[.)])/, number) : PREFIX.exec(line)![0]
+          if (samePlace) wanted.push(prefix + written.slice(PREFIX.exec(written)![0].length))
+          if (shown.item && was.item && shown.list === was.list)
+            wanted.push(written.replace(marker(written)!, marker(line)!))
+        }
+        if (wanted.some((other) => other !== written && fits(saved, written, other))) return { seed, md, trail, line, saved }
+      }
+    }
+  }
+
+  it('leaves untouched lines as stored and edited ones with their markers', () => {
+    for (let seed = 1; seed <= 600; seed++) expect(harmed(stored(random(seed * 7919)), seed)).toBeUndefined()
   })
 })
 
