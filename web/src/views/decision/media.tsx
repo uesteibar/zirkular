@@ -275,7 +275,7 @@ export function Viewer({ items, index, onIndex, onClose, dock, chosen }: { items
           </button>
           <span className="rq-viewer-title">
             {chosen?.(m) && <Icon name="check" size="sm" />}
-            {m.label}
+            <span className="rq-viewer-label">{m.label}</span>
           </span>
           {items.length > 1 && (
             <span className="rq-viewer-count num">

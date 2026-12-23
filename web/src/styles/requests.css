@@ -222,7 +222,8 @@
 .rq-viewer.has-dock{grid-template-columns:minmax(0,1fr) 380px}
 .rq-viewer-main{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--wash)}
 .rq-viewer-top{display:flex;align-items:center;gap:10px;height:52px;padding:0 14px 0 10px;flex:none;background:#fff;border-bottom:1px solid var(--line)}
-.rq-viewer-title{display:inline-flex;align-items:center;gap:6px;min-width:0;font-weight:500;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rq-viewer-title{display:inline-flex;align-items:center;gap:6px;min-width:0;font-weight:500;font-size:13.5px}
+.rq-viewer-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rq-viewer-count{flex:none;white-space:nowrap;font-size:12.5px;color:var(--t3)}
 .rq-viewer-stage{flex:1;min-height:0;padding:32px 72px 44px;display:flex;align-items:center;justify-content:center;animation:rq-stage .18s var(--ease)}
 .rq-viewer-stage > *{max-width:100%;max-height:100%}
@@ -287,7 +288,7 @@
   .rq-num-row{gap:10px}
 
   /* viewer: full screen, the answer as a sheet at the bottom */
-  .rq-viewer,.rq-viewer.has-dock{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
+  .rq-viewer,.rq-viewer.has-dock{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
   .rq-viewer-top{height:48px;padding:0 10px 0 6px}
   .rq-viewer-stage,.rq-viewer-stage.demo{padding:12px 12px 30px}
   .rq-viewer-nav{display:none}
