@@ -419,7 +419,9 @@
       if (!tPend) return;
       var p = tPend; tPend = null;
       mine = startDrag(p.el, 'you', p.x, p.y);
-      if (mine && navigator.vibrate) { try { navigator.vibrate(8); } catch (_) {} }
+      // Chrome logs an error for a vibration before the first tap in this frame, so ask only after one.
+      var tapped = !navigator.userActivation || navigator.userActivation.hasBeenActive;
+      if (mine && navigator.vibrate && tapped) { try { navigator.vibrate(8); } catch (_) {} }
     }, 170);
   }, { passive: true });
   // The dragged item moves to the drag layer, and its touch events go with it: listen on the document.
