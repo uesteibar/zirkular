@@ -94,7 +94,7 @@ export function useGlobalKeys() {
         if (e.key === 'i') void navigate(path.inbox())
         if (e.key === 'p') void navigate(path.pulse)
         if (e.key === 'm') void navigate(path.my)
-        const place = placeOf(e.key)
+        const place = placeOf(e)
         if (place !== null) {
           // Decisions and the Inbox listen on the window: a digit there answers the request on the page.
           e.stopPropagation()

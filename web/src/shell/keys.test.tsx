@@ -101,6 +101,12 @@ describe('G and then a digit', () => {
     expect(picked).not.toHaveBeenCalled()
   })
 
+  it('goes by the key itself where a digit needs Shift', () => {
+    press('g')
+    press('é', { code: 'Digit2' })
+    expect(places()).toEqual(['/lab/members'])
+  })
+
   it('leaves a digit alone to the request', () => {
     press('2')
     expect(places()).toEqual([])
