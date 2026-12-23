@@ -44,16 +44,20 @@ function block(b: Block, k: number): ReactNode {
       )
     case 'ul':
     case 'ol': {
-      const List = b.t
-      return (
-        <List key={k} className="md-list">
-          {b.items.map((it, i) => (
-            <li key={i}>
-              {inline(it)}
-              {b.nested?.[i]?.map(block)}
-            </li>
-          ))}
-        </List>
+      const items = b.items.map((it, i) => (
+        <li key={i}>
+          {inline(it)}
+          {b.nested?.[i]?.map(block)}
+        </li>
+      ))
+      return b.t === 'ol' ? (
+        <ol key={k} className="md-list" start={b.start}>
+          {items}
+        </ol>
+      ) : (
+        <ul key={k} className="md-list">
+          {items}
+        </ul>
       )
     }
     case 'tasks':

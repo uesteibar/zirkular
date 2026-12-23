@@ -18,7 +18,9 @@ export type Block =
   | { t: 'p'; children: Inline[] }
   | { t: 'h'; level: number; children: Inline[] }
   /** `nested` is what sits indented under an item, at the item's index; absent when nothing does. */
-  | { t: 'ul' | 'ol'; items: Inline[][]; nested?: (Block[] | undefined)[] }
+  | { t: 'ul'; items: Inline[][]; nested?: (Block[] | undefined)[] }
+  /** `start` is the number the first item was written with, so the list keeps the numbers it was stored with. */
+  | { t: 'ol'; start: number; items: Inline[][]; nested?: (Block[] | undefined)[] }
   | { t: 'quote'; children: Inline[] }
   | { t: 'tasks'; items: TaskBlockItem[] }
   | { t: 'pre'; text: string; lang?: string }
@@ -28,6 +30,7 @@ export const SAFE_HREF = /^(https?:\/\/|mailto:|\/)/i
 export const FENCE = '```'
 export const BULLET = /^\s*[-*]\s+(.*)$/
 export const NUMBERED = /^\s*\d+[.)]\s+(.*)$/
+const NUMBER_OF_MARKER = /^\s*(\d+)/
 export const TASK = /^\s*[-*]\s+\[([ xX])\]\s+(.*)$/
 export const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
 export const HEADING = /^(#{1,4})\s+(.*)$/
@@ -220,7 +223,8 @@ export function parseMarkdown(src: string): Block[] {
       }
       k--
       const items = read.map((r) => r.children)
-      blocks.push(read.some((r) => r.nested) ? { t: list.t, items, nested: read.map((r) => r.nested) } : { t: list.t, items })
+      const block = list.t === 'ol' ? { t: 'ol' as const, start: Number(NUMBER_OF_MARKER.exec(line)![1]), items } : { t: 'ul' as const, items }
+      blocks.push(read.some((r) => r.nested) ? { ...block, nested: read.map((r) => r.nested) } : block)
       continue
     }
     const quote = QUOTE.exec(line)

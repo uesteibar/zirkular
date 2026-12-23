@@ -45,6 +45,16 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('1. a\n2. b')[0]).toMatchObject({ t: 'ol' })
   })
 
+  it('keeps the number a numbered list starts at', () => {
+    expect(parseMarkdown('5. a\n6. b')).toEqual([{ t: 'ol', start: 5, items: [text('a'), text('b')] }])
+    expect(parseMarkdown('5) a')).toEqual([{ t: 'ol', start: 5, items: [text('a')] }])
+    expect(parseMarkdown('1. a')).toEqual([{ t: 'ol', start: 1, items: [text('a')] }])
+  })
+
+  it('keeps the start of a numbered list nested in another', () => {
+    expect(parseMarkdown('- a\n  5. b')).toEqual([{ t: 'ul', items: [text('a')], nested: [[{ t: 'ol', start: 5, items: [text('b')] }]] }])
+  })
+
   const text = (t: string) => [{ t: 'text' as const, text: t }]
   const paragraph = (t: string) => ({ t: 'p' as const, children: text(t) })
 
@@ -79,7 +89,7 @@ describe('parseMarkdown', () => {
           },
         ],
       },
-      { t: 'ol', items: [text('d')], nested: [[{ t: 'ul', items: [text('e')] }]] },
+      { t: 'ol', start: 1, items: [text('d')], nested: [[{ t: 'ul', items: [text('e')] }]] },
     ])
   })
 
