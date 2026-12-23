@@ -1248,7 +1248,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Bring back an issue deleted in the last ten minutes, with its comments and requests. Use it to undo your own `delete_issue`, or your own move to another project (give an old key). Requests of whoever lost the project return withdrawn.",
+        description = "Bring back an issue deleted in the last ten minutes, with its comments and requests. Use it to undo your own `delete_issue`, or your own move to another project (give an old key). Requests from or to whoever lost the project return withdrawn.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

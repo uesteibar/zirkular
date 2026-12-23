@@ -2665,6 +2665,12 @@ fn agent_access_kept(steps: &[Step]) -> Result<(), TestCaseError> {
                     "{} waits for an answer whoever asked cannot read",
                     request.issue_key
                 );
+                prop_assert!(
+                    request.state != RequestState::Pending
+                        || model.sees_project(&request.to, &project.id),
+                    "{} waits for someone who cannot read the question",
+                    request.issue_key
+                );
             }
         }
         if project.owner_id.is_none() {
@@ -2697,8 +2703,10 @@ fn agent_access_kept(steps: &[Step]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// Law 18 for what someone asked before they were shut out, which the random
-/// runs seldom reach: by losing the project, and by getting it back deleted.
+/// Law 18 for the questions of whoever is shut out and for those waiting for
+/// them, which the random runs seldom reach: by losing the project, and by
+/// getting it back deleted. The only human the runs start with is its owner,
+/// whom nobody removes.
 #[test]
 fn law_18_questions_of_whoever_is_shut_out() {
     let by = |command| Step {
@@ -2716,10 +2724,43 @@ fn law_18_questions_of_whoever_is_shut_out() {
         by(CommandSpec::RemoveMember { target: 1 }),
         by(CommandSpec::RestoreIssue { deleted: 0 }),
     ]);
-    for steps in [removed, restored] {
+    // Bot also asks Bo, who is then removed.
+    let mut asked = setup();
+    asked.extend([
+        Step {
+            actor: ActorSpec::System,
+            command: CommandSpec::JoinHuman {
+                name: "Bo".into(),
+                email: "bo@x.io".into(),
+                role: None,
+            },
+        },
+        Step {
+            actor: ActorSpec::Member(1),
+            command: CommandSpec::CreateRequest {
+                issue: 0,
+                to: 1,
+                private: false,
+                shape: Shape::Question,
+                title: "Ship it?".into(),
+                body: "Say".into(),
+                options: vec![],
+                picture: None,
+            },
+        },
+    ]);
+    let mut without = asked.clone();
+    without.push(by(CommandSpec::RemoveMember { target: 2 }));
+    let mut back = asked;
+    back.extend([
+        by(CommandSpec::DeleteIssue { issue: 0 }),
+        by(CommandSpec::RemoveMember { target: 2 }),
+        by(CommandSpec::RestoreIssue { deleted: 0 }),
+    ]);
+    for (steps, requests) in [(removed, 2), (restored, 2), (without, 3), (back, 3)] {
         let last = run(&steps, |_, _| {});
-        // Both were asked and are still in the record.
-        assert_eq!(world_of(&last).requests.len(), 2);
+        // All were asked and are still in the record.
+        assert_eq!(world_of(&last).requests.len(), requests);
         agent_access_kept(&steps).unwrap();
     }
 }
@@ -3080,9 +3121,12 @@ proptest! {
                 Some(other) => {
                     prop_assert_eq!(other, "withdrawn");
                     // Whoever else withdraws it did so by moving its issue,
-                    // or by shutting whoever asked out of its project.
+                    // or by shutting one of its two ends out of its project.
                     let project = event.issue.as_ref().unwrap().project();
-                    if !moves.contains(&event.at) && projects.sees_project(&asked.from, project) {
+                    let both_see = [&asked.from, &asked.to]
+                        .iter()
+                        .all(|end| projects.sees_project(end, project));
+                    if !moves.contains(&event.at) && both_see {
                         prop_assert_eq!(&event.actor, &asked.from);
                     }
                 }

@@ -172,7 +172,7 @@ or `payload.words` has the human's own words instead. On an `approval` or `draft
     ),
     line(
         &["resolve_request"],
-        "If the human answered elsewhere (in chat, on a call), record it with `resolve_request` (`answered_elsewhere`, their `answer` and a `note` on where); if you no longer need it, `withdrawn`. Only for requests you asked, while pending.",
+        "If the human answered elsewhere (in chat, on a call), record it with `resolve_request` (`answered_elsewhere`, their `answer` and a `note` on where); if you no longer need it, `withdrawn`. Only for requests you asked, while pending. If the human you asked loses the project, the server withdraws it (`request.resolved` with a `reason`): ask someone else.",
     ),
     line(
         &["update_issue"],

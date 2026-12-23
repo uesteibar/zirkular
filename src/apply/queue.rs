@@ -235,7 +235,7 @@ mod tests {
 
         let due = team.run(&Actor::System, Command::ApplyDueActions, T0 + HOLD_MS);
         assert_eq!(due.unwrap(), []);
-        assert_eq!(state(&team, &id), RequestState::Pending);
+        assert_eq!(state(&team, &id), RequestState::Withdrawn);
         assert_eq!(team.store.queued_actions().unwrap(), []);
     }
 

@@ -47,9 +47,10 @@ same and have no property test.
     them, and so does a move to another project (law 37); their asker hears of
     that. An Undo of the move puts them back as they were. Except in a deleted
     workspace, which keeps its pending requests for its restore (law 17), no
-    request stays or comes back pending when who asked cannot see its project: whatever takes
-    their access withdraws it, and a restore or an Undo that brings one back
-    withdraws it then. Access given again does not reopen it.
+    request stays or comes back pending when who asked or who is asked cannot see its
+    project: whatever takes their access withdraws it, once, and a restore or an
+    Undo that brings one back withdraws it then. Access given again does not
+    reopen it.
 11. **Keys.** Project and issue keys are unique inside a workspace and never
     reused there, also after the project or issue is deleted; two workspaces
     may have the same ones, and the same labels. A key in a command or a text

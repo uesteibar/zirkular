@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use super::personal::{member_sees, withdrawal, ASKER_GONE};
+use super::personal::{member_sees, withdrawal, ASKED_GONE, ASKER_GONE};
 use super::relocate::usable_by;
 use super::tracker::{find_epic_in, find_project, first_rank};
 use super::transfer::{missing_labels, spelled};
@@ -321,8 +321,8 @@ fn fitted(
     Ok(slice)
 }
 
-/// A request comes back as it left, but does not go on waiting for an answer
-/// that whoever asked could not read.
+/// A request comes back as it left, but does not go on waiting once whoever
+/// asked could not read the answer, or whoever was asked could not give it.
 fn unheard(
     tx: &mut dyn Tx,
     who: &Who,
@@ -332,10 +332,18 @@ fn unheard(
 ) -> Result<Vec<NewEvent>> {
     let mut events = vec![];
     for Kept { row: request, .. } in &slice.requests {
-        if request.state == RequestState::Pending && !usable_by(tx, project, &request.from)? {
-            let id = request.id.clone();
-            events.push(withdrawal(who, now, &slice.issue.id(), id, ASKER_GONE)?);
+        if request.state != RequestState::Pending {
+            continue;
         }
+        let why = if !usable_by(tx, project, &request.from)? {
+            ASKER_GONE
+        } else if !usable_by(tx, project, &request.to)? {
+            ASKED_GONE
+        } else {
+            continue;
+        };
+        let id = request.id.clone();
+        events.push(withdrawal(who, now, &slice.issue.id(), id, why)?);
     }
     Ok(events)
 }

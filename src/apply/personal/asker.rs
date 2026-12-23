@@ -8,11 +8,11 @@ use crate::model::{
 };
 use crate::store::{RequestFilter, Store};
 
-fn member(id: &str) -> Actor {
+pub(super) fn member(id: &str) -> Actor {
     Actor::Member(id.into())
 }
 
-fn ask_on(team: &Team, by: &str, to: &str, issue_key: &str) -> String {
+pub(super) fn ask_on(team: &Team, by: &str, to: &str, issue_key: &str) -> String {
     let command = Command::CreateRequest {
         issue_key: issue_key.into(),
         to: to.into(),
@@ -24,21 +24,21 @@ fn ask_on(team: &Team, by: &str, to: &str, issue_key: &str) -> String {
     payload_id(&team.run(&member(by), command, T0).unwrap()[0])
 }
 
-fn ask(team: &Team, by: &str, to: &str) -> String {
+pub(super) fn ask(team: &Team, by: &str, to: &str) -> String {
     ask_on(team, by, to, &team.issue)
 }
 
-fn run(team: &Team, actor: &Actor, command: Command) -> Vec<Event> {
+pub(super) fn run(team: &Team, actor: &Actor, command: Command) -> Vec<Event> {
     team.run(actor, command, T0 + 1).unwrap()
 }
 
-fn state(team: &Team, id: &str) -> RequestState {
+pub(super) fn state(team: &Team, id: &str) -> RequestState {
     let all = team.store.requests(&RequestFilter::default()).unwrap();
     all.into_iter().find(|r| r.id == id).unwrap().state
 }
 
 /// The requests `written` closes, each with the reason it gives.
-fn closed(written: &[Event]) -> Vec<(String, String)> {
+pub(super) fn closed(written: &[Event]) -> Vec<(String, String)> {
     (written.iter())
         .filter(|e| e.kind == events::REQUEST_RESOLVED)
         .map(|e| {
@@ -61,14 +61,14 @@ fn access(team: &Team, access: AgentAccess, agents: &[&str]) -> Command {
     }
 }
 
-fn remove_agent(team: &Team) -> Command {
+pub(super) fn remove_agent(team: &Team) -> Command {
     Command::RemoveProjectAgent {
         project_id: team.project().id,
         member: team.bot.clone(),
     }
 }
 
-fn remove_member(id: &str) -> Command {
+pub(super) fn remove_member(id: &str) -> Command {
     Command::RemoveMember { member: id.into() }
 }
 
@@ -124,8 +124,10 @@ fn an_ended_account_takes_its_questions() {
     only_bot_loses(|_| {}, |_| Actor::System, end);
 }
 
-#[test]
-fn a_workspace_that_comes_back_without_an_ended_account_withdraws_its_questions_once() {
+/// Bot asks Bo in Bo's own project in a second workspace (a deleted one has
+/// no shared project), which is deleted; the accounts of `ended` end
+/// meanwhile, and it is restored.
+fn restored_workspace_withdraws_once(ended: fn(&Team) -> Vec<&str>) {
     let team = Team::new();
     let home = |command| team.run_in(&team.human(), "home", command, T0).unwrap();
     let create = Command::CreateWorkspace {
@@ -173,21 +175,30 @@ fn a_workspace_that_comes_back_without_an_ended_account_withdraws_its_questions_
     };
     let asked = payload_id(&in_home(&member(&team.bot), command)[0]);
     home(Command::DeleteWorkspace);
-    // Both accounts end while it is deleted: the owner of the project and who asked in it.
-    for id in [&team.bo, &team.bot] {
-        run(
-            &team,
-            &Actor::System,
-            Command::EndAccount { id: id.clone() },
-        );
+    for id in ended(&team) {
+        let end = Command::EndAccount { id: id.into() };
+        run(&team, &Actor::System, end);
     }
+    // Law 17: it waits for the restore.
+    assert_eq!(state(&team, &asked), RequestState::Pending);
 
     let restore = Command::RestoreWorkspace {
         slug: "home".into(),
     };
     let written = run(&team, &team.human(), restore);
 
+    // The asker cannot see Bo's project either, once Bo is out of it.
     assert_eq!(closed(&written), gone(&asked));
+}
+
+#[test]
+fn a_workspace_that_comes_back_without_an_ended_account_withdraws_its_questions_once() {
+    restored_workspace_withdraws_once(|team| vec![&team.bo, &team.bot]);
+}
+
+#[test]
+fn a_workspace_that_comes_back_without_who_was_asked_withdraws_the_question() {
+    restored_workspace_withdraws_once(|team| vec![&team.bo]);
 }
 
 #[test]

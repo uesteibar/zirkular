@@ -37,12 +37,16 @@ use crate::model::{
 use crate::store::{Hidden, IssueFilter, Tx, Viewer};
 
 #[cfg(test)]
+mod asked;
+#[cfg(test)]
 mod asker;
 #[cfg(test)]
 mod tests;
 
 /// Why a request is withdrawn when who asked can no longer see its project.
 pub(super) const ASKER_GONE: &str = "who asked can no longer see the project";
+/// The same, for who is asked: nobody is left to answer.
+pub(super) const ASKED_GONE: &str = "who was asked can no longer see the project";
 
 pub(super) fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Decision> {
     let hidden = tx.hidden_in(Viewer {
@@ -254,7 +258,8 @@ fn absent(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Resu
 
 /// What is left behind by each member who leaves a workspace in this decision:
 /// they come off the projects that list them, what they were assigned or had
-/// claimed there is free, and what they asked there is withdrawn. Their own
+/// claimed there is free, and what they asked or were asked there is
+/// withdrawn. Their own
 /// personal project keeps what is in it, out of everyone's sight, for when they
 /// come back: but nothing asked in it goes on waiting.
 fn farewell(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Result<()> {
@@ -276,10 +281,22 @@ fn farewell(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decision) -> Re
                     }
                 }
                 events
-            } else if project.agents.contains(member) {
-                leave(tx, who, now, &project, member, ASKER_GONE)?
             } else {
-                let_go(tx, who, now, &project, member, ASKER_GONE)?
+                let mut events = if project.agents.contains(member) {
+                    leave(tx, who, now, &project, member, ASKER_GONE)?
+                } else {
+                    let_go(tx, who, now, &project, member, ASKER_GONE)?
+                };
+                for request in tx.pending_requests(&project.id)? {
+                    // Who asked and leaves too closes it, in `let_go`; so
+                    // does a question to oneself.
+                    let theirs = left.iter().any(|l| l.id == *id && l.member == request.from);
+                    if request.to == *member && !theirs {
+                        let issue = &request.issue_id;
+                        events.push(withdrawal(who, now, issue, request.id, ASKED_GONE)?);
+                    }
+                }
+                events
             };
             decision.events.extend(events);
         }

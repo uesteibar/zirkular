@@ -687,6 +687,21 @@ mod tests {
     }
 
     #[test]
+    fn a_question_to_oneself_is_closed_once_by_the_transfer() {
+        let team = Team::new();
+        home(&team);
+        let asked = ask(&team, &team.bo, &team.bo);
+
+        let written = transfer(&team, "TST", HOME).unwrap();
+
+        let closed: Vec<_> = (written.iter())
+            .filter(|e| e.kind == events::REQUEST_RESOLVED)
+            .map(|e| (payload_id(e), e.payload["reason"].clone()))
+            .collect();
+        assert_eq!(closed, [(asked, json!(super::MOVED))]);
+    }
+
+    #[test]
     fn whoever_asked_hears_that_the_transfer_closed_the_request() {
         let team = Team::new();
         home(&team);
