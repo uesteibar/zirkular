@@ -72,6 +72,18 @@
 .mi.two .mi-lead .pu-tile{width:24px;height:24px;font-size:21px}
 .mi-sub{display:block;margin-top:2px;font-size:var(--fs-xs);line-height:16px;color:var(--t3)}
 
+/* Under the periods: the days a moment can be on, the ruler and Done. */
+.since{padding:0 4px 6px}
+.since-days{display:grid;grid-template-columns:repeat(7,1fr);padding:6px 0 4px;border-top:1px solid var(--line2)}
+.since button.since-day{all:unset;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:var(--fs-xs);color:var(--t3);cursor:pointer}
+.since-day span{width:32px;height:32px;display:grid;place-items:center;border-radius:50%;font-size:var(--fs-sm);color:var(--t1);font-variant-numeric:tabular-nums}
+@media (hover:hover){.since-day:hover span{background:var(--hover)}}
+.since-day.today span{box-shadow:inset 0 0 0 1.5px #b4b4bb}
+.since button.since-day.on span{background:var(--ink);color:#fff;box-shadow:none}
+.since button.since-day:focus-visible span{outline:2px solid #8e8e98;outline-offset:1px}
+.since-foot{justify-content:flex-end}
+.ruler-track i.off{opacity:.25}
+
 @media (max-width:760px){
   .pu{padding:10px 20px 120px}
   .pu-headline{font-size:25px}
@@ -79,4 +91,6 @@
   .pu-person:first-of-type{margin-top:30px}
   .pu-issue{height:44px;padding:0}
   .mi.two{height:54px}
+  .since{padding:0 8px 8px}
+  .since-day span{width:40px;height:40px;font-size:var(--fs-lg)}
 }

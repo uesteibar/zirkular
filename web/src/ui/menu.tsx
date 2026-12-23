@@ -27,6 +27,8 @@ export type MenuItem = {
   divided?: boolean
   /** Extra text the filter matches besides the label, like a project key. */
   search?: string
+  /** Picking it leaves the menu open. */
+  stays?: boolean
 }
 
 export type MenuConfig = {
@@ -55,6 +57,10 @@ export type MenuConfig = {
   onItemsChange?: (changed: () => void) => () => void
   /** Shows no more rows than this once the query has been applied. */
   maxItems?: number
+  /** A part under the rows with its own controls, or null. Its changes are told by `onItemsChange`. */
+  footer?: () => ReactNode
+  /** Escape is about to close the menu. */
+  onEscape?: () => void
 }
 
 type OpenMenu = MenuConfig & { anchor: DOMRect; q: string; active: number }
@@ -131,6 +137,7 @@ function pick(m: OpenMenu, item: MenuItem) {
   if (item.disabled) return
   if (item.create) m.onCreate?.(m.q.trim())
   else m.onPick(item.id)
+  if (item.stays) return
   if (m.multi) useMenu.setState((s) => (s.menu ? { menu: { ...s.menu, q: '', active: s.menu.active } } : s))
   else closeMenu()
 }
@@ -151,6 +158,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
   const sheet = isMobile() && menu.kind !== 'mention'
   const items = filterItems(menu, menu.q)
   const active = Math.min(menu.active, Math.max(0, items.length - 1))
+  const footer = menu.footer?.()
   const live = new Set(menu.selected())
   const [, redraw] = useReducer((n: number) => n + 1, 0)
   useEffect(() => menu.onItemsChange?.(redraw), [menu.onItemsChange])
@@ -168,7 +176,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
     }
     // A menu above its anchor hangs from the anchor by its bottom edge, so it stays next to the caret as a filter shortens it.
     setPos({ left, top: Math.max(8, Math.min(top, window.innerHeight - h - 8)), bottom: window.innerHeight - r.top + 6, up })
-  }, [menu.anchor, sheet])
+  }, [menu.anchor, sheet, !!footer])
 
   useEffect(() => {
     // A picker takes over the keyboard: a field behind it would keep the keyboard up for the wrong thing.
@@ -199,7 +207,13 @@ function MenuView({ menu }: { menu: OpenMenu }) {
     const onKey = (e: KeyboardEvent) => {
       const { menu: m, items: list, active: a } = latest.current
       const n = list.length
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const foot = ref.current?.querySelector<HTMLElement>('.menu-foot')
+      // In the footer the keys are its controls': only Escape stays with the menu.
+      if (e.key !== 'Escape' && foot?.contains(e.target as Node)) return
+      if (e.key === 'Tab' && foot && !e.shiftKey) {
+        e.preventDefault()
+        foot.querySelector<HTMLElement>('[data-foot-focus], button')?.focus()
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         const next = (a + (e.key === 'ArrowDown' ? 1 : -1) + n) % Math.max(n, 1)
         useMenu.setState((s) => (s.menu ? { menu: { ...s.menu, active: next } } : s))
@@ -212,6 +226,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
       } else if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
+        m.onEscape?.()
         closeMenu()
       } else if (e.key === 'Tab') closeMenu()
       else return
@@ -250,7 +265,8 @@ function MenuView({ menu }: { menu: OpenMenu }) {
     // The keyboard changes the height only; a changed width is a rotation, and the sheet is stale.
     let width = window.innerWidth
     const onResize = () => {
-      if (menu.kind === 'mention' || (sheet && window.innerWidth === width)) return
+      // A footer holds a choice in progress: a resize must not end it.
+      if (menu.kind === 'mention' || (sheet && window.innerWidth === width) || ref.current?.querySelector('.menu-foot')) return
       width = window.innerWidth
       closeMenu()
     }
@@ -301,6 +317,7 @@ function MenuView({ menu }: { menu: OpenMenu }) {
           })}
           {!items.length && <div className="menu-empty">No matches</div>}
         </div>
+        {footer && <div className="menu-foot">{footer}</div>}
       </div>
     </>,
     document.body,

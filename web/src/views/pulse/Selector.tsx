@@ -8,11 +8,14 @@ import { ProjectIcon } from '../../ui/ProjectIcon'
 import { useSheetEntry } from '../../ui/sheetEntry'
 import { isMobile } from '../../ui/state'
 import { ALL_LABEL } from '../scope/scope'
-import { everyoneLabel, finishedLabel, known, menuChoices, PERIOD, pictured, SLOT, type FilterSlot, type PulseAnswer, type PulseChoice, type Slot, type Spoken } from './pulse'
+import { everyoneLabel, finishedLabel, known, menuChoices, PERIOD, pickedMoment, pictured, sinceStart, sinceWords, SLOT, type FilterSlot, type PulseAnswer, type PulseChoice, type Slot, type Spoken } from './pulse'
+import { dropSince, endSince, openSince, useSinceDraft } from './sinceDraft'
+import { SincePicker } from './SincePicker'
 import { clearPicks, pickPeriod, togglePick, usePulse } from './store'
 
 const LABEL: Record<Slot, string> = { period: 'Period', members: 'Members', projects: 'Projects' }
 const YOU = 'You'
+const SINCE_UNPICKED = 'Since a time…'
 /** Menus with more rows than this get a field that filters them by name. */
 const ROWS_WITHOUT_SEARCH = 8
 
@@ -55,6 +58,7 @@ const WeekTile = () => (
 function PeriodTile({ id, answer }: { id: string; answer: PulseAnswer }) {
   if (id === PERIOD.week) return <WeekTile />
   const since = answer.periods.find((p) => p.id === id)?.since
+  if (id === PERIOD.since) return <ClockTile at={answer.since} />
   return <ClockTile at={id === PERIOD.left && since ? since : answer.until} />
 }
 
@@ -91,8 +95,24 @@ function filterRows(slot: FilterSlot, answer: PulseAnswer, choices: PulseChoice[
   ]
 }
 
-const periodRows = (answer: PulseAnswer): MenuItem[] =>
-  answer.periods.map(({ id, text }) => ({ id, label: text, lead: <PeriodTile id={id} answer={answer} /> }))
+/** The row of a moment of the reader's own. It follows the picker while the moment moves. */
+function sinceRow(answer: PulseAnswer): MenuItem {
+  const now = Date.now()
+  const picked = pickedMoment(usePulse.getState().picks.period, now)
+  const draft = useSinceDraft.getState()
+  const at = draft.changed || picked === null ? draft.at : picked
+  return {
+    id: PERIOD.since,
+    label: at === null ? SINCE_UNPICKED : `Since ${sinceWords(at, now)}`,
+    lead: <ClockTile at={at ?? sinceStart(answer.since, now)} />,
+    stays: true,
+  }
+}
+
+const periodRows = (answer: PulseAnswer): MenuItem[] => [
+  ...answer.periods.map(({ id, text }) => ({ id, label: text, lead: <PeriodTile id={id} answer={answer} /> })),
+  sinceRow(answer),
+]
 
 /** What the page holds for a menu, read when the menu draws: a pick shows its check before the server answers. */
 function filterMenu(slot: FilterSlot, first: PulseAnswer) {
@@ -120,20 +140,46 @@ function filterMenu(slot: FilterSlot, first: PulseAnswer) {
 
 const periodMenu = (answer: PulseAnswer) => ({
   itemsNow: () => periodRows(answer),
+  onItemsChange: (changed: () => void) => useSinceDraft.subscribe(changed),
   selected: () => {
     const { period } = usePulse.getState().picks
+    if (useSinceDraft.getState().at !== null) return [PERIOD.since]
     return [answer.periods.some((p) => p.id === period) ? period : answer.period.id]
   },
-  onPick: pickPeriod,
+  onPick: (id: string) => {
+    if (id !== PERIOD.since) {
+      dropSince()
+      return pickPeriod(id)
+    }
+    if (useSinceDraft.getState().at !== null) return
+    openSince(answer.since, Date.now(), true)
+    // The row was chosen: the keyboard goes on in the picker, once it is drawn.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.menu-foot [data-foot-focus]')?.focus({ preventScroll: true }))
+  },
+  footer: () => (useSinceDraft.getState().at === null ? null : <SincePicker />),
+  onEscape: dropSince,
+  startOnSelected: true,
 })
+
+/** With a picked moment the menu opens with its picker, and nothing has changed yet. */
+function showPicked() {
+  dropSince()
+  const now = Date.now()
+  const picked = pickedMoment(usePulse.getState().picks.period, now)
+  if (picked !== null) openSince(picked, now, false)
+}
 
 /** Opens the menu of a selector: under its words, or as a sheet on a phone. */
 export function useSelectorMenu(answer: PulseAnswer) {
+  // Back discards, as it does for the due date picker.
   const entry = useSheetEntry(MENU_STATE, () => {
-    if (menuSig()?.startsWith(MENU_SIG)) closeMenu()
+    if (!menuSig()?.startsWith(MENU_SIG)) return
+    dropSince()
+    closeMenu()
   })
   return (slot: Slot, anchor: HTMLElement) => {
     const sheet = isMobile()
+    if (slot === SLOT.period) showPicked()
     const menu = slot === SLOT.period ? periodMenu(answer) : filterMenu(slot, answer)
     const items = menu.itemsNow()
     openMenu(anchor, {
@@ -144,6 +190,8 @@ export function useSelectorMenu(answer: PulseAnswer) {
       search: items.length > ROWS_WITHOUT_SEARCH,
       ...menu,
       onClose: () => {
+        const moment = slot === SLOT.period ? endSince() : null
+        if (moment !== null) pickPeriod(String(moment))
         if (sheet) entry.leave()
         else anchor.focus({ preventScroll: true })
       },
