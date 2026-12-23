@@ -14,13 +14,19 @@ use crate::store::{IssueFilter, RequestFilter, Viewer};
 use super::{event_from_row, links, read, scope};
 
 /// The activity on issues up to the time of read (`?1`), as a SQL condition.
-/// The kinds left out follow it, one parameter each.
+/// The kinds left out follow it, one parameter each. The copy the server makes
+/// of a recurrence is in the log as its maker's, and is nobody's doing.
 fn activity() -> String {
     let ignored = (0..IGNORED_KINDS.len())
         .map(|at| format!("?{}", at + 2))
         .collect::<Vec<_>>()
         .join(", ");
-    format!("issue_id IS NOT NULL AND at <= ?1 AND kind NOT IN ({ignored})")
+    format!(
+        "issue_id IS NOT NULL AND at <= ?1 AND kind NOT IN ({ignored})
+         AND CASE WHEN kind = '{created}'
+                  THEN json_extract(payload, '$.recurrence_id') IS NULL ELSE 1 END",
+        created = events::ISSUE_CREATED,
+    )
 }
 
 /// The columns of `EVENT_COLUMNS`, with the payload only of an event that moved a

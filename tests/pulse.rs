@@ -8,11 +8,12 @@ use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use zirkular::apply::apply;
+use zirkular::apply::recurrences::create_due_copies;
+use zirkular::apply::{apply, apply_in};
 use zirkular::auth;
-use zirkular::model::{Actor, Command};
+use zirkular::model::{Actor, Command, IssueDraft, RecurrenceDraft, Status};
 use zirkular::server::router;
-use zirkular::store::SqliteStore;
+use zirkular::store::{SqliteStore, Store};
 
 /// The slug of the workspace a new instance starts with.
 const FIRST_WORKSPACE: &str = "zirkular";
@@ -445,4 +446,92 @@ async fn pulse_of_a_workspace_where_nothing_happened_is_not_an_error() {
         "In the last 24 hours, you and Tenex finished no issues across all projects."
     );
     assert_eq!(pulse["members"], json!([]));
+}
+
+/// Runs `command` as `of`, as if it were `at`.
+fn run_at(of: &Client, at: i64, command: Command) -> Vec<zirkular::model::Event> {
+    let actor = Actor::Member(of.id.clone());
+    (of.store)
+        .transact(&mut |tx| apply_in(tx, &actor, &command, at))
+        .unwrap()
+}
+
+fn section(pulse: &Value, member: &str) -> Value {
+    (pulse["members"].as_array().unwrap().iter())
+        .find(|m| m["id"] == member)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// The copy the server makes is in the log as its recurrence's maker (law 36
+/// reads it as nobody's doing): what people do on it afterwards is theirs.
+#[tokio::test]
+async fn pulse_does_not_count_a_recurring_copy_as_anyones_doing() {
+    let tenex = Client::app();
+    let ana = tenex.human("Ana Maria");
+    let web = ana.project("WEB", "Website").await;
+    let chores = ana.project("CHO", "Chores").await;
+    let day = 86_400_000;
+    let before = now_ms() - 3 * day;
+    run_at(
+        &ana,
+        before,
+        Command::CreateIssue(IssueDraft {
+            project_id: web,
+            title: "Ship the footer".into(),
+            description: None,
+            status: Some(Status::Todo),
+            assignee_id: None,
+            epic_id: None,
+            due_date: None,
+            due_time: None,
+            due_tz: None,
+            complexity: None,
+            labels: vec![],
+            parent: None,
+            files: vec![],
+        }),
+    );
+    run_at(
+        &ana,
+        before,
+        Command::CreateRecurrence(RecurrenceDraft {
+            project_id: chores.clone(),
+            text: "every day at 9".into(),
+            tz: Some("Europe/Madrid".into()),
+            starts_at: None,
+            title: Some("Water the plants".into()),
+            description: None,
+            labels: None,
+            assignee_id: None,
+            epic_id: None,
+            complexity: None,
+            from_issue: None,
+        }),
+    );
+    let (copies, failed) = create_due_copies(&*ana.store, now_ms() - 2 * 3_600_000).unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+    let copy = text(&json!(copies[0].issue_key));
+
+    let pulse = ana.pulse("").await;
+    assert_eq!(pulse["members"], json!([]), "{pulse}");
+    let left = (pulse["periods"].as_array().unwrap().iter())
+        .find(|p| p["id"] == "left")
+        .unwrap();
+    assert_eq!(left["since"], before);
+    assert_eq!(pulse["choices"]["projects"][0]["key"], "WEB", "{pulse}");
+
+    let path = format!("/api/issues/{copy}/comments");
+    tenex.make(&path, json!({"body": "Done the balcony"})).await;
+    let pulse = ana.pulse("").await;
+    assert_eq!(
+        section(&pulse, &tenex.id)["result"]["text"],
+        format!("updated {copy} \"Water the plants\"")
+    );
+    ana.set_status(&copy, "done").await;
+    let pulse = ana.pulse("").await;
+    assert_eq!(
+        section(&pulse, &ana.id)["result"]["text"],
+        format!("finished {copy} \"Water the plants\"")
+    );
 }
