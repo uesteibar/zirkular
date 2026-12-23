@@ -96,10 +96,12 @@ jobs:
           apksigner="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)/apksigner"
           "$apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/zirkular-$VERSION.apk"
+      # Not "Latest": the Mac app's updater reads latest.json from releases/latest, so "Latest" must
+      # always be a desktop release.
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/zirkular-$VERSION.apk" \
-            --verify-tag --title "Zirkular for Android $VERSION" \
+            --verify-tag --latest=false --title "Zirkular for Android $VERSION" \
             --notes "Signed APK of Zirkular for Android $VERSION."

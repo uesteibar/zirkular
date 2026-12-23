@@ -1,8 +1,11 @@
 name: Desktop
 
+# Path filters do not apply to tag pushes, so a desktop-* tag always runs. A tag that is not
+# desktop-v1.2.3 fails the release job with a message.
 on:
   push:
     branches: [main]
+    tags: ["desktop-*"]
     paths: ["desktop/**", ".github/workflows/desktop.yml"]
   pull_request:
     paths: ["desktop/**", ".github/workflows/desktop.yml"]
@@ -40,3 +43,114 @@ jobs:
           name: Zirkular-macos
           path: ${{ runner.temp }}/Zirkular-macos.zip
           if-no-files-found: error
+
+  # A signed, notarized Mac app on a GitHub Release, with the files its updater reads. The version
+  # comes from the tag (desktop-v1.2.3 -> 1.2.3).
+  # It is published as "Latest": the updater reads latest.json from releases/latest, so "Latest" must
+  # always be a desktop release.
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/desktop-')
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The build runs third-party code; it gets no token that can write.
+          persist-credentials: false
+      - name: Read the version from the tag
+        run: release/release.sh plan "$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+      - name: Check that every secret is set
+        # Only whether each one is there: this step never holds a value.
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' && 'set' || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' && 'set' || '' }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' && 'set' || '' }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY != '' && 'set' || '' }}
+          APPLE_API_KEY_B64: ${{ secrets.APPLE_API_KEY_B64 != '' && 'set' || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && 'set' || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' && 'set' || '' }}
+        run: |
+          release/release.sh require APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+            APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_B64 \
+            TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - uses: extractions/setup-just@v2
+      - run: just desktop-tauri-cli
+      # No secrets here: this is the step that compiles the dependencies and runs their build scripts.
+      - name: Compile
+        run: |
+          target/tools/bin/cargo-tauri build --no-bundle --features updater \
+            --config tauri.release.conf.json --config "{\"version\":\"$VERSION\"}" -- --locked
+      - name: Import the Developer ID certificate
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: release/keychain.sh
+      - name: Write the notarization key
+        env:
+          APPLE_API_KEY_B64: ${{ secrets.APPLE_API_KEY_B64 }}
+        run: printf '%s' "$APPLE_API_KEY_B64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+      # Signs, notarizes and staples the app, then archives that app for the updater and signs the archive.
+      - name: Sign, notarize and archive the app
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/notary.p8
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          target/tools/bin/cargo-tauri bundle --bundles app --features updater \
+            --config tauri.release.conf.json --config "{\"version\":\"$VERSION\"}"
+      # hdiutil, not Tauri's dmg: that one scripts Finder to lay out the window, which is flaky here.
+      # Tauri notarizes the app only, so the disk image gets its own ticket.
+      - name: Make, notarize and staple the disk image
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          mkdir "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/assets"
+          ditto target/release/bundle/macos/Zirkular.app "$RUNNER_TEMP/dmg/Zirkular.app"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          hdiutil create -volname Zirkular -srcfolder "$RUNNER_TEMP/dmg" -fs HFS+ -format UDZO "$RUNNER_TEMP/assets/$DMG"
+          codesign --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$RUNNER_TEMP/assets/$DMG"
+          xcrun notarytool submit "$RUNNER_TEMP/assets/$DMG" --wait \
+            --key "$RUNNER_TEMP/notary.p8" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
+          xcrun stapler staple "$RUNNER_TEMP/assets/$DMG"
+      - name: Gather the updater files
+        run: |
+          cp target/release/bundle/macos/Zirkular.app.tar.gz "$RUNNER_TEMP/assets/$ARCHIVE"
+          cp target/release/bundle/macos/Zirkular.app.tar.gz.sig "$RUNNER_TEMP/assets/$ARCHIVE.sig"
+          release/release.sh latest-json "$VERSION" "$RUNNER_TEMP/assets/$ARCHIVE.sig" > "$RUNNER_TEMP/assets/latest.json"
+      - name: Verify what will be published
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          release/check-app.sh target/release/bundle/macos/Zirkular.app "$VERSION"
+          xcrun stapler validate "$RUNNER_TEMP/assets/$DMG"
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/assets/$ARCHIVE" -C "$RUNNER_TEMP/unpacked"
+          release/check-app.sh "$RUNNER_TEMP/unpacked/Zirkular.app" "$VERSION"
+          release/release.sh check-latest "$VERSION" "$RUNNER_TEMP/assets/latest.json"
+          brew install minisign
+          release/release.sh check-signature tauri.release.conf.json \
+            "$RUNNER_TEMP/assets/$ARCHIVE" "$RUNNER_TEMP/assets/$ARCHIVE.sig" "$VERSION"
+      # gh uploads into a draft and publishes it only when every file is there.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/assets/$DMG" \
+            "$RUNNER_TEMP/assets/$ARCHIVE" \
+            "$RUNNER_TEMP/assets/$ARCHIVE.sig" \
+            "$RUNNER_TEMP/assets/latest.json" \
+            --verify-tag --latest --title "Zirkular for Mac $VERSION" \
+            --notes "Zirkular for Mac $VERSION, for Apple silicon. Download the dmg; an installed app updates itself."
