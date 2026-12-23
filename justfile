@@ -125,9 +125,16 @@ relay-secrets:
 desktop-dev:
     cd desktop && cargo run --locked --features custom-protocol
 
-# Desktop format, lint and unit tests, as the Desktop workflow runs them.
+# Desktop format, lint and unit tests, as the Desktop workflow runs them. The updater is only in the Mac
+# release, so it gets its own lint pass: on the macOS runner that is what compiles it on a PR.
 desktop-test:
-    cd desktop && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
+    cd desktop && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo clippy --all-targets --features updater --locked -- -D warnings && cargo test --features updater --locked
+    desktop/release/test.sh
+
+# The Tauri CLI that makes the Mac bundle, at desktop/target/tools.
+[macos]
+desktop-tauri-cli:
+    cargo install tauri-cli --version 2.13.1 --locked --root desktop/target/tools
 
 # Release binary at desktop/target/release/zirkular-desktop. Needs webkit2gtk-4.1.
 [linux]
@@ -136,8 +143,7 @@ desktop-build:
 
 # Zirkular.app under desktop/target/release/bundle/macos, signed ad hoc unless APPLE_SIGNING_IDENTITY is set.
 [macos]
-desktop-build:
-    cargo install tauri-cli --version 2.13.1 --locked --root desktop/target/tools
+desktop-build: desktop-tauri-cli
     cd desktop && APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}" target/tools/bin/cargo-tauri build --bundles app -- --locked
 
 # Build and install for this user: binary, launcher entry and icon under ~/.local.
