@@ -460,6 +460,14 @@ class ReducerTest {
     }
 
     @Test
+    fun `takes the new key of a personal project that gave its own up, and keeps its name`() {
+        var r = applyEvent(Replica.EMPTY, ev("project.created", """{"id":"p1","key":"ACME","name":"Acme","owner_id":"a1"}"""))
+        r = applyEvent(r, ev("project.updated", """{"id":"p1","key":{"from":"ACME","to":"ACME2"}}"""))
+        val p = r.projects.getValue("p1")
+        assertEquals(listOf("ACME2", "Acme", "a1"), listOf(p.key, p.name, p.ownerId))
+    }
+
+    @Test
     fun `sets, changes and clears a project icon without touching its name`() {
         var r = applyEvent(Replica.EMPTY, ev("project.created", """{"id":"p1","key":"ZIR","name":"Zirkular"}"""))
         r = applyEvent(r, ev("project.updated", """{"id":"p1","icon":{"from":"","to":"rocket"}}"""))

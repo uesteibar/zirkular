@@ -318,6 +318,12 @@ describe('applyEvent', () => {
     expect(r.labels).toEqual(['bug'])
   })
 
+  it('takes the new key of a personal project that gave its own up, and keeps its name', () => {
+    let r = applyEvent(EMPTY_REPLICA, ev('project.created', { id: 'p1', key: 'ACME', name: 'Acme', owner_id: 'a1' }))
+    r = applyEvent(r, ev('project.updated', { id: 'p1', key: { from: 'ACME', to: 'ACME2' } }))
+    expect(r.projects.p1).toMatchObject({ key: 'ACME2', name: 'Acme', owner_id: 'a1' })
+  })
+
   it('sets, changes and clears a project icon without touching its name', () => {
     let r = applyEvent(EMPTY_REPLICA, ev('project.created', { id: 'p1', key: 'ZIR', name: 'Zirkular' }))
     r = applyEvent(r, ev('project.updated', { id: 'p1', icon: { from: '', to: 'rocket' } }))

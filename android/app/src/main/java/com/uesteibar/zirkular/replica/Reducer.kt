@@ -174,11 +174,13 @@ private fun reduce(s: Replica, e: LogEvent): Replica {
         }
         Kind.PROJECT_UPDATED -> {
             val pr = s.projects[p.text("id")] ?: return s
+            val key = p.obj("key")
             val name = p.obj("name")
             val icon = p.obj("icon")
-            if (name == null && icon == null) return s
+            if (key == null && name == null && icon == null) return s
             val nextIcon = if (icon != null) icon.text(TO) else pr.icon
-            s.copy(projects = s.projects + (pr.id to pr.copy(name = name?.text(TO) ?: pr.name, icon = nextIcon.orNullIfEmpty())))
+            val next = pr.copy(key = key?.text(TO) ?: pr.key, name = name?.text(TO) ?: pr.name, icon = nextIcon.orNullIfEmpty())
+            s.copy(projects = s.projects + (pr.id to next))
         }
         // Only the workspace a project leaves reduces this one: where it arrives takes a snapshot (see [route]).
         Kind.PROJECT_DELETED, Kind.PROJECT_TRANSFERRED -> projectDeleted(s, p.text("id"))

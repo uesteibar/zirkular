@@ -217,10 +217,15 @@ function reduce(s: Replica, e: LogEvent): Replica {
       }
     case KIND.projectUpdated: {
       const pr = s.projects[p.id]
-      if (!pr || !(p.name || p.icon)) return s
+      if (!pr || !(p.name || p.icon || p.key)) return s
       const { icon: _old, ...rest } = pr
       const icon = p.icon ? p.icon.to : pr.icon
-      const next: Project = { ...rest, ...(p.name ? { name: p.name.to } : {}), ...(icon ? { icon } : {}) }
+      const next: Project = {
+        ...rest,
+        ...(p.key ? { key: p.key.to } : {}),
+        ...(p.name ? { name: p.name.to } : {}),
+        ...(icon ? { icon } : {}),
+      }
       return { ...s, projects: { ...s.projects, [pr.id]: next } }
     }
     case KIND.projectDeleted:
