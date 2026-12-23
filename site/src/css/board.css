@@ -1,0 +1,16 @@
+/* The product window. A Mac-style window that holds a working mock of the Zirkular web app.
+   The app inside is an iframe (app/index.html) drawn by the real app's stylesheet: nothing here styles it.
+   The page restyles only the window frame, through the --zkw- variables. */
+.zkw{
+  --zkw-radius:14px; --zkw-border:#dfdfe3; --zkw-bar:#f7f7f8; --zkw-bar-line:#ececef; --zkw-dot:#d4d4d9; --zkw-title:#6b6b74; --zkw-h:700px;
+  --zkw-shadow:0 2px 6px rgba(24,24,27,.05),0 32px 80px -20px rgba(24,24,27,.28);
+  position:relative;width:100%;border-radius:var(--zkw-radius);border:1px solid var(--zkw-border);background:#f7f7f8;box-shadow:var(--zkw-shadow);
+  overflow:hidden;text-align:left;
+}
+.zkw-bar{position:relative;height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--zkw-bar);border-bottom:1px solid var(--zkw-bar-line)}
+.zkw-bar i{width:12px;height:12px;border-radius:50%;background:var(--zkw-dot);flex:none}
+.zkw-title{position:absolute;left:50%;transform:translateX(-50%);font:500 12.5px/1 var(--font);color:var(--zkw-title);white-space:nowrap}
+.zkw-app{position:relative;height:var(--zkw-h);background:#f7f7f8}
+.zkw-frame{display:block;width:100%;height:100%;border:0;background:#f7f7f8;color-scheme:light}
+/* phone: the app's own phone layout (top bar, list, tab bar) in a window of a phone's height */
+.zkw.is-phone{--zkw-h:min(620px,76vh)}

@@ -4,7 +4,7 @@
     "url": "https://github.com/uesteibar/zirkular/releases/download/android-v0.12.0/zirkular-0.12.0.apk"
   },
   "mac": {
-    "version": "0.2.0",
-    "url": "https://github.com/uesteibar/zirkular/releases/download/desktop-v0.2.0/Zirkular-0.2.0-arm64.dmg"
+    "version": "0.2.1",
+    "url": "https://github.com/uesteibar/zirkular/releases/download/desktop-v0.2.1/Zirkular-0.2.1-arm64.dmg"
   }
 }

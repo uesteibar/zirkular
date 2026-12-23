@@ -121,6 +121,14 @@ relay-deploy:
 relay-secrets:
     deploy/relay-secrets.sh
 
+# The public site (site/) into site/dist/, building the web app first when its build is missing or old. Run `npm ci` in web/ first.
+site-build:
+    node site/build.mjs
+
+# Build the public site and deploy it to Cloudflare Workers on the host in ZIRKULAR_SITE_HOST (deploy.env), then check GET /.
+site-deploy:
+    deploy/site-deploy.sh
+
 # The desktop app (desktop/): a window around a Zirkular server. It has its own Cargo workspace and is not part of verify.
 desktop-dev:
     cd desktop && cargo run --locked --features custom-protocol

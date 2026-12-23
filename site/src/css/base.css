@@ -1,0 +1,31 @@
+/* The base of the landing page: the fonts and the app's own tokens (from web/src/styles/app.css). */
+@font-face{font-family:"Geist";font-weight:300;font-style:normal;font-display:swap;src:url(fonts/geist-300.woff2) format("woff2")}
+@font-face{font-family:"Geist";font-weight:400;font-style:normal;font-display:swap;src:url(fonts/geist-400.woff2) format("woff2")}
+@font-face{font-family:"Geist";font-weight:500;font-style:normal;font-display:swap;src:url(fonts/geist-500.woff2) format("woff2")}
+@font-face{font-family:"Geist";font-weight:600;font-style:normal;font-display:swap;src:url(fonts/geist-600.woff2) format("woff2")}
+@font-face{font-family:"Geist";font-weight:700;font-style:normal;font-display:swap;src:url(fonts/geist-700.woff2) format("woff2")}
+@font-face{font-family:"Geist Mono";font-weight:400;font-style:normal;font-display:swap;src:url(fonts/geist-mono-400.woff2) format("woff2")}
+@font-face{font-family:"Geist Mono";font-weight:500;font-style:normal;font-display:swap;src:url(fonts/geist-mono-500.woff2) format("woff2")}
+
+:root{
+  --bg:#ffffff; --side:#f7f7f8; --hover:#f2f2f4; --sel:#eaeaed; --wash:#fafafb;
+  --line:#ececef; --line2:#dfdfe3;
+  --t1:#18181b; --t2:#3f3f46; --t3:#6b6b74; --t4:#a1a1aa;
+  --ink:#27272a;
+  --font:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:16px/1.5 var(--font);color:var(--t1);background:#fff;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit}
+button{font:inherit;color:inherit}
+[hidden]{display:none !important}
+
+/* The app icon. zmark.js writes the markup; the page only sizes it (width on .zmark). */
+.zmark{display:inline-block;line-height:0;cursor:pointer;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.zmark:focus-visible{outline:2px solid #8e8e98;outline-offset:4px;border-radius:22%}
+/* the app icon: a still tile with the render's own background (black to 57.2 % of a radius of 61.7 % of the side, then #2d2d2d) */
+.zm-icon{position:relative;display:block;aspect-ratio:1;border-radius:21.845%;overflow:hidden;background:radial-gradient(61.72% 61.72% at 50% 50%,#000 57.2115%,#2d2d2d 100%);isolation:isolate}
+.zm-icon .zm-turn{position:absolute;inset:0;width:100%;height:100%;display:block;will-change:transform;-webkit-user-drag:none;pointer-events:none}

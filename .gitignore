@@ -22,6 +22,9 @@ node_modules/
 __pycache__/
 *.pyc
 
+# Public site (site/): built by `just site-build`.
+/site/dist/
+
 # Push relay (relay/)
 .wrangler/
 /relay/.dev.vars

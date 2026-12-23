@@ -1,0 +1,92 @@
+/* What the mock adds on top of the real app stylesheet (app.css).
+   The look of every screen comes from app.css. This file holds only what a mock needs:
+   three pages stacked in one place, the drag of the mock engine, and the cursors of the other members. */
+html,body{overflow:hidden}
+/* a list that is one pixel too wide must not grow a scrollbar */
+@media (width<=760px){.main>.content{overflow-x:hidden}}
+[hidden]{display:none!important}
+.app{height:100vh;height:100dvh}
+/* The app has a bar of its own above the sidebar and the page. The mock has none, the window's bar stands there,
+   so these two keep their distance from it. */
+@media (width>=761px){.side{padding-top:10px}.main{margin-top:6px}}
+
+/* The board, the Inbox and Pulse sit in the same grid cell. The board stays laid out under the others,
+   so the agents keep working while the visitor reads the Inbox. */
+.main{grid-area:1/2}
+@media (width<=760px){.main{grid-area:1/1}}
+.main.zk-off{visibility:hidden;pointer-events:none}
+.main.zk-on{animation:zk-fade .16s ease}
+@keyframes zk-fade{from{opacity:.4}to{opacity:1}}
+
+/* Controls that are drawn but do nothing in the mock: no pointer, so they promise nothing. */
+.zk-inert,.zk-inert *{cursor:default!important}
+.side a[data-v],.tabbar [data-v]{cursor:pointer}
+.main[data-view=board] .back{display:none}
+.tabbar{position:absolute}
+
+/* board */
+.zk-it{touch-action:pan-y}
+.zk-it .hit,.zk-it .chip{pointer-events:none}
+.av img{-webkit-user-drag:none;-webkit-user-select:none;user-select:none}
+.kcell,.lrows{min-height:44px}
+.kcell[data-more]::after,.lrows[data-more]::after{content:attr(data-more);display:block;padding:8px 6px 2px;font-size:var(--fs-sm);color:var(--t3)}
+.lrows[data-more]::after{padding:8px 18px 10px}
+.waiting-mark.mine{cursor:pointer}
+.waiting-mark.zk-in{animation:zk-pop .3s var(--ease)}
+@keyframes zk-pop{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:none}}
+.av-btn .zk-swap{animation:zk-pop .3s var(--ease)}
+
+/* drag */
+.zk-layer{position:fixed;inset:0;z-index:40;pointer-events:none;--keyw:calc(6ch + 2px)}
+/* The members keep working while another page shows, so a dragged card must hide with the board. */
+.zk-layer.off{visibility:hidden}
+.zk-drag{position:absolute!important;left:0;top:0;margin:0!important;z-index:41;cursor:grabbing;will-change:transform;border-color:#cfcfd5!important;box-shadow:0 2px 6px rgba(24,24,27,.08),0 18px 40px -10px rgba(24,24,27,.28)!important;transition:box-shadow .15s}
+.row.zk-drag{background:#fff;border:1px solid #cfcfd5;border-radius:10px}
+.zk-ph{flex:none;box-sizing:border-box;border:1px dashed #cfcfd5;border-radius:8px;background:rgba(24,24,27,.02)}
+.lrows>.zk-ph{margin:0 10px;border-radius:10px}
+.zk-flash{animation:zk-flash 1.3s var(--ease)}
+@keyframes zk-flash{0%{background:#e4e4e7}100%{background:#fff}}
+.zk-new{animation:zk-new .38s var(--ease)}
+@keyframes zk-new{from{opacity:0;transform:translateY(-8px) scale(.97)}to{opacity:1;transform:none}}
+.zk-out{opacity:0;transform:scale(.97);transition:opacity .25s,transform .25s}
+.kh .icon-btn.zk-hit,.group-add.zk-hit{background:var(--sel);color:var(--t1)}
+
+/* cursors: the other members, working at the same time */
+.zk-curs{position:fixed;inset:0;z-index:20;pointer-events:none;overflow:hidden;transition:opacity .15s}
+.zk-curs.off{opacity:0}
+@media (width<=760px){.zk-curs{top:50px;bottom:58px}}
+.zk-cur{position:absolute;left:0;top:0;will-change:transform;font:500 11.5px/1 var(--font)}
+.zk-cur svg.zk-arrow{display:block;width:18px;height:20px;overflow:visible;filter:drop-shadow(0 1px 2px rgba(24,24,27,.25))}
+.zk-tag{position:absolute;left:14px;top:17px;display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px 0 3px;border-radius:7px;white-space:nowrap;box-shadow:0 2px 8px -2px rgba(24,24,27,.25)}
+.zk-cur.ag .zk-tag{background:var(--ink);color:#fff}
+.zk-cur.hu .zk-tag{background:#fff;color:var(--t1);border:1px solid var(--line2)}
+.zk-tag .av{width:16px;height:16px;font-size:7.5px;border-radius:5px}
+/* on its name tag the agent's picture stands free: no tile */
+.zk-cur.ag .zk-tag .av{width:18px;height:18px;margin:0 -1px;background:none;box-shadow:none;border-radius:0;overflow:visible}
+.zk-cur.hu .zk-tag .av{border-radius:50%}
+.zk-tag .av svg{width:12px;height:12px}
+.zk-say{position:absolute;left:14px;top:43px;max-width:200px;padding:6px 9px;border-radius:9px 9px 9px 3px;background:#fff;border:1px solid var(--line2);color:var(--t2);font-size:12px;font-weight:400;line-height:1.35;white-space:nowrap;box-shadow:0 6px 18px -6px rgba(24,24,27,.22);animation:zk-pop .25s var(--ease)}
+.zk-say.out{opacity:0;transition:opacity .3s}
+.zk-say.left{left:auto;right:-4px;border-radius:9px 9px 3px 9px}
+.zk-ring{position:absolute;left:-9px;top:-9px;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--t2);opacity:0;animation:zk-ring .45s ease-out}
+@keyframes zk-ring{from{opacity:.7;transform:scale(.3)}to{opacity:0;transform:scale(1.5)}}
+.zk-cur.down svg.zk-arrow{transform:scale(.9);transform-origin:2px 2px}
+
+/* Inbox: the three avatars the visitor picks from (the real app shows an image or a demo here) */
+.zk-vm{display:grid;place-items:center;width:100%;height:100%;background:var(--wash)}
+/* the app stretches a variant's picture over the whole frame; here the picture is the avatar itself, shown whole */
+.rq-variant-media .zk-vm-bot{display:block;width:min(40%,124px);height:auto;aspect-ratio:1;object-fit:contain;-webkit-user-drag:none}
+.rq-doc-text{-webkit-user-select:text;user-select:text}
+.rq-diff{white-space:pre-wrap}
+.ib-item[data-r],.ib-item[data-m],.ib-sec{cursor:pointer}
+.ib-item.zk-new{animation:zk-new .38s var(--ease)}
+.rq-d-issue-key,.rq-d-issue-toggle{cursor:pointer}
+
+/* Pulse: a sentence that enters when it changes */
+.pu-person.zk-in{animation:zk-rise .3s var(--ease)}
+@keyframes zk-rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.pu button.zk-inert,.pu a.zk-inert{cursor:default!important}
+
+@media (prefers-reduced-motion:reduce){
+  .zk-flash,.zk-new,.waiting-mark.zk-in,.av-btn .zk-swap,.main.zk-on,.pu-person.zk-in,.ib-item.zk-new,.zk-say{animation:none}
+}
