@@ -89,6 +89,25 @@ class RulerStateTest {
         assertEquals("rests where it was thrown", 48, ruler.place.roundToInt())
     }
 
+    @Test fun aRulerWithALastStepCannotGoPastItByHandThrowOrTap() {
+        val ruler = ruler("09:00")
+        ruler.last = 40
+        repeat(20) { ruler.dragBy(1f) }
+        assertEquals("10:00", told.last())
+        assertEquals(40f, ruler.place, ROUNDING)
+
+        ruler.dragBy(-4f)
+        ruler.letGo(speed = 0.1f)
+        frames()
+        assertEquals(40f, ruler.place, ROUNDING)
+
+        ruler.dragBy(-4f)
+        ruler.sendBy(12f)
+        frames()
+        assertEquals("10:00", told.last())
+        assertEquals(40f, ruler.place, ROUNDING)
+    }
+
     @Test fun withoutAnimationsItIsAtItsPlaceInOneFrame() {
         val ruler = ruler("09:00", motion = 0f)
         ruler.sendBy(8f)

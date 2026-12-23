@@ -8,6 +8,9 @@ object PulsePeriod {
     const val LEFT = "left"
     const val DAY = "24h"
     const val WEEK = "7d"
+
+    /** A moment the reader picked. The server answers with it, and offers no such period. */
+    const val SINCE = "since"
 }
 
 /** The words of the headline that are a selector. */

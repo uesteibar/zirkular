@@ -70,6 +70,7 @@ class PulseStore(
     private val scope: CoroutineScope,
     private val elapsed: () -> Long,
     private val zone: () -> String = { ZoneId.systemDefault().id },
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow(PulseState())
     val state: StateFlow<PulseState> = _state.asStateFlow()
@@ -182,7 +183,7 @@ class PulseStore(
         changedSince = false
         request = scope.launch {
             try {
-                val answer = fetch(asking.credentials, pulseQuery(_state.value.picks, data(), zone()))
+                val answer = fetch(asking.credentials, pulseQuery(_state.value.picks, data(), zone(), now()))
                 _state.update { it.copy(answer = answer, trouble = null) }
                 saved.save(asking.replicaKey, answer)
             } catch (e: CancellationException) {

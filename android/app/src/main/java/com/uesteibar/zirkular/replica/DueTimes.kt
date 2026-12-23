@@ -89,9 +89,9 @@ fun glide(from: Float, to: Float, slowing: Float = GLIDE_MS): Motion = { ms ->
 }
 
 /** A ruler let go at [from] with a speed. The step it rests on is chosen at once, so it slows into it and never turns back. */
-fun fling(from: Float, speed: Float): Motion {
+fun fling(from: Float, speed: Float, last: Int = LAST_STEP): Motion {
     val thrown = speed.coerceIn(-FULL_SPEED, FULL_SPEED)
-    val rest = (from + thrown * COAST_MS).roundToInt().coerceIn(0, LAST_STEP).toFloat()
+    val rest = (from + thrown * COAST_MS).roundToInt().coerceIn(0, last).toFloat()
     // The first instant keeps the speed of the hand.
     return glide(from, rest, if (thrown == 0f) GLIDE_MS else ((rest - from) / thrown).coerceIn(GLIDE_MS, COAST_MS))
 }

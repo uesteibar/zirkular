@@ -38,10 +38,11 @@ fun toggled(picked: List<String>, id: String): List<String> = if (id in picked) 
 fun only(picked: List<String>, id: String): List<String> = if (picked == listOf(id)) emptyList() else listOf(id)
 
 /** What to ask for. Picks that are gone are left out, as the server refuses an id it does not know. */
-fun pulseQuery(picks: PulsePicks, data: PulseKnown, tz: String): PulseQuery {
+fun pulseQuery(picks: PulsePicks, data: PulseKnown, tz: String, now: Long = System.currentTimeMillis()): PulseQuery {
+    val since = if (momentOf(picks.period) != null && pickedMoment(picks.period, now) == null) PulsePeriod.DAY else picks.period
     // Every workspace has members: without any, the data is not here yet, and no pick is known to be gone.
-    if (data.members.isEmpty()) return PulseQuery(picks.period, tz, picks.projects, picks.members)
-    return PulseQuery(picks.period, tz, known(picks.projects, data.projects), known(picks.members, data.members))
+    if (data.members.isEmpty()) return PulseQuery(since, tz, picks.projects, picks.members)
+    return PulseQuery(since, tz, known(picks.projects, data.projects), known(picks.members, data.members))
 }
 
 /** The rows of an open menu. A new answer changes their counts and can add rows, but moves and removes none under the finger. */

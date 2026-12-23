@@ -38,6 +38,9 @@ import org.junit.rules.TemporaryFolder
 
 /** The cases of the web's `store.test.ts`, on the phone's own files. */
 @OptIn(ExperimentalCoroutinesApi::class)
+private const val DAY_MS = 24 * 60 * 60_000L
+private const val WALL_CLOCK = 1_798_020_000_000L
+
 class PulseStoreTest {
     @get:Rule val folder = TemporaryFolder()
 
@@ -67,6 +70,7 @@ class PulseStoreTest {
             scope = backgroundScope,
             elapsed = { currentTime },
             zone = { "UTC" },
+            now = { WALL_CLOCK },
         ).also {
             it.follow(connection, events)
             runCurrent()
@@ -119,6 +123,19 @@ class PulseStoreTest {
         reply(2, "two projects")
         reply(1, "one project")
         assertEquals("two projects", store.shown)
+    }
+
+    @Test fun `a picked moment is asked for, and the last 24 hours once it is too old`() = runTest {
+        val store = phone()
+        open(store)
+        reply(0, "everything")
+        store.pickPeriod("${WALL_CLOCK - DAY_MS}")
+        runCurrent()
+        assertEquals("${WALL_CLOCK - DAY_MS}", requests.last().query.since)
+
+        store.pickPeriod("${WALL_CLOCK - 31 * DAY_MS}")
+        runCurrent()
+        assertEquals("24h", requests.last().query.since)
     }
 
     @Test fun `signing out leaves nothing on the page or on the phone, also of an answer on its way`() = runTest {

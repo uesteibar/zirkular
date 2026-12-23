@@ -87,8 +87,8 @@ internal val PICKER_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 private const val MONTH_MS = 300
 private const val DIGIT_MS = 160
 private val DIGIT_TRAVEL = 7.dp
-private val FOOT_ROW = 44.dp
-private val DONE_WIDTH = 92.dp
+internal val FOOT_ROW = 44.dp
+internal val DONE_WIDTH = 92.dp
 private val CLOCK = 16.dp
 
 /** What the days take. The low ones let six weeks and the ruler fit on a small phone. */
@@ -101,7 +101,7 @@ private enum class CalendarSize(val names: Dp, val week: Dp, val day: Dp) {
 private val FULL_FROM = 740.dp
 
 /** Between the outline and the faint text: the ring around today. */
-private const val TODAY_TONE = 0.7f
+internal const val TODAY_TONE = 0.7f
 
 private const val TYPE_A_DAY = "Type a date, 2026-12-24"
 private const val TYPE_A_TIME = "Type a time, 15:30"

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -25,15 +26,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.PulseAnswer
 import com.uesteibar.zirkular.api.PulseChoice
+import com.uesteibar.zirkular.api.PulsePeriod
 import com.uesteibar.zirkular.api.PulseSlot
+import com.uesteibar.zirkular.pulse.SincePick
 import com.uesteibar.zirkular.pulse.finishedLabel
 import com.uesteibar.zirkular.pulse.menuChoices
+import com.uesteibar.zirkular.pulse.momentOf
+import com.uesteibar.zirkular.pulse.pickedMoment
+import com.uesteibar.zirkular.pulse.sinceStart
+import com.uesteibar.zirkular.pulse.sinceWords
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.ui.components.ZkListSheet
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
 import com.uesteibar.zirkular.ui.components.ZkPickerCheckRow
 import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
@@ -55,12 +63,45 @@ internal fun slotLabel(slot: String) = when (slot) {
     else -> "Projects"
 }
 
-/** The periods. One is chosen, and choosing closes the list. */
+private const val SINCE_UNPICKED = "Since a time…"
+
+/**
+ * The periods. One is chosen, and choosing closes the list. The last row picks a moment instead: it shows the last
+ * days and the ruler under the rows, and the list stays until that is done with.
+ *
+ * @param opening a new one for each time it opens: the moment starts as it is kept.
+ */
 @Composable
-internal fun PeriodPicker(visible: Boolean, picked: String, answer: PulseAnswer, replica: Replica, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun PeriodPicker(
+    visible: Boolean,
+    opening: Int,
+    picked: String,
+    answer: PulseAnswer,
+    replica: Replica,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val now = rememberNow()
+    val at = now.toInstant().toEpochMilli()
+    val tell by rememberUpdatedState(onPick)
+    val close by rememberUpdatedState(onDismiss)
+    val since = remember(opening) {
+        SincePick({ tell(it) }, { close() }).apply { pickedMoment(picked, System.currentTimeMillis())?.let(::show) }
+    }
     // A period the server does not offer any more was answered with another one.
-    val chosen = answer.periods.find { it.id == picked }?.id ?: answer.period.id
-    ZkPickerCard(visible, slotLabel(PulseSlot.PERIOD), onDismiss, query = "", onQueryChange = {}, searchable = false) {
+    val chosen = if (since.at != null) PulsePeriod.SINCE else answer.periods.find { it.id == picked }?.id ?: answer.period.id
+    // Until the reader changes it, the row says what is kept, which can be before the days the picker has.
+    val said = since.at?.let { if (since.changed) it else momentOf(picked) ?: it }
+    ZkPickerCard(
+        visible = visible,
+        title = slotLabel(PulseSlot.PERIOD),
+        onDismiss = onDismiss,
+        query = "",
+        onQueryChange = {},
+        searchable = false,
+        onScrimTap = since::leave,
+        footer = { SincePart(since, now, visible) },
+    ) {
         items(answer.periods, key = { it.id }) { period ->
             ZkPickerRow(
                 label = period.text,
@@ -71,6 +112,14 @@ internal fun PeriodPicker(visible: Boolean, picked: String, answer: PulseAnswer,
                 selected = period.id == chosen,
                 leadingSize = RowPicture,
             ) { PulseTile(PulseSlot.PERIOD, period.id, answer, replica, RowPicture) }
+        }
+        item(key = PulsePeriod.SINCE) {
+            ZkPickerRow(
+                label = said?.let { "Since ${sinceWords(it, at)}" } ?: SINCE_UNPICKED,
+                onClick = { since.open(answer.since, at) },
+                selected = chosen == PulsePeriod.SINCE,
+                leadingSize = RowPicture,
+            ) { ClockTile(said ?: sinceStart(answer.since, at), RowPicture) }
         }
     }
 }

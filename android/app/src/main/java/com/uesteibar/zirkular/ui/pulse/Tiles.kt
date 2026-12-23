@@ -134,6 +134,7 @@ private fun ProjectTile(project: Project?, size: Dp) {
 @Composable
 private fun PeriodTile(id: String, answer: PulseAnswer, size: Dp) {
     if (id == PulsePeriod.WEEK) return WeekTile(size)
+    if (id == PulsePeriod.SINCE) return ClockTile(answer.since, size)
     val since = answer.periods.find { it.id == id }?.since
     ClockTile(if (id == PulsePeriod.LEFT && since != null) since else answer.until, size)
 }
@@ -144,7 +145,7 @@ private const val CLOCK_STROKE = 1.9f
 
 /** A clock that shows a time of the day. */
 @Composable
-private fun ClockTile(at: Long, size: Dp) {
+internal fun ClockTile(at: Long, size: Dp) {
     val time = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
     val shape = tileShape(size)
     Canvas(

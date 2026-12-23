@@ -14,6 +14,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -87,6 +88,9 @@ private const val TICK_TONE = 0.45f
 /** The ends of the ruler fade into the card. */
 private val FADE = arrayOf(0.05f to Color.Transparent, 0.3f to Color.Black, 0.7f to Color.Black, 0.95f to Color.Transparent)
 
+/** What is left of a tick the ruler cannot go to. */
+private const val PAST_TONE = 0.25f
+
 private const val FOLD_MS = 300
 private const val FOLD_FADE_MS = 200
 
@@ -116,6 +120,9 @@ class RulerState(time: String, private val scope: CoroutineScope, private val on
     /** In steps from midnight. Read it while drawing: it changes on every frame of a throw. */
     var place by mutableFloatStateOf(stepOf(time))
         private set
+    /** The last step it can be sent to. The ticks after it are dim. */
+    var last by mutableIntStateOf(LAST_STEP)
+
     private var goal: Float? = null
     private var running: Job? = null
 
@@ -130,17 +137,17 @@ class RulerState(time: String, private val scope: CoroutineScope, private val on
     }
 
     fun dragBy(steps: Float) {
-        place = (place + steps).coerceIn(0f, LAST_STEP.toFloat())
+        place = (place + steps).coerceIn(0f, last.toFloat())
         say(stepAt(place))
     }
 
     /** Let go at a [speed] in steps per ms. */
-    fun letGo(speed: Float) = run(fling(place, if (scope.motionOff) 0f else speed)) { say(stepAt(place)) }
+    fun letGo(speed: Float) = run(fling(place, if (scope.motionOff) 0f else speed, last)) { say(stepAt(place)) }
 
     /** Sent by hand to a step this far away: the time is known at once, the ruler follows. */
     fun sendBy(steps: Float) {
         if (abs(steps) < MOVING_STEPS) return
-        val step = (place + steps).roundToInt().coerceIn(0, LAST_STEP)
+        val step = (place + steps).roundToInt().coerceIn(0, last)
         run(glide(place, step.toFloat()))
         say(stepAt(step.toFloat()))
     }
@@ -185,7 +192,7 @@ class RulerState(time: String, private val scope: CoroutineScope, private val on
  * no touch. Its place is only read while drawing, so a throw recomposes nothing but what shows the time.
  */
 @Composable
-fun TimeRuler(time: String, open: Boolean, onTime: (String) -> Unit, modifier: Modifier = Modifier) {
+fun TimeRuler(time: String, open: Boolean, onTime: (String) -> Unit, modifier: Modifier = Modifier, last: Int = LAST_STEP) {
     val c = Zk.colors
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -199,7 +206,10 @@ fun TimeRuler(time: String, open: Boolean, onTime: (String) -> Unit, modifier: M
     val height = remember { Animatable(if (open) 1f else 0f) }
     val shown = remember { Animatable(if (open) 1f else 0f) }
     // Not in an effect with a coroutine: by the time that runs, the ruler may have told a later time.
-    SideEffect { state.follow(time, seen = height.value > 0f) }
+    SideEffect {
+        state.last = last
+        state.follow(time, seen = height.value > 0f)
+    }
     LaunchedEffect(open) {
         val to = if (open) 1f else 0f
         if (!open) state.halt()
@@ -228,11 +238,12 @@ fun TimeRuler(time: String, open: Boolean, onTime: (String) -> Unit, modifier: M
                 if (!open) return@clearAndSetSemantics
                 contentDescription = RULER_LABEL
                 stateDescription = time
-                val at = stepOf(time).coerceAtMost(LAST_STEP.toFloat())
-                progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..LAST_STEP.toFloat(), LAST_STEP - 1)
+                val at = stepOf(time).coerceAtMost(last.toFloat())
+                progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..last.toFloat(), (last - 1).coerceAtLeast(0))
                 setProgress { to ->
-                    val by = (to - at).roundToInt()
-                    tell(if (abs(by) == 1) laterBy(time, by * STEP_MIN) else stepAt(to))
+                    val end = to.coerceAtMost(last.toFloat())
+                    val by = (end - at).roundToInt()
+                    tell(if (abs(by) == 1) laterBy(time, by * STEP_MIN) else stepAt(end))
                     true
                 }
             }
@@ -241,26 +252,29 @@ fun TimeRuler(time: String, open: Boolean, onTime: (String) -> Unit, modifier: M
                 compositingStrategy = CompositingStrategy.Offscreen
             }
             .drawBehind {
-                drawTicks(state.place, tick, c.t3, labels)
+                drawTicks(state.place, state.last, tick, c.t3, labels)
                 drawBar(size.width / 2, PIN_TOP, PIN_WIDTH, PIN_HEIGHT, c.ink)
                 drawRect(Brush.horizontalGradient(*FADE), blendMode = BlendMode.DstIn)
             },
     )
 }
 
-private fun DrawScope.drawTicks(place: Float, tick: Color, hour: Color, labels: List<TextLayoutResult>) {
+private fun DrawScope.drawTicks(place: Float, last: Int, tick: Color, hour: Color, labels: List<TextLayoutResult>) {
     val step = STEP_WIDTH.toPx()
     val pin = size.width / 2
     val reach = pin / step
     for (i in floor(place - reach).toInt().coerceAtLeast(0)..ceil(place + reach).toInt().coerceAtMost(STEPS)) {
         val x = pin + (i - place) * step
+        // Midnight at the end of a whole day is not past it.
+        val shade = if (i > last && last < LAST_STEP) PAST_TONE else 1f
         if (i % STEPS_PER_HOUR != 0) {
-            drawBar(x, TICK_TOP, TICK_WIDTH, TICK_HEIGHT, tick)
+            drawBar(x, TICK_TOP, TICK_WIDTH, TICK_HEIGHT, tick.copy(alpha = tick.alpha * shade))
             continue
         }
-        drawBar(x, TICK_TOP, TICK_WIDTH, HOUR_HEIGHT, hour)
+        val ink = hour.copy(alpha = hour.alpha * shade)
+        drawBar(x, TICK_TOP, TICK_WIDTH, HOUR_HEIGHT, ink)
         val label = labels[i / STEPS_PER_HOUR % HOURS]
-        drawText(label, hour, Offset(x - label.size.width / 2f, HOUR_LABEL_TOP.toPx()))
+        drawText(label, ink, Offset(x - label.size.width / 2f, HOUR_LABEL_TOP.toPx()))
     }
 }
 

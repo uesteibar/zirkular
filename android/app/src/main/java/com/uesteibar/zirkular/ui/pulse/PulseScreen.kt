@@ -235,7 +235,7 @@ private fun Pickers(
     pulse: PulseStore,
     onDismiss: () -> Unit,
 ) {
-    PeriodPicker(openSlot == PulseSlot.PERIOD, state.picks.period, answer, replica, pulse::pickPeriod, onDismiss)
+    PeriodPicker(openSlot == PulseSlot.PERIOD, openings, state.picks.period, answer, replica, pulse::pickPeriod, onDismiss)
     val picked = mapOf(
         PulseSlot.MEMBERS to pickedMembers,
         PulseSlot.PROJECTS to known(state.picks.projects, replica.projects.keys),
