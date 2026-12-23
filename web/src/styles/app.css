@@ -384,7 +384,8 @@ code{font:var(--fs-sm)/1 var(--mono);background:var(--hover);border-radius:4px;p
 .opt .rec{margin-left:auto;font-size:var(--fs-xs);color:var(--t3);white-space:nowrap}
 
 /* inbox */
-.inbox{display:grid;grid-template-columns:372px minmax(0,1fr);height:100%}
+/* In a narrow window the list gives way first: under 276px a request does not fit beside it. */
+.inbox{display:grid;grid-template-columns:clamp(240px,100% - 276px,372px) minmax(0,1fr);height:100%}
 .ib-list{border-right:1px solid var(--line);overflow:auto;min-height:0}
 .ib-item{display:grid;grid-template-columns:28px minmax(0,1fr);gap:11px;padding:13px 16px 13px 16px;border-bottom:1px solid var(--line);cursor:pointer;text-decoration:none;overflow:hidden}
 .ib-item:hover{background:var(--wash)}
