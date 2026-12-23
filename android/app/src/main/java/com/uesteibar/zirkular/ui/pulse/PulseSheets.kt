@@ -86,7 +86,10 @@ internal fun PeriodPicker(
     val tell by rememberUpdatedState(onPick)
     val close by rememberUpdatedState(onDismiss)
     val since = remember(opening) {
-        SincePick({ tell(it) }, { close() }).apply { pickedMoment(picked, System.currentTimeMillis())?.let(::show) }
+        SincePick({ tell(it) }, { close() }).apply {
+            val kept = System.currentTimeMillis()
+            pickedMoment(picked, kept)?.let { show(it, kept) }
+        }
     }
     // A period the server does not offer any more was answered with another one.
     val chosen = if (since.at != null) PulsePeriod.SINCE else answer.periods.find { it.id == picked }?.id ?: answer.period.id

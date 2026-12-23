@@ -24,13 +24,14 @@ class SincePick(private val onPick: (String) -> Unit, private val onDismiss: () 
         private set
 
     /** The list opens with a moment already picked. */
-    fun show(moment: Long) {
-        at = moment
+    fun show(moment: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()) {
+        at = sinceStart(moment, now, zone)
     }
 
     /** The row was tapped: the picker starts where the period shown does. */
-    fun open(from: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()) =
-        change(at ?: sinceStart(from, now, zone))
+    fun open(from: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()) {
+        if (at == null) change(sinceStart(from, now, zone))
+    }
 
     fun pickDay(day: LocalDate, now: Long, zone: ZoneId = ZoneId.systemDefault()) {
         change(onDay(at ?: return, day, now, zone))
@@ -43,12 +44,12 @@ class SincePick(private val onPick: (String) -> Unit, private val onDismiss: () 
     }
 
     fun done() {
-        at?.let { onPick(it.toString()) }
+        if (changed) onPick(at.toString())
         onDismiss()
     }
 
     /** A tap outside the card. */
-    fun leave() = if (changed) done() else onDismiss()
+    fun leave() = done()
 
     private fun change(to: Long) {
         at = to

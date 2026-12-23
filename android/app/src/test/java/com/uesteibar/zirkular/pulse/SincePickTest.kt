@@ -25,7 +25,7 @@ class SincePickTest {
     }
 
     @Test fun `a moment already picked is applied only after a change`() {
-        pick.show(wall("2026-12-22T07:15"))
+        pick.show(wall("2026-12-22T07:15"), now, zone)
         pick.leave()
         assertEquals(emptyList<String>(), picked)
 
@@ -34,15 +34,31 @@ class SincePickTest {
         assertEquals(listOf("${wall("2026-12-19T07:15")}"), picked)
     }
 
-    @Test fun `done applies what is shown`() {
-        pick.show(wall("2026-12-22T07:15"))
+    @Test fun `done applies a change, and writes nothing without one`() {
+        pick.show(wall("2026-12-22T07:15"), now, zone)
         pick.done()
-        assertEquals(listOf("${wall("2026-12-22T07:15")}"), picked)
+        assertEquals(emptyList<String>(), picked)
         assertEquals(1, closed)
+
+        pick.setTime("08:00", now, zone)
+        pick.done()
+        assertEquals(listOf("${wall("2026-12-22T08:00")}"), picked)
+    }
+
+    @Test fun `a moment from before the picker's days shows at the start of them`() {
+        pick.show(wall("2026-12-09T07:15"), now, zone)
+        assertEquals(wall("2026-12-17T00:00"), pick.at)
+    }
+
+    @Test fun `the row does nothing while the picker is already shown`() {
+        pick.show(wall("2026-12-22T07:15"), now, zone)
+        pick.open(from = wall("2026-12-20T10:00"), now = now, zone = zone)
+        pick.leave()
+        assertEquals(emptyList<String>(), picked)
     }
 
     @Test fun `the ruler sets the time of the shown day, never after now`() {
-        pick.show(wall("2026-12-22T07:15"))
+        pick.show(wall("2026-12-22T07:15"), now, zone)
         pick.setTime("18:30", now, zone)
         assertEquals(wall("2026-12-22T18:30"), pick.at)
 
