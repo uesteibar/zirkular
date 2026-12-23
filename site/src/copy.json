@@ -43,7 +43,7 @@
     "sub": "One Rust binary with the web app inside. One SQLite file. MIT license.",
     "code": [
       "git clone https://github.com/uesteibar/zirkular && cd zirkular",
-      "just build",
+      "npm ci --prefix web && just build",
       "./target/release/zirkular init",
       "./target/release/zirkular user create --email you@example.com --name \"Your Name\"",
       "./target/release/zirkular serve --port 7790"
