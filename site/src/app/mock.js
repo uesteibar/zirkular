@@ -57,7 +57,7 @@
     { id: 'r1', from: 'scout', k: 14, kind: 'draft', mins: 12,
       title: 'Reply to Lena about the Android beta',
       html: '<p>Lena asked when her team can try the Android app. This is my reply. Change what you like, then approve it.</p>',
-      meta: [['To', 'lena@northwind.io'], ['Subject', 'Re: Android beta for our team']],
+      meta: [['To', 'lena@example.com'], ['Subject', 'Re: Android beta for our team']],
       draft: 'Hi Lena,\n\nThanks for asking. The Android app is ready for your team to try. The install link and a two-minute setup guide are below.\n\nIt talks only to your own server, so your issues stay on your network.\n\nBest,\nThe Zirkular team',
       yes: 'saved the draft in Gmail', no: 'dropped the draft' },
     { id: 'r2', from: 'tenex', k: 16, kind: 'variants', mins: 58,
