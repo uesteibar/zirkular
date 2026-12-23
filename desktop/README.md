@@ -44,13 +44,34 @@ The page comes from the server you choose. The web app is the only interface.
   - `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, for updates
 - Keep the updater key safe. Installed apps take only updates signed with it; its public half is in `tauri.release.conf.json`.
 
+## The window
+
+- The web app's top bar is the title bar. Drag an empty part of it to move the window; double click to zoom.
+- macOS: the window buttons sit in that bar.
+- Linux: there is no menu bar over it.
+
 ## Server address
 
 - The first start asks for it. `https` is required, except `http` on this machine.
-- Change it from the menu: **Zirkular → Change server…**
-  - Linux: the menu bar at the top of the window
-  - macOS: the menu bar at the top of the screen
-- The same menu has Back (Alt+Left), Reload (Ctrl+R) and Quit (Ctrl+Q); macOS uses ⌘.
+- **Change server…** is:
+  - macOS: in the menu bar at the top of the screen, under **Zirkular**
+  - Linux: in the account menu (bottom of the sidebar), in **More** in a narrow window, and on the
+    sign-in page and the other pages that have no sidebar
+- It only opens the address form. The saved server changes when you connect to another.
+
+## Keys
+
+| Action  | Linux    | macOS |
+| ------- | -------- | ----- |
+| Back    | Alt+Left | ⌘[    |
+| Forward |          | ⌘]    |
+| Reload  | Ctrl+R   | ⌘R    |
+| Quit    | Ctrl+Q   | ⌘Q    |
+
+## With an older server
+
+- Its pages have no top bar for the app, so the window keeps a normal title bar.
+- Linux: the menu bar stays, with **Change server…** in it. It shows about a second after the page.
 
 ## Notifications
 
