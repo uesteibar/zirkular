@@ -280,6 +280,8 @@ fn result(
 ) -> Vec<Piece> {
     let you = member.id == view.reader.id;
     let mut pieces = Vec::new();
+    // Whether the last clause ends on where its work was, after a comma of its own.
+    let mut placed = false;
 
     let answers: Vec<&Event> = work
         .iter()
@@ -305,7 +307,9 @@ fn result(
         } else {
             pieces.push(numbered(&done));
             if !you && with_spread {
-                pieces.extend(spread(view, &done));
+                let topics = spread(view, &done);
+                placed = !topics.is_empty();
+                pieces.extend(topics);
             }
         }
     }
@@ -317,7 +321,9 @@ fn result(
             pieces.extend(join(touched.iter().map(|i| vec![title(view, i)]).collect()));
         } else {
             pieces.push(numbered(touched));
-            pieces.extend(spread(view, touched));
+            let topics = spread(view, touched);
+            placed = !topics.is_empty();
+            pieces.extend(topics);
         }
         if one
             && made.is_empty()
@@ -331,6 +337,8 @@ fn result(
     if !made.is_empty() {
         let lead = if pieces.is_empty() {
             "created "
+        } else if placed {
+            ", and created "
         } else {
             " and created "
         };

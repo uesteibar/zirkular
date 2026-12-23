@@ -784,6 +784,50 @@ fn a_result_names_one_issue_and_counts_several() {
 }
 
 #[test]
+fn what_was_created_is_set_apart_from_where_the_work_was() {
+    let mut w = World::new();
+    let logins = [("WEB-1", "Login: form"), ("WEB-2", "Login: errors")];
+    w.done(
+        logins[0].0,
+        logins[0].1,
+        LARK,
+        NOW - 5 * HOUR,
+        NOW - 4 * HOUR,
+    );
+    w.done(
+        logins[1].0,
+        logins[1].1,
+        LARK,
+        NOW - 3 * HOUR,
+        NOW - 2 * HOUR,
+    );
+    w.issue("APP-1", "Dark mode", Status::Todo, None);
+    w.made(NOW - HOUR, LARK, "APP-1");
+    // Finished work that ends on its topic.
+    assert_eq!(
+        section(&w.ask().get(), LARK).result.text,
+        "finished 2 issues, all on Login, and created APP-1 \"Dark mode\""
+    );
+
+    // So does work that was not finished.
+    let mut w = World::new();
+    for (key, title) in [
+        ("WEB-1", "Login: form"),
+        ("WEB-2", "Login: errors"),
+        ("WEB-3", "Login: copy"),
+    ] {
+        w.issue(key, title, Status::InProgress, Some(LARK));
+        w.comment(NOW - 2 * HOUR, LARK, key);
+    }
+    w.issue("APP-1", "Dark mode", Status::Todo, None);
+    w.made(NOW - HOUR, LARK, "APP-1");
+    assert_eq!(
+        section(&w.ask().get(), LARK).result.text,
+        "worked on 3 issues, all on Login, and created APP-1 \"Dark mode\""
+    );
+}
+
+#[test]
 fn a_topic_is_the_parent_issue_named_as_its_children_start() {
     let mut w = World::new();
     w.done(
