@@ -14,35 +14,24 @@ permissions:
   contents: read
 
 jobs:
+  # Linux only: GitHub often has no Mac free for hours. The Mac-only code is compiled and linted from
+  # here; what needs a real Mac (tests, linking, the bundle) runs in the release job, before it publishes.
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
       - uses: extractions/setup-just@v2
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libssl-dev librsvg2-dev
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential clang libssl-dev librsvg2-dev
       - run: just desktop-test
+      - run: just desktop-lint-mac
       - run: just desktop-build
-      # The Mac app to download from the run's page. ditto keeps the bundle's permissions and signature,
-      # which the artifact's own zip would drop.
-      - if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent desktop/target/release/bundle/macos/Zirkular.app "$RUNNER_TEMP/Zirkular-macos.zip"
-      - if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Zirkular-macos
-          path: ${{ runner.temp }}/Zirkular-macos.zip
-          if-no-files-found: error
 
   # A signed, notarized Mac app on a GitHub Release, with the files its updater reads. The version
   # comes from the tag (desktop-v1.2.3 -> 1.2.3).
@@ -79,10 +68,13 @@ jobs:
             APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_B64 \
             TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
       - uses: extractions/setup-just@v2
+      - run: just desktop-test
       - run: just desktop-tauri-cli
       # No secrets here: this is the step that compiles the dependencies and runs their build scripts.
       - name: Compile

@@ -126,10 +126,17 @@ desktop-dev:
     cd desktop && cargo run --locked --features custom-protocol
 
 # Desktop format, lint and unit tests, as the Desktop workflow runs them. The updater is only in the Mac
-# release, so it gets its own lint pass: on the macOS runner that is what compiles it on a PR.
+# release, so it gets its own lint pass.
 desktop-test:
     cd desktop && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo clippy --all-targets --features updater --locked -- -D warnings && cargo test --features updater --locked
     desktop/release/test.sh
+
+# Compile and lint the Mac-only code from Linux, without linking. Needs clang and
+# `rustup target add aarch64-apple-darwin`.
+[linux]
+desktop-lint-mac:
+    cd desktop && CC_aarch64_apple_darwin=clang cargo clippy --all-targets --target aarch64-apple-darwin --locked -- -D warnings
+    cd desktop && CC_aarch64_apple_darwin=clang cargo clippy --all-targets --target aarch64-apple-darwin --features updater --locked -- -D warnings
 
 # The Tauri CLI that makes the Mac bundle, at desktop/target/tools.
 [macos]

@@ -18,7 +18,7 @@ The page comes from the server you choose. The web app is the only interface.
   - Linux: `~/.local/bin/zirkular-desktop`, plus a launcher entry and icon under `~/.local/share`
   - macOS: `/Applications/Zirkular.app`, replacing the one there
 - A Mac build from source is signed ad hoc. To use your own identity, set `APPLE_SIGNING_IDENTITY`.
-- `just desktop-dev` runs it from source. `just desktop-test` checks it.
+- `just desktop-dev` runs it from source. `just desktop-test` checks it; on Linux, `just desktop-lint-mac` also compiles the Mac-only code.
 
 ## Update
 
@@ -35,6 +35,7 @@ The page comes from the server you choose. The web app is the only interface.
 - Tag a commit on `main` and push the tag: `git tag desktop-v1.2.3 && git push origin desktop-v1.2.3`.
 - The version comes from the tag. No commit is needed.
 - The [Desktop workflow](https://github.com/uesteibar/zirkular/actions/workflows/desktop.yml) builds, signs, notarizes and publishes **Zirkular for Mac 1.2.3**.
+- This is the only time CI uses a Mac. When GitHub has none free, the job is cancelled before it starts: rerun it (`gh run rerun <run> --failed`).
 - Go up: installed apps only take a higher version, and the last release published is "Latest".
 - Android releases are never "Latest": the updater reads `releases/latest`.
 - Repository secrets it needs:
