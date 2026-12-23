@@ -17,7 +17,7 @@ class EditorOpsTest {
     @Test
     fun `slash commands turn the line into each block`() {
         assertEquals("## ", slash("/", 1, SlashCommand.Heading).first)
-        assertEquals("- [ ] ", slash("/", 1, SlashCommand.Checklist).first)
+        assertEquals("- [ ] &nbsp;", slash("/", 1, SlashCommand.Checklist).first)
         assertEquals("> ", slash("/", 1, SlashCommand.Quote).first)
         assertEquals("```\n\n```", slash("/", 1, SlashCommand.CodeBlock).first)
     }

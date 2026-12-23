@@ -24,6 +24,8 @@ data class EditorBlock(
     val lang: String? = null,
     /** The blanks ahead of a list item's marker, as written: what nests it under the item before. */
     val indent: String = "",
+    /** The number written ahead of a numbered item; `null` for one the editor made, which counts on from its list. */
+    val number: Int? = null,
     val source: String? = null,
     val gap: String? = null,
     val id: Long = blockIds.incrementAndGet(),
@@ -39,17 +41,21 @@ data class EditorBlock(
         text: String = this.text,
     ): EditorBlock =
         if (kind == this.kind && level == this.level && checked == this.checked && lang == this.lang && text == this.text) this
-        else copy(kind = kind, level = level, checked = checked, lang = lang, text = text, source = null)
+        else copy(
+            kind = kind, level = level, checked = checked, lang = lang, text = text, source = null,
+            number = number.takeIf { kind == this.kind },
+        )
 
     /** An empty paragraph the writer left: it has nothing to say in Markdown. */
     internal val isBlankParagraph: Boolean get() = source == null && kind == BlockKind.Paragraph && text.isBlank()
 
-    internal fun canonical(number: Int): String = when (kind) {
+    /** The block written afresh: [position] is its number in its list, [marked] keeps an item with no text an item. */
+    internal fun canonical(position: Int, marked: Boolean): String = when (kind) {
         BlockKind.Paragraph -> text
         BlockKind.Heading -> "#".repeat(level.coerceIn(1, MAX_HEADING)) + " " + text
-        BlockKind.Bullet -> listItem("- ")
-        BlockKind.Numbered -> listItem("$number. ")
-        BlockKind.Task -> listItem("- ", "[${if (checked) "x" else " "}] ")
+        BlockKind.Bullet -> listItem("- ", marked = marked)
+        BlockKind.Numbered -> listItem("${number ?: position}. ", marked = marked)
+        BlockKind.Task -> listItem("- ", "[${if (checked) "x" else " "}] ", marked)
         BlockKind.Quote -> "> $text"
         BlockKind.Code -> {
             // Inside an item the fences and the body start where the item's text does, or the block leaves the item.
@@ -60,8 +66,8 @@ data class EditorBlock(
     }
 
     /** Wrapped lines start in the column after [marker], or they leave the list. */
-    private fun listItem(marker: String, box: String = ""): String =
-        indent + marker + box + text.replace("\n", "\n" + indent + " ".repeat(marker.length))
+    private fun listItem(marker: String, box: String = "", marked: Boolean): String =
+        indent + marker + box + (if (marked) EMPTY_ITEM else text.replace("\n", "\n" + indent + " ".repeat(marker.length)))
 }
 
 internal const val MAX_HEADING = 4
@@ -70,11 +76,14 @@ internal const val RULE_TEXT = "---"
 private const val LINE_GAP = "\n"
 private const val BLOCK_GAP = "\n\n"
 
+/** An item with no text, where the bare marker would not survive: the server trims the text. The reader's `EMPTY_ITEM`. */
+private const val EMPTY_ITEM = "&nbsp;"
+
 private val RULE = Regex("""^\s*([-*_])(\s*\1){2,}\s*$""")
 private val HEADING = Regex("""^(#{1,4})\s+(.*)$""")
 private val TASK = Regex("""^(\s*)[-*]\s+\[([ xX])\]\s+(.*)$""")
 private val BULLET = Regex("""^(\s*)[-*]\s+(.*)$""")
-private val NUMBERED = Regex("""^(\s*)\d+[.)]\s+(.*)$""")
+private val NUMBERED = Regex("""^(\s*)(\d+)[.)]\s+(.*)$""")
 private val QUOTE = Regex("""^>\s?(.*)$""")
 private val SPACES = Regex("\\s+")
 
@@ -90,9 +99,8 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
         val written = blocks.filterNot { it.isBlankParagraph }
         val depths = depthsOf(written)
         written.forEachIndexed { i, b ->
-            val number = if (b.kind == BlockKind.Numbered) numberOf(written, i, depths) else 1
             out.append(b.gap ?: before?.let { usualGap(it, b) }.orEmpty())
-            out.append(b.source ?: b.canonical(number))
+            out.append(b.source ?: b.canonical(if (b.kind == BlockKind.Numbered) numberOf(written, i, depths) else 1, needsMark(written, i, depths)))
             before = b
         }
         return out.append(trail).toString()
@@ -156,7 +164,8 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
                     val from = k++
                     val text = mutableListOf(item.text)
                     while (k < flat.size && goesOn(flat[k], item)) text += flat[k++].trimStart()
-                    found += Found(from, k - 1, item.copy(text = text.joinToString("\n")))
+                    val said = text.joinToString("\n")
+                    found += Found(from, k - 1, item.copy(text = if (said == EMPTY_ITEM) "" else said))
                     continue
                 }
                 val quote = QUOTE.find(line)
@@ -200,7 +209,10 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
                 return EditorBlock(BlockKind.Task, text, checked = mark != " ", indent = indent)
             }
             BULLET.find(line)?.let { return EditorBlock(BlockKind.Bullet, it.groupValues[2], indent = it.groupValues[1]) }
-            NUMBERED.find(line)?.let { return EditorBlock(BlockKind.Numbered, it.groupValues[2], indent = it.groupValues[1]) }
+            NUMBERED.find(line)?.let {
+                val (indent, number, text) = it.destructured
+                return EditorBlock(BlockKind.Numbered, text, indent = indent, number = number.toIntOrNull())
+            }
             return null
         }
     }
@@ -242,18 +254,40 @@ internal fun depthsOf(blocks: List<EditorBlock>): List<Int> {
     }
 }
 
-/** The position of numbered block [i] among its siblings; what is nested under them does not break the run. */
+/** An empty item needs its mark at the end of the text and, unless a box holds its place, over what nests in it. */
+private fun needsMark(blocks: List<EditorBlock>, i: Int, depths: List<Int>): Boolean {
+    val b = blocks[i]
+    if (!b.isListItem || b.text.isNotEmpty()) return false
+    return i == blocks.lastIndex || (b.kind != BlockKind.Task && depths[i + 1] > depths[i])
+}
+
+/** The number of numbered block [i]: its list counts on from where it opens; what is nested does not break the run. */
 internal fun numberOf(blocks: List<EditorBlock>, i: Int, depths: List<Int> = depthsOf(blocks)): Int {
-    var n = 1
+    var first = i
+    var ahead = 0
     var k = i - 1
     while (k >= 0 && (blocks[k].isListItem || depths[k] > 0) && depths[k] >= depths[i]) {
         if (depths[k] == depths[i]) {
             if (blocks[k].kind != BlockKind.Numbered) break
-            n++
+            first = k
+            ahead++
         }
         k--
     }
-    return n
+    return startOf(blocks, first, depths) + ahead
+}
+
+/** The number written on the list that opens at [first], or on the item a new one was put above; 1 when neither says. */
+private fun startOf(blocks: List<EditorBlock>, first: Int, depths: List<Int>): Int {
+    var k = first
+    while (k < blocks.size && depths[k] >= depths[first]) {
+        if (depths[k] == depths[first]) {
+            if (blocks[k].kind != BlockKind.Numbered) break
+            blocks[k].number?.let { return it }
+        }
+        k++
+    }
+    return 1
 }
 
 private val LIST_KINDS = setOf(BlockKind.Bullet, BlockKind.Numbered, BlockKind.Task)

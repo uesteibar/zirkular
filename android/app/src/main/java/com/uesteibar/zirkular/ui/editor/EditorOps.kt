@@ -36,7 +36,8 @@ object EditorOps {
         val parent = doc.blocks.subList(0, i).asReversed()
             .takeWhile { it.isListItem }
             .firstOrNull { it.indentWidth < b.indentWidth }
-        val out = b.copy(indent = parent?.indent.orEmpty(), source = null)
+        // Out of its list, it takes its number from the one it lands in.
+        val out = b.copy(indent = parent?.indent.orEmpty(), number = null, source = null)
         return Edit(doc.copy(blocks = replaced(doc, i, listOf(out)).resetGap(i, i + 1)), i, 0)
     }
 
@@ -171,7 +172,7 @@ object EditorOps {
         val changed = when {
             sign.startsWith("#") -> b.edited(kind = BlockKind.Heading, level = sign.length, text = rest)
             sign == "-" || sign == "*" -> b.edited(kind = BlockKind.Bullet, text = rest)
-            sign.endsWith(".") -> b.edited(kind = BlockKind.Numbered, text = rest)
+            sign.endsWith(".") -> b.edited(kind = BlockKind.Numbered, text = rest).copy(number = sign.dropLast(1).toIntOrNull())
             sign == ">" -> b.edited(kind = BlockKind.Quote, text = rest)
             else -> b.edited(kind = BlockKind.Code, lang = sign.removePrefix(FENCE).ifEmpty { null }, text = rest)
         }
