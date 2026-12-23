@@ -9,7 +9,7 @@ import { openIssueMenu } from '../shell/issueMenus'
 import type { CommentPayload, Issue as IssueT, LinkKind, LogEvent } from '../replica/types'
 import { Sep, Topbar } from '../shell/Topbar'
 import { path } from '../shell/routes'
-import { copyText } from '../ui/clipboard'
+import { copyPageLink, copyText } from '../ui/clipboard'
 import { Clamp, COMMENT_LINES } from '../ui/Clamp'
 import { Icon, StatusIcon } from '../ui/icons'
 import { ProjectIcon } from '../ui/ProjectIcon'
@@ -515,7 +515,7 @@ export function Issue() {
   )
   const copy = (text: string, done: string) =>
     void copyText(text).then((ok) => showToast(ok ? done : 'Copy failed', ok ? 'link' : 'x'))
-  const copyLink = () => copy(window.location.href, 'Link copied')
+  const copyLink = () => void copyPageLink()
   const copyKey = () => copy(issue.key, 'Key copied')
   // Copy actions, Pause and Delete. A phone has no rail, so its sheet also holds the two links the rail would show when empty.
   const openMore = (anchor: Element) => {
@@ -527,7 +527,7 @@ export function Issue() {
       return hold ? { ...item, disabled: true, reason: hold, note: phone ? hold : undefined } : item
     }
     const items = (): MenuItem[] => [
-      { id: MORE_COPY_LINK, label: 'Copy link', lead: <Icon name="link" size="sm" /> },
+      { id: MORE_COPY_LINK, label: 'Copy link', lead: <Icon name="link" size="sm" />, hint: phone ? undefined : '⌘⇧C' },
       { id: MORE_COPY_KEY, label: 'Copy key', lead: <Icon name="hash" size="sm" /> },
       move(),
       ...(phone
