@@ -554,7 +554,7 @@ private fun commandIcon(id: SearchCommandId): ImageVector = when (id) {
     SearchCommandId.GoMembers -> ZkIcons.Users
     SearchCommandId.GoProfile -> ZkIcons.UserRound
     SearchCommandId.GoWorkspaceSettings -> ZkIcons.Settings
-    SearchCommandId.GoNotificationSettings -> ZkIcons.Settings
+    SearchCommandId.GoNotificationSettings -> ZkIcons.Bell
     SearchCommandId.GoDeviceSettings -> ZkIcons.Smartphone
     SearchCommandId.GoMembersAndRoles -> ZkIcons.Users
     SearchCommandId.GoRecurring -> ZkIcons.Repeat

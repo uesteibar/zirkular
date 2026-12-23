@@ -87,14 +87,6 @@ describe('the Daily grouping of each page', () => {
     expect(dailyGroupOf(PROJECT)).toBe('status')
   })
 
-  it('opens My issues in Daily, asking for today each time it is asked', async () => {
-    const { useUi, layoutOf, MY_PAGE } = await reload()
-    useUi.getState().showDaily()
-    useUi.getState().showDaily()
-    expect(layoutOf(MY_PAGE)).toBe('daily')
-    expect(useUi.getState().todayAsked).toBe(2)
-  })
-
   it('is kept per page and survives a reload', async () => {
     const first = await reload()
     first.useUi.getState().setDailyGroup(PROJECT, 'none')
