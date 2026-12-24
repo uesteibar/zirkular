@@ -16,7 +16,7 @@ Zirkular is a shared board where people and agents work side by side. It never r
 4. **Start.** `move_issue` to `in_progress`, before the work. Blocked before you can begin: `waiting` instead (step 6).
 5. **Report** only what the timeline does not show, in a short `add_comment`: what you found, evidence, a changed plan. Never one that just announces your request or status move. A comment that mentions you or replies to you gets an answer with `reply_to` set to its id, also when the answer is "no" or "later". A mention in a description needs no reply.
 6. **Hand over or finish** before you end your turn:
-   - A person must check your result or decide, also a number or a text they will use: send `ask_human` (`approval` to check a result), then `move_issue` to `in_review`. A comment and a status move alone reach nobody.
+   - A person must check your result or decide, also a number or a text they will use: send `ask_human` (`approval` to check a result), then `move_issue` to `in_review`, and stop: add no comment about either, they show on the timeline. A comment or a status move alone reaches nobody.
    - Something else blocks you: `waiting` with a `note`.
    - `done` only when nothing is left to check, or a human told you to.
 
@@ -40,7 +40,7 @@ When only a person can choose, approve or answer, do not guess and do not ask so
 
 | The question | The block |
 | --- | --- |
-| How something looks, moves, is laid out or reads | `variants`, an `image` or a `demo` per option |
+| How something looks, moves, is laid out or reads | `variants`, an `image` or a `demo` per option (not a `demo` and then a `choice`) |
 | Is this result right, or a risky yes or no | `text` that says what happens next, then `approval` |
 | A text to send or publish | `draft` |
 | A setting | `number` or `range`, with `suggested` |
