@@ -85,6 +85,14 @@ test('a host gives the page its own address and a share picture', async () => {
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
 });
 
+test('robots.txt lets the AI crawlers in', () => {
+  const robots = read('robots.txt');
+  const agents = Array.from(robots.matchAll(/^User-agent: (\S+)$/gm), (m) => m[1]);
+  assert.ok(agents.includes('ClaudeBot'));
+  assert.ok(agents.includes('GPTBot'));
+  assert.match(robots, /^Allow: \/$/m);
+});
+
 test('without a host the page names no address of its own', () => {
   assert.doesNotMatch(html, /rel="canonical"|og:url|og:image|twitter:image/);
 });

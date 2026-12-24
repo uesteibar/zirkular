@@ -13,6 +13,7 @@ just site-deploy   # builds, then deploys site/dist/ to a Cloudflare Worker and 
 - `src/copy.json`: every sentence of the page. The build writes it into the HTML; scripts read it from there.
 - `src/page.mjs`: the page, and the page of the product window.
 - `src/css/`, `src/js/`, `src/img/`: the page's own styles, scripts and pictures.
+- `src/robots.txt`: the crawler rules the site adds. The build copies it as `robots.txt`, unhashed.
 - `src/app/`: the mock app in the product window. It writes the real app's markup with mock data.
 - `lib/`: the build, the drift check and the releases.
 - `releases.json`: the download links used when the GitHub API does not answer at build time.

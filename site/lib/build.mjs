@@ -121,5 +121,6 @@ export async function buildSite({
   writeFileSync(join(outDir, 'index.html'), page.replace('</head>', `<meta name="zirkular-build" content="${digest(page)}">\n</head>`));
   writeFileSync(join(outDir, '_headers'), HEADERS);
   writeFileSync(join(outDir, 'GEIST-LICENSE.txt'), source(at('site/GEIST-LICENSE.txt')));
+  writeFileSync(join(outDir, 'robots.txt'), src('robots.txt'));
   log(`site written to ${outDir}`);
 }
