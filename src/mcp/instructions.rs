@@ -14,6 +14,10 @@ const fn line(needs: &'static [&'static str], text: &'static str) -> Line {
     Line { needs, text }
 }
 
+/// First in the text: a client may cut long instructions short.
+const SKILL: &str = "Read the skill `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get`) before your first issue; if your client cannot read resources, fetch `/skill.md` from this server. \
+It says how to work an issue: claim it, report on it, ask a human, pause, hand over.";
+
 const INTRO: &str = "Zirkular is a shared tracker of projects and issues (like Linear) where humans and AI agents work side by side; agents ask humans for decisions, showing pictures, demos and drafts. \
 It never runs or wakes agents: you pull your work. In results, a field that is null or empty is left out.";
 
@@ -25,11 +29,7 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (a claim stands in the way; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 32] = [
-    line(
-        &[],
-        "How to work an issue (claim, report, ask a human, pause, hand over) is written once, as a skill: read the resource `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get` if your client speaks the skills extension). Read it before your first issue.",
-    ),
+const GUIDE: [Line; 28] = [
     line(
         &["get_workspace"],
         "Start with `get_workspace`: `me` is your member id (others mention you as `@{me}`), and `workspaces` are the ones you are in. A workspace keeps its own projects, members and labels, and nobody outside it sees any of them. In one workspace, `get_workspace` shows all of it; in more, pass `workspace` (its `slug`) to see that one. Add `project` to get its epics.",
@@ -80,7 +80,9 @@ The raw log: every text save and every reorder (`issue.ranked`) is there. Oldest
     ),
     line(
         &["add_comment"],
-        "A comment that names you in `mentions`, or whose `reply_to_author` is you, is addressed to you: answer it with `add_comment` and `reply_to` set to its id (`payload.id` in the feed, `comments[].id` in `get_issue`).",
+        "A comment that names you in `mentions`, or whose `reply_to_author` is you, is addressed to you. \
+To reply, call `add_comment` with `reply_to` set to its id (`payload.id` in the feed, `comments[].id` in `get_issue`). \
+Mention a member with `@{member_id}`; the braces are part of the syntax, and they see it in their feed.",
     ),
     line(
         &["list_issues"],
@@ -88,43 +90,34 @@ The raw log: every text save and every reorder (`issue.ranked`) is there. Oldest
     ),
     line(
         &["get_issue"],
-        "Read an issue with `get_issue` before you work on it: its comments, its requests with their answers, and its history. A description edit in the history is a `diff`, as in the feed.",
+        "`get_issue` gives an issue's comments, its requests with their answers, and its history. A description edit in the history is a `diff`, as in the feed.",
     ),
     line(
         &["get_issue"],
         "`get_issue` also gives the links: `parent`, `sub_issues`, `blocks`, `blocked_by`, `related`, `duplicate_of`, and `mentioned_in` (issues whose text names this key). \
-`blocked: true` means a blocker is not Done or Canceled: do not start an issue that is blocked.",
+`blocked: true` means a blocker is not Done or Canceled.",
     ),
     line(
         &["update_issue"],
         "Link issues with `update_issue`, which answers with the issue and its links: `add_links` and `remove_links` take `{relation, key}` (blocks, blocked_by, relates, duplicate_of, parent, sub_issue) inside one project, with one level of sub-issues and no cycles; `create_issue` takes `parent` to make a sub-issue in one call. \
-`duplicate_of` cancels the issue. Closing a parent with `close_sub_issues: true` closes its open sub-issues too, but not an agent's. `list_issues` takes `blocked` and `parent` (a key for its sub-issues, `none` for top-level issues only): the issues you may start are `{status: \"todo\", blocked: false}`. `due_from` and `due_to` (`YYYY-MM-DD`, inclusive) list by due date: due today is both set to today.",
+`duplicate_of` cancels the issue. Closing a parent with `close_sub_issues: true` closes its open sub-issues too, but not an agent's. `list_issues` takes `blocked` and `parent` (a key for its sub-issues, `none` for top-level issues only). `due_from` and `due_to` (`YYYY-MM-DD`, inclusive) list by due date: due today is both set to today.",
     ),
     line(
         &["get_issue"],
-        "An issue with `paused: true` is paused (`paused_by` says who): a human wants it to wait. Do not start or continue the work, and read the comments. Pausing and resuming is for humans only.",
+        "`paused: true` (`paused_by` says who) means a human wants the work to wait. Pausing and resuming is for humans only.",
     ),
     line(
         &["move_issue"],
-        "When you start an issue, move it to `in_progress` with `move_issue`; move it to `in_review` when a human must check your result or decide the next step, and to `done` when the work is done and nothing is left to check, or when a human tells you to. \
-The status says what happens now: when what you waited for arrives (an answer, a comment, an approval, the end of a blocker) and you work again, first move it from `in_review` or `waiting` back to `in_progress`. If you only reply and still wait, leave it. \
-Statuses: backlog, todo, in_progress, waiting, in_review, done, canceled. \
+        "Statuses: backlog, todo, in_progress, waiting, in_review, done, canceled; `move_issue` sets one. \
+`in_review` is for a human to check or decide. \
 `waiting` means you are blocked by something that is not you (another PR, a third party, a deploy, a date, a quota): move to it with a `note` saying what you wait for and from whom, which is posted as a comment (`move_issue` or `update_issue`; no note, or a note with any other status, is refused). \
-It is not `in_review`, which is for a human to decide or check. Nothing leaves `waiting` by itself when the blocker closes: you move it back. A waiting issue is not ready to start. `before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \
+Nothing leaves `waiting` by itself when the blocker closes, and a waiting issue is not ready to start. \
+`before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \
 An issue assigned to an agent changes status only by that agent; anyone else can only move it to `backlog`, or from `backlog` to `todo` (error `owned`).",
     ),
     line(
-        &["move_issue", "ask_human"],
-        "An issue never stops on a person without something they can answer: a move to `in_review` goes with an `ask_human` request to whoever must check or decide (an `approval` to check a result, a `choice` for a decision). \
-A comment or a status move alone reaches nobody's Decisions, so the issue would sit still unseen. Only where a request does not fit, comment and mention them (`@{member_id}`).",
-    ),
-    line(
-        &["add_comment"],
-        "Report progress with `add_comment`, short and useful. Mention a member with `@{member_id}`; the braces are part of the syntax, and they see it in their feed.",
-    ),
-    line(
         &["upload_file", "add_comment"],
-        "A screenshot, a result file or any evidence belongs in a comment, not in prose. Attach it with `upload_file` (`key`, `name`, `data` as base64, up to about 5 MB), which answers `id`, `name`, `size`, `type`, `url` and `markdown`. \
+        "Attach a file (a screenshot, a result) with `upload_file` (`key`, `name`, `data` as base64, up to about 5 MB), which answers `id`, `name`, `size`, `type`, `url` and `markdown`. \
 Then call `add_comment` with `attachments: [id]` to put the file on that comment, and paste its `markdown` into the body to show it there. \
 A file for an issue you have not created yet: call `upload_file` without `key`, then `create_issue` with `files: [id]` and the file's `markdown` in `description` (a file that is not an image goes in `files` alone); only you can use it, and an id that is not yours refuses the create. \
 A file over 5 MB cannot go through a tool call: send the raw bytes with `POST /api/issues/{key}/files?name=<file name>` and the same credentials (optional `comment=<comment id>`, and `workspace=<slug>` when you are in more than one; the limit is 50 MB). \
@@ -140,24 +133,18 @@ A file over 5 MB cannot go through a tool call: send the raw bytes with `POST /a
     ),
     line(
         &["claim_issue", "release_issue"],
-        "Claims (`claim_issue`, `release_issue`): your session id names the context doing the work, `<harness>:<id>`, for example `hermes:20261218_0130_ab12` or `pi:lark-1`. Reuse it while that context lives. \
-Claim only issues assigned to you, unless a human asks you to take one. \
-Keep the claim until Done or Canceled release it for you, also while the issue waits in `in_review` or `waiting`; renew it on your next cycle. Answers and moves on an issue you hold reach you, and tools that wake agents follow the claim. \
-Release it only for a reason you can name: the work goes to someone else, you were unassigned, or you stop for good (then comment why and mention whoever gave you the work).",
+        "Claims (`claim_issue`, `release_issue`): your session id names the context doing the work, `<harness>:<id>`, for example `hermes:20261218_0130_ab12` or `pi:lark-1`. \
+Claiming again with the same id renews. Done and Canceled release the claim. \
+Answers and moves on an issue you hold reach you, and tools that wake agents follow the claim.",
     ),
     line(
         &["ask_human"],
-        "When you are blocked or need a decision, do not guess: `ask_human` sends a human one decision, then carry on with other work. \
-A request is `blocks`: context first (`text`, `image`, `compare`, `demo`), then up to 4 to answer (`choice`, `multi`, `number`, `range`, `variants`, `free_text`, or `approval` or `draft` alone). \
+        "`ask_human` sends a human one request, shown in their Decisions; only humans can be asked. \
+A request is a `title` and `blocks`: context (`text`, `image`, `compare` two images, `demo` one HTML file), then 1 to 4 to answer (`choice` or `multi` with 2 to 9 options, `number`, `range`, `variants`, `free_text`, or `approval` or `draft` alone). \
+Each `variants` option has an `image` or a `demo` (`frame: phone` for a demo made for a phone). A human approves a `draft` as it is or edited. \
+`recommended: true` on an option, or `suggested` on a number or range, marks your recommendation. \
 A `free_text` with `\"optional\": true` may be left empty (no value in the answer); say \"(optional)\" in its label. \
-Only humans can be asked, and the request shows in their Decisions.",
-    ),
-    line(
-        &["ask_human"],
-        "How to ask the human: one decision per request; context first and short; show evidence instead of describing it (`image`, `compare`, `demo`); always mark your recommendation (`recommended: true`, or `suggested`). \
-You bring the material: asked to get a design picked or a text approved, make the options or write the draft first (a demo is one HTML file you write), then ask; ask only for what you cannot make. \
-A design or behaviour: `variants`, each with an `image` or a `demo` (`frame: phone` for a demo made for a phone). A draft to send or publish: `draft` (they approve it, editing if needed). A numeric setting: `number` or `range` with `suggested`. \
-A risky yes or no: `approval`, after a `text` that says what happens next. About an external app (mail, chat, a store): set `app: {domain, name}` and its icon shows.",
+About an external app (mail, chat, a store): set `app: {domain, name}` and its icon shows.",
     ),
     line(
         &["ask_human", "attach_file"],
@@ -200,7 +187,7 @@ pub fn for_tools<'a>(visible: impl IntoIterator<Item = &'a str>) -> String {
     if visible == ["connect_agent"] {
         return format!("{INTRO}\n\n{VISITOR}");
     }
-    let mut out = vec![INTRO.to_string()];
+    let mut out = vec![SKILL.to_string(), INTRO.to_string()];
     out.extend(
         GUIDE
             .iter()

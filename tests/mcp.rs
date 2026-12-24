@@ -311,6 +311,9 @@ fn sorted(mut names: Vec<&str>) -> Vec<&str> {
     names
 }
 
+/// The instructions carry tool facts only: working rules belong in the skill.
+const MAX_INSTRUCTIONS: usize = 14_000;
+
 /// Every tool name that shows up in the instructions, as `name`.
 fn mentioned<'a>(instructions: &str, tools: &[&'a str]) -> Vec<&'a str> {
     tools
@@ -356,7 +359,18 @@ async fn a_signed_in_caller_sees_every_tool_and_only_an_agent_the_one_to_connect
             assert!(instructions.contains(&format!("`{name}`")), "{name}");
         }
         assert!(instructions.contains("in_progress"));
-        assert!(instructions.contains("Claim only issues assigned to you"));
+        // A client may cut long instructions short, so where the skill is comes first.
+        let first = instructions.lines().next().unwrap();
+        assert!(
+            first.contains(SKILL_URI) && first.contains("`/skill.md`"),
+            "{first}"
+        );
+        assert!(
+            instructions.len() <= MAX_INSTRUCTIONS,
+            "the instructions are {} bytes: a working rule goes in the skill; \
+             rewrite or merge a line instead of adding one",
+            instructions.len()
+        );
         // Agent access, issue links and pull request links are each taught once.
         for (feature, parameter) in [
             ("agent access", "`invite` / `remove`"),
@@ -460,13 +474,8 @@ async fn read_only_and_toolsets_narrow_what_a_connection_sees_and_can_call() {
         ]
     );
     assert!(!instructions.contains("`move_issue`"), "{instructions}");
-    assert!(instructions.contains("Claim only issues"), "{instructions}");
-    assert!(
-        instructions.contains("Keep the claim until Done or Canceled"),
-        "{instructions}"
-    );
 
-    // Without the requests toolset, the hand-over rule does not name `ask_human`.
+    // Without the requests toolset, nothing names `ask_human`.
     let (_, instructions) = catalogue(&server, "/mcp?toolsets=issues", &forge).await;
     assert!(!instructions.contains("`ask_human`"), "{instructions}");
 
@@ -3347,6 +3356,29 @@ fn digest_of(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect();
     format!("sha256:{hex}")
+}
+
+/// A skill that only grows stops being read.
+const MAX_SKILL: usize = 8_500;
+
+#[test]
+fn the_skill_stays_short() {
+    assert!(
+        SKILL_FILE.len() <= MAX_SKILL,
+        "SKILL.md is {} bytes, over {MAX_SKILL}: rewrite or merge a rule instead of adding a paragraph",
+        SKILL_FILE.len()
+    );
+}
+
+/// The claim rules are written once, in the skill every agent is sent to.
+#[test]
+fn the_skill_says_which_issues_to_claim_and_how_long() {
+    for rule in [
+        "Take only issues assigned to you",
+        "Keep the claim until Done or Canceled",
+    ] {
+        assert!(SKILL_FILE.contains(rule), "{rule}");
+    }
 }
 
 #[tokio::test]
