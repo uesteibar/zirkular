@@ -252,6 +252,21 @@ async fn llms_txt_is_public_plain_text_that_a_fresh_agent_can_fetch() {
 }
 
 #[tokio::test]
+async fn skill_md_is_public_markdown_with_the_bytes_the_mcp_server_serves() {
+    let app = App::new();
+    let res = app.get("/skill.md", None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()[header::CONTENT_TYPE],
+        "text/markdown; charset=utf-8"
+    );
+    assert_eq!(
+        text_of(res).await,
+        include_str!("../skills/zirkular/SKILL.md")
+    );
+}
+
+#[tokio::test]
 async fn version_and_health_are_public_and_report_the_build_and_the_database() {
     let app = App::new();
 

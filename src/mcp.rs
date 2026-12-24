@@ -41,7 +41,7 @@ use crate::reader::WORKSPACE_PARAM;
 mod catalog;
 mod instructions;
 mod shape;
-mod skill;
+pub(crate) mod skill;
 
 use catalog::{Caller, Filter};
 

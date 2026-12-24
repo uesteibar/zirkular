@@ -11,7 +11,7 @@ use rmcp::model::{
 };
 
 /// The skill's `SKILL.md`, as the Agent Skills format wants it.
-const FILE: &str = include_str!("../../skills/zirkular/SKILL.md");
+pub const FILE: &str = include_str!("../../skills/zirkular/SKILL.md");
 const MIME_TYPE: &str = "text/markdown";
 const FRONTMATTER_FENCE: &str = "---";
 

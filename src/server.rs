@@ -244,6 +244,16 @@ async fn llms_txt() -> impl IntoResponse {
     )
 }
 
+/// The skill for agents that cannot read MCP resources: the file MCP serves.
+const SKILL_PATH: &str = "/skill.md";
+
+async fn skill_md() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+        crate::mcp::skill::FILE,
+    )
+}
+
 pub fn router(store: Arc<dyn Store>) -> Router {
     router_with(AppState::new(store))
 }
@@ -254,6 +264,7 @@ pub fn router_with(state: AppState) -> Router {
     api.clone()
         .nest_service(crate::mcp::MCP_PATH, crate::mcp::service(api))
         .route(LLMS_PATH, get(llms_txt))
+        .route(SKILL_PATH, get(skill_md))
         .fallback(crate::web::serve_asset)
 }
 
