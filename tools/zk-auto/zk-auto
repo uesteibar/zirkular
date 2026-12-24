@@ -135,7 +135,7 @@ Zirkular issue {key} is assigned to you and nobody had claimed it, so zk-auto st
 - Board: {board}
 - zk-auto already claimed {key} for this session: session `{session}`, label `{label}`, TTL 24 h. Use that session id to renew or release the claim.
 
-Before you work, read the Zirkular skill and follow it: the MCP resource `skill://zirkular/SKILL.md` of the zirkular server, or `{board}/skill.md` if you cannot read resources. Use the claim above instead of making a new one.
+First, before anything else, read the Zirkular skill and follow it: the MCP resource `skill://zirkular/SKILL.md` of the zirkular server, or `{board}/skill.md` if you cannot read resources. It holds the rules for status, asking a person and handing over, which this prompt does not repeat. Use the claim above instead of making a new one.
 Follow the project's own rules where it has any (for example an AGENTS.md in the folder you run in).
 If you cannot work on it now, say why in a comment on {key} that mentions the person who gave you the work (`@{{member_id}}`), then release the claim.
 The harness session owns background work. Start long work in the background so that it notifies you when it ends, then end your turn: each notification opens a new turn here.
@@ -151,7 +151,7 @@ zk-auto resumed this session: something happened on Zirkular issue {key} after y
 - Your claim on {key} is still live: session `{session}`, label `{label}`.
 
 Read the current state first (the issue, and the answers to your requests): you may already have handled some of these events. Then continue as the Zirkular skill says. If it is no longer in your context, read it again: the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources.
-If {key} is in In review or Waiting and you have work to do on it, move it to `in_progress` first, before anything else on it. If you only reply, or still wait for the same thing, leave the status.
+If someone only asks you something, reply and leave the status: you still wait. If what you waited for has arrived (an answer, an approval, a change to make, the end of a blocker) and {key} is in In review or Waiting, move it to `in_progress` first, before anything else on it.
 When you must wait on a person again, keep the claim and end your turn: zk-auto wakes this session again. Do not start a watcher only to wait for them.
 """
 
