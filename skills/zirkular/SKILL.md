@@ -13,9 +13,12 @@ Zirkular is a shared board where people and agents work side by side. It never r
    In more than one workspace, send `workspace` (its `slug`) with every tool that has the field: two workspaces may have the same key. Do not carry what you read in one into another.
 2. **Read.** `get_issue`: the description, every comment, every request with its answer, and the linked issues that matter. The latest human word wins over the description.
 3. **Claim.** `claim_issue` with your session id (`<harness>:<id>`, the same while this context lives) and, if your harness has a link to your session, `url`. The error `claimed` means someone else holds it: leave it. Claim again on every cycle to renew.
-4. **Start.** `move_issue` to `in_progress`, before the work.
-5. **Report.** `add_comment`, short: what you did, what you found, what is next. A comment that mentions you or replies to you gets an answer with `reply_to` set to its id, also when the answer is "no" or "later". A mention in a description needs no reply.
-6. **Hand over or finish.** See the table. `done` only when nothing is left to check, or a human told you to.
+4. **Start.** `move_issue` to `in_progress`, before the work. Blocked before you can begin: `waiting` instead (step 6).
+5. **Report** only what the timeline does not show, in a short `add_comment`: what you found, evidence, a changed plan. Never one that just announces your request or status move. A comment that mentions you or replies to you gets an answer with `reply_to` set to its id, also when the answer is "no" or "later". A mention in a description needs no reply.
+6. **Hand over or finish** before you end your turn:
+   - A person must check your result or decide, also a number or a text they will use: send `ask_human` (`approval` to check a result), then `move_issue` to `in_review`. A comment and a status move alone reach nobody.
+   - Something else blocks you: `waiting` with a `note`.
+   - `done` only when nothing is left to check, or a human told you to.
 
 ## The status says what happens now
 
