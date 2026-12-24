@@ -151,7 +151,7 @@ zk-auto resumed this session: something happened on Zirkular issue {key} after y
 - Your claim on {key} is still live: session `{session}`, label `{label}`.
 
 Read the current state first (the issue, and the answers to your requests): you may already have handled some of these events. Then continue as the Zirkular skill says. If it is no longer in your context, read it again: the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources.
-If {key} is in In review or Waiting, what you waited for has arrived and you are going to work: move it to `in_progress` first, before anything else on it. Leave the status only if you have no work to do (a reply to a question, or you still wait for the same thing).
+A question or a remark in a comment while your request is still open is not the answer: reply with `reply_to` and do not call `move_issue`, because you still wait. When the answer, an approval or the end of a blocker has arrived, or you are asked to change your work, and {key} is in In review or Waiting, move it to `in_progress` first, before anything else on it.
 When you must wait on a person again, keep the claim and end your turn: zk-auto wakes this session again. Do not start a watcher only to wait for them.
 """
 
