@@ -15,8 +15,8 @@ const fn line(needs: &'static [&'static str], text: &'static str) -> Line {
 }
 
 /// First in the text: a client may cut long instructions short.
-const SKILL: &str = "Read the skill `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get`) before your first issue; if your client cannot read resources, fetch `/skill.md` from this server. \
-It says how to work an issue: claim it, report on it, ask a human, pause, hand over.";
+const SKILL: &str = "Before you claim or change any issue, read the skill `skill://zirkular/SKILL.md` (`resources/read`, or `skills/get`) and follow it; if your client cannot read resources, fetch `/skill.md` from this server. \
+It holds how to work an issue (claim, report, ask a human, pause, hand over), which these instructions do not repeat.";
 
 const INTRO: &str = "Zirkular is a shared tracker of projects and issues (like Linear) where humans and AI agents work side by side; agents ask humans for decisions, showing pictures, demos and drafts. \
 It never runs or wakes agents: you pull your work. In results, a field that is null or empty is left out.";
@@ -29,7 +29,7 @@ const ERRORS: &str = "Errors come back as tool errors whose text is JSON: `{\"er
 Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (also a bad or unknown argument: fix the call), `unprocessable`, `conflict`, \
 `claimed` (a claim stands in the way; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.";
 
-const GUIDE: [Line; 28] = [
+const GUIDE: [Line; 29] = [
     line(
         &["get_workspace"],
         "Start with `get_workspace`: `me` is your member id (others mention you as `@{me}`), and `workspaces` are the ones you are in. A workspace keeps its own projects, members and labels, and nobody outside it sees any of them. In one workspace, `get_workspace` shows all of it; in more, pass `workspace` (its `slug`) to see that one. Add `project` to get its epics.",
@@ -114,6 +114,10 @@ Mention a member with `@{member_id}`; the braces are part of the syntax, and the
 Nothing leaves `waiting` by itself when the blocker closes, and a waiting issue is not ready to start. \
 `before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \
 An issue assigned to an agent changes status only by that agent; anyone else can only move it to `backlog`, or from `backlog` to `todo` (error `owned`).",
+    ),
+    line(
+        &["ask_human", "move_issue"],
+        "An issue never stops on a person without a request: to have a result checked, `ask_human` with an `approval` block, then `move_issue` to `in_review`. A comment or a status move alone reaches nobody.",
     ),
     line(
         &["upload_file", "add_comment"],

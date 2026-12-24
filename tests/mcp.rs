@@ -312,7 +312,7 @@ fn sorted(mut names: Vec<&str>) -> Vec<&str> {
 }
 
 /// The instructions carry tool facts only: working rules belong in the skill.
-const MAX_INSTRUCTIONS: usize = 14_000;
+const MAX_INSTRUCTIONS: usize = 14_300;
 
 /// Every tool name that shows up in the instructions, as `name`.
 fn mentioned<'a>(instructions: &str, tools: &[&'a str]) -> Vec<&'a str> {
@@ -359,6 +359,8 @@ async fn a_signed_in_caller_sees_every_tool_and_only_an_agent_the_one_to_connect
             assert!(instructions.contains(&format!("`{name}`")), "{name}");
         }
         assert!(instructions.contains("in_progress"));
+        // The one working rule kept here: without it a small model leaves results nobody is told about.
+        assert!(instructions.contains("reaches nobody"));
         // A client may cut long instructions short, so where the skill is comes first.
         let first = instructions.lines().next().unwrap();
         assert!(
