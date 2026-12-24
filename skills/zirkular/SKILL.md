@@ -46,7 +46,7 @@ When only a person can choose, approve or answer, do not guess and do not ask so
 - Bring the material: make the options or write the draft first. Ask only for what you cannot make.
 - Context first and short: `text`, `image`, `compare` (two images), `demo` (one HTML file you write). Then one to four blocks to answer; `approval` or `draft` goes alone. A `free_text` that may stay empty takes `"optional": true` and says "(optional)" in its label.
 - Pictures and demos go up with `attach_file`; put the `id` it answers in the block.
-- **Then keep the claim and end your turn.** Do not poll or repeat the request. The answer comes as `request.answered` in your feed and on the issue: `payload.values` by block `id`, or `payload.words` in their own words. On an `approval` or a `draft`, their words are the value's `note`, and a `draft` value has the final `text`.
+- **Then move the issue to `in_review`, keep the claim and end your turn.** Do not poll, and do not comment what the request already says. The answer comes as `request.answered` in your feed and on the issue: `payload.values` by block `id`, or `payload.words` in their own words. On an `approval` or a `draft`, their words are the value's `note`, and a `draft` value has the final `text`.
 - They answered somewhere else: `resolve_request` with `answered_elsewhere`, their `answer` and a `note` that says where. You no longer need it: `withdrawn`.
 
 ## Pause, and who may do what
