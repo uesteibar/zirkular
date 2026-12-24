@@ -135,14 +135,8 @@ Zirkular issue {key} is assigned to you and nobody had claimed it, so zk-auto st
 - Board: {board}
 - zk-auto already claimed {key} for this session: session `{session}`, label `{label}`, TTL 24 h. Use that session id to renew or release the claim.
 
-Before you work, read the Zirkular skill served by the zirkular MCP server and follow it. Use the claim above instead of making a new one.
+Before you work, read the Zirkular skill and follow it: the MCP resource `skill://zirkular/SKILL.md` of the zirkular server, or `{board}/skill.md` if you cannot read resources. Use the claim above instead of making a new one.
 Follow the project's own rules where it has any (for example an AGENTS.md in the folder you run in).
-A decision only a human can take goes to that human's Zirkular inbox as a request on {key}.
-A request already shows on the issue timeline: do not add a comment that recaps it or the status move that goes with it.
-Show, do not tell: if the question is about how something looks, moves, is laid out or reads, send `variants` with an `image` or a `demo` (an HTML file you write) per option, `compare` for before and after, `draft` for a text, `number` or `range` with `suggested`. A plain `choice` is for trade-offs with no visual side.
-If `ask_human` or `attach_file` is missing from your tools (an older tool list), use REST on {board} with `Authorization: Bearer <your token>`: `POST /api/attachments?workspace={workspace}` with `{{"html": "<!doctype html>...", "name": "x.html"}}` answers `{{"attachment": {{"id": "..."}}}}`; then `POST /api/issues/{key}/requests?workspace={workspace}` with `{{"to": "<member id>", "title": "...", "blocks": [{{"type": "variants", "options": [{{"label": "A", "demo": "<id>"}}, {{"label": "B", "demo": "<id>"}}]}}]}}`. Do not fall back to a plain `choice` for a visual question.
-When a person must check your result or decide the next step (a review, an approval), send them a request on {key} and move it to In review: a comment or a status move alone never reaches their inbox, and {key} would sit still unseen. Only where a request does not fit, comment and mention them (`@{{member_id}}`).
-Keep the claim until {key} is Done or Canceled, also while it waits in review. Release it only for a reason you can name: the work goes to someone else, you were unassigned, or you stop for good.
 If you cannot work on it now, say why in a comment on {key} that mentions the person who gave you the work (`@{{member_id}}`), then release the claim.
 The harness session owns background work. Start long work in the background so that it notifies you when it ends, then end your turn: each notification opens a new turn here.
 When you must wait on a person (a request, an approval), keep the claim and end your turn: zk-auto resumes this session when they answer, comment, pause or move {key}. Do not start a watcher only to wait for them.
@@ -156,7 +150,9 @@ zk-auto resumed this session: something happened on Zirkular issue {key} after y
 - Board: {board}
 - Your claim on {key} is still live: session `{session}`, label `{label}`.
 
-Read the full current state first (the issue, and the answers to your requests): you may already have handled some of these events. Then continue the issue as the Zirkular skill says. If {key} is in In review or Waiting, what you waited for has arrived and you are going to work: move it to `in_progress` before you do anything else on it. Leave the status only if you have no work to do (a reply to a question, or you still wait for the same thing). A question about how something looks, moves or reads goes to the human as `variants` with an `image` or a `demo` per option, not a plain `choice`; without `ask_human` or `attach_file`, use REST (`POST /api/attachments?workspace={workspace}` with `{{"html": ..., "name": ...}}`, then `POST /api/issues/{key}/requests?workspace={workspace}` with `{{to, title, blocks}}`). When you must wait on a person again, send them a request and move {key} to `in_review` (a comment or a status move alone never reaches them, and `waiting` is not for a person), keep the claim and end your turn; zk-auto wakes you again.
+Read the current state first (the issue, and the answers to your requests): you may already have handled some of these events. Then continue as the Zirkular skill says. If it is no longer in your context, read it again: the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources.
+If {key} is in In review or Waiting and you have work to do on it, move it to `in_progress` first, before anything else on it. If you only reply, or still wait for the same thing, leave the status.
+When you must wait on a person again, keep the claim and end your turn: zk-auto wakes this session again. Do not start a watcher only to wait for them.
 """
 
 MENTION_PROMPT = """\
@@ -165,10 +161,10 @@ zk-auto started this turn because a comment on Zirkular issue {key} is addressed
 {digest}
 
 - Board: {board}
-- zk-auto did not claim {key} for you. If you take on work here, the claim is yours to make: session `{session}`, label `{label}`, TTL 24 h.
+- zk-auto did not claim {key} for you. Claim it only if you take on work here: session `{session}`, label `{label}`, TTL 24 h.
 
-Read the issue and its comments first, and the Zirkular skill served by the zirkular MCP server. Answer with `add_comment` on {key} and `reply_to` set to the id of the comment that addressed you (named above), even if the answer is "not now". Without `add_comment`, use REST: `POST {board}/api/issues/{key}/comments?workspace={workspace}` with `{{"body": "...", "reply_to": "<comment id>"}}`.
-The comment may ask for work. You may do it as after a normal start: move {key} to `in_progress` while you work. Claim {key} only if you take it on; if the claim is refused (409), someone else holds it: still answer the comment and leave the work to them. A decision only a human can take goes to that human's Zirkular inbox as a request on {key}. When you must wait on a person, keep your claim (if any) and end your turn.
+Read the issue and its comments first, and the Zirkular skill: the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources. Answer the comment as the skill says. If it asks for work, you may do it.
+When you must wait on a person, keep your claim (if any) and end your turn: zk-auto resumes this session.
 """
 
 # Put before every prompt of an agent in two or more workspaces.

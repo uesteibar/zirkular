@@ -698,7 +698,7 @@ class WorkspaceTests(ZkAutoCase):
                 self.assertIn(f'workspace: "{slug}"', chat["prompt"])
                 self.assertIn(f"Link: {self.board.url}/{slug}/issue/T-1", chat["prompt"])
                 self.assertIn(f"session `hermes:{slug}/T-1`", chat["prompt"])
-                self.assertIn(f"/api/issues/T-1/requests?workspace={slug}", chat["prompt"])
+                self.assertIn(f"?workspace={slug}", chat["prompt"])
         self.assertTrue(wait_for(lambda: self.titles() == ["home/T-1", "zirkular/T-1"]), self.titles())
         self.assertTrue(wait_for(lambda: all((self.board.issues[r]["claim"] or {}).get("url")
                                              for r in ("T-1", "home/T-1"))))
@@ -800,7 +800,8 @@ class WorkspaceTests(ZkAutoCase):
         chat = self.wait_chats(1)[0]
         self.assertEqual(chat["resume"], False)
         self.assertIn("T-1 in workspace home", chat["prompt"])
-        self.assertIn(f"POST {self.board.url}/api/issues/T-1/comments?workspace=home", chat["prompt"])
+        self.assertIn("?workspace=home", chat["prompt"])
+        self.assertIn(f"`{self.board.url}/skill.md`", chat["prompt"])
         self.assertTrue(wait_for(lambda: "home/T-1" in self.titles()), self.titles())
 
     def test_a_turn_stopped_by_a_usage_limit_runs_again_in_its_workspace(self):
@@ -948,14 +949,10 @@ class RouterTests(ZkAutoCase):
         self.assertNotIn("deep", chat["prompt"])
         self.assertNotIn("complexity", chat["prompt"])
 
-    def test_the_start_prompt_teaches_rich_blocks_and_the_rest_fallback(self):
+    def test_the_start_prompt_says_where_to_read_the_skill_with_and_without_mcp_resources(self):
         prompt = self.start()["prompt"]
-        self.assertIn("`variants` with an `image` or a `demo`", prompt)
-        self.assertIn("A plain `choice` is for trade-offs with no visual side", prompt)
-        self.assertIn("POST /api/attachments", prompt)
-        self.assertIn('{"html": "<!doctype html>...", "name": "x.html"}', prompt)
-        self.assertIn("POST /api/issues/ZIR-1/requests", prompt)
-        self.assertIn('"type": "variants"', prompt)
+        self.assertIn("`skill://zirkular/SKILL.md`", prompt)
+        self.assertIn(f"`{self.board.url}/skill.md`", prompt)
 
     def test_status_shows_the_route_each_waiting_issue_would_get(self):
         self.board.add_issue("ZIR-1", complexity="deep")
@@ -986,9 +983,9 @@ class WakeTests(ZkAutoCase):
         self.assertEqual(chat["workdir"], str(self.folder))
         self.assertIn('- Alex commented: "Please use the second quote"', chat["prompt"])
         self.assertIn("session `hermes:ZIR-2`", chat["prompt"])
-        self.assertIn("`variants` with an `image` or a `demo`", chat["prompt"])
-        self.assertIn("POST /api/attachments", chat["prompt"])
-        self.assertIn("POST /api/issues/ZIR-2/requests", chat["prompt"])
+        self.assertIn("`skill://zirkular/SKILL.md`", chat["prompt"])
+        self.assertIn(f"`{self.board.url}/skill.md`", chat["prompt"])
+        self.assertIn("move it to `in_progress`", chat["prompt"])
         self.assertEqual(self.once().pids, [])  # delivered once
         self.assertEqual(len(self.chats()), 1)
 

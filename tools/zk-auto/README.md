@@ -21,7 +21,7 @@ While a session waits on a person it keeps its claim and costs no slot. A commen
 `--max-running N` (default 2) counts sessions on a turn plus sessions with a live background process that will notify them.
 An issue in Done has its session archived once it is quiet.
 If a turn fails, zk-auto releases the claim and comments on the issue.
-The prompt names no one: it gives the claim, says to read the Zirkular skill from the zirkular MCP server, and sends decisions only a human can take to that human's Decisions as a request. It also carries one rule for how to ask: a question about how something looks, moves or reads is shown (`variants` with an `image` or a `demo`, `compare`, `draft`), not asked as a plain `choice`, with the REST routes (`POST /api/attachments`, `POST /api/issues/{key}/requests`) for a session whose tool list lacks `ask_human` or `attach_file`. The wake prompt repeats it in one sentence.
+The prompt names no one and carries only the facts of the run: the issue, the claim, where to read the Zirkular skill (the MCP resource `skill://zirkular/SKILL.md`, or `<board>/skill.md` for a session that cannot read resources), the project's own rules, how background work and waiting go under zk-auto, and what to do when the issue cannot be worked now. The rules for working an issue are in the skill. The wake prompt says to read the skill again if the session no longer has it, and to move an issue in In review or Waiting to In Progress before working on it.
 Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {workspace} {title} {project} {link} {board} {session} {label}`). `{link}` is `<board>/<workspace>/issue/<KEY>`.
 
 ## Several workspaces
