@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
@@ -20,6 +21,15 @@ class MainActivity : ComponentActivity() {
         keepSplashWhileLoading()
         if (savedInstanceState == null) takeLink(intent)
         setContent { ZkTheme { AppRoot(app) } }
+    }
+
+    /**
+     * The activity is not recreated for these (see the manifest): what is being typed stays. Compose follows the
+     * new configuration by itself; the system bars' icons have to be told.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onNewIntent(intent: Intent) {
