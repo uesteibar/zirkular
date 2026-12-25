@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { create } from 'zustand'
 import { api, type RecurrencePatch, type RecurrencePreview } from '../api'
+import { startAction } from '../shell/action'
 import { createRecurrence, deleteRecurrence, updateRecurrence } from '../replica/recurrenceActions'
 import { useReplica } from '../replica/store'
 import type { Issue, Recurrence } from '../replica/types'
@@ -63,28 +64,43 @@ function useStart(target: RepeatTarget) {
   return target.kind === 'draft' ? { text: target.value?.text ?? '', tz: target.value?.tz ?? null } : { text: rec?.text ?? '', tz: rec?.tz ?? null }
 }
 
+/** The read of a rule whose picker is gone. A rule the server refuses now says so, with nothing to press. */
+async function readAfterLeaving(cut: PreviewState): Promise<PreviewState> {
+  try {
+    const preview = await api.previewRecurrence({ text: cut.text.trim(), ...(cut.tz ? { tz: cut.tz } : {}) })
+    return { ...cut, preview, problem: null, reading: false }
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : 'Could not make it repeat', 'x')
+    return cut
+  }
+}
+
 /** Set was pressed: takes what the server read of the rule, closes the picker and writes it. */
 export async function applyRepeat(
   target: RepeatTarget,
   { issue, rec }: { issue?: Issue; rec?: Recurrence },
   previewer: Pick<ReturnType<typeof createPreviewer>, 'now'>,
 ) {
-  const read = await previewer.now()
+  const act = startAction()
+  let read = await previewer.now()
+  // The picker goes with its workspace and stops the read it had running: what was set is read again.
+  if (act.left() && read.reading) read = await readAfterLeaving(read)
   if (!canSet(read) || !read.preview) return
   const { preview } = read
   const text = read.text.trim()
-  closeRepeat()
+  // A picker open after a switch is the other workspace's.
+  if (!act.left()) closeRepeat()
   if (target.kind === 'draft') return target.onChoose({ text, tz: read.tz, preview })
   if (target.kind === 'issue' && issue) {
-    const made = await createRecurrence(issue.project_id, { text, ...(read.tz ? { tz: read.tz } : {}), title: issue.title, from_issue: issue.key })
-    if (made) showToast(`${issue.key} repeats · ${made.sentence}`, 'repeat')
+    const made = await createRecurrence(issue.project_id, { text, ...(read.tz ? { tz: read.tz } : {}), title: issue.title, from_issue: issue.key }, act)
+    if (made && !act.left()) showToast(`${issue.key} repeats · ${made.sentence}`, 'repeat')
     return
   }
   if (target.kind === 'recurrence' && rec) {
     const patch: RecurrencePatch = {}
     if (text !== rec.text) patch.text = text
     if (preview.tz !== rec.tz) patch.tz = preview.tz
-    if (Object.keys(patch).length) void updateRecurrence(rec.id, patch, preview)
+    if (Object.keys(patch).length) void updateRecurrence(rec.id, patch, preview, { act })
   }
 }
 

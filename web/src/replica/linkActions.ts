@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import { api, type IssuePatch, type LinkRelation } from '../api'
 import { useSession } from '../session'
+import { startAction } from '../shell/action'
 import { showToast } from '../ui/toast'
-import { createIssue, statusGate, undoStatus } from './actions'
+import { createIssue, statusGate, undoStatus, patchLeft } from './actions'
 import { answerToUndo } from './waiting'
 import { lockOwner } from './ownership'
 import { KIND } from './reducer'
@@ -66,8 +67,12 @@ export async function unlinkIssues(link: IssueLink): Promise<boolean> {
 export async function addSubIssue(parentKey: string, title: string): Promise<string | null> {
   const parent = view().issues[parentKey]
   if (!parent) return null
-  const key = await createIssue({ project_id: parent.project_id, title, epic_id: parent.epic_id, status: NEW_SUB_STATUS })
-  if (key) await linkIssues(LINK.parent, key, parentKey)
+  const act = startAction()
+  const key = await createIssue({ project_id: parent.project_id, title, epic_id: parent.epic_id, status: NEW_SUB_STATUS }, act)
+  if (!key) return key
+  // After a switch the link cannot be checked or shown against the replica on screen: the server checks it.
+  if (act.left()) await patchLeft(act, key, { add_links: [{ relation: LINK.parent, key: parentKey }] })
+  else await linkIssues(LINK.parent, key, parentKey)
   return key
 }
 

@@ -1,5 +1,6 @@
 import { api, type NewRecurrence, type RecurrencePatch, type RecurrencePreview } from '../api'
 import { useSession } from '../session'
+import { startAction, type Action } from '../shell/action'
 import { showToast } from '../ui/toast'
 import { deleting, ensureLabels, saveFailure, undoable, untilConfirmed, type Undoable } from './actions'
 import { KIND } from './reducer'
@@ -55,17 +56,20 @@ const shows = (id: string, p: RecurrencePatch) => (r: Replica) => {
  * Shows the change at once and sends only what changed. `preview` is what the popover read of a new `text`, so its
  * sentence shows before the server answers. `quiet` leaves the failure to the caller.
  */
-export async function updateRecurrence(id: string, p: RecurrencePatch, preview?: RecurrencePreview, opts?: { keepalive?: boolean; quiet?: Quiet }) {
+export async function updateRecurrence(id: string, p: RecurrencePatch, preview?: RecurrencePreview, opts?: { keepalive?: boolean; quiet?: Quiet; act?: Action }) {
+  const act = opts?.act ?? startAction()
+  const request = async () => {
+    await ensureLabels(p.labels ?? [], act)
+    return act.send(() => api.updateRecurrence(id, p, opts?.keepalive ? { keepalive: true } : undefined))
+  }
+  // Left before anything was sent: the replica no longer holds it, and the change is still the person's.
+  if (act.left()) return commit([], request, opts?.quiet)
   const r = view().recurrences[id]
   if (!r) return false
   const payload = delta(r, p, preview)
   if (Object.keys(payload).length === 1) return true
   const local = localEvent(me(), KIND.recurrenceUpdated, null, payload)
-  const send = landing(async () => {
-    await ensureLabels(p.labels ?? [])
-    return api.updateRecurrence(id, p, opts?.keepalive ? { keepalive: true } : undefined)
-  }, shows(id, p))
-  return commit([local], send, opts?.quiet)
+  return commit([local], landing(request, shows(id, p)), opts?.quiet)
 }
 
 /** Save a title or description typed in place. Throws on failure: the text on screen is the person's. */
@@ -91,11 +95,12 @@ export function deleteRecurrence(id: string): Undoable | null {
  * Make a recurrence, or with `from_issue` make that issue its first copy. Resolves to it once the replica holds it,
  * so a page that opens on it finds it, or to `null` after a toast.
  */
-export async function createRecurrence(projectId: string, body: NewRecurrence): Promise<RecurrenceRead | null> {
+export async function createRecurrence(projectId: string, body: NewRecurrence, act: Action = startAction()): Promise<RecurrenceRead | null> {
   try {
-    await ensureLabels(body.labels ?? [])
-    const answer = await api.createRecurrence(projectId, body)
-    await landing(async () => answer, (s) => !!s.recurrences[answer.recurrence.id])()
+    await ensureLabels(body.labels ?? [], act)
+    const answer = await act.send(() => api.createRecurrence(projectId, body))
+    // The replica of another workspace will never show it: there is nothing to wait for.
+    if (!act.left()) await landing(async () => answer, (s) => !!s.recurrences[answer.recurrence.id])()
     return answer.recurrence
   } catch (e) {
     showToast(e instanceof Error ? e.message : 'Could not make it repeat', 'x')

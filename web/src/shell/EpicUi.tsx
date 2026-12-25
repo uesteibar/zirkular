@@ -12,6 +12,7 @@ import { useAutoGrow } from '../ui/autogrow'
 import { showToast } from '../ui/toast'
 import { deleteEpic, describeEpic, renameEpic, setEpicArchived } from '../replica/actions'
 import { epicProgress } from '../replica/select'
+import { workspaceLeft } from './workspace'
 import {
   askDeleteEpic,
   closeDeleteEpic,
@@ -110,7 +111,10 @@ function NewEpic({ req }: { req: NonNullable<ReturnType<typeof useEpicUi.getStat
   const create = async () => {
     if (!ready || busy) return
     setBusy(true)
+    const left = workspaceLeft()
     const id = await createEpicFor(req.projectId, name, description, req.assignKey)
+    // Left meanwhile: the dialog went with its workspace, and one open now is the other's.
+    if (left()) return
     if (!id) return setBusy(false)
     closeNewEpic()
     if (!req.assignKey) void navigate(path.project(req.projectId, id))

@@ -1,7 +1,8 @@
 import { create } from 'zustand'
-import { createEpic, updateIssue } from '../replica/actions'
+import { createEpic, updateIssue, patchLeft } from '../replica/actions'
 import { useReplica } from '../replica/store'
 import { showToast } from '../ui/toast'
+import { startAction } from './action'
 
 export type NewEpicRequest = {
   projectId: string
@@ -29,8 +30,11 @@ export const stopEditingEpic = () => useEpicUi.setState({ editing: null })
 
 /** Make an epic and, when `assignKey` is given, put that issue into it. Resolves to the new id. */
 export async function createEpicFor(projectId: string, name: string, description: string, assignKey?: string): Promise<string | null> {
+  const act = startAction()
   const id = await createEpic(projectId, name, description)
-  if (id && assignKey && (await updateIssue(assignKey, { epic_id: id }))) showToast(`Moved to ${name.trim()}`, 'layers')
+  if (!id || !assignKey) return id
+  if (act.left()) await patchLeft(act, assignKey, { epic_id: id })
+  else if (await updateIssue(assignKey, { epic_id: id })) showToast(`Moved to ${name.trim()}`, 'layers')
   return id
 }
 

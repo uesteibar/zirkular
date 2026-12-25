@@ -28,6 +28,7 @@ import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems 
 import { defaultAssignee, firstDay, recurrenceOf } from './newIssue'
 import { NewIssueFiles } from './NewIssueFiles'
 import { epicAt, isAt, issueAt, path, projectAt, ROUTE } from './routes'
+import { workspaceLeft } from './workspace'
 
 /** The dialog offers the open statuses; canceled is for existing issues. */
 const MODAL_STATUS_COUNT = 5
@@ -112,12 +113,15 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; 
     const typed = text.trim()
     if (!typed || busy || uploadingNow.current) return
     setBusy(true)
+    // After a switch this dialog is gone: one open now, the flash, the page and the toasts are the other workspace's.
+    const left = workspaceLeft()
     const d = now.current
     const description = editorNow.current ? markdownOf(editorNow.current) : ''
     // The issue takes the pictures the text still shows and the files attached; the rest were taken back.
     if (d.repeat) {
       const fields = { title: typed, description, assignee: d.assignee, epic: d.epic, complexity: d.complexity, labels: d.labels }
       const made = await createRecurrence(d.project, recurrenceOf(d.repeat, fields))
+      if (left()) return
       if (!made) return setBusy(false)
       close()
       const first = firstDay(d.repeat.preview)
@@ -137,8 +141,9 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; 
       ...(d.due ? dueWrite(d.due, false) : {}),
       ...(link.length ? { files: link } : {}),
     })
-    if (!key) return setBusy(false)
+    if (!key) return left() ? undefined : setBusy(false)
     keepPending(scope, link)
+    if (left()) return
     close()
     useUi.getState().setFlash(key)
     if (projectAt(pathname) !== d.project && !isAt(ROUTE.all, pathname) && !isAt(ROUTE.my, pathname)) void navigate(path.project(d.project))

@@ -32,9 +32,15 @@ export function issueWrite(key: string, field: EditField): Write {
   }
 }
 
-/** The write of one field of one recurrence. */
+/** The same for one field of one recurrence. */
 export function recurrenceWrite(id: string, field: EditField): Write {
-  return (to, opts) => saveRecurrenceText(id, field, to, opts)
+  const made = replicaWorkspace()
+  return async (to, opts) => {
+    if (replicaWorkspace() === made) return saveRecurrenceText(id, field, to, opts)
+    const slug = useWorkspaces.getState().list.find((w) => w.id === made)?.slug
+    if (!slug) return
+    await inWorkspace(slug, () => api.updateRecurrence(id, { [field]: to }, opts))
+  }
 }
 
 /** The last edit of a field by anyone else, newest first. */

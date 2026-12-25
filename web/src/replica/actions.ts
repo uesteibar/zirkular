@@ -1,6 +1,7 @@
 import { api, ApiError, isUnreachable, type IssuePatch } from '../api'
 import { useSession } from '../session'
 import { answerHeld, answerTakenBack } from '../shell/waiting'
+import { startAction, type Action } from '../shell/action'
 import { currentWorkspace, inWorkspace } from '../shell/workspace'
 import { showToast } from '../ui/toast'
 import { commit, commitAfter, localEvent, receiveAnswer, told, useReplica } from './store'
@@ -146,8 +147,15 @@ export function toggleLabel(key: string, label: string) {
   return updateIssue(key, issue.labels.includes(label) ? { remove_labels: [label] } : { add_labels: [label] })
 }
 
+/**
+ * A later write of an action whose workspace was left: it goes there, and nothing shows but a failure. The replica on
+ * screen is another one, where the same key is another issue.
+ */
+export const patchLeft = (act: Action, key: string, p: IssuePatch) => commit([], () => act.send(() => api.updateIssue(key, p)))
+
 /** A label must exist before an issue can carry it. */
 export async function createLabelAndAdd(key: string, name: string) {
+  const act = startAction()
   try {
     await api.createLabel(name)
   } catch (e) {
@@ -157,7 +165,8 @@ export async function createLabelAndAdd(key: string, name: string) {
       return
     }
   }
-  return updateIssue(key, { add_labels: [name] })
+  const add = { add_labels: [name] }
+  return act.left() ? patchLeft(act, key, add) : updateIssue(key, add)
 }
 
 let localComment = 0
@@ -399,10 +408,11 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
 }
 
 /** Labels are made on the server before anything names them. Throws what the server refused. */
-export async function ensureLabels(names: string[]) {
+export async function ensureLabels(names: string[], act: Action) {
   for (const name of names) {
-    if (view().labels.includes(name)) continue
-    await api.createLabel(name).catch((e) => {
+    // After a switch the labels on screen are another workspace's: ask the server, which refuses one it has.
+    if (!act.left() && view().labels.includes(name)) continue
+    await act.send(() => api.createLabel(name)).catch((e) => {
       // Created by someone else a moment ago: fine, use it.
       if (!(e instanceof ApiError && e.status === 409)) throw e
     })
@@ -410,12 +420,12 @@ export async function ensureLabels(names: string[]) {
 }
 
 /** Create an issue. Resolves to its key once the server has made it, or `null` after a toast. */
-export async function createIssue(input: NewIssue): Promise<string | null> {
+export async function createIssue(input: NewIssue, act: Action = startAction()): Promise<string | null> {
   const standing = standingHandler()
   if (standing?.ownsProject(input.project_id)) return standing.createIssue(input)
   try {
-    await ensureLabels(input.labels ?? [])
-    const { issue, events } = await api.createIssue(input)
+    await ensureLabels(input.labels ?? [], act)
+    const { issue, events } = await act.send(() => api.createIssue(input))
     receiveAnswer(events)
     return issue.key
   } catch (e) {
