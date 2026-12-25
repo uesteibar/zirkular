@@ -60,6 +60,10 @@ const val UNDO_WINDOW_MS = 5_000L
 private const val HELD_RELEASE_MS = 1_000L
 
 private const val CLAIMED_CODE = "claimed"
+private const val INVALID_CODE = "invalid"
+
+/** What the person reads when an Undo cannot put an issue back: the server's own words are for agents. */
+private fun notBackInWaiting(key: String) = "Could not put $key back in Waiting. Move it there with a note."
 
 /** The server's own sentence for this can name a tool for agents (`release_issue`). */
 private const val UNDO_CLAIMED = "The move cannot be undone while an issue in it is claimed"
@@ -195,6 +199,16 @@ class ReplicaWrites private constructor(
             WrittenOutcome(Unit, api.updateIssue(to ?: creds, key, patch).events)
         }
         return if (after == null) commit(local, send = send) else commitAfter(after, local, send)
+    }
+
+    /**
+     * The Undo of a status change. Back into Waiting it goes without a note, which the server takes for a short while
+     * from whoever moved the issue out; when it wants one after all, the refusal says so for a person.
+     */
+    suspend fun undoStatus(key: String, status: String, after: (suspend () -> WriteResult<*>)? = null): WriteResult<Unit> {
+        val result = updateIssue(key, IssuePatch(status = status), after)
+        val wantsNote = status == IssueStatus.Waiting.wire && result is WriteResult.Refused && result.code == INVALID_CODE
+        return if (wantsNote) WriteResult.Refused(notBackInWaiting(key), offline = false, code = INVALID_CODE) else result
     }
 
     /**

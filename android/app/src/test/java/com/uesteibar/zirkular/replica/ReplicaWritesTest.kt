@@ -1,5 +1,14 @@
 package com.uesteibar.zirkular.replica
 
+import com.uesteibar.zirkular.ui.pickers.PropertyActions
+import com.uesteibar.zirkular.ui.pickers.Toaster
+import mockwebserver3.Dispatcher
+import mockwebserver3.RecordedRequest
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.IssuePatch
@@ -491,5 +500,70 @@ class ReplicaWritesTest {
         val back = ReplicaWrites(store, ZirkularApi(OkHttpClient())).undoMove("ZIR-1") as WriteResult.Refused
 
         assertEquals("The move cannot be undone while an issue in it is claimed", back.message)
+    }
+
+    /** Taps Undo after [pick] on a Waiting issue and its Waiting sub-issue, with a server that refuses the way back. */
+    private suspend fun TestScope.refusedUndo(pick: PropertyActions.() -> Unit): Pair<List<String>, List<String>> {
+        val sent = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = request.body?.utf8().orEmpty()
+                sent += body
+                val back = IssueStatus.Waiting.wire in body
+                return MockResponse.Builder().code(if (back) 400 else 200).addHeader("Content-Type", "application/json")
+                    .body(if (back) """{"error":{"code":"invalid","message":"Moving to waiting needs a `note`"}}""" else """{"events":[]}""")
+                    .build()
+            }
+        }
+        val parent = issue.copy(status = IssueStatus.Waiting.wire)
+        val child = parent.copy(key = "ZIR-2", number = 2)
+        val waiting = baseReplica().copy(
+            issues = listOf(parent, child).associateBy { it.key },
+            links = listOf(IssueLink(LinkKind.PARENT, child.key, parent.key)),
+        )
+        val store = makeStore(backgroundScope, waiting, Channel(Channel.UNLIMITED))
+        store.start(session)
+        runCurrent()
+        val shown = mutableListOf<String>()
+        var tapUndo: (() -> Unit)? = null
+        val toasts = object : Toaster {
+            override fun show(message: String, undo: (() -> Unit)?) {
+                shown += message
+                if (undo != null) tapUndo = undo
+            }
+        }
+        val page = Job(coroutineContext.job)
+        val actions = PropertyActions(ReplicaWrites(store, ZirkularApi(OkHttpClient())), toasts, CoroutineScope(coroutineContext + page))
+        suspend fun answered() {
+            runCurrent()
+            page.children.toList().joinAll()
+        }
+        actions.pick()
+        answered()
+        shown.clear()
+
+        tapUndo!!()
+        answered()
+        page.complete()
+
+        return shown.sorted() to sent.drop(1).sorted()
+    }
+
+    private fun notBack(key: String) = "Could not put $key back in Waiting. Move it there with a note."
+
+    @Test
+    fun `an Undo the server refuses to put back in Waiting says so in plain words`() = runTest {
+        val (shown, sent) = refusedUndo { setStatus("ZIR-1", IssueStatus.Done.wire, toast = "Done · ZIR-1") }
+
+        assertEquals(listOf("""{"status":"waiting"}"""), sent)
+        assertEquals(listOf(notBack("ZIR-1")), shown)
+    }
+
+    @Test
+    fun `an Undo of closing a parent says which issues could not go back to Waiting`() = runTest {
+        val (shown, sent) = refusedUndo { setStatus("ZIR-1", IssueStatus.Done.wire, closeSubIssues = true) }
+
+        assertEquals(listOf("""{"status":"waiting"}""", """{"status":"waiting"}"""), sent)
+        assertEquals(listOf(notBack("ZIR-1"), notBack("ZIR-2")), shown)
     }
 }

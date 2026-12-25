@@ -68,7 +68,7 @@ fun todayWidgetContent(
 
     fun row(shown: Issue, due: DailyDue?, gapAfter: Boolean = false): TodayWidgetItem.Row {
         val current = view.issues.getValue(shown.key)
-        val toggle = doneToggle(view, current, me, active[shown.key]?.before?.status)
+        val toggle = doneToggle(view, current, me, active[shown.key]?.before?.status, undoing = shown.key in active)
         val check = if (toggle is DoneToggle.Send) CheckAction.Toggle else CheckAction.OpenIssue
         return TodayWidgetItem.Row(shown, due, checked = shown.key in active, check = check, gapAfter = gapAfter)
     }
@@ -107,7 +107,7 @@ data class CheckTap(val toggle: DoneToggle, val checks: Map<String, WidgetCheck>
 fun tapCheck(view: Replica, me: String, key: String, checks: Map<String, WidgetCheck>, nowMs: Long): CheckTap? {
     val issue = view.issues[key] ?: return null
     val active = activeChecks(checks, nowMs)
-    val toggle = doneToggle(view, issue, me, active[key]?.before?.status)
+    val toggle = doneToggle(view, issue, me, active[key]?.before?.status, undoing = key in active)
     val next = when {
         toggle !is DoneToggle.Send -> active
         isClosed(toggle.target) -> active + (key to WidgetCheck(issue, nowMs))

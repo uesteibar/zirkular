@@ -142,6 +142,22 @@ class TodayWidgetModelTest {
     }
 
     @Test
+    fun `a second tap takes a Waiting issue back to Waiting with no sheet for a note`() {
+        val open = issue("ZIR-1", status = IssueStatus.Waiting)
+        val first = tapCheck(replica(open), me.id, open.key, checks = emptyMap(), nowMs = 1_000)!!
+        val done = replica(open.copy(status = IssueStatus.Done.wire))
+        val at = noon.toInstant().toEpochMilli()
+        val row = todayWidgetContent(done, me.id, noon, mapOf(open.key to WidgetCheck(open, at))).items
+            .filterIsInstance<TodayWidgetItem.Row>().single()
+
+        val second = tapCheck(done, me.id, open.key, first.checks, nowMs = 2_000)!!
+
+        assertEquals(CheckAction.Toggle, row.check)
+        assertEquals(DoneToggle.Send(IssueStatus.Waiting.wire), second.toggle)
+        assertEquals(emptyMap<String, WidgetCheck>(), second.checks)
+    }
+
+    @Test
     fun `a check that needs a sheet first opens the issue in the app`() {
         val parent = issue("ZIR-1")
         val child = issue("ZIR-2", dueDate = null)

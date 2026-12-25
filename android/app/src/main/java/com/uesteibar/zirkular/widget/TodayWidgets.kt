@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import com.uesteibar.zirkular.ZirkularApp
 import com.uesteibar.zirkular.api.IssuePatch
+import com.uesteibar.zirkular.replica.isClosed
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.session.StoredSession
@@ -84,7 +85,10 @@ class TodayWidgets(private val app: ZirkularApp, private val clock: () -> Long =
             val prior = lastWrites[key]
             // Undispatched, so the change is staged in the replica before the redraw below reads it.
             val write = app.scope.async(start = CoroutineStart.UNDISPATCHED) {
-                app.writes.updateIssue(key, IssuePatch(status = send.target), after = prior?.let { { it.await() } })
+                val after: (suspend () -> WriteResult<*>)? = prior?.let { { it.await() } }
+                // The only way the widget opens an issue again is by taking its own check back.
+                if (isClosed(send.target)) app.writes.updateIssue(key, IssuePatch(status = send.target), after)
+                else app.writes.undoStatus(key, send.target, after)
             }
             lastWrites[key] = write
             Triple(write, tap.checks[key], key in tap.checks)

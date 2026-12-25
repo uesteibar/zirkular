@@ -39,6 +39,8 @@ class PropertyActions(
     /** Undo sends the real inverse write, now. */
     private fun inverse(key: String, patch: IssuePatch): () -> Unit = { send({ writes.updateIssue(key, patch) }) }
 
+    private fun backTo(key: String, status: String): () -> Unit = { send({ writes.undoStatus(key, status) }) }
+
     fun setStatus(
         key: String,
         to: String,
@@ -55,11 +57,11 @@ class PropertyActions(
                 closeSubIssues -> toasts.show(
                     listOfNotNull("$key ${if (to == CANCELED) "canceled" else "marked Done"}", stayNote).joinToString(". ") + ".",
                 ) {
-                    send({ writes.updateIssue(key, IssuePatch(status = before)) })
-                    subsBefore.forEach { (k, s) -> send({ writes.updateIssue(k, IssuePatch(status = s)) }) }
+                    backTo(key, before)()
+                    subsBefore.forEach { (k, s) -> backTo(k, s)() }
                 }
-                note != null -> toasts.show("$key moved to ${STATUS_LABEL[to]}", inverse(key, IssuePatch(status = before)))
-                toast != null -> toasts.show(toast, inverse(key, IssuePatch(status = before)))
+                note != null -> toasts.show("$key moved to ${STATUS_LABEL[to]}", backTo(key, before))
+                toast != null -> toasts.show(toast, backTo(key, before))
             }
         }
     }
