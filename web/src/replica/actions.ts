@@ -8,7 +8,7 @@ import { commit, commitAfter, localEvent, receiveAnswer, resettle, told, useRepl
 import { alreadyGone, deletedBy, type Answer, type Delivered } from './settle'
 import { standingHandler } from './standing'
 import { COMPLEXITY_LABEL, projectIssues } from './select'
-import { planMove, type Drop } from './move'
+import { planMove, type Drop, type Lane } from './move'
 import { placeOf, topRanks, wayBack, type Place } from './place'
 import { answerToUndo, askWaitingNote, entersWaiting } from './waiting'
 import { KIND, labelsAfter, type IssueSlice } from './reducer'
@@ -70,9 +70,31 @@ function askForNote(key: string, send: (note: string) => Promise<boolean>): fals
   return false
 }
 
-/** After a move into Waiting: Undo is a real move back to where it was. The comment stays. */
-function offerBack(key: string, from: Place) {
-  showToast(`${key} moved to Waiting`, 'check', () => void putBack(key, from))
+/** After a move into Waiting: Undo is a real move back to where it was, in the `lane` it had if it left that too. The comment stays. */
+function offerBack(key: string, from: Place, lane?: Lane) {
+  showToast(`${key} moved to Waiting`, 'check', () => void putBack(key, from, lane && laneBack(key, lane)))
+}
+
+/** What `patch` changes of the lane of a card, as it is now. */
+function laneOf(issue: Issue, patch: Lane | null): Lane | undefined {
+  if (!patch) return undefined
+  return { ...('epic_id' in patch && { epic_id: issue.epic_id }), ...('assignee_id' in patch && { assignee_id: issue.assignee_id }) }
+}
+
+/** No epic, or nobody: the lane of a card whose own is gone. */
+const noLane = (lane: Lane): Lane => ({ ...('epic_id' in lane && { epic_id: null }), ...('assignee_id' in lane && { assignee_id: null }) })
+
+/** The way back to a lane, or to none when its epic or its person can take no card any more. */
+function laneBack(key: string, was: Lane): Also | undefined {
+  const { issues, epics, members } = view()
+  const issue = issues[key]
+  if (!issue) return undefined
+  const epic = was.epic_id && epics[was.epic_id]
+  const person = was.assignee_id && members[was.assignee_id]
+  const lane: Lane = {}
+  if ('epic_id' in was) lane.epic_id = epic && !epic.archived ? epic.id : null
+  if ('assignee_id' in was) lane.assignee_id = person && !person.revoked_at ? person.id : null
+  return { lane, events: [localEvent(me(), KIND.issueUpdated, key, delta(issue, lane))] }
 }
 
 /** Where an issue stands now, for the Undo of what is about to move it. */
@@ -93,25 +115,50 @@ export function arrivals(issues: Issue[], to: Status): LogEvent[] {
   return issues.flatMap((i, n) => arrival(i.key, delta(i, { status: to }), ranks[n]!))
 }
 
+/** What else a change did and goes back with the status, and how it shows. */
+type Also = { patch?: IssuePatch; lane?: Lane; events: LogEvent[] }
+
 /**
  * The Undo of a status change: the old status, beside the card it stood next to if one of the two is still there. Back
- * into Waiting it asks for no note. `also`: what else the change did and goes back with it.
+ * into Waiting it asks for no note.
  */
-export async function putBack(key: string, place: Place, also?: { patch: IssuePatch; events: LogEvent[] }): Promise<boolean> {
+export async function putBack(key: string, place: Place, also?: Also): Promise<boolean> {
   const issue = view().issues[key]
   if (!issue) return false
-  if (issue.status === place.status) return !also || commit(also.events, () => api.updateIssue(key, also.patch))
-  if (refusedAsOwned(issue, place.status)) return false
+  const lane = also?.lane
+  if (issue.status === place.status) return !also || commit(also.events, () => (lane ? toLane(key, lane) : api.updateIssue(key, also.patch!)))
+  if (refusedAsOwned({ ...issue, ...lane }, place.status)) return false
   if (statusGate.current?.(key, place.status)) return false
   const { move, rank } = planMove(view(), key, wayBack(view(), issue, place))!
   const { status, ...beside } = move!
   const local = [...arrival(key, delta(issue, { status }), rank), ...(also?.events ?? [])]
   const onTop = () => api.updateIssue(key, { status, ...also?.patch })
-  const send = Object.keys(beside).length ? () => moveThen(key, move!, also?.patch, onTop) : onTop
+  const back = Object.keys(beside).length ? () => moveThen(key, move!, also?.patch, onTop) : onTop
+  const send = lane ? () => laneThen(key, lane, back) : back
   return commit(local, () => answerToUndo(key, status, send()), false, { names: Object.values(beside) })
 }
 
-const NO_SUCH_PLACE = 422
+/** The lane goes before the status: a card in the lane of an agent is only the agent's to move. */
+async function laneThen(key: string, lane: Lane, back: () => Promise<Written>): Promise<Written> {
+  const act = startAction()
+  const laned = await toLane(key, lane)
+  const moved = await act.send(back)
+  return { ...moved, events: [...laned.events, ...moved.events] }
+}
+
+/** The server may be the first to know that the epic or the person is gone. */
+async function toLane(key: string, lane: Lane): Promise<Written> {
+  const act = startAction()
+  try {
+    return await api.updateIssue(key, lane)
+  } catch (e) {
+    if (e instanceof ApiError && e.status === UNPROCESSABLE) return act.send(() => api.updateIssue(key, noLane(lane)))
+    throw e
+  }
+}
+
+/** The server's word for a neighbour, an epic or a person that is not there. */
+const UNPROCESSABLE = 422
 
 /** One `move`, then the patch of what a move does not say. `unplaced`: what to send when the neighbour has just left. */
 async function moveThen(key: string, move: MoveBody, patch?: IssuePatch | null, unplaced?: () => Promise<Written>): Promise<Written> {
@@ -120,7 +167,7 @@ async function moveThen(key: string, move: MoveBody, patch?: IssuePatch | null, 
   try {
     moved = await api.moveIssue(key, move)
   } catch (e) {
-    if (unplaced && e instanceof ApiError && e.status === NO_SUCH_PLACE) return act.send(unplaced)
+    if (unplaced && e instanceof ApiError && e.status === UNPROCESSABLE) return act.send(unplaced)
     throw e
   }
   if (!patch) return moved
@@ -484,7 +531,8 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
   const { move, patch } = plan
   const send = () => (move ? moveThen(key, note === undefined ? move : { ...move, note }, patch) : api.updateIssue(key, patch!))
   const ok = await commit(local, send, false, { names: [plan.move?.before, plan.move?.after] })
-  if (ok && note !== undefined) offerBack(key, place)
+  // One toast at a time: the one with the Undo is the one to keep.
+  if (ok && note !== undefined) return offerBack(key, place, laneOf(issue, patch)), true
   const to = plan.patch?.assignee_id && view().members[plan.patch.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
   return ok

@@ -3,11 +3,14 @@ import { columnOf } from './place'
 import { rankFor, slotRange, type Placement } from './rank'
 import type { Issue, Replica, Status } from './types'
 
+/** What a lane of a grouped board stands for, as a card in it has it: an epic or an assignee. */
+export type Lane = Pick<IssuePatch, 'epic_id' | 'assignee_id'>
+
 /** Where a card or row was dropped: its status, the lane's own fields, and the neighbors. */
 export type Drop = Placement & {
   status: Status
   /** What the lane the drop landed in sets: an epic or an assignee. */
-  lane?: Pick<IssuePatch, 'epic_id' | 'assignee_id'>
+  lane?: Lane
   /** The project of the lane the drop landed in, when the lane stands for one. */
   project?: string
 }

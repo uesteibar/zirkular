@@ -5,6 +5,7 @@ import { useToast } from '../ui/toast'
 import { moveIssue, updateIssue } from './actions'
 import { confirmClose, markDuplicate } from './linkActions'
 import { applyEvents, KIND } from './reducer'
+import type { Lane } from './move'
 import { byRank } from './select'
 import { receiveEvents, useReplica, wipeReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent, type Status } from './types'
@@ -174,6 +175,73 @@ describe('Undo puts a card back in its place', () => {
         ['ACME-1', { status: 'todo', after: 'ACME-3' }],
       ]),
     )
+  })
+
+  describe('of a drag that changed the lane too', () => {
+    const BOT = 'bot'
+    const gone = new ApiError(422, 'unprocessable', 'epic e1 not found')
+    const lane = () => {
+      const { epic_id, assignee_id } = useReplica.getState().view.issues['ACME-2']!
+      return { epic_id, assignee_id }
+    }
+
+    /** ACME-2 went from the lane of `from` in To do to the one of `to` in Waiting, and the log has it. */
+    async function dragged(from: Lane, to: Lane) {
+      board({ todo: COLUMN })
+      const update = (seq: number, was: Lane, now: Lane) =>
+        event(seq, KIND.issueUpdated, 'ACME-2', { ...(now.epic_id && { epic: { from: was.epic_id ?? null, to: now.epic_id } }), ...(now.assignee_id && { assignee: { from: was.assignee_id ?? null, to: now.assignee_id } }) })
+      receiveEvents([
+        ...['e1', 'e2'].map((id, i) => event(101 + i, KIND.epicCreated, '', { id, project_id: 'p1', name: `Epic ${id}` })),
+        event(103, KIND.memberJoined, '', { id: SOMEONE, name: 'Jon', short: 'Jon', kind: 'human' }),
+        event(104, KIND.memberJoined, '', { id: BOT, name: 'Bot', short: 'Bot', kind: 'agent' }),
+        update(105, {}, from),
+      ])
+      const moved = [status(106, 'ACME-2', 'todo', 'waiting'), ranked(107, 'ACME-2', 'V')]
+      const laned = [update(108, from, to)]
+      const patch = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: laned })
+      const move = vi.spyOn(api, 'moveIssue').mockResolvedValue({ events: moved })
+      await moveIssue('ACME-2', { status: 'waiting', lane: to }, NOTE.note)
+      receiveEvents([...moved, ...laned])
+      const sent: unknown[] = []
+      patch.mockReset().mockImplementation(async (_, body) => (sent.push(body), { events: [] }))
+      move.mockReset().mockImplementation(async (_, body) => (sent.push(body), { events: [status(120, 'ACME-2', 'waiting', 'todo')] }))
+      return { patch, sent }
+    }
+    const BACK = { status: 'todo', after: 'ACME-1' }
+
+    it.each<[string, Lane, Lane]>([
+      ['epic', { epic_id: 'e1' }, { epic_id: 'e2' }],
+      ['assignee, before the card moves: only the agent moves what it has', { assignee_id: SOMEONE }, { assignee_id: BOT }],
+    ])('gives back the %s', async (_, from, to) => {
+      const { sent } = await dragged(from, to)
+      undo()
+      expect(inColumn('todo')).toEqual(COLUMN)
+      expect(lane()).toMatchObject(from)
+      expect(useReplica.getState().overlays).toHaveLength(1)
+      await vi.waitFor(() => expect(sent).toEqual([from, BACK]))
+    })
+
+    it.each<[string, Lane, Lane, LogEvent, Lane]>([
+      ['an epic deleted since', { epic_id: 'e1' }, { epic_id: 'e2' }, event(109, KIND.epicDeleted, '', { id: 'e1' }, SOMEONE), { epic_id: null }],
+      ['an epic archived since', { epic_id: 'e1' }, { epic_id: 'e2' }, event(109, KIND.epicUpdated, '', { id: 'e1', archived: true }, SOMEONE), { epic_id: null }],
+      ['someone who has left', { assignee_id: SOMEONE }, { assignee_id: BOT }, event(109, KIND.memberRevoked, '', { id: SOMEONE }), { assignee_id: null }],
+    ])('leaves out %s, and the card goes back all the same', async (_, from, to, left, none) => {
+      const { sent } = await dragged(from, to)
+      receiveEvents([left])
+      undo()
+      expect(inColumn('todo')).toEqual(COLUMN)
+      expect(lane()).toMatchObject(none)
+      await vi.waitFor(() => expect(sent).toEqual([none, BACK]))
+    })
+
+    it('leaves out an epic that only the server knows is gone', async () => {
+      const { patch, sent } = await dragged({ epic_id: 'e1' }, { epic_id: 'e2' })
+      patch.mockRejectedValueOnce(gone)
+      undo()
+      await vi.waitFor(() => expect(sent).toEqual([{ epic_id: null }, BACK]))
+      expect(patch.mock.calls[0]).toEqual(['ACME-2', { epic_id: 'e1' }])
+      expect(inColumn('todo')).toEqual(COLUMN)
+    })
   })
 
   describe('a duplicate', () => {
