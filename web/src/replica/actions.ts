@@ -136,7 +136,7 @@ export async function saveText(key: string, field: 'title' | 'description', to: 
   if (!issue || issue[field] === to) return
   const local = localEvent(me(), KIND.issueUpdated, key, delta(issue, { [field]: to }))
   let why: unknown
-  const ok = await commit([local], () => api.updateIssue(key, { [field]: to }, opts), (e) => (why = e))
+  const ok = await commit([local], () => api.updateIssue(key, { [field]: to }, opts), (e) => (why = e), { now: opts?.keepalive })
   if (!ok) throw saveFailure(why)
 }
 
@@ -431,7 +431,7 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
     const patched = await inWorkspace(slug, () => api.updateIssue(key, plan.patch!))
     return { ...patched, events: [...(moved?.events ?? []), ...patched.events] }
   }
-  const ok = await commit(local, send)
+  const ok = await commit(local, send, false, { names: [plan.move?.before, plan.move?.after] })
   if (ok && note !== undefined) offerBack(key, issue.status)
   const to = plan.patch?.assignee_id && view().members[plan.patch.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)

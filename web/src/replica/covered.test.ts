@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { applyEvents, KIND, mergeHistory } from './reducer'
-import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './store'
+import { commit, commitAfter, localEvent, receiveEvents, useReplica, wipeReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
 
 const KEY = 'ZIR-1'
@@ -38,7 +38,8 @@ function held(local: LogEvent[]) {
 }
 
 describe('a write whose event is in the log before its answer', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await wipeReplica()
     const base = applyEvents(EMPTY_REPLICA, [created])
     useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
   })

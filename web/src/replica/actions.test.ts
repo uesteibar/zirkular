@@ -3,7 +3,7 @@ import { api, ApiError, OFFLINE_WRITE_REASON, type Member } from '../api'
 import { useSession } from '../session'
 import { addComment, removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setProjectIcon, setDueDate, updateIssue, toggleLabel, saveText, SAVE_FAILED } from './actions'
 import { applyEvents } from './reducer'
-import { receiveEvents, settledRequest, useReplica } from './store'
+import { receiveEvents, settledRequest, useReplica, wipeReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
 import { useToast } from '../ui/toast'
 import { dismissWaitingAsk, useWaitingAsk } from './waiting'
@@ -21,6 +21,8 @@ const deleted: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'issue.deleted
 const held = () => !!useReplica.getState().view.issues['ZIR-1']
 const overlays = () => useReplica.getState().overlays
 const restoredSlice = () => ({ issue: applyEvents(EMPTY_REPLICA, [created]).issues['ZIR-1'], comments: [], requests: [], links: [], mentions: [] })
+
+beforeEach(() => wipeReplica())
 
 describe('deleteIssue', () => {
   beforeEach(() => {
@@ -549,10 +551,11 @@ describe('setDueDate', () => {
     })
 
     it('leaves no time behind when only the day stays, or nothing', async () => {
-      const send = vi.spyOn(api, 'updateIssue').mockReturnValue(new Promise(() => {}))
-      void setDueDate('ZIR-1', { day: '2026-12-23', time: null })
+      const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(answer({ due_time: null, due_tz: null, due_at: null }))
+      const day = setDueDate('ZIR-1', { day: '2026-12-23', time: null })
       expect(fields()).toEqual({ due_date: '2026-12-23', due_time: null, due_tz: null, due_at: null })
       expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: '2026-12-23', due_time: null })
+      await day
       void setDueDate('ZIR-1', null)
       expect(fields()).toEqual({ due_date: null, due_time: null, due_tz: null, due_at: null })
       expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: null })
@@ -765,6 +768,8 @@ describe('label writes', () => {
     const write = patch()
     void toggleLabel('ZIR-1', 'red')
     expect(write.sent).toHaveBeenLastCalledWith('ZIR-1', { add_labels: ['red'] })
+    write.answer(logged(3, 'u1', ['docs'], ['docs', 'red']))
+    await vi.advanceTimersByTimeAsync(0)
     void toggleLabel('ZIR-1', 'docs')
     expect(write.sent).toHaveBeenLastCalledWith('ZIR-1', { remove_labels: ['docs'] })
   })

@@ -6,6 +6,7 @@ import { showToast } from '../ui/toast'
 import { BUILD_ID, clearCache, loadCache, saveCache } from './idb'
 import { uncovered, type Overlay } from './covered'
 import { foundDone, noteSeen, settle, type Answer } from './settle'
+import { subjectsOf } from './subjects'
 import { applyEvent, applyEvents, fromSnapshot, isKnownKind, KIND, LOCAL_SEQ, mergeHistory } from './reducer'
 import { routeEvents, type Place, type Routed } from './route'
 import { onStandingChange, standingEvents, standingHandler } from './standing'
@@ -258,6 +259,7 @@ export async function wipeReplica() {
   clearTimeout(saveTimer)
   saveTimer = undefined
   stopReplica()
+  unanswered.clear()
   await clearCache()
 }
 
@@ -331,12 +333,46 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<An
   }
 }
 
+/** A write with no answer yet, and the keys and ids it changes or names. */
+type Unanswered = { about: string[]; answered: Promise<boolean> }
+const unanswered = new Set<Unanswered>()
+
+export type Turn = {
+  /** Issues the write names and does not change: the neighbours of a drop. */
+  names?: (string | undefined)[]
+  /** Goes out without waiting: the page is closing. */
+  now?: boolean
+}
+
+/** Comments are only added, and nothing else says what they say: they neither wait nor are waited for. */
+const ordered = (local: LogEvent[]) => local.filter((e) => e.kind !== KIND.commentCreated)
+
+/**
+ * Hands a write its turn: the server gets the writes about one thing in the order they were made. `task` gets what to
+ * wait for, or nothing when it may go at once. A refused write has had its turn too.
+ */
+function inTurn(local: LogEvent[], { names = [], now }: Turn, task: (turn: Promise<unknown> | null) => Promise<boolean>) {
+  const things = [...ordered(local).flatMap(subjectsOf), ...names.filter((n) => n !== undefined)]
+  const about = things.map((thing) => `${workspace}/${thing}`)
+  const earlier = now ? [] : [...unanswered].filter((w) => w.about.some((thing) => about.includes(thing))).map((w) => w.answered)
+  const answered = task(earlier.length ? Promise.all(earlier) : null)
+  const write = { about, answered }
+  unanswered.add(write)
+  void answered.finally(() => unanswered.delete(write))
+  return answered
+}
+
 /**
  * Optimistic write: show `local` at once, send it, reconcile when the log catches up.
  * `quiet` leaves the failure to the caller, which has its own way of saying so.
  */
-export function commit(local: LogEvent[], send: () => Promise<Answer>, quiet: Quiet = false): Promise<boolean> {
-  return transmit(stage(local), send, quiet)
+export function commit(local: LogEvent[], send: () => Promise<Answer>, quiet: Quiet = false, turn: Turn = {}): Promise<boolean> {
+  const staged = stage(local)
+  const made = currentWorkspace()
+  return inTurn(local, turn, (wait) => {
+    if (!wait) return transmit(staged, send, quiet)
+    return wait.then(() => transmit(staged, () => inWorkspace(made, send), quiet))
+  })
 }
 
 /**
@@ -344,12 +380,17 @@ export function commit(local: LogEvent[], send: () => Promise<Answer>, quiet: Qu
  * the write it takes back. When `first` failed there is nothing to take back,
  * so the local copy goes and nothing is sent.
  */
-export async function commitAfter(first: Promise<boolean>, local: LogEvent[], send: () => Promise<Answer>): Promise<boolean> {
+export function commitAfter(first: Promise<boolean>, local: LogEvent[], send: () => Promise<Answer>, turn: Turn = {}): Promise<boolean> {
   const staged = stage(local)
   const made = currentWorkspace()
-  if (await first) return transmit(staged, () => inWorkspace(made, send))
-  staged.drop()
-  return false
+  return inTurn(local, turn, async (wait) => {
+    if (await first) {
+      await wait
+      return transmit(staged, () => inWorkspace(made, send))
+    }
+    staged.drop()
+    return false
+  })
 }
 
 export const localEvent = (actor: string, kind: string, issueKey: string | null, payload: object): LogEvent => ({

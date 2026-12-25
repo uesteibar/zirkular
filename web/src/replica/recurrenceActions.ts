@@ -55,7 +55,7 @@ export async function updateRecurrence(id: string, p: RecurrencePatch, preview?:
   const payload = delta(r, p, preview)
   if (Object.keys(payload).length === 1) return true
   const local = localEvent(me(), KIND.recurrenceUpdated, null, payload)
-  return commit([local], landing(request), opts?.quiet)
+  return commit([local], landing(request), opts?.quiet, { now: opts?.keepalive })
 }
 
 /** Save a title or description typed in place. Throws on failure: the text on screen is the person's. */
