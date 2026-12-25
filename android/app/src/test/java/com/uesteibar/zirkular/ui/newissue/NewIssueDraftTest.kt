@@ -136,6 +136,24 @@ class NewIssueDraftTest {
     }
 
     @Test
+    fun `only an issue created in Waiting asks what it waits for, and a repeating one never does`() {
+        val waiting = NewIssueDraft(project = "dock", status = "waiting")
+        assertTrue(waiting.asksWhatItWaitsFor())
+        assertFalse(waiting.copy(status = "todo").asksWhatItWaitsFor())
+        val rule = RepeatDraft("daily", "UTC", RecurrencePreview("FREQ=DAILY", RuleKind.RRULE, "Every day", "UTC"))
+        assertFalse(waiting.copy(repeat = rule).asksWhatItWaitsFor())
+    }
+
+    @Test
+    fun `the note goes with a create in Waiting only, trimmed, and a blank one is none`() {
+        val waiting = NewIssueDraft(project = "dock", status = "waiting")
+        fun note(draft: NewIssueDraft, note: String?) = draft.toRequest("T", "", emptyList(), ZoneOffset.UTC, note).note
+        assertEquals("the wording, from legal", note(waiting, "  the wording, from legal "))
+        assertNull(note(waiting, "   "))
+        assertNull(note(waiting.copy(status = "todo"), "the wording, from legal"))
+    }
+
+    @Test
     fun `startDraft presets the due day when opened from Daily`() {
         val fromDaily = startDraft(replica, me = "ana", project = null, onMyIssues = true, dueDate = "2026-12-21")
         assertEquals("ana-home", fromDaily.project)

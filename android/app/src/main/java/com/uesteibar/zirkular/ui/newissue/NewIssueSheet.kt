@@ -77,6 +77,7 @@ import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.pickers.Toaster
+import com.uesteibar.zirkular.ui.pickers.WaitingNote
 import com.uesteibar.zirkular.ui.recurring.dayTitle
 import com.uesteibar.zirkular.ui.repeat.RepeatOpen
 import com.uesteibar.zirkular.ui.repeat.RepeatSheet
@@ -126,6 +127,8 @@ private const val FOCUS_HOLD_FALLBACK_MS = 200L
 private const val NEW_RECURRING = "New recurring issue"
 private const val EACH_PERIOD = "Each period makes a copy in Todo, due that day."
 private const val CREATE_RECURRING = "Create recurring issue"
+private const val NEW_IN_WAITING = "New issue in Waiting"
+private const val CREATE_IN_WAITING = "Create issue"
 private val NO_LINKS = MarkdownLinks({}, {}, {}, {}, {}, {})
 
 private sealed interface NewIssueFocus {
@@ -173,6 +176,7 @@ fun NewIssueSheet(
     var pickerFocus by remember(form) { mutableStateOf(PickerFocusState<NewIssueFocus>()) }
     var busy by remember(form) { mutableStateOf(false) }
     var error by remember(form) { mutableStateOf<String?>(null) }
+    var askingNote by rememberSaveable(form) { mutableStateOf(false) }
     val closed = remember(form) { booleanArrayOf(false) }
     val created = remember(form) { booleanArrayOf(false) }
     val context = LocalContext.current
@@ -188,6 +192,7 @@ fun NewIssueSheet(
     }
     fun closePicker() {
         open = null
+        askingNote = false
         val result = onPickerClosed(pickerFocus, currentFocus())
         pickerFocus = result.state
         when (val target = result.restore) {
@@ -207,6 +212,7 @@ fun NewIssueSheet(
         closed[0] = true
         open = null
         repeatOpen = null
+        askingNote = false
         pickerFocus = PickerFocusState()
         if (!created[0]) pending.toList().forEach { writeScope.launch { writes.removeFile(it.id) } }
     }
@@ -215,9 +221,9 @@ fun NewIssueSheet(
         onDismiss()
     }
     DisposableEffect(form) { onDispose(::release) }
-    LaunchedEffect(open, titleFocused, editor.isFocused) {
-        pickerFocus = onFocusSettled(pickerFocus, pickerOpen = open != null, hasLiveFocus = titleFocused || editor.isFocused)
-        if (open == null && pickerFocus.held != null) {
+    LaunchedEffect(open, askingNote, titleFocused, editor.isFocused) {
+        pickerFocus = onFocusSettled(pickerFocus, pickerOpen = open != null || askingNote, hasLiveFocus = titleFocused || editor.isFocused)
+        if (open == null && !askingNote && pickerFocus.held != null) {
             delay(FOCUS_HOLD_FALLBACK_MS)
             pickerFocus = pickerFocus.copy(held = null)
         }
@@ -238,8 +244,13 @@ fun NewIssueSheet(
 
     val refused = state.writeRefusedReason
     val ready = canCreate(title, uploading = editor.isUploading, busy = busy) && refused == null
-    fun create() {
-        if (!ready) return
+    fun create(note: String? = null) {
+        if (!ready || busy) return
+        if (note == null && draft.asksWhatItWaitsFor()) {
+            pickerFocus = onPickerOpened(pickerFocus, currentFocus(), pickerHasSearchField = true)
+            askingNote = true
+            return
+        }
         busy = true
         error = null
         val text = editor.markdown.trim()
@@ -262,7 +273,7 @@ fun NewIssueSheet(
         }
         val sorted = sortPending(pending.toList(), text)
         writeScope.launch {
-            when (val result = writes.createIssue(draft.toRequest(title, text, sorted.link, ZoneId.systemDefault()))) {
+            when (val result = writes.createIssue(draft.toRequest(title, text, sorted.link, ZoneId.systemDefault(), note))) {
                 is WriteResult.Ok -> {
                     created[0] = true
                     kept.created()
@@ -293,7 +304,7 @@ fun NewIssueSheet(
                         look = ZkChipLook.Floating,
                     )
                 },
-                action = { ZkSendButton(::create, enabled = ready, label = if (draft.repeat != null) CREATE_RECURRING else "Create") },
+                action = { ZkSendButton({ create() }, enabled = ready, label = if (draft.repeat != null) CREATE_RECURRING else "Create") },
             )
         },
         footer = {
@@ -355,6 +366,19 @@ fun NewIssueSheet(
             draft = draft.withLabelToggled(name)
         },
         onDismiss = ::closePicker,
+    )
+    WaitingNote(
+        visible = askingNote,
+        heading = NEW_IN_WAITING,
+        action = CREATE_IN_WAITING,
+        onDismiss = ::closePicker,
+        onNote = {
+            kept.note = it
+            closePicker()
+            create(it)
+        },
+        subject = title.trim(),
+        initial = kept.note,
     )
     SavedWhileOpen(repeatOpen != null) {
         RepeatSheet(

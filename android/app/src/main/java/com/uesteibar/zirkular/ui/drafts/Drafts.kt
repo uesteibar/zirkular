@@ -241,6 +241,7 @@ private data class SavedNewIssue(
     val files: List<IssueFile>,
     val pending: List<PendingFile>,
     val extraLabels: List<String>,
+    val note: String = "",
 )
 
 /** What the New issue sheet holds, but for which pickers are open. */
@@ -251,6 +252,9 @@ class NewIssueForm(scope: CoroutineScope, private val receipts: SentDrafts, star
     val pending = mutableStateListOf<PendingFile>()
     val extraLabels = mutableStateListOf<String>()
 
+    /** What was last answered to the Waiting prompt, so that a create the server refused asks with it again. */
+    var note by mutableStateOf("")
+
     /** Restored from a state saved before it was created: the sheet has nothing left to do. */
     var alreadyCreated = false
         private set
@@ -259,7 +263,7 @@ class NewIssueForm(scope: CoroutineScope, private val receipts: SentDrafts, star
     fun save(): String? {
         val text = editor.markdown
         if (title.length + text.length > MAX_SAVED_CHARS) return null
-        val saved = SavedNewIssue(id, draft, title, text, editor.uploaded.values.toList(), pending.toList(), extraLabels.toList())
+        val saved = SavedNewIssue(id, draft, title, text, editor.uploaded.values.toList(), pending.toList(), extraLabels.toList(), note)
         return json.encodeToString(SavedNewIssue.serializer(), saved)
     }
 
@@ -278,6 +282,7 @@ class NewIssueForm(scope: CoroutineScope, private val receipts: SentDrafts, star
         pending.addAll(was.pending)
         extraLabels.clear()
         extraLabels.addAll(was.extraLabels)
+        note = was.note
     }
 
     fun created() = receipts.add(id)

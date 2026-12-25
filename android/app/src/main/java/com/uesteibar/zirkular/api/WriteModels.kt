@@ -295,6 +295,8 @@ data class NewIssue(
     val complexity: String? = null,
     val labels: List<String>? = null,
     val files: List<String>? = null,
+    /** What it waits for, and from whom: with `waiting` alone, and then needed (law 22). */
+    val note: String? = null,
 )
 
 /** Body of `POST /api/requests/{id}/answer`. */

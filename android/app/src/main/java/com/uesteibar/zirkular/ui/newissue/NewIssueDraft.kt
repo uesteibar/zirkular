@@ -43,8 +43,11 @@ data class NewIssueDraft(
     fun withLabelToggled(label: String): NewIssueDraft =
         copy(labels = if (label in labels) labels - label else labels + label)
 
+    /** A create in Waiting carries what it waits for (law 22). A recurring issue's copies start in Todo. */
+    fun asksWhatItWaitsFor(): Boolean = repeat == null && status == IssueStatus.Waiting.wire
+
     /** A due time is the clock in [zone]. */
-    fun toRequest(title: String, description: String, files: List<String>, zone: ZoneId): NewIssue = NewIssue(
+    fun toRequest(title: String, description: String, files: List<String>, zone: ZoneId, note: String? = null): NewIssue = NewIssue(
         projectId = project,
         title = title.trim(),
         description = description,
@@ -57,6 +60,7 @@ data class NewIssueDraft(
         complexity = complexity,
         labels = labels,
         files = files.takeIf { it.isNotEmpty() },
+        note = note?.trim()?.takeIf { asksWhatItWaitsFor() && it.isNotEmpty() },
     )
 
     /** The recurrence [repeat] makes: the sheet's fields are its template, and only those set are sent. */

@@ -127,9 +127,10 @@ fun PropertyPickers(
     val asked = step
     WaitingNote(
         visible = asked == StatusStep.AskNote && to != null,
-        key = key,
+        heading = "Move $key to Waiting",
+        action = "Move to Waiting",
         onDismiss = { step = null },
-        onMove = { note ->
+        onNote = { note ->
             if (to != null) actions.setStatus(key, to, note = note)
             step = null
         },
@@ -212,19 +213,33 @@ internal fun LazyListScope.pickerNotes(refused: String?, note: String? = null) {
     }
 }
 
-/** The Waiting move asks what is waited for, and from whom: the note is required (law 22). */
+/**
+ * A move or a create into Waiting asks what is waited for, and from whom: the note is required (law 22).
+ * [subject] is the title of an issue that has no key yet.
+ */
 @Composable
-private fun WaitingNote(visible: Boolean, key: String, onDismiss: () -> Unit, onMove: (String) -> Unit) {
-    var note by rememberSaveable(visible) { mutableStateOf("") }
+internal fun WaitingNote(
+    visible: Boolean,
+    heading: String,
+    action: String,
+    onDismiss: () -> Unit,
+    onNote: (String) -> Unit,
+    subject: String? = null,
+    initial: String = "",
+) {
+    var note by rememberSaveable(visible) { mutableStateOf(initial) }
     ZkPickerCard(
-        visible, "Move $key to Waiting", onDismiss, note, { note = it.take(NOTE_LIMIT) },
+        visible, heading, onDismiss, note, { note = it.take(NOTE_LIMIT) },
         searchPlaceholder = "The staging deploy, from ops",
     ) {
+        if (subject != null) {
+            item("subject") { ZkText(subject, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = Zk.type.body, maxLines = 2) }
+        }
         item("question") { ZkText(WAITING_QUESTION, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3, maxLines = 2) }
         item("move") {
             ZkPickerRow(
-                "Move to Waiting",
-                onClick = { if (note.isNotBlank()) onMove(note.trim()) },
+                action,
+                onClick = { if (note.isNotBlank()) onNote(note.trim()) },
                 modifier = if (note.isBlank()) Modifier.alpha(DISABLED_ALPHA) else Modifier,
                 icon = ZkIcons.Check,
             )

@@ -331,6 +331,7 @@ class DraftsTest {
             editor.uploaded[FILE.id] = FILE
             pending += PendingFile(FILE.id, inline = true)
             extraLabels += "new-label"
+            note = "the wording, from legal"
         }
         val saved = form.save()
         val again = form().apply { restore(saved) }
@@ -340,6 +341,7 @@ class DraftsTest {
         assertEquals(listOf(PendingFile(FILE.id, inline = true)), again.pending.toList())
         assertEquals(listOf("new-label"), again.extraLabels.toList())
         assertEquals(FILE, again.editor.uploaded[FILE.id])
+        assertEquals("the wording, from legal", again.note)
 
         form.created()
         assertEquals("", form().apply { restore(saved) }.title)
