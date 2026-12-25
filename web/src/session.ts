@@ -6,7 +6,9 @@ import { keepTrying } from './retry'
 import { forgetDeleted } from './shell/deletedWorkspace'
 import { forgetWorkspaces, setWorkspaces, useWorkspaces } from './shell/workspaces'
 import { clearSignOut, markSignOut, onSignOutElsewhere, sendSignOut, settleSignOut, signOutPending } from './signOutMark'
+import { forgetDrafts } from './views/decision/draft'
 import { forgetPulse } from './views/pulse/store'
+import { forgetUnsent } from './views/unsent'
 
 type Session = {
   /** `loading` until the first `/api/me` answers or fails. `unreachable`: it failed, and nothing was kept here. */
@@ -119,6 +121,8 @@ function finishSignOut() {
 /** Clears what this device keeps of my workspaces. The Pulse stops first, so no late answer is saved after the clearing. */
 function wipe() {
   forgetPulse()
+  forgetUnsent()
+  forgetDrafts()
   return wipeReplica()
 }
 

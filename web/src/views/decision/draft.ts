@@ -1,3 +1,4 @@
+import { create } from 'zustand'
 import type { AgentRequest, Answer, AnswerBlock, AnswerDraft, BlockValue, ChoiceOption } from '../../replica/types'
 import { answerBlocks, approvalOf } from './blocks'
 import { changeCount } from './diff'
@@ -33,6 +34,18 @@ export function initialDraft(r: AgentRequest): Draft {
 }
 
 const remembered = new Map<string, Draft>()
+/** The requests whose last answer did not reach the server: their flow takes the draft up again. */
+export const useUnsentAnswers = create<Record<string, true>>(() => ({}))
+
+export const answerSending = (id: string) => useUnsentAnswers.setState(({ [id]: _, ...rest }) => rest, true)
+export const answerUnsent = (id: string) => useUnsentAnswers.setState({ [id]: true })
+
+/** Sign out: nothing typed stays on the device's memory. */
+export function forgetDrafts() {
+  remembered.clear()
+  useUnsentAnswers.setState({}, true)
+}
+
 /** Keeps a draft past the screen that holds it: a line that folds, or a request that moves into a bundle. */
 export const rememberDraft = (id: string, d: Draft) => void remembered.set(id, d)
 export const forgetDraft = (id: string) => void remembered.delete(id)

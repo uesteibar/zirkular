@@ -640,7 +640,8 @@ export function IssueBody({ issue, pane = false, forYou = null, flash = 0 }: { i
   const newest = tlOrder === 'newest'
   const orderLabel = newest ? 'Newest first' : 'Oldest first'
   const items = orderedActivity(activityItems(history ?? [], key, new Set(Object.keys(heldFiles)), replica.requests), mentionsOf(replica, key), tlOrder)
-  const composer = <Composer issueKey={issue.key} />
+  // Keyed: what is typed for one issue must not be sent to the next one the page shows.
+  const composer = <Composer key={issue.key} issueKey={issue.key} />
   const due = dueOf(issue)
   const description = <DescriptionEdit key={`description-${issue.key}`} issue={issue} />
 

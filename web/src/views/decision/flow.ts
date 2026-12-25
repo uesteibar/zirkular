@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentRequest, AnswerDraft, BlockValue } from '../../replica/types'
 import { keyGuard } from '../keyGuard'
 import { answerBlocks, approvalOf, keyTarget, ordered, sendsOnPick, type Keyed } from './blocks'
-import { blockers, forgetDraft, initialDraft, payloadOf, recalledDraft, rememberDraft, type Draft } from './draft'
+import { blockers, payloadOf, recalledDraft, rememberDraft, useUnsentAnswers, type Draft } from './draft'
 
 export type Flow = {
   r: AgentRequest
@@ -34,13 +34,22 @@ export type Flow = {
  * With `remember`, what was typed outlives the component: a line of a bundle can fold and open again.
  */
 export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerDraft) => void, remember = false): Flow {
-  const [draft, setDraft] = useState<Draft>(() => (remember ? recalledDraft(r) : initialDraft(r)))
+  const [draft, setDraft] = useState<Draft>(() => recalledDraft(r))
   useEffect(() => {
     if (remember) rememberDraft(r.id, draft)
   }, [remember, r.id, draft])
   const [sent, setSent] = useState<Flow['sent']>(null)
-  const deliver = (req: AgentRequest, body: AnswerDraft, approved?: boolean) => {
-    forgetDraft(req.id)
+  // It did not go: the controls take input again, with the answer in them.
+  const unsent = useUnsentAnswers((s) => !!s[r.id])
+  useEffect(() => {
+    if (!unsent) return
+    setSent(null)
+    setDraft(recalledDraft(r))
+  }, [unsent]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** `from` is the draft that goes: it is kept until the server has it. */
+  const deliver = (req: AgentRequest, from: Draft, body: AnswerDraft, approved?: boolean) => {
+    rememberDraft(req.id, from)
+    setDraft(from)
     setSent({ approved, values: body.values })
     sendTo(req, body)
   }
@@ -58,12 +67,12 @@ export function useFlow(r: AgentRequest, sendTo: (r: AgentRequest, body: AnswerD
   const send = (override?: Record<string, BlockValue>) => {
     const d = override ? { ...draft, values: { ...draft.values, ...override } } : draft
     if (blockers(r, d).length) return
-    deliver(r, payloadOf(r, d))
+    deliver(r, d, payloadOf(r, d))
   }
 
   const decide = (approved: boolean) => {
     if (!approvalOf(r)) return send()
-    deliver(r, payloadOf(r, draft, approved), approved)
+    deliver(r, draft, payloadOf(r, draft, approved), approved)
   }
 
   const pickIn = (b: Keyed, n: number) => {

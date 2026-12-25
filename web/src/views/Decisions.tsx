@@ -12,6 +12,7 @@ import { isMobile, reducedMotion, usePhone, useUi } from '../ui/state'
 import { useNow } from '../ui/time'
 import { approvalOf } from './decision/blocks'
 import { Detail, Row } from './decision/Detail'
+import { useUnsentAnswers } from './decision/draft'
 import { sendAnswer } from './decision/send'
 import { AgendaDetail } from './inboxGroup/Agenda'
 import { GroupRow } from './inboxGroup/shared'
@@ -109,6 +110,19 @@ export function Decisions() {
   }
 
   const entryTarget = (e: InboxEntry) => e.id
+
+  // An answer that did not go takes its receipt with it, and the fold that was hiding its row.
+  const unsent = useUnsentAnswers()
+  useEffect(() => {
+    if (!closed?.answers.some((a) => unsent[a.id])) return
+    setClosed(null)
+    setClosing(null)
+    setLeaving(null)
+    for (const el of listRef.current?.querySelectorAll<HTMLElement>('[data-item]') ?? []) {
+      for (const a of el.getAnimations()) a.cancel()
+      el.style.overflow = ''
+    }
+  }, [closed, unsent])
 
   /**
    * The item's answers are out: it leaves the list and the next one opens at once, under a receipt.

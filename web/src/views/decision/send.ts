@@ -1,7 +1,13 @@
 import { answerRequest, type Undoable } from '../../replica/actions'
+import { useReplica } from '../../replica/store'
 import type { AgentRequest, AnswerDraft } from '../../replica/types'
+import { goTo } from '../../shell/navigator'
+import { path } from '../../shell/routes'
+import { currentWorkspace } from '../../shell/workspace'
 import { showToast } from '../../ui/toast'
-import { summarize } from './draft'
+import { keyGuard } from '../keyGuard'
+import { notSent, sentBy, watchTyping } from '../unsent'
+import { answerSending, answerUnsent, forgetDraft, summarize } from './draft'
 
 const TOAST_SUMMARY_MAX = 48
 
@@ -12,11 +18,43 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
  * the answer with its own Undo, so no toast.
  */
 export function sendAnswer(r: AgentRequest, body: AnswerDraft, agent: string, opts?: { quiet?: boolean; undone?: () => void }): Undoable | null {
-  const sent = answerRequest(r.id, body)
+  const failed = whenUnsent(r)
+  answerSending(r.id)
+  const sent = answerRequest(r.id, body, { taken: () => forgetDraft(r.id), failed })
   if (!sent || opts?.quiet) return sent
   showToast(`Sent to ${agent}: ${clip(summarize(r, body), TOAST_SUMMARY_MAX)}`, 'check', () => {
     void sent.undo()
     opts?.undone?.()
   })
   return sent
+}
+
+/**
+ * What happens when an answer does not reach the server: it stays in its request, and the reader goes back to it,
+ * unless they are typing or have gone to another workspace meanwhile. Then the toast offers the way.
+ */
+function whenUnsent(r: AgentRequest) {
+  const stillMine = sentBy()
+  const made = currentWorkspace()
+  const at = location.pathname
+  const back = at.startsWith(path.decisions()) ? path.decisions(r.id) : at
+  const typing = watchTyping()
+  return (error: unknown) => {
+    const typed = typing()
+    if (!stillMine()) return
+    const here = currentWorkspace() === made
+    const now = here ? useReplica.getState().view.requests[r.id] : undefined
+    // Answered or withdrawn by someone else: there is nothing to go back to.
+    if (now && now.state !== 'pending') return showToast(notSent('your answer', error), 'x')
+    answerUnsent(r.id)
+    const message = notSent('your answer', error, 'It is still here')
+    if (location.pathname === back) return showToast(message, 'x')
+    const go = () => {
+      keyGuard.focusMoved(Date.now())
+      goTo(back)
+    }
+    if (typed || !here) return showToast(message, 'x', go, 'Back to it')
+    showToast(message, 'x')
+    go()
+  }
 }

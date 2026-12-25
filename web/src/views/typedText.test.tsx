@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { act, StrictMode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api, ApiError, type Member } from '../api'
+import { applyEvents } from '../replica/reducer'
+import { useReplica } from '../replica/store'
+import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
+import { useSession } from '../session'
+import { setCurrentWorkspace } from '../shell/workspace'
+import { useToast } from '../ui/toast'
+import CommentBox from './CommentBox'
+import { useFlow, type Flow } from './decision/flow'
+import { sendAnswer } from './decision/send'
+import { forgetUnsent } from './unsent'
+
+const events: LogEvent[] = [
+  {
+    seq: 1,
+    at: 1_000,
+    actor: 'u1',
+    kind: 'issue.created',
+    issue_key: 'ACM-1',
+    payload: { project_id: 'p1', number: 1, epic_id: null, title: 'First', description: '', status: 'todo', assignee_id: null, labels: [], rank: 'V' },
+  },
+  { seq: 2, at: 2_000, actor: 'a1', kind: 'request.created', issue_key: 'ACM-1', payload: { id: 'r1', to: 'u1', title: 'Why?', blocks: [{ type: 'free_text', id: 'why' }] } },
+]
+
+let root: Root
+let host: HTMLElement
+const mount = (node: React.ReactNode) =>
+  act(async () => {
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    root.render(<MemoryRouter>{node}</MemoryRouter>)
+  })
+const unmount = () => act(async () => (root.unmount(), host.remove()))
+
+const editor = () => host.querySelector<HTMLElement & { editor: import('@tiptap/core').Editor }>('.ProseMirror')!.editor
+const type = (text: string) => act(async () => void editor().commands.insertContent(text))
+const send = () => act(async () => void host.querySelector<HTMLButtonElement>('button[aria-label="Send"], button.send, .composer-row > button:last-child')!.click())
+const boxText = () => editor().getText()
+
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  const base = applyEvents(EMPTY_REPLICA, events)
+  useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+  useSession.setState({ member: { id: 'u1' } as Member })
+  useToast.setState({ toast: null })
+  forgetUnsent()
+  setCurrentWorkspace('acme')
+})
+afterEach(async () => {
+  await unmount()
+  vi.restoreAllMocks()
+})
+
+describe('a comment that fails to send', () => {
+  it('is back in the box, before what was typed since, and the toast says it is kept', async () => {
+    let fail: (e: Error) => void = () => {}
+    vi.spyOn(api, 'comment').mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    await mount(<CommentBox issueKey="ACM-1" />)
+    await type('The first try')
+    await send()
+    expect(boxText()).toBe('')
+    await type('and then more')
+    await act(async () => fail(new TypeError('Failed to fetch')))
+    expect(boxText()).toBe('The first try\n\nand then more')
+    expect(useToast.getState().toast?.message).toBe('Could not send your comment. Your text is still here')
+  })
+
+  it('is there when the issue is opened again, and gone once it is sent', async () => {
+    let fail: (e: Error) => void = () => {}
+    const comment = vi.spyOn(api, 'comment').mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    await mount(<CommentBox issueKey="ACM-1" />)
+    await type('Left behind')
+    await send()
+    await unmount()
+    await act(async () => fail(new ApiError(503, 'unavailable', 'Down')))
+    await mount(<CommentBox issueKey="ACM-1" />)
+    expect(boxText()).toBe('Left behind')
+    comment.mockResolvedValue({ events: [] } as never)
+    await send()
+    expect(boxText()).toBe('')
+    await unmount()
+    await mount(<CommentBox issueKey="ACM-1" />)
+    expect(boxText()).toBe('')
+  })
+})
+
+describe('a comment put back in the box', () => {
+  const failOnce = async () => {
+    vi.spyOn(api, 'comment').mockRejectedValue(new TypeError('Failed to fetch'))
+    await mount(
+      <StrictMode>
+        <CommentBox issueKey="ACM-1" />
+      </StrictMode>,
+    )
+    await type('Only once')
+    await send()
+  }
+
+  it('is there once, also when the box is mounted again', async () => {
+    await failOnce()
+    await unmount()
+    await mount(
+      <StrictMode>
+        <CommentBox issueKey="ACM-1" />
+      </StrictMode>,
+    )
+    expect(boxText()).toBe('Only once')
+  })
+
+  it('does not outlive a sign-out', async () => {
+    await failOnce()
+    await act(async () => forgetUnsent())
+    await unmount()
+    await mount(<CommentBox issueKey="ACM-1" />)
+    expect(boxText()).toBe('')
+  })
+})
+
+describe('a decision answer that fails to send', () => {
+  let flow: Flow
+  const Asking = () => {
+    const r = useReplica((s) => s.view.requests['r1']!)
+    flow = useFlow(r, (req, body) => void sendAnswer(req, body, 'Lark'), true)
+    return null
+  }
+  const answer = async () => {
+    await act(async () => flow.set('why', { type: 'free_text', text: 'Because of the launch' }))
+    await act(async () => flow.send())
+  }
+
+  it('is still in the request', async () => {
+    vi.spyOn(api, 'answer').mockRejectedValue(new TypeError('Failed to fetch'))
+    await mount(<Asking />)
+    await answer()
+    expect(useToast.getState().toast?.message).toBe('Could not send your answer. It is still here')
+    expect(flow.sent).toBeNull()
+    await unmount()
+    await mount(<Asking />)
+    expect(flow.draft.values.why).toEqual({ type: 'free_text', text: 'Because of the launch' })
+  })
+
+  it('is forgotten once the server has taken it', async () => {
+    vi.spyOn(api, 'answer').mockResolvedValue(undefined as never)
+    await mount(<Asking />)
+    await answer()
+    await unmount()
+    await mount(<Asking />)
+    expect(flow.draft.values.why).toBeUndefined()
+  })
+})

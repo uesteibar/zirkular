@@ -172,13 +172,21 @@ export async function createLabelAndAdd(key: string, name: string) {
 let localComment = 0
 
 /** `attachments`: ids of files already uploaded to this issue, which the comment takes along. `reply`: the comment it answers, and its author. */
-export function addComment(key: string, body: string, attachments: string[] = [], reply?: { id: string; author: string }) {
+export async function addComment(key: string, body: string, attachments: string[] = [], reply?: { id: string; author: string }, failed?: (error: unknown) => void) {
   const id = `local-${++localComment}`
   const answers = reply ? { reply_to: reply.id, reply_to_author: reply.author } : {}
-  return commit(
+  let error: unknown
+  const ok = await commit(
     [localEvent(me(), KIND.commentCreated, key, { id, body, mentions: [], attachments, local: true, ...answers })],
-    () => (reply ? api.comment(key, body, attachments, reply.id) : api.comment(key, body, attachments)),
+    () =>
+      (reply ? api.comment(key, body, attachments, reply.id) : api.comment(key, body, attachments)).catch((e: unknown) => {
+        error = e
+        throw e
+      }),
+    !!failed,
   )
+  if (!ok) failed?.(error)
+  return ok
 }
 
 export async function togglePause(key: string) {
@@ -223,31 +231,38 @@ const HELD_ANSWER_SETTLE_MS = 15_000
 type HeldAnswer = { accepted: Promise<boolean>; release: () => void; settled: Promise<boolean> }
 const heldAnswers = new Map<string, HeldAnswer>()
 
+/** `taken`: the server has the answer. `failed`: it does not, and the caller says so itself. */
+export type AnswerHooks = { taken: () => void; failed: (error: unknown) => void }
+
 /**
  * The request leaves the pending list and the answer goes out at once, held: the server
  * writes it to the log a few seconds later. Undo before that drops it on the server and
  * nothing reaches the log; after that it is the usual reopen. The local copy stays until
  * the log has the answer, or until Undo has taken it back.
  */
-export function answerRequest(id: string, body: AnswerDraft): Undoable | null {
+export function answerRequest(id: string, body: AnswerDraft, hooks?: AnswerHooks): Undoable | null {
   const r = view().requests[id]
   if (!r) return null
   let accepted: (ok: boolean) => void = () => {}
   const held = new Promise<boolean>((resolve) => (accepted = resolve))
   let release = () => {}
   const released = new Promise<void>((resolve) => (release = resolve))
+  let error: unknown
   const settled = commit([localEvent(me(), KIND.requestAnswered, r.issue_key, { id, ...body })], async () => {
     try {
       await api.answer(id, body, { hold: true })
     } catch (e) {
+      error = e
       accepted(false)
       answerTakenBack(id)
       throw e
     }
     accepted(true)
+    hooks?.taken()
     await Promise.race([untilGone((s) => s.requests[id]?.state === 'pending', HELD_ANSWER_SETTLE_MS), released])
     return { events: [] }
-  })
+  }, !!hooks)
+  void settled.then((ok) => ok || hooks?.failed(error))
   const answer: HeldAnswer = { accepted: held, release, settled }
   heldAnswers.set(id, answer)
   answerHeld(id)

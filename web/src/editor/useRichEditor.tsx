@@ -79,6 +79,9 @@ export const setMarkdown = (editor: Editor, text: string) => {
   return editor.commands.setContent(read(text), { emitUpdate: false })
 }
 
+/** Puts `text` before what is in the editor. The caret stays where it was. */
+export const prependMarkdown = (editor: Editor, text: string) => editor.commands.insertContentAt(0, read(text).content!, { updateSelection: false })
+
 export type RichEditorOptions = {
   content: string
   label: string

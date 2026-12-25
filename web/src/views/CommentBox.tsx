@@ -2,18 +2,14 @@ import { EditorContent } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
 import { altOf } from '../editor/fileUploads'
 import { COMMENT_PLACEHOLDER } from '../editor/placeholder'
-import { markdownOf, useRichEditor } from '../editor/useRichEditor'
-import { addComment } from '../replica/actions'
-import { cancelUpload, discardHeld, releaseFiles, uploadFile, useUploads } from '../replica/fileActions'
+import { markdownOf, prependMarkdown, setMarkdown, useRichEditor } from '../editor/useRichEditor'
+import { cancelUpload, discardHeld, holdFile, releaseFiles, uploadFile, useUploads } from '../replica/fileActions'
 import { fileHref, formatSize } from '../replica/files'
-import type { IssueFile } from '../replica/types'
 import { Icon } from '../ui/icons'
 import { pickFiles } from '../ui/pickFiles'
 import { SendButton } from './composerParts'
 import { useReply } from './replyTarget'
-
-/** A file uploaded for this comment, and whether the text shows it (a picture pasted in) or a chip does. */
-type Held = { file: IssueFile; inline: boolean }
+import { boxShown, keepUnsent, sendComment, sentBy, takeUnsent, unsentKey, useUnsent, type Held } from './unsent'
 
 /** The comment box: the same editor as the description, in a rounded box that grows as you type. */
 export default function CommentBox({ issueKey }: { issueKey: string }) {
@@ -24,8 +20,26 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
   const reply = useReply((s) => (s.target?.issueKey === issueKey ? s.target : null))
   const going = useUploads((s) => s.items).filter((u) => u.issue_key === issueKey && u.held)
 
+  const [draftKey] = useState(() => unsentKey(issueKey))
+  const unsent = useUnsent((s) => !!s[draftKey])
+  /** The box holds a comment that did not go: it stays in memory until it does, or until it is emptied. */
+  const restored = useRef(false)
+  const [stillMine] = useState(sentBy)
+  const bodyNow = useRef('')
+  const replyNow = useRef(reply)
+  replyNow.current = reply
+  /** A reply put back with a failed comment must not take the caret from where the reader is. */
+  const quietReply = useRef<string | null>(null)
+
   // Files never sent with a comment are not kept: leaving the page, or the box, takes them back.
-  useEffect(() => () => discardHeld(heldNow.current.map((h) => h.file.id)), [])
+  useEffect(
+    () => () => {
+      const files = heldNow.current
+      if (restored.current && stillMine() && (bodyNow.current || chips(files).length)) keepUnsent(draftKey, { body: bodyNow.current, files, reply: replyNow.current })
+      else discardHeld(files.map((h) => h.file.id))
+    },
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  )
 
   const keep = async (file: File, inline: boolean) => {
     const uploaded = await uploadFile(issueKey, file, { hold: true })
@@ -36,7 +50,10 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
     content: '',
     label: 'Comment',
     placeholder: COMMENT_PLACEHOLDER,
-    onChange: (md) => setEmpty(!md && !chips(heldNow.current).length),
+    onChange: (md) => {
+      bodyNow.current = md
+      setEmpty(!md && !chips(heldNow.current).length)
+    },
     onSubmit: () => send(),
     uploader: keep,
   })
@@ -46,10 +63,29 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
 
   // Choosing a comment to answer brings the box into view with the caret in it.
   useEffect(() => {
-    if (!reply || !editor) return
+    if (!reply || !editor || quietReply.current === reply.id) return
     editor.commands.focus('end')
     box.current?.closest('.composer-box')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [reply?.id, editor]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => boxShown(draftKey), [draftKey])
+  // A comment that did not go comes back into the box, before anything typed since.
+  useEffect(() => {
+    const back = editor && unsent ? takeUnsent(draftKey) : undefined
+    if (!editor || !back) return
+    restored.current = true
+    if (!markdownOf(editor)) setMarkdown(editor, back.body)
+    else if (back.body) prependMarkdown(editor, back.body)
+    bodyNow.current = markdownOf(editor)
+    for (const h of back.files) holdFile(h.file.id)
+    heldNow.current = [...back.files, ...heldNow.current]
+    setHeld(heldNow.current)
+    setEmpty(!bodyNow.current && !chips(heldNow.current).length)
+    if (back.reply && !replyNow.current) {
+      quietReply.current = back.reply.id
+      useReply.getState().reply(back.reply)
+    }
+  }, [editor, unsent, draftKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = () => {
     if (!editor || going.length) return
@@ -58,10 +94,14 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
     // A picture still in the text goes with the comment; one taken out of the text is not wanted any more.
     const kept = held.filter((h) => !h.inline || body.includes(fileHref(h.file)))
     const dropped = held.filter((h) => !kept.includes(h))
+    restored.current = false
+    quietReply.current = null
     editor.commands.clearContent(true)
+    bodyNow.current = ''
     setEmpty(true)
+    heldNow.current = []
     setHeld([])
-    void addComment(issueKey, body, kept.map((h) => h.file.id), reply ? { id: reply.id, author: reply.author } : undefined)
+    sendComment(issueKey, { body, files: kept, reply })
     useReply.getState().cancel()
     releaseFiles(kept.map((h) => h.file.id))
     discardHeld(dropped.map((h) => h.file.id))
