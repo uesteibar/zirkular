@@ -200,7 +200,13 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
       labels: d.labels,
       ...(d.due ? dueWrite(d.due, false) : {}),
       ...(link.length ? { files: link } : {}),
-    }, undefined, kept.refused)
+    }, undefined, async () => {
+      kept.refused()
+      // After a switch the server asked would be the other workspace's.
+      if (left() || !editorNow.current) return false
+      // A file that is gone is why: the note says it, and the server's words are for agents.
+      return kept.dropGone(editorNow.current, waiting.filter((f) => link.includes(f.id)))
+    })
     if (!key) {
       if (!left()) failed()
       return false

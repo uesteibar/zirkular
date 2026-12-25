@@ -554,8 +554,11 @@ export async function ensureLabels(names: string[], act: Action) {
 export const notCreated = (what: string, e: unknown, act: Action) =>
   `Could not create ${what}${isUnreachable(e) ? `. ${OFFLINE_CLAUSE}` : ''}${act.left() ? '' : '. Your text is still here'}`
 
-/** Create an issue. Resolves to its key once the server has made it, or `null` after a toast. */
-export async function createIssue(input: NewIssue, act: Action = startAction(), onRefused?: () => void): Promise<string | null> {
+/**
+ * Create an issue. Resolves to its key once the server has made it, or `null` after a toast. No toast of a refusal
+ * when `onRefused` says it told the person why.
+ */
+export async function createIssue(input: NewIssue, act: Action = startAction(), onRefused?: () => Promise<boolean>): Promise<string | null> {
   const standing = standingHandler()
   if (standing?.ownsProject(input.project_id)) return standing.createIssue(input)
   try {
@@ -566,7 +569,7 @@ export async function createIssue(input: NewIssue, act: Action = startAction(), 
   } catch (e) {
     // A refusal says why. Anything else did not get there.
     const refused = e instanceof ApiError && e.status >= 400 && e.status < 500
-    if (refused) onRefused?.()
+    if (refused && (await onRefused?.())) return null
     showToast(refused ? e.message : notCreated('the issue', e, act), 'x')
     return null
   }

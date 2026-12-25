@@ -273,9 +273,41 @@ describe('a new issue left half written', () => {
     vi.mocked(api.fileGone).mockResolvedValue(true)
     await click('Create issue')
     expect(host.querySelector('.draft-gone')?.textContent).toContain('plan.pdf')
+    // The server's words are for agents: the note is all a person needs.
+    expect(said()).not.toContain('not one of your uploads')
     create.mockResolvedValue(answer())
     await click('Create issue')
     expect(create).toHaveBeenLastCalledWith(expect.not.objectContaining({ files: expect.anything() }))
+  })
+})
+
+describe('a refused create', () => {
+  const refusal = () => new ApiError(422, 'invalid', 'file a_1 is not one of your uploads')
+  const write = async () => {
+    await open()
+    await typeTitle('With a file')
+    await attach()
+  }
+
+  it('says what the server said when its files are all there', async () => {
+    vi.spyOn(api, 'createIssue').mockRejectedValue(refusal())
+    await write()
+    await click('Create issue')
+    expect(said()).toContain('not one of your uploads')
+    expect(host.querySelector('.draft-gone')).toBeNull()
+  })
+
+  it('says the file is gone, not what the server said, when the dialog closed before the answer', async () => {
+    let refuse!: (e: unknown) => void
+    vi.spyOn(api, 'createIssue').mockImplementation(() => new Promise((_, no) => (refuse = no)))
+    await write()
+    await click('Create issue')
+    await close()
+    vi.mocked(api.fileGone).mockResolvedValue(true)
+    await act(async () => refuse(refusal()))
+    expect(said()).toContain('plan.pdf is no longer on the server')
+    expect(said()).not.toContain('not one of your uploads')
+    expect(newIssueDraft().read()).toMatchObject({ title: 'With a file' })
   })
 })
 
