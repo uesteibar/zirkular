@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { Workspace } from '../api'
+import { SERVER_UNREACHABLE, type Workspace } from '../api'
 import { inDesktopApp } from '../push/desktop'
 import { useReplica } from '../replica/store'
 import { Icon } from '../ui/icons'
@@ -13,11 +13,13 @@ import { inColumn, useWorkspaces } from './workspaces'
 
 /**
  * What stays on screen while the workspace inside it changes: the bar across the top and the column of workspaces.
- * A workspace that cannot load shows only that. On a phone neither of them shows.
+ * A workspace that cannot load shows only that. One that is only out of reach keeps the column, the way back to
+ * a workspace that is kept here. On a phone neither of them shows.
  */
 export function Frame({ workspace, children }: { workspace: Workspace; children: ReactNode }) {
   const failed = useReplica((s) => s.phase === 'failed')
-  const column = useWorkspaces((s) => inColumn(s.list)) && !failed
+  const outOfReach = useReplica((s) => s.error === SERVER_UNREACHABLE)
+  const column = useWorkspaces((s) => inColumn(s.list)) && (!failed || outOfReach)
   return (
     <div className={'frame' + (column ? ' with-column' : '')}>
       {!failed && <Bar name={workspace.name} />}

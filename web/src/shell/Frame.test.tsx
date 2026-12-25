@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Workspace } from '../api'
+import { SERVER_UNREACHABLE, type Workspace } from '../api'
 import { useReplica } from '../replica/store'
 import { closeMenu, useMenu } from '../ui/menu'
 import { useUi } from '../ui/state'
@@ -75,6 +75,13 @@ describe('the column of workspaces', () => {
     expect(column()).toBeNull()
     expect(host.querySelector('.bar')).toBeNull()
     expect(host.textContent).toContain('The page')
+  })
+
+  it('stays when the next one cannot be read for want of the server, so there is a way back', () => {
+    draw([home, lab])
+    act(() => useReplica.setState({ phase: 'failed', error: SERVER_UNREACHABLE }))
+    expect(column()).not.toBeNull()
+    act(() => useReplica.setState({ error: null }))
   })
 
   it('says how much is new in the others, and nothing about the one on screen', () => {

@@ -1,6 +1,8 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react'
 import { Outlet, useLocation } from 'react-router'
+import { SERVER_UNREACHABLE } from '../api'
 import { useReplica } from '../replica/store'
+import { Unreachable } from '../screens/Unreachable'
 import { ContextMenuHost } from '../ctxmenu/ContextMenu'
 import { closeDuePicker, DuePickerHost } from '../ui/DueDatePicker'
 import { closeRepeat, RepeatPickerHost } from '../ui/RepeatPicker'
@@ -117,6 +119,7 @@ export function Shell() {
 
 function Failed() {
   const error = useReplica((s) => s.error)
+  if (error === SERVER_UNREACHABLE) return <Unreachable />
   return (
     <main className="auth">
       <section className="auth-card">

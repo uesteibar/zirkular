@@ -7,6 +7,7 @@ import { keepPictures } from './push/pictures'
 import { useSession } from './session'
 import { Invite } from './screens/Invite'
 import { SignIn, Signup } from './screens/Signup'
+import { Unreachable } from './screens/Unreachable'
 import { outside, path } from './shell/routes'
 import { WorkspaceGate } from './shell/WorkspaceGate'
 import { AllProjects } from './views/AllProjects'
@@ -36,6 +37,8 @@ export function App() {
     if (status === 'signed-out') endDesktopNotifications()
   }, [status])
   if (status === 'loading') return null
+  // Never the sign-in form: nobody has said the session is over.
+  if (status === 'unreachable') return <Unreachable />
   return (
     <BrowserRouter>
       <NavigatorBridge />
