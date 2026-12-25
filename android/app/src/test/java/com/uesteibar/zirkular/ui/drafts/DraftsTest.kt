@@ -37,20 +37,10 @@ class DraftsTest {
     }
 
     @Test
-    fun `a failed comment is put back before words that merely contain it`() {
-        val failed = SavedComment("c", "ok")
-        val cases = mapOf(
-            "" to "ok",
-            "ok" to "ok",
-            "ok\n\nand more" to "ok\n\nand more",
-            "ok, thanks, will look" to "ok\n\nok, thanks, will look",
-            "looks ok" to "ok\n\nlooks ok",
-        )
-        cases.forEach { (there, expected) ->
-            val box = box().apply { editor.load(there) }
-            box.putBack(failed)
-            assertEquals("box held '$there'", expected, box.editor.markdown)
-        }
+    fun `a failed comment comes back even before words that say the same`() {
+        val box = box().apply { editor.load("ok") }
+        box.putBack(SavedComment("c", "ok"))
+        assertEquals("ok\n\nok", box.editor.markdown)
     }
 
     private fun filled() = box().apply {
@@ -253,16 +243,77 @@ class DraftsTest {
     }
 
     @Test
-    fun `text already in the box is not put in twice`() {
-        val box = filled()
-        box.putBack(filled().snapshot())
-        assertEquals(TEXT, box.editor.markdown)
-    }
-
-    @Test
     fun `text too long for the saved state is left out rather than crash the app`() {
         val box = box().apply { editor.load("x".repeat(MAX_SAVED_CHARS + 1)) }
         assertNull(box.save())
+    }
+
+    /** Sends "one" and "two", each with a file, and fails "one" while the page shows. */
+    private fun CommentBox.oneFailedTwoOnItsWay(): SavedComment {
+        val (one, two) = listOf("one" to "f1", "two" to "f2").map { (text, file) ->
+            editor.uploaded[file] = FILE.copy(id = file)
+            held = setOf(file)
+            send(text)
+        }
+        sent(one, ok = false) {}
+        return two
+    }
+
+    private fun assertBar(box: CommentBox, text: String, vararg files: String) {
+        assertEquals(text, box.editor.markdown)
+        assertEquals(files.toSet(), box.held)
+        assertEquals(files.toSet(), box.editor.uploaded.keys.toSet())
+    }
+
+    /** Another page is opened (the state is saved), the send of "two" ends, and Back restores the page. */
+    private fun backAfterTwoEnded(ok: Boolean, typed: String?): CommentBox {
+        val unsent = UnsentComments()
+        val box = box()
+        val two = box.oneFailedTwoOnItsWay()
+        typed?.let { box.editor.load("${box.editor.markdown}\n\n$it") }
+        val saved = box.save()
+        box.left = true
+        box.sent(two, ok) { unsent.keep("k", it) }
+        return box().apply {
+            restore(saved)
+            unsent.take("k")?.let(::putBack)
+        }
+    }
+
+    @Test
+    fun `comments that failed on either side of leaving the page come back once`() {
+        assertBar(backAfterTwoEnded(ok = false, typed = null), "one\n\ntwo", "f1", "f2")
+        assertBar(backAfterTwoEnded(ok = false, typed = "typed"), "one\n\ntwo\n\ntyped", "f1", "f2")
+    }
+
+    @Test
+    fun `a comment sent after its page was left is not in the page it goes back to`() {
+        assertBar(backAfterTwoEnded(ok = true, typed = null), "one", "f1")
+        assertBar(backAfterTwoEnded(ok = true, typed = "typed"), "one\n\ntyped", "f1")
+    }
+
+    @Test
+    fun `after the process died, a comment on its way comes back after one sent before it`() {
+        val box = box()
+        val two = box.oneFailedTwoOnItsWay()
+        box.editor.load("one\n\ntyped")
+        val saved = box.save()
+        assertBar(box().apply { restore(saved) }, "one\n\ntwo\n\ntyped", "f1", "f2")
+        box.sent(two, ok = true) {}
+        assertBar(box().apply { restore(saved) }, "one\n\ntyped", "f1")
+    }
+
+    @Test
+    fun `failed comments sent from a newer page do not come back in the older one`() {
+        val unsent = UnsentComments()
+        val box = box()
+        val two = box.oneFailedTwoOnItsWay()
+        val saved = box.save()
+        box.left = true
+        box.sent(two, ok = false) { unsent.keep("k", it) }
+        val newer = box().apply { putBack(unsent.take("k")!!) }
+        newer.sent(newer.sending(), ok = true) {}
+        assertBar(box().apply { restore(saved) }, "")
     }
 
     @Test
