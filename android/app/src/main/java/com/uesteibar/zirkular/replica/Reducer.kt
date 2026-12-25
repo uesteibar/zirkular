@@ -384,7 +384,7 @@ private fun issueDeleted(s: Replica, e: LogEvent): Replica {
 
 /** What an issue's delete took, as `issue.restored` and `project.restored` carry it back. The rows' own `seq` is not read. */
 @Serializable
-private data class IssueSlice(
+internal data class IssueSlice(
     val issue: Issue,
     val comments: List<Comment> = emptyList(),
     val requests: List<AgentRequest> = emptyList(),
@@ -395,7 +395,7 @@ private data class IssueSlice(
 )
 
 @Serializable
-private data class ProjectRestored(val project: Project, val epics: List<Epic> = emptyList(), val issues: List<IssueSlice> = emptyList())
+internal data class ProjectRestored(val project: Project, val epics: List<Epic> = emptyList(), val issues: List<IssueSlice> = emptyList())
 
 /** The issue comes back with its requests, links, mentions, files and comments. */
 private fun issueRestored(s: Replica, slice: IssueSlice): Replica {
@@ -478,13 +478,12 @@ private fun takenByComment(files: Map<String, IssueFile>, comment: String, ids: 
     return next
 }
 
-/** A file comes (added, restored) or goes (removed). The event is in the issue's history either way. */
+/** A file comes (added, restored) or goes (removed). The issue is touched, and has it in its history, either way. */
 private fun onFile(s: Replica, e: LogEvent): Replica {
-    val key = e.issueKey
-    if (key == null || key !in s.issues) return s
+    val issue = s.issues[e.issueKey] ?: return s
     val file = toFile(ZkJson.decodeFromJsonElement(IssueFile.serializer(), e.fields))
     val files = if (e.kind == Kind.FILE_REMOVED) s.files - file.id else s.files + (file.id to file)
-    return withHistory(s.copy(files = files), key, e)
+    return withHistory(s.copy(files = files, issues = s.issues + (issue.key to issue.copy(updatedAt = e.at))), issue.key, e)
 }
 
 /** As the server matches label names. */
