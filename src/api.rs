@@ -120,14 +120,6 @@ fn changed(
     Json(json!({ name: value, "events": places.all(events) }))
 }
 
-/// Reorders are quiet (law 5): they stay in the log but not in a move's result.
-fn without_reorders(events: Vec<Event>) -> Vec<Event> {
-    events
-        .into_iter()
-        .filter(|e| e.kind != crate::events::ISSUE_RANKED)
-        .collect()
-}
-
 /// What an answer adds when the text just written, `now` over `before`, names a
 /// member as `@Name`: the form that would have told them. Only members who can
 /// be mentioned there, as the writer sees them, and never the writer.
@@ -1073,7 +1065,6 @@ async fn move_issue(
         .await?;
     let issue = read_issue(&state, &me, &key).await?;
     let places = state.places().await?;
-    let events = without_reorders(events);
     Ok(changed(&places, "issue", places.of(&issue), &events))
 }
 

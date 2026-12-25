@@ -145,6 +145,11 @@ impl Client {
     }
 }
 
+fn kinds(body: &Value) -> Vec<&str> {
+    let events = body["events"].as_array().unwrap();
+    events.iter().map(|e| e["kind"].as_str().unwrap()).collect()
+}
+
 fn error_code(body: &Value) -> &str {
     body["error"]["code"].as_str().unwrap_or_default()
 }
@@ -347,13 +352,7 @@ async fn creating_and_updating_an_issue_reports_the_events_it_wrote() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["issue"]["title"], "Fixed");
-    let kinds: Vec<_> = body["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["kind"].as_str().unwrap())
-        .collect();
-    assert_eq!(kinds, vec!["issue.updated", "issue.ranked"]);
+    assert_eq!(kinds(&body), ["issue.updated", "issue.ranked"]);
     assert_eq!(
         body["events"][0]["payload"]["title"],
         json!({"from": "Fix it", "to": "Fixed"})
@@ -537,6 +536,36 @@ async fn moving_an_issue_between_two_others_shows_in_the_issue_list() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// A client waits for the last event of an answer before it lets go of its own copy: the answer
+/// of a move names the event that gives the place.
+#[tokio::test]
+async fn the_answer_of_a_move_has_the_event_that_gives_the_place() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    let last = c.issue(&project, "Last", "todo").await;
+    let first = c.issue(&project, "First", "todo").await;
+
+    let (_, reordered) = c
+        .post(
+            &format!("/api/issues/{last}/move"),
+            json!({"before": first}),
+        )
+        .await;
+    assert_eq!(kinds(&reordered), ["issue.ranked"]);
+    assert_eq!(
+        reordered["events"][0]["payload"]["rank"],
+        reordered["issue"]["rank"]
+    );
+
+    let (_, started) = c
+        .post(
+            &format!("/api/issues/{last}/move"),
+            json!({"status": "in_progress"}),
+        )
+        .await;
+    assert_eq!(kinds(&started), ["issue.updated", "issue.ranked"]);
+}
+
 #[tokio::test]
 async fn waiting_takes_a_note_that_becomes_a_comment_and_is_never_ready_to_start() {
     let c = Client::app();
@@ -575,13 +604,10 @@ async fn waiting_takes_a_note_that_becomes_a_comment_and_is_never_ready_to_start
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["issue"]["status"], "waiting");
-    let kinds: Vec<&str> = body["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["kind"].as_str().unwrap())
-        .collect();
-    assert_eq!(kinds, ["issue.updated", "comment.created"]);
+    assert_eq!(
+        kinds(&body),
+        ["issue.updated", "issue.ranked", "comment.created"]
+    );
     let (_, body) = c.get(&format!("/api/issues/{blocked}")).await;
     assert_eq!(body["comments"].as_array().unwrap().len(), 1);
     assert_eq!(body["comments"][0]["body"], "the staging deploy, from ops");
@@ -1613,28 +1639,6 @@ async fn patch_accepts_assignee_as_an_alias_of_assignee_id() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn a_move_result_leaves_out_the_reorder_event() {
-    let c = Client::app();
-    let project = c.project("ZIR").await;
-    c.post(
-        "/api/issues",
-        json!({"project_id": project, "title": "T", "status": "todo"}),
-    )
-    .await;
-    let (status, body) = c
-        .post("/api/issues/ZIR-1/move", json!({"status": "in_progress"}))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let kinds: Vec<_> = body["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["kind"].as_str().unwrap())
-        .collect();
-    assert_eq!(kinds, vec!["issue.updated"]);
 }
 
 #[tokio::test]
