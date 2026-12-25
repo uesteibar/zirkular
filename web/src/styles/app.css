@@ -135,8 +135,9 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .r-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:8px;min-width:0}
 .r-title > span:first-child{overflow:hidden;text-overflow:ellipsis}
 .r-meta{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}
-.r-meta .chip{flex:0 1 auto;min-width:0;overflow:hidden}
-.r-meta .chip.add-chip{flex:none}
+/* ZIR-295: each chip gets an equal share, capped at its own text, so a long label gives way before a short one. */
+.r-meta .chip{flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden}
+.r-meta .chip.add-chip{flex:none;max-width:none}
 .time{font-size:var(--fs-sm);color:var(--t3);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:1px solid var(--line2);border-radius:13px;font-size:var(--fs-sm);color:var(--t2);white-space:nowrap;background:#fff}
 .chip .i{width:14px;height:14px;color:var(--t3)}
@@ -1285,7 +1286,15 @@ button.group-fold:focus-visible{outline:2px solid #8e8e98;outline-offset:2px}
 /* A long epic name or label ends in an ellipsis in its chip instead of being cut. */
 .chip > span:not(.dot,.av){min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* ZIR-157: a card's meta row caps a chip at the row's width so it never spills past the card. */
-.k-meta .chip{max-width:100%;min-width:0;overflow:hidden}
+.k-meta .chip,.props .labels .chip{max-width:100%;min-width:0;overflow:hidden}
+/* ZIR-295: no overflow here, a phone's chip has its hit area outside its box. */
+.mprops .chip,.chip.fchip{max-width:100%;min-width:0}
+.chip > .dot,.chip > .i,.fchip-k{flex:none}
+/* ZIR-295: an issue key is never cut; the names around it give way. */
+.crumb .key{flex:none}
+.crumb > a:not(.crumb-proj){min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* ZIR-295: where somebody's words are read, a word or link longer than its box breaks inside it. */
+.card,.ag-row,.rq-d,.rq-viewer,.banner,.k-title,.ib-l2,.r-text{overflow-wrap:anywhere}
 
 /* While its menu is open a control stays pressed, and the row or card a context menu came from stays lit. */
 button.chip[data-menu-open]{background:var(--hover);border-color:#cfcfd5}
@@ -1315,6 +1324,10 @@ button.chip[data-menu-open]{background:var(--hover);border-color:#cfcfd5}
 #list > .lane-h{height:36px;margin:16px 10px 4px;padding:0 6px 0 0;border-top:0;align-items:center}
 #list > .lane-h:first-of-type{margin-top:4px}
 #list > .lane-h .lane-bar,#list > .lane-h .lane-in{position:static;margin-left:0}
+/* ZIR-295: a long name ends in an ellipsis, the count and the add button stay. */
+#list > .lane-h .lane-bar,#list > .lane-h .lane-in,#list > .lane-h .lane-in > span{min-width:0}
+#list > .lane-h .lane-in > span:not(.n,.av){overflow:hidden;text-overflow:ellipsis}
+#list > .lane-h .lane-in > :is(.i,.av,.n),#list > .lane-h .lane-add{flex:none}
 @media (max-width:760px){#list > .lane-h{margin-left:8px;margin-right:8px}}
 .lane-add{position:relative}
 @media (hover:none) and (pointer:coarse){.lane-add{opacity:1;width:34px;height:34px}.lane-add::after{content:'';position:absolute;inset:-5px}}
