@@ -1,4 +1,4 @@
-import { api, ApiError, isUnreachable, OFFLINE_CLAUSE, type IssuePatch, type Written } from '../api'
+import { api, ApiError, isUnreachable, OFFLINE_CLAUSE, type IssuePatch, type MoveBody, type Written } from '../api'
 import { useSession } from '../session'
 import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { startAction, type Action } from '../shell/action'
@@ -9,10 +9,11 @@ import { alreadyGone, deletedBy, type Answer, type Delivered } from './settle'
 import { standingHandler } from './standing'
 import { COMPLEXITY_LABEL, projectIssues } from './select'
 import { planMove, type Drop } from './move'
+import { placeOf, topRanks, wayBack, type Place } from './place'
 import { answerToUndo, askWaitingNote, entersWaiting } from './waiting'
 import { KIND, labelsAfter, type IssueSlice } from './reducer'
 import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
-import type { AgentAccess, AnswerDraft, Complexity, Issue, Replica, Status } from './types'
+import type { AgentAccess, AnswerDraft, Complexity, Issue, LogEvent, Replica, Status } from './types'
 import { ASKER_GONE, agentAccess, agentPickMessage, lostWork as lostWorkOf, planAgentPick } from './agentAccess'
 import type { NewIssue } from '../api'
 import { dueLabel, dueOf, dueWrite, localMoment, sameDue, type Due } from '../ui/dueDate'
@@ -70,26 +71,77 @@ function askForNote(key: string, send: (note: string) => Promise<boolean>): fals
 }
 
 /** After a move into Waiting: Undo is a real move back to where it was. The comment stays. */
-function offerBack(key: string, from: Status) {
-  showToast(`${key} moved to Waiting`, 'check', () => void updateIssue(key, { status: from }))
+function offerBack(key: string, from: Place) {
+  showToast(`${key} moved to Waiting`, 'check', () => void putBack(key, from))
 }
 
-/** The Undo of a status change. Back into Waiting it asks for no note. */
-export const undoStatus = (key: string, status: Status) => updateIssue(key, { status }, null, true)
+/** Where an issue stands now, for the Undo of what is about to move it. */
+export function standing(key: string): Place | null {
+  const issue = view().issues[key]
+  return issue ? placeOf(view(), issue) : null
+}
 
-export async function updateIssue(key: string, p: IssuePatch, dueAt: number | null = null, undoing = false): Promise<boolean> {
+/** What a status change shows: the fields that change, and the place in the new column. */
+const arrival = (key: string, changes: ReturnType<typeof delta>, rank: string | null): LogEvent[] => [
+  localEvent(me(), KIND.issueUpdated, key, changes),
+  localEvent(me(), KIND.issueRanked, key, { rank }),
+]
+
+/** What shows when issues go to one status together: each on top of the one before it. */
+export function arrivals(issues: Issue[], to: Status): LogEvent[] {
+  const ranks = topRanks(view(), issues, to)
+  return issues.flatMap((i, n) => arrival(i.key, delta(i, { status: to }), ranks[n]!))
+}
+
+/**
+ * The Undo of a status change: the old status, beside the card it stood next to if one of the two is still there. Back
+ * into Waiting it asks for no note. `also`: what else the change did and goes back with it.
+ */
+export async function putBack(key: string, place: Place, also?: { patch: IssuePatch; events: LogEvent[] }): Promise<boolean> {
+  const issue = view().issues[key]
+  if (!issue) return false
+  if (issue.status === place.status) return !also || commit(also.events, () => api.updateIssue(key, also.patch))
+  if (refusedAsOwned(issue, place.status)) return false
+  if (statusGate.current?.(key, place.status)) return false
+  const { move, rank } = planMove(view(), key, wayBack(view(), issue, place))!
+  const { status, ...beside } = move!
+  const local = [...arrival(key, delta(issue, { status }), rank), ...(also?.events ?? [])]
+  const onTop = () => api.updateIssue(key, { status, ...also?.patch })
+  const send = Object.keys(beside).length ? () => moveThen(key, move!, also?.patch, onTop) : onTop
+  return commit(local, () => answerToUndo(key, status, send()), false, { names: Object.values(beside) })
+}
+
+const NO_SUCH_PLACE = 422
+
+/** One `move`, then the patch of what a move does not say. `unplaced`: what to send when the neighbour has just left. */
+async function moveThen(key: string, move: MoveBody, patch?: IssuePatch | null, unplaced?: () => Promise<Written>): Promise<Written> {
+  const slug = currentWorkspace()
+  let moved: Written
+  try {
+    moved = await api.moveIssue(key, move)
+  } catch (e) {
+    if (unplaced && e instanceof ApiError && e.status === NO_SUCH_PLACE) return inWorkspace(slug, unplaced)
+    throw e
+  }
+  if (!patch) return moved
+  const patched = await inWorkspace(slug, () => api.updateIssue(key, patch))
+  return { ...patched, events: [...moved.events, ...patched.events] }
+}
+
+export async function updateIssue(key: string, p: IssuePatch, dueAt: number | null = null): Promise<boolean> {
   const issue = view().issues[key]
   if (!issue) return false
   if (refusedAsOwned(issue, p.status)) return false
   if (p.status && statusGate.current?.(key, p.status)) return false
-  if (!undoing && p.note === undefined && entersWaiting(issue, p.status)) return askForNote(key, (note) => updateIssue(key, { ...p, note }))
+  if (p.note === undefined && entersWaiting(issue, p.status)) return askForNote(key, (note) => updateIssue(key, { ...p, note }))
   const d = delta(issue, p, dueAt)
   // Only what really changes goes out, like the server's own no-op rule.
   for (const f of Object.keys(d)) if (JSON.stringify(d[f]!.from) === JSON.stringify(d[f]!.to)) delete d[f]
   if (!Object.keys(d).length) return true
-  const send = () => api.updateIssue(key, p)
-  const ok = await commit([localEvent(me(), KIND.issueUpdated, key, d)], undoing ? () => answerToUndo(key, p.status, send()) : send)
-  if (ok && p.note !== undefined) offerBack(key, issue.status)
+  const place = placeOf(view(), issue)
+  const local = d.status ? arrival(key, d, topRanks(view(), [issue], p.status!)[0]!) : [localEvent(me(), KIND.issueUpdated, key, d)]
+  const ok = await commit(local, () => api.updateIssue(key, p))
+  if (ok && p.note !== undefined) offerBack(key, place)
   const to = p.assignee_id && view().members[p.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
   return ok
@@ -424,15 +476,11 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
   const changes = delta(issue, { ...plan.patch, ...(plan.move?.status ? { status: plan.move.status } : {}) })
   if (Object.keys(changes).length) local.push(localEvent(me(), KIND.issueUpdated, key, changes))
   if (plan.move && plan.rank !== null) local.push(localEvent(me(), KIND.issueRanked, key, { rank: plan.rank }))
-  const slug = currentWorkspace()
-  const send = async () => {
-    const moved = plan.move ? await api.moveIssue(key, note === undefined ? plan.move : { ...plan.move, note }) : null
-    if (!plan.patch) return moved!
-    const patched = await inWorkspace(slug, () => api.updateIssue(key, plan.patch!))
-    return { ...patched, events: [...(moved?.events ?? []), ...patched.events] }
-  }
+  const place = placeOf(view(), issue)
+  const { move, patch } = plan
+  const send = () => (move ? moveThen(key, note === undefined ? move : { ...move, note }, patch) : api.updateIssue(key, patch!))
   const ok = await commit(local, send, false, { names: [plan.move?.before, plan.move?.after] })
-  if (ok && note !== undefined) offerBack(key, issue.status)
+  if (ok && note !== undefined) offerBack(key, place)
   const to = plan.patch?.assignee_id && view().members[plan.patch.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
   return ok

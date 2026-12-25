@@ -32,6 +32,9 @@ export function retire(overlays: Overlay[], gone: Overlay): Overlay[] {
   return gone.own.length ? rest.map((o) => ({ ...o, taken: [...o.taken, ...gone.own] })) : rest
 }
 
+/** A delete, a restore and a reorder leave no line in the history of an issue. */
+const inHistory = (e: LogEvent) => !removalOf(e.kind) && e.kind !== KIND.issueRanked
+
 /** The local events the screen still has to add to `base`. */
 export function uncovered(base: Replica, overlays: Overlay[]): LogEvent[] {
   const answered = new Set(overlays.flatMap((o) => o.own))
@@ -42,7 +45,7 @@ export function uncovered(base: Replica, overlays: Overlay[]): LogEvent[] {
     if (since === null) return o.events
     const mayBeOwn = o.own.length ? (seq: number) => o.own.includes(seq) : (seq: number) => !answered.has(seq) && !o.taken.includes(seq)
     return o.events.flatMap((local) => {
-      const real = (removalOf(local.kind) ? o.seen : (base.history[local.issue_key ?? ''] ?? [])).filter(
+      const real = (inHistory(local) ? (base.history[local.issue_key ?? ''] ?? []) : o.seen).filter(
         (e) => e.seq !== LOCAL_SEQ && e.seq > since && mayBeOwn(e.seq) && e.kind === local.kind && e.actor === local.actor,
       )
       return left(local, real, used)

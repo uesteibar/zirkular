@@ -1,5 +1,5 @@
 import type { IssuePatch, MoveBody } from '../api'
-import { byRank } from './select'
+import { columnOf } from './place'
 import { rankFor, slotRange, type Placement } from './rank'
 import type { Issue, Replica, Status } from './types'
 
@@ -32,9 +32,7 @@ export function planMove(r: Replica, key: string, drop: Drop): MovePlan | null {
   const issue = r.issues[key]
   if (!issue || !staysInProject(issue, drop.project)) return null
   const statusChanged = drop.status !== issue.status
-  const column = Object.values(r.issues)
-    .filter((i) => i.project_id === issue.project_id && i.status === drop.status && i.key !== key)
-    .sort(byRank)
+  const column = columnOf(r, issue.project_id, drop.status).filter((i) => i.key !== key)
   const placement: Placement = {}
   if (drop.before !== undefined) placement.before = drop.before
   if (drop.after !== undefined) placement.after = drop.after

@@ -62,6 +62,19 @@ const markDone = () => act(async () => host.querySelector<HTMLButtonElement>('.d
 const undo = () => act(async () => useToast.getState().toast!.undo!())
 
 describe('the circle of a Waiting issue in the Daily layout', () => {
+  it('Undo puts it back in its place in the column, not on top of it', async () => {
+    const above = { ...waiting, seq: 2, issue_key: 'ACME-2', payload: { ...waiting.payload, number: 2, rank: 'K' } }
+    const base = applyEvents(EMPTY_REPLICA, [waiting, above])
+    useReplica.setState({ base, view: base })
+    vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [{ ...done, seq: 3 }] })
+    const move = vi.spyOn(api, 'moveIssue').mockResolvedValue({ events: [{ ...done, seq: 4 }] })
+    await markDone()
+
+    await undo()
+
+    expect(move).toHaveBeenLastCalledWith('ACME-1', { status: 'waiting', after: 'ACME-2' })
+  })
+
   it('marks it done, and Undo puts it back with no note asked or sent', async () => {
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
     await markDone()

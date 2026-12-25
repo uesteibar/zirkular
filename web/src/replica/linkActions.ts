@@ -1,15 +1,15 @@
 import { create } from 'zustand'
-import { api, type IssuePatch, type LinkRelation } from '../api'
+import { api, type LinkRelation } from '../api'
 import { useSession } from '../session'
 import { startAction } from '../shell/action'
 import { showToast } from '../ui/toast'
-import { createIssue, statusGate, undoStatus, patchLeft } from './actions'
-import { answerToUndo } from './waiting'
+import { arrivals, createIssue, patchLeft, putBack, standing, statusGate } from './actions'
 import { lockOwner } from './ownership'
 import { KIND } from './reducer'
 import { closePlan, isFinished, linkProblem, LINK } from './relations'
+import { byRank } from './select'
 import { commit, localEvent, useReplica } from './store'
-import type { IssueLink, LinkKind, LogEvent, Status } from './types'
+import type { Issue, IssueLink, LinkKind, Status } from './types'
 
 /** A sub-issue is planned work, not parked work: it starts in Todo. */
 export const NEW_SUB_STATUS: Status = 'todo'
@@ -26,7 +26,6 @@ const RELATION: Record<LinkKind, LinkRelation> = {
 }
 
 const linkEvent = (kind: string, l: IssueLink) => localEvent(me(), kind, l.from, { kind: l.kind, from: l.from, to: l.to })
-const statusEvent = (key: string, from: Status, to: Status) => localEvent(me(), KIND.issueUpdated, key, { status: { from, to } })
 const ref = (l: IssueLink) => ({ relation: RELATION[l.kind], key: l.to })
 
 /** Link two issues. Says why when it cannot be done and sends nothing. */
@@ -87,22 +86,20 @@ export async function markDuplicate(dup: string, canonical: string): Promise<voi
   const link: IssueLink = { kind: LINK.duplicateOf, from: dup, to: canonical }
   const owner = lockOwner(view(), issue, me())
   const cancels = !owner && !isFinished(issue.status)
-  const local: LogEvent[] = [linkEvent(KIND.issueLinked, link)]
-  if (cancels) local.push(statusEvent(dup, issue.status, 'canceled'))
+  const place = standing(dup)!
+  const local = [linkEvent(KIND.issueLinked, link), ...(cancels ? arrivals([issue], 'canceled') : [])]
   if (!(await commit(local, () => api.updateIssue(dup, { add_links: [ref(link)] })))) return
-  const undo = (patch: IssuePatch, events: LogEvent[]) => () => void commit(events, () => answerToUndo(dup, patch.status, api.updateIssue(dup, patch)))
-  if (owner) {
-    const stays = `${dup} is assigned to ${owner.short}, so it stays open. Linked as a duplicate of ${canonical}.`
-    return showToast(stays, 'link', undo({ remove_links: [ref(link)] }, [linkEvent(KIND.issueUnlinked, link)]))
+  const unlink = () => ({ patch: { remove_links: [ref(link)] }, events: [linkEvent(KIND.issueUnlinked, link)] })
+  if (cancels) {
+    return showToast(`${dup} is a duplicate of ${canonical} and was canceled`, 'check', () => void putBack(dup, place, unlink()))
   }
-  if (!cancels) {
-    return showToast(`${dup} linked as a duplicate of ${canonical}`, 'link', undo({ remove_links: [ref(link)] }, [linkEvent(KIND.issueUnlinked, link)]))
-  }
-  showToast(
-    `${dup} is a duplicate of ${canonical} and was canceled`,
-    'check',
-    undo({ status: issue.status, remove_links: [ref(link)] }, [linkEvent(KIND.issueUnlinked, link), statusEvent(dup, 'canceled', issue.status)]),
-  )
+  const linked = owner
+    ? `${dup} is assigned to ${owner.short}, so it stays open. Linked as a duplicate of ${canonical}.`
+    : `${dup} linked as a duplicate of ${canonical}`
+  showToast(linked, 'link', () => {
+    const { patch, events } = unlink()
+    void commit(events, () => api.updateIssue(dup, patch))
+  })
 }
 
 // --- closing a parent --------------------------------------------------------------------
@@ -140,10 +137,13 @@ export function installCloseGate() {
 /** The parent and its closable sub-issues close in one request; Undo puts each back where it was. */
 export async function confirmClose(ask: CloseAsk): Promise<void> {
   dismissCloseAsk()
-  const r = view()
-  const keys = [ask.key, ...ask.close]
-  const before = new Map(keys.map((k) => [k, r.issues[k]?.status] as const))
-  const local = keys.filter((k) => before.get(k)).map((k) => statusEvent(k, before.get(k)!, ask.status))
+  const { issues } = view()
+  const present = (keys: string[]) => keys.map((k) => issues[k]).filter((i): i is Issue => !!i)
+  // The server ranks the sub-issues by number and the parent last, so the parent ends on top.
+  const closing = [...present(ask.close).sort((a, b) => a.number - b.number), ...present([ask.key])]
+  // From the top of the column down: a card goes back under the one above it, which is there by then.
+  const places = [...closing].sort(byRank).map((i) => [i.key, standing(i.key)!] as const)
+  const local = arrivals(closing, ask.status)
   const ok = await commit(local, () => api.updateIssue(ask.key, { status: ask.status, close_sub_issues: true }))
   if (!ok) return
   const parts = [
@@ -152,7 +152,7 @@ export async function confirmClose(ask: CloseAsk): Promise<void> {
   ].filter(Boolean)
   const outcome = ask.status === 'canceled' ? 'canceled' : 'marked Done'
   showToast([`${ask.key} ${outcome}`, ...parts].join('. ') + '.', 'check', () => {
-    for (const [k, status] of before) if (status) void undoStatus(k, status)
+    for (const [k, place] of places) void putBack(k, place)
   })
 }
 

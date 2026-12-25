@@ -210,16 +210,17 @@ describe('closing a parent', () => {
 
   it('Undo puts a Waiting parent and Waiting sub-issues back with no note asked or sent', async () => {
     const send = await closed()
+    const move = vi.spyOn(api, 'moveIssue').mockResolvedValue(written as never)
     useToast.getState().toast!.undo!()
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(move).toHaveBeenCalledWith('ZIR-2', { status: 'waiting', after: 'ZIR-1' }))
     expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'waiting' })
-    expect(send).toHaveBeenCalledWith('ZIR-2', { status: 'waiting' })
     expect(useWaitingAsk.getState().ask).toBeNull()
   })
 
   it('says which issue a refused Undo could not put back in Waiting', async () => {
     const send = await closed()
-    send.mockImplementation((key) => (key === 'ZIR-2' ? Promise.reject(needsNote) : Promise.resolve(written)))
+    send.mockResolvedValue(written)
+    vi.spyOn(api, 'moveIssue').mockRejectedValue(needsNote)
     useToast.getState().toast!.undo!()
     await vi.waitFor(() => expect(useToast.getState().toast?.message).toBe(plain('ZIR-2')))
   })
