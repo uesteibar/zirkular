@@ -8,7 +8,9 @@ use super::tracker::{delta, named_project};
 use super::workspaces::{only_an_owner, owners};
 use super::{Decision, Who};
 use crate::error::{Error, Result};
-use crate::events::{self, Change, IssueUpdated, LabelCreated, ProjectTransferred, ProjectUpdated};
+use crate::events::{
+    self, Change, IssueUpdated, LabelCreated, ProjectDeleted, ProjectTransferred, ProjectUpdated,
+};
 use crate::model::{sorted_labels, Membership, NewEvent, Project};
 use crate::store::{IssueFilter, Tx};
 use crate::workspace;
@@ -84,7 +86,7 @@ pub(super) fn clear(tx: &mut dyn Tx, who: &Who, now: i64, decision: &mut Decisio
 
 /// A key that is, or was, another project's where this one goes keeps it out
 /// (law 11), unless that is a personal project that never had an issue: it
-/// takes another key.
+/// takes another key, or has none to give up when the server deleted it.
 fn make_way(tx: &mut dyn Tx, who: &Who, now: i64, there: &Project) -> Result<Vec<NewEvent>> {
     let (to, key) = (&there.workspace_id, &there.key);
     let mut empty = vec![];
@@ -103,6 +105,7 @@ fn make_way(tx: &mut dyn Tx, who: &Who, now: i64, there: &Project) -> Result<Vec
                 1 => empty.push((id, owner)),
                 _ => filled = true,
             },
+            None if deleted_unused(tx, &id)? => {}
             _ => other = true,
         }
     }
@@ -142,6 +145,18 @@ fn make_way(tx: &mut dyn Tx, who: &Who, now: i64, there: &Project) -> Result<Vec
         events.push(updated.in_workspace(to));
     }
     Ok(events)
+}
+
+/// Whether `id` is an agent's personal project that the server deleted before
+/// it ever had an issue, so its key named none (law 15).
+fn deleted_unused(tx: &mut dyn Tx, id: &str) -> Result<bool> {
+    for event in tx.events_of_kinds_since(&[events::PROJECT_DELETED], 0)? {
+        let deleted: ProjectDeleted = serde_json::from_value(event.payload)?;
+        if deleted.id == id {
+            return Ok(deleted.never_used);
+        }
+    }
+    Ok(false)
 }
 
 /// Agents that lose the project are told so; what they or anyone else who
@@ -827,14 +842,16 @@ mod tests {
         payload_id(&team.run(&team.human(), command, T0).unwrap()[0])
     }
 
-    /// The agent "Acme PDE" comes in to "Acme".
-    fn acme_agent(team: &Team) -> String {
-        let command = Command::JoinAgent {
-            name: "Acme PDE".into(),
-            avatar: "orbit".into(),
-            avatar_image: None,
+    /// The human "Acme Ode" signs up into "Acme".
+    fn acme_person(team: &Team) -> String {
+        let command = Command::JoinHuman {
+            name: "Acme Ode".into(),
+            email: "acme@example.com".into(),
+            role: None,
+            password_hash: "hash".into(),
         };
-        payload_id(&team.run_in(&team.human(), ACME, command, T0).unwrap()[0])
+        let written = team.run_in(&Actor::System, ACME, command, T0);
+        payload_id(&written.unwrap()[0])
     }
 
     fn personal(team: &Team, workspace: &str, member: &str) -> Project {
@@ -850,18 +867,18 @@ mod tests {
     }
 
     /// As in a log written before a new personal project stepped aside: the
-    /// agent's has the key the shared project has in "Zirkular".
+    /// person's has the key the shared project has in "Zirkular".
     fn in_the_way(team: &Team) -> (String, String, String) {
         let workspace = acme_workspace(team);
-        let agent = acme_agent(team);
-        (shared_acme(team), workspace, agent)
+        let person = acme_person(team);
+        (shared_acme(team), workspace, person)
     }
 
     #[test]
     fn an_empty_personal_project_gives_its_key_to_the_project_transferred_in() {
         let team = Team::new();
-        let (shared, acme, agent) = in_the_way(&team);
-        let holder = personal(&team, &acme, &agent);
+        let (shared, acme, person) = in_the_way(&team);
+        let holder = personal(&team, &acme, &person);
         assert_eq!(holder.key, KEY);
 
         let written = transfer(&team, KEY, ACME).unwrap();
@@ -915,18 +932,18 @@ mod tests {
     #[test]
     fn a_personal_project_that_had_an_issue_keeps_its_key_and_the_refusal_says_so() {
         let team = Team::new();
-        let (_, acme, agent) = in_the_way(&team);
-        let holder = personal(&team, &acme, &agent);
+        let (_, acme, person) = in_the_way(&team);
+        let holder = personal(&team, &acme, &person);
         let draft = IssueDraft {
             project_id: holder.id.clone(),
             title: "Mine".into(),
             ..IssueDraft::default()
         };
-        let filed = team.run_in(&member(&agent), ACME, Command::CreateIssue(draft), T0);
+        let filed = team.run_in(&member(&person), ACME, Command::CreateIssue(draft), T0);
         let delete = Command::DeleteIssue {
             key: filed.unwrap()[0].issue_key.clone().unwrap(),
         };
-        team.run_in(&member(&agent), ACME, delete, T0).unwrap();
+        team.run_in(&member(&person), ACME, delete, T0).unwrap();
         let head = team.store.head_seq().unwrap();
 
         let refused = transfer(&team, KEY, ACME).unwrap_err();
@@ -942,15 +959,70 @@ mod tests {
         assert_eq!(team.store.head_seq().unwrap(), head);
     }
 
+    /// Ana's shared project ACME, and "Acme", where an agent once had a
+    /// personal project with that key, which the next start deletes. With
+    /// `filed`, the agent had an issue in it and moved it out first.
+    fn where_an_agent_project_was(filed: bool) -> (Team, String, String) {
+        let team = Team::new();
+        let acme = acme_workspace(&team);
+        let command = Command::JoinAgent {
+            name: "Acme PDE".into(),
+            avatar: "orbit".into(),
+            avatar_image: None,
+        };
+        let agent = payload_id(&team.run_in(&team.human(), ACME, command, T0).unwrap()[0]);
+        let theirs = team.personal_from_before(&agent, &acme);
+        if filed {
+            let command = Command::CreateProject {
+                key: "OUT".into(),
+                name: "Out".into(),
+            };
+            let out = payload_id(&team.run_in(&team.human(), ACME, command, T0).unwrap()[0]);
+            let draft = IssueDraft {
+                project_id: theirs,
+                title: "Mine".into(),
+                ..IssueDraft::default()
+            };
+            let filed = team.run_in(&member(&agent), ACME, Command::CreateIssue(draft), T0);
+            let command = Command::MoveToProject {
+                key: filed.unwrap()[0].issue_key.clone().unwrap(),
+                project: out,
+            };
+            team.run_in(&member(&agent), ACME, command, T0).unwrap();
+        }
+        let shared = shared_acme(&team);
+        (team.restart(), acme, shared)
+    }
+
+    #[test]
+    fn an_agent_project_the_server_deleted_unused_keeps_no_project_out() {
+        let (team, acme, shared) = where_an_agent_project_was(false);
+
+        let written = transfer(&team, KEY, ACME).unwrap();
+
+        assert!(!kinds(&written).contains(&events::PROJECT_UPDATED));
+        assert_eq!(keyed(&team, &acme, KEY), Some(shared));
+    }
+
+    #[test]
+    fn one_that_had_an_issue_keeps_its_key_after_it_is_deleted() {
+        let (team, _, _) = where_an_agent_project_was(true);
+
+        let refused = transfer(&team, KEY, ACME).unwrap_err();
+
+        assert_eq!(refused.code(), "conflict");
+        assert!(refused.message().contains("never uses a key twice"));
+    }
+
     #[test]
     fn a_new_personal_project_leaves_the_key_of_a_project_that_could_come() {
         let team = Team::new();
         shared_acme(&team);
         let acme = acme_workspace(&team);
 
-        let agent = acme_agent(&team);
+        let person = acme_person(&team);
 
-        assert_eq!(personal(&team, &acme, &agent).key, "ACME2");
+        assert_eq!(personal(&team, &acme, &person).key, "ACME2");
         let written = transfer(&team, KEY, ACME).unwrap();
         assert!(!kinds(&written).contains(&events::PROJECT_UPDATED));
     }
@@ -999,14 +1071,8 @@ mod tests {
         };
         let written = team.run(&member(&team.bo), command, T0).unwrap();
         let acme = payload_id(&written[0]);
-        let command = Command::JoinAgent {
-            name: "Acme PDE".into(),
-            avatar: "orbit".into(),
-            avatar_image: None,
-        };
-        let joined = team.run_in(&member(&team.bo), ACME, command, T0).unwrap();
+        let person = acme_person(&team);
 
-        let agent = payload_id(&joined[0]);
-        assert_eq!(personal(&team, &acme, &agent).key, KEY);
+        assert_eq!(personal(&team, &acme, &person).key, KEY);
     }
 }

@@ -1,3 +1,4 @@
+mod agent_projects;
 mod feed;
 mod inbox;
 mod links;
@@ -152,6 +153,7 @@ impl SqliteStore {
         migrate(&mut conn)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         workspaces::repair(&tx, crate::now_ms())?;
+        agent_projects::delete_empty(&tx, crate::now_ms())?;
         tx.commit()?;
         Ok(SqliteStore {
             conn: Mutex::new(conn),
@@ -1221,6 +1223,12 @@ impl SqliteStore {
     pub fn raw_exec_for_tests(&self, sql: &str) -> Result<()> {
         self.conn().execute_batch(sql)?;
         Ok(())
+    }
+
+    /// This database as a server that starts again finds it.
+    pub(crate) fn restarted(self) -> SqliteStore {
+        let conn = self.conn.into_inner().unwrap();
+        SqliteStore::init(conn, Files::memory()).unwrap()
     }
 
     /// An empty database as the version before `version` left it.

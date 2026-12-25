@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn whoever_joins_becomes_a_member_with_a_personal_project_there_and_the_first_human_owns_it() {
+    fn whoever_joins_becomes_a_member_a_human_with_a_personal_project_and_the_first_owns_it() {
         let team = Team::new();
         let log = team.store.events_after(0, 100).unwrap();
         let workspace = payload_id(&log[0]);
@@ -405,22 +405,23 @@ mod tests {
                 .iter()
                 .position(|e| e.kind == events::MEMBER_JOINED && payload_id(e) == *member)
                 .unwrap();
-            let written = &log[joined..joined + 3];
+            let written = &log[joined..joined + 2];
             assert_eq!(
                 kinds(written),
-                [
-                    events::MEMBER_JOINED,
-                    events::WORKSPACE_MEMBER_ADDED,
-                    events::PROJECT_CREATED
-                ]
+                [events::MEMBER_JOINED, events::WORKSPACE_MEMBER_ADDED]
             );
             assert_eq!(
                 written[1].payload,
                 serde_json::json!({ "id": workspace, "member": member, "role": role })
             );
-            assert_eq!(written[2].payload["owner_id"], member.as_str());
             let places: Vec<_> = written.iter().map(|e| e.workspace_id.as_deref()).collect();
-            assert_eq!(places, [None, Some(&*workspace), Some(&*workspace)]);
+            assert_eq!(places, [None, Some(&*workspace)]);
+            if *member != team.bot {
+                let personal = &log[joined + 2];
+                assert_eq!(personal.kind, events::PROJECT_CREATED);
+                assert_eq!(personal.payload["owner_id"], member.as_str());
+                assert_eq!(personal.workspace_id.as_deref(), Some(&*workspace));
+            }
         }
     }
 
@@ -693,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn a_member_joins_another_workspace_with_a_code_and_comes_back_to_the_same_personal_project() {
+    fn whoever_comes_back_to_a_workspace_with_a_code_finds_the_personal_project_they_had() {
         let team = Team::new();
         let home = home(&team);
         for (who, kind) in [(&team.bo, CodeKind::Invite), (&team.bot, CodeKind::Connect)] {
@@ -706,7 +707,7 @@ mod tests {
             };
             bring(&team, "home", who, kind, "first");
             let first = personal();
-            assert_eq!(first.len(), 1);
+            assert_eq!(first.len(), usize::from(kind == CodeKind::Invite));
             let remove = Command::RemoveMember {
                 member: who.clone(),
             };

@@ -1,7 +1,7 @@
 use crate::apply::fixtures::ByKey;
-use crate::apply::fixtures::{payload_id, Team, T0};
+use crate::apply::fixtures::{hashed, payload_id, Team, T0};
 use crate::events;
-use crate::model::{Actor, AgentAccess, Block, Command, IssueDraft, IssuePatch, Status};
+use crate::model::{Actor, AgentAccess, Block, CodeKind, Command, IssueDraft, IssuePatch, Status};
 use crate::store::{Store, Viewer};
 
 pub(super) fn personal_of(team: &Team, member: &str) -> crate::model::Project {
@@ -10,7 +10,7 @@ pub(super) fn personal_of(team: &Team, member: &str) -> crate::model::Project {
         .unwrap()
         .into_iter()
         .find(|p| p.owner_id.as_deref() == Some(member))
-        .expect("every member has a personal project")
+        .expect("every human has a personal project")
 }
 
 pub(super) fn draft(project_id: &str, title: &str) -> IssueDraft {
@@ -57,13 +57,65 @@ fn ana_secret(team: &Team) -> (crate::model::Project, String) {
 }
 
 #[test]
-fn every_member_gets_a_personal_project_named_after_their_first_name() {
+fn every_human_gets_a_personal_project_named_after_their_first_name() {
     let team = Team::new();
-    let names: Vec<_> = [&team.ana, &team.bo, &team.bot, &team.scout]
+    let names: Vec<_> = [&team.ana, &team.bo]
         .into_iter()
         .map(|m| personal_of(&team, m).name)
         .collect();
-    assert_eq!(names, ["Ana", "Bo", "Forge", "Scout"]);
+    assert_eq!(names, ["Ana", "Bo"]);
+}
+
+#[test]
+fn an_agent_gets_no_personal_project_on_connect_or_in_one_more_workspace() {
+    let team = Team::new();
+    let owned = |member: &str| {
+        let projects = team.store.projects().unwrap();
+        let owned = projects.iter();
+        owned
+            .filter(|p| p.owner_id.as_deref() == Some(member))
+            .count()
+    };
+    assert_eq!(owned(&team.bot), 0);
+    let new = team
+        .run(
+            &team.human(),
+            Command::JoinAgent {
+                name: "Late".into(),
+                avatar: "orbit".into(),
+                avatar_image: None,
+            },
+            T0,
+        )
+        .unwrap();
+    let kinds: Vec<&str> = new.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [events::MEMBER_JOINED, events::WORKSPACE_MEMBER_ADDED]
+    );
+    // One more workspace, for an agent that is here already.
+    team.run(
+        &team.human(),
+        Command::CreateWorkspace {
+            name: "Club".into(),
+            slug: "club".into(),
+        },
+        T0,
+    )
+    .unwrap();
+    let code_hash = hashed("connect");
+    let invite = Command::CreateConnectCode {
+        code_hash: code_hash.clone(),
+    };
+    team.run_in(&team.human(), "club", invite, T0).unwrap();
+    let join = Command::JoinWorkspace {
+        kind: CodeKind::Connect,
+        code_hash,
+    };
+    let joined = team.run(&team.agent(), join, T0).unwrap();
+    assert!(joined.iter().all(|e| e.kind != events::PROJECT_CREATED));
+    assert_eq!(owned(&team.bot), 0);
+    assert_eq!(owned(&team.ana), 2);
 }
 
 #[test]

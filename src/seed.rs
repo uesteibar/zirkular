@@ -998,8 +998,8 @@ mod tests {
     fn creates_the_demo_team_and_board() {
         let (store, report) = seeded();
         assert_eq!(report.members.len(), 5);
-        // The two projects, and a personal one for each of the five members.
-        assert_eq!(store.projects().unwrap().len(), 7);
+        // The two projects, and a personal one for each of the two humans.
+        assert_eq!(store.projects().unwrap().len(), 4);
         assert_eq!(store.epics(None).unwrap().len(), 6);
         assert_eq!(store.labels().unwrap().len(), 6);
         assert_eq!(store.issues(&IssueFilter::default()).unwrap().len(), 25);

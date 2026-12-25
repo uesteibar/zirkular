@@ -367,6 +367,7 @@ pub(super) fn delete_project(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> 
         issues,
     };
     let payload = ProjectDeleted {
+        never_used: false,
         issues: tx.project_issue_count(&project.id)?,
         id: project.id,
         key: project.key,

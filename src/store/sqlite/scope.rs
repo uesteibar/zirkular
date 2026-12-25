@@ -589,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn members_who_were_here_before_get_a_personal_project_and_the_log_replays_to_the_same() {
+    fn humans_who_were_here_before_get_a_personal_project_and_the_log_replays_to_the_same() {
         let conn = before_personal_projects(&[
             ("m_a", "human", "Ana Maria"),
             ("m_b", "agent", "Ana"),
@@ -606,18 +606,12 @@ mod tests {
             .map(|p| (p.owner_id.clone().unwrap(), p.name.clone(), p.key.clone()))
             .collect();
         owned.sort();
-        assert_eq!(
-            owned,
-            [
-                ("m_a".into(), "Ana".into(), "ANA".into()),
-                ("m_b".into(), "Ana".into(), "ANA2".into()),
-                ("m_c".into(), "Forge".into(), "FORGE".into()),
-            ]
-        );
+        // The migration made one for the agents too; the start deleted those.
+        assert_eq!(owned, [("m_a".into(), "Ana".into(), "ANA".into())]);
         // The projects are in the log, written by their owners, so a rebuild keeps them.
         store.rebuild_projections().unwrap();
         assert_eq!(store.projects().unwrap(), projects);
-        assert_eq!(projects.len(), 3);
+        assert_eq!(projects.len(), 1);
     }
 
     /// A workspace at work: shared projects with issues, comments and an

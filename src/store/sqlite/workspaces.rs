@@ -832,8 +832,8 @@ mod tests {
             assert_eq!(after[..before.len()], before[..], "no old event changes");
             assert_eq!(
                 after.len() - before.len(),
-                1 + 4 + 1,
-                "the workspace, a membership each, one ended"
+                1 + 4 + 1 + 1,
+                "the workspace, a membership each, one ended, the agent's project deleted"
             );
             assert_eq!(
                 text(conn, "SELECT name || '/' || slug FROM workspaces"),

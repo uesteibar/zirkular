@@ -550,8 +550,9 @@ mod tests {
         let snapshot = t.store.snapshot().unwrap();
         assert_eq!(snapshot.seq, t.store.head_seq().unwrap());
         assert_eq!(snapshot.members.len(), 3);
-        // The shared project, and one personal project for each of the three members.
-        assert_eq!(snapshot.projects.len(), 4);
+        // The shared project: all three members are agents, which have no
+        // personal one.
+        assert_eq!(snapshot.projects.len(), 1);
         assert_eq!(snapshot.issues.len(), 1);
         assert_eq!(snapshot.comments.len(), 1);
     }

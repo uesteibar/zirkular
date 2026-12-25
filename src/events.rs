@@ -244,6 +244,10 @@ pub struct ProjectDeleted {
     /// What a restore puts back. Absent in events written before restores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contents: Option<Box<ProjectContents>>,
+    /// Set when the server deleted an agent's personal project that never had
+    /// an issue (law 15): its key keeps no project out of the workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_used: bool,
 }
 
 /// A project as it stood, with everything in it.

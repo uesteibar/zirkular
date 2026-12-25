@@ -189,8 +189,9 @@ fn check(tx: &mut dyn Tx, decision: &mut Decision) -> Result<()> {
     Ok(())
 }
 
-/// The personal project of each member who came in to a workspace in this
-/// decision. Someone who comes back finds the one they had.
+/// The personal project of each human who came in to a workspace in this
+/// decision. Someone who comes back finds the one they had. An agent gets
+/// none: no human could see it (law 15).
 fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
     let of_kind = |kind: &str| -> Vec<Value> {
         let found = decision.events.iter().filter(|e| e.kind == kind);
@@ -212,10 +213,16 @@ fn welcome(tx: &mut dyn Tx, now: i64, decision: &mut Decision) -> Result<()> {
         if has_one {
             continue;
         }
-        let short = match new.iter().find(|m| m.id == *member) {
-            Some(joined) => joined.short.clone(),
-            None => tx.member(member)?.map(|m| m.short).unwrap_or_default(),
+        let (kind, short) = match new.iter().find(|m| m.id == *member) {
+            Some(joined) => (joined.kind, joined.short.clone()),
+            None => match tx.member(member)? {
+                Some(known) => (known.kind, known.short),
+                None => continue,
+            },
         };
+        if kind == Kind::Agent {
+            continue;
+        }
         // The owners it will have: a new workspace has none yet.
         let mut owners = workspaces::owners(tx, id)?;
         let new_owners = added.iter();
