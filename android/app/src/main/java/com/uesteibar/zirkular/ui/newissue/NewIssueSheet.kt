@@ -56,6 +56,15 @@ import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.drafts.notCreated
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.mediaKind
+import com.uesteibar.zirkular.replica.ReplicaKey
+import com.uesteibar.zirkular.ui.components.ZkToastHost
+import com.uesteibar.zirkular.ui.components.ZkToastState
+import com.uesteibar.zirkular.ui.drafts.KeptDrafts
+import com.uesteibar.zirkular.ui.drafts.Made
+import com.uesteibar.zirkular.ui.drafts.NewIssueOpening
+import com.uesteibar.zirkular.ui.drafts.rememberDiscard
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import com.uesteibar.zirkular.ui.drafts.rememberNewIssueForm
 import com.uesteibar.zirkular.ui.components.ZkChip
 import com.uesteibar.zirkular.ui.components.ZkChipLook
@@ -76,8 +85,8 @@ import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
-import com.uesteibar.zirkular.ui.pickers.Toaster
 import com.uesteibar.zirkular.ui.pickers.WaitingNote
+import com.uesteibar.zirkular.ui.pickers.asToaster
 import com.uesteibar.zirkular.ui.recurring.dayTitle
 import com.uesteibar.zirkular.ui.repeat.RepeatOpen
 import com.uesteibar.zirkular.ui.repeat.RepeatSheet
@@ -129,6 +138,9 @@ private const val EACH_PERIOD = "Each period makes a copy in Todo, due that day.
 private const val CREATE_RECURRING = "Create recurring issue"
 private const val NEW_IN_WAITING = "New issue in Waiting"
 private const val CREATE_IN_WAITING = "Create issue"
+private const val DISCARD_DRAFT = "Discard draft"
+private const val DRAFT_DISCARDED = "Draft discarded"
+private const val UNDO = "Undo"
 private val NO_LINKS = MarkdownLinks({}, {}, {}, {}, {}, {})
 
 private sealed interface NewIssueFocus {
@@ -138,8 +150,8 @@ private sealed interface NewIssueFocus {
 
 /**
  * Linear's new-issue sheet: a title, the description in the block editor, the property chips and the
- * formatting row above the keyboard. Pictures pasted or picked wait on the server for the issue; closing
- * the sheet in any way deletes what the issue did not take. [onCreated] gets the new issue's key.
+ * formatting row above the keyboard. What is in it is [owner]'s draft until the server made the issue: closing
+ * keeps it, pictures and all. [onCreated] gets the new issue's key.
  */
 @Composable
 fun NewIssueSheet(
@@ -147,12 +159,14 @@ fun NewIssueSheet(
     replica: ReplicaStore,
     writes: ReplicaWrites,
     credentials: Credentials?,
+    owner: ReplicaKey,
     me: String,
+    drafts: KeptDrafts,
     writeScope: CoroutineScope,
     onCreated: (String) -> Unit,
     onDismiss: () -> Unit,
     preview: suspend (RecurrencePreviewBody) -> RecurrencePreview,
-    toaster: Toaster,
+    toasts: ZkToastState,
     onRecurringCreated: (RecurrenceRead, firstDay: String?) -> Unit,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
@@ -162,7 +176,11 @@ fun NewIssueSheet(
     if (origin != null) shown = origin
     val form = shown ?: return
     val scope = rememberCoroutineScope()
-    val kept = rememberNewIssueForm(form, writeScope) { startDraft(r, me, form.project, form.onMyIssues, form.epic, form.dueDate) }
+    val kept = rememberNewIssueForm(form, owner, writeScope) {
+        val now = replica.state.value
+        val start = startDraft(now.view, me, form.project, form.onMyIssues, form.epic, form.dueDate)
+        NewIssueOpening(start, form.dueDate, me, now.view, now.base)
+    }
     var draft by kept::draft
     var title by kept::title
     val editor = kept.editor
@@ -170,6 +188,18 @@ fun NewIssueSheet(
     val extraLabels = kept.extraLabels
     // Restored from before it was created: there is nothing left to write.
     LaunchedEffect(kept) { if (kept.alreadyCreated) onDismiss() }
+    DisposableEffect(kept) {
+        drafts.newIssue = owner to kept
+        onDispose {}
+    }
+    // A create that was not heard the end of may still turn out to have made it.
+    LaunchedEffect(kept, state.base) { kept.arrived(state.base)?.let { toasts.show(alreadyMade(it)) } }
+    // A kept repeat rule shows the days it gives from now on.
+    LaunchedEffect(kept) {
+        val repeat = kept.draft.repeat ?: return@LaunchedEffect
+        val now = runCatching { preview(RecurrencePreviewBody(repeat.text, repeat.tz)) }.getOrNull() ?: return@LaunchedEffect
+        if (kept.draft.repeat == repeat) kept.draft = kept.draft.copy(repeat = repeat.copy(preview = now))
+    }
     var open by rememberSaveable { mutableStateOf<DraftProperty?>(null) }
     var repeatOpen by rememberSaveable(form, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf(if (form.repeatFirst && kept.draft.repeat == null) RepeatOpen(RepeatTarget.OfDraft) else null) }
     var titleFocused by remember(form) { mutableStateOf(false) }
@@ -177,8 +207,6 @@ fun NewIssueSheet(
     var busy by remember(form) { mutableStateOf(false) }
     var error by remember(form) { mutableStateOf<String?>(null) }
     var askingNote by rememberSaveable(form) { mutableStateOf(false) }
-    val closed = remember(form) { booleanArrayOf(false) }
-    val created = remember(form) { booleanArrayOf(false) }
     val context = LocalContext.current
     val titleFocus = remember { FocusRequester() }
 
@@ -206,15 +234,16 @@ fun NewIssueSheet(
         }
     }
 
-    // Whatever the issue did not take is deleted, however the sheet closes.
+    fun delete(ids: List<String>) = ids.forEach { writeScope.launch { writes.removeFile(it) } }
+
+    // The draft stays, however the sheet closes; a picture taken out of its text does not.
     fun release() {
-        if (closed[0]) return
-        closed[0] = true
+        if (kept.isClosed) return
         open = null
         repeatOpen = null
         askingNote = false
         pickerFocus = PickerFocusState()
-        if (!created[0]) pending.toList().forEach { writeScope.launch { writes.removeFile(it.id) } }
+        delete(kept.close())
     }
     fun dismiss() {
         release()
@@ -229,13 +258,29 @@ fun NewIssueSheet(
         }
     }
 
+    val offerDiscard = rememberDiscard(owner, drafts) { ids ->
+        val pinned = writes.here()
+        // One an issue has by now is not the draft's to delete.
+        val attached = replica.state.value.view.files.filterValues { it.issueKey.isNotEmpty() }
+        ids.filterNot { it in attached }.forEach { writeScope.launch { pinned.removeFile(it) } }
+    }
+    fun discard() {
+        val gone = kept.discard() ?: return
+        open = null
+        repeatOpen = null
+        error = null
+        val offer = offerDiscard(gone)
+        toasts.show(DRAFT_DISCARDED, actionLabel = UNDO, onAction = offer::undo, onGone = offer::end)
+    }
+
     fun pictureInto(uri: Uri) {
+        val into = kept.id
         editor.upload(
             writeScope, context, uri,
             send = { writes.uploadPendingFile(it.name, it.type, it.bytes) },
             onRefused = { error = it },
             onUploaded = { file ->
-                if (closed[0]) writeScope.launch { writes.removeFile(file.id) }
+                if (kept.isClosed || kept.id != into) delete(listOf(file.id))
                 else pending.add(PendingFile(file.id, inline = mediaKind(file) != null))
             },
         )
@@ -253,6 +298,9 @@ fun NewIssueSheet(
         }
         busy = true
         error = null
+        // What was discarded before this create does not come back over it.
+        if (drafts.discard?.isOpen == true) toasts.dismiss()
+        kept.sending(replica.state.value.base, replica.state.value.view)
         val text = editor.markdown.trim()
         val repeat = draft.repeat
         if (repeat != null) {
@@ -260,10 +308,13 @@ fun NewIssueSheet(
                 when (val result = writes.createRecurrence(draft.project, draft.toRecurrence(title, text))) {
                     is WriteResult.Ok -> {
                         kept.created()
+                        // A recurring issue takes no files.
+                        delete(pending.map { it.id })
                         release()
                         onRecurringCreated(result.value, firstDay(repeat.preview))
                     }
                     is WriteResult.Refused -> {
+                        kept.refused(result.code)
                         error = notCreated("the recurring issue", result)
                         busy = false
                     }
@@ -275,13 +326,13 @@ fun NewIssueSheet(
         writeScope.launch {
             when (val result = writes.createIssue(draft.toRequest(title, text, sorted.link, ZoneId.systemDefault(), note))) {
                 is WriteResult.Ok -> {
-                    created[0] = true
                     kept.created()
                     release()
-                    sorted.discard.forEach { writes.removeFile(it) }
+                    delete(sorted.discard)
                     onCreated(result.value.key)
                 }
                 is WriteResult.Refused -> {
+                    kept.refused(result.code)
                     error = notCreated("the issue", result)
                     busy = false
                 }
@@ -309,6 +360,8 @@ fun NewIssueSheet(
         },
         footer = {
             Column {
+                // The shell's toasts are under this sheet: it shows them itself, above its controls.
+                ZkToastHost(toasts, bottomPadding = 8.dp, isOverlay = true)
                 ZkWriteDisabledNote(refused)
                 error?.let { ZkText(it, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t2, maxLines = 3) }
                 if (editor.isUploading) {
@@ -318,6 +371,7 @@ fun NewIssueSheet(
                     ZkText(EACH_PERIOD, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3, maxLines = 2)
                 }
                 if (editor.trigger == null) {
+                    if (kept.old) DiscardDraft(::discard)
                     ChipTray(draft, r, extraLabels.toList(), ::openPicker, onRepeat = { repeatOpen = RepeatOpen(RepeatTarget.OfDraft, draft.repeat) })
                     Spacer(Modifier.height(8.dp))
                 }
@@ -387,11 +441,29 @@ fun NewIssueSheet(
             writes = writes,
             preview = preview,
             writeScope = writeScope,
-            toaster = toaster,
+            toaster = toasts.asToaster(),
             onDismiss = { repeatOpen = null },
             onDraft = { draft = draft.copy(repeat = it) },
         )
     }
+}
+
+private fun alreadyMade(made: Made): String =
+    if (made.key == null) "This recurring issue was already created" else "${made.key} was already created"
+
+/** The way to start clean, on a sheet that opened with a draft. */
+@Composable
+private fun DiscardDraft(onClick: () -> Unit) {
+    ZkText(
+        DISCARD_DRAFT,
+        Modifier
+            .padding(bottom = 4.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        style = Zk.type.secondary,
+        color = Zk.colors.t3,
+    )
 }
 
 @Composable

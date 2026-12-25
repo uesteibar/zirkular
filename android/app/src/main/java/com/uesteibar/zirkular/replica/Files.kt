@@ -79,3 +79,9 @@ fun visibleFiles(files: Map<String, IssueFile>, issueKey: String, held: Set<Stri
 /** The files a text points at, as a picture or a link: what a comment already shows by itself. */
 fun referencedFileIds(text: String): Set<String> =
     REFERENCE.findAll(text).mapNotNull { fileIdOfUrl(it.groupValues[1]) }.toSet()
+
+private val EMBED = Regex("""!?\[[^\[\]]*]\((/api/files/a_[0-9a-f]+/[^/?#\s)]+)\)""")
+
+/** [text] without its pictures and links of [ids]. */
+fun withoutFiles(text: String, ids: Set<String>): String =
+    EMBED.replace(text) { if (fileIdOfUrl(it.groupValues[1]) in ids) "" else it.value }.trim()

@@ -70,6 +70,8 @@ data class ZkToastData(
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
     val icon: ImageVector? = null,
+    /** Runs when the toast goes and its action was not taken. */
+    val onGone: (() -> Unit)? = null,
     val durationMs: Long = if (actionLabel != null) 5_000L else 2_600L,
 )
 
@@ -85,21 +87,34 @@ class ZkToastState {
         actionLabel: String? = null,
         onAction: (() -> Unit)? = null,
         icon: ImageVector? = null,
+        onGone: (() -> Unit)? = null,
     ) {
         nextId++
+        val before = current
         current = ZkToastData(
             id = nextId,
             message = message,
             actionLabel = actionLabel,
             onAction = onAction,
             icon = icon,
+            onGone = onGone,
         )
+        before?.onGone?.invoke()
     }
 
     fun showUndo(message: String, onUndo: () -> Unit) = show(message, actionLabel = "Undo", onAction = onUndo)
 
     fun dismiss() {
+        val before = current
         current = null
+        before?.onGone?.invoke()
+    }
+
+    /** The action was taken: the toast goes, and is not gone without it. */
+    fun act() {
+        val before = current
+        current = null
+        before?.onAction?.invoke()
     }
 }
 
@@ -156,10 +171,7 @@ fun ZkToastHost(
             shown?.let { data ->
                 ZkToastPill(
                     data = data,
-                    onAction = {
-                        state.dismiss()
-                        data.onAction?.invoke()
-                    },
+                    onAction = state::act,
                     onDismiss = { state.dismiss() },
                     onTouchChange = { down ->
                         touchedId = if (down) data.id else touchedId.takeUnless { it == data.id }

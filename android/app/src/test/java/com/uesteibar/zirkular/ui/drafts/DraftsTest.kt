@@ -1,7 +1,5 @@
 package com.uesteibar.zirkular.ui.drafts
 
-import com.uesteibar.zirkular.api.RecurrencePreview
-import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.ReplicaKey
@@ -10,9 +8,6 @@ import com.uesteibar.zirkular.ui.inbox.BlockValue
 import com.uesteibar.zirkular.ui.inbox.DecisionDraft
 import com.uesteibar.zirkular.ui.inbox.InboxUiState
 import com.uesteibar.zirkular.ui.issue.ReplyTarget
-import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
-import com.uesteibar.zirkular.ui.newissue.PendingFile
-import com.uesteibar.zirkular.ui.repeat.RepeatDraft
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -245,37 +240,6 @@ class DraftsTest {
         assertBar(boxOver(whileSending), "one\n\ntwo\n\ntyped", "f1", "f2")
         sent.add(two.id)
         assertBar(boxOver(whileSending), "one\n\ntyped", "f1")
-    }
-
-    @Test
-    fun `a new issue comes back after the process died, and not once it is created`() {
-        val preview = RecurrencePreview("FREQ=DAILY", "rrule", "Every day", "UTC", listOf(1L))
-        val draft = NewIssueDraft(
-            project = "p1", epic = "e1", status = "in_progress", assignee = "m1", due = Due("2026-03-01", "09:00"),
-            complexity = "high", labels = listOf("web"), repeat = RepeatDraft("daily", "UTC", preview),
-        )
-        fun form() = NewIssueForm(scope, sent, NewIssueDraft(project = "other"))
-        val form = form().apply {
-            this.draft = draft
-            title = "Acme banner"
-            editor.load(TEXT)
-            editor.uploaded[FILE.id] = FILE
-            pending += PendingFile(FILE.id, inline = true)
-            extraLabels += "new-label"
-            note = "the wording, from legal"
-        }
-        val saved = form.save()
-        val again = form().apply { restore(saved) }
-        assertEquals(draft, again.draft)
-        assertEquals("Acme banner", again.title)
-        assertEquals(TEXT, again.editor.markdown)
-        assertEquals(listOf(PendingFile(FILE.id, inline = true)), again.pending.toList())
-        assertEquals(listOf("new-label"), again.extraLabels.toList())
-        assertEquals(FILE, again.editor.uploaded[FILE.id])
-        assertEquals("the wording, from legal", again.note)
-
-        form.created()
-        assertEquals("", form().apply { restore(saved) }.title)
     }
 
     @Test

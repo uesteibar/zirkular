@@ -296,6 +296,10 @@ fun Shell(
         }
     }
     LaunchedEffect(route) { ctxMenuState.dismissMenu() }
+    // Leaving the workspace ends its "Draft discarded" offer.
+    LaunchedEffect(session.replicaKey) {
+        if (carry.drafts.discard?.let { it.isOpen && it.owner != session.replicaKey } == true) toastState.dismiss()
+    }
     fun showToast(message: String, onUndo: (() -> Unit)? = null) {
         if (onUndo != null) toastState.showUndo(message, onUndo) else toastState.show(message)
     }
@@ -992,7 +996,9 @@ fun Shell(
                 replica = replica,
                 writes = writes,
                 credentials = session.credentials,
+                owner = session.replicaKey,
                 me = session.member.id,
+                drafts = carry.drafts,
                 writeScope = scope,
                 onCreated = { key ->
                     newIssue = null
@@ -1000,7 +1006,7 @@ fun Shell(
                 },
                 onDismiss = { newIssue = null },
                 preview = recurrenceReads::preview,
-                toaster = toastState.asToaster(),
+                toasts = toastState,
                 onRecurringCreated = { rec, first ->
                     newIssue = null
                     toastState.show(

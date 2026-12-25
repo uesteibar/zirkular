@@ -14,8 +14,6 @@ import androidx.compose.runtime.setValue
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.issue.ReplyTarget
-import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
-import com.uesteibar.zirkular.ui.newissue.PendingFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.drop
 import java.util.UUID
@@ -29,7 +27,7 @@ const val MAX_SAVED_CHARS = 100_000
 private const val SENT_KEPT = 50
 private const val ID_SEPARATOR = "\n"
 
-private val json = Json { ignoreUnknownKeys = true }
+internal val draftJson = Json { ignoreUnknownKeys = true }
 
 /** The drafts that went out, on disk: the saved state of a stopped app is not written again when a send ends. */
 class SentDrafts(private val read: () -> String, private val write: (String) -> Unit) {
@@ -41,7 +39,7 @@ class SentDrafts(private val read: () -> String, private val write: (String) -> 
     operator fun contains(id: String): Boolean = id in ids()
 }
 
-private fun newDraftId(): String = UUID.randomUUID().toString()
+internal fun newDraftId(): String = UUID.randomUUID().toString()
 
 /** A comment being written or on its way: what is written to disk. */
 @Serializable
@@ -133,7 +131,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
         val draft = snapshot()
         val nothing = going.isEmpty() && draft.text.isBlank() && draft.held.isEmpty() && draft.reply == null
         if (nothing) return null
-        return json.encodeToString(SavedBar.serializer(), SavedBar(going.toList(), draft, back.toList()))
+        return draftJson.encodeToString(SavedBar.serializer(), SavedBar(going.toList(), draft, back.toList()))
     }
 
     /**
@@ -141,7 +139,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
      * What cannot be read, from an older app, is left out.
      */
     private fun restore(written: String?) {
-        val was = written?.let { runCatching { json.decodeFromString(SavedBar.serializer(), it) }.getOrNull() } ?: return
+        val was = written?.let { runCatching { draftJson.decodeFromString(SavedBar.serializer(), it) }.getOrNull() } ?: return
         was.draft.takeIf { it.id !in receipts }?.let {
             id = it.id
             editor.load(it.text)
@@ -187,66 +185,16 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
     }
 }
 
-@Serializable
-private data class SavedNewIssue(
-    val id: String,
-    val draft: NewIssueDraft,
-    val title: String,
-    val text: String,
-    val files: List<IssueFile>,
-    val pending: List<PendingFile>,
-    val extraLabels: List<String>,
-    val note: String = "",
-)
-
-/** What the New issue sheet holds, but for which pickers are open. */
-class NewIssueForm(scope: CoroutineScope, private val receipts: SentDrafts, start: NewIssueDraft) {
-    var draft by mutableStateOf(start)
-    var title by mutableStateOf("")
-    val editor = EditorState("", scope)
-    val pending = mutableStateListOf<PendingFile>()
-    val extraLabels = mutableStateListOf<String>()
-
-    /** What was last answered to the Waiting prompt, so that a create the server refused asks with it again. */
-    var note by mutableStateOf("")
-
-    /** Restored from a state saved before it was created: the sheet has nothing left to do. */
-    var alreadyCreated = false
-        private set
-    private var id = newDraftId()
-
-    fun save(): String? {
-        val text = editor.markdown
-        if (title.length + text.length > MAX_SAVED_CHARS) return null
-        val saved = SavedNewIssue(id, draft, title, text, editor.uploaded.values.toList(), pending.toList(), extraLabels.toList(), note)
-        return json.encodeToString(SavedNewIssue.serializer(), saved)
-    }
-
-    fun restore(saved: String?) {
-        val was = saved?.let { json.decodeFromString(SavedNewIssue.serializer(), it) } ?: return
-        if (was.id in receipts) {
-            alreadyCreated = true
-            return
-        }
-        id = was.id
-        draft = was.draft
-        title = was.title
-        editor.load(was.text)
-        was.files.forEach { editor.uploaded[it.id] = it }
-        pending.clear()
-        pending.addAll(was.pending)
-        extraLabels.clear()
-        extraLabels.addAll(was.extraLabels)
-        note = was.note
-    }
-
-    fun created() = receipts.add(id)
-}
-
 /**
  * The drafts that must outlive a page or a workspace. Held by the shell's carry, so a sign-out drops them.
  */
 class KeptDrafts {
+    /** The New issue sheet on screen, and whose it is. */
+    var newIssue: Pair<ReplicaKey, NewIssueForm>? = null
+    var discard: DiscardOffer? = null
+
+    fun openNewIssue(owner: ReplicaKey): NewIssueForm? = newIssue?.takeIf { it.first == owner && !it.second.isClosed }?.second
+
     /** Comment bars with a send on its way, so that a page opened meanwhile shows the same one. */
     val sendingComments = mutableMapOf<Pair<ReplicaKey, String>, CommentBox>()
 

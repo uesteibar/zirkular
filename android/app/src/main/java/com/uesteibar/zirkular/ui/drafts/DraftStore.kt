@@ -56,6 +56,9 @@ class DraftStore(private val disk: DraftDisk) {
         }.forEach { put(it, null) }
     }
 
+    @Synchronized
+    internal fun isLive(taken: Int): Boolean = taken == generation
+
     internal fun read(key: String): String? = runCatching { disk.read(key) }.getOrNull()
 
     @Synchronized
@@ -72,6 +75,9 @@ class DraftStore(private val disk: DraftDisk) {
 
 /** The place of one draft. */
 class DraftSlot internal constructor(private val store: DraftStore, private val taken: Int, private val key: String) {
+    /** False once a sign-out has cleared the drafts. */
+    val isLive: Boolean get() = store.isLive(taken)
+
     fun read(): String? = store.read(key)
 
     fun write(value: String?) = store.write(taken, key, value)

@@ -102,6 +102,21 @@ fun startDraft(
     )
 }
 
+/**
+ * A kept draft's picks in the sheet as it opens now. The draft keeps its project; [day], the one the opening
+ * button asks for, wins; what is gone since is not picked. A replica not read yet says nothing of that.
+ */
+fun keptPicks(r: Replica, saved: NewIssueDraft, start: NewIssueDraft, day: String?): NewIssueDraft {
+    val timed = if (day != null && saved.due?.day != day) saved.copy(due = start.due) else saved
+    if (r.projects.isEmpty()) return timed
+    val here = if (timed.project in r.projects) timed else timed.copy(project = start.project, epic = start.epic)
+    val people = assignablePeople(r, here.project)
+    return here.copy(
+        epic = here.epic?.takeIf { r.epics[it]?.projectId == here.project },
+        assignee = here.assignee?.takeIf { id -> id in r.members && (people == null || people.any { it.id == id }) },
+    )
+}
+
 fun canCreate(title: String, uploading: Boolean, busy: Boolean): Boolean =
     title.isNotBlank() && !uploading && !busy
 
