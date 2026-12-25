@@ -233,7 +233,7 @@ private fun CompareBlockCard(
             )
             Row(
                 Modifier
-                    .height(36.dp)
+                    .heightIn(min = 36.dp)
                     .clip(CircleShape)
                     .background(c.hover)
                     .clickable(role = Role.Button) { onOpen(true) }
@@ -297,7 +297,7 @@ private fun DemoBlockCard(
                 Modifier
                     .align(Alignment.BottomStart)
                     .padding(12.dp)
-                    .height(34.dp)
+                    .heightIn(min = 34.dp)
                     .clip(CircleShape)
                     .background(c.ink)
                     .padding(start = 11.dp, end = 14.dp),
@@ -1201,7 +1201,7 @@ private fun VariantCard(
                 Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
-                    .height(30.dp)
+                    .heightIn(min = 30.dp)
                     .clip(CircleShape)
                     .background(Color(0xD118181B))
                     .clickable(role = Role.Button, onClickLabel = if (option.demo != null) "Try ${option.label}" else "View ${option.label}", onClick = onOpenMedia)
@@ -1343,7 +1343,7 @@ private fun DraftDocControl(
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 block.meta.forEach { m ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ZkText(m.label, Modifier.width(60.dp), style = Zk.type.secondary, color = c.t3)
+                        ZkText(m.label, Modifier.width(60.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)), style = Zk.type.secondary, color = c.t3)
                         ZkText(
                             m.value,
                             Modifier.weight(1f),
@@ -1707,7 +1707,7 @@ fun AnsweredRequestView(
             if (reopenAllowed) {
                 Row(
                     Modifier
-                        .height(36.dp)
+                        .heightIn(min = 36.dp)
                         .clip(CircleShape)
                         .background(c.hover)
                         .clickable(role = Role.Button, onClick = onReopen)
@@ -1839,7 +1839,7 @@ fun AnsweredRequestView(
         Spacer(Modifier.height(10.dp))
         Row(
             Modifier
-                .height(36.dp)
+                .heightIn(min = 36.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(role = Role.Button) { showJson = !showJson }
                 .padding(horizontal = 4.dp),

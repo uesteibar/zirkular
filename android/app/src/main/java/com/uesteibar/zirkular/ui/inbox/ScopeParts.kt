@@ -81,7 +81,7 @@ fun ScopeSwitcher(
     val em = with(LocalDensity.current) { style.fontSize.toDp() }
     Row(
         modifier
-            .height(34.dp)
+            .heightIn(min = 34.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(behind)
             .clickable(role = Role.Button, onClickLabel = "Choose projects", onClick = onClick)

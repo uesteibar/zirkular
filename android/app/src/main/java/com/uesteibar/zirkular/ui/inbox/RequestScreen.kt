@@ -779,7 +779,7 @@ private fun BundleRequestPage(
                 if (picks.isNotEmpty() && canWrite) {
                     Row(
                         Modifier
-                            .height(36.dp)
+                            .heightIn(min = 36.dp)
                             .clip(CircleShape)
                             .background(c.hover)
                             .clickable(role = Role.Button, onClick = ::acceptAllRecommended)
@@ -974,7 +974,7 @@ private fun BundleLineRow(
                         if (canWrite && mayReopen(a, meId, now)) {
                             Row(
                                 Modifier
-                                    .height(30.dp)
+                                    .heightIn(min = 30.dp)
                                     .clip(CircleShape)
                                     .background(c.hover)
                                     .clickable(role = Role.Button, onClick = onReopen)

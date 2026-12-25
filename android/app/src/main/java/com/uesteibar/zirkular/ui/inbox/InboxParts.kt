@@ -160,7 +160,7 @@ fun RecommendedBadge(modifier: Modifier = Modifier) {
     val c = Zk.colors
     Box(
         modifier
-            .height(20.dp)
+            .heightIn(min = 20.dp)
             .clip(CircleShape)
             .background(c.ink)
             .padding(horizontal = 8.dp),
@@ -182,7 +182,7 @@ fun SandboxBadge(modifier: Modifier = Modifier, onDark: Boolean = false) {
     val border = if (onDark) androidx.compose.ui.graphics.Color(0xFF3A3A3F) else c.line2
     Box(
         modifier
-            .height(20.dp)
+            .heightIn(min = 20.dp)
             .clip(RoundedCornerShape(6.dp))
             .border(1.dp, border, RoundedCornerShape(6.dp))
             .padding(horizontal = 7.dp),
@@ -203,7 +203,7 @@ fun RequestIssueChip(
     val c = Zk.colors
     Row(
         modifier
-            .height(30.dp)
+            .heightIn(min = 30.dp)
             .clip(CircleShape)
             .background(c.bg)
             .border(1.dp, c.line, CircleShape)
@@ -231,7 +231,7 @@ fun RequestInfoChip(
     val c = Zk.colors
     Row(
         modifier
-            .height(30.dp)
+            .heightIn(min = 30.dp)
             .clip(CircleShape)
             .background(c.bg)
             .border(1.dp, c.line, CircleShape)
@@ -343,7 +343,7 @@ private fun ReceiptCard(data: InboxReceiptData, onUndo: () -> Unit) {
             // aiming at Undo: the space stays, the offer goes.
             Box(
                 Modifier
-                    .height(40.dp)
+                    .heightIn(min = 40.dp)
                     .alpha(if (undoable) 1f else 0f)
                     .then(if (undoable) Modifier else Modifier.clearAndSetSemantics {})
                     .clip(CircleShape)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -338,8 +340,8 @@ private fun Read(text: String, preview: RecurrencePreview, onZones: () -> Unit) 
         if (rows.isNotEmpty()) {
             ZkText(NEXT, Modifier.padding(top = 18.dp, bottom = 4.dp), style = Zk.type.secondary, color = c.t3)
             rows.forEach { r ->
-                Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ZkText(r.weekday, Modifier.width(52.dp), color = c.t3)
+                Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ZkText(r.weekday, Modifier.width(52.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)), color = c.t3)
                     ZkText(r.day, Modifier.weight(1f), color = c.t2)
                     ZkText(r.time, color = c.t3)
                 }

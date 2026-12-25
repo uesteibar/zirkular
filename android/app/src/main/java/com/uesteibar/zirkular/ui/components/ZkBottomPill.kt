@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -252,8 +253,8 @@ private fun PillTabs(
                                 Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(top = 4.dp, end = endAt(22.dp))
-                                    .widthIn(min = 18.dp)
-                                    .height(18.dp)
+                                    .widthIn(min = with(LocalDensity.current) { maxOf(18.dp, 12.sp.toDp()) })
+                                    .heightIn(min = 18.dp)
                                     .clip(CircleShape)
                                     .background(c.ink)
                                     .border(1.5.dp, badgeBg, CircleShape)
@@ -351,7 +352,7 @@ fun ZkSearchButton(onClick: () -> Unit, modifier: Modifier = Modifier, selected:
 @Composable
 fun ZkMenuHeader(title: String, modifier: Modifier = Modifier, subtitle: String? = null, leading: (@Composable () -> Unit)? = null) {
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = MENU_INSET), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = MENU_INSET), verticalAlignment = Alignment.CenterVertically) {
             if (leading != null) {
                 leading()
                 Spacer(Modifier.width(12.dp))
@@ -401,18 +402,19 @@ fun ZkMenuRow(
 @Composable
 fun ZkMenuRow(label: String, leading: @Composable () -> Unit, onClick: (() -> Unit)?, checked: Boolean = false, news: Int = 0) =
     MenuRow(label, onClick, selected = checked, leading = leading) {
+        val caption = Zk.type.caption
         when {
             checked -> ZkIcon(ZkIcons.Check, tint = Zk.colors.t1, size = 18.dp)
             news > 0 -> Box(
                 Modifier
-                    .height(20.dp)
-                    .widthIn(min = 20.dp)
+                    .heightIn(min = 20.dp)
+                    .widthIn(min = with(LocalDensity.current) { maxOf(20.dp, caption.lineHeight.toDp()) })
                     .clip(CircleShape)
                     .background(Zk.colors.sel)
                     .padding(horizontal = 6.dp)
                     .clearAndSetSemantics { contentDescription = "$news new" },
                 contentAlignment = Alignment.Center,
-            ) { ZkText("$news", style = Zk.type.caption.copy(fontWeight = FontWeight.SemiBold)) }
+            ) { ZkText("$news", style = caption.copy(fontWeight = FontWeight.SemiBold)) }
         }
     }
 

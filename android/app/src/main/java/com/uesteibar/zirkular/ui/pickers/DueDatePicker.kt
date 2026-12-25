@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -292,7 +293,7 @@ private fun TimeLine(pick: DuePick, now: ZonedDateTime) {
         Spacer(Modifier.width(3.dp))
         Box(
             Modifier
-                .height(32.dp)
+                .heightIn(min = 32.dp)
                 .then(if (pick.refused) Modifier.border(1.5.dp, c.ink, RoundedCornerShape(7.dp)) else Modifier)
                 .padding(horizontal = 7.dp)
                 .clearAndSetSemantics {

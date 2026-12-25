@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -844,7 +845,7 @@ private fun BoardStatusStrip(
             }
             Row(
                 Modifier
-                    .height(32.dp)
+                    .heightIn(min = 32.dp)
                     .clip(CircleShape)
                     .background(if (isSelected) c.sel else Color.Transparent)
                     .clickable(role = Role.Tab) { if (toggle != null) toggle() else onSelectColumn(idx) }

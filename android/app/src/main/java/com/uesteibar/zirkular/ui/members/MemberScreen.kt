@@ -600,7 +600,7 @@ private fun MetaTag(icon: ImageVector?, label: String) {
     val c = Zk.colors
     Row(
         Modifier
-            .height(26.dp)
+            .heightIn(min = 26.dp)
             .clip(CircleShape)
             .background(c.wash)
             .padding(horizontal = 10.dp),

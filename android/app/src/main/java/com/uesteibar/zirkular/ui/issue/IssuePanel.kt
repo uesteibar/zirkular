@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -31,12 +32,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
@@ -222,7 +226,8 @@ private fun QuietLine(
 
 /**
  * Who handles the issue now and whether it is paused: the last rows of the chip panel, one line each. The label gives
- * way with an ellipsis before "renewed …" wraps, and Release stays on the right of the same line.
+ * way with an ellipsis before "renewed …" wraps, and Release stays on the right of the same line. Only when "renewed …"
+ * would cut the holder's name, as with large text, does it move to a line of its own.
  */
 @Composable
 private fun ClaimRows(issue: Issue, ctx: IssueContext, actions: IssueActions) {
@@ -232,12 +237,14 @@ private fun ClaimRows(issue: Issue, ctx: IssueContext, actions: IssueActions) {
     if (claim != null) {
         val stale = isStale(claim, ctx.now)
         val holder = ctx.r.members[claim.member]
+        val handledBy = "Handled by ${holder?.short ?: "someone"}"
         val label = listOfNotNull(
-            "Handled by ${holder?.short ?: "someone"}",
+            handledBy,
             claim.label?.takeIf { it.isNotEmpty() },
         ).joinToString(" · ")
         PanelLine(
             label,
+            keep = handledBy,
             fixed = "renewed ${relLong(claim.renewedAt, ctx.now)}",
             muted = stale,
             tag = if (stale) "Stale" else null,
@@ -267,6 +274,7 @@ private fun ClaimRows(issue: Issue, ctx: IssueContext, actions: IssueActions) {
 private fun PanelLine(
     label: String,
     fixed: String?,
+    keep: String = label,
     muted: Boolean = false,
     tag: String? = null,
     leading: (@Composable () -> Unit)? = null,
@@ -280,11 +288,33 @@ private fun PanelLine(
                 leading()
                 Spacer(Modifier.width(6.dp))
             }
-            ZkText(label, Modifier.weight(1f, fill = false), style = Zk.type.secondary, color = color, maxLines = 1)
-            if (fixed != null) ZkText(" · $fixed", style = Zk.type.secondary, color = color, maxLines = 1)
-            if (tag != null) {
-                Spacer(Modifier.width(8.dp))
-                ZkText(tag, style = Zk.type.caption, color = c.t3, maxLines = 1)
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val measurer = rememberTextMeasurer()
+                val secondary = Zk.type.secondary
+                val caption = Zk.type.caption
+                fun width(text: String, style: TextStyle) = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width
+                val rest = (fixed?.let { width(" · $it", secondary) } ?: 0) +
+                    (tag?.let { with(LocalDensity.current) { 8.dp.roundToPx() } + width(it, caption) } ?: 0)
+                // The time and the tag share the line until they would cut the holder's name, as large text does.
+                val below = width(keep, secondary) + rest > constraints.maxWidth
+                val after: @Composable (String) -> Unit = { separator ->
+                    if (fixed != null) ZkText("$separator$fixed", style = secondary, color = color, maxLines = 1)
+                    if (tag != null) {
+                        Spacer(Modifier.width(8.dp))
+                        ZkText(tag, style = caption, color = c.t3, maxLines = 1)
+                    }
+                }
+                if (below) {
+                    Column {
+                        ZkText(label, style = secondary, color = color, maxLines = 2)
+                        Row(verticalAlignment = Alignment.CenterVertically) { after("") }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ZkText(label, Modifier.weight(1f, fill = false), style = secondary, color = color, maxLines = 1)
+                        after(" · ")
+                    }
+                }
             }
         }
         action?.let { (text, onClick) ->

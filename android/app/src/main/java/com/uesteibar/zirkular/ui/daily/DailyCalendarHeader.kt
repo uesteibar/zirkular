@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -230,7 +231,7 @@ fun DailyCalendarHeader(
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .heightIn(min = 40.dp)
                 .padding(start = ZkDimens.page, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -260,7 +261,7 @@ fun DailyCalendarHeader(
             if (selectedDay != today) {
                 Box(
                     Modifier
-                        .height(28.dp)
+                        .heightIn(min = 28.dp)
                         .clip(CircleShape)
                         .background(c.surface)
                         .border(1.dp, c.line2, CircleShape)
@@ -300,7 +301,7 @@ fun DailyCalendarHeader(
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(20.dp)
+                .heightIn(min = 20.dp)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
