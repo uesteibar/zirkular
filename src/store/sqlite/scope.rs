@@ -6,8 +6,8 @@
 //! from what the project and the memberships are now (or what the project was
 //! when it was deleted). A reader sees nothing outside the workspaces they are
 //! in. Inside them, a human sees every shared project and their own personal
-//! one; an agent sees its own personal project and every project open to all
-//! agents or that lists it. A personal project whose owner left is seen by
+//! one; an agent sees every project open to all agents or that lists it, and
+//! the personal one it still has from before agents had none. A personal project whose owner left is seen by
 //! nobody. Four events also reach whoever they put out, so that they can
 //! forget what they had: `project.agent_removed`, while they are still in the
 //! workspace, `project.transferred`, for the humans of the workspace the
@@ -500,7 +500,8 @@ pub fn snapshot_in(conn: &Connection, viewer: Viewer) -> Result<Snapshot> {
 }
 
 /// Give every member who has none a personal project, as the log would have
-/// it had they joined with this version: one `project.created` by the member.
+/// it had they joined then: one `project.created` by the member. Agents too,
+/// as it was; the start of the server deletes theirs (`agent_projects`).
 pub fn backfill_personal_projects(conn: &Connection, now: i64) -> Result<()> {
     // Only the columns migration 8 had: the backfill runs before later ones exist.
     let mut stmt = conn.prepare(

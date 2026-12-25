@@ -2,7 +2,7 @@
 
 Rules that no change may break. A change that breaks a law does not merge.
 
-Laws 1, 2, 3, 4, 5, 6, 7, 10, 12, 13, 18 and 30 have a property test in
+Laws 1, 2, 3, 4, 5, 6, 7, 10, 12, 13, 15, 18 and 30 have a property test in
 `tests/laws.rs` (proptest: random sequences of commands from random actors). CI
 runs each with 256 cases; a local run takes 16. The other laws bind just the
 same and have no property test.
@@ -57,8 +57,9 @@ same and have no property test.
     means the issue of that workspace, never another's. A project that went to
     another workspace (law 34) keeps its key in both. Only a personal project
     that never had an issue changes key, to make way for a project transferred
-    in. A new personal project leaves alone the keys of the shared projects an
-    owner of its workspace could transfer there. A deleted issue leaves
+    in. An agent's that the server deleted before it ever had an issue (law 15)
+    keeps no key. A new personal project leaves alone the keys of the shared
+    projects an owner of its workspace could transfer there. A deleted issue leaves
     no trace in any projection: no issue, comments, requests or inbox entry, and
     no event after `issue.deleted` refers to it until a restore (law 17) brings
     it back. The log keeps the history. A deleted project takes its issues with
@@ -87,9 +88,11 @@ same and have no property test.
     and the holder of a live claim; never the editor), and is not part of the
     issue's history. A mention counts when the run's last text has it and the
     text before the run did not. Giving the command again writes nothing.
-15. **Personal projects.** Every member of a workspace has exactly one personal
-    project there, which is never deleted. When its owner leaves the workspace
-    nobody sees it, and when they come back it is the same one. Its owner is
+15. **Personal projects.** Every human member of a workspace has exactly one
+    personal project there, which is never deleted. An agent gets none; one it
+    has from before is deleted when the server starts, once it holds no issue,
+    epic or recurrence, and nothing restores it. When its owner leaves the
+    workspace nobody sees it, and when they come back it is the same one. Its owner is
     the only human who sees it or anything in
     it: its events and everything built on them (stream, feed, snapshot,
     inbox, search, mentions) never reach another human, and neither assignees
@@ -329,8 +332,9 @@ same and have no property test.
     writes nothing, for a personal project and when the key is, or ever was,
     another project's in the workspace it goes to (law 11). A personal project
     there that never had an issue does not count: it takes another key first,
-    by its own event, and no other key changes. In the same command, what is in
-    the name of someone who does not see it there is cleared, each by its own
+    by its own event, and no other key changes (an agent's that the server
+    deleted before it had one has none to give up). In the same command, what is
+    in the name of someone who does not see it there is cleared, each by its own
     event: assignees, claims, listed agents, and pending requests to them or
     from them. A recurrence whose maker does not see it there
     waits for someone to take it over (law 29). A label its issues have and the

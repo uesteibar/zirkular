@@ -44,8 +44,8 @@ pub fn project_key(name: &str, mut taken: impl FnMut(&str) -> bool) -> String {
         .unwrap_or(base)
 }
 
-/// The `project.created` payload of a member's personal project: named after
-/// the member, owned by them.
+/// The `project.created` payload of a personal project: named after the
+/// member, owned by them.
 pub fn project_created(
     member_id: &str,
     short: &str,

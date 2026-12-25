@@ -133,8 +133,8 @@ pub struct Project {
     /// The number the next issue gets. Only grows, so keys are never reused.
     pub next_number: i64,
     pub created_at: i64,
-    /// Set on a personal project: its owner, who alone of the humans can see
-    /// the project and everything in it.
+    /// Set on a personal project: its owner, a human, who alone of the humans
+    /// can see the project and everything in it. Agents are given none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<MemberId>,
     /// Which agents can see the project and everything in it.

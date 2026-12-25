@@ -1,6 +1,6 @@
-//! Who can use a project, among the members of its workspace: every member has
-//! a personal project there, which only its owner of the humans can see; every
-//! human sees every shared project; an agent sees a project open to all agents
+//! Who can use a project, among the members of its workspace: every human has
+//! a personal project there, which only its owner of the humans can see (an
+//! agent gets none); every human sees every shared project; an agent sees a project open to all agents
 //! or one that lists it. Nobody outside the workspace sees any.
 //!
 //! `decide` wraps every command:
@@ -12,7 +12,7 @@
 //!   2. What the command decided is checked: nobody is assigned an issue or
 //!      asked a question in a project they cannot see, and a mention of
 //!      someone who cannot see the issue is dropped, so it notifies nobody.
-//!   3. A member who came in to a workspace gets their personal project there
+//!   3. A human who came in to a workspace gets their personal project there
 //!      in the same command, and one who left it leaves nothing in their name.
 //!      Neither does whoever loses a project that goes to another workspace.
 

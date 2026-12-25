@@ -33,7 +33,7 @@ use crate::model::{
 use crate::placed::Places;
 use crate::pulse::{Board, Since};
 
-/// The migration after which every member has a personal project.
+/// The migration that brought personal projects: what it backfills comes next.
 const PERSONAL_PROJECTS: i64 = 8;
 
 /// Versioned, embedded migrations. Append new files; never edit applied ones.
