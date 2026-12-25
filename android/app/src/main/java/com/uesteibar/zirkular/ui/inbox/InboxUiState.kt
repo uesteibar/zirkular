@@ -37,12 +37,12 @@ data class InboxReceiptData(
     val undoUntil: Long? = null,
 )
 
+private val DRAFTS = MapSerializer(String.serializer(), DecisionDraft.serializer())
+
 /**
  * Shared UI state for the Inbox tab and `request/{id}` screens, held in `Shell` so switching tabs
  * or popping back from a request keeps segment selection, drafts, seen status, and receipts intact.
  */
-private val DRAFTS = MapSerializer(String.serializer(), DecisionDraft.serializer())
-
 @Stable
 class InboxUiState(
     private val onPersistScope: (ScopePage, Set<String>) -> Unit = { _, _ -> },
