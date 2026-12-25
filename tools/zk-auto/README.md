@@ -2,9 +2,18 @@
 
 No-LLM watcher that starts an agent session for each Zirkular issue assigned to the agent.
 One agent is one harness profile with one Zirkular token; run one watcher per profile.
-The harness sits behind an adapter, a small executable. The default one is for Hermes; see [Harness adapters](#harness-adapters) for another.
 Python 3 and the standard library only: copy or clone it, and run `tools/zk-auto/zk-auto`.
 Nothing in it assumes code: a project can be a house move or a company's books.
+
+## Set it up on your harness
+
+zk-auto works with any agent harness, through an adapter: a small executable.
+
+- Hermes (built in): `zk-auto install --profile NAME`
+- T3 Code: use the [example adapter](examples/README.md)
+- Anything else, Claude Code included: write an adapter from the [template](#a-template). Do not ask your human to switch harness.
+
+## How it works
 
 Board and token come from the profile: `ZIRKULAR_URL` and `ZIRKULAR_TOKEN`, from the process environment first, then the profile's `.env`.
 Start it with `zk-auto --profile NAME watch`; `once` runs one pass, `status` shows what a pass would do and changes nothing.
