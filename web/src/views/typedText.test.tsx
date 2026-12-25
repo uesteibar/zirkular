@@ -156,6 +156,23 @@ describe('a decision answer that fails to send', () => {
     expect(flow.draft.values.why).toEqual({ type: 'free_text', text: 'Because of the launch' })
   })
 
+  it('stops watching for typing once the server has taken it', async () => {
+    const watching = new Set<unknown>()
+    const [add, remove] = [document.addEventListener.bind(document), document.removeEventListener.bind(document)]
+    vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'input') watching.add(listener)
+      add(type, listener, options)
+    })
+    vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'input') watching.delete(listener)
+      remove(type, listener, options)
+    })
+    vi.spyOn(api, 'answer').mockResolvedValue(undefined as never)
+    await mount(<Asking />)
+    await answer()
+    expect(watching.size).toBe(0)
+  })
+
   it('is forgotten once the server has taken it', async () => {
     vi.spyOn(api, 'answer').mockResolvedValue(undefined as never)
     await mount(<Asking />)

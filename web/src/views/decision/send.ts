@@ -1,4 +1,4 @@
-import { answerRequest, type Undoable } from '../../replica/actions'
+import { answerRequest, type AnswerHooks, type Undoable } from '../../replica/actions'
 import { useReplica } from '../../replica/store'
 import type { AgentRequest, AnswerDraft } from '../../replica/types'
 import { goTo } from '../../shell/navigator'
@@ -18,9 +18,9 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
  * the answer with its own Undo, so no toast.
  */
 export function sendAnswer(r: AgentRequest, body: AnswerDraft, agent: string, opts?: { quiet?: boolean; undone?: () => void }): Undoable | null {
-  const failed = whenUnsent(r)
+  const after = whenSettled(r)
   answerSending(r.id)
-  const sent = answerRequest(r.id, body, { taken: () => forgetDraft(r.id), failed })
+  const sent = answerRequest(r.id, body, after)
   if (!sent || opts?.quiet) return sent
   showToast(`Sent to ${agent}: ${clip(summarize(r, body), TOAST_SUMMARY_MAX)}`, 'check', () => {
     void sent.undo()
@@ -30,16 +30,20 @@ export function sendAnswer(r: AgentRequest, body: AnswerDraft, agent: string, op
 }
 
 /**
- * What happens when an answer does not reach the server: it stays in its request, and the reader goes back to it,
- * unless they are typing or have gone to another workspace meanwhile. Then the toast offers the way.
+ * What happens when the server has the answer, and when it does not get it. Then it stays in its request, and the
+ * reader goes back to it, unless they are typing or have gone to another workspace meanwhile: the toast offers the way.
  */
-function whenUnsent(r: AgentRequest) {
+function whenSettled(r: AgentRequest): AnswerHooks {
   const stillMine = sentBy()
   const made = currentWorkspace()
   const at = location.pathname
   const back = at.startsWith(path.decisions()) ? path.decisions(r.id) : at
   const typing = watchTyping()
-  return (error: unknown) => {
+  const taken = () => {
+    typing()
+    forgetDraft(r.id)
+  }
+  const failed = (error: unknown) => {
     const typed = typing()
     if (!stillMine()) return
     const here = currentWorkspace() === made
@@ -58,4 +62,5 @@ function whenUnsent(r: AgentRequest) {
     showToast(message, 'x')
     go()
   }
+  return { taken, failed }
 }
