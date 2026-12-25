@@ -19,6 +19,7 @@ const MAX_TOPIC_CHARS: usize = 32;
 const ELLIPSIS: char = '…';
 const MENTION_OPEN: &str = "@{";
 const MENTION_CLOSE: char = '}';
+const FENCE: &str = "```";
 const SHOW: &str = "show";
 const CLEAR: &str = "clear";
 
@@ -177,8 +178,102 @@ pub fn mentioned(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The cells of a Markdown table row, or `None` when no pipe splits the line.
+/// `\|` is a pipe, and a pipe inside a code span does not split. The readers'
+/// rule, as in the web's `markdown.ts`.
+fn cells(line: &str) -> Option<Vec<String>> {
+    let line = line.trim();
+    let mut cells = vec![String::new()];
+    let (mut at, mut split_last) = (0, false);
+    while let Some(c) = line[at..].chars().next() {
+        let rest = &line[at..];
+        split_last = c == '|';
+        let span = (c == '`')
+            .then(|| rest[1..].find('`').filter(|end| *end > 0))
+            .flatten();
+        let taken = if split_last {
+            cells.push(String::new());
+            1
+        } else {
+            let taken = match span {
+                Some(end) => end + 2,
+                None if rest.starts_with("\\|") => 2,
+                None => c.len_utf8(),
+            };
+            let last = cells.len() - 1;
+            cells[last].push_str(&rest[..taken].replace("\\|", "|"));
+            taken
+        };
+        at += taken;
+    }
+    if cells.len() == 1 {
+        return None;
+    }
+    if split_last {
+        cells.pop();
+    }
+    if line.starts_with('|') && !cells.is_empty() {
+        cells.remove(0);
+    }
+    Some(cells.iter().map(|c| c.trim().to_string()).collect())
+}
+
+fn is_delimiter_cell(cell: &str) -> bool {
+    let dashes = cell.strip_prefix(':').unwrap_or(cell);
+    let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
+    !dashes.is_empty() && dashes.chars().all(|c| c == '-')
+}
+
+/// Whether a line under a table begins another block, so is not one of its rows.
+fn starts_block(line: &str) -> bool {
+    let line = line.trim_start();
+    let marked = |rest: &str| rest.starts_with(char::is_whitespace);
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rule = line.chars().next().is_some_and(|mark| {
+        "-*_".contains(mark)
+            && line.chars().filter(|c| *c == mark).count() >= 3
+            && line.chars().all(|c| c == mark || c.is_whitespace())
+    });
+    line.starts_with(FENCE)
+        || line.starts_with('>')
+        || rule
+        || line.strip_prefix(['-', '*']).is_some_and(marked)
+        || (number.len() < line.len() && number.strip_prefix(['.', ')']).is_some_and(marked))
+        || (line.starts_with('#') && marked(line.trim_start_matches('#')))
+}
+
+/// `text` with each Markdown table turned into the words of its cells.
+fn without_tables(text: &str) -> String {
+    let mut lines = text.lines().peekable();
+    let mut out = Vec::new();
+    let mut fenced = false;
+    while let Some(line) = lines.next() {
+        if line.trim_start().starts_with(FENCE) {
+            fenced = !fenced;
+        }
+        let head = (!fenced && !starts_block(line))
+            .then(|| cells(line))
+            .flatten()
+            .filter(|head| {
+                lines.peek().and_then(|next| cells(next)).is_some_and(|d| {
+                    d.len() == head.len() && d.iter().all(|c| is_delimiter_cell(c))
+                })
+            });
+        let Some(head) = head else {
+            out.push(line.to_string());
+            continue;
+        };
+        out.push(head.join(" "));
+        lines.next();
+        while let Some(row) = lines.next_if(|l| l.contains('|') && !starts_block(l)) {
+            out.push(cells(row).map_or_else(|| row.to_string(), |c| c.join(" ")));
+        }
+    }
+    out.join("\n")
+}
+
 /// `text` as one line of at most [`MAX_TEXT_CHARS`] characters, with
-/// `@{id}` mentions written as `@Name`.
+/// `@{id}` mentions written as `@Name` and tables as the words of their cells.
 pub fn one_line(text: &str, name: impl Fn(&str) -> Option<String>) -> String {
     let mut named = String::with_capacity(text.len());
     let mut rest = text;
@@ -198,7 +293,8 @@ pub fn one_line(text: &str, name: impl Fn(&str) -> Option<String>) -> String {
         }
     }
     named.push_str(rest);
-    let line = named.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = without_tables(&named);
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
     shortened(&line, MAX_TEXT_CHARS)
 }
 
@@ -295,6 +391,24 @@ mod tests {
         let line = one_line("@{m_ada} can you\n\n  check   this? @{m_gone}", names);
 
         assert_eq!(line, "@Ada can you check this? @m_gone");
+    }
+
+    #[test]
+    fn a_table_reads_as_the_words_of_its_cells() {
+        let text = "Projects:\n| Key | Owner |\n|:--|--:|\n| `ADA` | Ada |\n| x \\| y | `p | q` |\n| 1 |  |\nafter";
+
+        let line = one_line(text, |_| None);
+
+        assert_eq!(line, "Projects: Key Owner `ADA` Ada x | y `p | q` 1 after");
+    }
+
+    #[test]
+    fn pipes_that_are_no_table_stay() {
+        for text in ["a | b\nc | d", "| a | b |\n|---|", "```\n| a |\n|---|\n```"] {
+            let line = one_line(text, |_| None);
+
+            assert_eq!(line, text.replace('\n', " "));
+        }
     }
 
     #[test]
