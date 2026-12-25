@@ -86,6 +86,7 @@ import com.uesteibar.zirkular.ui.theme.zkFloating
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.math.roundToInt
 
 private val PRETTY_JSON = Json { prettyPrint = true; explicitNulls = false }
 
@@ -178,6 +179,9 @@ private fun ImageBlockCard(
     }
 }
 
+private val CompareCaptionMinWidth = 160.dp
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompareBlockCard(
     block: DecisionBlock.Compare,
@@ -219,20 +223,28 @@ private fun CompareBlockCard(
                 }
             }
         }
-        Row(
+        // The pill goes under the caption when the caption would get too narrow beside it.
+        FlowRow(
             Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val caption = block.caption.orEmpty()
             ZkText(
-                block.caption.orEmpty(),
-                Modifier.weight(1f),
+                caption,
+                Modifier
+                    .align(Alignment.CenterVertically)
+                    .weight(1f)
+                    // The width FlowRow breaks the line by, whatever the longest word; the weight sets the real one.
+                    .width(if (caption.isEmpty()) 0.dp else CompareCaptionMinWidth),
                 style = Zk.type.secondary,
                 color = c.t3,
-                maxLines = 2,
+                // Two lines at font size 1.0, as many more as the text grows.
+                maxLines = (2 * LocalDensity.current.fontScale).roundToInt().coerceAtLeast(2),
             )
             Row(
                 Modifier
+                    .align(Alignment.CenterVertically)
                     .heightIn(min = 36.dp)
                     .clip(CircleShape)
                     .background(c.hover)

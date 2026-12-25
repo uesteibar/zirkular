@@ -764,21 +764,23 @@ private fun BundleRequestPage(
             Spacer(Modifier.height(14.dp))
 
             // Group bar: X of Y answered + Accept N recommended
-            Row(
+            // The button goes under the count when both do not fit on one line.
+            FlowRow(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val openCount = openOf(rs).size
                 ZkText(
                     if (openCount > 0) "$answered of ${rs.size} answered" else "All ${rs.size} answered",
-                    Modifier.weight(1f),
+                    Modifier.align(Alignment.CenterVertically).padding(end = 10.dp),
                     style = Zk.type.secondary.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
                     color = c.t2,
                 )
                 if (picks.isNotEmpty() && canWrite) {
                     Row(
                         Modifier
+                            .align(Alignment.CenterVertically)
                             .heightIn(min = 36.dp)
                             .clip(CircleShape)
                             .background(c.hover)
