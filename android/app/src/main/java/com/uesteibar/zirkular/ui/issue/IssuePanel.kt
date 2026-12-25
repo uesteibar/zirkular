@@ -1,5 +1,11 @@
 package com.uesteibar.zirkular.ui.issue
 
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,22 +64,28 @@ private const val MAX_LABELS_SHOWN = 2
 private const val REPEAT_LABEL = "Repeat"
 private const val RECURRENCE_DELETED = "Its recurring issue was deleted"
 
-/** The key over the title, as in Linear: grey, then big and bold. With an editor the title is edited in place. */
+/**
+ * The key over the title, as in Linear: grey, then big and bold. With an editor the title is edited in place;
+ * without one [title] is read. [below] is what hangs under the title.
+ */
 @Composable
 fun IssueTitle(
     issue: Issue,
     editor: TitleEditor? = null,
     onNext: () -> Unit = {},
     modifier: Modifier = Modifier,
+    title: String = issue.title,
+    below: @Composable () -> Unit = {},
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = ZkDimens.page).padding(top = 4.dp, bottom = 12.dp)) {
         ZkText(issue.key, style = Zk.type.heading.copy(fontWeight = FontWeight.Normal), color = Zk.colors.t3)
         Spacer(Modifier.padding(top = 2.dp))
         if (editor == null) {
-            ZkText(issue.title, style = Zk.type.title, maxLines = 6)
+            ZkText(title, style = Zk.type.title, maxLines = 6)
         } else {
             EditableTitle(editor, onNext)
         }
+        below()
     }
 }
 
@@ -81,9 +93,16 @@ fun IssueTitle(
 @Composable
 fun EditableTitle(editor: TitleEditor, onNext: () -> Unit, modifier: Modifier = Modifier) {
     val c = Zk.colors
+    var typed by remember(editor) { mutableStateOf(TextFieldValue(editor.text)) }
+    // Text that came from the server takes the caret to its end, as on the web.
+    val value = if (typed.text == editor.text) typed else TextFieldValue(editor.text, TextRange(editor.text.length))
     BasicTextField(
-        value = editor.text,
-        onValueChange = editor::type,
+        value = value,
+        onValueChange = {
+            typed = it.copy(text = normalizeTitleInput(it.text))
+            // Also called when only the caret moved, which is not typing.
+            if (it.text != value.text) editor.type(it.text)
+        },
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { editor.focusChanged(it.isFocused) }

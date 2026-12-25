@@ -83,6 +83,7 @@ fun AppRoot(app: ZirkularApp) {
                                 onOpenWorkspace = { slug -> app.scope.launch { app.sessions.openWorkspace(slug) } },
                                 replica = app.replica,
                                 writes = app.writes,
+                                drafts = app.drafts,
                                 workspaceActions = actions,
                                 api = app.sessions.api,
                                 pulse = app.pulse,

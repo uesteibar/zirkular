@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -70,8 +75,10 @@ import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.issue.EditableTitle
 import com.uesteibar.zirkular.ui.issue.RETRY
 import com.uesteibar.zirkular.ui.issue.SAVE_FAILED
+import com.uesteibar.zirkular.ui.issue.AlsoEdited
+import com.uesteibar.zirkular.ui.issue.TitleEditor
 import com.uesteibar.zirkular.ui.issue.rememberDescriptionEditor
-import com.uesteibar.zirkular.ui.issue.rememberTitleEditor
+import com.uesteibar.zirkular.ui.issue.rememberTextField
 import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
 import com.uesteibar.zirkular.ui.newissue.DraftPickers
 import com.uesteibar.zirkular.ui.newissue.DraftProperty
@@ -84,6 +91,12 @@ import com.uesteibar.zirkular.ui.repeat.nextRows
 import com.uesteibar.zirkular.ui.shell.PillClearance
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
+import com.uesteibar.zirkular.replica.ReplicaKey
+import com.uesteibar.zirkular.text.DraftKey
+import com.uesteibar.zirkular.text.TextDrafts
+import com.uesteibar.zirkular.text.TextPart
+import com.uesteibar.zirkular.text.TextTarget
+import com.uesteibar.zirkular.ui.markdown.Markdown
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -131,6 +144,7 @@ fun RecurringScreen(
     reads: RecurrenceReads,
     toaster: Toaster,
     writeScope: CoroutineScope,
+    drafts: TextDrafts,
     onBack: () -> Unit,
     onOpenIssue: (String) -> Unit,
 ) {
@@ -176,7 +190,7 @@ fun RecurringScreen(
             if (rec == null) {
                 if (!leaving) ZkEmptyState(ZkIcons.Repeat, NOT_FOUND, message = NOT_FOUND_NOTE)
             } else {
-                RecurringBody(rec, r, replica, writes, reads, toaster, writeScope, canWrite, state.writeRefusedReason, ::patch, onOpenIssue, leaving)
+                RecurringBody(rec, r, state.key, drafts, replica, writes, reads, toaster, writeScope, canWrite, state.writeRefusedReason, ::patch, onOpenIssue, leaving)
             }
         }
     }
@@ -187,6 +201,8 @@ fun RecurringScreen(
 private fun RecurringBody(
     rec: Recurrence,
     r: Replica,
+    replicaKey: ReplicaKey?,
+    drafts: TextDrafts,
     replica: ReplicaStore,
     writes: ReplicaWrites,
     reads: RecurrenceReads,
@@ -211,27 +227,27 @@ private fun RecurringBody(
         value = runCatching { loadUpcoming(rec, known.progress(), today) { from, to -> reads.occurrences(from, to, rec.projectId) } }.getOrNull()
     }
     val onFailure: (() -> Unit) -> Unit = { retry -> toaster.showAction(SAVE_FAILED, RETRY, retry) }
-    val title = rememberTitleEditor(
-        "$id|title",
-        rec.template.title,
-        writeScope,
-        write = { writes.updateRecurrence(id, RecurrencePatch(title = it)) is WriteResult.Ok },
-        onFailure = onFailure,
-    )
+    fun draftKey(part: TextPart) = DraftKey(replicaKey ?: ReplicaKey("", ""), TextTarget.Recurrence, id, part)
+    val titleField = rememberTextField(drafts, draftKey(TextPart.Title), rec.template.title, null, onFailure)
+    val title = remember(titleField) { TitleEditor(titleField) }
     val uri = LocalUriHandler.current
     // The description follows no chips here, so a link's address is all it asks of these.
     val descriptionLinks = remember(uri) { MarkdownLinks({}, {}, {}, { runCatching { uri.openUri(it) } }, {}) }
-    val description = rememberDescriptionEditor(
-        "$id|description",
-        rec.template.description,
-        writeScope,
-        write = { writes.updateRecurrence(id, RecurrencePatch(description = it)) is WriteResult.Ok },
-        onFailure = onFailure,
-    )
+    val descriptionField = rememberTextField(drafts, draftKey(TextPart.Description), rec.template.description, null, onFailure)
+    val description = rememberDescriptionEditor(descriptionField)
     var property by remember(id) { mutableStateOf<DraftProperty?>(null) }
     var zones by remember(id) { mutableStateOf(false) }
     var repeat by remember(id) { mutableStateOf<RepeatOpen?>(null) }
     val newLabels = remember(id) { mutableStateListOf<String>() }
+    // Closing the keyboard leaves the field, as on the issue page.
+    val focusManager = LocalFocusManager.current
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var wasImeVisible by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(imeVisible) {
+        val sheetOpen = property != null || zones || repeat != null
+        if (wasImeVisible && !imeVisible && !sheetOpen && (title.isFocused || description.isFocused)) focusManager.clearFocus()
+        wasImeVisible = imeVisible
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -244,7 +260,12 @@ private fun RecurringBody(
                     ZkText(KICKER, style = Zk.type.secondary, color = c.t3)
                 }
                 Spacer(Modifier.height(6.dp))
-                if (canWrite) EditableTitle(title, onNext = description::focusEnd) else ZkText(rec.template.title, style = Zk.type.title, maxLines = 6)
+                if (canWrite || titleField.focused || titleField.unsaved != null) {
+                    EditableTitle(title, onNext = description::focusEnd)
+                } else {
+                    ZkText(titleField.shown, style = Zk.type.title, maxLines = 6)
+                }
+                AlsoEdited(titleField, r.members) { ZkText(it, style = Zk.type.heading) }
             }
             TemplateChips(rec, r, canWrite, onRepeat = { repeat = RepeatOpen(RepeatTarget.OfRecurrence(id)) }, onZones = { zones = true }, onOpen = { property = it })
             ZkText(EACH_COPY_NOTE, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp), style = Zk.type.caption, color = c.t3, maxLines = 2)
@@ -258,6 +279,9 @@ private fun RecurringBody(
                 modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 12.dp),
                 placeholder = DESCRIPTION_PLACEHOLDER,
             )
+            AlsoEdited(descriptionField, r.members, Modifier.padding(horizontal = ZkDimens.page)) {
+                Markdown(it, r, replica.activeSession()?.credentials, descriptionLinks)
+            }
             ZkDivider(Modifier.padding(horizontal = ZkDimens.page, vertical = 12.dp))
             Upcoming(rec, read, upcoming, today)
             ZkDivider(Modifier.padding(horizontal = ZkDimens.page, vertical = 12.dp))

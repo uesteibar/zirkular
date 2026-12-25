@@ -135,7 +135,13 @@ class ReplicaWrites(
      * Patches an issue optimistically (`title`, `description`, `status`, `assignee`, `epic`, the due date, `complexity`, `labels`, `pull_requests`, links).
      * With [after], the change shows at once but is sent only once that earlier write lands, and is dropped if it was refused.
      */
-    suspend fun updateIssue(key: String, patch: IssuePatch, after: (suspend () -> WriteResult<*>)? = null): WriteResult<Unit> {
+    suspend fun updateIssue(
+        key: String,
+        patch: IssuePatch,
+        after: (suspend () -> WriteResult<*>)? = null,
+        /** Sends there, whichever workspace is open by then: kept text only goes where it was typed. */
+        to: Credentials? = null,
+    ): WriteResult<Unit> {
         val issue = view().issues[key]
         val local = mutableListOf<LogEvent>()
         val actor = actorId()
@@ -153,7 +159,7 @@ class ReplicaWrites(
             }
         }
         val send: suspend (Credentials) -> WrittenOutcome<Unit> = { creds ->
-            WrittenOutcome(Unit, api.updateIssue(creds, key, patch).events)
+            WrittenOutcome(Unit, api.updateIssue(to ?: creds, key, patch).events)
         }
         return if (after == null) store.commit(local, send = send) else store.commitAfter(after, local, send)
     }
@@ -701,14 +707,20 @@ class ReplicaWrites(
      * `text`, so its sentence shows before the server answers. The answer may leave its events to the log:
      * then the local change stays until the confirmed state shows it, so nothing flickers back.
      */
-    suspend fun updateRecurrence(id: String, patch: RecurrencePatch, preview: RecurrencePreview? = null): WriteResult<Unit> {
+    suspend fun updateRecurrence(
+        id: String,
+        patch: RecurrencePatch,
+        preview: RecurrencePreview? = null,
+        /** As in [updateIssue]. With it the patch is sent even when the replica holds it already: it may be behind. */
+        to: Credentials? = null,
+    ): WriteResult<Unit> {
         val r = view().recurrences[id] ?: return WriteResult.Refused(RECURRENCE_GONE)
         val delta = recurrenceDelta(r, patch, preview)
-        if (delta.size == 1) return WriteResult.Ok(Unit, emptyList())
-        val local = listOf(localEvent(actorId(), Kind.RECURRENCE_UPDATED, null, delta, store.now()))
+        if (delta.size == 1 && to == null) return WriteResult.Ok(Unit, emptyList())
+        val local = if (delta.size == 1) emptyList() else listOf(localEvent(actorId(), Kind.RECURRENCE_UPDATED, null, delta, store.now()))
         return store.commit(local) { creds ->
-            ensureLabels(creds, patch.labels.orEmpty())
-            val answer = api.updateRecurrence(creds, id, patch)
+            ensureLabels(to ?: creds, patch.labels.orEmpty())
+            val answer = api.updateRecurrence(to ?: creds, id, patch)
             if (answer.events.isEmpty()) store.awaitBase { patch.shownIn(it.recurrences[id]) }
             WrittenOutcome(Unit, answer.events)
         }

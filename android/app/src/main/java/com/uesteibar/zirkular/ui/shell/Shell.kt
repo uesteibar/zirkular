@@ -54,6 +54,7 @@ import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
+import com.uesteibar.zirkular.text.TextDrafts
 import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.session.elsewhere
@@ -150,6 +151,7 @@ fun Shell(
     onOpenWorkspace: (slug: String) -> Unit,
     replica: ReplicaStore,
     writes: ReplicaWrites,
+    drafts: TextDrafts,
     workspaceActions: WorkspaceActions,
     api: ZirkularApi,
     pulse: PulseStore,
@@ -445,6 +447,7 @@ fun Shell(
                             emptyList()
                         }
                         IssueScreen(
+                            drafts = drafts,
                             key = key,
                             replica = replica,
                             writes = writes,
@@ -778,6 +781,7 @@ fun Shell(
                         ),
                     ) { backStackEntry ->
                         RecurringScreen(
+                            drafts = drafts,
                             projectId = backStackEntry.arguments?.getString("id").orEmpty(),
                             id = backStackEntry.arguments?.getString("recurrenceId").orEmpty(),
                             replica = replica,

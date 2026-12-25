@@ -50,6 +50,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.uesteibar.zirkular.ui.markdown.Markdown
+import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
@@ -89,6 +91,12 @@ import com.uesteibar.zirkular.ui.repeat.RepeatOpen
 import com.uesteibar.zirkular.ui.repeat.RepeatSheet
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
+import com.uesteibar.zirkular.replica.ReplicaKey
+import com.uesteibar.zirkular.text.DraftKey
+import com.uesteibar.zirkular.text.TextDrafts
+import com.uesteibar.zirkular.text.TextPart
+import com.uesteibar.zirkular.text.TextTarget
+import com.uesteibar.zirkular.text.lastOtherEditor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -105,6 +113,9 @@ private const val FOCUS_HOLD_FALLBACK_MS = 200L
 private const val COMMENT_BAR_ENTER_MS = 180
 private const val COMMENT_BAR_EXIT_MS = 140
 private val COMMENT_BAR_CLEARANCE = 88.dp
+
+/** For the moment a page has no replica to name: nothing typed then is ever sent. */
+private val NO_REPLICA = ReplicaKey("", "")
 
 private sealed interface IssueSavedFocus {
     data class Description(val caret: SavedCaret) : IssueSavedFocus
@@ -124,6 +135,7 @@ fun IssueScreen(
     writes: ReplicaWrites,
     toasts: Toaster,
     writeScope: CoroutineScope,
+    drafts: TextDrafts,
     nav: IssueNavTargets,
     onBack: () -> Unit,
     focusCommentId: String? = null,
@@ -158,8 +170,25 @@ fun IssueScreen(
     var held by remember(key) { mutableStateOf(emptySet<String>()) }
     val ctx = IssueContext(key, r, me, now, session?.credentials, state.writeRefusedReason, issueNav, held)
     val issue = r.issues[key]
-    val descriptionEditor = rememberDescriptionEditor(key, issue?.description, actions, writeScope)
-    val titleEditor = rememberTitleEditor(key, issue?.title, actions, writeScope)
+    val replicaKey = state.key ?: NO_REPLICA
+    fun draftKey(part: TextPart) = DraftKey(replicaKey, TextTarget.Issue, key, part)
+    val history = r.history[key].orEmpty()
+    val titleField = rememberTextField(
+        drafts,
+        draftKey(TextPart.Title),
+        issue?.title,
+        lastOtherEditor(history, TextPart.Title, me),
+        actions::saveFailed,
+    )
+    val descriptionField = rememberTextField(
+        drafts,
+        draftKey(TextPart.Description),
+        issue?.description,
+        lastOtherEditor(history, TextPart.Description, me),
+        actions::saveFailed,
+    )
+    val titleEditor = remember(titleField) { TitleEditor(titleField) }
+    val descriptionEditor = rememberDescriptionEditor(descriptionField)
     val commentEditor = remember(key) { EditorState("", scope) }
 
     var open by remember(key) { mutableStateOf<Property?>(null) }
@@ -308,7 +337,6 @@ fun IssueScreen(
             if (issue == null) {
                 ZkEmptyState(ZkIcons.Search, "Issue not found", message = "$key is not here. It may have been deleted.")
             } else {
-                val history = r.history[key].orEmpty()
                 val zone = rememberNow().zone
                 val timeline = remember(history, r.mentions, r.files, r.requests, key, held, timelineNewestFirst, zone) {
                     timeline(activityItems(history, key, held, r.requests, zone), mentionsOf(r, key), newestFirst = timelineNewestFirst)
@@ -341,14 +369,20 @@ fun IssueScreen(
                     ) {
                         IssueTitle(
                             issue,
-                            editor = titleEditor.takeIf { ctx.canWrite },
+                            editor = titleEditor.takeIf { ctx.canWrite || titleField.focused || titleField.unsaved != null },
                             onNext = { descriptionEditor.focusEnd() },
-                        )
+                            title = titleField.shown,
+                        ) {
+                            AlsoEdited(titleField, r.members) { ZkText(it, style = Zk.type.heading) }
+                        }
                         PropertyPanel(issue, ctx, actions, onOpen = ::openPicker, onRepeat = { repeatOpen = RepeatOpen(it) })
                         WaitingBanner(issue, ctx)
                         ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
                         Spacer(Modifier.height(8.dp))
-                        DescriptionSection(issue, ctx, descriptionEditor, onPicture = { pictureInto(descriptionEditor, it) })
+                        DescriptionSection(ctx, descriptionField, descriptionEditor, onPicture = { pictureInto(descriptionEditor, it) })
+                        AlsoEdited(descriptionField, r.members, Modifier.padding(horizontal = ZkDimens.page)) {
+                            Markdown(it, r, ctx.credentials, issueNav.links)
+                        }
                         SubIssues(issue, ctx, addingSub, pendingSubs, { addingSub = it }, { title ->
                             pendingSubs = pendingSubs + title
                             actions.addSubIssue(issue, title) { pendingSubs = pendingSubs - title }

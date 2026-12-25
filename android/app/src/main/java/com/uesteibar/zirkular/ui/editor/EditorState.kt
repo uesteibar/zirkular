@@ -75,14 +75,25 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         return (state.selection.end - LEAD.length).coerceIn(0, (state.text.length - LEAD.length).coerceAtLeast(0))
     }
 
-    /** The Markdown the writer sees is [markdown], whatever came from outside; a change already shown is not loaded again. */
+    /**
+     * The Markdown the writer sees is [markdown], whatever came from outside; a change already shown is not loaded
+     * again. With the caret in the text, it stays in the block at the same place.
+     */
     fun load(markdown: String) {
         if (markdown == lastMarkdown || markdown == doc.toMarkdown()) return
         lastMarkdown = markdown
-        doc = shown(EditorDoc.parse(markdown))
+        val had = focusedId
+        val at = indexOf(had)
+        val next = shown(EditorDoc.parse(markdown))
+        // The block that takes the caret keeps the old one's id, and with it its field on screen.
+        val keep = if (had == null || at < 0) null else next.blocks.getOrNull(at)?.takeIf { it.typeable } ?: next.blocks.last()
+        doc = if (keep == null) next else next.copy(blocks = next.blocks.map { if (it === keep) it.copy(id = had!!) else it })
         syncFields()
         trigger = null
+        if (keep != null) focusRequest = FocusRequest(had!!, keep.text.length, ++nonce)
     }
+
+    private val EditorBlock.typeable: Boolean get() = kind != BlockKind.Rule && picture() == null
 
     fun focusChanged(id: Long, focused: Boolean) {
         if (focused) {

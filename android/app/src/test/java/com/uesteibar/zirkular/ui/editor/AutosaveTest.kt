@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,12 +37,31 @@ class AutosaveTest {
     }
 
     @Test
-    fun `text that came from the server is not written back`() = runTest {
+    fun `text typed again is written again, as someone may have changed it since`() = runTest {
         val written = mutableListOf<String>()
         val save = Autosave<String>(this, write = { written += it; true }, onFailure = {})
-        save.markSaved("same")
-        save.change("same")
+        save.change("Mine")
+        advanceUntilIdle()
+        save.change("Mine")
+        advanceUntilIdle()
+        assertEquals(listOf("Mine", "Mine"), written)
+    }
+
+    @Test
+    fun `text is pending until a write goes through, and dropped text is never written`() = runTest {
+        var online = false
+        val written = mutableListOf<String>()
+        var retry: (() -> Unit)? = null
+        val save = Autosave<String>(this, write = { if (online) written += it; online }, onFailure = { retry = it })
+        save.change("a")
         save.flush().join()
+        assertEquals("a", save.pending)
+        save.drop()
+        assertNull(save.pending)
+        online = true
+        retry!!.invoke()
+        save.flush().join()
+        advanceUntilIdle()
         assertTrue(written.isEmpty())
     }
 

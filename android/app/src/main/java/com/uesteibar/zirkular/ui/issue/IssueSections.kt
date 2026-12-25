@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.issue
 
 import android.net.Uri
+import com.uesteibar.zirkular.text.TextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -64,15 +65,17 @@ private fun statusOf(wire: String) = IssueStatus.entries.firstOrNull { it.wire =
 
 /**
  * The description. Where the person may write it is the editor itself, with no mode to enter: a tap puts the caret
- * there and what is typed is saved as it goes. Otherwise it is read as Markdown.
+ * there and what is typed is saved as it goes. Otherwise it is read as Markdown. A field with the caret or with
+ * text still to save stays an editor, also offline.
  */
 @Composable
-fun DescriptionSection(issue: Issue, ctx: IssueContext, editor: EditorState, onPicture: (Uri) -> Unit, modifier: Modifier = Modifier) {
+fun DescriptionSection(ctx: IssueContext, field: TextField, editor: EditorState, onPicture: (Uri) -> Unit, modifier: Modifier = Modifier) {
     val box = modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = ZkDimens.page, vertical = 4.dp)
-    if (!ctx.canWrite) {
+    if (!ctx.canWrite && !editor.isFocused && field.unsaved == null) {
+        val shown = field.shown
         Box(box) {
-            if (issue.description.isBlank()) ZkText(ADD_DESCRIPTION, color = Zk.colors.t4)
-            else Clamp(DESCRIPTION_LINES) { Markdown(issue.description, ctx.r, ctx.credentials, ctx.nav.links) }
+            if (shown.isBlank()) ZkText(ADD_DESCRIPTION, color = Zk.colors.t4)
+            else Clamp(DESCRIPTION_LINES) { Markdown(shown, ctx.r, ctx.credentials, ctx.nav.links) }
         }
         return
     }

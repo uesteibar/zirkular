@@ -34,6 +34,9 @@ import com.uesteibar.zirkular.session.WorkspaceWrites
 import com.uesteibar.zirkular.session.layoutPrefKey
 import com.uesteibar.zirkular.session.sanitizeLayoutForPage
 import com.uesteibar.zirkular.shortcuts.ShortcutPublisher
+import com.uesteibar.zirkular.text.JsonDraftFile
+import com.uesteibar.zirkular.text.ReplicaDraftServer
+import com.uesteibar.zirkular.text.TextDrafts
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import com.uesteibar.zirkular.ui.shell.LinkDesk
 import com.uesteibar.zirkular.widget.TodayWidgets
@@ -46,6 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -53,6 +57,8 @@ import java.util.concurrent.TimeUnit
 /** The app's few long-lived objects, made by hand: there is no DI framework. */
 class ZirkularApp : Application(), CameraXConfig.Provider {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val mainScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
 
     val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -93,6 +99,17 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
     val writes: ReplicaWrites by lazy { ReplicaWrites(replica, sessions.api, waiting) }
 
     val workspaceWrites: WorkspaceWrites by lazy { WorkspaceWrites(sessions) }
+
+    /** The titles and descriptions being typed: kept on the phone until the server has them. */
+    val drafts: TextDrafts by lazy {
+        TextDrafts(
+            file = JsonDraftFile(File(noBackupFilesDir, DRAFTS_FILE), scope),
+            server = ReplicaDraftServer(sessions.api, replica, writes) { replica.activeSession()?.member?.id.orEmpty() },
+            session = replica::activeSession,
+            scope = mainScope,
+            notify = { notices.tryEmit(it) },
+        )
+    }
 
     /** How much waits in each workspace: the switcher and the dot on the pill read it. */
     val waiting: WaitingStore by lazy { WaitingStore(sessions.api::workspacesWaiting, scope) }
@@ -169,6 +186,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
             events = replica.allEvents,
         )
         pulse.follow(replica.state.map { it.connection }, replica.logEvents)
+        mainScope.launch { drafts.follow(replica.state.map { if (it.caughtUp) it.key else null }) }
         scope.launch {
             sessions.state.collect { state ->
                 when (state) {
@@ -179,6 +197,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
                         if (push.config.available) runCatching { push.registrar.ensureRegistered() }
                     }
                     is SessionState.SignedOut -> {
+                        withContext(Dispatchers.Main) { drafts.clear() }
                         replica.wipe()
                         pulse.forget()
                         // Sign-out and a 401 both land here: the keys and the notifications go.
@@ -235,6 +254,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         const val KEY_ALIAS = "zirkular.session"
         const val REPLICA_DIR = "replica"
         const val PULSE_DIR = "pulse"
+        const val DRAFTS_FILE = "drafts.json"
         const val NOTICE_BUFFER = 4
     }
 }
