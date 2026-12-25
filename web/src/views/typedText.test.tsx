@@ -265,6 +265,22 @@ describe('a decision answer that fails to send', () => {
   })
 })
 
+describe('an answer that fails while a dialog is open', () => {
+  it.each(['dialog', 'alertdialog', 'menu'])('leaves the %s where it is and offers the way back', async (role) => {
+    let fail: (e: Error) => void = () => {}
+    vi.spyOn(api, 'answer').mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    const r = useReplica.getState().view.requests['r1']!
+    history.pushState(null, '', '/acme/issue/ACM-1')
+    await act(async () => void sendAnswer(r, { words: 'Because' }, 'Lark', { quiet: true }))
+    history.pushState(null, '', '/acme/my')
+    const layer = document.body.appendChild(document.createElement('div'))
+    layer.setAttribute('role', role)
+    await act(async () => fail(new TypeError('Failed to fetch')))
+    layer.remove()
+    expect(useToast.getState().toast?.actionLabel).toBe('Back to it')
+  })
+})
+
 describe('one answer of several that fails to send', () => {
   const rs = () => ['r1', 'r2'].map((id) => useReplica.getState().view.requests[id]!)
   const Bundled = () => <BundleCard ids={['r1', 'r2']} me="u1" />

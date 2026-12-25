@@ -4,6 +4,7 @@ import type { AgentRequest, AnswerDraft } from '../../replica/types'
 import { goTo } from '../../shell/navigator'
 import { path } from '../../shell/routes'
 import { currentWorkspace } from '../../shell/workspace'
+import { layerOpen } from '../../ui/layers'
 import { showToast, showWayBack } from '../../ui/toast'
 import { keyGuard } from '../keyGuard'
 import { notSent, sentBy, watchTyping } from '../unsent'
@@ -31,7 +32,8 @@ export function sendAnswer(r: AgentRequest, body: AnswerDraft, agent: string, op
 
 /**
  * What happens when the server has the answer, and when it does not get it. Then it stays in its request, and the
- * reader goes back to it, unless they are typing or have gone to another workspace meanwhile: the toast offers the way.
+ * reader goes back to it, unless they are typing, have something open or have gone to another workspace meanwhile:
+ * the toast offers the way.
  */
 function whenSettled(r: AgentRequest): AnswerHooks {
   const stillMine = sentBy()
@@ -50,7 +52,8 @@ function whenSettled(r: AgentRequest): AnswerHooks {
     const now = here ? useReplica.getState().view.requests[r.id] : undefined
     // Answered or withdrawn by someone else: there is nothing to go back to.
     if (now && now.state !== 'pending') return showToast(notSent('your answer', error), 'x')
-    const stay = typed || !here
+    // Going back closes whatever is open over the page, and takes the focus with it.
+    const stay = typed || !here || layerOpen()
     answerUnsent(r.id, stay ? 'stay' : 'back')
     const message = notSent('your answer', error, 'It is still here')
     if (location.pathname === back) return showToast(message, 'x')

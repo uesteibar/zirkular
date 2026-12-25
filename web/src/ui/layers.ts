@@ -52,6 +52,9 @@ const lost = (closed?: Element) => {
   return !at || at === document.body || !!closed?.contains(at)
 }
 
+/** Whether something floats over the page: a dialog, a sheet or a menu that is drawn. */
+export const layerOpen = () => [...document.querySelectorAll(LAYER)].some(usable)
+
 function tabbable(scope: Element) {
   return [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.tabIndex >= 0 && usable(el))
 }
