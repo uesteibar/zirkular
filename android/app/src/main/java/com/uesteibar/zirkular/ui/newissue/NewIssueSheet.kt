@@ -165,7 +165,7 @@ fun NewIssueSheet(
     val extraLabels = kept.extraLabels
     // Restored from before it was created: there is nothing left to write.
     LaunchedEffect(kept) { if (kept.alreadyCreated) onDismiss() }
-    var open by remember { mutableStateOf<DraftProperty?>(null) }
+    var open by rememberSaveable { mutableStateOf<DraftProperty?>(null) }
     var repeatOpen by rememberSaveable(form, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf(if (form.repeatFirst && kept.draft.repeat == null) RepeatOpen(RepeatTarget.OfDraft) else null) }
     var titleFocused by remember(form) { mutableStateOf(false) }
     var pickerFocus by remember(form) { mutableStateOf(PickerFocusState<NewIssueFocus>()) }

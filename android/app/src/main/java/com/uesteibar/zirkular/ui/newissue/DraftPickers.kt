@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -76,7 +77,7 @@ private fun matches(name: String, query: String) = query.isBlank() || name.conta
 
 @Composable
 private fun ProjectCard(visible: Boolean, draft: NewIssueDraft, r: Replica, me: String, pick: (String) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val projects = projectsPersonalFirst(r, me).filter { matches(it.name, query) }
     ZkPickerCard(visible, "Project", onDismiss, query, { query = it }, searchPlaceholder = "Project…") {
         items(projects.size, key = { projects[it].id }) { i ->
@@ -88,7 +89,7 @@ private fun ProjectCard(visible: Boolean, draft: NewIssueDraft, r: Replica, me: 
 
 @Composable
 private fun StatusCard(visible: Boolean, draft: NewIssueDraft, pick: (String) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val shown = NEW_ISSUE_STATUSES.filter { matches(STATUS_LABEL.getValue(it), query) }
     ZkPickerCard(visible, "Status", onDismiss, query, { query = it }, searchPlaceholder = "Status…") {
         items(shown.size, key = { shown[it] }) { i ->
@@ -105,7 +106,7 @@ private fun StatusCard(visible: Boolean, draft: NewIssueDraft, pick: (String) ->
 
 @Composable
 private fun AssigneeCard(visible: Boolean, draft: NewIssueDraft, r: Replica, pick: (String?) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val people = assignablePeople(r, draft.project) ?: (activeMembers(r, HUMAN) + activeMembers(r, Member.KIND_AGENT))
     val match = people.filter { matches(it.name, query) }
     ZkPickerCard(visible, "Assignee", onDismiss, query, { query = it }, searchPlaceholder = "Assign to…") {
@@ -139,7 +140,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.group(
 
 @Composable
 private fun EpicCard(visible: Boolean, draft: NewIssueDraft, r: Replica, pick: (String?) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val epics = projectEpics(r, draft.project).filter { matches(it.name, query) }
     ZkPickerCard(visible, "Epic", onDismiss, query, { query = it }, searchPlaceholder = "Epic…") {
         if (query.isBlank()) {
@@ -172,7 +173,7 @@ private fun LabelCard(
     create: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val all = (labels + draft.labels).distinct()
     val shown = all.filter { matches(it, query) }
     val fresh = newLabelName(all, query)

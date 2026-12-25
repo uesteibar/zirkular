@@ -186,7 +186,7 @@ private fun StatusPicker(
     pick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val options = statusOptions(r, issue, me).filter { query.isBlank() || it.label.contains(query.trim(), ignoreCase = true) }
     ZkPickerCard(visible, "Status", onDismiss, query, { query = it }, searchPlaceholder = "Change status…") {
         pickerNotes(refused, ownershipNote(r, issue, me))
@@ -236,7 +236,7 @@ private fun WaitingNote(visible: Boolean, key: String, onDismiss: () -> Unit, on
 
 @Composable
 private fun AssigneePicker(visible: Boolean, issue: Issue, r: Replica, refused: String?, pick: (String?) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val people = assignablePeople(r, issue.projectId)
         ?: (activeMembers(r, HUMAN) + activeMembers(r, Member.KIND_AGENT))
     val match = people.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
@@ -282,7 +282,7 @@ private fun EpicPicker(
     create: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val epics = projectEpics(r, issue.projectId).filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
     val fresh = query.trim().takeIf { t -> t.isNotEmpty() && epics.none { it.name.equals(t, ignoreCase = true) } }
     ZkPickerCard(visible, "Epic", onDismiss, query, { query = it }, searchPlaceholder = "Set epic…") {
@@ -310,7 +310,7 @@ private fun LabelPicker(
     create: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val all = (r.labels + issue.labels).distinct()
     val shown = all.filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) }
     val fresh = newLabelName(all, query)
@@ -384,7 +384,7 @@ private fun NotedPickerRow(label: String, note: String, selected: Boolean, onCli
 
 @Composable
 private fun ParentPicker(visible: Boolean, issue: Issue, r: Replica, refused: String?, pick: (String?) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSaveable(visible) { mutableStateOf("") }
     val options = parentOptions(r, issue.key, query)
     val c = Zk.colors
     ZkPickerCard(visible, "Make sub-issue of", onDismiss, query, { query = it }, searchPlaceholder = "Key or title") {
