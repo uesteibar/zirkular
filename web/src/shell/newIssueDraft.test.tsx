@@ -125,6 +125,18 @@ describe('a new issue left half written', () => {
     expect(listsPlan()).toBe(true)
   })
 
+  it('is back with its assignee, labels and due day', async () => {
+    receiveEvents([event(4, 'member.joined', { id: 'u1', name: 'Ane', short: 'Ane', kind: 'human' })])
+    newIssueDraft().write({ title: 'Weekly notes', description: '', project: 'p1', epic: null, status: 'todo', assignee: 'u1', complexity: null, labels: ['launch'], extraLabels: ['launch'], due: { day: '2027-03-09', time: null }, repeat: null, files: [] })
+    const label = vi.spyOn(api, 'createLabel').mockResolvedValue({ events: [] } as never)
+    const create = vi.spyOn(api, 'createIssue').mockResolvedValue(answer())
+    await open()
+    await click('Create issue')
+    // The label was made in the dialog: the server does not have it yet.
+    expect(label).toHaveBeenCalledWith('launch')
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ assignee_id: 'u1', labels: ['launch'], due_date: '2027-03-09' }))
+  })
+
   it('keeps its own project when the dialog opens from another', async () => {
     await write()
     await close()
