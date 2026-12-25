@@ -8,8 +8,8 @@ import android.content.Context
 import android.content.Intent
 import com.uesteibar.zirkular.ZirkularApp
 import com.uesteibar.zirkular.api.IssuePatch
-import com.uesteibar.zirkular.replica.isClosed
 import com.uesteibar.zirkular.replica.WriteResult
+import com.uesteibar.zirkular.replica.isClosed
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.session.StoredSession
 import com.uesteibar.zirkular.ui.daily.DoneToggle
