@@ -193,8 +193,6 @@ fun NewIssueSheet(
         drafts.newIssue = owner to kept
         onDispose {}
     }
-    // A create that was not heard the end of may still turn out to have made it.
-    LaunchedEffect(kept, state.base) { kept.arrived(state.base)?.let { toasts.show(alreadyMade(it)) } }
     // A kept repeat rule shows the days it gives from now on.
     LaunchedEffect(kept) {
         val repeat = kept.draft.repeat ?: return@LaunchedEffect
@@ -264,6 +262,13 @@ fun NewIssueSheet(
         // One an issue has by now is not the draft's to delete.
         val attached = replica.state.value.view.files.filterValues { it.issueKey.isNotEmpty() }
         ids.filterNot { it in attached }.forEach { writeScope.launch { pinned.removeFile(it) } }
+    }
+    // A create that was not heard the end of may still turn out to have made it.
+    LaunchedEffect(kept, state.base) {
+        val made = kept.arrived(state.base) ?: return@LaunchedEffect
+        // The prompt was asking for the create of that draft.
+        if (askingNote) closePicker()
+        toasts.show(alreadyMade(made))
     }
     fun discard() {
         val gone = kept.discard() ?: return
