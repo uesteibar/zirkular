@@ -116,7 +116,7 @@ describe('a write that does not reach the server', () => {
     offline()
     const r = useReplica.getState().view.requests['r1']!
     const { said, stop } = toasts()
-    await act(async () => void sendAnswer(r, { answers: { why: { type: 'free_text', text: 'Because' } } }, 'Lark', { quiet: true }))
+    await act(async () => void sendAnswer(r, { values: { why: { type: 'free_text', text: 'Because' } } }, 'Lark', { quiet: true }))
     stop()
     expect(said).toEqual(["Could not send your answer. You're offline. It is still here"])
   })

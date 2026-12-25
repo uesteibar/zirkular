@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SERVER_UNREACHABLE } from './api'
+import { api, SERVER_UNREACHABLE } from './api'
 import { memoryIndexedDB } from './replica/memoryIdb.testkit'
+import type { AgentRequest } from './replica/types'
 import { sessionLost, useSession } from './session'
 import { useWorkspaces } from './shell/workspaces'
+import { recalledDraft, rememberDraft } from './views/decision/draft'
+import { keepUnsent, useUnsent } from './views/unsent'
 import { usePulse } from './views/pulse/store'
 
 const unai = { id: 'm_1', kind: 'human', name: 'Unai Esteibar', short: 'Unai', avatar: 'UE' }
@@ -184,6 +187,45 @@ describe('opening without the server', () => {
     await load({ [ME]: expired })
     await session().login('unai@example.test', 'pw')
     expect(session().error).toBe(SERVER_UNREACHABLE)
+  })
+
+  describe('drafts that did not reach the server', () => {
+    const typed = { body: 'Half a thought', files: [], reply: null }
+    const answer = { values: {}, words: 'Yes, ship it' }
+    const request = { id: 'r1', blocks: [] } as unknown as AgentRequest
+    const keep = () => {
+      keepUnsent('home/ACM-1', typed)
+      rememberDraft(request.id, answer)
+    }
+
+    it.each([
+      ['the line is lost', noLine],
+      ['a proxy answers 502', answers(502)],
+      ['the server fails', answers(503, { error: { code: 'unavailable', message: 'restarting' } })],
+    ])('stay when %s, and when the server is back', async (_, down) => {
+      await load({ [ME]: answers(200, me) })
+      await load({})
+      keep()
+      server = { [ME]: down }
+      await later()
+      await expect(api.comment('ACM-1', typed.body, [])).rejects.toThrow()
+      server = { [ME]: answers(200, me) }
+      await later()
+      expect(session().status).toBe('signed-in')
+      expect(useUnsent.getState()['home/ACM-1']).toEqual(typed)
+      expect(recalledDraft(request)).toEqual(answer)
+    })
+
+    it.each([
+      ['the session ends', () => sessionLost()],
+      ['signing out', () => session().logout()],
+    ])('go when %s', async (_, leave) => {
+      await load({ [ME]: answers(200, me) })
+      keep()
+      await leave()
+      expect(useUnsent.getState()).toEqual({})
+      expect(recalledDraft(request)).not.toEqual(answer)
+    })
   })
 
   describe('signing out', () => {
