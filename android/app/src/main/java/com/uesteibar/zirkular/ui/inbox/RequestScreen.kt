@@ -123,6 +123,7 @@ fun RequestScreen(
     onOpenProject: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onToast: (String) -> Unit,
+    onAnswerFailed: (requestId: String, refused: WriteResult.Refused) -> Unit,
 ) {
     val state by replica.state.collectAsStateWithLifecycle()
     val r = state.view
@@ -172,6 +173,7 @@ fun RequestScreen(
                 onOpenProject = onOpenProject,
                 onOpenUrl = onOpenUrl,
                 onToast = onToast,
+                onAnswerFailed = onAnswerFailed,
             )
         }
         is InboxEntry.Group -> {
@@ -192,6 +194,7 @@ fun RequestScreen(
                 onOpenProject = onOpenProject,
                 onOpenUrl = onOpenUrl,
                 onToast = onToast,
+                onAnswerFailed = onAnswerFailed,
             )
         }
     }
@@ -217,6 +220,7 @@ private fun SingleRequestPage(
     onOpenProject: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onToast: (String) -> Unit,
+    onAnswerFailed: (requestId: String, refused: WriteResult.Refused) -> Unit,
 ) {
     val c = Zk.colors
     val state by replica.state.collectAsStateWithLifecycle()
@@ -263,11 +267,14 @@ private fun SingleRequestPage(
         if (directOption != null) justSentOptionId = directOption
 
         val sentAt = System.currentTimeMillis()
+        // The answer stays a draft until the server has it.
+        uiState.drafts[request.id] = activeDraft
         val deferred = writeScope.async { writes.answerRequest(request.id, apiDraft, hold = true) }
-        uiState.drafts.remove(request.id)
 
         scope.launch {
             if (directOption != null) delay(DIRECT_PICK_HOLD_MS)
+            // Refused already (offline): there is nothing to show a receipt for.
+            if (deferred.isCompleted && deferred.await() is WriteResult.Refused) return@launch
             uiState.showReceipt(
                 title = summary,
                 subtitle = "$askerShort reads it on its next sync · ${request.title}",
@@ -286,10 +293,14 @@ private fun SingleRequestPage(
         }
 
         writeScope.launch {
-            val res = deferred.await()
-            if (res is WriteResult.Refused) {
-                uiState.dismissReceipt()
-                onToast(res.message)
+            when (val res = deferred.await()) {
+                is WriteResult.Ok -> uiState.answerTaken(request.id, activeDraft)
+                is WriteResult.Refused -> {
+                    sending = false
+                    justSentOptionId = null
+                    uiState.dismissReceipt()
+                    onAnswerFailed(request.id, res)
+                }
             }
         }
     }
@@ -540,6 +551,7 @@ private fun BundleRequestPage(
     onOpenProject: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onToast: (String) -> Unit,
+    onAnswerFailed: (requestId: String, refused: WriteResult.Refused) -> Unit,
 ) {
     val c = Zk.colors
     val state by replica.state.collectAsStateWithLifecycle()
@@ -606,21 +618,24 @@ private fun BundleRequestPage(
         onBack()
     }
 
-    fun answerLineRequest(req: AgentRequest, apiDraft: AnswerDraft) {
+    fun answerLineRequest(req: AgentRequest, draft: DecisionDraft, approved: Boolean? = null) {
         if (!canWrite || sendingId != null) return
         sendingId = req.id
+        val apiDraft = toApiAnswerDraft(req, draft, approved)
+        uiState.drafts[req.id] = draft
         val deferred = writeScope.async { writes.answerRequest(req.id, apiDraft, hold = true) }
         sessionSent[req.id] = deferred
         sessionSentAt[req.id] = System.currentTimeMillis()
-        uiState.drafts.remove(req.id)
         sendingId = null
         finishBundleIfDone(listOf(req.id), req.id)
 
         writeScope.launch {
-            val res = deferred.await()
-            if (res is WriteResult.Refused) {
-                sessionSent.remove(req.id)
-                onToast(res.message)
+            when (val res = deferred.await()) {
+                is WriteResult.Ok -> uiState.answerTaken(req.id, draft)
+                is WriteResult.Refused -> {
+                    sessionSent.remove(req.id)
+                    onAnswerFailed(req.id, res)
+                }
             }
         }
     }
@@ -633,7 +648,6 @@ private fun BundleRequestPage(
             val d = writeScope.async { writes.answerRequest(p.request.id, pickAnswer(p), hold = true) }
             sessionSent[p.request.id] = d
             sessionSentAt[p.request.id] = System.currentTimeMillis()
-            uiState.drafts.remove(p.request.id)
             doneIds += p.request.id
             batch += p.request.id to d
         }
@@ -643,13 +657,17 @@ private fun BundleRequestPage(
             finishBundleIfDone(doneIds, fromId)
         }
         writeScope.launch {
+            var failed: Pair<String, WriteResult.Refused>? = null
             batch.forEach { (reqId, d) ->
-                val res = d.await()
-                if (res is WriteResult.Refused) {
-                    sessionSent.remove(reqId)
-                    onToast(res.message)
+                when (val res = d.await()) {
+                    is WriteResult.Ok -> uiState.drafts.remove(reqId)
+                    is WriteResult.Refused -> {
+                        sessionSent.remove(reqId)
+                        if (failed == null) failed = reqId to res
+                    }
                 }
             }
+            failed?.let { (reqId, res) -> onAnswerFailed(reqId, res) }
         }
     }
 
@@ -824,10 +842,10 @@ private fun BundleRequestPage(
                         onDraftChange = { uiState.drafts[lineReq.id] = it },
                         onDirectPickChoice = { blockId, optId ->
                             val next = lineDraft.copy(values = lineDraft.values + (blockId to BlockValue.Choice(optId)))
-                            answerLineRequest(lineReq, toApiAnswerDraft(lineReq, next))
+                            answerLineRequest(lineReq, next)
                         },
-                        onSend = { answerLineRequest(lineReq, toApiAnswerDraft(lineReq, lineDraft)) },
-                        onDecide = { yes -> answerLineRequest(lineReq, toApiAnswerDraft(lineReq, lineDraft, approved = yes)) },
+                        onSend = { answerLineRequest(lineReq, lineDraft) },
+                        onDecide = { yes -> answerLineRequest(lineReq, lineDraft, approved = yes) },
                         onReopen = { reopenLine(lineReq) },
                         onOpenMedia = { key, swipe ->
                             val raw = mediaOf(lineReq)

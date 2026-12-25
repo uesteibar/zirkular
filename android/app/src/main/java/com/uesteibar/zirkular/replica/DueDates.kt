@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.replica
 
+import kotlinx.serialization.Serializable
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.model.IssueStatus
 import java.time.DateTimeException
@@ -24,6 +25,7 @@ private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 private const val DAYS_IN_WEEK = 7
 
 /** When something is due, as the reader's own calendar and clock say it. [time] is `HH:MM`, null when only the day counts. */
+@Serializable
 data class Due(val day: String, val time: String? = null)
 
 /** The day and clock of a moment in a zone. */

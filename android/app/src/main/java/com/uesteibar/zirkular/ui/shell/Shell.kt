@@ -1,5 +1,15 @@
 package com.uesteibar.zirkular.ui.shell
 
+import com.uesteibar.zirkular.ui.newissue.NEW_ISSUE_ORIGIN_SAVER
+import com.uesteibar.zirkular.ui.drafts.notSent
+import com.uesteibar.zirkular.ui.drafts.ANSWER_STILL_HERE
+import com.uesteibar.zirkular.ui.drafts.ANSWER_KEPT
+import com.uesteibar.zirkular.replica.replicaKey
+import com.uesteibar.zirkular.replica.WriteResult
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.ViewCompat
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.saveable.Saver
 import android.net.Uri
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -143,6 +153,8 @@ private val ISSUE_TOAST_CLEARANCE = 84.dp
 private const val MEMBER_ROUTE = "member/{id}"
 
 /** The signed-in app: pages under the floating pill, the search button and the pill's menu. */
+private const val BACK_TO_REQUEST = "Back to request"
+
 @Composable
 fun Shell(
     session: StoredSession,
@@ -183,7 +195,7 @@ fun Shell(
     var connectAgentOpen by rememberSaveable { mutableStateOf(false) }
     var inviteHumanOpen by rememberSaveable { mutableStateOf(false) }
     var signOutConfirmOpen by rememberSaveable { mutableStateOf(false) }
-    var newIssue by remember { mutableStateOf<NewIssueOrigin?>(null) }
+    var newIssue by rememberSaveable(stateSaver = NEW_ISSUE_ORIGIN_SAVER) { mutableStateOf<NewIssueOrigin?>(null) }
     var newWorkspaceOpen by rememberSaveable { mutableStateOf(false) }
     var transferring by remember { mutableStateOf<Project?>(null) }
     var removing by remember { mutableStateOf<Member?>(null) }
@@ -209,7 +221,13 @@ fun Shell(
     // The section Search asked a settings page to show, until that page has shown it.
     var profileSection by remember { mutableStateOf<ProfileSection?>(null) }
     var showWorkspaceMembers by remember { mutableStateOf(false) }
-    val inboxUi = remember { InboxUiState(onPersistScope).apply { segment = carry.segment } }
+    val inboxUi = remember {
+        InboxUiState(onPersistScope, carry.drafts.decisions(session.replicaKey)).apply { segment = carry.segment }
+    }
+    // Answers being written come back after the process died.
+    rememberSaveable(saver = Saver(save = { inboxUi.savedDrafts().orEmpty() }, restore = { saved ->
+        inboxUi.apply { if (saved.isNotEmpty()) restoreDrafts(saved) }
+    })) { inboxUi }
     LaunchedEffect(inboxUi) { snapshotFlow { inboxUi.segment }.collect { carry.segment = it } }
     val persistedScopes by savedScopes.collectAsStateWithLifecycle()
     LaunchedEffect(persistedScopes) { inboxUi.hydrateScopes(persistedScopes) }
@@ -294,6 +312,27 @@ fun Shell(
     // A route another slice has not built yet is not in the graph: say so instead of crashing.
     fun open(route: String) {
         runCatching { nav.navigate(route) }.onFailure { toastState.show("That page is not ready yet") }
+    }
+    val window = LocalView.current
+    val gone = remember { booleanArrayOf(false) }
+    DisposableEffect(Unit) {
+        gone[0] = false
+        onDispose { gone[0] = true }
+    }
+    // An answer the server did not take is still a draft: go back to it, or offer to if the reader is writing.
+    fun answerFailed(requestId: String, refused: WriteResult.Refused) {
+        val route = "request/${Uri.encode(requestId)}"
+        val typing = ViewCompat.getRootWindowInsets(window)?.isVisible(WindowInsetsCompat.Type.ime()) == true ||
+            newIssue != null
+        val back = { nav.navigate(route) { launchSingleTop = true } }
+        when {
+            gone[0] -> toastState.show(notSent("your answer", refused, ANSWER_KEPT))
+            typing -> toastState.show(notSent("your answer", refused, ANSWER_KEPT), actionLabel = BACK_TO_REQUEST, onAction = back)
+            else -> {
+                back()
+                toastState.show(notSent("your answer", refused, ANSWER_STILL_HERE))
+            }
+        }
     }
     fun open(screen: ShellLink) {
         if (screen == ShellLink.NewIssue) {
@@ -453,6 +492,7 @@ fun Shell(
                             writes = writes,
                             toasts = toastState.asToaster(),
                             writeScope = scope,
+                            kept = carry.drafts,
                             nav = IssueNavTargets(
                                 member = { open("member/$it") },
                                 project = { open("project/$it") },
@@ -832,6 +872,7 @@ fun Shell(
                             onOpenProject = { id -> nav.navigate("project/$id") },
                             onOpenUrl = { runCatching { uri.openUri(it) } },
                             onToast = { showToast(it) },
+                            onAnswerFailed = ::answerFailed,
                         )
                     }
                 }

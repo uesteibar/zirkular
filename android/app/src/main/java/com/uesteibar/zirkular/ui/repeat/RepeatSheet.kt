@@ -1,5 +1,9 @@
 package com.uesteibar.zirkular.ui.repeat
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -92,7 +96,14 @@ private const val SEARCH_ZONES = "Search time zones"
  * One opening of the Repeat sheet: what it sets and, for a draft, the rule it holds. Each opening is its own
  * instance, so the field starts afresh.
  */
+@Serializable
 class RepeatOpen(val target: RepeatTarget, val draft: RepeatDraft? = null)
+
+/** Keeps the Repeat sheet open across process death; the sheet keeps what was typed in it. */
+val REPEAT_OPEN_SAVER = Saver<RepeatOpen?, String>(
+    save = { open -> open?.let { Json.encodeToString(RepeatOpen.serializer(), it) }.orEmpty() },
+    restore = { saved -> saved.takeIf { it.isNotEmpty() }?.let { Json.decodeFromString(RepeatOpen.serializer(), it) } },
+)
 
 /** A row under the field that does something other than Set. */
 private class Extra(val icon: ImageVector, val label: String, val run: () -> Unit)
@@ -128,10 +139,12 @@ fun RepeatSheet(
     val previewer = remember(opening) { RepeatPreviewer(scope, preview) }
     val read by previewer.state.collectAsState()
     var zones by remember(opening) { mutableStateOf(false) }
+    var typed by rememberSaveable(opening) { mutableStateOf<String?>(null) }
+    var typedZone by rememberSaveable(opening) { mutableStateOf<String?>(null) }
     val field = remember { FocusRequester() }
 
     DisposableEffect(opening) {
-        val start = opening.draft?.let { it.text to it.tz } ?: rec?.let { it.text to it.tz } ?: ("" to null)
+        val start = typed?.let { it to typedZone } ?: opening.draft?.let { it.text to it.tz } ?: rec?.let { it.text to it.tz } ?: ("" to null)
         if (start.first.isNotEmpty()) previewer.type(start.first, start.second)
         onDispose { previewer.stop() }
     }
@@ -141,7 +154,11 @@ fun RepeatSheet(
         if (open != null) runCatching { field.requestFocus() }
     }
 
-    fun type(text: String, tz: String? = read.tz) = previewer.type(text, tz)
+    fun type(text: String, tz: String? = read.tz) {
+        typed = text
+        typedZone = tz
+        previewer.type(text, tz)
+    }
 
     fun set() {
         scope.launch {

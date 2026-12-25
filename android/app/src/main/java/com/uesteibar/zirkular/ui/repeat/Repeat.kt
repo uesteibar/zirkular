@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.repeat
 
+import kotlinx.serialization.Serializable
 import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.RecurrencePreview
 import com.uesteibar.zirkular.api.RecurrencePreviewBody
@@ -134,20 +135,25 @@ internal fun teachingOf(e: Throwable): Teaching =
 internal fun previewBody(text: String, tz: String?) = RecurrencePreviewBody(text = text.trim(), tz = tz)
 
 /** The rule a new issue's sheet holds until Create, and what the server read of it. */
+@Serializable
 data class RepeatDraft(val text: String, val tz: String?, val preview: RecurrencePreview)
 
 /** The day the first copy is due: its period's calendar day in the rule's zone. */
 fun firstDay(preview: RecurrencePreview): String? = preview.next.firstOrNull()?.let { dayIn(it, preview.tz) }
 
 /** What a Repeat sheet sets. */
+@Serializable
 sealed interface RepeatTarget {
     /** The New issue sheet's rule, until Create. */
+    @Serializable
     data object OfDraft : RepeatTarget
 
     /** An issue that becomes the first copy of a new recurrence. */
+    @Serializable
     data class OfIssue(val key: String) : RepeatTarget
 
     /** A recurrence; [copy] names the copy whose screen opened the sheet. */
+    @Serializable
     data class OfRecurrence(val id: String, val copy: String? = null) : RepeatTarget
 }
 

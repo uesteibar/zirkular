@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.newissue
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,11 +28,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -52,6 +54,7 @@ import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.mediaKind
+import com.uesteibar.zirkular.ui.drafts.rememberNewIssueForm
 import com.uesteibar.zirkular.ui.components.ZkChip
 import com.uesteibar.zirkular.ui.components.ZkChipLook
 import com.uesteibar.zirkular.ui.components.ZkChipTray
@@ -104,6 +107,15 @@ class NewIssueOrigin(
     val repeatFirst: Boolean = false,
 )
 
+/** Keeps the sheet open across process death; what was typed in it is [NewIssueForm]'s. */
+val NEW_ISSUE_ORIGIN_SAVER = Saver<NewIssueOrigin?, Any>(
+    save = { o -> o?.let { arrayListOf(it.project, it.epic, it.onMyIssues, it.dueDate, it.repeatFirst) } },
+    restore = { saved ->
+        val (project, epic, mine, due, repeat) = saved as List<*>
+        NewIssueOrigin(project as String?, epic as String?, mine as Boolean, due as String?, repeat as Boolean)
+    },
+)
+
 private const val PICTURE_TYPES = "image/*"
 private const val TITLE_PLACEHOLDER = "Issue title"
 private const val DESCRIPTION_PLACEHOLDER = "Description…"
@@ -144,14 +156,17 @@ fun NewIssueSheet(
     var shown by remember { mutableStateOf(origin) }
     if (origin != null) shown = origin
     val form = shown ?: return
-    var draft by remember(form) { mutableStateOf(startDraft(r, me, form.project, form.onMyIssues, form.epic, form.dueDate)) }
-    var title by remember(form) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    val editor = remember(form) { EditorState("", scope) }
-    val pending = remember(form) { mutableStateListOf<PendingFile>() }
-    val extraLabels = remember(form) { mutableStateListOf<String>() }
+    val kept = rememberNewIssueForm(form, writeScope) { startDraft(r, me, form.project, form.onMyIssues, form.epic, form.dueDate) }
+    var draft by kept::draft
+    var title by kept::title
+    val editor = kept.editor
+    val pending = kept.pending
+    val extraLabels = kept.extraLabels
+    // Restored from before it was created: there is nothing left to write.
+    LaunchedEffect(kept) { if (kept.alreadyCreated) onDismiss() }
     var open by remember { mutableStateOf<DraftProperty?>(null) }
-    var repeatOpen by remember(form) { mutableStateOf(if (form.repeatFirst) RepeatOpen(RepeatTarget.OfDraft) else null) }
+    var repeatOpen by rememberSaveable(form, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf(if (form.repeatFirst && kept.draft.repeat == null) RepeatOpen(RepeatTarget.OfDraft) else null) }
     var titleFocused by remember(form) { mutableStateOf(false) }
     var pickerFocus by remember(form) { mutableStateOf(PickerFocusState<NewIssueFocus>()) }
     var busy by remember(form) { mutableStateOf(false) }
@@ -231,6 +246,7 @@ fun NewIssueSheet(
             writeScope.launch {
                 when (val result = writes.createRecurrence(draft.project, draft.toRecurrence(title, text))) {
                     is WriteResult.Ok -> {
+                        kept.created()
                         release()
                         onRecurringCreated(result.value, firstDay(repeat.preview))
                     }
@@ -247,6 +263,7 @@ fun NewIssueSheet(
             when (val result = writes.createIssue(draft.toRequest(title, text, sorted.link, ZoneId.systemDefault()))) {
                 is WriteResult.Ok -> {
                     created[0] = true
+                    kept.created()
                     release()
                     sorted.discard.forEach { writes.removeFile(it) }
                     onCreated(result.value.key)

@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.issue
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -56,7 +57,7 @@ fun EntryRow(
     keyboardType: KeyboardType = KeyboardType.Text,
 ) {
     val c = Zk.colors
-    var text by remember { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }

@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.issue
 
+import kotlinx.serialization.Serializable
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -34,6 +35,7 @@ private const val COMMENT_PLACEHOLDER = "Add comment…"
 private val COMMENT_MAX_HEIGHT = 144.dp
 
 /** Who a comment in the bar answers. */
+@Serializable
 data class ReplyTarget(val commentId: String, val authorId: String, val author: String)
 
 /**

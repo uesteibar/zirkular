@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.inbox
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -355,7 +356,7 @@ fun AnswerControlsColumn(
     val onlyFreeText = remember(blocks) { blocks.isNotEmpty() && blocks.all { it is DecisionBlock.FreeText } }
     val hasWords = draft.words.isNotBlank()
     val dimControls = hasWords && decision == null
-    var wordsOpen by remember(request.id) { mutableStateOf(draft.words.isNotEmpty()) }
+    var wordsOpen by rememberSaveable(request.id) { mutableStateOf(draft.words.isNotEmpty()) }
 
     fun setBlockValue(id: String, value: BlockValue?) {
         val next = LinkedHashMap(draft.values)

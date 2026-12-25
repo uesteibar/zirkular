@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.projects
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
@@ -85,8 +86,8 @@ fun NewProjectSheet(
     onCreated: (Project) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var name by remember(visible) { mutableStateOf("") }
-    var typedKey by remember(visible) { mutableStateOf<String?>(null) }
+    var name by rememberSaveable(visible) { mutableStateOf("") }
+    var typedKey by rememberSaveable(visible) { mutableStateOf<String?>(null) }
     var busy by remember(visible) { mutableStateOf(false) }
     var serverError by remember(visible) { mutableStateOf<String?>(null) }
     val nameFocus = remember { FocusRequester() }
@@ -200,8 +201,8 @@ fun NewEpicSheet(
     onDismiss: () -> Unit,
 ) {
     val projectId = project?.id
-    var name by remember(visible, projectId) { mutableStateOf("") }
-    var description by remember(visible, projectId) { mutableStateOf("") }
+    var name by rememberSaveable(visible, projectId) { mutableStateOf("") }
+    var description by rememberSaveable(visible, projectId) { mutableStateOf("") }
     var busy by remember(visible, projectId) { mutableStateOf(false) }
     var error by remember(visible, projectId) { mutableStateOf<String?>(null) }
     val nameFocus = remember { FocusRequester() }
@@ -312,7 +313,7 @@ fun TextEditCardSheet(
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var value by remember(visible, initialValue) { mutableStateOf(initialValue) }
+    var value by rememberSaveable(visible, initialValue) { mutableStateOf(initialValue) }
     val focus = remember { FocusRequester() }
     val canWrite = writeRefusedReason == null
     val valid = !required || value.isNotBlank()

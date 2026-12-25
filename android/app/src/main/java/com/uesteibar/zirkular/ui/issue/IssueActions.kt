@@ -32,23 +32,18 @@ class IssueActions(
         }
     }
 
-    /** Sends a comment; [onSent] runs once it is in, so the bar can clear. */
+    /** Sends a comment; [onResult] gets null once it is in, or what stopped it. */
     fun comment(
         key: String,
         body: String,
         replyTo: String?,
         replyToAuthor: String?,
         attachments: List<String> = emptyList(),
-        onResult: (Boolean) -> Unit,
+        onResult: (WriteResult.Refused?) -> Unit,
     ) {
         scope.launch {
-            when (val r = writes.addComment(key, body, attachments, replyTo = replyTo, replyToAuthor = replyToAuthor)) {
-                is WriteResult.Ok -> onResult(true)
-                is WriteResult.Refused -> {
-                    toasts.show(r.message)
-                    onResult(false)
-                }
-            }
+            val r = writes.addComment(key, body, attachments, replyTo = replyTo, replyToAuthor = replyToAuthor)
+            onResult(r as? WriteResult.Refused)
         }
     }
 

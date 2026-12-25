@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.shell
 
+import com.uesteibar.zirkular.ui.drafts.KeptDrafts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
@@ -18,6 +19,9 @@ import kotlinx.coroutines.CoroutineScope
 class ShellCarry(val toasts: ZkToastState, val writeScope: CoroutineScope) {
     /** The root page last on screen, which the next workspace opens on. */
     var place: Place = Place.start
+
+    /** What was being written and has not reached the server. */
+    val drafts = KeptDrafts()
 
     /** The side of the Inbox last on screen. */
     var segment: InboxSegment = InboxSegment.Decisions

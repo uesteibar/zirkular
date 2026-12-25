@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.daily
 
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -158,6 +160,13 @@ class DailyActionController(
         actions.setStatus(key = pending.issueKey, to = pending.target, note = note)
     }
 
+    /** The Waiting move still asking for its note, for the saved state. */
+    internal fun savedWaiting(): List<String> = pendingWaiting?.let { listOf(it.issueKey, it.target) }.orEmpty()
+
+    internal fun restoreWaiting(saved: List<String>) {
+        if (saved.size == 2) pendingWaiting = PendingWaiting(saved[0], saved[1])
+    }
+
     internal fun dismissPendingWaiting() {
         pendingWaiting = null
     }
@@ -199,9 +208,13 @@ fun rememberDailyActionController(
     writeScope: CoroutineScope,
 ): DailyActionController {
     val animScope = rememberCoroutineScope()
-    return remember(replica, writes, toasts, uiState, writeScope, animScope) {
+    val controller = remember(replica, writes, toasts, uiState, writeScope, animScope) {
         DailyActionController(replica, writes, toasts, uiState, writeScope, animScope)
     }
+    rememberSaveable(
+        saver = listSaver(save = { controller.savedWaiting() }, restore = { controller.apply { restoreWaiting(it) } }),
+    ) { controller }
+    return controller
 }
 
 /** Renders the Daily overlays: quick date sheet, full date picker, sub-issue close confirm, and Waiting note. */
@@ -253,7 +266,7 @@ fun DailyActionOverlays(
     )
 
     val waiting = controller.pendingWaiting
-    var note by remember(waiting) { mutableStateOf("") }
+    var note by rememberSaveable(waiting) { mutableStateOf("") }
     ZkPickerCard(
         visible = waiting != null,
         title = waiting?.let { "Move ${it.issueKey} to Waiting" } ?: "",

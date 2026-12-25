@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.inbox
 
+import kotlinx.serialization.Serializable
 import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.Answer
 import kotlinx.serialization.json.JsonArray
@@ -171,14 +172,23 @@ sealed interface DecisionBlock {
 }
 
 /** One answer block's typed value (`src/decision.rs` `BlockValue`). */
+@Serializable
 sealed interface BlockValue {
+    @Serializable
     data class Choice(val option: String, val label: String = "") : BlockValue
+    @Serializable
     data class Multi(val options: List<String>, val labels: List<String> = emptyList()) : BlockValue
+    @Serializable
     data class Number(val value: Double, val unit: String? = null, val unitFirst: Boolean = false) : BlockValue
+    @Serializable
     data class Range(val min: Double, val max: Double, val unit: String? = null, val unitFirst: Boolean = false) : BlockValue
+    @Serializable
     data class Variants(val option: String, val label: String = "") : BlockValue
+    @Serializable
     data class FreeText(val text: String) : BlockValue
+    @Serializable
     data class Approval(val approved: Boolean, val note: String? = null) : BlockValue
+    @Serializable
     data class Draft(
         val approved: Boolean,
         val text: String? = null,

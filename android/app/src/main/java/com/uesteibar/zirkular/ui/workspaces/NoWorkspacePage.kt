@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.workspaces
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -62,7 +63,7 @@ fun NoWorkspacePage(
 ) {
     var tries by remember { mutableIntStateOf(0) }
     var answer by remember(tries) { mutableStateOf(Answer.Waiting) }
-    var creating by remember { mutableStateOf(false) }
+    var creating by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // Again on each return to the app: an invite is accepted in the browser, and no stream tells this page.
     LifecycleResumeEffect(tries) {

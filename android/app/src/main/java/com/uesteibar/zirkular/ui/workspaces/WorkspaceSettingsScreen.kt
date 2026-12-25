@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.workspaces
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -88,8 +89,8 @@ fun WorkspaceSettingsScreen(
     val scope = rememberCoroutineScope()
     val writeRefused = state.writeRefusedReason
     val canChange = workspace.isOwned && writeRefused == null
-    var editing by remember { mutableStateOf(false) }
-    var addressFirst by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var addressFirst by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Member?>(null) }
     var picturing by remember { mutableStateOf(false) }

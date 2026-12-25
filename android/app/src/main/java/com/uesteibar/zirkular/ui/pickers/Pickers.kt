@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.pickers
 
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +62,12 @@ enum class Property {
 private const val NOTE_LIMIT = 500
 private const val PARENT_ROWS_MAX = 60
 
+/** Of a status move's steps, the one with text to type: its note survives process death. */
+private val ASKING_NOTE_SAVER = Saver<StatusStep?, Boolean>(
+    save = { it == StatusStep.AskNote },
+    restore = { asking -> StatusStep.AskNote.takeIf { asking } },
+)
+
 private fun wire(status: String): IssueStatus = IssueStatus.entries.first { it.wire == status }
 
 /**
@@ -78,8 +86,8 @@ fun PropertyPickers(
     onDismiss: () -> Unit,
 ) {
     val issue = replica.issues[key] ?: return
-    var step by remember(key) { mutableStateOf<StatusStep?>(null) }
-    var target by remember(key) { mutableStateOf<String?>(null) }
+    var step by rememberSaveable(key, stateSaver = ASKING_NOTE_SAVER) { mutableStateOf<StatusStep?>(null) }
+    var target by rememberSaveable(key) { mutableStateOf<String?>(null) }
     val can = writeRefusedReason == null
 
     fun pickStatus(to: String) {
@@ -207,7 +215,7 @@ internal fun LazyListScope.pickerNotes(refused: String?, note: String? = null) {
 /** The Waiting move asks what is waited for, and from whom: the note is required (law 22). */
 @Composable
 private fun WaitingNote(visible: Boolean, key: String, onDismiss: () -> Unit, onMove: (String) -> Unit) {
-    var note by remember(visible) { mutableStateOf("") }
+    var note by rememberSaveable(visible) { mutableStateOf("") }
     ZkPickerCard(
         visible, "Move $key to Waiting", onDismiss, note, { note = it.take(NOTE_LIMIT) },
         searchPlaceholder = "The staging deploy, from ops",

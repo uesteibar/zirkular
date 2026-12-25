@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.inbox
 
+import kotlinx.serialization.Serializable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.uesteibar.zirkular.api.AnswerDraft
 import com.uesteibar.zirkular.replica.AgentRequest
@@ -13,6 +14,7 @@ import kotlin.math.floor
 import kotlin.math.round
 
 /** What the human has set so far: one value per answer block, and their own words. */
+@Serializable
 data class DecisionDraft(
     val values: Map<String, BlockValue> = emptyMap(),
     val words: String = "",

@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.newissue
 
+import kotlinx.serialization.Serializable
 import com.uesteibar.zirkular.api.NewIssue
 import com.uesteibar.zirkular.api.NewRecurrence
 import com.uesteibar.zirkular.model.IssueStatus
@@ -19,6 +20,7 @@ private const val OFFERED_STATUSES = 5
 val NEW_ISSUE_STATUSES: List<String> = STATUS_FLOW.take(OFFERED_STATUSES)
 
 /** What the chips of the new-issue sheet hold until Create. */
+@Serializable
 data class NewIssueDraft(
     val project: String,
     val epic: String? = null,
@@ -100,6 +102,7 @@ fun canCreate(title: String, uploading: Boolean, busy: Boolean): Boolean =
     title.isNotBlank() && !uploading && !busy
 
 /** A file uploaded for the issue that is not created yet. [inline] is a picture put into the text. */
+@Serializable
 data class PendingFile(val id: String, val inline: Boolean)
 
 class SortedPending(val link: List<String>, val discard: List<String>)

@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.recurring
 
+import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -242,7 +244,7 @@ private fun RecurringBody(
     val description = rememberDescriptionEditor(descriptionField)
     var property by remember(id) { mutableStateOf<DraftProperty?>(null) }
     var zones by remember(id) { mutableStateOf(false) }
-    var repeat by remember(id) { mutableStateOf<RepeatOpen?>(null) }
+    var repeat by rememberSaveable(id, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf<RepeatOpen?>(null) }
     val newLabels = remember(id) { mutableStateListOf<String>() }
     // Closing the keyboard leaves the field, as on the issue page.
     val focusManager = LocalFocusManager.current

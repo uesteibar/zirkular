@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.issue
 
+import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.ui.markdown.Markdown
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
@@ -60,6 +63,11 @@ import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.ui.move.MOVE_LABEL
 import com.uesteibar.zirkular.ui.move.moveHold
 import com.uesteibar.zirkular.ui.daily.rememberNow
+import com.uesteibar.zirkular.ui.drafts.KeptDrafts
+import com.uesteibar.zirkular.ui.drafts.TEXT_KEPT
+import com.uesteibar.zirkular.ui.drafts.TEXT_STILL_HERE
+import com.uesteibar.zirkular.ui.drafts.notSent
+import com.uesteibar.zirkular.ui.drafts.rememberCommentBox
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.SavedCaret
@@ -137,6 +145,7 @@ fun IssueScreen(
     toasts: Toaster,
     writeScope: CoroutineScope,
     drafts: TextDrafts,
+    kept: KeptDrafts,
     nav: IssueNavTargets,
     onBack: () -> Unit,
     focusCommentId: String? = null,
@@ -168,7 +177,9 @@ fun IssueScreen(
     val issueNav = remember(nav, context, toasts) {
         IssueNav(nav.member, nav.project, nav.issue, nav.request, nav.url, codeCopier(context) { toasts.show(it) }) { picture = it }
     }
-    var held by remember(key) { mutableStateOf(emptySet<String>()) }
+    val commentKey = "${session?.replicaKey}/$key"
+    val commentBox = rememberCommentBox(commentKey, kept, writeScope)
+    val held = commentBox.held
     val ctx = IssueContext(key, r, me, now, session?.credentials, state.writeRefusedReason, issueNav, held)
     val issue = r.issues[key]
     val replicaKey = state.key ?: NO_REPLICA
@@ -190,10 +201,10 @@ fun IssueScreen(
     )
     val titleEditor = remember(titleField) { TitleEditor(titleField) }
     val descriptionEditor = rememberDescriptionEditor(descriptionField)
-    val commentEditor = remember(key) { EditorState("", scope) }
+    val commentEditor = commentBox.editor
 
-    var open by remember(key) { mutableStateOf<Property?>(null) }
-    var repeatOpen by remember(key) { mutableStateOf<RepeatOpen?>(null) }
+    var open by rememberSaveable(key) { mutableStateOf<Property?>(null) }
+    var repeatOpen by rememberSaveable(key, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf<RepeatOpen?>(null) }
     var pickerFocus by remember(key) { mutableStateOf(PickerFocusState<IssueSavedFocus>()) }
     var menu by remember { mutableStateOf(false) }
 
@@ -236,13 +247,11 @@ fun IssueScreen(
         }
         wasImeVisible = imeVisible
     }
-    var addingSub by remember(key) { mutableStateOf(false) }
+    var addingSub by rememberSaveable(key) { mutableStateOf(false) }
     var pendingSubs by remember(key) { mutableStateOf(emptyList<String>()) }
-    var linking by remember(key) { mutableStateOf(false) }
+    var linking by rememberSaveable(key) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
-    var reply by remember(key) { mutableStateOf<ReplyTarget?>(null) }
-    var sending by remember { mutableStateOf(false) }
     var pictureFor by remember { mutableStateOf<EditorState?>(null) }
     val scroll = rememberScrollState()
 
@@ -256,7 +265,7 @@ fun IssueScreen(
             send = { writes.uploadFile(key, it.name, it.type, it.bytes) },
             onRefused = { toasts.show(it) },
             // A picture for a comment is held: the comment will own it once sent.
-            onUploaded = { if (forComment) held = held + it.id },
+            onUploaded = { if (forComment) commentBox.held = commentBox.held + it.id },
         )
     }
     val pictures = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -395,7 +404,7 @@ fun IssueScreen(
                             timeline,
                             ctx,
                             onReply = { c ->
-                                reply = ReplyTarget(c.id, c.authorId, ctx.name(c.authorId))
+                                commentBox.reply = ReplyTarget(c.id, c.authorId, ctx.name(c.authorId))
                                 commentEditor.focusEnd()
                             },
                             onDownload = ::download,
@@ -420,24 +429,31 @@ fun IssueScreen(
                             credentials = ctx.credentials,
                             links = issueNav.links,
                             onPicture = { pictureInto(commentEditor, it) },
-                            reply = reply,
-                            onClearReply = { reply = null },
+                            reply = commentBox.reply,
+                            onClearReply = { commentBox.reply = null },
                             canWrite = ctx.canWrite,
-                            sending = sending,
+                            sending = commentBox.sending,
                             onAttach = { picker.launch("*/*") },
                             onSend = {
                                 val text = commentEditor.markdown.trim()
                                 val used = referencedFileIds(text)
-                                val kept = held.filter { it in used }
-                                sending = true
-                                actions.comment(key, text, reply?.commentId, reply?.authorId, kept) { ok ->
-                                    sending = false
-                                    if (ok) {
-                                        commentEditor.load("")
-                                        actions.discardFiles(held - kept.toSet())
-                                        held = emptySet()
-                                        reply = null
+                                val owned = commentBox.held.filter { it in used }
+                                val unused = commentBox.held - owned.toSet()
+                                val reply = commentBox.reply
+                                commentBox.sending()
+                                kept.sendingComments[commentKey] = commentBox
+                                actions.comment(key, text, reply?.commentId, reply?.authorId, owned) { refused ->
+                                    kept.sendingComments.remove(commentKey)
+                                    if (refused == null) {
+                                        actions.discardFiles(unused)
+                                    } else {
+                                        val left = commentBox.left
+                                        toasts.show(
+                                            if (left) notSent("your comment on $key", refused, TEXT_KEPT)
+                                            else notSent("your comment", refused, TEXT_STILL_HERE),
+                                        )
                                     }
+                                    commentBox.sent(refused == null) { kept.unsentComments.keep(commentKey, it) }
                                 }
                             },
                             modifier = Modifier

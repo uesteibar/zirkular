@@ -5,6 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import com.uesteibar.zirkular.ui.drafts.MAX_SAVED_CHARS
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.uesteibar.zirkular.api.Credentials
@@ -36,8 +41,17 @@ data class InboxReceiptData(
  * Shared UI state for the Inbox tab and `request/{id}` screens, held in `Shell` so switching tabs
  * or popping back from a request keeps segment selection, drafts, seen status, and receipts intact.
  */
+private val DRAFTS = MapSerializer(String.serializer(), DecisionDraft.serializer())
+
 @Stable
-class InboxUiState(private val onPersistScope: (ScopePage, Set<String>) -> Unit = { _, _ -> }) {
+class InboxUiState(
+    private val onPersistScope: (ScopePage, Set<String>) -> Unit = { _, _ -> },
+    /**
+     * Remembered drafts per request ID: they survive folding a line, leaving and returning, and a switch of
+     * workspace. A draft stays until the server has its answer.
+     */
+    val drafts: SnapshotStateMap<String, DecisionDraft> = mutableStateMapOf(),
+) {
     /** The project ids picked on each page, as saved: some may not be in the data. */
     private var scopes by mutableStateOf(emptyMap<ScopePage, Set<String>>())
 
@@ -60,8 +74,20 @@ class InboxUiState(private val onPersistScope: (ScopePage, Set<String>) -> Unit 
     var seenRequestIds by mutableStateOf(emptySet<String>())
         private set
 
-    /** Remembered drafts per request ID (survives bundle line folding or leaving/returning). */
-    val drafts = mutableStateMapOf<String, DecisionDraft>()
+    /** The drafts for the saved state; null when there is none, or too much to put there. */
+    fun savedDrafts(): String? {
+        if (drafts.isEmpty()) return null
+        return Json.encodeToString(DRAFTS, drafts.toMap()).takeIf { it.length <= MAX_SAVED_CHARS }
+    }
+
+    fun restoreDrafts(saved: String) {
+        Json.decodeFromString(DRAFTS, saved).forEach { (id, draft) -> drafts.getOrPut(id) { draft } }
+    }
+
+    /** The server has [sent]: it is no longer a draft, unless a newer one took its place. */
+    fun answerTaken(requestId: String, sent: DecisionDraft) {
+        if (drafts[requestId] == sent) drafts.remove(requestId)
+    }
 
     /** Currently active receipt above the bottom pill on Inbox. */
     var receipt by mutableStateOf<InboxReceiptData?>(null)

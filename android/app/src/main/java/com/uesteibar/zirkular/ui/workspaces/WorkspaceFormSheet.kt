@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.workspaces
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,8 +49,8 @@ fun WorkspaceFormSheet(
     onDismiss: () -> Unit,
     addressFirst: Boolean = false,
 ) {
-    var name by remember(visible) { mutableStateOf(editing?.name.orEmpty()) }
-    var typedSlug by remember(visible) { mutableStateOf(editing?.slug) }
+    var name by rememberSaveable(visible) { mutableStateOf(editing?.name.orEmpty()) }
+    var typedSlug by rememberSaveable(visible) { mutableStateOf(editing?.slug) }
     var busy by remember(visible) { mutableStateOf(false) }
     var refusal by remember(visible) { mutableStateOf<String?>(null) }
     val firstFocus = remember { FocusRequester() }

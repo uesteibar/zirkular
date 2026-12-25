@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.projects
 
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,7 +65,29 @@ class ProjectManagementState {
 }
 
 @Composable
-fun rememberProjectManagementState(): ProjectManagementState = remember { ProjectManagementState() }
+fun rememberProjectManagementState(): ProjectManagementState =
+    rememberSaveable(saver = PROJECT_MANAGEMENT_SAVER) { ProjectManagementState() }
+
+/** Which of the management sheets is open survives process death; each sheet keeps what was typed in it. */
+private val PROJECT_MANAGEMENT_SAVER = listSaver<ProjectManagementState, String?>(
+    save = {
+        listOf(
+            it.renamingProjectId, it.pickingIconProjectId, it.deletingProjectId, it.creatingEpicProjectId,
+            it.renamingEpicId, it.describingEpicId, it.deletingEpicId,
+        )
+    },
+    restore = { saved ->
+        ProjectManagementState().apply {
+            renamingProjectId = saved[0]
+            pickingIconProjectId = saved[1]
+            deletingProjectId = saved[2]
+            creatingEpicProjectId = saved[3]
+            renamingEpicId = saved[4]
+            describingEpicId = saved[5]
+            deletingEpicId = saved[6]
+        }
+    },
+)
 
 /**
  * Popover `⋯` menu for a project (`web/src/shell/projectMenu.tsx` + `personalProject.tsx`).
