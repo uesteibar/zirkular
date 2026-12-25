@@ -7,6 +7,7 @@ import { useUi } from '../ui/state'
 import { Tooltips } from '../ui/tooltip'
 import { onMac, windowHandle } from './appWindow'
 import { HistoryButtons } from './HistoryButtons'
+import { OfflineSign } from './OfflineSign'
 import { WorkspaceColumn } from './WorkspaceColumn'
 import { inColumn, useWorkspaces } from './workspaces'
 
@@ -50,6 +51,7 @@ function Bar({ name }: { name: string }) {
         <span>Search {name}</span>
         <kbd aria-hidden>{onMac() ? '⌘K' : 'Ctrl+K'}</kbd>
       </button>
+      <OfflineSign at="bar" />
     </header>
   )
 }

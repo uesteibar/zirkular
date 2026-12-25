@@ -55,7 +55,13 @@
 .win-buttons .win-strip{display:block;position:fixed;inset:0 0 auto;height:var(--bar-h);background:var(--side)}
 .win-buttons .bar{background:var(--side);--bar-room:78px;--lead:178px}
 .win-buttons .rq-viewer-top{padding-left:78px}
+/* "Offline": out of the flow of the bar, so nothing moves when it comes or goes. */
+.offline-sign{display:inline-flex;align-items:center;gap:5px;font-size:var(--fs-xs);color:var(--t3);white-space:nowrap}
+.offline-sign.in-bar{position:absolute;right:12px;top:50%;transform:translateY(-50%)}
+/* At 390 there is no bar: it sits in the header of the page, left of its buttons, which stay where they are. */
+.offline-sign.in-top{display:none}
 @media (max-width:760px){
+  .offline-sign.in-top{display:inline-flex}
   .bar,.wsrail{display:none}
   .app{padding-top:var(--win-top)}
 }
