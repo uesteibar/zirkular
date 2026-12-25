@@ -34,8 +34,8 @@ function WaitingPrompt({ ask }: { ask: WaitingAsk }) {
 
   return (
     <>
-      <div className="scrim" onClick={dismissWaitingAsk} />
-      <div className="modal modal-sm" role="dialog" aria-modal="true" aria-label={key ? `Move ${key} to Waiting` : 'New issue in Waiting'}>
+      <div className="scrim wait-scrim" onClick={dismissWaitingAsk} />
+      <div className="modal modal-sm wait-modal" role="dialog" aria-modal="true" aria-label={key ? `Move ${key} to Waiting` : 'New issue in Waiting'}>
         <div className="confirm-body">
           <h3>{WAITING_QUESTION}</h3>
           <p>

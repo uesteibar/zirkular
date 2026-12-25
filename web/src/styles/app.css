@@ -720,6 +720,9 @@ body.dragging .lgroup.empty .lrows{min-height:40px}
 .nav-item.renaming:hover{background:none}
 .rename-in{flex:1;min-width:0;height:23px;border:1px solid var(--line2);border-radius:5px;padding:0 6px;font:inherit;color:var(--t1);background:#fff}
 .modal.modal-sm{width:440px}
+/* The Waiting prompt may open over New issue: the form behind it takes no click or edit. */
+.scrim.wait-scrim{z-index:42}
+.modal.wait-modal{z-index:43}
 .key-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 18px 14px;color:var(--t3);font-size:var(--fs-sm)}
 .key-in{width:84px;height:28px;border:1px solid var(--line2);border-radius:7px;padding:0 8px;font:500 var(--fs-md) var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--t1)}
 .key-note{flex-basis:100%;color:var(--t3)}
