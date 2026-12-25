@@ -69,15 +69,10 @@ class IssueActions(
         send({ writes.resumeIssue(key) }) { toasts.show("$key resumed") { send({ writes.pauseIssue(key) }) } }
     }
 
-    /** Deletes now. The Undo waits only for the delete to land, then restores. */
+    /** Deletes now. The Undo shows the issue at once, and goes out when the delete is in. */
     fun delete(key: String) {
-        val deleting = send({ writes.deleteIssue(key) })
-        toasts.show("$key deleted") {
-            scope.launch {
-                deleting.join()
-                send({ writes.restoreIssue(key) })
-            }
-        }
+        send({ writes.deleteIssue(key) })
+        toasts.show("$key deleted") { send({ writes.restoreIssue(key) }) }
     }
 
     fun unlinkPullRequest(key: String, url: String) {

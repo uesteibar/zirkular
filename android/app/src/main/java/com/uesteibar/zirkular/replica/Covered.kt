@@ -21,6 +21,9 @@ internal fun retire(overlays: List<Overlay>, gone: Overlay, own: Set<Long> = gon
 /** What stood for a local event already: the seq, and the field for an update. */
 private typealias Used = MutableSet<Pair<Long, String?>>
 
+/** A delete, a restore and a reorder leave no line in the history of an issue. */
+private fun inHistory(e: LogEvent) = removalOf(e.kind) == null && e.kind != Kind.ISSUE_RANKED
+
 /** The local events of each overlay the screen still has to add to [base]. */
 internal fun uncovered(base: Replica, overlays: List<Overlay>): List<List<LogEvent>> {
     val answered = overlays.flatMapTo(mutableSetOf()) { it.own }
@@ -30,10 +33,10 @@ internal fun uncovered(base: Replica, overlays: List<Overlay>): List<List<LogEve
         fun mayBeOwn(seq: Long) = if (o.own.isNotEmpty()) seq in o.own else seq !in answered && seq !in o.taken
         o.events.mapNotNull { local ->
             // A new issue's key is a guess until the server gives it one, so it may be logged under another.
-            val logged = if (local.kind == Kind.ISSUE_CREATED) {
-                base.history.values.flatten()
-            } else {
-                base.history[local.issueKey].orEmpty()
+            val logged = when {
+                local.kind == Kind.ISSUE_CREATED -> base.history.values.flatten()
+                inHistory(local) -> base.history[local.issueKey].orEmpty()
+                else -> o.seen
             }
             val real = logged.filter {
                 it.seq != LOCAL_SEQ && it.seq > since && it.kind == local.kind && it.actor == local.actor && mayBeOwn(it.seq)
@@ -43,11 +46,19 @@ internal fun uncovered(base: Replica, overlays: List<Overlay>): List<List<LogEve
     }
 }
 
+/** Adds a local event to the screen. An epic that is gone has no lane, so a card on its way there shows without one. */
+internal fun applyLocal(r: Replica, local: LogEvent): Replica {
+    val epic = (local.fields["epic"] as? JsonObject)?.takeIf { local.kind == Kind.ISSUE_UPDATED }
+    val to = epic?.text(TO)
+    if (to == null || to in r.epics) return applyEvent(r, local)
+    return applyEvent(r, local.copy(payload = JsonObject(local.fields + ("epic" to JsonObject(epic + (TO to JsonNull))))))
+}
+
 /** What of [local] no event in [real] stands for: nothing, itself, or the fields of an update still missing. */
 private fun left(local: LogEvent, real: List<LogEvent>, used: Used): LogEvent? {
     val a = local.payload as? JsonObject ?: JsonObject(emptyMap())
     if (local.kind != Kind.ISSUE_UPDATED) {
-        val match = real.firstOrNull { (it.seq to null) !in used && same(local.kind, a, it.fields) } ?: return local
+        val match = real.firstOrNull { (it.seq to null) !in used && same(local, it) } ?: return local
         used.add(match.seq to null)
         return null
     }
@@ -81,28 +92,32 @@ private fun wrote(mine: JsonObject?, real: JsonObject): Boolean {
 }
 
 /** As the server stores a value: text trimmed, and a list by what it holds. */
-private fun canonical(v: JsonElement?): String = when (v) {
+internal fun canonical(v: JsonElement?): String = when (v) {
     null, JsonNull -> "null"
     is JsonArray -> v.map { canonical(it) }.distinct().sorted().toString()
     is JsonPrimitive -> if (v.isString) JsonPrimitive(v.content.trim()).toString() else v.content
     is JsonObject -> v.toString()
 }
 
-/** Whether two events of one kind, actor and issue say the same. Ids and mentions are the server's own. */
-private fun same(kind: String, a: JsonObject, b: JsonObject): Boolean {
+/** `relates` reads both ways, and the server writes the direction it holds. */
+internal fun sameLinkedPair(a: JsonObject, b: JsonObject): Boolean {
+    fun ends(p: JsonObject) = canonical(JsonArray(listOfNotNull(p["from"], p["to"])))
+    return canonical(a["kind"]) == canonical(b["kind"]) && ends(a) == ends(b)
+}
+
+/** Whether two events of one kind and actor say the same. Ids and mentions are the server's own. */
+private fun same(local: LogEvent, real: LogEvent): Boolean {
+    val a = local.fields
+    val b = real.fields
     fun equal(vararg fields: String) = fields.all { canonical(a[it]) == canonical(b[it]) }
     fun list(p: JsonObject, field: String) = canonical(p[field] ?: JsonArray(emptyList()))
-    fun ends(p: JsonObject) = canonical(JsonArray(listOfNotNull(p["from"], p["to"])))
-    return when (kind) {
+    return when (local.kind) {
         Kind.ISSUE_CREATED -> equal("project_id", "title")
         Kind.COMMENT_CREATED -> equal("body", "reply_to") && list(a, "attachments") == list(b, "attachments")
-        // `relates` reads both ways, and the server writes the direction it holds.
-        Kind.ISSUE_LINKED, Kind.ISSUE_UNLINKED -> equal("kind") && ends(a) == ends(b)
-        Kind.FILE_REMOVED, Kind.FILE_RESTORED,
-        Kind.REQUEST_ANSWERED, Kind.REQUEST_REOPENED, Kind.REQUEST_RESOLVED,
-        -> equal("id")
-        else -> true
+        Kind.ISSUE_LINKED, Kind.ISSUE_UNLINKED -> sameLinkedPair(a, b)
+        else -> shareSubject(local, real)
     }
 }
 
-private const val DUE_AT = "due_at"
+/** A due moment, as `issue.updated` carries it beside the due fields it comes from. */
+internal const val DUE_AT = "due_at"

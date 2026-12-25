@@ -185,7 +185,7 @@ class CtxMenuTest {
     }
 
     @Test
-    fun `deleteFromList sends delete immediately and Undo waits for delete then calls restore`() = runTest {
+    fun `deleteFromList sends delete immediately and Undo restores without waiting for its answer`() = runTest {
         val gate = CompletableDeferred<WriteResult<Unit>>()
         val calls = mutableListOf<String>()
         val toasts = FakeToaster()
@@ -210,18 +210,15 @@ class CtxMenuTest {
         val undo = toasts.shown.single().undo
         assertNotNull(undo)
 
-        // Tap Undo while delete is still in-flight: restore must wait until delete lands.
+        // The issue shows again at once: the write itself is what waits for the delete to land.
         undo!!.invoke()
         runCurrent()
-        assertEquals(listOf("delete:ZIR-9"), calls)
-
-        gate.complete(WriteResult.Ok(Unit, emptyList()))
-        runCurrent()
         assertEquals(listOf("delete:ZIR-9", "restore:ZIR-9"), calls)
+        gate.complete(WriteResult.Ok(Unit, emptyList()))
     }
 
     @Test
-    fun `refused delete shows server message and Undo does not call restore`() = runTest {
+    fun `refused delete shows server message`() = runTest {
         val calls = mutableListOf<String>()
         val toasts = FakeToaster()
         val actions = CtxMenuActions(
@@ -241,9 +238,5 @@ class CtxMenuTest {
         actions.deleteFromList("ZIR-10")
         runCurrent()
         assertEquals(listOf("ZIR-10 deleted", "Cannot delete"), toasts.shown.map { it.message })
-
-        toasts.shown.first().undo!!.invoke()
-        runCurrent()
-        assertEquals(listOf("delete:ZIR-10"), calls)
     }
 }

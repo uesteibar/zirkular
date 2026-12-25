@@ -46,26 +46,17 @@ class CtxMenuActions(
 
     /**
      * Deletes [key] immediately on the server (optimistically removed from the replica at once)
-     * and offers an Undo toast that sends a real `restoreIssue` write once the delete finishes.
+     * and offers an Undo toast that sends a real `restoreIssue` write, which goes out when the delete is in.
      */
     fun deleteFromList(key: String) {
-        var deleted = false
-        val deleting = scope.launch {
-            when (val r = deleteIssue(key)) {
-                is WriteResult.Ok -> deleted = true
-                is WriteResult.Refused -> toasts.show(r.message)
-            }
-        }
-        toasts.show("$key deleted") {
-            scope.launch {
-                deleting.join()
-                if (deleted) {
-                    when (val r = restoreIssue(key)) {
-                        is WriteResult.Ok -> Unit
-                        is WriteResult.Refused -> toasts.show(r.message)
-                    }
-                }
-            }
+        send { deleteIssue(key) }
+        toasts.show("$key deleted") { send { restoreIssue(key) } }
+    }
+
+    private fun send(write: suspend () -> WriteResult<*>) {
+        scope.launch {
+            val r = write()
+            if (r is WriteResult.Refused) toasts.show(r.message)
         }
     }
 

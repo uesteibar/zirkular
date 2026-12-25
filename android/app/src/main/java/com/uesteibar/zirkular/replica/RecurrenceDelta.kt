@@ -38,22 +38,6 @@ internal fun recurrenceDelta(r: Recurrence, patch: RecurrencePatch, preview: Rec
     return JsonObject(fields)
 }
 
-/** Every field of [patch] reads as sent in [r]: the confirmed state has the change. */
-internal fun RecurrencePatch.shownIn(r: Recurrence?): Boolean {
-    if (r == null) return false
-    val t = r.template
-    return (text == null || text == r.text) &&
-        (tz == null || tz == r.tz) &&
-        (startsAt == null || startsAt == r.startsAt) &&
-        (paused == null || paused == r.paused) &&
-        (title == null || title == t.title) &&
-        (description == null || description == t.description) &&
-        (labels == null || labels == t.labels) &&
-        (assigneeId == null || assigneeId.value == t.assigneeId) &&
-        (epicId == null || epicId.value == t.epicId) &&
-        (complexity == null || complexity.value == t.complexity)
-}
-
 private fun text(value: String?): JsonElement = value?.let(::JsonPrimitive) ?: JsonNull
 
 private fun texts(values: List<String>): JsonElement = JsonArray(values.map(::JsonPrimitive))

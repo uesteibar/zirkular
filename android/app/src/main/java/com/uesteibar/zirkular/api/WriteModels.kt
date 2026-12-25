@@ -21,9 +21,14 @@ import kotlinx.serialization.json.put
 
 /* Request and response types for the server's write routes (web/src/api.ts, src/api.rs). */
 
-/** Common write response carrying the log events the server appended. */
+/** Common write response carrying the log events the server appended, and the thing it changed as it is now. */
 @Serializable
-data class Written(val events: List<LogEvent> = emptyList())
+data class Written(
+    val events: List<LogEvent> = emptyList(),
+    val issue: JsonObject? = null,
+    val project: JsonObject? = null,
+    val epic: JsonObject? = null,
+)
 
 @Serializable
 data class CreatedIssue(val issue: Issue, val events: List<LogEvent> = emptyList())

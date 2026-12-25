@@ -162,7 +162,7 @@ class ProjectActions(
 
     /** Deletes immediately and offers a real `restoreProject` Undo write. */
     fun deleteProject(project: Project, onAfterStart: () -> Unit = {}) {
-        val deleting = scope.launch {
+        scope.launch {
             val res = writes.deleteProject(project.id)
             if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
         }
@@ -173,7 +173,6 @@ class ProjectActions(
             icon = ZkIcons.Trash2,
             onAction = {
                 scope.launch {
-                    deleting.join()
                     val restored = writes.restoreProject(project.id)
                     if (restored is WriteResult.Refused) toastState.show(restored.message, icon = ZkIcons.X)
                 }
@@ -218,7 +217,7 @@ class ProjectActions(
     /** Archives or unarchives immediately; Undo sends the opposite PATCH. */
     fun toggleEpicArchived(epic: Epic) {
         val target = !epic.archived
-        val first = scope.launch {
+        scope.launch {
             val res = writes.updateEpic(epic.id, EpicPatch(archived = target))
             if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
         }
@@ -228,7 +227,6 @@ class ProjectActions(
             icon = if (target) ZkIcons.Archive else ZkIcons.ArchiveRestore,
             onAction = {
                 scope.launch {
-                    first.join()
                     val undone = writes.updateEpic(epic.id, EpicPatch(archived = !target))
                     if (undone is WriteResult.Refused) toastState.show(undone.message, icon = ZkIcons.X)
                 }
@@ -238,7 +236,7 @@ class ProjectActions(
 
     /** Deletes immediately and offers a real `restoreEpic` Undo write. */
     fun deleteEpic(epic: Epic, onAfterStart: () -> Unit = {}) {
-        val deleting = scope.launch {
+        scope.launch {
             val res = writes.deleteEpic(epic.id)
             if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
         }
@@ -249,7 +247,6 @@ class ProjectActions(
             icon = ZkIcons.Trash2,
             onAction = {
                 scope.launch {
-                    deleting.join()
                     val restored = writes.restoreEpic(epic.id)
                     if (restored is WriteResult.Refused) toastState.show(restored.message, icon = ZkIcons.X)
                 }

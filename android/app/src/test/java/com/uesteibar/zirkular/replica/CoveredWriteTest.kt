@@ -266,9 +266,11 @@ class CoveredWriteTest {
         )
         val h = Harness(this)
         writes.forEachIndexed { i, (kind, local, real) ->
-            h.held(event(LOCAL_SEQ, kind, local))
+            val write = h.held(event(LOCAL_SEQ, kind, local))
             h.receive(event(i + 2L, kind, real))
             assertEquals(kind, 1, h.store.state.value.view.history[KEY]!!.count { it.kind == kind })
+            // The next one goes out, and can be in the log, once this one has its answer.
+            write.answer(event(i + 2L, kind, real))
         }
     }
 

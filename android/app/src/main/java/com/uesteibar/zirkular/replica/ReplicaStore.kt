@@ -9,6 +9,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -65,7 +67,16 @@ sealed interface WriteResult<out T> {
 }
 
 /** Return value of a network write lambda passed into [ReplicaStore.commit]. */
-data class WrittenOutcome<T>(val value: T, val events: List<LogEvent> = emptyList())
+data class WrittenOutcome<T>(
+    val value: T,
+    val events: List<LogEvent> = emptyList(),
+    /** For an answer that names no event: tells when the log has brought the write. */
+    val delivered: Delivered = foundDone(null),
+    /** The server accepted it and has yet to write it: a snapshot without it is not newer than it. */
+    val unwritten: Boolean = false,
+    /** The events say what this device could not know, a new issue's key: they show at once, in place of the local copy. */
+    val showsEvents: Boolean = false,
+)
 
 private val REQUEST_KINDS = setOf(
     Kind.REQUEST_CREATED,
@@ -82,7 +93,7 @@ fun settledRequest(state: ReplicaState, id: String): AgentRequest? {
     val writing = state.overlays.any { overlay ->
         overlay.events.any { e -> e.kind in REQUEST_KINDS && e.fields["id"]?.jsonPrimitive?.contentOrNull == id }
     }
-    return if (writing) null else state.base.requests[id]
+    return if (writing) null else state.told.requests[id]
 }
 
 /** Builds a local (unconfirmed) [LogEvent] with [LOCAL_SEQ]. */
@@ -101,14 +112,20 @@ fun localEvent(
     payload = payload,
 )
 
-/** One optimistic write staged on top of the confirmed log until the stream passes [confirmedSeq]. */
+/** One optimistic write staged on top of what the server told, until the log has brought it. */
 data class Overlay(
     val id: Long,
     val events: List<LogEvent>,
-    /** Highest seq appended by the server once the write succeeded; null while still in flight. */
+    /** Set once the server accepted the write: the highest seq it appended. */
     val confirmedSeq: Long? = null,
-    /** The log's seq when the write was sent, so only a later event can be its own. Null while it waits to be sent. */
+    /** Set once the server accepted a write and named no event of it: tells when the log has brought it. */
+    val delivered: Delivered? = null,
+    /** The server accepted it and has yet to write it. */
+    val unwritten: Boolean = false,
+    /** The newest seq told when the write was sent, so only a later event can be its own. Null while it waits to be sent. */
     val since: Long? = null,
+    /** What the stream brought about its things after [since]. */
+    val seen: List<LogEvent> = emptyList(),
     /** The seqs the server answered with: these events are this write's and no other's. */
     val own: Set<Long> = emptySet(),
     /** The seqs of writes that are gone: their events are accounted for. */
@@ -122,7 +139,9 @@ data class ReplicaState(
     val ready: Boolean = false,
     /** Confirmed server state in log order. */
     val base: Replica = Replica.EMPTY,
-    /** [base] with in-flight optimistic overlays applied: what screens render. */
+    /** Events a write answered with and the stream has yet to bring. They show, and do not move the cursor. */
+    val held: List<LogEvent> = emptyList(),
+    /** [told] with the optimistic writes that are not over applied: what screens render. */
     val view: Replica = Replica.EMPTY,
     val overlays: List<Overlay> = emptyList(),
     val connection: ConnectionState = ConnectionState.Offline,
@@ -136,6 +155,10 @@ data class ReplicaState(
     val settled: Boolean = false,
 ) {
     val seq: Long get() = base.seq
+
+    /** Everything the server told, by the log or by an answer. */
+    val told: Replica get() = if (held.isEmpty()) base else applyEvents(base, held)
+
     val isOffline: Boolean get() = connection == ConnectionState.Offline
 
     /** Whether what the server had on connect is in: until then an unknown id may just not be here yet. */
@@ -197,15 +220,13 @@ class ReplicaStore(
     private val backend: ReplicaBackend,
     private val stream: SyncStream,
     private val cache: ReplicaCache,
-    private val scope: CoroutineScope,
+    internal val scope: CoroutineScope,
     initialForeground: Boolean = true,
     private val retryMinMs: Long = DEFAULT_RETRY_MIN_MS,
     private val retryMaxMs: Long = DEFAULT_RETRY_MAX_MS,
     private val saveDebounceMs: Long = DEFAULT_SAVE_DEBOUNCE_MS,
     private val bgCatchUpIdleMs: Long = DEFAULT_BG_CATCHUP_IDLE_MS,
-    private val confirmTimeoutMs: Long = CONFIRM_TIMEOUT_MS,
-    /** How long the local copy of a held write waits for the log; null waits as long as it takes (tests). */
-    private val heldSettleMs: Long? = HELD_SETTLE_MS,
+    private val openWaitMs: Long = OPEN_WAIT_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onLog: (String) -> Unit = {},
     /** Asks the server again which workspaces the member is in; the answer comes back through [start]. */
@@ -228,6 +249,10 @@ class ReplicaStore(
     private val saveMutex = Mutex()
     private val bgCatchUpMutex = Mutex()
     private val overlayIds = AtomicLong(0)
+    private val turns = Turns(scope)
+
+    /** Asks the sync loop to read the snapshot again. */
+    private val snapshotWanted = Channel<Unit>(Channel.CONFLATED)
     private var saveJob: Job? = null
     private var dirtySave = false
 
@@ -403,121 +428,108 @@ class ReplicaStore(
     }
 
     /**
-     * Optimistic write: refuses at once when offline, otherwise stages [local] on top of [ReplicaState.base],
-     * executes [send], and holds the overlay until the log reaches `confirmedSeq` (or [confirmTimeoutMs]).
-     * On any failure, drops the overlay (rollback) and returns the server's error message.
+     * Optimistic write: refuses at once when offline, otherwise shows [local] and sends it when its turn comes (see
+     * [Turns]). Returns when the server accepted it. The local copy stays until the log has brought the write, however
+     * long that takes. On any failure it is dropped, and the result has the server's error message.
      *
-     * [settle], when given, is for a write the server accepts without writing yet (a held answer): the
-     * overlay then stays until [settle] returns (the log has it, or it was taken back), or for
-     * [heldSettleMs], while the write itself returns as soon as the server accepted it.
+     * [names] is what the write is about and [local] does not say: the neighbours of a drop.
      *
      * [at] is for a write that belongs to one workspace whatever is on screen: see [WorkspacePin].
      */
     suspend fun <T> commit(
         local: List<LogEvent>,
-        settle: (suspend () -> Unit)? = null,
+        names: List<String> = emptyList(),
         at: WorkspacePin? = null,
         send: suspend (Credentials) -> WrittenOutcome<T>,
-    ): WriteResult<T> {
-        val refusal = writeRefusal(at)
-        if (refusal != null) return WriteResult.Refused(refusal, offline = true)
-        val creds = credentials(at) ?: return WriteResult.Refused("Not signed in", offline = false)
-
-        val id = overlayIds.incrementAndGet()
-        val staged = overlay(id, local, at)
-        if (staged.events.isNotEmpty()) {
-            updateOverlays { it + staged }
-        }
-        fun dropOverlay(own: Set<Long> = emptySet()) = dropWrite(id, own)
-
-        return try {
-            markSent(id)
-            val outcome = send(creds)
-            val confirmedSeq = outcome.events.maxOfOrNull { it.seq } ?: 0L
-            if (settle != null && staged.events.isNotEmpty()) {
-                scope.launch {
-                    try {
-                        if (heldSettleMs == null) settle() else withTimeoutOrNull(heldSettleMs) { settle() }
-                    } finally {
-                        dropOverlay(outcome.seqs())
-                    }
-                }
-            } else if (staged.events.isEmpty() || confirmedSeq == 0L || confirmedSeq <= _state.value.base.seq) {
-                dropOverlay(outcome.seqs())
-            } else {
-                markConfirmed(id, confirmedSeq, outcome.seqs())
-                scope.launch {
-                    delay(confirmTimeoutMs)
-                    dropOverlay()
-                }
-            }
-            WriteResult.Ok(outcome.value, outcome.events)
-        } catch (e: CancellationException) {
-            dropOverlay()
-            throw e
-        } catch (e: ApiException) {
-            dropOverlay()
-            WriteResult.Refused(e.message ?: "Request failed", offline = false, code = e.code)
-        } catch (e: UnreachableException) {
-            dropOverlay()
-            WriteResult.Refused(e.message ?: OFFLINE_WRITE_REASON, offline = true)
-        } catch (e: Throwable) {
-            dropOverlay()
-            WriteResult.Refused(e.message ?: "Something went wrong", offline = false)
-        }
-    }
+    ): WriteResult<T> = write(null, local, names, at, send)
 
     /**
-     * Stages [local] now and sends once [first] succeeds (e.g. an Undo right after a write).
-     * If [first] was refused, drops [local] without sending.
+     * Shows [local] now and sends it after [first]: an Undo goes out after the write it takes back. When [first] was
+     * refused there is nothing to take back, so the local copy goes and nothing is sent. One with no answer in time may
+     * be in, so the Undo goes out.
      */
     suspend fun <T> commitAfter(
         first: suspend () -> WriteResult<*>,
         local: List<LogEvent>,
+        names: List<String> = emptyList(),
         at: WorkspacePin? = null,
+        send: suspend (Credentials) -> WrittenOutcome<T>,
+    ): WriteResult<T> = write(first, local, names, at, send)
+
+    private suspend fun <T> write(
+        first: (suspend () -> WriteResult<*>)?,
+        local: List<LogEvent>,
+        names: List<String>,
+        at: WorkspacePin?,
         send: suspend (Credentials) -> WrittenOutcome<T>,
     ): WriteResult<T> {
         val refusal = writeRefusal(at)
         if (refusal != null) return WriteResult.Refused(refusal, offline = true)
-        // Taken now, not after [first]: the Undo of a write belongs to the workspace the write was made in.
+        // Taken now, not when its turn comes: a write belongs to the workspace it was made in.
         val creds = credentials(at) ?: return WriteResult.Refused("Not signed in", offline = false)
+        val there = at ?: _state.value.key?.let { WorkspacePin(it, creds.workspace) }
+        // Comments are only added, and nothing else says what they say: they neither wait nor are waited for.
+        val things = local.filter { it.kind != Kind.COMMENT_CREATED }.flatMap(::subjectsOf) + names
+        val guess = local.find { it.kind == Kind.ISSUE_CREATED }?.issueKey
         val id = overlayIds.incrementAndGet()
-        val staged = overlay(id, local, at)
-        if (staged.events.isNotEmpty()) updateOverlays { it + staged }
-        fun dropStaged(own: Set<Long> = emptySet()) = dropWrite(id, own)
-
-        val prior = first()
-        if (prior is WriteResult.Refused) {
-            dropStaged()
-            return prior
-        }
-        return try {
-            markSent(id)
-            val outcome = send(creds)
-            val confirmedSeq = outcome.events.maxOfOrNull { it.seq } ?: 0L
-            if (staged.events.isEmpty() || confirmedSeq == 0L || confirmedSeq <= _state.value.base.seq) {
-                dropStaged(outcome.seqs())
-            } else {
-                markConfirmed(id, confirmedSeq, outcome.seqs())
-                scope.launch {
-                    delay(confirmTimeoutMs)
-                    dropStaged()
-                }
+        return turns.take(things.mapTo(mutableSetOf()) { About(there?.key, it) }, guess?.let { About(there?.key, it) }) { turn, earlier ->
+            val staged = overlay(id, local, there)
+            if (staged.events.isNotEmpty()) updateOverlays { it + staged }
+            try {
+                val prior = awaitTurn(earlier, first)
+                val refused = prior as? WriteResult.Refused ?: earlier.firstNotNullOfOrNull { it.refusalFor(turn) }?.let { WriteResult.Refused(it) }
+                if (refused != null) drop(id)
+                // Its workspace may have a new name by now.
+                refused ?: turn.run { transmit(id, creds.copy(workspace = credentials(there)?.workspace ?: creds.workspace), there, turn, send) }
+            } catch (e: CancellationException) {
+                drop(id)
+                throw e
+            } catch (e: ApiException) {
+                drop(id)
+                WriteResult.Refused(e.message ?: "Request failed", offline = false, code = e.code)
+            } catch (e: UnreachableException) {
+                drop(id)
+                WriteResult.Refused(e.message ?: OFFLINE_WRITE_REASON, offline = true)
+            } catch (e: Throwable) {
+                drop(id)
+                WriteResult.Refused(e.message ?: "Something went wrong", offline = false)
             }
-            WriteResult.Ok(outcome.value, outcome.events)
-        } catch (e: CancellationException) {
-            dropStaged()
-            throw e
-        } catch (e: ApiException) {
-            dropStaged()
-            WriteResult.Refused(e.message ?: "Request failed", offline = false, code = e.code)
-        } catch (e: UnreachableException) {
-            dropStaged()
-            WriteResult.Refused(e.message ?: OFFLINE_WRITE_REASON, offline = true)
-        } catch (e: Throwable) {
-            dropStaged()
-            WriteResult.Refused(e.message ?: "Something went wrong", offline = false)
         }
+    }
+
+    private suspend fun <T> transmit(
+        id: Long,
+        creds: Credentials,
+        there: WorkspacePin?,
+        turn: Turns.Turn,
+        send: suspend (Credentials) -> WrittenOutcome<T>,
+    ): WriteResult<T> {
+        _state.update { s -> s.changed(id) { it.copy(since = s.newest()) } }
+        val snapshots = _state.value.snapshotCount
+        val outcome = send(creds)
+        val own = outcome.events.mapTo(mutableSetOf()) { it.seq }
+        outcome.events.find { it.kind == Kind.ISSUE_CREATED }?.issueKey?.let(turn::gave)
+        when {
+            outcome.showsEvents && shows(there) -> receiveAnswer(id, outcome.events)
+            own.isNotEmpty() -> _state.update { s -> s.changed(id) { it.copy(own = own, confirmedSeq = own.max()) } }
+            else -> {
+                _state.update { s -> s.changed(id) { it.copy(delivered = outcome.delivered, unwritten = outcome.unwritten) } }
+                // Its event may lie under a snapshot that came meanwhile, and then the stream never brings it.
+                val state = _state.value
+                if (state.snapshotCount != snapshots && state.overlays.any { it.id == id }) snapshotWanted.trySend(Unit)
+            }
+        }
+        return WriteResult.Ok(outcome.value, outcome.events)
+    }
+
+    /** Shows the events the write [id] answered with in place of its local copy, and holds them until the stream reaches them. */
+    private fun receiveAnswer(id: Long, events: List<LogEvent>) = _state.update { s ->
+        // What this app cannot reduce is for the snapshot that the same event makes the stream take.
+        val known = events.takeIf { all -> all.all { isKnownKind(it.kind) } && runCatching { applyEvents(s.told, all) }.isSuccess }.orEmpty()
+        s.copy(
+            held = (s.held + known).distinctBy { it.seq }.sortedBy { it.seq },
+            overlays = s.overlays.find { it.id == id }?.let { retire(s.overlays, it, known.mapTo(mutableSetOf()) { e -> e.seq }) } ?: s.overlays,
+        ).shown()
     }
 
     /** Whether the replica on screen is the one [at] writes to. */
@@ -536,20 +548,14 @@ class ReplicaStore(
     private fun overlay(id: Long, local: List<LogEvent>, at: WorkspacePin?) =
         Overlay(id, if (shows(at)) local.map { it.copy(seq = LOCAL_SEQ) } else emptyList(), confirmedSeq = null)
 
-    private fun <T> WrittenOutcome<T>.seqs(): Set<Long> = events.mapTo(mutableSetOf()) { it.seq }
+    private fun ReplicaState.changed(id: Long, to: (Overlay) -> Overlay) =
+        copy(overlays = overlays.map { if (it.id == id) to(it) else it }).shown()
 
-    private fun markSent(id: Long) = updateOverlays { list ->
-        list.map { if (it.id == id) it.copy(since = _state.value.base.seq) else it }
-    }
+    /** The newest event any answer or the stream told of: what is sent now comes after it in the log. */
+    private fun ReplicaState.newest() = overlays.maxOfOrNull { it.confirmedSeq ?: 0L }.let { maxOf(it ?: 0L, told.seq) }
 
-    private fun markConfirmed(id: Long, confirmedSeq: Long, own: Set<Long>) = updateOverlays { list ->
-        list.map { if (it.id == id) it.copy(confirmedSeq = confirmedSeq, own = own) else it }
-    }
-
-    /** Takes a write off the screen. [own] is what the server answered with, when it accepted it. */
-    private fun dropWrite(id: Long, own: Set<Long>) = updateOverlays { list ->
-        list.firstOrNull { it.id == id }?.let { retire(list, it, own.ifEmpty { it.own }) } ?: list
-    }
+    /** Takes a write the server refused off the screen. */
+    private fun drop(id: Long) = updateOverlays { list -> list.filterNot { it.id == id } }
 
     /**
      * Why [commit] refuses at once, or null. In the background the stream is paused, not down, so a write
@@ -563,11 +569,11 @@ class ReplicaStore(
         return _state.value.writeRefusedReason
     }
 
-    /** Waits until [ReplicaState.base] satisfies [predicate] (used for 204 DELETE responses), bounded by [confirmTimeoutMs]. */
+    /** Waits until [ReplicaState.base] satisfies [predicate], for a page that opens what a write made, bounded by [openWaitMs]. */
     suspend fun awaitBase(at: WorkspacePin? = null, predicate: (Replica) -> Boolean) {
         fun done(state: ReplicaState) = !shows(at, state) || predicate(state.base)
         if (done(_state.value)) return
-        withTimeoutOrNull(confirmTimeoutMs) {
+        withTimeoutOrNull(openWaitMs) {
             state.first(::done)
         }
     }
@@ -575,13 +581,13 @@ class ReplicaStore(
     /** Current time from this store's clock (used by optimistic event builders). */
     fun now(): Long = clock()
 
-    /** Internal state hook used by write overlays (Item 5) to update [overlays] and re-project [view]. */
+    /** Changes the writes on screen, and takes off what is over. */
     internal fun updateOverlays(transform: (List<Overlay>) -> List<Overlay>) {
-        _state.update { s ->
-            val next = transform(s.overlays)
-            s.copy(overlays = next, view = project(s.base, next))
-        }
+        _state.update { it.copy(overlays = transform(it.overlays)).shown() }
     }
+
+    /** Takes off what a [Delivered] says is over by now, for one that also goes by something outside the log. */
+    fun resettle() = updateOverlays { it }
 
     private suspend fun runSyncLoop(ctrl: SyncControl) {
         val session = ctrl.session ?: return
@@ -596,15 +602,7 @@ class ReplicaStore(
             if (cached != null) {
                 onLog("hydrate=cache ms=$elapsed seq=${cached.seq} issues=${cached.issues.size} comments=${cached.comments.values.sumOf { it.size }}")
                 updateIf(key) { s ->
-                    val settled = settle(cached, s.overlays)
-                    s.copy(
-                        ready = true,
-                        base = cached,
-                        overlays = settled,
-                        view = project(cached, settled),
-                        lastStartSource = StartSource.Cache,
-                        lastLoadMs = elapsed,
-                    )
+                    s.copy(ready = true, base = cached, lastStartSource = StartSource.Cache, lastLoadMs = elapsed).shown()
                 }
             }
         }
@@ -664,6 +662,10 @@ class ReplicaStore(
 
             try {
                 coroutineScope {
+                    val again = launch {
+                        snapshotWanted.receive()
+                        this@coroutineScope.cancel(ForceSnapshotException(failedSeq = null))
+                    }
                     var settle: Job? = null
                     fun awaitQuiet() {
                         settle?.cancel()
@@ -693,6 +695,7 @@ class ReplicaStore(
                         }
                     } finally {
                         settle?.cancel()
+                        again.cancel()
                     }
                 }
                 // Stream closed cleanly (EOF) — reconnect after backoff.
@@ -765,14 +768,7 @@ class ReplicaStore(
                 if (cached != null) {
                     loadedKey = key
                     updateIf(key) { s ->
-                        val settled = settle(cached, s.overlays)
-                        s.copy(
-                            ready = true,
-                            base = cached,
-                            overlays = settled,
-                            view = project(cached, settled),
-                            lastStartSource = StartSource.Cache,
-                        )
+                        s.copy(ready = true, base = cached, lastStartSource = StartSource.Cache).shown()
                     }
                 } else {
                     when (fetchAndApplySnapshot(session, isInitial = true)) {
@@ -859,25 +855,27 @@ class ReplicaStore(
         // The slug may have changed since the loop started.
         val latest = control.value.session?.takeIf { it.replicaKey == key } ?: session
         return try {
+            // What the server had written before the read is in it, also when it named no event the stream would bring now.
+            val written = _state.value.awaited().mapTo(mutableSetOf()) { it.id }
             val snap = backend.snapshot(latest.credentials)
             if (key.workspaceId == null && snap.workspaces.isNotEmpty()) onAccountChanged()
             val base = fromSnapshot(snap)
             val elapsed = (clock() - start).coerceAtLeast(0)
             onLog("hydrate=snapshot initial=$isInitial ms=$elapsed seq=${base.seq} issues=${base.issues.size} comments=${base.comments.values.sumOf { it.size }}")
             updateIf(key) { s ->
-                val settled = settle(base, s.overlays)
                 s.copy(
                     ready = true,
                     base = base,
-                    overlays = settled,
-                    view = project(base, settled),
+                    overlays = s.overlays.filterNot { it.id in written },
                     lastError = null,
                     snapshotCount = s.snapshotCount + 1,
                     lastStartSource = if (isInitial && s.lastStartSource == null) StartSource.Snapshot else s.lastStartSource,
                     lastLoadMs = if (isInitial) elapsed else s.lastLoadMs,
-                )
+                ).shown()
             }
             scheduleSave()
+            // Accepted while it was read: the snapshot may have it or not, and the next one has.
+            if (_state.value.awaited().isNotEmpty()) snapshotWanted.trySend(Unit)
             SnapshotOutcome.Ok
         } catch (e: ApiException) {
             if (e.unauthorized) {
@@ -928,12 +926,7 @@ class ReplicaStore(
 
         updateIf(key) { s ->
             val recomputed = if (s.base === currentBase) nextBase else reduced(s.base)
-            val settled = settle(recomputed, s.overlays)
-            s.copy(
-                base = recomputed,
-                overlays = settled,
-                view = project(recomputed, settled),
-            )
+            s.copy(base = recomputed, overlays = noteSeen(s.overlays, routed.own)).shown()
         }
         scheduleSave()
         if (routed.own.isNotEmpty()) _logEvents.tryEmit(routed.own)
@@ -944,11 +937,7 @@ class ReplicaStore(
         _state.update { if (it.key == key) transform(it) else it }
 
     private fun updateBase(key: ReplicaKey, transform: (Replica) -> Replica) {
-        updateIf(key) { s ->
-            val nextBase = transform(s.base)
-            val settled = settle(nextBase, s.overlays)
-            s.copy(base = nextBase, overlays = settled, view = project(nextBase, settled))
-        }
+        updateIf(key) { it.copy(base = transform(it.base)).shown() }
         scheduleSave()
     }
 
@@ -1006,18 +995,21 @@ class ReplicaStore(
         const val DEFAULT_SAVE_DEBOUNCE_MS = 400L
         const val DEFAULT_BG_CATCHUP_IDLE_MS = 500L
         const val DEFAULT_CATCHUP_TIMEOUT_MS = 10_000L
-        const val CONFIRM_TIMEOUT_MS = 8_000L
 
-        /** How long a held answer may take to reach the log: the server writes it a few seconds after it is sent. */
-        const val HELD_SETTLE_MS = 15_000L
+        /** How long a page waits for what it opens. It takes nothing off the screen. */
+        const val OPEN_WAIT_MS = 8_000L
         const val SIMULATED_OFFLINE_ERROR = "Offline (simulated)"
         private const val HTTP_NOT_FOUND = 404
 
-        internal fun settle(base: Replica, overlays: List<Overlay>): List<Overlay> =
-            overlays.filter { it.confirmedSeq != null && it.confirmedSeq <= base.seq }
-                .fold(overlays) { rest, gone -> retire(rest, gone) }
+        /** What the server told, and over it the writes that are not over. */
+        private fun ReplicaState.shown(): ReplicaState {
+            val ahead = copy(held = held.filter { it.seq > base.seq })
+            val told = ahead.told
+            val left = settle(overlays, told, base.seq)
+            return ahead.copy(overlays = left, view = uncovered(told, left).flatten().fold(told, ::applyLocal))
+        }
 
-        internal fun project(base: Replica, overlays: List<Overlay>): Replica =
-            uncovered(base, overlays).fold(base) { r, events -> applyEvents(r, events) }
+        /** The writes the server has made and named no event of, and the log has yet to bring. */
+        private fun ReplicaState.awaited() = overlays.filter { it.delivered != null && !it.unwritten }
     }
 }

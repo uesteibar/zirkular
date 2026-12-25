@@ -24,7 +24,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -158,30 +157,6 @@ class ReplicaWritesTest {
         assertEquals("Optimistic", store.state.value.base.issues["ZIR-1"]?.title)
         assertEquals("Optimistic", store.state.value.view.issues["ZIR-1"]?.title)
         assertTrue(store.state.value.overlays.isEmpty())
-    }
-
-    @Test
-    fun confirmedOverlayDropsAfterConfirmTimeoutIfLogNeverReachesIt() = runTest {
-        val events = Channel<StreamItem>(Channel.UNLIMITED)
-        val store = makeStore(backgroundScope, baseReplica(), events)
-        store.start(session)
-        runCurrent()
-
-        val local = localEvent(
-            actor = ada.id,
-            kind = Kind.ISSUE_UPDATED,
-            issueKey = "ZIR-1",
-            payload = buildJsonObject {
-                put("title", buildJsonObject { put("from", "Original"); put("to", "Temporary") })
-            },
-        )
-        store.commit(listOf(local)) { WrittenOutcome(Unit, listOf(local.copy(seq = 99))) }
-        assertEquals(1, store.state.value.overlays.size)
-
-        advanceTimeBy(ReplicaStore.CONFIRM_TIMEOUT_MS + 1)
-        runCurrent()
-        assertTrue(store.state.value.overlays.isEmpty())
-        assertEquals("Original", store.state.value.view.issues["ZIR-1"]?.title)
     }
 
     @Test

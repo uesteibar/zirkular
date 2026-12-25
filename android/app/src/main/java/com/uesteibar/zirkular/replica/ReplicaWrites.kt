@@ -19,25 +19,22 @@ import com.uesteibar.zirkular.api.RecurrencePreview
 import com.uesteibar.zirkular.api.RecurrenceRead
 import com.uesteibar.zirkular.api.ResolveOutcome
 import com.uesteibar.zirkular.api.ResolveRequestBody
+import com.uesteibar.zirkular.api.Written
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.api.toIssuePatch
 import com.uesteibar.zirkular.model.IssueStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -56,8 +53,15 @@ import java.util.concurrent.atomic.AtomicLong
  */
 const val UNDO_WINDOW_MS = 5_000L
 
-/** How long an Undo waits for the local copy of a held answer to go. */
-private const val HELD_RELEASE_MS = 1_000L
+/** A held answer is in the log by then, with time to spare. */
+const val ASK_HELD_AFTER_MS = UNDO_WINDOW_MS + 5_000L
+
+/** How often the server must say `pending` before a held answer counts as taken back: a busy server may be late with it once. */
+private const val PENDING_READS = 2
+
+private const val HTTP_NOT_FOUND = 404
+
+/** The server's word for a neighbour that is not there. */
 
 private const val CLAIMED_CODE = "claimed"
 private const val INVALID_CODE = "invalid"
@@ -72,6 +76,24 @@ private const val UNDO_CLAIMED = "The move cannot be undone while an issue in it
 internal val LogEvent.requestId: String get() = fields["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
 private fun LogEvent.answers(id: String): Boolean = kind == Kind.REQUEST_ANSWERED && requestId == id
+
+/** An answer on its way: what the server said of it, and when its local copy goes. */
+internal class HeldAnswer(private val request: String) {
+    val accepted = CompletableDeferred<WriteResult<*>>()
+
+    /** Taken back, by the Undo or on another device. */
+    @Volatile
+    var released = false
+
+    val delivered: Delivered = { _, told, seen, _ ->
+        released || told.requests[request]?.state != AgentRequest.PENDING || seen.any { it.answers(request) }
+    }
+}
+
+/** A delete made here: what brings the thing back on the screen, and what the server said of the delete. */
+private class Deleted(val back: List<LogEvent>) {
+    val accepted = CompletableDeferred<WriteResult<*>>()
+}
 
 /** Hears of my answers that the server holds for the Undo: until it writes one, it still counts the request as pending. */
 interface HeldAnswers {
@@ -94,11 +116,14 @@ class ReplicaWrites private constructor(
     private val held: HeldAnswers?,
     private val at: WorkspacePin?,
     private val localIds: AtomicLong,
+    private val askHeldAfterMs: Long,
     /** Answers sent held whose overlay waits for the log, by request id: Undo releases it. */
-    internal val heldAnswers: ConcurrentHashMap<String, CompletableDeferred<Unit>>,
+    internal val heldAnswers: ConcurrentHashMap<String, HeldAnswer>,
+    /** The deletes made here, for their Undo. */
+    private val deleted: ConcurrentHashMap<About, Deleted>,
 ) {
-    constructor(store: ReplicaStore, api: ZirkularApi, held: HeldAnswers? = null) :
-        this(store, api, held, null, AtomicLong(0), ConcurrentHashMap())
+    constructor(store: ReplicaStore, api: ZirkularApi, held: HeldAnswers? = null, askHeldAfterMs: Long = ASK_HELD_AFTER_MS) :
+        this(store, api, held, null, AtomicLong(0), askHeldAfterMs, ConcurrentHashMap(), ConcurrentHashMap())
 
     /**
      * The writes of the workspace open now, for its pages and their toasts: whatever they send, an Undo too,
@@ -106,7 +131,7 @@ class ReplicaWrites private constructor(
      */
     fun here(): ReplicaWrites {
         val pin = store.state.value.key?.let { WorkspacePin(it, store.activeSession()?.workspace?.slug) }
-        return ReplicaWrites(store, api, held, pin, localIds, heldAnswers)
+        return ReplicaWrites(store, api, held, pin, localIds, askHeldAfterMs, heldAnswers, deleted)
     }
 
     private fun actorId(): String = store.activeSession()?.member?.id.orEmpty()
@@ -114,18 +139,64 @@ class ReplicaWrites private constructor(
     /** What is known of the workspace these writes go to: nothing while another one is on screen. */
     fun view(): Replica = if (store.shows(at)) store.state.value.view else Replica.EMPTY
 
-    // Every write goes through these three, so a new one belongs to its workspace by default.
+    // Every write goes through these two, so a new one belongs to its workspace by default.
+
+    /**
+     * [names]: the keys and ids the write is about and [local] does not say. With [after], the change shows at once but
+     * is sent only once that earlier write lands, and is dropped if it was refused.
+     */
     private suspend fun <T> commit(
         local: List<LogEvent>,
-        settle: (suspend () -> Unit)? = null,
+        names: List<String?> = emptyList(),
+        after: (suspend () -> WriteResult<*>)? = null,
         send: suspend (Credentials) -> WrittenOutcome<T>,
-    ): WriteResult<T> = store.commit(local, settle, at, send)
+    ): WriteResult<T> {
+        val about = names.filterNotNull()
+        return if (after == null) store.commit(local, about, at, send) else store.commitAfter(after, local, about, at, send)
+    }
 
-    private suspend fun <T> commitAfter(
-        first: suspend () -> WriteResult<*>,
+    /**
+     * Deletes [id]: gone from the screen at once, and until the log has brought the delete. [back] is what brings it back
+     * at once, for the Undo.
+     */
+    private suspend fun delete(
+        kind: String,
+        id: String,
         local: List<LogEvent>,
-        send: suspend (Credentials) -> WrittenOutcome<T>,
-    ): WriteResult<T> = store.commitAfter(first, local, at, send)
+        back: List<LogEvent>,
+        request: suspend (Credentials) -> Unit,
+    ): WriteResult<Unit> {
+        val delete = Deleted(back)
+        deleted[aboutHere(id)] = delete
+        val by = actorId()
+        val sent = try {
+            commit(local, names = listOf(id)) { creds ->
+                val delivered = try {
+                    request(creds)
+                    deletedBy(by, kind, id)
+                } catch (e: ApiException) {
+                    // Someone deleted it first, which meets the goal.
+                    if (e.status != HTTP_NOT_FOUND) throw e
+                    alreadyGone(kind, id)
+                }
+                WrittenOutcome(Unit, delivered = delivered)
+            }
+        } catch (e: CancellationException) {
+            delete.accepted.cancel(e)
+            throw e
+        }
+        delete.accepted.complete(sent)
+        return sent
+    }
+
+    /** Restores [id]: back on the screen at once when it was deleted here, and sent once that delete is in. */
+    private suspend fun <T> restore(id: String, send: suspend (Credentials) -> WrittenOutcome<T>): WriteResult<T> {
+        val delete = deleted.remove(aboutHere(id))
+        val local = delete?.back.orEmpty().map { it.copy(at = store.now()) }
+        return commit(local, names = listOf(id), after = delete?.let { { it.accepted.await() } }, send = send)
+    }
+
+    private fun aboutHere(id: String) = About(at?.key ?: store.state.value.key, id)
 
     private suspend fun awaitBase(predicate: (Replica) -> Boolean) = store.awaitBase(at, predicate)
 
@@ -137,10 +208,7 @@ class ReplicaWrites private constructor(
         val local = if (project != null) {
             val number = project.nextNumber
             val provisionalKey = "${project.key}-$number"
-            val column = replica.issues.values
-                .filter { it.projectId == project.id && it.status == status }
-                .sortedWith(byRank)
-            val rank = rankFor(column, Placement(), own = null) ?: "a0"
+            val rank = rankFor(replica.issues.values.filter { it.projectId == project.id && it.status == status }.sortedWith(byRank), Placement(), own = null) ?: "a0"
             val payload = buildJsonObject {
                 put("project_id", project.id)
                 put("number", number)
@@ -164,7 +232,8 @@ class ReplicaWrites private constructor(
 
         return commit(local) { creds ->
             val created = api.createIssue(creds, input)
-            WrittenOutcome(created.issue, created.events)
+            // Its real key comes with them: from now on it is that issue, whatever this device guessed.
+            WrittenOutcome(created.issue, created.events, showsEvents = true)
         }
     }
 
@@ -185,9 +254,7 @@ class ReplicaWrites private constructor(
         val now = store.now()
         if (issue != null) {
             val delta = issueDelta(issue, patch)
-            if (delta.isNotEmpty()) {
-                local += localEvent(actor, Kind.ISSUE_UPDATED, key, delta, now)
-            }
+            if (delta.isNotEmpty()) local += localEvent(actor, Kind.ISSUE_UPDATED, key, delta, now)
             patch.addLinks?.forEach { arg ->
                 local += linkEvent(actor, Kind.ISSUE_LINKED, toIssueLink(key, arg), now)
             }
@@ -195,11 +262,18 @@ class ReplicaWrites private constructor(
                 local += linkEvent(actor, Kind.ISSUE_UNLINKED, toIssueLink(key, arg), now)
             }
         }
-        val send: suspend (Credentials) -> WrittenOutcome<Unit> = { creds ->
-            WrittenOutcome(Unit, api.updateIssue(to ?: creds, key, patch).events)
+        val ends = (patch.addLinks.orEmpty() + patch.removeLinks.orEmpty()).map { it.key }
+        return commit(local, names = ends + key, after = after) { creds ->
+            answered(api.updateIssue(to ?: creds, key, patch))
         }
-        return if (after == null) commit(local, send = send) else commitAfter(after, local, send)
     }
+
+    /** What the server answered, and the thing it changed: with no event, the log is there once it shows the same. */
+    private fun answered(written: Written): WrittenOutcome<Unit> =
+        WrittenOutcome(Unit, written.events, foundDone(written.issue ?: written.project ?: written.epic))
+
+    private fun rankedEvent(key: String, rank: String, now: Long) =
+        localEvent(actorId(), Kind.ISSUE_RANKED, key, buildJsonObject { put("rank", rank) }, now)
 
     /**
      * The Undo of a status change. Back into Waiting it goes without a note, which the server takes for a short while
@@ -235,19 +309,13 @@ class ReplicaWrites private constructor(
             local += localEvent(actor, Kind.ISSUE_UPDATED, key, delta, now)
         }
         if (plan.move != null && plan.rank != null) {
-            local += localEvent(actor, Kind.ISSUE_RANKED, key, buildJsonObject { put("rank", plan.rank) }, now)
+            local += rankedEvent(key, plan.rank, now)
         }
 
-        return commit(local) { creds ->
-            val events = mutableListOf<LogEvent>()
-            plan.move?.let { move ->
-                val body = if (note == null) move else move.copy(note = note)
-                events += api.moveIssue(creds, key, body).events
-            }
-            plan.patch?.let { lane ->
-                events += api.updateIssue(creds, key, lane.toIssuePatch()).events
-            }
-            WrittenOutcome(Unit, events)
+        return commit(local, names = listOf(key, plan.move?.before, plan.move?.after)) { creds ->
+            val moved = plan.move?.let { api.moveIssue(creds, key, if (note == null) it else it.copy(note = note)) }
+            val laned = plan.patch?.let { api.updateIssue(creds, key, it.toIssuePatch()) }
+            answered(Written(moved?.events.orEmpty() + laned?.events.orEmpty(), (laned ?: moved)?.issue))
         }
     }
 
@@ -285,48 +353,51 @@ class ReplicaWrites private constructor(
         val local = listOf(
             localEvent(actorId(), Kind.ISSUE_RELEASED, key, buildJsonObject { put("reason", "released") }, store.now()),
         )
-        return commit(local) { creds ->
-            WrittenOutcome(Unit, api.releaseClaim(creds, key).events)
-        }
+        return commit(local, names = listOf(key)) { creds -> answered(api.releaseClaim(creds, key)) }
     }
 
     suspend fun pauseIssue(key: String): WriteResult<Unit> {
         val local = listOf(localEvent(actorId(), Kind.ISSUE_PAUSED, key, JsonObject(emptyMap()), store.now()))
-        return commit(local) { creds ->
-            WrittenOutcome(Unit, api.pauseIssue(creds, key).events)
-        }
+        return commit(local, names = listOf(key)) { creds -> answered(api.pauseIssue(creds, key)) }
     }
 
     suspend fun resumeIssue(key: String): WriteResult<Unit> {
         val local = listOf(localEvent(actorId(), Kind.ISSUE_RESUMED, key, JsonObject(emptyMap()), store.now()))
-        return commit(local) { creds ->
-            WrittenOutcome(Unit, api.resumeIssue(creds, key).events)
-        }
+        return commit(local, names = listOf(key)) { creds -> answered(api.resumeIssue(creds, key)) }
     }
 
     suspend fun deleteIssue(key: String): WriteResult<Unit> {
-        val issue = view().issues[key]
-        val local = if (issue != null) {
+        val r = view()
+        val issue = r.issues[key]
+        val local = issue?.let {
             val payload = buildJsonObject {
                 put("key", key)
-                put("title", issue.title)
-                put("project_id", issue.projectId)
+                put("title", it.title)
+                put("project_id", it.projectId)
             }
-            listOf(localEvent(actorId(), Kind.ISSUE_DELETED, key, payload, store.now()))
-        } else {
-            emptyList()
+            localEvent(actorId(), Kind.ISSUE_DELETED, key, payload, store.now())
         }
-        return commit(local) { creds ->
-            deleteOrGone { api.deleteIssue(creds, key) }
-            awaitBase { key !in it.issues }
-            WrittenOutcome(Unit, emptyList())
-        }
+        val back = issue?.let { restored(Kind.ISSUE_RESTORED, key, IssueSlice.serializer(), sliceOf(r, it)) }
+        return delete(Kind.ISSUE_DELETED, key, listOfNotNull(local), listOfNotNull(back)) { api.deleteIssue(it, key) }
     }
 
-    suspend fun restoreIssue(key: String): WriteResult<Issue> = commit(emptyList()) { creds ->
+    suspend fun restoreIssue(key: String): WriteResult<Issue> = restore(key) { creds ->
         val restored = api.restoreIssue(creds, key)
         WrittenOutcome(restored.issue, restored.events)
     }
+
+    /** What the replica holds of an issue, in the shape `issue.restored` carries it. */
+    private fun sliceOf(r: Replica, issue: Issue): IssueSlice = IssueSlice(
+        issue = issue,
+        comments = r.comments.values.flatten().filter { it.issueKey == issue.key },
+        requests = r.requests.values.filter { it.issueKey == issue.key },
+        links = r.links.filter { it.from == issue.key || it.to == issue.key },
+        mentions = r.mentions.filter { it.from == issue.key || it.to == issue.key },
+        files = r.files.values.filter { it.issueKey == issue.key },
+    )
+
+    private fun <T> restored(kind: String, issueKey: String?, shape: KSerializer<T>, thing: T): LogEvent =
+        localEvent(actorId(), kind, issueKey, ZkJson.encodeToJsonElement(shape, thing).jsonObject, store.now())
 
     /** What taking [key] to [project] would move and leave behind. It writes nothing. */
     suspend fun movePreview(key: String, project: String): WriteResult<MovePreview> = commit(emptyList()) { creds ->
@@ -378,57 +449,80 @@ class ReplicaWrites private constructor(
                 WrittenOutcome(changed.request, changed.events)
             }
         }
-        val workspace = store.credentials(at)?.workspace
+        val creds = store.credentials(at)
+        val workspace = creds?.workspace
         if (request?.to == actorId() && workspace != null) held?.answerHeld(id, workspace)
-        val takenBack = CompletableDeferred<Unit>()
-        heldAnswers[id] = takenBack
-        // However the wait ends (the log has it, Undo, the timeout, cancellation), the entry goes with it.
-        // Only this answer's own entry: a newer answer to the same request keeps its own.
-        val forget = { heldAnswers.remove(id, takenBack) }
-        val settled: suspend () -> Unit = {
-            try {
-                merge(
-                    store.state.filter { it.base.requests[id]?.state != AgentRequest.PENDING }.map { },
-                    flow { takenBack.await(); emit(Unit) },
-                ).first()
-            } finally {
-                forget()
-            }
-        }
+        val answer = HeldAnswer(id)
+        heldAnswers[id] = answer
         val res = try {
-            commit(local, settle = settled) { creds ->
+            commit(local, names = listOf(id)) { creds ->
                 val changed = api.answerRequest(creds, id, draft, hold = true)
-                WrittenOutcome(changed.request, changed.events)
+                WrittenOutcome(changed.request, changed.events, answer.delivered, unwritten = true)
             }
         } catch (e: Throwable) {
-            forget()
-            held?.answerTakenBack(id)
+            answer.accepted.cancel()
+            release(id, answer)
             throw e
         }
-        // Refused, or accepted with no local copy to wait with: nothing will settle it.
-        if (res is WriteResult.Refused || local.isEmpty()) forget()
-        if (res is WriteResult.Refused) held?.answerTakenBack(id)
+        answer.accepted.complete(res)
+        when {
+            res is WriteResult.Refused -> release(id, answer)
+            // With no local copy there is nothing to watch.
+            request == null -> forget(id, answer)
+            else -> store.scope.launch {
+                askHeld(id, request.issueKey, creds, answer)
+                forget(id, answer)
+            }
+        }
         return res
     }
 
+    /** Only this answer's own entry: a newer answer to the same request keeps its own. */
+    private fun forget(id: String, answer: HeldAnswer) = heldAnswers.remove(id, answer)
+
+    /** The answer will not reach the log: its local copy goes. */
+    private fun release(id: String, answer: HeldAnswer) {
+        answer.released = true
+        forget(id, answer)
+        held?.answerTakenBack(id)
+        store.resettle()
+    }
+
+    /** A held answer taken back on another device never reaches the log: past its time, the server says whether it stands. */
+    private suspend fun askHeld(id: String, issueKey: String, creds: Credentials?, answer: HeldAnswer) {
+        fun over(s: ReplicaState) = s.overlays.none { it.delivered === answer.delivered }
+        if (creds == null) return
+        var pending = 0
+        while (true) {
+            if (withTimeoutOrNull(askHeldAfterMs) { store.state.first(::over) } != null) return
+            val state = try {
+                api.issueDetail(creds, issueKey).requests.find { it.id == id }?.state
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if ((e as? ApiException)?.status == HTTP_NOT_FOUND) return release(id, answer)
+                // It said nothing of the answer: ask again.
+                continue
+            }
+            if (state != AgentRequest.PENDING || over(store.state.value)) return
+            if (++pending == PENDING_READS) return release(id, answer)
+        }
+    }
+
+    /**
+     * Takes an answer back: the request is pending again. One still on its way goes like its Undo: the reopen goes out
+     * once the server has the answer. Then the answer's local copy goes first and the reopen's after it, so the request
+     * never shows answered again on its way to pending.
+     */
     suspend fun reopenRequest(id: String): WriteResult<AgentRequest> {
         val request = view().requests[id]
-        val local = if (request != null) {
-            listOf(localEvent(actorId(), Kind.REQUEST_REOPENED, request.issueKey, buildJsonObject { put("id", id) }, store.now()))
-        } else {
-            emptyList()
+        val local = request?.let {
+            localEvent(actorId(), Kind.REQUEST_REOPENED, it.issueKey, buildJsonObject { put("id", id) }, store.now())
         }
-        return commit(local) { creds ->
+        val answer = heldAnswers[id]
+        return commit(listOfNotNull(local), names = listOf(id), after = answer?.let { { it.accepted.await() } }) { creds ->
             val changed = api.reopenRequest(creds, id)
-            held?.answerTakenBack(id)
-            // A held answer was dropped on the server: its local answer goes too, before this write's own
-            // overlay does, so the request never flashes answered on its way back to pending.
-            heldAnswers.remove(id)?.let { held ->
-                held.complete(Unit)
-                withTimeoutOrNull(HELD_RELEASE_MS) {
-                    store.state.first { s -> s.overlays.none { o -> o.events.any { it.answers(id) } } }
-                }
-            }
+            if (answer == null) held?.answerTakenBack(id) else release(id, answer)
             WrittenOutcome(changed.request, changed.events)
         }
     }
@@ -484,41 +578,22 @@ class ReplicaWrites private constructor(
     suspend fun uploadFile(key: String, name: String, contentType: String, bytes: ByteArray): WriteResult<IssueFile> =
         commit(emptyList()) { creds ->
             val uploaded = api.uploadFile(creds, key, name, contentType, bytes)
-            WrittenOutcome(uploaded.file, uploaded.events)
+            WrittenOutcome(uploaded.file, uploaded.events, showsEvents = true)
         }
 
     suspend fun uploadPendingFile(name: String, contentType: String, bytes: ByteArray): WriteResult<IssueFile> =
         commit(emptyList()) { creds ->
             val uploaded = api.uploadPendingFile(creds, name, contentType, bytes)
-            WrittenOutcome(uploaded.file, uploaded.events)
+            WrittenOutcome(uploaded.file, uploaded.events, showsEvents = true)
         }
 
     suspend fun removeFile(id: String): WriteResult<Unit> {
         val file = view().files[id]
-        val local = if (file != null) {
-            val payload = buildJsonObject {
-                put("id", file.id)
-                put("issue_key", file.issueKey)
-                file.commentId?.let { put("comment_id", it) }
-                put("name", file.name)
-                put("size", file.size)
-                put("type", file.type)
-                put("sha256", file.sha256)
-                put("by", file.by)
-                put("at", file.at)
-            }
-            listOf(localEvent(actorId(), Kind.FILE_REMOVED, file.issueKey, payload, store.now()))
-        } else {
-            emptyList()
-        }
-        return commit(local) { creds ->
-            deleteOrGone { api.removeFile(creds, id) }
-            awaitBase { id !in it.files }
-            WrittenOutcome(Unit, emptyList())
-        }
+        fun event(kind: String) = listOfNotNull(file?.let { restored(kind, it.issueKey, IssueFile.serializer(), it) })
+        return delete(Kind.FILE_REMOVED, id, event(Kind.FILE_REMOVED), event(Kind.FILE_RESTORED)) { api.removeFile(it, id) }
     }
 
-    suspend fun restoreFile(id: String): WriteResult<IssueFile> = commit(emptyList()) { creds ->
+    suspend fun restoreFile(id: String): WriteResult<IssueFile> = restore(id) { creds ->
         val restored = api.restoreFile(creds, id)
         WrittenOutcome(restored.file, restored.events)
     }
@@ -526,7 +601,7 @@ class ReplicaWrites private constructor(
     suspend fun createEpic(projectId: String, name: String, description: String? = null): WriteResult<Epic> =
         commit(emptyList()) { creds ->
             val created = api.createEpic(creds, projectId, name, description)
-            WrittenOutcome(created.epic, created.events)
+            WrittenOutcome(created.epic, created.events, showsEvents = true)
         }
 
     suspend fun updateEpic(id: String, patch: EpicPatch): WriteResult<Unit> {
@@ -543,20 +618,30 @@ class ReplicaWrites private constructor(
             emptyList()
         }
         return commit(local) { creds ->
-            WrittenOutcome(Unit, api.updateEpic(creds, id, patch).events)
+            answered(api.updateEpic(creds, id, patch))
         }
     }
 
+    /** Its issues lose it at once and stay as they are. */
     suspend fun deleteEpic(id: String): WriteResult<Unit> {
-        val local = listOf(localEvent(actorId(), Kind.EPIC_DELETED, null, buildJsonObject { put("id", id) }, store.now()))
-        return commit(local) { creds ->
-            deleteOrGone { api.deleteEpic(creds, id) }
-            awaitBase { id !in it.epics }
-            WrittenOutcome(Unit, emptyList())
+        val r = view()
+        val epic = r.epics[id]
+        val members = r.issues.values.filter { it.epicId == id }
+        fun setEpic(from: String?, to: String?) = members.map {
+            localEvent(actorId(), Kind.ISSUE_UPDATED, it.key, buildJsonObject { put("epic", change(from, to)) }, store.now())
         }
+        val payload = buildJsonObject {
+            put("id", id)
+            epic?.let { put("project_id", it.projectId) }
+            put("name", epic?.name.orEmpty())
+            put("issues", members.size)
+        }
+        val local = setEpic(id, null) + localEvent(actorId(), Kind.EPIC_DELETED, null, payload, store.now())
+        val back = epic?.let { listOf(restored(Kind.EPIC_RESTORED, null, Epic.serializer(), it)) + setEpic(null, id) }
+        return delete(Kind.EPIC_DELETED, id, local, back.orEmpty()) { api.deleteEpic(it, id) }
     }
 
-    suspend fun restoreEpic(id: String): WriteResult<Unit> = commit(emptyList()) { creds ->
+    suspend fun restoreEpic(id: String): WriteResult<Unit> = restore(id) { creds ->
         WrittenOutcome(Unit, api.restoreEpic(creds, id).events)
     }
 
@@ -569,7 +654,7 @@ class ReplicaWrites private constructor(
 
     suspend fun createProject(name: String, key: String): WriteResult<Project> = commit(emptyList()) { creds ->
         val created = api.createProject(creds, name, key)
-        WrittenOutcome(created.project, created.events)
+        WrittenOutcome(created.project, created.events, showsEvents = true)
     }
 
     suspend fun updateProject(id: String, patch: ProjectPatch): WriteResult<Unit> {
@@ -602,20 +687,31 @@ class ReplicaWrites private constructor(
             }
         }
         return commit(local) { creds ->
-            WrittenOutcome(Unit, api.updateProject(creds, id, patch).events)
+            answered(api.updateProject(creds, id, patch))
         }
     }
 
     suspend fun deleteProject(id: String): WriteResult<Unit> {
-        val local = listOf(localEvent(actorId(), Kind.PROJECT_DELETED, null, buildJsonObject { put("id", id) }, store.now()))
-        return commit(local) { creds ->
-            deleteOrGone { api.deleteProject(creds, id) }
-            awaitBase { id !in it.projects }
-            WrittenOutcome(Unit, emptyList())
+        val r = view()
+        val project = r.projects[id]
+        val issues = r.issues.values.filter { it.projectId == id }
+        val payload = buildJsonObject {
+            put("id", id)
+            project?.let {
+                put("key", it.key)
+                put("name", it.name)
+            }
+            put("issues", issues.size)
         }
+        val local = listOf(localEvent(actorId(), Kind.PROJECT_DELETED, null, payload, store.now()))
+        val back = project?.let {
+            val contents = ProjectRestored(id, it, r.epics.values.filter { e -> e.projectId == id }, issues.map { i -> sliceOf(r, i) })
+            restored(Kind.PROJECT_RESTORED, null, ProjectRestored.serializer(), contents)
+        }
+        return delete(Kind.PROJECT_DELETED, id, local, listOfNotNull(back)) { api.deleteProject(it, id) }
     }
 
-    suspend fun restoreProject(id: String): WriteResult<Unit> = commit(emptyList()) { creds ->
+    suspend fun restoreProject(id: String): WriteResult<Unit> = restore(id) { creds ->
         WrittenOutcome(Unit, api.restoreProject(creds, id).events)
     }
 
@@ -635,7 +731,7 @@ class ReplicaWrites private constructor(
         val local = listOf(localEvent(actorId(), Kind.MEMBER_UPDATED, null, payload, store.now()))
         return commit(local) { creds ->
             val changed = api.updateMember(creds, memberId, MemberPatch(avatarImage = SetTo(dataUri)))
-            WrittenOutcome(changed.member, changed.events)
+            WrittenOutcome(changed.member, changed.events, foundDone(fieldsOf(changed.member)))
         }
     }
 
@@ -717,7 +813,7 @@ class ReplicaWrites private constructor(
 
         val sent = scope.async {
             commit(listOf(accessEvent(plan.access, plan.agents)) + lostEvents) { creds ->
-                WrittenOutcome(Unit, api.updateProject(creds, projectId, plan.body).events)
+                answered(api.updateProject(creds, projectId, plan.body))
             }
         }
         val before = accessEvent(agentAccess(project), project.agents.orEmpty())
@@ -726,11 +822,8 @@ class ReplicaWrites private constructor(
             message = message,
             sent = sent,
             onUndo = { prior ->
-                commitAfter(
-                    first = { prior.await() },
-                    local = listOf(before),
-                ) { creds ->
-                    WrittenOutcome(Unit, api.updateProject(creds, projectId, plan.undo).events)
+                commit(listOf(before), after = { prior.await() }) { creds ->
+                    answered(api.updateProject(creds, projectId, plan.undo))
                 }
             },
         )
@@ -746,8 +839,8 @@ class ReplicaWrites private constructor(
         commit(emptyList()) { creds ->
             ensureLabels(creds, body.labels.orEmpty())
             val answer = api.createRecurrence(creds, projectId, body)
-            awaitBase { answer.recurrence.id in it.recurrences }
-            WrittenOutcome(answer.recurrence, answer.events)
+            if (answer.events.isEmpty()) awaitBase { answer.recurrence.id in it.recurrences }
+            WrittenOutcome(answer.recurrence, answer.events, showsEvents = true)
         }
 
     /**
@@ -766,11 +859,10 @@ class ReplicaWrites private constructor(
         val delta = recurrenceDelta(r, patch, preview)
         if (delta.size == 1 && to == null) return WriteResult.Ok(Unit, emptyList())
         val local = if (delta.size == 1) emptyList() else listOf(localEvent(actorId(), Kind.RECURRENCE_UPDATED, null, delta, store.now()))
-        return commit(local) { creds ->
+        return commit(local, names = listOf(id)) { creds ->
             ensureLabels(to ?: creds, patch.labels.orEmpty())
             val answer = api.updateRecurrence(to ?: creds, id, patch)
-            if (answer.events.isEmpty()) awaitBase { patch.shownIn(it.recurrences[id]) }
-            WrittenOutcome(Unit, answer.events)
+            WrittenOutcome(Unit, answer.events, foundDone(fieldsOf(answer.recurrence.definition())))
         }
     }
 
@@ -782,22 +874,15 @@ class ReplicaWrites private constructor(
         val r = view().recurrences[id] ?: return null
         val definition = ZkJson.encodeToJsonElement(Recurrence.serializer(), r).jsonObject
         val sent = scope.async {
-            commit(listOf(localEvent(actorId(), Kind.RECURRENCE_DELETED, null, definition, store.now()))) { creds ->
-                deleteOrGone { api.deleteRecurrence(creds, id) }
-                awaitBase { id !in it.recurrences }
-                WrittenOutcome(Unit, emptyList())
-            }
+            val gone = listOf(localEvent(actorId(), Kind.RECURRENCE_DELETED, null, definition, store.now()))
+            val back = listOf(localEvent(actorId(), Kind.RECURRENCE_RESTORED, null, definition, store.now()))
+            delete(Kind.RECURRENCE_DELETED, id, gone, back) { api.deleteRecurrence(it, id) }
         }
         return UndoableWrite(
             message = RECURRENCE_DELETED,
             sent = sent,
-            onUndo = { prior ->
-                val local = listOf(localEvent(actorId(), Kind.RECURRENCE_RESTORED, null, definition, store.now()))
-                commitAfter(first = { prior.await() }, local = local) { creds ->
-                    val answer = api.restoreRecurrence(creds, id)
-                    if (answer.events.isEmpty()) awaitBase { id in it.recurrences }
-                    WrittenOutcome(Unit, answer.events)
-                }
+            onUndo = {
+                restore(id) { creds -> WrittenOutcome(Unit, api.restoreRecurrence(creds, id).events) }
             },
         )
     }
@@ -812,14 +897,6 @@ class ReplicaWrites private constructor(
                 // Made by someone else a moment ago: fine, use it.
                 if (e.status != 409) throw e
             }
-        }
-    }
-
-    private suspend fun deleteOrGone(block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (e: ApiException) {
-            if (e.status != 404) throw e
         }
     }
 

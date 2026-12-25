@@ -309,7 +309,7 @@ fun SearchScreen(
             onConfirm = {
                 val target = deleteIssue ?: return@ZkConfirmSheet
                 confirmingDeleteKey = null
-                val deleting = writeScope.launch {
+                writeScope.launch {
                     val res = writes.deleteIssue(target.key)
                     if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
                 }
@@ -320,7 +320,6 @@ fun SearchScreen(
                     icon = ZkIcons.Trash2,
                     onAction = {
                         writeScope.launch {
-                            deleting.join()
                             val restored = writes.restoreIssue(target.key)
                             if (restored is WriteResult.Refused) toastState.show(restored.message, icon = ZkIcons.X)
                         }

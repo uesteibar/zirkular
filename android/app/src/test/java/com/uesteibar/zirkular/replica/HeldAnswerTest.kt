@@ -16,7 +16,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -75,7 +74,7 @@ class HeldAnswerTest {
     private fun reply(body: String) =
         server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build())
 
-    private fun makeStore(scope: CoroutineScope, heldSettleMs: Long? = null, others: List<AgentRequest> = emptyList()): ReplicaStore {
+    private fun makeStore(scope: CoroutineScope, others: List<AgentRequest> = emptyList()): ReplicaStore {
         val initial = Replica(
             seq = 10,
             members = mapOf(ada.id to ada, bot.id to bot),
@@ -100,9 +99,7 @@ class HeldAnswerTest {
             override suspend fun drop(key: ReplicaKey) = Unit
             override suspend fun clear() = Unit
         }
-        // Unless a test says otherwise, the local copy of a held answer waits for the log however long the
-        // test's virtual clock runs.
-        return ReplicaStore(backend, stream, cache, scope, heldSettleMs = heldSettleMs)
+        return ReplicaStore(backend, stream, cache, scope)
     }
 
     @Test
@@ -121,7 +118,7 @@ class HeldAnswerTest {
         val store = makeStore(backgroundScope)
         store.start(session)
         runCurrent()
-        val writes = ReplicaWrites(store, api)
+        val writes = ReplicaWrites(store, api, askHeldAfterMs = NOT_ASKED)
 
         reply("$pendingJson,\"held_until\":16000}")
         val sent = writes.answerRequest("r_1", draft, hold = true)
@@ -148,7 +145,7 @@ class HeldAnswerTest {
         val store = makeStore(backgroundScope)
         store.start(session)
         runCurrent()
-        val writes = ReplicaWrites(store, api)
+        val writes = ReplicaWrites(store, api, askHeldAfterMs = NOT_ASKED)
 
         reply("$pendingJson,\"held_until\":16000}")
         assertTrue(writes.answerRequest("r_1", draft, hold = true) is WriteResult.Ok)
@@ -180,7 +177,7 @@ class HeldAnswerTest {
         val store = makeStore(backgroundScope, others = listOf(asked.copy(id = "r_bot", to = bot.id)))
         store.start(session.copy(workspaces = listOf(work), recent = listOf(work.id)))
         runCurrent()
-        val writes = ReplicaWrites(store, api, counts)
+        val writes = ReplicaWrites(store, api, counts, askHeldAfterMs = NOT_ASKED)
 
         reply("$pendingJson,\"held_until\":16000}")
         writes.answerRequest("r_1", draft, hold = true)
@@ -202,25 +199,16 @@ class HeldAnswerTest {
 
     @Test
     fun aHeldAnswerIsForgottenOnceItSettlesHoweverItEnds() = runTest {
-        val store = makeStore(backgroundScope, heldSettleMs = 15_000)
+        val store = makeStore(backgroundScope)
         store.start(session)
         runCurrent()
-        val writes = ReplicaWrites(store, api)
+        val writes = ReplicaWrites(store, api, askHeldAfterMs = NOT_ASKED)
 
         // The log brings it.
         reply("$pendingJson,\"held_until\":16000}")
         assertTrue(writes.answerRequest("r_1", draft, hold = true) is WriteResult.Ok)
         assertTrue(writes.heldAnswers.containsKey("r_1"))
         events.send(StreamItem.Events(listOf(answeredInLog())))
-        runCurrent()
-        assertTrue(store.state.value.overlays.isEmpty())
-        assertTrue(writes.heldAnswers.isEmpty())
-
-        // The log never brings it, and the local copy stops waiting.
-        reply(pendingJson.replace("r_1", "r_2") + ",\"held_until\":16000}")
-        assertTrue(writes.answerRequest("r_2", draft, hold = true) is WriteResult.Ok)
-        assertTrue(writes.heldAnswers.containsKey("r_2"))
-        advanceTimeBy(15_001)
         runCurrent()
         assertTrue(store.state.value.overlays.isEmpty())
         assertTrue(writes.heldAnswers.isEmpty())
@@ -237,7 +225,7 @@ class HeldAnswerTest {
         val store = makeStore(backgroundScope)
         store.start(session)
         runCurrent()
-        val writes = ReplicaWrites(store, api)
+        val writes = ReplicaWrites(store, api, askHeldAfterMs = NOT_ASKED)
 
         // The first answer of the bundle is slow: the server answers it only once the reopens of the
         // other two have reached it, or after 5 s. Waiting on it before sending them would put them
@@ -292,5 +280,8 @@ class HeldAnswerTest {
         assertFalse(offersUndoAt(receipt.copy(onUndo = null), 0))
     }
 }
+
+/** The test's clock runs on while a real answer is out, so the server would be asked at once. */
+private const val NOT_ASKED = Long.MAX_VALUE
 
 private fun offersUndoAt(data: InboxReceiptData, now: Long) = offersUndo(data, now)

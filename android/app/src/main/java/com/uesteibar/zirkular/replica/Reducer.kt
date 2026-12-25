@@ -395,7 +395,12 @@ internal data class IssueSlice(
 )
 
 @Serializable
-internal data class ProjectRestored(val project: Project, val epics: List<Epic> = emptyList(), val issues: List<IssueSlice> = emptyList())
+internal data class ProjectRestored(
+    val id: String,
+    val project: Project,
+    val epics: List<Epic> = emptyList(),
+    val issues: List<IssueSlice> = emptyList(),
+)
 
 /** The issue comes back with its requests, links, mentions, files and comments. */
 private fun issueRestored(s: Replica, slice: IssueSlice): Replica {
@@ -610,7 +615,7 @@ fun mergeHistory(s: Replica, key: String, loaded: List<LogEvent>): Replica {
 }
 
 /** The key of the new value in a change (`{from, to}`). */
-private const val TO = "to"
+internal const val TO = "to"
 
 private fun String?.orNullIfEmpty(): String? = this?.takeIf { it.isNotEmpty() }
 
