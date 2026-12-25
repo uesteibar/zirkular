@@ -407,7 +407,7 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
             {uploading ? WAITING_FOR_UPLOADS : draft.repeat ? EACH_PERIOD : assignee?.kind === 'agent' ? `${assignee.short} sees it in its next feed read.` : ''}
           </span>
           {old && (
-            <button type="button" className="btn ghost" onClick={discard}>
+            <button type="button" className="btn ghost draft-discard" onClick={discard}>
               Discard draft
             </button>
           )}

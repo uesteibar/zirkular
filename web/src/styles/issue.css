@@ -74,6 +74,9 @@ button.quote:focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-r
 .replybar .x:focus-visible{outline:2px solid #8e8e98;outline-offset:1px}
 .replybar .x .i{width:13px;height:13px}
 
+/* a kept draft whose file is gone says so */
+.draft-gone{margin:0;padding:6px 8px 2px 0;font-size:var(--fs-sm);line-height:1.45;color:var(--t2);overflow-wrap:anywhere}
+.modal .draft-gone{padding:4px 18px}
 .composer-files{list-style:none;margin:0;padding:8px 8px 4px 0;display:flex;flex-wrap:wrap;gap:6px}
 .composer-chip{position:relative;display:flex;align-items:center;gap:6px;max-width:100%;height:var(--h-chip);padding:0 4px 0 8px;border:1px solid var(--line2);border-radius:var(--h-chip);background:var(--wash);font-size:var(--fs-xs);color:var(--t2);overflow:hidden}
 .composer-chip .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
