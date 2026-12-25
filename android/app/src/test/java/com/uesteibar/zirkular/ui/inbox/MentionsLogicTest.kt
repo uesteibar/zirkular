@@ -110,6 +110,12 @@ class MentionsLogicTest {
     }
 
     @Test
+    fun aTableReadsAsTheWordsOfItsCells() {
+        val body = "Projects:\n| Key | Owner |\n|:--|--:|\n| `ADA` | Ada |\n| x \\| y |  |"
+        assertEquals("Projects: Key Owner ADA Ada x | y", mentionPlainText(body, Replica()))
+    }
+
+    @Test
     fun touchesInboxFiltersRelevantEvents() {
         val mention = LogEvent(
             seq = 1, at = 1, actor = "bo", kind = Kind.COMMENT_CREATED, issueKey = "ZIR-1",

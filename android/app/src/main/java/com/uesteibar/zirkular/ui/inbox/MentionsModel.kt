@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.inbox
 
+import com.uesteibar.zirkular.ui.markdown.withoutTables
 import com.uesteibar.zirkular.api.InboxMark
 import com.uesteibar.zirkular.api.InboxRow
 import com.uesteibar.zirkular.replica.Kind
@@ -145,7 +146,7 @@ private val WHITESPACE = Regex("\\s+")
 
 /** Renders mention/comment Markdown as clean plain text for a two-line inbox row preview. */
 fun mentionPlainText(raw: String, replica: Replica): String {
-    val named = MENTION_TOKEN.replace(raw) { m ->
+    val named = MENTION_TOKEN.replace(withoutTables(raw)) { m ->
         val id = m.groupValues[1]
         val member = replica.members[id]
         val project = replica.projects[id]

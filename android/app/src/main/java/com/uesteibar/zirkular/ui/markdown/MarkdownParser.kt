@@ -17,6 +17,8 @@ sealed interface Inline {
     data class File(val id: String, val alt: String) : Inline
 }
 
+enum class Align { Left, Center, Right }
+
 sealed interface Block {
     data class Paragraph(val children: List<Inline>) : Block
     data class Heading(val level: Int, val children: List<Inline>) : Block
@@ -29,6 +31,8 @@ sealed interface Block {
     data class Tasks(val items: List<Task>) : Block
     data class Pre(val text: String, val lang: String? = null) : Block
     data object Rule : Block
+    /** Every row has as many cells as [align] and [head]: what a row lacks is empty. A null [align] is the default. */
+    data class Table(val align: List<Align?>, val head: List<List<Inline>>, val rows: List<List<List<Inline>>> = emptyList()) : Block
 }
 
 internal val SAFE_HREF = Regex("^(https?://|mailto:|/)", RegexOption.IGNORE_CASE)
@@ -164,6 +168,84 @@ private fun item(input: List<String>, at: Int, text: String): Item {
 /** The number a numbered line was written with. Called only on lines that [NUMBERED] matches. */
 private fun numberOf(line: String): Int = NUMBER_OF_MARKER.find(line)!!.groupValues[1].toIntOrNull() ?: 1
 
+private val DELIMITER_CELL = Regex("^:?-+:?$")
+
+// A code span, an escaped pipe, a pipe that splits, or a run of anything else.
+private val ROW_TOKEN = Regex("""`[^`]+`|\\\||\||[^`\\|]+|[\s\S]""")
+private val BLOCK_STARTS = listOf(BULLET, NUMBERED, RULE, HEADING, QUOTE)
+
+/** The cells of a table row, or null when no pipe splits the line. */
+private fun cellsOf(line: String): List<String>? {
+    val cells = mutableListOf(StringBuilder())
+    val tokens = ROW_TOKEN.findAll(line.trim()).map { it.value }.toList()
+    for (token in tokens) {
+        // `\|` is a pipe, in a code span too.
+        if (token == "|") cells += StringBuilder() else cells.last().append(token.replace("\\|", "|"))
+    }
+    if (cells.size == 1) return null
+    if (tokens.first() == "|") cells.removeAt(0)
+    if (tokens.last() == "|") cells.removeLastOrNull()
+    return cells.map { it.toString().trim() }
+}
+
+private fun alignOf(cell: String): Align? = when {
+    cell.startsWith(':') && cell.endsWith(':') -> Align.Center
+    cell.startsWith(':') -> Align.Left
+    cell.endsWith(':') -> Align.Right
+    else -> null
+}
+
+private fun endsTable(line: String): Boolean =
+    !line.contains('|') || line.trim().startsWith(FENCE) || BLOCK_STARTS.any { it.containsMatchIn(line) }
+
+/** A table as written: the cells of its header and body rows, and the last line it takes. */
+private class TableLines(val delimiter: List<String>, val head: List<String>, val rows: List<List<String>>, val end: Int)
+
+/** The table whose header is on line [at]. */
+private fun tableAt(input: List<String>, at: Int): TableLines? {
+    val head = cellsOf(input[at]) ?: return null
+    val delimiter = input.getOrNull(at + 1)?.let(::cellsOf) ?: return null
+    if (delimiter.size != head.size || !delimiter.all(DELIMITER_CELL::matches)) return null
+    val rows = mutableListOf<List<String>>()
+    var end = at + 1
+    while (end + 1 < input.size && !endsTable(input[end + 1])) {
+        val line = input[++end]
+        rows += cellsOf(line) ?: listOf(line.trim())
+    }
+    return TableLines(delimiter, head, rows, end)
+}
+
+/**
+ * A row with more cells than the header widens the table: GFM would drop them, and a reader here never
+ * hides text.
+ */
+private fun tableBlock(t: TableLines): Block.Table {
+    val width = maxOf(t.head.size, t.rows.maxOfOrNull { it.size } ?: 0)
+    fun filled(row: List<String>) = List(width) { parseInline(row.getOrElse(it) { "" }) }
+    return Block.Table(List(width) { i -> t.delimiter.getOrNull(i)?.let(::alignOf) }, filled(t.head), t.rows.map(::filled))
+}
+
+/** [src] with each table turned into the words of its cells, for a text shown as one line. */
+fun withoutTables(src: String): String {
+    val input = src.lines()
+    val out = mutableListOf<String>()
+    var fenced = false
+    var k = 0
+    while (k < input.size) {
+        val line = input[k]
+        if (line.trim().startsWith(FENCE)) fenced = !fenced
+        val table = if (fenced || BLOCK_STARTS.any { it.containsMatchIn(line) }) null else tableAt(input, k)
+        if (table == null) {
+            out += line
+            k++
+        } else {
+            out += (listOf(table.head) + table.rows).map { it.joinToString(" ") }
+            k = table.end + 1
+        }
+    }
+    return out.joinToString("\n")
+}
+
 fun parseMarkdown(src: String): List<Block> {
     val blocks = mutableListOf<Block>()
     val input = src.replace(Regex("\r\n?"), "\n").split('\n')
@@ -239,6 +321,13 @@ fun parseMarkdown(src: String): List<Block> {
                 k++
             }
             blocks += Block.Quote(lines(body))
+            continue
+        }
+        val table = tableAt(input, k)
+        if (table != null) {
+            flush()
+            blocks += tableBlock(table)
+            k = table.end + 1
             continue
         }
         para += line

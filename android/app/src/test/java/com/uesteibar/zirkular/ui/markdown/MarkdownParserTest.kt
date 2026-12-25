@@ -272,6 +272,96 @@ class MarkdownParserTest {
         }
     }
 
+    private fun words(s: String): List<Inline> = if (s.isEmpty()) emptyList() else listOf(text(s))
+    private fun row(vararg cells: String) = cells.map(::words)
+    private fun table(head: List<List<Inline>>, vararg rows: List<List<Inline>>, align: List<Align?> = head.map { null }) =
+        Block.Table(align, head, rows.toList())
+
+    @Test
+    fun `reads a header, a delimiter row and body rows, with inline Markdown in the cells`() {
+        val src = "| Key | Owner | Issues |\n|---|---|---|\n| `ADA` | Ada | 31 |\n| **BOB** | @{m_1} | ZIR-4 |"
+        assertEquals(
+            listOf(
+                table(
+                    row("Key", "Owner", "Issues"),
+                    listOf(listOf(Inline.Code("ADA")), words("Ada"), words("31")),
+                    listOf(listOf(Inline.Strong(words("BOB"))), listOf(Inline.Mention("m_1")), listOf(Inline.IssueRef("ZIR-4"))),
+                ),
+            ),
+            parseMarkdown(src),
+        )
+    }
+
+    @Test
+    fun `takes the leading and trailing pipes as optional`() {
+        assertEquals(listOf(table(row("a", "b"), row("1", "2"))), parseMarkdown("a | b\n--- | ---\n1 | 2"))
+        assertEquals(listOf(table(row("a"), row("1"))), parseMarkdown("| a |\n|---|\n| 1 |"))
+    }
+
+    @Test
+    fun `reads the alignment of each column`() {
+        assertEquals(
+            listOf(table(row("a", "b", "c", "d"), align = listOf(null, Align.Left, Align.Center, Align.Right))),
+            parseMarkdown("|a|b|c|d|\n|---|:--|:-:|--:|"),
+        )
+    }
+
+    @Test
+    fun `takes an escaped pipe and a pipe inside code as part of the cell`() {
+        assertEquals(
+            listOf(table(row("a", "b"), listOf(words("x | y"), listOf(Inline.Code("p | q"), text(" "), Inline.Code("r | s"))))),
+            parseMarkdown("| a | b |\n|---|---|\n| x \\| y | `p | q` `r \\| s` |"),
+        )
+    }
+
+    @Test
+    fun `keeps an empty cell, pads a short row and widens for a long one`() {
+        assertEquals(
+            listOf(
+                table(
+                    row("a", "b", ""),
+                    row("", "2", ""),
+                    row("1", "", ""),
+                    row("1", "2", "3"),
+                    align = listOf(Align.Center, null, null),
+                ),
+            ),
+            parseMarkdown("| a | b |\n|:-:|---|\n|  | 2 |\n| 1 |\n| 1 | 2 | 3 |"),
+        )
+    }
+
+    @Test
+    fun `leaves text with pipes and no delimiter row, or one of another size, as text`() {
+        for (src in listOf("a | b\nc | d", "| a | b |\n|---|", "| a |\n|---|---|", "| a | b |\n| x | --- |", "a\n---|---")) {
+            assertFalse(src, parseMarkdown(src).any { it is Block.Table })
+        }
+    }
+
+    @Test
+    fun `starts right after a paragraph line and ends at a line with no pipe, a blank line or another block`() {
+        val t = table(row("a", "b"), row("1", "2"))
+        val src = "Here:\n| a | b |\n|---|---|\n| 1 | 2 |"
+        assertEquals(listOf(p(text("Here:")), t, p(text("after"))), parseMarkdown("$src\nafter"))
+        for (next in listOf("\n| c | d |", "- c | d", "1. c | d", "> c | d", "## c | d", "```\nc | d\n```", "---")) {
+            val blocks = parseMarkdown("$src\n$next")
+            assertEquals(next, t, blocks[1])
+            assertEquals(next, 3, blocks.size)
+        }
+    }
+
+    @Test
+    fun `puts a table indented under a list item under that item`() {
+        assertEquals(
+            listOf(Block.Bullets(listOf(words("item")), listOf(listOf(table(row("a", "b"), row("1", "2")))))),
+            parseMarkdown("- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |"),
+        )
+    }
+
+    @Test
+    fun `keeps a fenced table as code`() {
+        assertEquals(listOf(Block.Pre("| a |\n|---|")), parseMarkdown("```\n| a |\n|---|\n```"))
+    }
+
     /** The text of every list item, after how deep it sits. */
     private fun outline(blocks: List<Block>, depth: Int = 0): List<String> = blocks.flatMap { block ->
         val items = when (block) {
