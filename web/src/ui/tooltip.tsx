@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { QUIET_FOCUS_ATTR } from './layers'
 
 const TIP_ATTR = 'data-tip'
 /** `data-tip-side="right"` puts the tip beside the element, centred on it, instead of above. */
@@ -75,7 +76,7 @@ export function Tooltips() {
     const focus = (e: FocusEvent) => {
       const t = (e.target as Element).closest?.(`[${TIP_ATTR}]`)
       // A click focuses a button too: only the keyboard asks for a tip, or it would sit on the menu the click opened.
-      if (t && (e.target as Element).matches?.(':focus-visible')) {
+      if (t && (e.target as Element).matches?.(':focus-visible') && !t.hasAttribute(QUIET_FOCUS_ATTR)) {
         hide()
         target = t
         show(t)

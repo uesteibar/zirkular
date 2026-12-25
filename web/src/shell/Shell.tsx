@@ -6,6 +6,7 @@ import { Unreachable } from '../screens/Unreachable'
 import { ContextMenuHost } from '../ctxmenu/ContextMenu'
 import { closeDuePicker, DuePickerHost } from '../ui/DueDatePicker'
 import { closeRepeat, RepeatPickerHost } from '../ui/RepeatPicker'
+import { installLayers } from '../ui/layers'
 import { closeMenu, MenuHost } from '../ui/menu'
 import { ToastView } from '../ui/toast-view'
 import { useUi } from '../ui/state'
@@ -63,6 +64,8 @@ export function Shell() {
   useGlobalKeys()
   useDragAndDrop()
   useInboxFeed()
+
+  useEffect(() => installLayers(), [])
 
   // Opening another page closes whatever floated over the last one.
   useEffect(() => {

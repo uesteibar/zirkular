@@ -48,7 +48,6 @@ export function closeRepeat() {
   if (!open) return
   open.anchor.removeAttribute(MENU_OPEN_ATTR)
   useRepeatPicker.setState({ open: null })
-  if (open.anchor.isConnected) (open.anchor as HTMLElement).focus?.({ preventScroll: true })
 }
 
 /** The one open Repeat picker. Mounted once, near the root. */

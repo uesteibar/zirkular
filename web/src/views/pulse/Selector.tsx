@@ -193,7 +193,6 @@ export function useSelectorMenu(answer: PulseAnswer) {
         const moment = slot === SLOT.period ? endSince() : null
         if (moment !== null) pickPeriod(String(moment))
         if (sheet) entry.leave()
-        else anchor.focus({ preventScroll: true })
       },
     })
     if (sheet && menuSig() === sigOf(slot)) entry.enter()

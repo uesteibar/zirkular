@@ -153,3 +153,42 @@ describe('Cmd or Ctrl and a digit', () => {
     expect(places()).toEqual([])
   })
 })
+
+describe('the board', () => {
+  const card = (key: string) => `<div class="kcard" tabindex="0" data-key="${key}"><button id="b-${key}">s</button></div>`
+  const clicked = vi.fn()
+  let board: HTMLElement
+
+  beforeEach(() => {
+    board = host.appendChild(document.createElement('div'))
+    board.className = 'content'
+    board.innerHTML = `<div class="bgrid"><div class="kcell" data-lane="all" data-status="todo">${card('A-1')}${card('A-2')}</div>
+      <div class="kcell" data-lane="all" data-status="done">${card('A-3')}</div></div>`
+    host.querySelector('.palette')!.removeAttribute('aria-modal')
+    board.addEventListener('click', (e) => clicked((e.target as HTMLElement).dataset.key))
+  })
+
+  const on = () => (document.activeElement as HTMLElement).dataset.key
+
+  it('moves the focus by J, K and the arrows, and opens the focused card', () => {
+    press('j')
+    expect(on()).toBe('A-1')
+    press('ArrowDown', {}, document.activeElement!)
+    expect(on()).toBe('A-2')
+    press('ArrowRight', {}, document.activeElement!)
+    expect(on()).toBe('A-3')
+    press('ArrowLeft', {}, document.activeElement!)
+    press('k', {}, document.activeElement!)
+    expect(on()).toBe('A-1')
+    press('Enter', {}, document.activeElement!)
+    expect(clicked.mock.calls).toEqual([['A-1']])
+  })
+
+  it('leaves Enter on a control to that control', () => {
+    press('j')
+    const button = board.querySelector<HTMLElement>('#b-A-1')!
+    button.focus()
+    press('Enter', {}, button)
+    expect(clicked).not.toHaveBeenCalled()
+  })
+})

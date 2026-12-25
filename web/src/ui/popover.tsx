@@ -20,10 +20,7 @@ type Props = {
 export function PopoverButton({ icon, label, badge, title, children }: Props) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
-  const close = () => {
-    setOpen(false)
-    button.current?.focus({ preventScroll: true })
-  }
+  const close = () => setOpen(false)
   return (
     <>
       <button

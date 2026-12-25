@@ -24,11 +24,7 @@ export function IconPickerHost() {
   const anchor = useRef<Element | null>(null)
   anchor.current = open?.anchor ?? null
   if (!open) return null
-  const close = () => {
-    const from = open.anchor
-    closeIconPicker()
-    if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true })
-  }
+  const close = closeIconPicker
   return (
     <Panel anchor={anchor} title="Project icon" className="icon-pop" onClose={close}>
       <IconPicker project={open.project} onDone={close} />

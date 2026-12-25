@@ -4,7 +4,9 @@ import { togglePause } from '../replica/actions'
 import { pauseOffered } from '../replica/select'
 import { useReplica } from '../replica/store'
 import { startEditing } from '../editor/editing'
+import { boardStep, type BoardMove } from '../views/board/boardNav'
 import { copyPageLink } from '../ui/clipboard'
+import { QUIET_FOCUS_ATTR } from '../ui/layers'
 import { useMenu } from '../ui/menu'
 import { isMobile, useUi } from '../ui/state'
 import { removeIssue } from '../views/removeIssue'
@@ -24,6 +26,32 @@ const HOVERABLE = '.row[data-key], .kcard[data-key]'
 /** An open dialog may hold what someone typed. The finder holds nothing. */
 const DIALOG = '[aria-modal="true"]:not(.palette)'
 
+const MOVE_KEYS: Partial<Record<string, BoardMove>> = { j: 'down', k: 'up', ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' }
+/** What answers Enter by itself. */
+const CONTROL = 'a[href], button, summary, [role="button"], [role="link"]'
+const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"]'
+
+/** Moves the focus from the card that has it, and returns the card now focused. */
+function moveOnBoard(board: Element, from: HTMLElement, move: BoardMove) {
+  const lanes = new Map<string, string[][]>()
+  for (const cell of board.querySelectorAll<HTMLElement>('.kcell[data-lane]')) {
+    const columns = lanes.get(cell.dataset.lane!) ?? []
+    columns.push([...cell.querySelectorAll<HTMLElement>('.kcard[data-key]')].map((c) => c.dataset.key!))
+    lanes.set(cell.dataset.lane!, columns)
+  }
+  // By element, not by key: an issue can be in more than one lane.
+  const cards = [...board.querySelectorAll<HTMLElement>('.kcard[data-key]')]
+  const at = cards.indexOf(from.closest<HTMLElement>('.kcard')!)
+  const grid = [...lanes.values()]
+  let n = 0
+  const ids = grid.map((lane) => lane.map((cell) => cell.map(() => String(n++))))
+  const to = boardStep(ids, at < 0 ? null : String(at), move)
+  const card = to === null ? null : cards[Number(to)]!
+  card?.focus({ preventScroll: true })
+  card?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  return card
+}
+
 /** Pages that handle their own keys, Esc included. */
 const OWN_KEYS = [ROUTE.decisions, ROUTE.inbox]
 
@@ -42,11 +70,13 @@ export function useGlobalKeys() {
   }, [pathname])
 
   useEffect(() => {
-    const onOver = (e: MouseEvent) => {
+    const onOver = (e: Event) => {
       const row = (e.target as Element).closest?.(HOVERABLE)
       if (row) hover.current = (row as HTMLElement).dataset.key ?? null
     }
     document.addEventListener('mouseover', onOver)
+    // A card reached by Tab or by a key is the one the property keys act on.
+    document.addEventListener('focusin', onOver)
 
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
@@ -127,7 +157,9 @@ export function useGlobalKeys() {
       }
       if (OWN_KEYS.some((r) => isAt(r, route, true))) return
 
-      const issueKey = openIssue ?? hover.current
+      // The mouse passing over another card does not take the keys from a card focused by keyboard.
+      const focused = t.hasAttribute(QUIET_FOCUS_ATTR) ? null : t.closest<HTMLElement>('.kcard[data-key]')
+      const issueKey = openIssue ?? focused?.dataset.key ?? hover.current
       const kind = PROPERTY_KEYS[e.key]
       if (kind && issueKey) {
         const scope = openIssue
@@ -141,19 +173,34 @@ export function useGlobalKeys() {
           return
         }
       }
+      // Enter on the card or row that has the focus opens it; on a control it does what the control does.
+      if (e.key === 'Enter') {
+        if (e.defaultPrevented) return
+        if (t.matches('.content .kcard, .content .row')) t.click()
+        else if (!t.closest(CONTROL) && selected.current >= 0) document.querySelectorAll<HTMLElement>('.content .row')[selected.current]?.click()
+        return
+      }
+      const move = MOVE_KEYS[e.key]
+      const board = document.querySelector('.content .bgrid')
+      if (board && move && !e.defaultPrevented && !t.closest(LAYERS)) {
+        const card = moveOnBoard(board, t, move)
+        if (card) {
+          e.preventDefault()
+          hover.current = card.dataset.key ?? null
+        }
+        return
+      }
       const rows = [...document.querySelectorAll<HTMLElement>('.content .row')]
-      if (rows.length && ['j', 'k', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+      if (rows.length && (move === 'up' || move === 'down')) {
         e.preventDefault()
-        const step = e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1
+        const step = move === 'down' ? 1 : -1
         selected.current = Math.min(rows.length - 1, Math.max(0, selected.current + step))
         rows.forEach((r, k) => r.classList.toggle(SELECTED, k === selected.current))
         const row = rows[selected.current]!
         row.scrollIntoView({ block: 'nearest' })
         hover.current = row.dataset.key ?? null
-        return
-      }
-      if (e.key === 'Enter' && selected.current >= 0) {
-        rows[selected.current]?.click()
+        // Focus left on a row or its control would answer Enter for a row no longer selected.
+        if (t.closest('.content .row')) row.focus({ preventScroll: true })
         return
       }
       if (openIssue && (e.key === 't' || e.key === 'd')) {
@@ -166,6 +213,7 @@ export function useGlobalKeys() {
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('mouseover', onOver)
+      document.removeEventListener('focusin', onOver)
       document.removeEventListener('keydown', onKey)
     }
   }, [navigate])

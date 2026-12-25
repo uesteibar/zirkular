@@ -49,7 +49,6 @@ export function closeDuePicker() {
   if (!open) return
   open.anchor.removeAttribute(MENU_OPEN_ATTR)
   useDuePicker.setState({ open: null, lastClosed: { key: open.key, at: Date.now() } })
-  if (open.anchor.isConnected) (open.anchor as HTMLElement).focus?.({ preventScroll: true })
 }
 
 /** The one open date picker. Mounted once, near the root. */

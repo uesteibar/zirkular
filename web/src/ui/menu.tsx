@@ -238,7 +238,11 @@ function MenuView({ menu }: { menu: OpenMenu }) {
         e.stopPropagation()
         m.onEscape?.()
         closeMenu()
-      } else if (e.key === 'Tab') closeMenu()
+      } else if (e.key === 'Tab') {
+        // The focus goes back to what opened the menu, and the next Tab goes on from there.
+        e.preventDefault()
+        closeMenu()
+      }
       else return
       e.stopImmediatePropagation()
     }
@@ -293,6 +297,8 @@ function MenuView({ menu }: { menu: OpenMenu }) {
         ref={ref}
         className={cls}
         role="dialog"
+        // Typed into from an editor: the caret stays there (ui/layers).
+        data-keeps-caret={menu.kind === 'mention' || undefined}
         aria-label={menu.title}
         style={sheet ? undefined : pos?.up ? { left: pos.left, bottom: pos.bottom } : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
       >

@@ -166,7 +166,7 @@ export function KCard({ issue, hideEpic, withProject }: { issue: Issue; hideEpic
     <div
       className="kcard"
       role="link"
-      tabIndex={-1}
+      tabIndex={0}
       data-key={issue.key}
       onClick={(e) => {
         if (!(e.target as Element).closest('a')) void navigate(path.issue(issue.key))

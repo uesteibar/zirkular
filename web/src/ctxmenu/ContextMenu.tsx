@@ -167,6 +167,9 @@ function ContextMenuView({ open }: { open: CtxOpen }) {
       const stop = () => e.stopImmediatePropagation()
       const inField = (e.target as Element).closest?.('.ctx-q')
       if (e.key === 'Tab') {
+        // The focus goes back to what the menu was opened from, and the next Tab goes on from there.
+        e.preventDefault()
+        stop()
         closeCtx()
         return
       }

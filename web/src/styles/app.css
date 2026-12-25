@@ -29,6 +29,8 @@ body{font:var(--fs-md)/1.45 var(--font);color:var(--t1);background:var(--bg);-we
 ::-webkit-scrollbar-thumb{background:#d6d6db;border-radius:10px;border:3px solid #fff}
 :focus{outline:none}
 :focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-radius:5px}
+/* The page holds the focus when what had it is gone, and a control given it back after a click shows no ring. */
+main:focus-visible,[data-quiet-focus]:focus-visible{outline:none}
 a{color:inherit}
 button{font:inherit;color:inherit}
 kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:2px 4px;min-width:18px;display:inline-block;text-align:center}
@@ -209,6 +211,9 @@ body.dragging .kcell.nodrop,body.dragging .kcell.nodrop *,body.dragging .lrows.n
 .done-sum.kflash{animation:kflash 1.4s var(--ease)}
 .kcard{display:block;flex:none;background:#fff;border:1px solid var(--line2);border-radius:12px;padding:13px 14px 14px;box-shadow:0 1px 2px rgba(24,24,27,.04);cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:border-color .12s,box-shadow .12s}
 .kcard:hover{border-color:#d2d2d8;box-shadow:0 2px 8px -2px rgba(24,24,27,.10)}
+/* The card keeps its corners under the ring, and a card reached by a key stops clear of the sticky header. */
+.kcard:focus-visible{border-radius:12px}
+.kcard{scroll-margin:56px 16px 12px}
 .k-top{display:flex;align-items:center;gap:6px;margin-bottom:7px;min-height:22px}
 .k-top .time{margin-left:auto}
 .k-top .add-chip{margin-left:2px}

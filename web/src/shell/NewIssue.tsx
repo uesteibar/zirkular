@@ -163,10 +163,10 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; 
 
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
   const openRepeatPicker = (anchor: Element) =>
-    openRepeat(anchor, { kind: 'draft', value: now.current.repeat, onChoose: (repeat) => (set({ repeat }), title.current?.focus()) })
+    openRepeat(anchor, { kind: 'draft', value: now.current.repeat, onChoose: (repeat) => set({ repeat }) })
   const live = () => useReplica.getState().view
   const open = (kind: ModalMenu, anchor: Element) => {
-    const base = { sig: 'ni-' + kind, kind: 'pick' as const, onClose: () => title.current?.focus() }
+    const base = { sig: 'ni-' + kind, kind: 'pick' as const }
     const cfg: Record<ModalMenu, MenuConfig> = {
       status: {
         ...base,
