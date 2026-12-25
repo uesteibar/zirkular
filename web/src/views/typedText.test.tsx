@@ -13,7 +13,8 @@ import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
 import { useSession } from '../session'
 import { setCurrentWorkspace } from '../shell/workspace'
 import { pickFiles } from '../ui/pickFiles'
-import { useToast } from '../ui/toast'
+import { dismissButtons, resetToasts, showToast, useToast } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { BundleCard } from './BundleCard'
 import CommentBox from './CommentBox'
 import { AgendaDetail } from './inboxGroup/Agenda'
@@ -57,7 +58,7 @@ beforeEach(() => {
   const base = applyEvents(EMPTY_REPLICA, events)
   useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
   useSession.setState({ member: { id: 'u1' } as Member })
-  useToast.setState({ toast: null })
+  resetToasts()
   forgetUnsent()
   setCurrentWorkspace('acme')
 })
@@ -78,7 +79,7 @@ describe('a comment that fails to send', () => {
     await type('and then more')
     await act(async () => fail(new TypeError('Failed to fetch')))
     expect(boxText()).toBe('The first try\n\nand then more')
-    expect(useToast.getState().toast?.message).toBe('Could not send your comment. Your text is still here')
+    expect(lastToast()?.message).toBe('Could not send your comment. Your text is still here')
   })
 
   it('is there when the issue is opened again, and gone once it is sent', async () => {
@@ -182,11 +183,16 @@ describe('a comment left half written', () => {
 
 describe('a write that does not reach the server', () => {
   const offline = () => vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+  /** Every message as it is put up, a renewed one again. */
   const toasts = () => {
     const said: string[] = []
-    const stop = useToast.subscribe((s) => s.toast && said.push(s.toast.message))
+    const seen = new Set<unknown>()
+    const stop = useToast.subscribe((s) => {
+      for (const t of s.toasts) if (!t.leaving && !seen.has(t)) (seen.add(t), said.push(t.message))
+    })
     return { said, stop }
   }
+  const up = () => useToast.getState().toasts.filter((t) => !t.leaving).map((t) => t.message)
 
   it('says once that the app is offline and the comment is kept', async () => {
     offline()
@@ -207,6 +213,14 @@ describe('a write that does not reach the server', () => {
     expect(said).toEqual(["Could not send your answer. You're offline. It is still here"])
   })
 
+  it('leaves an older Undo up and takes its own "Sent" away when the answer is lost', async () => {
+    offline()
+    showToast('ACM-2 deleted', 'trash-2', () => {})
+    const r = useReplica.getState().view.requests['r1']!
+    await act(async () => void sendAnswer(r, { words: 'Because' }, 'Lark'))
+    expect(up()).toEqual(['ACM-2 deleted', "Could not send your answer. You're offline. It is still here"])
+  })
+
   it.each([
     ['a new issue', () => createIssue({ project_id: 'p1', title: 'Written offline' }), 'Could not create the issue'],
     ['a new recurring issue', () => createRecurrence('p1', { title: 'Weekly', text: 'every week' }), 'Could not create the recurring issue'],
@@ -221,7 +235,7 @@ describe('a write that does not reach the server', () => {
   it('still says why the server refused a new issue', async () => {
     vi.spyOn(api, 'createIssue').mockRejectedValue(new ApiError(400, 'validation', 'The title is too long'))
     await createIssue({ project_id: 'p1', title: 'Long' })
-    expect(useToast.getState().toast?.message).toBe('The title is too long')
+    expect(lastToast()?.message).toBe('The title is too long')
   })
 })
 
@@ -245,7 +259,37 @@ describe('a failure heard after its workspace was left', () => {
     await unmount()
     switchWorkspace()
     await lose()
-    expect(useToast.getState().toast).toMatchObject({ actionLabel: 'Open', message: expect.stringContaining("You're offline. Your text is kept") })
+    expect(lastToast()).toMatchObject({ actionLabel: 'Open', message: expect.stringContaining("You're offline. Your text is kept") })
+  })
+
+  it('takes the Undo with it on leaving, and not the way back', async () => {
+    const lose = held()
+    await mount(<CommentBox issueKey="ACM-1" />)
+    await type('Written in acme')
+    await send()
+    await unmount()
+    await lose()
+    showToast('ACM-2 deleted', 'trash-2', () => {})
+    await act(async () => dismissButtons())
+    expect(useToast.getState().toasts.filter((t) => !t.leaving).map((t) => t.actionLabel)).toEqual(['Open'])
+  })
+
+  it('offers one way back for each thing: the same one again renews it', async () => {
+    let lose: (e: Error) => void = () => {}
+    vi.spyOn(api, 'comment').mockImplementation(() => new Promise((_, reject) => (lose = reject)))
+    const writeAndLeave = async (issueKey: string) => {
+      await mount(<CommentBox issueKey={issueKey} />)
+      await type('Lost')
+      await send()
+      await unmount()
+      await act(async () => lose(new TypeError('Failed to fetch')))
+    }
+    await writeAndLeave('ACM-1')
+    await writeAndLeave('ACM-9')
+    await writeAndLeave('ACM-1')
+    expect(useToast.getState().toasts.map((t) => t.message.match(/ACM-\d/)![0])).toEqual(['ACM-1', 'ACM-9'])
+    // Something on screen for the afterEach to take down.
+    await mount(<CommentBox issueKey="ACM-1" />)
   })
 
   it('still offers the way back to the answer', async () => {
@@ -256,7 +300,7 @@ describe('a failure heard after its workspace was left', () => {
     switchWorkspace()
     history.pushState(null, '', '/work/decisions')
     await lose()
-    expect(useToast.getState().toast?.actionLabel).toBe('Back to it')
+    expect(lastToast()?.actionLabel).toBe('Back to it')
   })
 })
 
@@ -264,7 +308,7 @@ describe('a new issue that fails to send', () => {
   it('says so in words, and that the text is kept', async () => {
     vi.spyOn(api, 'createIssue').mockRejectedValue(new TypeError('Failed to fetch'))
     expect(await createIssue({ project_id: 'p1', title: 'Written offline' })).toBeNull()
-    expect(useToast.getState().toast?.message).toBe('Could not create the issue. Your text is still here')
+    expect(lastToast()?.message).toBe('Could not create the issue. Your text is still here')
   })
 })
 
@@ -316,7 +360,7 @@ describe('a decision answer that fails to send', () => {
     vi.spyOn(api, 'answer').mockRejectedValue(new TypeError('Failed to fetch'))
     await mount(<Asking />)
     await answer()
-    expect(useToast.getState().toast?.message).toBe('Could not send your answer. It is still here')
+    expect(lastToast()?.message).toBe('Could not send your answer. It is still here')
     expect(flow.sent).toBeNull()
     await unmount()
     await mount(<Asking />)
@@ -362,7 +406,7 @@ describe('an answer that fails while a dialog is open', () => {
     layer.setAttribute('role', role)
     await act(async () => fail(new TypeError('Failed to fetch')))
     layer.remove()
-    expect(useToast.getState().toast?.actionLabel).toBe('Back to it')
+    expect(lastToast()?.actionLabel).toBe('Back to it')
   })
 })
 

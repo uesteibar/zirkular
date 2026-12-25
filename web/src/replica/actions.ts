@@ -3,7 +3,7 @@ import { useSession } from '../session'
 import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { startAction, type Action } from '../shell/action'
 import { currentWorkspace } from '../shell/workspace'
-import { showToast } from '../ui/toast'
+import { dismissKey, showToast, showUndo } from '../ui/toast'
 import { commit, commitAfter, localEvent, receiveAnswer, resettle, told, useReplica } from './store'
 import { alreadyGone, deletedBy, type Answer, type Delivered } from './settle'
 import { standingHandler } from './standing'
@@ -313,12 +313,15 @@ export async function releaseClaim(key: string) {
  */
 export const UNDO_WINDOW_MS = 5000
 
+/** Names the message of an answer: it goes when the answer is taken back by any way. */
+export const answerToast = (requestId: string) => `answer:${requestId}`
+
 /** A write that went out at once, and its Undo: the inverse write, sent once the first is in. */
-export type Undoable = { undo: () => Promise<boolean> }
+export type Undoable = { sent: Promise<boolean>; undo: () => Promise<boolean> }
 
 export function undoable(sent: Promise<boolean>, inverse: (sent: Promise<boolean>) => Promise<boolean>): Undoable {
   let undone: Promise<boolean> | null = null
-  return { undo: () => (undone ??= inverse(sent)) }
+  return { sent, undo: () => (undone ??= inverse(sent)) }
 }
 
 /**
@@ -398,6 +401,7 @@ async function askHeld(id: string, issueKey: string, delivered: Delivered, relea
  * first and the reopen's after it, so the request never shows answered again on its way to pending.
  */
 function takeBack(id: string, issueKey: string, answer: HeldAnswer): Promise<boolean> {
+  dismissKey(answerToast(id))
   return commitAfter(answer.accepted, [localEvent(me(), KIND.requestReopened, issueKey, { id })], async () => {
     const written = await api.reopenRequest(id)
     answer.release()
@@ -414,6 +418,7 @@ export function reopenRequest(id: string): Promise<boolean> {
   if (!r) return Promise.resolve(false)
   const held = heldAnswers.get(id)
   if (held) return takeBack(id, r.issue_key, held)
+  dismissKey(answerToast(id))
   return commit([localEvent(me(), KIND.requestReopened, r.issue_key, { id })], () => api.reopenRequest(id))
 }
 
@@ -531,7 +536,7 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
   const { move, patch } = plan
   const send = () => (move ? moveThen(key, note === undefined ? move : { ...move, note }, patch) : api.updateIssue(key, patch!))
   const ok = await commit(local, send, false, { names: [plan.move?.before, plan.move?.after] })
-  // One toast at a time: the one with the Undo is the one to keep.
+  // One message for one drop: the one with the Undo.
   if (ok && note !== undefined) return offerBack(key, place, laneOf(issue, patch)), true
   const to = plan.patch?.assignee_id && view().members[plan.patch.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)
@@ -635,7 +640,7 @@ export function pickAllowedAgent(projectId: string, pick: string): Undoable | nu
   const sent = commit([access(plan.access, plan.agents), ...lostWork], () => api.updateProjectAgents(projectId, plan.body))
   const before = access(agentAccess(project), project.agents ?? [])
   const handle = undoable(sent, (sent) => commitAfter(sent, [before], () => api.updateProjectAgents(projectId, plan.undo)))
-  showToast(agentPickMessage(r, project, plan), 'plug', () => void handle.undo())
+  showUndo(agentPickMessage(r, project, plan), 'plug', handle)
   return handle
 }
 

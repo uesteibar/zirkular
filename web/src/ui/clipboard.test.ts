@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { copyPageLink } from './clipboard'
-import { useToast } from './toast'
+import { lastToast } from './toast.testkit'
 
 const PAGE = 'https://zirkular.example/acme/issues/ZIR-1'
 
@@ -21,7 +21,7 @@ describe('copy page link', () => {
     await copyPageLink()
 
     expect(writeText).toHaveBeenCalledWith(PAGE)
-    expect(useToast.getState().toast).toMatchObject({ message: 'Link copied', icon: 'link' })
+    expect(lastToast()).toMatchObject({ message: 'Link copied', icon: 'link' })
   })
 
   it('says so when the clipboard refuses', async () => {
@@ -31,6 +31,6 @@ describe('copy page link', () => {
 
     await copyPageLink()
 
-    expect(useToast.getState().toast).toMatchObject({ message: 'Copy failed', icon: 'x' })
+    expect(lastToast()).toMatchObject({ message: 'Copy failed', icon: 'x' })
   })
 })

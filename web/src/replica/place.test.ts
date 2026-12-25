@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { useToast } from '../ui/toast'
+import { resetToasts } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { moveIssue, updateIssue } from './actions'
 import { confirmClose, markDuplicate } from './linkActions'
 import { applyEvents, KIND } from './reducer'
@@ -48,14 +49,14 @@ const stops: (() => void)[] = []
 beforeEach(async () => {
   await wipeReplica()
   useSession.setState({ member: { id: ME } as Member })
-  useToast.setState({ toast: null })
+  resetToasts()
 })
 afterEach(() => {
   stops.splice(0).forEach((stop) => stop())
   vi.restoreAllMocks()
 })
 
-const undo = () => useToast.getState().toast!.undo!()
+const undo = () => lastToast()!.undo!()
 const left = new ApiError(422, 'unprocessable', 'ACME-1 is not in the todo column of this project')
 const NOTE = { note: 'The parts, from Acme' }
 
@@ -294,7 +295,7 @@ describe('Undo puts a card back in its place', () => {
       const { patch, move } = await marked('waiting')
       move.mockRejectedValue(refusals.note)
       undo()
-      await vi.waitFor(() => expect(useToast.getState().toast?.message).toBe('Could not put ACME-2 back in Waiting. Move it there with a note.'))
+      await vi.waitFor(() => expect(lastToast()?.message).toBe('Could not put ACME-2 back in Waiting. Move it there with a note.'))
       expect(patch).not.toHaveBeenCalled()
       expect(useReplica.getState().view.links).toEqual([link])
     })

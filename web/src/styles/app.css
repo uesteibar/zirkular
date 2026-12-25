@@ -564,11 +564,17 @@ pre.snippet .c{color:#8b8b94}
 .pal-foot{display:flex;gap:14px;padding:9px 14px;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--t3)}
 .pal-foot span{display:inline-flex;align-items:center;gap:5px}
 
-.toast{width:max-content;max-width:calc(100vw - 32px);position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 14px 9px 12px;border-radius:10px;box-shadow:var(--shadow);display:flex;align-items:center;gap:8px;z-index:60;font-size:var(--fs-md);animation:toast .3s var(--ease)}
+/* The messages: one stack where a single one sits, the oldest at the foot and a newer one above it. */
+.toasts{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:60;width:max-content;max-width:calc(100vw - 24px);display:flex;flex-direction:column-reverse;align-items:center;gap:8px;pointer-events:none}
+/* Under the pointer the room between two messages is part of the stack. */
+.toasts:hover{pointer-events:auto}
+.toast{pointer-events:auto;max-width:100%;background:var(--ink);color:#fff;padding:9px 14px 9px 12px;border-radius:10px;box-shadow:var(--shadow);display:flex;align-items:center;gap:8px;font-size:var(--fs-md);animation:toast .3s var(--ease)}
 .toast .i{width:15px;height:15px}
 .toast.out{animation:toastout .2s ease-in forwards}
-@keyframes toast{from{opacity:0;transform:translateX(-50%) translateY(8px)}}
-@keyframes toastout{to{opacity:0;transform:translateX(-50%) translateY(4px)}}
+/* The place of one that left under the pointer. */
+.toast.gone{opacity:0;animation:none}
+@keyframes toast{from{opacity:0;transform:translateY(8px)}}
+@keyframes toastout{to{opacity:0;transform:translateY(4px)}}
 
 .tabbar{display:none}
 
@@ -641,7 +647,7 @@ pre.snippet .c{color:#8b8b94}
   .tab .i{width:20px;height:20px}
   .tab.on{color:var(--t1);font-weight:500}
   .tab .count{position:absolute;top:6px;left:calc(50% + 4px);min-width:17px;height:17px;line-height:17px;font-size:10px;padding:0 5px}
-  .toast{bottom:calc(70px + env(safe-area-inset-bottom))}
+  .toasts{bottom:calc(70px + env(safe-area-inset-bottom))}
   body:has(.tabbar) .open-app{bottom:calc(72px + env(safe-area-inset-bottom))}
   /* The pill covers no control: bars that stick to the bottom stick above it, and a page scrolls clear of it. */
   body:has(.open-app) :is(.composer,.rq-d-actions){bottom:60px}
@@ -656,6 +662,7 @@ input:focus-visible,textarea:focus-visible{outline:none}
 .group-sum{margin-left:auto;font-weight:400;font-size:var(--fs-sm);color:var(--t3)}
 .toast button{all:unset;display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.12);font-weight:500;cursor:pointer}
 .toast button:hover{background:rgba(255,255,255,.2)}
+.toast button:focus-visible{outline:2px solid #fff;outline-offset:1px}
 .toast button .i{width:13px;height:13px}
 button.pick{all:unset;box-sizing:border-box;position:relative;display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:7px;min-width:0;cursor:pointer;color:var(--t1);width:100%}
 button.pick:hover{background:var(--hover)}

@@ -8,7 +8,8 @@ import { dismissWaitingAsk } from './replica/waiting'
 import { useSession } from './session'
 import { moveNow } from './shell/move'
 import { setCurrentWorkspace } from './shell/workspace'
-import { showToast, useToast } from './ui/toast'
+import { showToast, resetToasts } from './ui/toast'
+import { lastToast } from './ui/toast.testkit'
 import { api } from './api'
 
 const created: LogEvent = {
@@ -36,7 +37,7 @@ function switchWorkspace() {
   setCurrentWorkspace('work')
 }
 
-const toast = () => useToast.getState().toast
+const toast = () => lastToast()
 
 describe('an answer that comes after its workspace was left', () => {
   beforeEach(() => {
@@ -46,7 +47,7 @@ describe('an answer that comes after its workspace was left', () => {
     const base = applyEvents(EMPTY_REPLICA, [created])
     useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
     useSession.setState({ member: { id: 'u1' } as Member })
-    useToast.setState({ toast: null })
+    resetToasts()
     setCurrentWorkspace('home')
   })
   afterEach(() => {

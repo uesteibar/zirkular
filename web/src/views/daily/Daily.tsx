@@ -13,7 +13,7 @@ import { useMenu } from '../../ui/menu'
 import { ProjectIcon } from '../../ui/ProjectIcon'
 import { isProjectPage, useDailyGroup, useUi } from '../../ui/state'
 import { useNow } from '../../ui/time'
-import { showToast } from '../../ui/toast'
+import { showUndo } from '../../ui/toast'
 import { doneKey } from '../board/lanes'
 import { pageKeysBlocked } from '../keyGuard'
 import { DailyRow } from './DailyRow'
@@ -105,12 +105,12 @@ export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) 
     const key = issue.key
     const from = standing(key) ?? { status: issue.status }
     const to: Status = from.status === 'done' ? statusBeforeDone(useReplica.getState().view.history[key] ?? []) : 'done'
-    void updateIssue(key, { status: to })
+    const sent = updateIssue(key, { status: to })
     // A write shows at once. A move that did not show was refused (an agent's issue) or taken over to ask first
     // (a parent with open sub-issues, a note for Waiting): the row stays where it is.
     if (useReplica.getState().view.issues[key]?.status !== to) return
     setLeaving((l) => ({ ...l, [key]: { was: issue, to } }))
-    showToast(to === 'done' ? `Done · ${key}` : `${STATUS_LABEL[to]} · ${key}`, 'check', () => void putBack(key, from))
+    showUndo(to === 'done' ? `Done · ${key}` : `${STATUS_LABEL[to]} · ${key}`, 'check', { sent, undo: () => putBack(key, from) })
   }, [])
   const gone = useCallback((key: string) => {
     setLeaving((l) => {

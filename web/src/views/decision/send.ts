@@ -1,11 +1,11 @@
-import { answerRequest, type AnswerHooks, type Undoable } from '../../replica/actions'
+import { answerRequest, answerToast, type AnswerHooks, type Undoable } from '../../replica/actions'
 import { useReplica } from '../../replica/store'
 import type { AgentRequest, AnswerDraft } from '../../replica/types'
 import { goTo } from '../../shell/navigator'
 import { path } from '../../shell/routes'
 import { currentWorkspace } from '../../shell/workspace'
 import { layerOpen } from '../../ui/layers'
-import { showToast, showWayBack } from '../../ui/toast'
+import { showToast, showUndo, showWayBack } from '../../ui/toast'
 import { keyGuard } from '../keyGuard'
 import { notSent, sentBy, watchTyping } from '../unsent'
 import { answerSending, answerUnsent, forgetDraft, summarize } from './draft'
@@ -23,10 +23,11 @@ export function sendAnswer(r: AgentRequest, body: AnswerDraft, agent: string, op
   answerSending(r.id)
   const sent = answerRequest(r.id, body, after)
   if (!sent || opts?.quiet) return sent
-  showToast(`Sent to ${agent}: ${clip(summarize(r, body), TOAST_SUMMARY_MAX)}`, 'check', () => {
+  const undo = () => {
     void sent.undo()
     opts?.undone?.()
-  })
+  }
+  showUndo(`Sent to ${agent}: ${clip(summarize(r, body), TOAST_SUMMARY_MAX)}`, 'check', { sent: sent.sent, undo }, answerToast(r.id))
   return sent
 }
 
@@ -61,7 +62,7 @@ function whenSettled(r: AgentRequest): AnswerHooks {
       keyGuard.focusMoved(Date.now())
       goTo(back)
     }
-    if (stay) return showWayBack(message, go, 'Back to it')
+    if (stay) return showWayBack(message, go, 'Back to it', `unsent-answer:${made}/${r.id}`)
     showToast(message, 'x')
     go()
   }

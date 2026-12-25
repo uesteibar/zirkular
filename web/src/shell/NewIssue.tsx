@@ -25,7 +25,7 @@ import { dueWrite, isoDay } from '../ui/dueDate'
 import { useNow } from '../ui/time'
 import { dayTitle } from '../views/daily/days'
 import { useUi } from '../ui/state'
-import { showToast } from '../ui/toast'
+import { recurrenceToast, showToast } from '../ui/toast'
 import { GoneFiles } from '../views/GoneFiles'
 import { endUndiscard, showsNewIssue } from '../views/unsent'
 import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
@@ -184,7 +184,7 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
       }
       close()
       const first = firstDay(d.repeat.preview)
-      showToast(`Recurring issue created${first ? ` · first copy ${dayTitle(first, today)}` : ''}`, 'repeat', () => void navigate(path.recurrence(d.project, made.id)), 'Open')
+      showToast(`Recurring issue created${first ? ` · first copy ${dayTitle(first, today)}` : ''}`, 'repeat', () => void navigate(path.recurrence(d.project, made.id)), 'Open', recurrenceToast(made.id))
       return true
     }
     const { link } = sortPending(waiting, description)

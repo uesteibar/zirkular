@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KIND } from '../../replica/reducer'
 import type { LogEvent } from '../../replica/types'
-import { useToast } from '../../ui/toast'
+import { lastToast } from '../../ui/toast.testkit'
 import type { InboxRow } from './rows'
 import { INBOX_REFETCH_MS, inboxEvents, markInbox, startInbox, stopInbox, useInbox } from './store'
 
@@ -77,7 +77,7 @@ describe('markInbox', () => {
     expect(await done).toBe(false)
     await settle()
     expect(keys()).toEqual(['A-1', 'A-2'])
-    expect(useToast.getState().toast?.message).toBe('nope')
+    expect(lastToast()?.message).toBe('nope')
   })
 })
 

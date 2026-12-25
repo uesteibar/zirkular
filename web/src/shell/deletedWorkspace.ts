@@ -1,6 +1,6 @@
 import { api } from '../api'
 import { remember, stored } from '../ui/state'
-import { showToast } from '../ui/toast'
+import { dismissKey, showToast } from '../ui/toast'
 import { goTo } from './navigator'
 import { pathIn } from './routes'
 import { putWorkspace } from './workspaces'
@@ -32,6 +32,9 @@ export function rememberDeleted({ slug, name }: { slug: string; name: string }) 
   remember(DELETED_KEY, JSON.stringify({ slug, name, at: Date.now() } satisfies DeletedWorkspace))
 }
 
+/** Names the message with the Undo of a deleted workspace. */
+const deletedToast = (slug: string) => `deleted:${slug}`
+
 export const forgetDeleted = () => remember(DELETED_KEY, '')
 
 /** The Undo of a deleted workspace. It is shown in the next one, and again after a reload while the server can still restore it. */
@@ -39,7 +42,7 @@ export function offerRestore() {
   const deleted = lastDeleted()
   if (!deleted || offered) return
   offered = true
-  showToast(`${deleted.name} deleted`, 'trash-2', () => void restoreDeleted(deleted))
+  showToast(`${deleted.name} deleted`, 'trash-2', () => void restoreDeleted(deleted), undefined, deletedToast(deleted.slug))
 }
 
 export async function restoreDeleted({ slug, name }: DeletedWorkspace) {
@@ -47,6 +50,8 @@ export async function restoreDeleted({ slug, name }: DeletedWorkspace) {
     const { workspace } = await api.restoreWorkspace(slug)
     putWorkspace(workspace)
     forgetDeleted()
+    // Restored by another button: its Undo has nothing left to do.
+    dismissKey(deletedToast(slug))
     goTo(pathIn(workspace.slug).settings)
     showToast(`${name} restored`)
   } catch (e) {

@@ -7,7 +7,7 @@ import { path } from '../../shell/routes'
 import { Icon, StatusIcon } from '../../ui/icons'
 import { Av, AvLink, NameLink, useMember } from '../../ui/people'
 import { abs, rel, relLong } from '../../ui/time'
-import { showToast } from '../../ui/toast'
+import { showUndo } from '../../ui/toast'
 import { keyGuard } from '../keyGuard'
 import type { SentAnswer } from '../inboxReceipt'
 import { answeredCount, askers, type InboxEntry } from '../requestGroups'
@@ -220,9 +220,9 @@ export function useAnswers(rs: AgentRequest[]) {
     })
     if (!done.length) return
     if (after?.(done.map((d) => d.r))) return
-    showToast(`${done.length} recommended ${done.length === 1 ? 'answer' : 'answers'} sent`, 'check', () => {
-      for (const d of done) undo(d.r)
-    })
+    // It goes only when the server took none of them: one that stands can still be taken back.
+    const sent = Promise.all(done.map((d) => d.h.sent)).then((taken) => taken.includes(true))
+    showUndo(`${done.length} recommended ${done.length === 1 ? 'answer' : 'answers'} sent`, 'check', { sent, undo: () => done.forEach((d) => undo(d.r)) })
   }
   return { send, undo, undoable, accept, sentInVisit }
 }

@@ -91,7 +91,8 @@ export async function markDuplicate(dup: string, canonical: string): Promise<voi
   if (!(await commit(local, () => api.updateIssue(dup, { add_links: [ref(link)] })))) return
   const unlink = () => ({ patch: { remove_links: [ref(link)] }, events: [linkEvent(KIND.issueUnlinked, link)] })
   if (cancels) {
-    return showToast(`${dup} is a duplicate of ${canonical} and was canceled`, 'check', () => void putBack(dup, place, unlink()))
+    showToast(`${dup} is a duplicate of ${canonical} and was canceled`, 'check', () => void putBack(dup, place, unlink()))
+    return
   }
   const linked = owner
     ? `${dup} is assigned to ${owner.short}, so it stays open. Linked as a duplicate of ${canonical}.`

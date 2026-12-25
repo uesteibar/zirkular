@@ -14,7 +14,8 @@ import { leave } from './shell/WorkspaceGate'
 import { setCurrentWorkspace } from './shell/workspace'
 import { applyRepeat } from './ui/RepeatPicker'
 import { createPreviewer } from './ui/repeat'
-import { useToast } from './ui/toast'
+import { resetToasts } from './ui/toast'
+import { lastToast } from './ui/toast.testkit'
 import { useWorkspaces } from './shell/workspaces'
 
 /** Both workspaces hold an ACME-1: keys repeat. */
@@ -45,7 +46,7 @@ async function answer(body?: object | Response) {
 }
 
 const lines = () => sent.map((c) => `${c.method} ${c.url}`)
-const toast = () => useToast.getState().toast
+const toast = lastToast
 
 function open(events: LogEvent[], more: Partial<Replica> = {}) {
   const base = { ...applyEvents(EMPTY_REPLICA, events), ...more }
@@ -91,7 +92,7 @@ describe('the later requests of an action whose workspace was left', () => {
     )
     open([issue('First')], { recurrences: { r1: recurrence } })
     useSession.setState({ member: { id: 'u1' } as Member })
-    useToast.setState({ toast: null })
+    resetToasts()
     setCurrentWorkspace('home')
   })
   afterEach(() => {

@@ -10,7 +10,7 @@ import { currentWorkspace } from '../shell/workspace'
 import { useWorkspaces } from '../shell/workspaces'
 import type { Due } from '../ui/dueDate'
 import type { RepeatDraft } from '../ui/RepeatPicker'
-import { dismissToast, showToast, showWayBack, useToast } from '../ui/toast'
+import { showToast, showWayBack } from '../ui/toast'
 import type { ReplyTarget } from './replyTarget'
 
 /** A file uploaded for a comment, and whether the text shows it (a picture pasted in) or a chip does. */
@@ -199,8 +199,8 @@ export function showsNewIssue(takeIn: NonNullable<typeof dialog>): () => void {
   }
 }
 
-/** The discard that can still be undone: the files it keeps on the server, and its toast. */
-let offered: { files: PendingFile[]; toast?: number } | null = null
+/** The discard that can still be undone: the files it keeps on the server, and what takes its toast away. */
+let offered: { files: PendingFile[]; withdraw?: () => void } | null = null
 
 /** "Draft discarded", with Undo. Its files are deleted once the toast is gone without it. */
 export function offerUndiscard(old: NewIssueDraft) {
@@ -219,15 +219,15 @@ export function offerUndiscard(old: NewIssueDraft) {
     const attached = useReplica.getState().view.files
     for (const f of offer.files) if (!attached[f.id]) api.removeFile(f.id).catch(() => {})
   }
-  showToast('Draft discarded', 'trash-2', undo, undefined, gone)
+  const withdraw = showToast('Draft discarded', 'trash-2', undo, undefined, undefined, gone)
   // Set after: showing it ends the offer before.
   offered = offer
-  offer.toast = useToast.getState().toast?.id
+  offer.withdraw = withdraw
 }
 
 /** A create makes the offer moot: an Undo while it is on its way would bring the draft into what is about to be sent. */
 export function endUndiscard() {
-  if (offered) dismissToast(offered.toast)
+  offered?.withdraw?.()
 }
 
 /** The files a comment draft holds are not the issue's to list, also before its box is on screen. */
@@ -336,6 +336,6 @@ export function sendComment(issueKey: string, d: CommentDraft) {
     keepUnsent(draft, d)
     if (shown) return showToast(notSent('your comment', error, 'Your text is still here'), 'x')
     const other = currentWorkspace() === made ? '' : ` in ${useWorkspaces.getState().list.find((w) => w.slug === made)?.name ?? made}`
-    showWayBack(notSent(`your comment on ${issueKey}${other}`, error, 'Your text is kept'), () => goTo(pathIn(made).issue(issueKey)), 'Open')
+    showWayBack(notSent(`your comment on ${issueKey}${other}`, error, 'Your text is kept'), () => goTo(pathIn(made).issue(issueKey)), 'Open', `unsent-comment:${draft.key}`)
   })
 }

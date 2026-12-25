@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Workspace } from '../api'
 import { useSession } from '../session'
 import { forgetWorkspaces, openWorkspace, setWorkspaces, useWorkspaces } from '../shell/workspaces'
-import { useToast } from '../ui/toast'
+import { resetToasts } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { WorkspaceSettings } from './WorkspaceSettings'
 
 const PICTURE = 'data:image/png;base64,iVBORw0KGgo='
@@ -48,7 +49,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   forgetWorkspaces()
-  useToast.setState({ toast: null })
+  resetToasts()
   vi.restoreAllMocks()
 })
 
@@ -93,7 +94,7 @@ describe('the picture of a workspace in its settings', () => {
     expect(chipPicture()).toBeUndefined()
     expect(row().querySelector('.ws-chip')!.textContent).toBe('A')
 
-    await act(async () => useToast.getState().toast!.undo!())
+    await act(async () => lastToast()!.undo!())
 
     expect(chipPicture()).toBe(PICTURE)
   })

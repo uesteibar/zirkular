@@ -27,7 +27,7 @@ describe('nextEntryId', () => {
 })
 
 describe('takeBack', () => {
-  const answer = (id: string, at: number) => ({ id, at, handle: { undo: vi.fn().mockResolvedValue(true) } })
+  const answer = (id: string, at: number) => ({ id, at, handle: { sent: Promise.resolve(true), undo: vi.fn().mockResolvedValue(true) } })
 
   it('undoes with the handle inside the window', async () => {
     const a = answer('r1', 1000)
@@ -55,7 +55,7 @@ describe('takeBack', () => {
 })
 
 describe('undoableUntil', () => {
-  const answer = (id: string, at: number) => ({ id, at, handle: { undo: vi.fn().mockResolvedValue(true) } })
+  const answer = (id: string, at: number) => ({ id, at, handle: { sent: Promise.resolve(true), undo: vi.fn().mockResolvedValue(true) } })
 
   it('is the last instant the answer can be taken back with nothing written', () => {
     expect(undoableUntil([answer('r1', 1000)])).toBe(1000 + UNDO_WINDOW_MS)

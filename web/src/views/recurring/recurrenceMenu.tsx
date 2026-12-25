@@ -2,7 +2,7 @@ import { deleteRecurrence, setRecurrencePaused } from '../../replica/recurrenceA
 import { useReplica } from '../../replica/store'
 import { Icon } from '../../ui/icons'
 import { openMenu } from '../../ui/menu'
-import { showToast } from '../../ui/toast'
+import { showUndo } from '../../ui/toast'
 
 const PAUSE = 'pause'
 const DELETE = 'delete'
@@ -10,7 +10,7 @@ const DELETE = 'delete'
 /** Stops the recurrence; the toast's Undo brings it back as it was. */
 export function deleteWithUndo(id: string) {
   const handle = deleteRecurrence(id)
-  if (handle) showToast('Recurring issue deleted', 'trash-2', () => void handle.undo())
+  if (handle) showUndo('Recurring issue deleted', 'trash-2', handle)
   return !!handle
 }
 

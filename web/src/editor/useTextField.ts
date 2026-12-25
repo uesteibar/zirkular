@@ -72,7 +72,7 @@ export function useTextField({ id, field, stored, write, history }: Options): Te
         const made: TextField = new TextField({
           stored,
           write: (to) => write(to, { keepalive: closing && to.length < KEEPALIVE_MAX_CHARS }),
-          onError: (e, retry) => showToast(isUnreachable(e) ? (e as Error).message : SAVE_FAILED_MESSAGE, 'x', () => void retry(), RETRY),
+          onError: (e, retry) => showToast(isUnreachable(e) ? (e as Error).message : SAVE_FAILED_MESSAGE, 'x', () => void retry(), RETRY, `retry:${name}`),
         })
         return made
       }),

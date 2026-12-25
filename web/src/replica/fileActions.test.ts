@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { useToast } from '../ui/toast'
+import { resetToasts } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { addComment } from './actions'
 import { cancelUploads, discardHeld, discardPending, holdFile, keepPending, removeFile, removePending, uploadFile, uploadPending, useUploads } from './fileActions'
 import { visibleFiles } from './files'
@@ -22,7 +23,7 @@ beforeEach(() => {
   useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
   useSession.setState({ member: { id: 'u1' } as Member })
   useUploads.setState({ items: [], held: {}, pending: {} })
-  useToast.setState({ toast: null })
+  resetToasts()
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -47,7 +48,7 @@ describe('uploading a file', () => {
   it('a refusal is told with the server\'s reason and leaves no row and no file', async () => {
     vi.spyOn(api, 'uploadFile').mockRejectedValue(new ApiError(413, 'too_large', 'That file is over the 50 MB limit'))
     expect(await uploadFile('ZIR-1', png())).toBeNull()
-    expect(useToast.getState().toast?.message).toBe('That file is over the 50 MB limit')
+    expect(lastToast()?.message).toBe('That file is over the 50 MB limit')
     expect(useUploads.getState().items).toEqual([])
     expect(files()).toEqual({})
   })
@@ -65,7 +66,7 @@ describe('uploading a file', () => {
     cancelUploads('ZIR-1')
     expect(signal?.aborted).toBe(true)
     expect(await done).toBeNull()
-    expect(useToast.getState().toast).toBeNull()
+    expect(lastToast()).toBeNull()
     expect(useUploads.getState().items).toEqual([])
   })
 })
@@ -95,7 +96,7 @@ describe('files held for a comment that is not sent yet', () => {
     discardHeld(['a_1'])
     expect(remove).toHaveBeenCalledWith('a_1', { attached: true })
     expect(files()['a_1']).toBeUndefined()
-    expect(useToast.getState().toast).toBeNull()
+    expect(lastToast()).toBeNull()
   })
 
   it('leaves one that a comment has by now to the comment', () => {
@@ -167,7 +168,7 @@ describe('files waiting for an issue that is not made yet', () => {
   it('a refusal is told, and leaves nothing for the dialog', async () => {
     vi.spyOn(api, 'uploadPendingFile').mockRejectedValue(new ApiError(413, 'too_large', 'That file is over the 50 MB limit'))
     expect(await uploadPending(SCOPE, png(), true)).toBeNull()
-    expect(useToast.getState().toast?.message).toBe('That file is over the 50 MB limit')
+    expect(lastToast()?.message).toBe('That file is over the 50 MB limit')
     expect(useUploads.getState().pending).toEqual({})
   })
 
@@ -189,7 +190,7 @@ describe('files waiting for an issue that is not made yet', () => {
     discardPending(SCOPE)
     expect(signal?.aborted).toBe(true)
     expect(await going).toBeNull()
-    expect(useToast.getState().toast).toBeNull()
+    expect(lastToast()).toBeNull()
     expect(remove.mock.calls).toEqual([['a_1']])
     expect(Object.keys(useUploads.getState().pending)).toEqual(['a_2'])
   })
@@ -202,7 +203,7 @@ describe('files waiting for an issue that is not made yet', () => {
     await Promise.resolve()
     expect(remove).toHaveBeenCalledWith('a_1')
     expect(useUploads.getState().pending).toEqual({})
-    expect(useToast.getState().toast).toBeNull()
+    expect(lastToast()).toBeNull()
   })
 
   it('once the issue is made, the files it took are forgotten and the others deleted', async () => {

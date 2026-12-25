@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { useToast } from '../ui/toast'
+import { resetToasts } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { useWaitingAsk, dismissWaitingAsk } from './waiting'
 import { updateIssue } from './actions'
 import { addSubIssue, confirmClose, dismissCloseAsk, installCloseGate, linkIssues, markDuplicate, unlinkIssues, useCloseAsk } from './linkActions'
@@ -38,7 +39,7 @@ const written = { events: [{ seq: 999, at: 9_999, actor: 'h', kind: 'issue.updat
 
 beforeEach(() => {
   seq = 0
-  useToast.setState({ toast: null })
+  resetToasts()
   dismissCloseAsk()
   dismissWaitingAsk()
 })
@@ -65,7 +66,7 @@ describe('linking', () => {
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
     expect(await linkIssues('blocks', 'ZIR-2', 'ZIR-1')).toBe(false)
     expect(send).not.toHaveBeenCalled()
-    expect(useToast.getState().toast?.message).toMatch(/already linked/i)
+    expect(lastToast()?.message).toMatch(/already linked/i)
   })
 
   it('takes a link away at once and sends the removal', async () => {
@@ -80,7 +81,7 @@ describe('linking', () => {
     given([created(1), created(2)], [sub(1, 2)])
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
     await unlinkIssues(sub(1, 2))
-    const toast = useToast.getState().toast!
+    const toast = lastToast()!
     expect(toast.message).toBe('ZIR-2 removed from ZIR-1')
     toast.undo!()
     await vi.waitFor(() => expect(links()).toEqual([sub(1, 2)]))
@@ -91,7 +92,7 @@ describe('linking', () => {
     given([created(1), created(2)], [sub(1, 2)])
     vi.spyOn(api, 'updateIssue').mockRejectedValue(new Error('no'))
     await unlinkIssues(sub(1, 2))
-    expect(useToast.getState().toast?.undo).toBeUndefined()
+    expect(lastToast()?.undo).toBeUndefined()
   })
 })
 
@@ -115,7 +116,7 @@ describe('duplicates', () => {
     expect(links()).toEqual([{ kind: 'duplicate_of', from: 'ZIR-2', to: 'ZIR-1' }])
     expect(send).toHaveBeenCalledWith('ZIR-2', { add_links: [{ relation: 'duplicate_of', key: 'ZIR-1' }] })
 
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-2', { status: 'in_progress', remove_links: [{ relation: 'duplicate_of', key: 'ZIR-1' }] }))
   })
 
@@ -123,7 +124,7 @@ describe('duplicates', () => {
     given([created(1), created(2, 'waiting')])
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
     await markDuplicate('ZIR-2', 'ZIR-1')
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-2', { status: 'waiting', remove_links: [{ relation: 'duplicate_of', key: 'ZIR-1' }] }))
     expect(useWaitingAsk.getState().ask).toBeNull()
   })
@@ -133,8 +134,8 @@ describe('duplicates', () => {
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
     await markDuplicate('ZIR-2', 'ZIR-1')
     send.mockRejectedValue(needsNote)
-    useToast.getState().toast!.undo!()
-    await vi.waitFor(() => expect(useToast.getState().toast?.message).toBe(plain('ZIR-2')))
+    lastToast()!.undo!()
+    await vi.waitFor(() => expect(lastToast()?.message).toBe(plain('ZIR-2')))
     expect(useReplica.getState().overlays.filter((o) => o.confirmedSeq === null)).toEqual([])
   })
 
@@ -144,7 +145,7 @@ describe('duplicates', () => {
     await markDuplicate('ZIR-2', 'ZIR-1')
     expect(shown('ZIR-2').status).toBe('in_progress')
     expect(links()).toHaveLength(1)
-    expect(useToast.getState().toast?.message).toMatch(/stays open/)
+    expect(lastToast()?.message).toMatch(/stays open/)
   })
 })
 
@@ -190,7 +191,7 @@ describe('closing a parent', () => {
     uninstall()
     await confirmClose(useCloseAsk.getState().ask!)
     send.mockClear()
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3))
     expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'in_progress' })
     expect(send).toHaveBeenCalledWith('ZIR-2', { status: 'backlog' })
@@ -211,7 +212,7 @@ describe('closing a parent', () => {
   it('Undo puts a Waiting parent and Waiting sub-issues back with no note asked or sent', async () => {
     const send = await closed()
     const move = vi.spyOn(api, 'moveIssue').mockResolvedValue(written as never)
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     await vi.waitFor(() => expect(move).toHaveBeenCalledWith('ZIR-2', { status: 'waiting', after: 'ZIR-1' }))
     expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'waiting' })
     expect(useWaitingAsk.getState().ask).toBeNull()
@@ -221,7 +222,7 @@ describe('closing a parent', () => {
     const send = await closed()
     send.mockResolvedValue(written)
     vi.spyOn(api, 'moveIssue').mockRejectedValue(needsNote)
-    useToast.getState().toast!.undo!()
-    await vi.waitFor(() => expect(useToast.getState().toast?.message).toBe(plain('ZIR-2')))
+    lastToast()!.undo!()
+    await vi.waitFor(() => expect(lastToast()?.message).toBe(plain('ZIR-2')))
   })
 })

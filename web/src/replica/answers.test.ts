@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Member } from '../api'
 import { useSession } from '../session'
 import { moveNow } from '../shell/move'
-import { useToast } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { createEpic, createIssue, createProject, deleteIssue, updateIssue } from './actions'
 import { uploadFile } from './fileActions'
 import * as idb from './idb'
@@ -165,7 +165,7 @@ describe('the other writes that answer with events', () => {
       moves([])
       vi.spyOn(api, 'restoreIssue').mockResolvedValue(answered([event(9, 'issue.deleted', 'OPS-1', {})], {}))
       await moveNow('ZIR-1', 'p2')
-      useToast.getState().toast!.undo!()
+      lastToast()!.undo!()
       await vi.advanceTimersByTimeAsync(0)
     }],
     ['an upload', () => {

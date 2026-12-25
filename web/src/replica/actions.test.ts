@@ -5,7 +5,8 @@ import { addComment, removePicture, setPicture, answerRequest, createEpic, reope
 import { applyEvents } from './reducer'
 import { receiveEvents, settledRequest, useReplica, wipeReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
-import { useToast } from '../ui/toast'
+import { resetToasts } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { dismissWaitingAsk, useWaitingAsk } from './waiting'
 
 const created: LogEvent = {
@@ -256,7 +257,7 @@ describe('setProjectIcon', () => {
     const base = applyEvents(EMPTY_REPLICA, [{ seq: 1, at: 1_000, actor: 'u1', kind: 'project.created', issue_key: null, payload: { id: 'p1', key: 'OPS', name: 'Ops' } }])
     useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
     useSession.setState({ member: { id: 'u1' } as Member })
-    useToast.setState({ toast: null })
+    resetToasts()
   })
   afterEach(() => vi.useRealTimers())
 
@@ -459,7 +460,7 @@ describe('setComplexity', () => {
     const base = applyEvents(EMPTY_REPLICA, [created])
     useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
     useSession.setState({ member: { id: 'u1' } as Member })
-    useToast.setState({ toast: null })
+    resetToasts()
   })
   const complexityOf = () => useReplica.getState().view.issues['ZIR-1']!.complexity
 
@@ -471,7 +472,7 @@ describe('setComplexity', () => {
     await pending
     receiveEvents([set])
     expect(send).toHaveBeenLastCalledWith('ZIR-1', { complexity: 'deep' })
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     expect(complexityOf()).toBeNull()
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { complexity: null }))
   })
@@ -488,7 +489,7 @@ describe('setDueDate', () => {
     const base = applyEvents(EMPTY_REPLICA, [created])
     useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
     useSession.setState({ member: { id: 'u1' } as Member })
-    useToast.setState({ toast: null })
+    resetToasts()
   })
   const dueOf = () => useReplica.getState().view.issues['ZIR-1']!.due_date
 
@@ -500,7 +501,7 @@ describe('setDueDate', () => {
     await pending
     receiveEvents([set])
     expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: '2026-12-20' })
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     expect(dueOf()).toBeNull()
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: null }))
   })
@@ -544,7 +545,7 @@ describe('setDueDate', () => {
       expect(fields()).toEqual({ ...moved, due_at: at })
       await pending
       expect(send).toHaveBeenLastCalledWith('ZIR-1', moved)
-      useToast.getState().toast!.undo!()
+      lastToast()!.undo!()
       expect(fields()).toEqual(MADRID)
       const { due_date, due_time, due_tz } = MADRID
       await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date, due_time, due_tz }))
@@ -576,7 +577,7 @@ describe('setDueDate', () => {
     const timed = { due_time: { from: null, to: '15:00' }, due_tz: { from: null, to: 'Europe/Madrid' }, due_at: { from: null, to: Date.parse('2026-12-20T14:00:00Z') } }
     send.mockResolvedValue({ events: [{ ...day, seq: 3, payload: timed }] })
     await setDueDate('ZIR-1', { day: '2026-12-20', time: '15:00' })
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { due_date: '2026-12-20', due_time: null }))
   })
 })
@@ -598,7 +599,7 @@ describe('the picture of the signed-in person', () => {
     const base = applyEvents(EMPTY_REPLICA, [joined])
     useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
     useSession.setState({ member: { id: 'u1' } as Member })
-    useToast.setState({ toast: null })
+    resetToasts()
   })
 
   /** A server that answers with the event it wrote. */
@@ -627,7 +628,7 @@ describe('the picture of the signed-in person', () => {
     vi.spyOn(api, 'updateMember').mockRejectedValue(new ApiError(422, 'unprocessable', 'avatar_image is too large'))
     expect(await setPicture(NEW)).toBe('avatar_image is too large')
     expect(picture()).toBeNull()
-    expect(useToast.getState().toast).toBeNull()
+    expect(lastToast()).toBeNull()
   })
 
   it('removes at once and Undo sends the previous picture again', async () => {
@@ -637,7 +638,7 @@ describe('the picture of the signed-in person', () => {
     expect(await removePicture()).toBeNull()
     expect(send).toHaveBeenLastCalledWith('u1', { avatar_image: null })
     expect(picture()).toBeNull()
-    const toast = useToast.getState().toast!
+    const toast = lastToast()!
     expect(toast.undo).toBeTypeOf('function')
     toast.undo!()
     expect(picture()).toBe(OLD)
@@ -655,7 +656,7 @@ describe('moving into Waiting', () => {
     const base = applyEvents(EMPTY_REPLICA, [created])
     useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
     useSession.setState({ member: { id: 'u1' } as Member })
-    useToast.setState({ toast: null })
+    resetToasts()
     dismissWaitingAsk()
   })
   afterEach(() => dismissWaitingAsk())
@@ -687,7 +688,7 @@ describe('moving into Waiting', () => {
     await updateIssue('ZIR-1', { status: 'waiting', note: 'The deploy, from ops' })
     receiveEvents([moved, comment])
     send.mockClear()
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     expect(statusOf()).toBe('todo')
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'todo' }))
   })

@@ -8,7 +8,6 @@ import { closeDuePicker, DuePickerHost } from '../ui/DueDatePicker'
 import { closeRepeat, RepeatPickerHost } from '../ui/RepeatPicker'
 import { installLayers } from '../ui/layers'
 import { closeMenu, MenuHost } from '../ui/menu'
-import { ToastView } from '../ui/toast-view'
 import { useUi } from '../ui/state'
 import { DeleteEpicHost, NewEpicHost } from './EpicUi'
 import { ChangeServerButton } from './ChangeServerButton'
@@ -115,7 +114,6 @@ export function Shell() {
       <DuePickerHost />
       <RepeatPickerHost />
       <ContextMenuHost />
-      <ToastView />
     </>
   )
 }

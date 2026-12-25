@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { useToast } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { createRecurrence, deleteRecurrence, setRecurrencePaused, updateRecurrence } from './recurrenceActions'
 import { applyEvents, KIND } from './reducer'
 import { receiveEvents, useReplica } from './store'
@@ -70,7 +70,7 @@ describe('recurrence actions', () => {
     expect(shown()?.paused).toBe(true)
     expect(await sent).toBe(false)
     expect(shown()?.paused).toBe(false)
-    expect(useToast.getState().toast?.message).toBe('Not yours to change')
+    expect(lastToast()?.message).toBe('Not yours to change')
   })
 
   it('a delete takes it away at once, and Undo brings it back once the delete is in', async () => {
@@ -108,6 +108,6 @@ describe('recurrence actions', () => {
   it('a create the server refuses says why and answers nothing', async () => {
     vi.spyOn(api, 'createRecurrence').mockRejectedValue(new ApiError(400, 'invalid', 'The title is empty'))
     expect(await createRecurrence('p1', { text: 'every day', title: '' })).toBeNull()
-    expect(useToast.getState().toast?.message).toBe('The title is empty')
+    expect(lastToast()?.message).toBe('The title is empty')
   })
 })

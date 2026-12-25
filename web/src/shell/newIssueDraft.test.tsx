@@ -12,7 +12,8 @@ import { useSession } from '../session'
 import { useMenu } from '../ui/menu'
 import { pickFiles } from '../ui/pickFiles'
 import { useUi } from '../ui/state'
-import { dismissToast, showToast, useToast } from '../ui/toast'
+import { dismissToast, resetToasts, showToast, useToast } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { ToastView } from '../ui/toast-view'
 import { deleteDraftFiles, forgetUnsent, newIssueDraft } from '../views/unsent'
 import { NewIssue } from './NewIssue'
@@ -98,7 +99,7 @@ beforeEach(() => {
   useUploads.setState({ items: [], held: {}, pending: {} })
   useUi.setState({ newIssue: null, dailyDay: null })
   useMenu.setState({ menu: null, lastClosed: null })
-  useToast.setState({ toast: null })
+  resetToasts()
   forgetUnsent()
   setCurrentWorkspace('acme')
   toastHost = document.body.appendChild(document.createElement('div'))
@@ -446,7 +447,7 @@ describe('a discarded draft', () => {
     await click('Discard draft')
   }
   const undo = () => act(async () => [...toastHost.querySelectorAll('button')].find((b) => b.textContent?.trim().endsWith('Undo'))!.click())
-  const gone = () => act(async () => dismissToast())
+  const gone = () => act(async () => dismissToast(lastToast()!.id))
   const restored = () => {
     expect(titleIn().value).toBe('Ship the draft')
     expect(editor().getText()).toBe('Keep what was typed')
@@ -483,11 +484,14 @@ describe('a discarded draft', () => {
     expect(api.removeFile).toHaveBeenCalledWith('a_1')
   })
 
-  it('is over when another toast takes its place', async () => {
+  it('stays through another message, and is over when newer offers take its room', async () => {
     await discardOld()
-    await act(async () => showToast('Copied'))
-    expect(api.removeFile).toHaveBeenCalledWith('a_1')
-    expect(said()).not.toContain('Undo')
+    await act(async () => void showToast('Copied'))
+    expect(api.removeFile).not.toHaveBeenCalled()
+    expect(said()).toContain('Undo')
+    await act(async () => ['one', 'two', 'three'].forEach((m) => showToast(m, 'check', () => {})))
+    expect(api.removeFile).toHaveBeenCalledExactlyOnceWith('a_1')
+    expect(useToast.getState().toasts.filter((t) => !t.leaving).map((t) => t.message)).toEqual(['one', 'two', 'three'])
   })
 
   it('is no longer offered once a create goes out, which would take it along', async () => {
@@ -495,7 +499,7 @@ describe('a discarded draft', () => {
     await discardOld()
     await typeTitle('A new thought')
     await click('Create issue')
-    expect(useToast.getState().toast?.leaving ?? true).toBe(true)
+    expect(lastToast()).toBeNull()
     expect(api.removeFile).toHaveBeenCalledWith('a_1')
   })
 
@@ -522,11 +526,11 @@ describe('a discarded draft', () => {
     await close()
     await act(async () => deleteDraftFiles())
     expect(api.removeFile).toHaveBeenCalledWith('a_1', { quiet401: true })
-    const press = useToast.getState().toast!.undo!
+    const press = lastToast()!.undo!
     await act(async () => forgetUnsent())
     await act(async () => press())
     expect(newIssueDraft().read()).toBeUndefined()
-    expect(useToast.getState().toast?.leaving ?? true).toBe(true)
+    expect(lastToast()).toBeNull()
     expect(api.removeFile).toHaveBeenCalledTimes(1)
   })
 })
@@ -606,7 +610,7 @@ describe('a file a create on its way names', () => {
   }
   const discard = async () => {
     await click('Discard draft')
-    await act(async () => dismissToast())
+    await act(async () => dismissToast(lastToast()!.id))
   }
 
   it('is not deleted by Discard draft and its toast running out, also after the answer', async () => {
@@ -676,10 +680,9 @@ describe('the Waiting prompt over a draft', () => {
     await click('Discard draft')
     await typeTitle('Another')
     await click('Create issue')
-    expect(useToast.getState().toast?.undo).toBeDefined()
-    expect(useToast.getState().toast?.leaving).toBeFalsy()
+    expect(lastToast()?.undo).toBeDefined()
     await answerPrompt('legal')
-    expect(useToast.getState().toast?.leaving ?? true).toBe(true)
+    expect(lastToast()).toBeNull()
     expect(newIssueDraft().read()!.creating).toMatchObject({ title: 'Another' })
   })
 

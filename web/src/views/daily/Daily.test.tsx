@@ -10,7 +10,8 @@ import { EMPTY_REPLICA, type LogEvent } from '../../replica/types'
 import { dismissWaitingAsk, useWaitingAsk } from '../../replica/waiting'
 import { useSession } from '../../session'
 import { isoDay } from '../../ui/dueDate'
-import { useToast } from '../../ui/toast'
+import { resetToasts } from '../../ui/toast'
+import { lastToast } from '../../ui/toast.testkit'
 import { Daily } from './Daily'
 
 const today = isoDay(new Date())
@@ -38,7 +39,7 @@ beforeEach(() => {
   const view = applyEvents(EMPTY_REPLICA, [waiting])
   useReplica.setState({ base: view, view, held: [], overlays: [], phase: 'ready' })
   useSession.setState({ member: { id: 'u1' } as Member })
-  useToast.setState({ toast: null })
+  resetToasts()
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
   act(() =>
@@ -59,7 +60,7 @@ afterEach(() => {
 
 const status = () => useReplica.getState().view.issues['ACME-1']!.status
 const markDone = () => act(async () => host.querySelector<HTMLButtonElement>('.drow .ck')!.click())
-const undo = () => act(async () => useToast.getState().toast!.undo!())
+const undo = () => act(async () => lastToast()!.undo!())
 
 describe('the circle of a Waiting issue in the Daily layout', () => {
   it('Undo puts it back in its place in the column, not on top of it', async () => {
@@ -93,7 +94,7 @@ describe('the circle of a Waiting issue in the Daily layout', () => {
 
     await undo()
 
-    expect(useToast.getState().toast?.message).toBe('Could not put ACME-1 back in Waiting. Move it there with a note.')
+    expect(lastToast()?.message).toBe('Could not put ACME-1 back in Waiting. Move it there with a note.')
     expect(status()).toBe('done')
   })
 })

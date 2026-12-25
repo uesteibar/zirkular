@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { api, isAborted, type UploadOptions } from '../api'
 import { useSession } from '../session'
-import { showToast } from '../ui/toast'
+import { showToast, showUndo } from '../ui/toast'
 import { deleting, undoable, type Undoable } from './actions'
 import { KIND } from './reducer'
 import type { IssueFile } from './types'
@@ -189,7 +189,7 @@ export function discardHeld(ids: string[]) {
 export function removeFileWithUndo(id: string) {
   const file = view().files[id]
   const pending = removeFile(id)
-  if (file && pending) showToast(`${file.name} removed`, 'trash-2', () => void pending.undo())
+  if (file && pending) showUndo(`${file.name} removed`, 'trash-2', pending)
 }
 
 /** Upload several files, one after the other would be slow: they go together. */

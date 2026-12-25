@@ -9,7 +9,7 @@ import { AvById } from '../../ui/people'
 import { plainText } from '../../ui/plainText'
 import { isMobile, reducedMotion, usePhone } from '../../ui/state'
 import { abs, rel, useNow } from '../../ui/time'
-import { showToast } from '../../ui/toast'
+import { showUndo } from '../../ui/toast'
 import { IssueBody } from '../Issue'
 import { HiddenNote, ScopeSwitcher } from '../scope/Scope'
 import { hiddenNote, untouched } from '../scope/scope'
@@ -103,14 +103,15 @@ function InboxPage({ selKey }: { selKey?: string }) {
   const act = (message: string, changed: InboxRow[], next: InboxMark[], after?: () => void) => {
     const had = rows
     const wasSel = selKey
-    void markInbox(next)
+    const sent = markInbox(next)
     after?.()
-    showToast(message, 'check', () => {
+    const undo = () => {
       void markInbox(changed.map(previousMark), had)
       if (selNow.current === wasSel) return
       opened.current = wasSel
       go(wasSel)
-    })
+    }
+    showUndo(message, 'check', { sent, undo })
   }
 
   const toggleRead = (r: InboxRow) => act(r.unread ? 'Marked as read' : 'Marked as unread', [r], [r.unread ? readMark(r) : unreadMark(r)])

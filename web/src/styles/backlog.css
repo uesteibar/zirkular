@@ -13,5 +13,3 @@
   .opts.caps .opt .rec{margin-left:0}
 }
 
-/* A toast sits at left:50%, which squeezes it to half the width on a phone. */
-.toast{width:max-content;max-width:calc(100vw - 24px)}

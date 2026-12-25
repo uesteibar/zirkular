@@ -4,7 +4,8 @@ import { applyEvents } from '../../replica/reducer'
 import { useReplica } from '../../replica/store'
 import { EMPTY_REPLICA, type LogEvent } from '../../replica/types'
 import { useSession } from '../../session'
-import { useToast } from '../../ui/toast'
+import { resetToasts } from '../../ui/toast'
+import { lastToast } from '../../ui/toast.testkit'
 import { ALREADY_LINKED, linkPullRequest, NOT_A_PULL_REQUEST, TOO_MANY, unlinkPullRequest } from './actions'
 
 const created: LogEvent = {
@@ -56,14 +57,14 @@ describe('unlinking a pull request', () => {
     const base = applyEvents(EMPTY_REPLICA, [created, { ...created, seq: 2, kind: 'issue.updated', payload: { pull_requests: { from: [], to: [PR] } } }])
     useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
     useSession.setState({ member: { id: 'u1' } as Member })
-    useToast.setState({ toast: null })
+    resetToasts()
   })
 
   it('offers Undo, which links it again', async () => {
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [{ seq: 999, at: 9_999, actor: 'u1', kind: 'issue.updated', issue_key: null, payload: {} }] })
     await unlinkPullRequest('ZIR-1', PR)
     expect(links()).toEqual([])
-    useToast.getState().toast!.undo!()
+    lastToast()!.undo!()
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-1', { pull_requests: { add: [PR] } }))
     await vi.waitFor(() => expect(links()).toEqual([PR]))
   })

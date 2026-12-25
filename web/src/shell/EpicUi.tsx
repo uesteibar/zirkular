@@ -9,7 +9,7 @@ import { openMenu } from '../ui/menu'
 import { boundsFor, popoverLeft } from '../ui/place'
 import { isMobile } from '../ui/state'
 import { useAutoGrow } from '../ui/autogrow'
-import { showToast } from '../ui/toast'
+import { showUndo } from '../ui/toast'
 import { deleteEpic, describeEpic, renameEpic, setEpicArchived } from '../replica/actions'
 import { epicProgress } from '../replica/select'
 import { workspaceLeft } from './workspace'
@@ -70,7 +70,7 @@ export function openEpicMenu(id: string, anchor: Element) {
 export function toggleEpicArchived(id: string) {
   const archived = !useReplica.getState().view.epics[id]?.archived
   const pending = setEpicArchived(id, archived)
-  if (pending) showToast(archived ? 'Epic archived' : 'Epic unarchived', archived ? 'archive' : 'archive-restore', () => void pending.undo())
+  if (pending) showUndo(archived ? 'Epic archived' : 'Epic unarchived', archived ? 'archive' : 'archive-restore', pending)
 }
 
 /** Where the new epic goes: popover on a desktop, bottom sheet on a phone. */
@@ -169,7 +169,7 @@ function removeEpicNow(epic: Epic, navigate: ReturnType<typeof useNavigate>) {
   const pending = deleteEpic(epic.id)
   if (!pending) return
   if (here) void navigate(path.project(epic.project_id))
-  showToast('Epic deleted', 'trash-2', () => void pending.undo())
+  showUndo('Epic deleted', 'trash-2', pending)
 }
 
 function ConfirmDeleteEpic({ epic }: { epic: Epic }) {

@@ -4,7 +4,7 @@ import { useUploads } from '../replica/fileActions'
 import { startReplica, stopReplica } from '../replica/store'
 import { AuthFrame } from '../screens/Login'
 import { sessionLost, useSession } from '../session'
-import { dismissToast, useToast } from '../ui/toast'
+import { dismissButtons } from '../ui/toast'
 import { ToastView } from '../ui/toast-view'
 import { useUi } from '../ui/state'
 import { useReply } from '../views/replyTarget'
@@ -19,8 +19,18 @@ import { dismissCloseAsk } from '../replica/linkActions'
 import { dismissWaitingAsk } from '../replica/waiting'
 import { useEpicUi } from './epics'
 
-/** Opens the workspace that the address names. An address without one, or with an old slug, goes where it leads now. */
+/** The messages are drawn here, over every workspace, so that they stay mounted from one to the next. */
 export function WorkspaceGate() {
+  return (
+    <>
+      <OpenWorkspace />
+      <ToastView />
+    </>
+  )
+}
+
+/** Opens the workspace that the address names. An address without one, or with an old slug, goes where it leads now. */
+function OpenWorkspace() {
   const { list, open } = useWorkspaces()
   const me = useSession((s) => s.member!.id)
   const { workspace: slug = '' } = useParams()
@@ -51,7 +61,7 @@ function renamed(slug: string, pathname: string): string | null {
 
 /** Nothing of a workspace may reach the next one: an Undo would act on it, and issue keys repeat. */
 export function leave() {
-  if (useToast.getState().toast?.undo) dismissToast()
+  dismissButtons()
   useReply.getState().cancel()
   useUploads.setState({ items: [], held: {}, pending: {} })
   useUi.setState({ connect: false, invite: false, renaming: null, flash: null, newWorkspace: false, transfer: null })
@@ -86,7 +96,6 @@ function NoWorkspace({ slug }: { slug: string }) {
           </button>
         </AuthFrame>
         <NewWorkspaceDialog />
-        <ToastView />
       </>
     )
   }

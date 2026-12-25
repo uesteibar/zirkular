@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ApiError, OFFLINE_WRITE_REASON, UNREACHABLE, type Member } from '../api'
 import { useSession } from '../session'
-import { useToast } from '../ui/toast'
+import { resetToasts } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import type { TextField } from './textField'
 import { SAVE_FAILED_MESSAGE, useTextField } from './useTextField'
 
@@ -18,7 +19,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   act(() => root.unmount())
-  useToast.setState({ toast: null })
+  resetToasts()
 })
 
 /** Types into a title whose write fails with `error`, and returns what the app says. */
@@ -36,7 +37,7 @@ async function said(error: Error) {
     field.type('Second', 'Second')
     await field.flush()
   })
-  const { message, actionLabel } = useToast.getState().toast!
+  const { message, actionLabel } = lastToast()!
   return { message, actionLabel }
 }
 

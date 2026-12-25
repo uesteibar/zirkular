@@ -5,7 +5,8 @@ import { useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type Issue, type LogEvent, type Member } from '../replica/types'
 import { useSession } from '../session'
 import { useUi } from '../ui/state'
-import { useToast } from '../ui/toast'
+import { resetToasts } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import { setNavigator } from './navigator'
 import { moveHold, moveNow, pickProject } from './move'
 import { setCurrentWorkspace } from './workspace'
@@ -16,7 +17,7 @@ const created = (key: string, project: string, number: number) =>
   ev('issue.created', { project_id: project, number, epic_id: null, title: key, description: '', status: 'todo', assignee_id: null, labels: [], rank: 'V' }, key)
 
 const view = () => useReplica.getState().view
-const toast = () => useToast.getState().toast
+const toast = () => lastToast()
 const go = vi.fn()
 
 /** What the server answers to a move or its undo: `gone` is deleted and `came` arrives. */
@@ -55,7 +56,7 @@ beforeEach(() => {
   useReplica.setState({ base, view: base, held: [], overlays: [], phase: 'ready' })
   useSession.setState({ member: { id: 'u1', kind: 'human' } as Member })
   useUi.setState({ moving: null })
-  useToast.setState({ toast: null })
+  resetToasts()
   setCurrentWorkspace('acme')
   setNavigator(go)
   go.mockReset()

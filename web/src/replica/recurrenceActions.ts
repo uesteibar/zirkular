@@ -1,7 +1,7 @@
 import { api, ApiError, isUnreachable, type NewRecurrence, type RecurrencePatch, type RecurrencePreview } from '../api'
 import { useSession } from '../session'
 import { startAction, type Action } from '../shell/action'
-import { showToast } from '../ui/toast'
+import { dismissKey, recurrenceToast, showToast } from '../ui/toast'
 import { deleting, ensureLabels, notCreated, saveFailure, undoable, untilConfirmed, type Undoable } from './actions'
 import { KIND } from './reducer'
 import { commit, commitAfter, localEvent, receiveAnswer, useReplica, type Quiet } from './store'
@@ -72,6 +72,7 @@ export const setRecurrencePaused = (id: string, paused: boolean) => updateRecurr
 export function deleteRecurrence(id: string): Undoable | null {
   const r = view().recurrences[id]
   if (!r) return null
+  dismissKey(recurrenceToast(id))
   const sent = commit([localEvent(me(), KIND.recurrenceDeleted, null, r)], deleting(KIND.recurrenceDeleted, id, () => api.deleteRecurrence(id)))
   return undoable(sent, (sent) =>
     commitAfter(sent, [localEvent(me(), KIND.recurrenceRestored, null, r)], landing(() => api.restoreRecurrence(id))),

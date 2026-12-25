@@ -13,7 +13,7 @@ import { closeMenu, MENU_OPEN_ATTR } from './menu'
 import { boundsFor, popoverLeft } from './place'
 import { canSet, createPreviewer, formOf, nextRows, NO_PREVIEW, repeatPresets, TIME_ZONES, type PreviewState } from './repeat'
 import { isMobile } from './state'
-import { showToast } from './toast'
+import { showToast, showUndo } from './toast'
 
 const TITLE = 'Repeat'
 export const REPEAT_PLACEHOLDER = 'every weekday at 9 · 0 9 * * 1-5 · FREQ=…'
@@ -187,7 +187,7 @@ function Picker({ open }: { open: Open }) {
       run: () => {
         closeRepeat()
         const handle = deleteRecurrence(rec.id)
-        if (handle) showToast(`${rec.template.title} stopped repeating`, 'trash-2', () => void handle.undo())
+        if (handle) showUndo(`${rec.template.title} stopped repeating`, 'trash-2', handle)
       },
     })
   }

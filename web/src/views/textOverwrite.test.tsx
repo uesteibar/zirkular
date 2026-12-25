@@ -10,7 +10,8 @@ import { applyEvents } from '../replica/reducer'
 import { receiveEvents, useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
 import { useSession } from '../session'
-import { useToast } from '../ui/toast'
+import { resetToasts } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
 import DescriptionEdit from './DescriptionEdit'
 import { TitleEdit } from './IssueEdit'
 
@@ -112,7 +113,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await leave()
-  useToast.setState({ toast: null })
+  resetToasts()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -190,7 +191,7 @@ describe.each<{ field: Field; first: string }>([
     down = false
     await press('Use theirs')
     await wait()
-    await act(async () => useToast.getState().toast?.undo?.())
+    await act(async () => lastToast()?.undo?.())
     await leave()
     await wait()
     expect(stored(field)).toBe('Their text')
@@ -213,7 +214,7 @@ describe.each<{ field: Field; first: string }>([
     expect(shown(field)).toBe('Mine')
     expect(stored(field)).toBe(first)
     down = false
-    await act(async () => useToast.getState().toast!.undo!())
+    await act(async () => lastToast()!.undo!())
     await wait()
     expect(stored(field)).toBe('Mine')
     expect(written).toEqual([{ [field]: 'Mine' }])
