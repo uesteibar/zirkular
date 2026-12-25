@@ -8,7 +8,7 @@ import { goTo } from '../shell/navigator'
 import { pathIn } from '../shell/routes'
 import { currentWorkspace } from '../shell/workspace'
 import { useWorkspaces } from '../shell/workspaces'
-import { showToast } from '../ui/toast'
+import { showToast, showWayBack } from '../ui/toast'
 import type { ReplyTarget } from './replyTarget'
 
 /** A file uploaded for a comment, and whether the text shows it (a picture pasted in) or a chip does. */
@@ -89,6 +89,6 @@ export function sendComment(issueKey: string, d: CommentDraft) {
     keepUnsent(key, d)
     if (boxes.has(key)) return showToast(notSent('your comment', error, 'Your text is still here'), 'x')
     const other = currentWorkspace() === made ? '' : ` in ${useWorkspaces.getState().list.find((w) => w.slug === made)?.name ?? made}`
-    showToast(notSent(`your comment on ${issueKey}${other}`, error, 'Your text is kept'), 'x', () => goTo(pathIn(made).issue(issueKey)), 'Open')
+    showWayBack(notSent(`your comment on ${issueKey}${other}`, error, 'Your text is kept'), () => goTo(pathIn(made).issue(issueKey)), 'Open')
   })
 }

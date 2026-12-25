@@ -59,6 +59,7 @@ beforeEach(() => {
 afterEach(async () => {
   await unmount()
   vi.restoreAllMocks()
+  history.pushState(null, '', '/')
 })
 
 describe('a comment that fails to send', () => {
@@ -136,6 +137,41 @@ describe('a write that does not reach the server', () => {
     vi.spyOn(api, 'createIssue').mockRejectedValue(new ApiError(400, 'validation', 'The title is too long'))
     await createIssue({ project_id: 'p1', title: 'Long' })
     expect(useToast.getState().toast?.message).toBe('The title is too long')
+  })
+})
+
+describe('a failure heard after its workspace was left', () => {
+  /** The server holds its answer until the test loses the line. */
+  const held = () => {
+    let lose: () => void = () => {}
+    vi.spyOn(globalThis, 'fetch').mockReturnValue(new Promise((_, reject) => (lose = () => reject(new TypeError('Failed to fetch')))))
+    return () => act(async () => lose())
+  }
+  const switchWorkspace = () => {
+    setCurrentWorkspace('')
+    setCurrentWorkspace('work')
+  }
+
+  it('still offers to open the comment where it was written', async () => {
+    const lose = held()
+    await mount(<CommentBox issueKey="ACM-1" />)
+    await type('Written in acme')
+    await send()
+    await unmount()
+    switchWorkspace()
+    await lose()
+    expect(useToast.getState().toast).toMatchObject({ actionLabel: 'Open', message: expect.stringContaining("You're offline. Your text is kept") })
+  })
+
+  it('still offers the way back to the answer', async () => {
+    const lose = held()
+    const r = useReplica.getState().view.requests['r1']!
+    history.pushState(null, '', '/acme/issue/ACM-1')
+    await act(async () => void sendAnswer(r, { words: 'Because' }, 'Lark', { quiet: true }))
+    switchWorkspace()
+    history.pushState(null, '', '/work/decisions')
+    await lose()
+    expect(useToast.getState().toast?.actionLabel).toBe('Back to it')
   })
 })
 

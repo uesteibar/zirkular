@@ -4,7 +4,7 @@ import type { AgentRequest, AnswerDraft } from '../../replica/types'
 import { goTo } from '../../shell/navigator'
 import { path } from '../../shell/routes'
 import { currentWorkspace } from '../../shell/workspace'
-import { showToast } from '../../ui/toast'
+import { showToast, showWayBack } from '../../ui/toast'
 import { keyGuard } from '../keyGuard'
 import { notSent, sentBy, watchTyping } from '../unsent'
 import { answerSending, answerUnsent, forgetDraft, summarize } from './draft'
@@ -58,7 +58,7 @@ function whenSettled(r: AgentRequest): AnswerHooks {
       keyGuard.focusMoved(Date.now())
       goTo(back)
     }
-    if (stay) return showToast(message, 'x', go, 'Back to it')
+    if (stay) return showWayBack(message, go, 'Back to it')
     showToast(message, 'x')
     go()
   }

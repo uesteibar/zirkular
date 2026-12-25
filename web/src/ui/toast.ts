@@ -32,6 +32,18 @@ export function showToast(message: string, icon = 'check', undo?: () => void, ac
     if (icon !== FAILURE_ICON) return
     undo = actionLabel = undefined
   }
+  put(message, icon, undo, actionLabel)
+}
+
+/**
+ * A failure whose button only leads back to where it happened, by its own address: it keeps the button after that
+ * workspace was left, as nothing it does lands on the workspace on screen.
+ */
+export function showWayBack(message: string, go: () => void, actionLabel: string) {
+  put(message, FAILURE_ICON, go, actionLabel)
+}
+
+function put(message: string, icon: string, undo?: () => void, actionLabel?: string) {
   clearTimeout(timer)
   const id = nextId++
   useToast.setState({ toast: { id, message, icon, undo, actionLabel, leaving: false } })
