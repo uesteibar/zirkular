@@ -1,4 +1,4 @@
-import { api, ApiError, type IssuePatch } from '../api'
+import { api, ApiError, isUnreachable, type IssuePatch } from '../api'
 import { useSession } from '../session'
 import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { currentWorkspace, inWorkspace } from '../shell/workspace'
@@ -122,6 +122,9 @@ export async function setComplexity(key: string, to: Complexity | null): Promise
 
 export const SAVE_FAILED = 'Could not save'
 
+/** A save the server never heard keeps its own words: the app is offline. */
+export const saveFailure = (why: unknown) => (isUnreachable(why) ? (why as Error) : new Error(SAVE_FAILED))
+
 /**
  * Save a title or description that is typed in place. The failure is the caller's to report, and it throws:
  * the text on screen is the person's, so nothing here puts the old text back.
@@ -130,8 +133,9 @@ export async function saveText(key: string, field: 'title' | 'description', to: 
   const issue = view().issues[key]
   if (!issue || issue[field] === to) return
   const local = localEvent(me(), KIND.issueUpdated, key, delta(issue, { [field]: to }))
-  const ok = await commit([local], () => api.updateIssue(key, { [field]: to }, opts), true)
-  if (!ok) throw new Error(SAVE_FAILED)
+  let why: unknown
+  const ok = await commit([local], () => api.updateIssue(key, { [field]: to }, opts), (e) => (why = e))
+  if (!ok) throw saveFailure(why)
 }
 
 export const setStatus = (key: string, status: Status) => updateIssue(key, { status })

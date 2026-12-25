@@ -14,6 +14,7 @@ import { AllProjects } from './views/AllProjects'
 import { Decisions } from './views/Decisions'
 import { Inbox } from './views/inbox/Inbox'
 import { Issue } from './views/Issue'
+import { keepEditors } from './views/keepEditors'
 import { MyIssues, Projects } from './views/Lists'
 import { ArchivedEpics } from './views/ArchivedEpics'
 import { RecurrencePage } from './views/recurring/RecurrencePage'
@@ -31,7 +32,7 @@ export function App() {
   }, [])
   useEffect(() => {
     if (status === 'signed-in') {
-      const stops = [startDesktopNotifications(), keepPictures()]
+      const stops = [startDesktopNotifications(), keepPictures(), keepEditors()]
       return () => stops.forEach((stop) => stop())
     }
     if (status === 'signed-out') endDesktopNotifications()

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, type Member } from '../api'
+import { api, ApiError, OFFLINE_WRITE_REASON, type Member } from '../api'
 import { useSession } from '../session'
-import { addComment, removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setProjectIcon, setDueDate, updateIssue, toggleLabel } from './actions'
+import { addComment, removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setProjectIcon, setDueDate, updateIssue, toggleLabel, saveText, SAVE_FAILED } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, settledRequest, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -65,6 +65,25 @@ describe('deleteIssue', () => {
     expect(restore).not.toHaveBeenCalled()
     expect(held()).toBe(true)
     expect(overlays()).toHaveLength(0)
+  })
+})
+
+describe('a title or description that cannot be saved', () => {
+  beforeEach(() => {
+    const base = applyEvents(EMPTY_REPLICA, [created])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('fails with the offline words when the server is out of reach', async () => {
+    vi.stubGlobal('fetch', async () => Promise.reject(new TypeError('Failed to fetch')))
+    await expect(saveText('ZIR-1', 'title', 'Second')).rejects.toThrow(OFFLINE_WRITE_REASON)
+  })
+
+  it('fails as before when the server refuses it', async () => {
+    vi.stubGlobal('fetch', async () => new Response('{"error":{"code":"invalid","message":"no"}}', { status: 422 }))
+    await expect(saveText('ZIR-1', 'title', 'Second')).rejects.toThrow(SAVE_FAILED)
   })
 })
 

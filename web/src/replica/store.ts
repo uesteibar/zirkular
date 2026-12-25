@@ -292,11 +292,14 @@ function stage(local: LogEvent[]) {
   return { overlay, change, drop }
 }
 
+/** Say nothing of a failure; a function is told what it was. */
+export type Quiet = boolean | ((error: unknown) => void)
+
 /**
  * Send a staged change. The local copy stays until the log has delivered what
  * the server answered. On an error it is dropped and a toast says why.
  */
-async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Written>, quiet = false): Promise<boolean> {
+async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Written>, quiet: Quiet = false): Promise<boolean> {
   const standing = standingHandler()
   if (standing?.claims(staged.overlay.events)) {
     // A write to data only this client holds: keep it there, and let the staged copy go.
@@ -315,7 +318,8 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Wr
     return true
   } catch (e) {
     staged.drop()
-    if (!quiet) showToast(e instanceof Error ? e.message : 'Something went wrong', 'x')
+    if (typeof quiet === 'function') quiet(e)
+    else if (!quiet) showToast(e instanceof Error ? e.message : 'Something went wrong', 'x')
     return false
   }
 }
@@ -324,7 +328,7 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Wr
  * Optimistic write: show `local` at once, send it, reconcile when the log catches up.
  * `quiet` leaves the failure to the caller, which has its own way of saying so.
  */
-export function commit(local: LogEvent[], send: () => Promise<Written>, quiet = false): Promise<boolean> {
+export function commit(local: LogEvent[], send: () => Promise<Written>, quiet: Quiet = false): Promise<boolean> {
   return transmit(stage(local), send, quiet)
 }
 

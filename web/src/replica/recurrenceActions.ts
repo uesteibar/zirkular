@@ -1,9 +1,9 @@
 import { api, type NewRecurrence, type RecurrencePatch, type RecurrencePreview } from '../api'
 import { useSession } from '../session'
 import { showToast } from '../ui/toast'
-import { deleting, ensureLabels, SAVE_FAILED, undoable, untilConfirmed, type Undoable } from './actions'
+import { deleting, ensureLabels, saveFailure, undoable, untilConfirmed, type Undoable } from './actions'
 import { KIND } from './reducer'
-import { commit, commitAfter, localEvent, receiveAnswer, useReplica } from './store'
+import { commit, commitAfter, localEvent, receiveAnswer, useReplica, type Quiet } from './store'
 import type { LogEvent, Recurrence, RecurrenceRead, RecurrenceTemplate, Replica } from './types'
 
 const me = () => useSession.getState().member!.id
@@ -55,7 +55,7 @@ const shows = (id: string, p: RecurrencePatch) => (r: Replica) => {
  * Shows the change at once and sends only what changed. `preview` is what the popover read of a new `text`, so its
  * sentence shows before the server answers. `quiet` leaves the failure to the caller.
  */
-export async function updateRecurrence(id: string, p: RecurrencePatch, preview?: RecurrencePreview, opts?: { keepalive?: boolean; quiet?: boolean }) {
+export async function updateRecurrence(id: string, p: RecurrencePatch, preview?: RecurrencePreview, opts?: { keepalive?: boolean; quiet?: Quiet }) {
   const r = view().recurrences[id]
   if (!r) return false
   const payload = delta(r, p, preview)
@@ -70,8 +70,9 @@ export async function updateRecurrence(id: string, p: RecurrencePatch, preview?:
 
 /** Save a title or description typed in place. Throws on failure: the text on screen is the person's. */
 export async function saveRecurrenceText(id: string, field: 'title' | 'description', to: string, opts?: { keepalive?: boolean }) {
-  const ok = await updateRecurrence(id, { [field]: to }, undefined, { keepalive: opts?.keepalive, quiet: true })
-  if (!ok) throw new Error(SAVE_FAILED)
+  let why: unknown
+  const ok = await updateRecurrence(id, { [field]: to }, undefined, { keepalive: opts?.keepalive, quiet: (e) => (why = e) })
+  if (!ok) throw saveFailure(why)
 }
 
 export const setRecurrencePaused = (id: string, paused: boolean) => updateRecurrence(id, { paused })
