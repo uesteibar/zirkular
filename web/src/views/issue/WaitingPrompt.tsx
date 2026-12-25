@@ -2,15 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { dismissWaitingAsk, useWaitingAsk, WAITING_QUESTION, type WaitingAsk } from '../../replica/waiting'
 import { useReplica } from '../../replica/store'
 
-/** Mounted once, in the shell: asks what an issue waits for before it moves into Waiting. */
+/** Mounted once, in the shell: asks what an issue waits for before it moves, or is created, into Waiting. */
 export function WaitingHost() {
   const ask = useWaitingAsk((s) => s.ask)
   return ask ? <WaitingPrompt ask={ask} /> : null
 }
 
 function WaitingPrompt({ ask }: { ask: WaitingAsk }) {
-  const title = useReplica((s) => s.view.issues[ask.key]?.title ?? '')
-  const [note, setNote] = useState('')
+  const key = 'key' in ask ? ask.key : null
+  const title = useReplica((s) => ('title' in ask ? ask.title : (s.view.issues[ask.key]?.title ?? '')))
+  const [note, setNote] = useState('title' in ask ? (ask.note ?? '') : '')
   const field = useRef<HTMLInputElement>(null)
   const ready = note.trim().length > 0
 
@@ -34,11 +35,11 @@ function WaitingPrompt({ ask }: { ask: WaitingAsk }) {
   return (
     <>
       <div className="scrim" onClick={dismissWaitingAsk} />
-      <div className="modal modal-sm" role="dialog" aria-modal="true" aria-label={`Move ${ask.key} to Waiting`}>
+      <div className="modal modal-sm" role="dialog" aria-modal="true" aria-label={key ? `Move ${key} to Waiting` : 'New issue in Waiting'}>
         <div className="confirm-body">
           <h3>{WAITING_QUESTION}</h3>
           <p>
-            <b>{ask.key}</b> {title}
+            {key && <b>{key}</b>} {title}
           </p>
           <input
             ref={field}
@@ -62,7 +63,7 @@ function WaitingPrompt({ ask }: { ask: WaitingAsk }) {
             Cancel
           </button>
           <button className="btn primary" disabled={!ready} onClick={move}>
-            Move
+            {key ? 'Move' : 'Create issue'}
           </button>
         </div>
       </div>

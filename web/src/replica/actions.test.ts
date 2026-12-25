@@ -665,7 +665,7 @@ describe('moving into Waiting', () => {
     expect(await updateIssue('ZIR-1', { status: 'waiting' })).toBe(false)
     expect(send).not.toHaveBeenCalled()
     expect(statusOf()).toBe('todo')
-    expect(asked()?.key).toBe('ZIR-1')
+    expect(asked()).toMatchObject({ key: 'ZIR-1' })
 
     await asked()!.send('The deploy, from ops')
     expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'waiting', note: 'The deploy, from ops' })

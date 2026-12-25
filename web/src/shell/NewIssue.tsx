@@ -11,6 +11,7 @@ import { discardPending, keepPending, pendingOf, uploadPending, useUploads } fro
 import { sortPending } from '../replica/files'
 import { COMPLEXITY_LABEL, sortedProjects, STATUS_LABEL } from '../replica/select'
 import { useReplica } from '../replica/store'
+import { askWaitingNote, dismissWaitingAsk, useWaitingAsk, WAITING } from '../replica/waiting'
 import { useSession } from '../session'
 import type { Complexity, Status } from '../replica/types'
 import { Chevron, Icon, StatusIcon } from '../ui/icons'
@@ -102,31 +103,53 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; 
     // Opens once, with the dialog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  useEffect(() => () => discardPending(scope), [scope])
+  // The prompt goes with the dialog that asked: it has nothing to create after it.
+  useEffect(
+    () => () => {
+      discardPending(scope)
+      const ask = useWaitingAsk.getState().ask
+      if (ask && 'title' in ask) dismissWaitingAsk()
+    },
+    [scope],
+  )
 
   const close = () => useUi.getState().closeNewIssue()
   const attach = async () => {
     // A picture chosen with the button is attached like any file: only a paste or a drop puts it in the text.
     await Promise.all((await pickFiles()).map((f) => uploadPending(scope, f, false)))
   }
+  // What the last try in Waiting was sent with, so that a failed one does not have to be typed again.
+  const lastNote = useRef('')
   const create = async () => {
     const typed = text.trim()
     if (!typed || busy || uploadingNow.current) return
-    setBusy(true)
     // After a switch this dialog is gone: one open now, the flash, the page and the toasts are the other workspace's.
     const left = workspaceLeft()
+    // A recurrence has no status.
+    if (!now.current.repeat && now.current.status === WAITING) {
+      return askWaitingNote({ title: typed, note: lastNote.current, send: (note) => submit(typed, left, (lastNote.current = note)) })
+    }
+    await submit(typed, left)
+  }
+  /** Resolves to whether it was made. */
+  const submit = async (typed: string, left: () => boolean, note?: string) => {
+    if (left()) return false
+    setBusy(true)
     const d = now.current
     const description = editorNow.current ? markdownOf(editorNow.current) : ''
     // The issue takes the pictures the text still shows and the files attached; the rest were taken back.
     if (d.repeat) {
       const fields = { title: typed, description, assignee: d.assignee, epic: d.epic, complexity: d.complexity, labels: d.labels }
       const made = await createRecurrence(d.project, recurrenceOf(d.repeat, fields))
-      if (left()) return
-      if (!made) return setBusy(false)
+      if (left()) return !!made
+      if (!made) {
+        setBusy(false)
+        return false
+      }
       close()
       const first = firstDay(d.repeat.preview)
       showToast(`Recurring issue created${first ? ` · first copy ${dayTitle(first, today)}` : ''}`, 'repeat', () => void navigate(path.recurrence(d.project, made.id)), 'Open')
-      return
+      return true
     }
     const { link } = sortPending(pendingOf(scope), description)
     const key = await createIssue({
@@ -134,6 +157,7 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; 
       title: typed,
       description,
       status: d.status,
+      ...(note ? { note } : {}),
       assignee_id: d.assignee,
       epic_id: d.epic,
       ...(d.complexity ? { complexity: d.complexity } : {}),
@@ -141,13 +165,17 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; 
       ...(d.due ? dueWrite(d.due, false) : {}),
       ...(link.length ? { files: link } : {}),
     })
-    if (!key) return left() ? undefined : setBusy(false)
+    if (!key) {
+      if (!left()) setBusy(false)
+      return false
+    }
     keepPending(scope, link)
-    if (left()) return
+    if (left()) return true
     close()
     useUi.getState().setFlash(key)
     if (projectAt(pathname) !== d.project && !isAt(ROUTE.all, pathname) && !isAt(ROUTE.my, pathname)) void navigate(path.project(d.project))
     showToast(`${key} created`)
+    return true
   }
   const createRef = useRef(create)
   createRef.current = create
@@ -157,7 +185,8 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status: Status; 
       if (e.key === 'Escape' && !useMenu.getState().menu) {
         e.preventDefault()
         close()
-      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented) {
+        // Taken already: the Enter that answered the Waiting prompt.
         e.preventDefault()
         void createRef.current()
       }

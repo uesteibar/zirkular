@@ -24,7 +24,8 @@ export function answerToUndo<T>(key: string, to: Status | undefined, sent: Promi
   })
 }
 
-export type WaitingAsk = { key: string; send: (note: string) => Promise<boolean> }
+/** A move names its issue by `key`. A create has none yet, only the `title` typed; `note` is what a failed one was sent with. */
+export type WaitingAsk = ({ key: string } | { title: string; note?: string }) & { send: (note: string) => Promise<boolean> }
 
 type AskStore = { ask: WaitingAsk | null }
 export const useWaitingAsk = create<AskStore>(() => ({ ask: null }))

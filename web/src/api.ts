@@ -168,6 +168,8 @@ export type NewIssue = {
   title: string
   description?: string
   status?: Status
+  /** With the status `waiting`, which needs it: what the issue waits for, and from whom. */
+  note?: string
   assignee_id?: string | null
   epic_id?: string | null
   complexity?: Complexity | null
