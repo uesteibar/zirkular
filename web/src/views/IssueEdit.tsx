@@ -3,7 +3,7 @@ import { startEditing, stopEditing, useEditing } from '../editor/editing'
 import type { TextField } from '../editor/textField'
 import { issueWrite, useTextField } from '../editor/useTextField'
 import { useReplica } from '../replica/store'
-import { whenReached } from '../retry'
+import { staysWaiting } from '../lazyChunk'
 import type { Issue, Recurrence } from '../replica/types'
 import { useAutoGrow } from '../ui/autogrow'
 import { Rich } from '../ui/rich'
@@ -78,8 +78,8 @@ export function TitleField({ text }: { text: TextField }) {
 // ─────────────────────────── description ───────────────────────────
 
 const loadEditor = () => import('./DescriptionEdit')
-const LazyDescriptionEdit = lazy(() => whenReached(loadEditor))
-const LazyRecurrenceDescriptionEdit = lazy(() => whenReached(loadEditor).then((m) => ({ default: m.RecurrenceDescriptionEdit })))
+const LazyDescriptionEdit = lazy(() => staysWaiting(loadEditor))
+const LazyRecurrenceDescriptionEdit = lazy(() => staysWaiting(loadEditor).then((m) => ({ default: m.RecurrenceDescriptionEdit })))
 
 /** Starts fetching the editor's code. Safe to call again: the module is fetched once. */
 export const preloadEditor = () => void loadEditor().catch(() => {})
