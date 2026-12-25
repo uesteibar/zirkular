@@ -120,7 +120,7 @@ export function installLayers(): () => void {
   const observer = new MutationObserver(scan)
   observer.observe(document.body, { childList: true, subtree: true })
 
-  const onKeyDown = (e: KeyboardEvent) => {
+  const onKeyDown = () => {
     pointer = false
     held = null
     const at = document.activeElement
