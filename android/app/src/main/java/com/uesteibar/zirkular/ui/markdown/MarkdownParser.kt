@@ -146,7 +146,7 @@ private fun indentOf(line: String): Int = INDENT.find(line)!!.value.sumOf { c: C
 private class Item(val children: List<Inline>, val nested: List<Block>, val end: Int)
 
 /** The item whose marker is on line [at] and says [text]. */
-private fun item(input: List<String>, at: Int, text: String): Item {
+private fun item(input: List<String>, at: Int, text: String, budget: Budget): Item {
     val inside = indentOf(input[at]) + NEST_INDENT
     var end = at
     var k = at + 1
@@ -158,7 +158,7 @@ private fun item(input: List<String>, at: Int, text: String): Item {
     val body = input.subList(at + 1, end + 1)
     if (body.isEmpty()) return Item(children, emptyList(), end)
     val depth = indentOf(body.first { it.isNotBlank() })
-    val nested = parseMarkdown(body.joinToString("\n") { " ".repeat(maxOf(0, indentOf(it) - depth)) + it.replace(INDENT, "") })
+    val nested = parseWithin(budget, body.joinToString("\n") { " ".repeat(maxOf(0, indentOf(it) - depth)) + it.replace(INDENT, "") })
     // A line of text right under the marker's line goes on with the item's own text.
     val first = nested.first()
     if (body.first().isBlank() || first !is Block.Paragraph) return Item(children, nested, end)
@@ -215,17 +215,23 @@ private fun tableAt(input: List<String>, at: Int): TableLines? {
     return TableLines(delimiter, head, rows, end)
 }
 
-// A bigger table is left as text: padding its rows would build far more cells than were written.
+// A bigger table is left as text: padding its rows would build far more cells than were written. The tables
+// of one text share the cells, since a reader composes them all at once and runs out of memory.
 private const val MAX_COLUMNS = 50
 private const val MAX_CELLS = 5000
 
+/** The cells the rest of a text may still spend on tables. */
+private class Budget(var cells: Int = MAX_CELLS)
+
 /**
  * A row with more cells than the header widens the table: GFM would drop them, and a reader here never
- * hides text. Null when the table is over the limits, and all its lines are then text.
+ * hides text. Null when the table is over the limits or the budget, and all its lines are then text.
  */
-private fun tableBlock(t: TableLines): Block.Table? {
+private fun tableBlock(t: TableLines, budget: Budget): Block.Table? {
     val width = maxOf(t.head.size, t.rows.maxOfOrNull { it.size } ?: 0)
-    if (width > MAX_COLUMNS || width * (t.rows.size + 1L) > MAX_CELLS) return null
+    val size = width * (t.rows.size + 1L)
+    if (width > MAX_COLUMNS || size > budget.cells) return null
+    budget.cells -= size.toInt()
     fun filled(row: List<String>) = List(width) { parseInline(row.getOrElse(it) { "" }) }
     return Block.Table(List(width) { i -> t.delimiter.getOrNull(i)?.let(::alignOf) }, filled(t.head), t.rows.map(::filled))
 }
@@ -251,7 +257,9 @@ fun withoutTables(src: String): String {
     return out.joinToString("\n")
 }
 
-fun parseMarkdown(src: String): List<Block> {
+fun parseMarkdown(src: String): List<Block> = parseWithin(Budget(), src)
+
+private fun parseWithin(budget: Budget, src: String): List<Block> {
     val blocks = mutableListOf<Block>()
     val input = src.replace(Regex("\r\n?"), "\n").split('\n')
     var para = mutableListOf<String>()
@@ -295,7 +303,7 @@ fun parseMarkdown(src: String): List<Block> {
             val items = mutableListOf<Block.Task>()
             while (k < input.size) {
                 val t = TASK.find(input[k]) ?: break
-                val read = item(input, k, t.groupValues[2])
+                val read = item(input, k, t.groupValues[2], budget)
                 items += Block.Task(t.groupValues[1] != " ", read.children, read.nested)
                 k = read.end + 1
             }
@@ -309,7 +317,7 @@ fun parseMarkdown(src: String): List<Block> {
             val read = mutableListOf<Item>()
             while (k < input.size && !TASK.matches(input[k])) {
                 val found = re.find(input[k]) ?: break
-                read += item(input, k, found.groupValues[1])
+                read += item(input, k, found.groupValues[1], budget)
                 k = read.last().end + 1
             }
             val items = read.map { it.children }
@@ -334,7 +342,7 @@ fun parseMarkdown(src: String): List<Block> {
             k++
             continue
         }
-        val block = tableBlock(table)
+        val block = tableBlock(table, budget)
         if (block == null) {
             // An over-sized table is taken whole, so no later line of it starts a smaller one.
             para += input.subList(k, table.end + 1)

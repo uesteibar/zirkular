@@ -395,6 +395,20 @@ class MarkdownParserTest {
     }
 
     @Test
+    fun `shares the 5000 cells among the tables of one text, nested ones too`() {
+        val half = sized(50, 49)
+        val one = sized(1, 0)
+        assertEquals(listOf(Block.Table::class, Block.Table::class, Block.Paragraph::class), types("$half\n\n$half\n\n$one"))
+        // A table that does not fit leaves the rest of the budget to a later one that does.
+        assertEquals(
+            listOf(Block.Table::class, Block.Paragraph::class, Block.Table::class),
+            types(listOf(sized(50, 98), sized(50, 1), sized(25, 1)).joinToString("\n\n")),
+        )
+        val listed = "- item\n\n" + sized(50, 99).lines().joinToString("\n") { "  $it" }
+        assertEquals(listOf(Block.Bullets::class, Block.Paragraph::class), types("$listed\n\n$one"))
+    }
+
+    @Test
     fun `reads a huge table as text quickly`() {
         val src = sized(2000, 1000) + "\n" + "a|b\n-|-\n".repeat(2000)
         val start = System.nanoTime()

@@ -156,11 +156,11 @@ export function itemBody(input: string[], at: number): { body: string[]; end: nu
 }
 
 /** The text of the item whose marker is on line `at`, what is nested under it, and the last line it takes. */
-function item(input: string[], at: number, text: string): { children: Inline[]; nested?: Block[]; end: number } {
+function item(input: string[], at: number, text: string, budget: Budget): { children: Inline[]; nested?: Block[]; end: number } {
   const children = text === EMPTY_ITEM ? [] : parseInline(text)
   const { body, end } = itemBody(input, at)
   if (!body.length) return { children, end }
-  const nested = parseMarkdown(body.join('\n'))
+  const nested = parseMarkdown(body.join('\n'), budget)
   // A line of text right under the marker's line goes on with the item's own text.
   const [first] = nested
   if (body[0] && first?.t === 'p') {
@@ -198,16 +198,19 @@ function alignOf(cell: string): Align {
 
 const endsTable = (line: string) => !line.includes('|') || line.trim().startsWith(FENCE) || BLOCK_STARTS.some((re) => re.test(line))
 
-// A bigger table is left as text: padding its rows would build far more cells than were written.
+// A bigger table is left as text: padding its rows would build far more cells than were written. The tables
+// of one text share the cells, since a reader builds them all at once.
 const MAX_COLUMNS = 50
 const MAX_CELLS = 5000
+/** The cells the rest of a text may still spend on tables. */
+type Budget = { cells: number }
 
 /**
  * The table whose header is on line `at`, and the last line it takes. A row with more cells than the header
  * widens the table: GFM would drop them, and a reader here never hides text. The block is null when the table
- * is over the limits, and all its lines are then text.
+ * is over the limits or the budget, and all its lines are then text.
  */
-function table(input: string[], at: number): { block: Block | null; end: number } | null {
+function table(input: string[], at: number, budget: Budget): { block: Block | null; end: number } | null {
   const head = cellsOf(input[at]!)
   const delimiter = head && cellsOf(input[at + 1] ?? '')
   if (!head || !delimiter || delimiter.length !== head.length || !delimiter.every((c) => DELIMITER_CELL.test(c))) return null
@@ -215,13 +218,15 @@ function table(input: string[], at: number): { block: Block | null; end: number 
   let end = at + 1
   while (end + 1 < input.length && !endsTable(input[end + 1]!)) rows.push(cellsOf(input[++end]!) ?? [input[end]!.trim()])
   const width = rows.reduce((widest, r) => Math.max(widest, r.length), head.length)
-  if (width > MAX_COLUMNS || width * (rows.length + 1) > MAX_CELLS) return { block: null, end }
+  const size = width * (rows.length + 1)
+  if (width > MAX_COLUMNS || size > budget.cells) return { block: null, end }
+  budget.cells -= size
   const filled = (row: string[]) => Array.from({ length: width }, (_, i) => parseInline(row[i] ?? ''))
   const align = Array.from({ length: width }, (_, i) => alignOf(delimiter[i] ?? ''))
   return { block: { t: 'table', align, head: filled(head), rows: rows.map(filled) }, end }
 }
 
-export function parseMarkdown(src: string): Block[] {
+export function parseMarkdown(src: string, budget: Budget = { cells: MAX_CELLS }): Block[] {
   const blocks: Block[] = []
   const input = src.replace(/\r\n?/g, '\n').split('\n')
   let para: string[] = []
@@ -260,7 +265,7 @@ export function parseMarkdown(src: string): Block[] {
       const items: TaskBlockItem[] = []
       for (; k < input.length && TASK.test(input[k]!); k++) {
         const t = TASK.exec(input[k]!)!
-        const { end, ...read } = item(input, k, t[2]!)
+        const { end, ...read } = item(input, k, t[2]!, budget)
         items.push({ checked: t[1] !== ' ', ...read })
         k = end
       }
@@ -273,7 +278,7 @@ export function parseMarkdown(src: string): Block[] {
       flush()
       const read: ReturnType<typeof item>[] = []
       for (; k < input.length && list.re.test(input[k]!) && !TASK.test(input[k]!); k++) {
-        read.push(item(input, k, list.re.exec(input[k]!)![1]!))
+        read.push(item(input, k, list.re.exec(input[k]!)![1]!, budget))
         k = read[read.length - 1]!.end
       }
       k--
@@ -291,7 +296,7 @@ export function parseMarkdown(src: string): Block[] {
       blocks.push({ t: 'quote', children: lines(body) })
       continue
     }
-    const read = table(input, k)
+    const read = table(input, k, budget)
     if (read?.block) {
       flush()
       blocks.push(read.block)

@@ -387,6 +387,16 @@ describe('parseMarkdown tables', () => {
     for (const src of [sized(51, 0), sized(50, 100), sized(1, 5000), widened, inner]) expect(types(src)).toEqual(['p'])
   })
 
+  it('shares the 5000 cells among the tables of one text, nested ones too', () => {
+    const half = sized(50, 49)
+    const one = sized(1, 0)
+    expect(types([half, half, one].join('\n\n'))).toEqual(['table', 'table', 'p'])
+    // A table that does not fit leaves the rest of the budget to a later one that does.
+    expect(types([sized(50, 98), sized(50, 1), sized(25, 1)].join('\n\n'))).toEqual(['table', 'p', 'table'])
+    const listed = `- item\n\n${sized(50, 99).replace(/^/gm, '  ')}`
+    expect(types(`${listed}\n\n${one}`)).toEqual(['ul', 'p'])
+  })
+
   it('reads a huge table as text quickly', () => {
     const src = `${sized(2000, 1000)}\n${'a|b\n-|-\n'.repeat(2000)}`
     const start = performance.now()
