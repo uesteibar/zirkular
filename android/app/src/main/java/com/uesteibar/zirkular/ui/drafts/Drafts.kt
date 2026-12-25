@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.ReplicaKey
@@ -16,6 +17,7 @@ import com.uesteibar.zirkular.ui.issue.ReplyTarget
 import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
 import com.uesteibar.zirkular.ui.newissue.PendingFile
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.drop
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -41,7 +43,7 @@ class SentDrafts(private val read: () -> String, private val write: (String) -> 
 
 private fun newDraftId(): String = UUID.randomUUID().toString()
 
-/** A comment being written or on its way: what is saved for process death, and what a failed send hands back. */
+/** A comment being written or on its way: what is written to disk. */
 @Serializable
 data class SavedComment(
     val id: String,
@@ -56,7 +58,7 @@ data class SavedComment(
 )
 
 /**
- * The bar as saved: the comments on their way, oldest first, the one being written, and the failed sends it
+ * The bar as written: the comments on their way, oldest first, the one being written, and the failed sends it
  * holds, so that one still on its way can be put in its place among them.
  */
 @Serializable
@@ -74,7 +76,7 @@ private fun joinComments(texts: List<String>) = texts.filter { it.isNotBlank() }
 private fun startsWith(text: String, comment: String) = text == comment || text.startsWith("$comment$COMMENT_GAP")
 
 /** The comment bar of one issue. It outlives its page's composition, so a send that ends late still reaches it. */
-class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts) {
+class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, private val slot: DraftSlot) {
     val editor = EditorState("", scope)
     var held by mutableStateOf(emptySet<String>())
     var reply by mutableStateOf<ReplyTarget?>(null)
@@ -95,6 +97,10 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts) {
 
     val sending: Boolean get() = going.isNotEmpty()
 
+    init {
+        restore(slot.read())
+    }
+
     /** The files of a comment being written or on its way: the issue's list does not show them. */
     val hidden: Set<String> get() = held + going.flatMap { it.held }
 
@@ -112,29 +118,30 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts) {
         editor.uploaded.clear()
         held = emptySet()
         reply = null
+        keep()
         return out
     }
 
-    /**
-     * What process death must not lose; null when there is nothing. A comment that would take the saved state
-     * over its size is left out.
-     */
-    fun save(): String? {
-        var room = MAX_SAVED_CHARS
-        fun fits(comment: SavedComment) = (comment.text.length <= room).also { if (it) room -= comment.text.length }
-        val onWay = going.filter(::fits)
-        val draft = snapshot().takeIf(::fits) ?: SavedComment(id, "")
-        val nothing = onWay.isEmpty() && draft.text.isBlank() && draft.held.isEmpty() && draft.reply == null
+    /** Writes the draft. Called on every change, so that nothing waits for the box to be left. */
+    fun keep() = slot.write(written())
+
+    /** [keep] each time what there is to write changes, for as long as it is called. */
+    suspend fun keepWhileChanging() = snapshotFlow(::written).drop(1).collect(slot::write)
+
+    /** What must not be lost; null when there is nothing. */
+    private fun written(): String? {
+        val draft = snapshot()
+        val nothing = going.isEmpty() && draft.text.isBlank() && draft.held.isEmpty() && draft.reply == null
         if (nothing) return null
-        return json.encodeToString(SavedBar.serializer(), SavedBar(onWay, draft, back.filter(::fits)))
+        return json.encodeToString(SavedBar.serializer(), SavedBar(going.toList(), draft, back.toList()))
     }
 
     /**
-     * A send on its way when the state was saved comes back as a failed one does, unless the server took it.
-     * For a box that holds nothing yet.
+     * A send on its way when the app died comes back as a failed one does, unless the server took it.
+     * What cannot be read, from an older app, is left out.
      */
-    fun restore(saved: String?) {
-        val was = saved?.let { json.decodeFromString(SavedBar.serializer(), it) } ?: return
+    private fun restore(written: String?) {
+        val was = written?.let { runCatching { json.decodeFromString(SavedBar.serializer(), it) }.getOrNull() } ?: return
         was.draft.takeIf { it.id !in receipts }?.let {
             id = it.id
             editor.load(it.text)
@@ -146,28 +153,6 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts) {
         back += was.back.filter { it.id !in receipts }
         sends = (was.going + was.back).maxOfOrNull { it.order } ?: 0
         was.going.filter { it.id !in receipts }.forEach(::takeBack)
-    }
-
-    /**
-     * [failed] is what a box held when its last send ended with no page left to show it. The saved state of
-     * the page may have brought some of the same sends back: they are told apart by id, not by their words.
-     */
-    fun putBack(failed: SavedComment) {
-        when {
-            carried.containsAll(failed.also) && carried.isNotEmpty() -> return
-            // It knows every send the box holds, and more: it takes the box's place.
-            carried.isNotEmpty() && failed.also.containsAll(carried) -> {
-                editor.load(failed.text)
-                editor.uploaded.clear()
-                held = emptySet()
-                reply = failed.reply
-            }
-            else -> {
-                editor.loadBefore(joinComments(listOf(failed.text.trim(), editor.markdown.trim())))
-                reply = reply ?: failed.reply
-            }
-        }
-        takeExtras(failed)
     }
 
     private fun takeExtras(failed: SavedComment) {
@@ -194,42 +179,12 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts) {
         back.add(back.size - later.size, failed)
     }
 
-    /**
-     * The send of [comment] ended. [handOver] gets what the bar holds, once, when the last send has ended with
-     * no page left to show a failed one.
-     */
-    fun sent(comment: SavedComment, ok: Boolean, handOver: (SavedComment) -> Unit) {
+    /** The send of [comment] ended. A failed one is back in the bar, and on disk, page or no page. */
+    fun sent(comment: SavedComment, ok: Boolean) {
         going.remove(comment)
         if (ok) (comment.also + comment.id).forEach(receipts::add) else takeBack(comment)
-        if (left && !sending && back.isNotEmpty()) {
-            back.clear()
-            handOver(snapshot())
-        }
+        keep()
     }
-}
-
-/** Comments that failed with their page already left, by workspace and issue. Memory only. */
-class UnsentComments {
-    private val waiting = mutableStateMapOf<String, SavedComment>()
-
-    fun keep(key: String, comment: SavedComment) {
-        val had = waiting[key]
-        waiting[key] = if (had == null) {
-            comment
-        } else {
-            had.copy(
-                text = listOf(had.text, comment.text).filter { it.isNotBlank() }.joinToString("\n\n"),
-                held = had.held + comment.held,
-                files = had.files + comment.files,
-                reply = had.reply ?: comment.reply,
-                also = had.also + comment.also + comment.id,
-            )
-        }
-    }
-
-    fun take(key: String): SavedComment? = waiting.remove(key)
-
-    operator fun contains(key: String): Boolean = key in waiting
 }
 
 @Serializable
@@ -292,10 +247,8 @@ class NewIssueForm(scope: CoroutineScope, private val receipts: SentDrafts, star
  * The drafts that must outlive a page or a workspace. Held by the shell's carry, so a sign-out drops them.
  */
 class KeptDrafts {
-    val unsentComments = UnsentComments()
-
     /** Comment bars with a send on its way, so that a page opened meanwhile shows the same one. */
-    val sendingComments = mutableMapOf<String, CommentBox>()
+    val sendingComments = mutableMapOf<Pair<ReplicaKey, String>, CommentBox>()
 
     /** Answers being written, one map for each workspace. */
     private val decisions = mutableMapOf<ReplicaKey?, SnapshotStateMap<String, DecisionDraft>>()

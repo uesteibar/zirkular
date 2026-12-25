@@ -20,6 +20,7 @@ import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.FileReplicaCache
 import com.uesteibar.zirkular.replica.OkHttpSyncStream
 import com.uesteibar.zirkular.replica.ReplicaStore
+import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
@@ -37,6 +38,8 @@ import com.uesteibar.zirkular.shortcuts.ShortcutPublisher
 import com.uesteibar.zirkular.text.JsonDraftFile
 import com.uesteibar.zirkular.text.ReplicaDraftServer
 import com.uesteibar.zirkular.text.TextDrafts
+import com.uesteibar.zirkular.ui.drafts.DraftStore
+import com.uesteibar.zirkular.ui.drafts.PrefsDraftDisk
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import com.uesteibar.zirkular.ui.shell.LinkDesk
 import com.uesteibar.zirkular.widget.TodayWidgets
@@ -109,6 +112,11 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
             scope = mainScope,
             notify = { notices.tryEmit(it) },
         )
+    }
+
+    /** The unsent comments and New issues: kept on the phone until they are sent or the account signs out. */
+    val draftStore: DraftStore by lazy {
+        DraftStore(PrefsDraftDisk(getSharedPreferences(DRAFT_BOXES_PREFS, MODE_PRIVATE)))
     }
 
     /** How much waits in each workspace: the switcher and the dot on the pill read it. */
@@ -192,12 +200,14 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
                 when (state) {
                     SessionState.Loading -> Unit
                     is SessionState.SignedIn -> {
+                        draftStore.keepOnly(state.session.replicaKey)
                         replica.start(state.session)
                         pulse.keepOnly(state.session)
                         if (push.config.available) runCatching { push.registrar.ensureRegistered() }
                     }
                     is SessionState.SignedOut -> {
                         withContext(Dispatchers.Main) { drafts.clear() }
+                        draftStore.clear()
                         replica.wipe()
                         pulse.forget()
                         // Sign-out and a 401 both land here: the keys and the notifications go.
@@ -255,6 +265,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         const val REPLICA_DIR = "replica"
         const val PULSE_DIR = "pulse"
         const val DRAFTS_FILE = "drafts.json"
+        const val DRAFT_BOXES_PREFS = "draft_boxes"
         const val NOTICE_BUFFER = 4
     }
 }

@@ -179,8 +179,8 @@ fun IssueScreen(
     val issueNav = remember(nav, context, toasts) {
         IssueNav(nav.member, nav.project, nav.issue, nav.request, nav.url, codeCopier(context) { toasts.show(it) }) { picture = it }
     }
-    val commentKey = "${session?.replicaKey}/$key"
-    val commentBox = rememberCommentBox(commentKey, kept, writeScope)
+    val commentOwner = session?.replicaKey ?: NO_REPLICA
+    val commentBox = rememberCommentBox(commentOwner, key, kept, writeScope)
     val held = commentBox.hidden
     val ctx = IssueContext(key, r, me, now, session?.credentials, state.writeRefusedReason, issueNav, held)
     val issue = r.issues[key]
@@ -444,13 +444,13 @@ fun IssueScreen(
                                 val unused = commentBox.held - owned.toSet()
                                 val reply = commentBox.reply
                                 val out = commentBox.sending()
-                                kept.sendingComments[commentKey] = commentBox
+                                kept.sendingComments[commentOwner to key] = commentBox
                                 actions.comment(key, text, reply?.commentId, reply?.authorId, owned) { refused ->
                                     if (refused == null) {
                                         actions.discardFiles(unused)
                                     } else {
                                         // Open leads to this issue only while its workspace is the one on screen.
-                                        val here = "${replica.activeSession()?.replicaKey}/$key" == commentKey
+                                        val here = replica.activeSession()?.replicaKey == commentOwner
                                         when {
                                             !commentBox.left -> toasts.show(notSent("your comment", refused, TEXT_STILL_HERE))
                                             here -> toasts.showAction(notSent("your comment on $key", refused, TEXT_KEPT), OPEN_ISSUE) {
@@ -459,8 +459,8 @@ fun IssueScreen(
                                             else -> toasts.show(notSent("your comment on $key", refused, TEXT_KEPT))
                                         }
                                     }
-                                    commentBox.sent(out, refused == null) { kept.unsentComments.keep(commentKey, it) }
-                                    if (!commentBox.sending) kept.sendingComments.remove(commentKey, commentBox)
+                                    commentBox.sent(out, refused == null)
+                                    if (!commentBox.sending) kept.sendingComments.remove(commentOwner to key, commentBox)
                                 }
                             },
                             modifier = Modifier
