@@ -3,8 +3,12 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
+# The web app's locked dependencies (vite, tsc, vitest), installed on first use in a fresh checkout.
+web-deps:
+    test -x web/node_modules/.bin/vite || (cd web && npm ci)
+
 # Server on a free port, plus Vite with a proxy to it. Dev home: ./.zirkular
-dev:
+dev: web-deps
     #!/usr/bin/env bash
     set -euo pipefail
     cargo build
@@ -24,7 +28,7 @@ dev:
     ZIRKULAR_API="http://127.0.0.1:$port" npm run dev
 
 # The cheap local check: fmt, clippy, the Rust tests (laws at 16 cases), web typecheck and tests.
-check:
+check: web-deps
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test
@@ -40,7 +44,7 @@ worktree name:
     cd worktrees/{{name}}/web && npm ci
 
 # Release binary with the web app embedded.
-build:
+build: web-deps
     cd web && npm run build
     cargo build --release
 
