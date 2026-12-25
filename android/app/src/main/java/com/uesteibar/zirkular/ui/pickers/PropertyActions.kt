@@ -5,7 +5,6 @@ import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.LinkKind
-import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.SetTo
@@ -21,12 +20,11 @@ import java.time.ZonedDateTime
 
 /** What a pick sends. The write is optimistic and reaches the server at once; a refusal comes back as a toast. */
 class PropertyActions(
-    private val replica: ReplicaStore,
     private val writes: ReplicaWrites,
     private val toasts: Toaster,
     private val scope: CoroutineScope,
 ) {
-    private fun issue(key: String): Issue? = replica.state.value.view.issues[key]
+    private fun issue(key: String): Issue? = writes.view().issues[key]
 
     /** Runs a write; the server's words (or the offline reason) go to a toast when it is refused. */
     private fun send(block: suspend () -> WriteResult<*>, onOk: () -> Unit = {}) {
@@ -50,7 +48,7 @@ class PropertyActions(
         toast: String? = null,
     ) {
         val before = issue(key)?.status ?: return
-        val subs = if (closeSubIssues) replica.state.value.view.let { r -> com.uesteibar.zirkular.replica.subIssues(r, key).mapNotNull { r.issues[it] } } else emptyList()
+        val subs = if (closeSubIssues) writes.view().let { r -> com.uesteibar.zirkular.replica.subIssues(r, key).mapNotNull { r.issues[it] } } else emptyList()
         val subsBefore = subs.filter { !com.uesteibar.zirkular.replica.isFinished(it.status) }.associate { it.key to it.status }
         send({ writes.updateIssue(key, IssuePatch(status = to, note = note, closeSubIssues = if (closeSubIssues) true else null)) }) {
             when {
@@ -69,7 +67,7 @@ class PropertyActions(
     fun setAssignee(key: String, memberId: String?) {
         val before = issue(key)?.assigneeId
         if (before == memberId) return
-        val member = memberId?.let { replica.state.value.view.members[it] }
+        val member = memberId?.let { writes.view().members[it] }
         send({ writes.updateIssue(key, IssuePatch(assigneeId = SetTo(memberId))) }) {
             val back = inverse(key, IssuePatch(assigneeId = SetTo(before)))
             if (member?.isAgent == true) toasts.show("Assigned to ${member.short}. It sees it in its next feed read.", back)
@@ -117,7 +115,9 @@ class PropertyActions(
         if (dueOf(before, now.zone) == to) return
         send({ writes.updateIssue(key, dueWrite(to, before.dueTime != null, now.zone)) }) {
             toasts.show(if (to == null) "Due date removed" else "Due ${dueLabel(to, now.toLocalDate())}") {
-                send({ writes.updateIssue(key, dueRestore(before, hasTime = issue(key)?.dueTime != null)) })
+                // Off screen (another workspace is open) the issue can't be read: it has the time this pick gave it.
+                val hasTime = issue(key)?.let { it.dueTime != null } ?: (to?.time != null)
+                send({ writes.updateIssue(key, dueRestore(before, hasTime)) })
             }
         }
     }
@@ -133,7 +133,7 @@ class PropertyActions(
     /** Makes [key] a sub-issue of [parent], or takes it out of its [current] parent when [parent] is null. */
     fun setParent(key: String, parent: String?, current: String?) {
         if (parent == current) return
-        val r = replica.state.value.view
+        val r = writes.view()
         if (parent != null) {
             val problem = linkProblem(r, LinkKind.PARENT, key, parent)
             if (problem != null) return toasts.show(problem.line)

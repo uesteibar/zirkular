@@ -55,7 +55,7 @@ class DailyActionController(
     private val writeScope: CoroutineScope,
     private val animScope: CoroutineScope,
 ) {
-    private val actions = PropertyActions(replica, writes, toasts, writeScope)
+    private val actions = PropertyActions(writes, toasts, writeScope)
 
     /** Issue key -> target status currently animating its filled circle before folding away. */
     var completing by mutableStateOf<Map<String, String>>(emptyMap())

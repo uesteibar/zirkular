@@ -150,6 +150,12 @@ data class ReplicaState(
         }
 }
 
+/**
+ * One workspace, for writes that can outlive it on screen (an Undo tapped after a switch): they still go
+ * there, show nothing in the workspace on screen and wait for nothing from it.
+ */
+class WorkspacePin(val key: ReplicaKey, val slug: String?)
+
 /** REST operations [ReplicaStore] needs for sync and history loading. */
 interface ReplicaBackend {
     suspend fun snapshot(credentials: Credentials): Snapshot
@@ -404,18 +410,21 @@ class ReplicaStore(
      * [settle], when given, is for a write the server accepts without writing yet (a held answer): the
      * overlay then stays until [settle] returns (the log has it, or it was taken back), or for
      * [heldSettleMs], while the write itself returns as soon as the server accepted it.
+     *
+     * [at] is for a write that belongs to one workspace whatever is on screen: see [WorkspacePin].
      */
     suspend fun <T> commit(
         local: List<LogEvent>,
         settle: (suspend () -> Unit)? = null,
+        at: WorkspacePin? = null,
         send: suspend (Credentials) -> WrittenOutcome<T>,
     ): WriteResult<T> {
-        val refusal = writeRefusal()
+        val refusal = writeRefusal(at)
         if (refusal != null) return WriteResult.Refused(refusal, offline = true)
-        val creds = activeCredentials() ?: return WriteResult.Refused("Not signed in", offline = false)
+        val creds = credentials(at) ?: return WriteResult.Refused("Not signed in", offline = false)
 
         val id = overlayIds.incrementAndGet()
-        val staged = Overlay(id, local.map { it.copy(seq = LOCAL_SEQ) }, confirmedSeq = null)
+        val staged = overlay(id, local, at)
         if (staged.events.isNotEmpty()) {
             updateOverlays { it + staged }
         }
@@ -465,14 +474,15 @@ class ReplicaStore(
     suspend fun <T> commitAfter(
         first: suspend () -> WriteResult<*>,
         local: List<LogEvent>,
+        at: WorkspacePin? = null,
         send: suspend (Credentials) -> WrittenOutcome<T>,
     ): WriteResult<T> {
-        val refusal = writeRefusal()
+        val refusal = writeRefusal(at)
         if (refusal != null) return WriteResult.Refused(refusal, offline = true)
         // Taken now, not after [first]: the Undo of a write belongs to the workspace the write was made in.
-        val creds = activeCredentials() ?: return WriteResult.Refused("Not signed in", offline = false)
+        val creds = credentials(at) ?: return WriteResult.Refused("Not signed in", offline = false)
         val id = overlayIds.incrementAndGet()
-        val staged = Overlay(id, local.map { it.copy(seq = LOCAL_SEQ) }, confirmedSeq = null)
+        val staged = overlay(id, local, at)
         if (staged.events.isNotEmpty()) updateOverlays { it + staged }
         fun dropStaged(own: Set<Long> = emptySet()) = dropWrite(id, own)
 
@@ -510,6 +520,22 @@ class ReplicaStore(
         }
     }
 
+    /** Whether the replica on screen is the one [at] writes to. */
+    fun shows(at: WorkspacePin?, state: ReplicaState = _state.value): Boolean = at == null || state.key == at.key
+
+    /** What a write at [at] signs in with: the workspace's slug as the session knows it now, so a new name is no matter. */
+    fun credentials(at: WorkspacePin?): Credentials? {
+        val session = activeSession() ?: return null
+        if (at == null) return session.credentials
+        if (session.server != at.key.server) return null
+        val slug = session.workspaces.find { it.id == at.key.workspaceId }?.slug ?: at.slug
+        return session.credentials.copy(workspace = slug)
+    }
+
+    /** The local events of a write. None for a workspace that is not on screen: keys repeat between workspaces. */
+    private fun overlay(id: Long, local: List<LogEvent>, at: WorkspacePin?) =
+        Overlay(id, if (shows(at)) local.map { it.copy(seq = LOCAL_SEQ) } else emptyList(), confirmedSeq = null)
+
     private fun <T> WrittenOutcome<T>.seqs(): Set<Long> = events.mapTo(mutableSetOf()) { it.seq }
 
     private fun markSent(id: Long) = updateOverlays { list ->
@@ -529,17 +555,20 @@ class ReplicaStore(
      * Why [commit] refuses at once, or null. In the background the stream is paused, not down, so a write
      * (a home-screen widget's tap) goes to the server and fails there if the network does.
      */
-    private fun writeRefusal(): String? {
+    private fun writeRefusal(at: WorkspacePin?): String? {
         val ctrl = control.value
+        // The stream is another workspace's then, and says nothing about this one.
+        if (!shows(at) && !ctrl.simulatedOffline) return null
         if (!ctrl.foreground && !ctrl.simulatedOffline && ctrl.session != null) return null
         return _state.value.writeRefusedReason
     }
 
     /** Waits until [ReplicaState.base] satisfies [predicate] (used for 204 DELETE responses), bounded by [confirmTimeoutMs]. */
-    suspend fun awaitBase(predicate: (Replica) -> Boolean) {
-        if (predicate(_state.value.base)) return
+    suspend fun awaitBase(at: WorkspacePin? = null, predicate: (Replica) -> Boolean) {
+        fun done(state: ReplicaState) = !shows(at, state) || predicate(state.base)
+        if (done(_state.value)) return
         withTimeoutOrNull(confirmTimeoutMs) {
-            state.first { predicate(it.base) }
+            state.first(::done)
         }
     }
 

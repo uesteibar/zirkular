@@ -82,7 +82,8 @@ fun AppRoot(app: ZirkularApp) {
                                 waiting = app.waiting.state,
                                 onOpenWorkspace = { slug -> app.scope.launch { app.sessions.openWorkspace(slug) } },
                                 replica = app.replica,
-                                writes = app.writes,
+                                // Bound here: a toast of these pages outlives a switch, and its Undo stays in this workspace.
+                                writes = remember { app.writes.here() },
                                 drafts = app.drafts,
                                 workspaceActions = actions,
                                 api = app.sessions.api,

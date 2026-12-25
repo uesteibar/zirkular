@@ -118,7 +118,7 @@ fun IssueContextMenuHost(
     val density = LocalDensity.current
 
     val propertyActions = remember(replica, writes, toasts, writeScope) {
-        PropertyActions(replica, writes, toasts, writeScope)
+        PropertyActions(writes, toasts, writeScope)
     }
     val ctxActions = remember(writes, toasts, writeScope, context) {
         CtxMenuActions(writes, toasts, writeScope, CtxMenuActions.systemClipboard(context))

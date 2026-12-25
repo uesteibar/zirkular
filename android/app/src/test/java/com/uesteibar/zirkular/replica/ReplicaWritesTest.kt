@@ -412,7 +412,7 @@ class ReplicaWritesTest {
         answer(200, """{"issue":$copy,"moved":{"issues":[{"from":"ZIR-1","to":"WEB-1","title":"Original"}],"removed":{"epics":[],"links":[],"assignees":[],"requests":[]}},"events":[]}""")
 
         val moved = (writes.moveToProject("ZIR-1", "p_2") as WriteResult.Ok).value
-        assertEquals("WEB-1", moved.answer.issue.key)
+        assertEquals("WEB-1", moved.issue.key)
         // The new key is the server's to give, so nothing changes here before the log says so.
         assertEquals(setOf("ZIR-1"), store.state.value.view.issues.keys)
         val sent = server.takeRequest()
@@ -420,7 +420,7 @@ class ReplicaWritesTest {
         assertEquals("""{"project":"p_2"}""", sent.body?.utf8())
 
         answer(201, """{"issue":${ZkJson.encodeToString(Issue.serializer(), issue)},"events":[]}""")
-        assertTrue(writes.undoMove("ZIR-1", moved.at) is WriteResult.Ok)
+        assertTrue(writes.undoMove("ZIR-1") is WriteResult.Ok)
         val undone = server.takeRequest()
         assertEquals("POST /api/issues/ZIR-1/restore", "${undone.method} ${undone.target}")
 

@@ -83,18 +83,19 @@ fun ProjectMoveHost(
 
     /** Moves, and says so with an Undo. Returns what the server refused with, if it did. */
     suspend fun move(key: String, to: String): String? {
+        // Read before the move: by the answer, another workspace may be on screen.
+        val project = writes.view().projects[to]?.name.orEmpty()
         val result = writes.moveToProject(key, to)
         if (result is WriteResult.Refused) return result.message
         val done = (result as WriteResult.Ok).value
-        val went = done.answer.moved.issues.map { KeyMove(it.from, it.to) }
+        val went = done.moved.issues.map { KeyMove(it.from, it.to) }
         keys.add(went)
-        val project = replica.state.value.view.projects[done.answer.issue.projectId]?.name.orEmpty()
         toasts.show(
-            movedToast(project, done.answer.issue.key, went.size - 1),
+            movedToast(project, done.issue.key, went.size - 1),
             actionLabel = "Undo",
             onAction = {
                 writeScope.launch {
-                    when (val back = writes.undoMove(key, done.at)) {
+                    when (val back = writes.undoMove(key)) {
                         is WriteResult.Ok -> keys.add(went.map { KeyMove(it.to, it.from) })
                         is WriteResult.Refused -> toasts.show(back.message, icon = ZkIcons.X)
                     }

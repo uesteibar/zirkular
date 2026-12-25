@@ -154,7 +154,7 @@ fun IssueScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val actions = remember(writes, toasts, writeScope) { IssueActions(writes, toasts, writeScope) }
-    val pickerActions = remember(replica, writes, toasts, writeScope) { PropertyActions(replica, writes, toasts, writeScope) }
+    val pickerActions = remember(writes, toasts, writeScope) { PropertyActions(writes, toasts, writeScope) }
     val now by produceState(replica.now()) {
         while (true) {
             delay(CLOCK_TICK_MS)
