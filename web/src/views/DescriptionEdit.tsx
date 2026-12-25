@@ -49,8 +49,9 @@ function DescriptionField({ field, uploader }: { field: TextField; uploader?: Fi
     followLinks: true,
     onFocus: () => {
       field.focus()
-      // Before any key: a letter must go on top of what the server has, not of what was left on screen.
-      show()
+      // Before any key: a letter must go on top of what the server has, not of what was left on screen. Not now,
+      // though: the click that focused the editor still holds positions in the text on screen.
+      queueMicrotask(show)
     },
     onChange: (md) => field.type(md, md),
     onBlur: () => field.blur(),

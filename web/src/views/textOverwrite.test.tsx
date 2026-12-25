@@ -259,3 +259,21 @@ describe('an emptied title', () => {
     expect(shown('title')).toBe('Their text')
   })
 })
+
+// A click focuses the editor halfway through handling it: swapping the text right then left it with positions that
+// no longer exist.
+it('swaps the description only once whatever focused it is done with it', async () => {
+  open()
+  await focus('description')
+  await type('description', 'Mine, a long enough line')
+  await wait()
+  await theyWrite({ description: 'Short' })
+  await blur('description')
+  let during: string | null = null
+  await act(async () => {
+    boxOf('description').focus()
+    during = shown('description')
+  })
+  expect(during).toBe('Mine, a long enough line')
+  expect(shown('description')).toBe('Short')
+})
