@@ -746,6 +746,8 @@ struct NewIssue {
     title: String,
     description: Option<String>,
     status: Option<Status>,
+    /// Only with `status: "waiting"`, which needs it: what the issue waits for, and from whom.
+    note: Option<String>,
     assignee_id: Option<String>,
     epic_id: Option<String>,
     /// `YYYY-MM-DD`. With `due_time`, the day in `due_tz`.
@@ -775,12 +777,18 @@ async fn create_issue(
         .project_id
         .or(b.project)
         .ok_or_else(|| Error::Invalid("project or project_id is required".into()))?;
-    let written_text = b.description.clone().unwrap_or_default();
+    let written_text = [&b.description, &b.note]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let draft = IssueDraft {
         project_id,
         title: b.title,
         description: b.description,
         status: b.status,
+        note: b.note,
         assignee_id: b.assignee_id,
         epic_id: b.epic_id,
         due_date: b.due_date,

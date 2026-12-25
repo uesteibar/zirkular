@@ -76,6 +76,7 @@ impl Team {
                         title: "First".into(),
                         description: None,
                         status: None,
+                        note: None,
                         assignee_id: None,
                         epic_id: None,
                         due_date: None,

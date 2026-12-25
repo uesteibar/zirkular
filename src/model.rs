@@ -897,6 +897,8 @@ pub struct IssueDraft {
     pub description: Option<String>,
     /// Defaults to backlog.
     pub status: Option<Status>,
+    /// What the issue waits for, and from whom: with `waiting` alone, and then needed (law 22).
+    pub note: Option<String>,
     pub assignee_id: Option<MemberId>,
     pub epic_id: Option<EpicId>,
     /// `YYYY-MM-DD`.

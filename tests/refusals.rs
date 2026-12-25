@@ -705,6 +705,11 @@ async fn a_name_written_without_braces_is_saved_and_answered_with_a_hint() {
         )
         .await;
     assert!(through_tool["hint"].is_string(), "{through_tool}");
+
+    // The note of a create is a comment too.
+    let waiting = json!({"project_id": project, "title": "W", "status": "waiting", "note": "a yes, from @Ane"});
+    let (_, created) = w.call(&forge, "POST", "/api/issues", Some(waiting)).await;
+    assert!(created["hint"].is_string(), "{created}");
 }
 
 #[tokio::test]

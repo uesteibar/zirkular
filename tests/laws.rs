@@ -197,6 +197,7 @@ enum CommandSpec {
         title: String,
         description: Option<String>,
         status: Option<Status>,
+        note: Option<String>,
         assignee: Option<usize>,
         epic: Option<usize>,
         due_date: Option<usize>,
@@ -774,10 +775,15 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 prop::option::of(complexity_index()),
             ),
             prop::collection::vec(index(), 0..3),
+            prop::bool::weighted(0.1),
         )
             .prop_map(
-                |(project, title, description, status, assignee, epic, (due_date, (due_time, due_tz), complexity), labels)| {
+                |(project, title, description, status, assignee, epic, (due_date, (due_time, due_tz), complexity), labels, misfit)| {
+                    // Usually the note the status asks for; now and then the wrong one, which is refused.
+                    let note = ((status == Some(Status::Waiting)) != misfit)
+                        .then(|| "the deploy, from ops".to_string());
                     CommandSpec::CreateIssue {
+                        note,
                         project,
                         title,
                         description,
@@ -1080,6 +1086,7 @@ fn setup() -> Vec<Step> {
                 title: "First".into(),
                 description: None,
                 status: None,
+                note: None,
                 assignee: Some(1),
                 epic: None,
                 due_date: None,
@@ -1349,6 +1356,7 @@ impl CommandSpec {
                 title,
                 description,
                 status,
+                note,
                 assignee,
                 epic: e,
                 due_date,
@@ -1361,6 +1369,7 @@ impl CommandSpec {
                 title: title.clone(),
                 description: description.clone(),
                 status: *status,
+                note: note.clone(),
                 assignee_id: assignee.and_then(assignee_of),
                 epic_id: e.and_then(|n| epic_of(&project(*p), n)),
                 due_date: due_date.map(|n| DUE_DATES[n].into()),
@@ -2822,6 +2831,7 @@ fn law_18_two_projects_with_one_key() {
                 title: "Mine".into(),
                 description: None,
                 status: None,
+                note: None,
                 assignee: None,
                 epic: None,
                 due_date: None,
@@ -4863,6 +4873,7 @@ impl Town {
                     title: word.into(),
                     description: None,
                     status: Some(Status::Todo),
+                    note: None,
                     assignee_id: None,
                     epic_id: None,
                     due_date: None,

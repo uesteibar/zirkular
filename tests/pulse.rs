@@ -484,6 +484,7 @@ async fn pulse_does_not_count_a_recurring_copy_as_anyones_doing() {
             title: "Ship the footer".into(),
             description: None,
             status: Some(Status::Todo),
+            note: None,
             assignee_id: None,
             epic_id: None,
             due_date: None,

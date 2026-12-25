@@ -318,6 +318,7 @@ mod tests {
                     title: "Another".into(),
                     description: None,
                     status: Some(Status::Todo),
+                    note: None,
                     assignee_id: assignee.map(str::to_string),
                     epic_id: None,
                     due_date: None,

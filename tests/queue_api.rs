@@ -62,6 +62,7 @@ fn ask(store: &dyn Store, agent: &str, human: &str, project: &str) -> String {
             title: "Pick a database".into(),
             description: None,
             status: None,
+            note: None,
             assignee_id: None,
             epic_id: None,
             due_date: None,

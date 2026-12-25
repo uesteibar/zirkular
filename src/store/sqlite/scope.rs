@@ -628,6 +628,7 @@ mod tests {
             title: title.into(),
             description: None,
             status: None,
+            note: None,
             assignee_id: assignee.map(str::to_string),
             epic_id: None,
             labels: vec![],

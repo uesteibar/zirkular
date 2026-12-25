@@ -234,7 +234,7 @@ mod tests {
     use crate::apply::fixtures::ByKey;
     use crate::apply::fixtures::{payload_id, Team, T0};
     use crate::apply::restore::RESTORE_WINDOW_MS;
-    use crate::model::{Actor, Command, Event, IssueDraft, PendingFile};
+    use crate::model::{Actor, Command, Event, IssueDraft, PendingFile, Status};
     use crate::store::Store;
 
     const SHA: &str = "0000000000000000000000000000000000000000000000000000000000000001";
@@ -334,6 +334,7 @@ mod tests {
             title: "Second".into(),
             description: None,
             status: None,
+            note: None,
             assignee_id: None,
             epic_id: None,
             due_date: None,
@@ -437,6 +438,35 @@ mod tests {
 
     fn kinds(events: &[Event]) -> Vec<&str> {
         events.iter().map(|e| e.kind.as_str()).collect()
+    }
+
+    #[test]
+    fn a_create_in_waiting_without_its_note_leaves_the_file_pending() {
+        let team = Team::new();
+        let bot = team.agent();
+        let file = pend(&team, &team.bot, "a.png");
+        let Command::CreateIssue(draft) = create(&team, None, &[&file]) else {
+            unreachable!()
+        };
+        let waiting = |note: Option<&str>| {
+            Command::CreateIssue(IssueDraft {
+                status: Some(Status::Waiting),
+                note: note.map(str::to_string),
+                ..draft.clone()
+            })
+        };
+        assert_eq!(team.refused(&bot, waiting(None), T0 + 1), "invalid");
+        let events = team
+            .run(&bot, waiting(Some("the logo, from Ana")), T0 + 2)
+            .unwrap();
+        assert_eq!(
+            kinds(&events),
+            [
+                events::ISSUE_CREATED,
+                events::FILE_ADDED,
+                events::COMMENT_CREATED
+            ]
+        );
     }
 
     #[test]

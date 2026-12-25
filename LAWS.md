@@ -172,13 +172,15 @@ same and have no property test.
 22. **Waiting.** A move into Waiting, by `move_issue` or by an update, carries
     a note: what the mover waits for, and from whom. The note is posted as a
     comment by the mover in the same decision (`issue.updated` and
-    `comment.created`, no other event kind). A move into Waiting without a
-    note, and a note with any other change, are refused whole and leave no
-    comment (law 3). One move into Waiting goes without a note and writes no
+    `comment.created`, no other event kind). A create in Waiting carries the
+    note too, posted by the creator after `issue.created` in the same
+    decision. A move or create into Waiting without a note, and a note with
+    any other change or status, are refused whole and leave nothing behind
+    (law 3). One move into Waiting goes without a note and writes no
     comment: when the last change of the issue's status left Waiting, was made
     by the same member and is at most ten minutes old by the server clock, so
-    that an Undo can put it back. Leaving Waiting and reordering inside it
-    carry none.
+    that an Undo can put it back; a create never does. Leaving Waiting and
+    reordering inside it carry none.
     Who may move the issue is law 13, for a human and an agent alike.
 
 23. **Replies.** A comment may answer one earlier comment of its own issue

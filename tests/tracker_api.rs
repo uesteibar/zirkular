@@ -567,6 +567,58 @@ async fn the_answer_of_a_move_has_the_event_that_gives_the_place() {
 }
 
 #[tokio::test]
+async fn an_issue_created_in_waiting_says_what_it_waits_for() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    let create = |status: &str, note: Option<&str>| {
+        let c = &c;
+        let mut body = json!({"project_id": project, "title": "Banner", "status": status});
+        if let Some(note) = note {
+            body["note"] = json!(note);
+        }
+        async move { c.post("/api/issues", body).await }
+    };
+
+    // Refused with the words of a move, and nothing is left behind.
+    let banner = c.issue(&project, "Other", "todo").await;
+    let (_, moved) = c
+        .post(
+            &format!("/api/issues/{banner}/move"),
+            json!({"status": "waiting"}),
+        )
+        .await;
+    for note in [None, Some(" \n")] {
+        let (status, body) = create("waiting", note).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], moved["error"]);
+    }
+    let (_, moved) = c
+        .post(
+            &format!("/api/issues/{banner}/move"),
+            json!({"status": "done", "note": "x"}),
+        )
+        .await;
+    let (status, body) = create("todo", Some("x")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], moved["error"]);
+    assert_eq!(c.board(&project).await, [banner]);
+
+    let (status, body) = create("waiting", Some("  the wording, from legal ")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["issue"]["key"], "ZIR-2", "a refusal uses no number");
+    let kinds: Vec<&str> = body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["issue.created", "comment.created"]);
+    let (_, body) = c.get("/api/issues/ZIR-2").await;
+    assert_eq!(body["comments"][0]["body"], "the wording, from legal");
+    assert_eq!(body["comments"][0]["author_id"], c.id);
+}
+
+#[tokio::test]
 async fn waiting_takes_a_note_that_becomes_a_comment_and_is_never_ready_to_start() {
     let c = Client::app();
     let project = c.project("ZIR").await;

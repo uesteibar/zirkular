@@ -463,9 +463,13 @@ struct CreateIssueArgs {
     /// Markdown.
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
-    /// Default backlog.
+    /// Default backlog. `waiting` means blocked by something that is not you and needs `note`;
+    /// `in_review` is for something a human must check.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
+    /// Only with `status: "waiting"`: what you wait for, and from whom. Posted as a comment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     /// Member id.
     #[serde(skip_serializing_if = "Option::is_none")]
     assignee_id: Option<String>,

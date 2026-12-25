@@ -505,6 +505,10 @@ pub(super) fn create_issue(
     let title = title_field(&draft.title)?;
     let description = text_field(draft.description.as_deref().unwrap_or(""), "description")?;
     let status = draft.status.unwrap_or(Status::Backlog);
+    let note = note_text(draft.note.as_deref(), status == Status::Waiting)?;
+    if status == Status::Waiting && note.is_none() {
+        return Err(Error::Invalid(NOTE_REQUIRED.into()));
+    }
     let assignee_id = match &draft.assignee_id {
         Some(id) => Some(resolve_assignee(tx, id)?),
         None => None,
@@ -565,6 +569,9 @@ pub(super) fn create_issue(
     let mut events = vec![who.event_on(now, events::ISSUE_CREATED, Some(&id), &payload)?];
     events.extend(file_events);
     events.extend(parent_link);
+    if let Some(note) = note {
+        events.push(comment_event(tx, who, now, &id, note, vec![], None)?);
+    }
     Ok(Decision { events, effects })
 }
 
@@ -593,6 +600,16 @@ fn check_ownership(tx: &mut dyn Tx, who: &Who, issue: &Issue, to: Status) -> Res
     }
 }
 
+/// The `note` of a write as its comment's text; a blank one is none. `enters_waiting` says whether
+/// the write puts the issue into Waiting, the only one that takes a note.
+fn note_text(note: Option<&str>, enters_waiting: bool) -> Result<Option<String>> {
+    match note.map(str::trim).filter(|note| !note.is_empty()) {
+        Some(note) if enters_waiting => text_field(note, "note").map(Some),
+        Some(_) => Err(Error::Invalid(NOTE_REFUSED.into())),
+        None => Ok(None),
+    }
+}
+
 /// The comment that rides with a status change. A move into Waiting says what
 /// it waits for and from whom, and that text is posted as a comment by the
 /// mover in the same decision. A note with any other change is refused, so the
@@ -606,17 +623,12 @@ fn note_event(
     to: Option<Status>,
     note: Option<&str>,
 ) -> Result<Option<NewEvent>> {
-    let note = note.map(str::trim).filter(|note| !note.is_empty());
     let into_waiting = to == Some(Status::Waiting) && issue.status != Status::Waiting;
-    match (into_waiting, note) {
-        (true, Some(note)) => {
-            let body = text_field(note, "note")?;
-            comment_event(tx, who, now, &issue.id(), body, vec![], None).map(Some)
-        }
-        (true, None) if took_out_of_waiting(tx, who, now, &issue.id())? => Ok(None),
-        (true, None) => Err(Error::Invalid(NOTE_REQUIRED.into())),
-        (false, Some(_)) => Err(Error::Invalid(NOTE_REFUSED.into())),
-        (false, None) => Ok(None),
+    match note_text(note, into_waiting)? {
+        Some(body) => comment_event(tx, who, now, &issue.id(), body, vec![], None).map(Some),
+        None if !into_waiting => Ok(None),
+        None if took_out_of_waiting(tx, who, now, &issue.id())? => Ok(None),
+        None => Err(Error::Invalid(NOTE_REQUIRED.into())),
     }
 }
 
@@ -1604,6 +1616,9 @@ mod tests {
     use crate::model::{Complexity, IssueDraft, IssuePatch, LinkRef, Relation, Status};
     use crate::store::IssueFilter;
 
+    /// The note of an issue the tests create in Waiting.
+    const CREATE_NOTE: &str = "a reason to start with";
+
     /// A store with one project, an agent and a human, plus helpers.
     struct World {
         store: SqliteStore,
@@ -1655,6 +1670,7 @@ mod tests {
                     &self.agent,
                     Command::CreateIssue(IssueDraft {
                         status: Some(status),
+                        note: (status == Status::Waiting).then(|| CREATE_NOTE.into()),
                         ..self.draft(title)
                     }),
                 )
@@ -1689,6 +1705,15 @@ mod tests {
                     note: None,
                 },
             )
+        }
+
+        /// The issue's comments, without the note it may have been created with.
+        fn later_comments(&self, key: &str) -> Vec<String> {
+            let comments = self.store.comments(&self.store.id_of(key)).unwrap();
+            (comments.into_iter())
+                .map(|c| c.body)
+                .filter(|body| body != CREATE_NOTE)
+                .collect()
         }
 
         /// Issue keys of one status of the project, top to bottom.
@@ -2002,12 +2027,55 @@ mod tests {
             assert_eq!(error.code(), "invalid");
             assert!(error.message().contains("comment"), "{}", error.message());
         }
-        assert!(w.store.comments(&w.store.id_of(&key)).unwrap().is_empty());
-        assert!(w.store.comments(&w.store.id_of(&other)).unwrap().is_empty());
+        assert!(w.later_comments(&key).is_empty());
+        assert!(w.later_comments(&other).is_empty());
         assert_eq!(
             w.store.issue(&w.store.id_of(&key)).unwrap().unwrap().title,
             "Plain"
         );
+    }
+
+    #[test]
+    fn a_create_in_waiting_posts_its_note_as_a_comment_by_the_creator() {
+        let w = World::new();
+        for actor in [&w.agent, &w.human] {
+            let create = Command::CreateIssue(IssueDraft {
+                status: Some(Status::Waiting),
+                note: Some("  legal, from Ana ".into()),
+                ..w.draft("Banner")
+            });
+            let events = w.do_as(actor, create).unwrap();
+            let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+            assert_eq!(kinds, [ISSUE_CREATED, COMMENT_CREATED]);
+            let comments = w.store.comments(events[0].issue.as_ref().unwrap()).unwrap();
+            assert_eq!(comments.len(), 1);
+            assert_eq!(comments[0].body, "legal, from Ana");
+            assert_eq!(comments[0].author_id, actor.id());
+        }
+    }
+
+    #[test]
+    fn a_create_with_the_note_its_status_does_not_take_writes_nothing() {
+        let w = World::new();
+        let parent = w.create("Parent", Status::Todo);
+        let head = w.store.head_seq().unwrap();
+        let cases = [
+            (Status::Waiting, None),
+            (Status::Waiting, Some("  \n ")),
+            (Status::Todo, Some("because")),
+            (Status::Backlog, Some("because")),
+        ];
+        for (status, note) in cases {
+            let create = Command::CreateIssue(IssueDraft {
+                status: Some(status),
+                note: note.map(str::to_string),
+                parent: Some(parent.clone()),
+                ..w.draft("Banner")
+            });
+            let error = crate::apply::apply(&w.store, &w.agent, create).unwrap_err();
+            assert_eq!(error.code(), "invalid", "{status:?} {note:?}");
+        }
+        assert_eq!(w.store.head_seq().unwrap(), head);
     }
 
     #[test]
@@ -2111,7 +2179,7 @@ mod tests {
         );
         let id = w.store.id_of(key);
         assert_eq!(w.store.issue(&id).unwrap().unwrap().status, status);
-        assert!(w.store.comments(&id).unwrap().is_empty());
+        assert!(w.later_comments(key).is_empty());
     }
 
     #[test]
@@ -2128,7 +2196,7 @@ mod tests {
                 assert_eq!(kinds, [ISSUE_UPDATED, ISSUE_RANKED]);
                 let id = w.store.id_of(&key);
                 assert_eq!(w.store.issue(&id).unwrap().unwrap().status, Status::Waiting);
-                assert!(w.store.comments(&id).unwrap().is_empty());
+                assert!(w.later_comments(&key).is_empty());
             }
         }
     }
@@ -2146,8 +2214,7 @@ mod tests {
             note: Some("still the deploy".into()),
         };
         run_at(&w, &w.agent, command, TAKEN_OUT + 1).unwrap();
-        let comments = w.store.comments(&w.store.id_of(&key)).unwrap();
-        assert_eq!(comments[0].body, "still the deploy");
+        assert_eq!(w.later_comments(&key), ["still the deploy"]);
     }
 
     #[test]
@@ -2222,7 +2289,7 @@ mod tests {
             put_back(&w, &w.agent, key, true, TAKEN_OUT + 1).unwrap();
             let id = w.store.id_of(key);
             assert_eq!(w.store.issue(&id).unwrap().unwrap().status, Status::Waiting);
-            assert!(w.store.comments(&id).unwrap().is_empty());
+            assert!(w.later_comments(key).is_empty());
         }
     }
 

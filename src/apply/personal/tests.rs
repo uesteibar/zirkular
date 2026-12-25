@@ -19,6 +19,7 @@ pub(super) fn draft(project_id: &str, title: &str) -> IssueDraft {
         title: title.into(),
         description: None,
         status: None,
+        note: None,
         assignee_id: None,
         epic_id: None,
         due_date: None,

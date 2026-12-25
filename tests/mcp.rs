@@ -2472,6 +2472,28 @@ async fn waiting_needs_a_note_on_move_issue_and_on_update_issue() {
 }
 
 #[tokio::test]
+async fn create_issue_in_waiting_takes_the_note_it_asks_for() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+    let mut arguments = json!({"project": project, "title": "Banner", "status": "waiting"});
+
+    let bare = server.tool(&forge, "create_issue", arguments.clone()).await;
+    assert!(bare.is_error);
+    assert_eq!(bare.code(), "invalid");
+    let message = bare.json["error"]["message"].as_str().unwrap();
+    assert!(message.contains("`note`"), "{message}");
+
+    // The same call again, with what the refusal asked for.
+    arguments["note"] = json!("the wording, from legal");
+    let created = server.ok(&forge, "create_issue", arguments).await;
+    assert_eq!(created["issue"]["status"], "waiting");
+    let key = created["issue"]["key"].clone();
+    let issue = server.ok(&forge, "get_issue", json!({"key": key})).await;
+    assert_eq!(issue["comments"][0]["body"], "the wording, from legal");
+}
+
+#[tokio::test]
 async fn an_unknown_argument_fails_before_anything_is_written() {
     let server = Server::new();
     let forge = server.agent("Forge");
