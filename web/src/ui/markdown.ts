@@ -198,18 +198,24 @@ function alignOf(cell: string): Align {
 
 const endsTable = (line: string) => !line.includes('|') || line.trim().startsWith(FENCE) || BLOCK_STARTS.some((re) => re.test(line))
 
+// A bigger table is left as text: padding its rows would build far more cells than were written.
+const MAX_COLUMNS = 50
+const MAX_CELLS = 5000
+
 /**
  * The table whose header is on line `at`, and the last line it takes. A row with more cells than the header
- * widens the table: GFM would drop them, and a reader here never hides text.
+ * widens the table: GFM would drop them, and a reader here never hides text. The block is null when the table
+ * is over the limits, and all its lines are then text.
  */
-function table(input: string[], at: number): { block: Block; end: number } | null {
+function table(input: string[], at: number): { block: Block | null; end: number } | null {
   const head = cellsOf(input[at]!)
   const delimiter = head && cellsOf(input[at + 1] ?? '')
   if (!head || !delimiter || delimiter.length !== head.length || !delimiter.every((c) => DELIMITER_CELL.test(c))) return null
   const rows: string[][] = []
   let end = at + 1
   while (end + 1 < input.length && !endsTable(input[end + 1]!)) rows.push(cellsOf(input[++end]!) ?? [input[end]!.trim()])
-  const width = Math.max(head.length, ...rows.map((r) => r.length))
+  const width = rows.reduce((widest, r) => Math.max(widest, r.length), head.length)
+  if (width > MAX_COLUMNS || width * (rows.length + 1) > MAX_CELLS) return { block: null, end }
   const filled = (row: string[]) => Array.from({ length: width }, (_, i) => parseInline(row[i] ?? ''))
   const align = Array.from({ length: width }, (_, i) => alignOf(delimiter[i] ?? ''))
   return { block: { t: 'table', align, head: filled(head), rows: rows.map(filled) }, end }
@@ -286,13 +292,15 @@ export function parseMarkdown(src: string): Block[] {
       continue
     }
     const read = table(input, k)
-    if (read) {
+    if (read?.block) {
       flush()
       blocks.push(read.block)
       k = read.end
       continue
     }
-    para.push(line)
+    // An over-sized table is taken whole, so no later line of it starts a smaller one.
+    if (read) while (k < read.end) para.push(input[k++]!)
+    para.push(input[k]!)
   }
   flush()
   return blocks

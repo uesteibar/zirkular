@@ -372,4 +372,25 @@ describe('parseMarkdown tables', () => {
   it('keeps a fenced table as code', () => {
     expect(parseMarkdown('```\n| a |\n|---|\n```')).toEqual([{ t: 'pre', text: '| a |\n|---|' }])
   })
+
+  const sized = (columns: number, rows: number) =>
+    [`${'h|'.repeat(columns)}`, `${'-|'.repeat(columns)}`, ...Array<string>(rows).fill('x|')].join('\n')
+  const types = (src: string) => parseMarkdown(src).map((b) => b.t)
+
+  it('takes a table of 50 columns or 5000 cells', () => {
+    for (const src of [sized(50, 0), sized(50, 99), sized(1, 4999)]) expect(types(src)).toEqual(['table'])
+  })
+
+  it('leaves a table over either limit as text, all of it', () => {
+    const widened = `a|b\n-|-\n${'x|'.repeat(51)}`
+    const inner = `${sized(51, 0)}\nc|d\n-|-\n1|2`
+    for (const src of [sized(51, 0), sized(50, 100), sized(1, 5000), widened, inner]) expect(types(src)).toEqual(['p'])
+  })
+
+  it('reads a huge table as text quickly', () => {
+    const src = `${sized(2000, 1000)}\n${'a|b\n-|-\n'.repeat(2000)}`
+    const start = performance.now()
+    expect(types(src)).toEqual(['p'])
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
 })

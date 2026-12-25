@@ -374,4 +374,31 @@ class MarkdownParserTest {
             listOf("$depth ${(children.single() as Inline.Text).text}") + outline(nested, depth + 1)
         }
     }
+
+    private fun sized(columns: Int, rows: Int): String =
+        (listOf("h|".repeat(columns), "-|".repeat(columns)) + List(rows) { "x|" }).joinToString("\n")
+
+    private fun types(src: String) = parseMarkdown(src).map { it::class }
+
+    @Test
+    fun `takes a table of 50 columns or 5000 cells`() {
+        for (src in listOf(sized(50, 0), sized(50, 99), sized(1, 4999))) assertEquals(listOf(Block.Table::class), types(src))
+    }
+
+    @Test
+    fun `leaves a table over either limit as text, all of it`() {
+        val widened = "a|b\n-|-\n" + "x|".repeat(51)
+        val inner = sized(51, 0) + "\nc|d\n-|-\n1|2"
+        for (src in listOf(sized(51, 0), sized(50, 100), sized(1, 5000), widened, inner)) {
+            assertEquals(listOf(Block.Paragraph::class), types(src))
+        }
+    }
+
+    @Test
+    fun `reads a huge table as text quickly`() {
+        val src = sized(2000, 1000) + "\n" + "a|b\n-|-\n".repeat(2000)
+        val start = System.nanoTime()
+        assertEquals(listOf(Block.Paragraph::class), types(src))
+        assertTrue(System.nanoTime() - start < 1_000_000_000)
+    }
 }

@@ -215,12 +215,17 @@ private fun tableAt(input: List<String>, at: Int): TableLines? {
     return TableLines(delimiter, head, rows, end)
 }
 
+// A bigger table is left as text: padding its rows would build far more cells than were written.
+private const val MAX_COLUMNS = 50
+private const val MAX_CELLS = 5000
+
 /**
  * A row with more cells than the header widens the table: GFM would drop them, and a reader here never
- * hides text.
+ * hides text. Null when the table is over the limits, and all its lines are then text.
  */
-private fun tableBlock(t: TableLines): Block.Table {
+private fun tableBlock(t: TableLines): Block.Table? {
     val width = maxOf(t.head.size, t.rows.maxOfOrNull { it.size } ?: 0)
+    if (width > MAX_COLUMNS || width * (t.rows.size + 1L) > MAX_CELLS) return null
     fun filled(row: List<String>) = List(width) { parseInline(row.getOrElse(it) { "" }) }
     return Block.Table(List(width) { i -> t.delimiter.getOrNull(i)?.let(::alignOf) }, filled(t.head), t.rows.map(::filled))
 }
@@ -324,14 +329,20 @@ fun parseMarkdown(src: String): List<Block> {
             continue
         }
         val table = tableAt(input, k)
-        if (table != null) {
-            flush()
-            blocks += tableBlock(table)
-            k = table.end + 1
+        if (table == null) {
+            para += line
+            k++
             continue
         }
-        para += line
-        k++
+        val block = tableBlock(table)
+        if (block == null) {
+            // An over-sized table is taken whole, so no later line of it starts a smaller one.
+            para += input.subList(k, table.end + 1)
+        } else {
+            flush()
+            blocks += block
+        }
+        k = table.end + 1
     }
     flush()
     return blocks
