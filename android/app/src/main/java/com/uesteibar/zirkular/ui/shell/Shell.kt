@@ -11,6 +11,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.ViewCompat
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.saveable.Saver
+import com.uesteibar.zirkular.ui.recurring.recurrenceToast
+import com.uesteibar.zirkular.ui.newissue.DISCARDED_DRAFT
 import android.net.Uri
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -298,10 +300,10 @@ fun Shell(
     LaunchedEffect(route) { ctxMenuState.dismissMenu() }
     // Leaving the workspace ends its "Draft discarded" offer.
     LaunchedEffect(session.replicaKey) {
-        if (carry.drafts.discard?.let { it.isOpen && it.owner != session.replicaKey } == true) toastState.dismiss()
+        if (carry.drafts.discard?.let { it.isOpen && it.owner != session.replicaKey } == true) toastState.dismissKey(DISCARDED_DRAFT)
     }
     fun showToast(message: String, onUndo: (() -> Unit)? = null) {
-        if (onUndo != null) toastState.showUndo(message, onUndo) else toastState.show(message)
+        if (onUndo != null) toastState.showUndo(message, onUndo = onUndo) else toastState.show(message)
     }
     fun go(to: Place) {
         menuOpen = false
@@ -331,7 +333,12 @@ fun Shell(
         val back = { nav.navigate(route) { launchSingleTop = true } }
         when {
             gone[0] -> toastState.show(notSent("your answer", refused, ANSWER_KEPT))
-            typing -> toastState.show(notSent("your answer", refused, ANSWER_KEPT), actionLabel = BACK_TO_REQUEST, onAction = back)
+            typing -> toastState.show(
+                notSent("your answer", refused, ANSWER_KEPT),
+                actionLabel = BACK_TO_REQUEST,
+                onAction = back,
+                key = "unsent-answer:$requestId",
+            )
             else -> {
                 back()
                 toastState.show(notSent("your answer", refused, ANSWER_STILL_HERE))
@@ -1014,6 +1021,7 @@ fun Shell(
                         actionLabel = OPEN_LABEL,
                         onAction = { open(recurringRoute(rec.projectId, rec.id)) },
                         icon = ZkIcons.Repeat,
+                        key = recurrenceToast(rec.id),
                     )
                 },
             )

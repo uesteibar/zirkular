@@ -500,7 +500,7 @@ fun IssueScreen(
                                         val here = replica.activeSession()?.replicaKey == commentOwner
                                         when {
                                             !commentBox.left -> toasts.show(notSent("your comment", refused, TEXT_STILL_HERE))
-                                            here -> toasts.showAction(notSent("your comment on $key", refused, TEXT_KEPT), OPEN_ISSUE) {
+                                            here -> toasts.showAction(notSent("your comment on $key", refused, TEXT_KEPT), OPEN_ISSUE, "unsent-comment:$commentOwner/$key") {
                                                 nav.issue(key)
                                             }
                                             else -> toasts.show(notSent("your comment on $key", refused, TEXT_KEPT))

@@ -141,6 +141,9 @@ private const val NEW_IN_WAITING = "New issue in Waiting"
 private const val CREATE_IN_WAITING = "Create issue"
 private const val DISCARD_DRAFT = "Discard draft"
 private const val DRAFT_DISCARDED = "Draft discarded"
+
+/** There is one draft to bring back: a newer discard takes the place of the older offer, which ends. */
+internal const val DISCARDED_DRAFT = "discarded-draft"
 private const val UNDO = "Undo"
 private val NO_LINKS = MarkdownLinks({}, {}, {}, {}, {}, {})
 
@@ -276,7 +279,13 @@ fun NewIssueSheet(
         repeatOpen = null
         error = null
         val offer = offerDiscard(gone)
-        toasts.show(DRAFT_DISCARDED, actionLabel = UNDO, onAction = offer::undo, onGone = offer::end)
+        toasts.show(
+            DRAFT_DISCARDED,
+            actionLabel = UNDO,
+            onAction = offer::undo,
+            key = DISCARDED_DRAFT,
+            onGone = offer::end,
+        )
     }
 
     // A kept file lives a day on the server, and one it no longer has refuses the whole create.
@@ -309,7 +318,7 @@ fun NewIssueSheet(
         busy = true
         error = null
         // What was discarded before this create does not come back over it.
-        if (drafts.discard?.isOpen == true) toasts.dismiss()
+        toasts.dismissKey(DISCARDED_DRAFT)
         kept.sending(replica.state.value.base, replica.state.value.view)
         val text = editor.markdown.trim()
         val repeat = draft.repeat

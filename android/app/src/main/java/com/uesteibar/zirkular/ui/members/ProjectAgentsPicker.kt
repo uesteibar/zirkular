@@ -95,7 +95,7 @@ fun ProjectAgentsPicker(
         val target = project ?: return
         if (!interactive) return
         val handle = writes.pickAllowedAgent(scope, target.id, pickId) ?: return
-        toastState.showUndo(handle.message) {
+        val withdraw = toastState.showUndo(handle.message) {
             scope.launch {
                 val undoRes = handle.undo()
                 if (undoRes is WriteResult.Refused) {
@@ -107,6 +107,7 @@ fun ProjectAgentsPicker(
             val res = handle.await()
             if (res is WriteResult.Refused) {
                 toastState.show(res.message)
+                withdraw()
             }
         }
     }

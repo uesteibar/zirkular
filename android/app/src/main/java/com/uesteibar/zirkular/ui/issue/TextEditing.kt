@@ -47,12 +47,12 @@ fun rememberTextField(
     key: DraftKey,
     stored: String?,
     by: String?,
-    onFailure: (retry: () -> Unit) -> Unit,
+    onFailure: (field: String, retry: () -> Unit) -> Unit,
 ): TextField {
     val held = remember(drafts, key) { drafts.open(key, stored.orEmpty()) }
     val failure by rememberUpdatedState(onFailure)
     DisposableEffect(held) {
-        drafts.attach(held) { failure(it) }
+        drafts.attach(held) { failure(key.toString(), it) }
         onDispose {
             // A page that goes may never hear that the caret left.
             if (held.field.focused) held.field.blur()

@@ -56,14 +56,15 @@ class WorkspaceActions(
     fun offerRestore(deleted: DeletedWorkspace) {
         if (carry.offered == deleted) return
         carry.offered = deleted
-        carry.toasts.showUndo("${deleted.name} deleted") { restore(deleted) }
+        carry.toasts.showUndo("${deleted.name} deleted", key = deletedToast(deleted.slug)) { restore(deleted) }
     }
 
     /** Opens it again, or says why the server does not bring it back. */
     fun restore(deleted: DeletedWorkspace) {
         carry.writeScope.launch {
             val refusal = arriving("${deleted.name} restored") { writes.restore(deleted.slug) }
-            if (refusal != null) carry.toasts.show(refusal)
+            // Restored by another button, its Undo has nothing left to do.
+            if (refusal != null) carry.toasts.show(refusal) else carry.toasts.dismissKey(deletedToast(deleted.slug))
         }
     }
 
@@ -93,6 +94,8 @@ class WorkspaceActions(
         carry.toasts.show(words)
         return null
     }
+
+    private fun deletedToast(slug: String) = "deleted:$slug"
 
     private fun WriteResult<*>.refusal(): String? = (this as? WriteResult.Refused)?.message
 }

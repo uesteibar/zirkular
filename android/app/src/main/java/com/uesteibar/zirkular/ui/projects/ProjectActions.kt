@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.projects
 
+import kotlinx.coroutines.async
 import com.uesteibar.zirkular.api.EpicPatch
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.ProjectPatch
@@ -162,12 +163,13 @@ class ProjectActions(
 
     /** Deletes immediately and offers a real `restoreProject` Undo write. */
     fun deleteProject(project: Project, onAfterStart: () -> Unit = {}) {
-        scope.launch {
+        val deleting = scope.async {
             val res = writes.deleteProject(project.id)
             if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
+            res !is WriteResult.Refused
         }
         onAfterStart()
-        toastState.show(
+        val withdraw = toastState.show(
             message = "${project.key} deleted",
             actionLabel = "Undo",
             icon = ZkIcons.Trash2,
@@ -178,6 +180,7 @@ class ProjectActions(
                 }
             },
         )
+        scope.launch { if (!deleting.await()) withdraw() }
     }
 
     fun createEpic(
@@ -217,11 +220,12 @@ class ProjectActions(
     /** Archives or unarchives immediately; Undo sends the opposite PATCH. */
     fun toggleEpicArchived(epic: Epic) {
         val target = !epic.archived
-        scope.launch {
+        val first = scope.async {
             val res = writes.updateEpic(epic.id, EpicPatch(archived = target))
             if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
+            res !is WriteResult.Refused
         }
-        toastState.show(
+        val withdraw = toastState.show(
             message = if (target) "Epic archived" else "Epic unarchived",
             actionLabel = "Undo",
             icon = if (target) ZkIcons.Archive else ZkIcons.ArchiveRestore,
@@ -232,16 +236,18 @@ class ProjectActions(
                 }
             },
         )
+        scope.launch { if (!first.await()) withdraw() }
     }
 
     /** Deletes immediately and offers a real `restoreEpic` Undo write. */
     fun deleteEpic(epic: Epic, onAfterStart: () -> Unit = {}) {
-        scope.launch {
+        val deleting = scope.async {
             val res = writes.deleteEpic(epic.id)
             if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
+            res !is WriteResult.Refused
         }
         onAfterStart()
-        toastState.show(
+        val withdraw = toastState.show(
             message = "Epic deleted",
             actionLabel = "Undo",
             icon = ZkIcons.Trash2,
@@ -252,5 +258,6 @@ class ProjectActions(
                 }
             },
         )
+        scope.launch { if (!deleting.await()) withdraw() }
     }
 }

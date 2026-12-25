@@ -10,6 +10,7 @@ import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.pickers.Toaster
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -48,8 +49,8 @@ class IssueActions(
     }
 
     /** The autosave could not write: the text stays in the editor, and Retry writes it again. */
-    fun saveFailed(retry: () -> Unit) {
-        toasts.showAction(SAVE_FAILED, RETRY, retry)
+    fun saveFailed(field: String, retry: () -> Unit) {
+        toasts.showAction(SAVE_FAILED, RETRY, field, retry)
     }
 
     /** Files a comment did not keep: deleted without a word, as the web does. */
@@ -71,8 +72,13 @@ class IssueActions(
 
     /** Deletes now. The Undo shows the issue at once, and goes out when the delete is in. */
     fun delete(key: String) {
-        send({ writes.deleteIssue(key) })
-        toasts.show("$key deleted") { send({ writes.restoreIssue(key) }) }
+        val deleting = scope.async {
+            val r = writes.deleteIssue(key)
+            if (r is WriteResult.Refused) toasts.show(r.message)
+            r !is WriteResult.Refused
+        }
+        val withdraw = toasts.offer("$key deleted") { send({ writes.restoreIssue(key) }) }
+        scope.launch { if (!deleting.await()) withdraw() }
     }
 
     fun unlinkPullRequest(key: String, url: String) {

@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.search
 
+import kotlinx.coroutines.async
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -309,12 +310,13 @@ fun SearchScreen(
             onConfirm = {
                 val target = deleteIssue ?: return@ZkConfirmSheet
                 confirmingDeleteKey = null
-                writeScope.launch {
+                val deleting = writeScope.async {
                     val res = writes.deleteIssue(target.key)
                     if (res is WriteResult.Refused) toastState.show(res.message, icon = ZkIcons.X)
+                    res !is WriteResult.Refused
                 }
                 onIssueDeleted()
-                toastState.show(
+                val withdraw = toastState.show(
                     message = "${target.key} deleted",
                     actionLabel = "Undo",
                     icon = ZkIcons.Trash2,
@@ -325,6 +327,7 @@ fun SearchScreen(
                         }
                     },
                 )
+                writeScope.launch { if (!deleting.await()) withdraw() }
             },
             onDismiss = { confirmingDeleteKey = null },
         )

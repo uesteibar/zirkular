@@ -118,7 +118,7 @@ private fun DeletedToast(session: StoredSession, actions: WorkspaceActions) {
     }
 }
 
-/** Says where the phone is now, or what took it there; an Undo on screen stays instead. */
+/** Says where the phone is now, or what took it there. */
 @Composable
 private fun SwitchedToast(workspace: Workspace?, carry: ShellCarry) {
     var last by remember { mutableStateOf(workspace) }
@@ -131,7 +131,7 @@ private fun SwitchedToast(workspace: Workspace?, carry: ShellCarry) {
         when {
             arrival != null -> carry.toasts.show(arrival)
             left == null || workspace == null -> Unit
-            carry.toasts.current?.actionLabel == null -> carry.toasts.show("Switched to ${workspace.name}")
+            else -> carry.toasts.show("Switched to ${workspace.name}")
         }
     }
 }

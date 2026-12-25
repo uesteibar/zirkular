@@ -8,15 +8,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+/** Names the message that offers to open a new recurring issue: it goes with the recurrence. */
+fun recurrenceToast(id: String) = "recurrence:$id"
+
 /** Deletes a recurring issue at once and offers Undo; a refusal of either says why. Its copies stay. */
 fun deleteRecurringIssue(writes: ReplicaWrites, scope: CoroutineScope, toaster: Toaster, id: String, message: String? = null) {
     val handle = writes.deleteRecurrence(scope, id) ?: return
+    toaster.dismiss(recurrenceToast(id))
     offerUndo(handle, message ?: handle.message, scope, toaster)
 }
 
 /** Says a write that ran at once, with Undo; a refusal of the write or of its Undo shows instead. */
 fun offerUndo(handle: UndoableWrite<*>, message: String, scope: CoroutineScope, toaster: Toaster) {
-    toaster.show(message) {
+    val withdraw = toaster.offer(message) {
         scope.launch {
             val undone = handle.undo()
             if (undone is WriteResult.Refused) toaster.show(undone.message)
@@ -24,7 +28,10 @@ fun offerUndo(handle: UndoableWrite<*>, message: String, scope: CoroutineScope, 
     }
     scope.launch {
         val sent = handle.await()
-        if (sent is WriteResult.Refused) toaster.show(sent.message)
+        if (sent is WriteResult.Refused) {
+            toaster.show(sent.message)
+            withdraw()
+        }
     }
 }
 

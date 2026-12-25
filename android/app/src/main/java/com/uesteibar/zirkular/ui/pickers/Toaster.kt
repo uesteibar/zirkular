@@ -10,17 +10,37 @@ import com.uesteibar.zirkular.ui.components.ZkToastState
 interface Toaster {
     fun show(message: String, undo: (() -> Unit)? = null)
 
-    /** A message with an action of its own, named [label] (a failed save offers "Retry"). */
-    fun showAction(message: String, label: String, action: () -> Unit) = show(message, action)
+    /** A message with Undo, for a change not confirmed yet: returns what takes it away if the change fails. */
+    fun offer(message: String, undo: () -> Unit): () -> Unit {
+        show(message, undo)
+        return {}
+    }
+
+    /** Takes away the message named [key]. */
+    fun dismiss(key: String) {}
+
+    /**
+     * A message with an action of its own, named [label] (a failed save offers "Retry"). A newer one with the same
+     * [key] takes its place.
+     */
+    fun showAction(message: String, label: String, key: String? = null, action: () -> Unit) = show(message, action)
 }
 
 /** Equal for the same toasts, so what a screen remembers with it survives a redraw. */
 fun ZkToastState.asToaster(): Toaster = ToastStateToaster(this)
 
 private data class ToastStateToaster(private val toasts: ZkToastState) : Toaster {
-    override fun show(message: String, undo: (() -> Unit)?) =
-        if (undo != null) toasts.showUndo(message, undo) else toasts.show(message)
+    override fun show(message: String, undo: (() -> Unit)?) {
+        if (undo != null) toasts.showUndo(message, onUndo = undo) else toasts.show(message)
+    }
 
-    override fun showAction(message: String, label: String, action: () -> Unit) =
-        toasts.show(message, actionLabel = label, onAction = action)
+    override fun dismiss(key: String) {
+        toasts.dismissKey(key)
+    }
+
+    override fun offer(message: String, undo: () -> Unit) = toasts.showUndo(message, onUndo = undo)
+
+    override fun showAction(message: String, label: String, key: String?, action: () -> Unit) {
+        toasts.show(message, actionLabel = label, onAction = action, key = key)
+    }
 }

@@ -7,6 +7,7 @@ import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.pickers.Toaster
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /**
@@ -49,8 +50,13 @@ class CtxMenuActions(
      * and offers an Undo toast that sends a real `restoreIssue` write, which goes out when the delete is in.
      */
     fun deleteFromList(key: String) {
-        send { deleteIssue(key) }
-        toasts.show("$key deleted") { send { restoreIssue(key) } }
+        val deleting = scope.async {
+            val r = deleteIssue(key)
+            if (r is WriteResult.Refused) toasts.show(r.message)
+            r !is WriteResult.Refused
+        }
+        val withdraw = toasts.offer("$key deleted") { send { restoreIssue(key) } }
+        scope.launch { if (!deleting.await()) withdraw() }
     }
 
     private fun send(write: suspend () -> WriteResult<*>) {

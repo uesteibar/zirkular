@@ -231,7 +231,7 @@ private fun RecurringBody(
         val known = read ?: return@produceState
         value = runCatching { loadUpcoming(rec, known.progress(), today) { from, to -> reads.occurrences(from, to, rec.projectId) } }.getOrNull()
     }
-    val onFailure: (() -> Unit) -> Unit = { retry -> toaster.showAction(SAVE_FAILED, RETRY, retry) }
+    val onFailure: (String, () -> Unit) -> Unit = { field, retry -> toaster.showAction(SAVE_FAILED, RETRY, field, retry) }
     fun draftKey(part: TextPart) = DraftKey(replicaKey ?: ReplicaKey("", ""), TextTarget.Recurrence, id, part)
     val titleField = rememberTextField(drafts, draftKey(TextPart.Title), rec.template.title, null, onFailure)
     val title = remember(titleField) { TitleEditor(titleField) }
