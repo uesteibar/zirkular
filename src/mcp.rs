@@ -512,7 +512,8 @@ struct UpdateIssueArgs {
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     /// backlog, todo, in_progress, waiting, in_review, done or canceled. `waiting` means blocked by
-    /// something that is not you and needs `note`; `in_review` is for something a human must check.
+    /// something that is not you and needs `note` (none to undo your own move out of it in the last
+    /// ten minutes); `in_review` is for something a human must check.
     /// When the wait ends and you work again, move it back to `in_progress` first.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
@@ -647,11 +648,12 @@ struct MoveIssueArgs {
     #[schemars(description = WORKSPACE_FIELD)]
     workspace: Option<String>,
     /// The status to move to: backlog, todo, in_progress, waiting, in_review, done or canceled.
-    /// Leave out to only reorder inside the current one. `waiting` needs `note`. When the answer or
-    /// event you waited for arrives and you work again, move to `in_progress` first.
+    /// Leave out to only reorder inside the current one. `waiting` needs `note`, except to undo your
+    /// own move out of it in the last ten minutes. When the answer or event you waited for arrives
+    /// and you work again, move to `in_progress` first.
     status: Option<String>,
-    /// Required with `status: "waiting"`, refused otherwise: what you wait for, and from whom (for
-    /// example "the staging deploy, from ops"). Posted as a comment by you.
+    /// Required with `status: "waiting"` (but see `status`), refused otherwise: what you wait for,
+    /// and from whom (for example "the staging deploy, from ops"). Posted as a comment by you.
     note: Option<String>,
     /// Put the issue right above this issue (key), which must be in the target status.
     before: Option<String>,
@@ -1231,7 +1233,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Move an issue to another `project` (its own field, alone), or to another status and/or place: above `before` or below `after`. A status change alone puts it first. `waiting` (blocked by something not you) needs `note`: what for, and from whom.",
+        description = "Move an issue to another `project` (alone), or to a status and/or place: above `before` or below `after`. A status change alone puts it first. `waiting` (blocked by something not you) needs `note` (what for, from whom), unless undoing your move out.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

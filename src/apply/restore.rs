@@ -21,7 +21,7 @@ use crate::model::{
 use crate::rank;
 use crate::store::Tx;
 
-/// How long a delete or an answer can be undone.
+/// How long a delete, an answer or a move out of Waiting can be undone.
 pub const RESTORE_WINDOW_MS: i64 = 10 * 60 * 1000;
 
 /// The delete a restore would undo: the last delete or restore (`kinds`) of

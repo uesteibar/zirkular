@@ -1,6 +1,7 @@
 //! Commands for projects, epics, labels, issues and comments.
 
 use super::claims::release_on_close;
+use super::restore::RESTORE_WINDOW_MS;
 use super::{changed, required, Decision, Who};
 use super::{issue_files, links};
 use crate::error::{Error, Result};
@@ -587,7 +588,8 @@ fn check_ownership(tx: &mut dyn Tx, who: &Who, issue: &Issue, to: Status) -> Res
 /// The comment that rides with a status change. A move into Waiting says what
 /// it waits for and from whom, and that text is posted as a comment by the
 /// mover in the same decision. A note with any other change is refused, so the
-/// comment exists iff the issue really moved into Waiting.
+/// comment exists iff the issue really moved into Waiting. Only a move that
+/// puts back what the mover just took out of Waiting goes without one.
 fn note_event(
     tx: &mut dyn Tx,
     who: &Who,
@@ -603,10 +605,28 @@ fn note_event(
             let body = text_field(note, "note")?;
             comment_event(tx, who, now, &issue.id(), body, vec![], None).map(Some)
         }
+        (true, None) if took_out_of_waiting(tx, who, now, &issue.id())? => Ok(None),
         (true, None) => Err(Error::Invalid(NOTE_REQUIRED.into())),
         (false, Some(_)) => Err(Error::Invalid(NOTE_REFUSED.into())),
         (false, None) => Ok(None),
     }
+}
+
+/// Whether the last change of the issue's status was `who`'s, took it out of
+/// Waiting and is recent enough to undo (law 22).
+fn took_out_of_waiting(tx: &mut dyn Tx, who: &Who, now: i64, id: &IssueId) -> Result<bool> {
+    for event in tx.events_of_issue(id)?.into_iter().rev() {
+        if event.kind != events::ISSUE_UPDATED {
+            continue;
+        }
+        let update: IssueUpdated = serde_json::from_value(event.payload)?;
+        if let Some(status) = update.status {
+            return Ok(status.from == Status::Waiting
+                && event.actor == who.id
+                && now - event.at <= RESTORE_WINDOW_MS);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn update_issue(
@@ -1565,8 +1585,11 @@ mod tests {
 
     // ---- issues, ranks and comments ----
 
-    use crate::events::{COMMENT_CREATED, ISSUE_CREATED, ISSUE_RANKED, ISSUE_UPDATED};
-    use crate::model::{Complexity, IssueDraft, IssuePatch, Status};
+    use super::NOTE_REQUIRED;
+    use crate::events::{
+        COMMENT_CREATED, ISSUE_CREATED, ISSUE_RANKED, ISSUE_UNLINKED, ISSUE_UPDATED,
+    };
+    use crate::model::{Complexity, IssueDraft, IssuePatch, LinkRef, Relation, Status};
     use crate::store::IssueFilter;
 
     /// A store with one project, an agent and a human, plus helpers.
@@ -2008,6 +2031,231 @@ mod tests {
             .unwrap_err();
         assert_eq!(error, "owned");
         assert!(crate::relations::is_open(Status::Waiting));
+    }
+
+    /// `command` as `actor` with the server clock at `now`.
+    fn run_at(
+        w: &World,
+        actor: &Actor,
+        command: Command,
+        now: i64,
+    ) -> crate::error::Result<Vec<Event>> {
+        w.store
+            .transact(&mut |tx| crate::apply::apply_in(tx, actor, &command, now))
+    }
+
+    fn set_status(w: &World, actor: &Actor, key: &str, status: Status, now: i64) {
+        let command = Command::MoveIssue {
+            key: key.into(),
+            status: Some(status),
+            before: None,
+            after: None,
+            note: None,
+        };
+        run_at(w, actor, command, now).unwrap();
+    }
+
+    /// A move into Waiting without a note, with the server clock at `now`.
+    fn put_back(
+        w: &World,
+        actor: &Actor,
+        key: &str,
+        by_update: bool,
+        now: i64,
+    ) -> crate::error::Result<Vec<Event>> {
+        let command = if by_update {
+            Command::UpdateIssue {
+                key: key.into(),
+                patch: IssuePatch {
+                    status: Some(Status::Waiting),
+                    ..IssuePatch::default()
+                },
+            }
+        } else {
+            Command::MoveIssue {
+                key: key.into(),
+                status: Some(Status::Waiting),
+                before: None,
+                after: None,
+                note: None,
+            }
+        };
+        run_at(w, actor, command, now)
+    }
+
+    const TAKEN_OUT: i64 = 5_000_000;
+    const TEN_MINUTES: i64 = 10 * 60 * 1000;
+
+    fn assert_still_needs_the_note(
+        w: &World,
+        key: &str,
+        result: crate::error::Result<Vec<Event>>,
+        status: Status,
+    ) {
+        let error = result.unwrap_err();
+        assert_eq!(
+            (error.code(), error.message().as_str()),
+            ("invalid", NOTE_REQUIRED)
+        );
+        let id = w.store.id_of(key);
+        assert_eq!(w.store.issue(&id).unwrap().unwrap().status, status);
+        assert!(w.store.comments(&id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn whoever_took_an_issue_out_of_waiting_puts_it_back_within_ten_minutes_without_a_note() {
+        for by_update in [false, true] {
+            let w = World::new();
+            for (actor, to) in [(&w.agent, Status::Done), (&w.human, Status::InProgress)] {
+                let key = w.create("Blocked", Status::Waiting);
+                set_status(&w, actor, &key, to, TAKEN_OUT);
+
+                let events = put_back(&w, actor, &key, by_update, TAKEN_OUT + TEN_MINUTES).unwrap();
+
+                let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+                assert_eq!(kinds, [ISSUE_UPDATED, ISSUE_RANKED]);
+                let id = w.store.id_of(&key);
+                assert_eq!(w.store.issue(&id).unwrap().unwrap().status, Status::Waiting);
+                assert!(w.store.comments(&id).unwrap().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_note_sent_when_putting_an_issue_back_is_posted() {
+        let w = World::new();
+        let key = w.create("Blocked", Status::Waiting);
+        set_status(&w, &w.agent, &key, Status::Done, TAKEN_OUT);
+        let command = Command::MoveIssue {
+            key: key.clone(),
+            status: Some(Status::Waiting),
+            before: None,
+            after: None,
+            note: Some("still the deploy".into()),
+        };
+        run_at(&w, &w.agent, command, TAKEN_OUT + 1).unwrap();
+        let comments = w.store.comments(&w.store.id_of(&key)).unwrap();
+        assert_eq!(comments[0].body, "still the deploy");
+    }
+
+    #[test]
+    fn another_member_or_a_late_one_needs_the_note_to_put_an_issue_back() {
+        for by_update in [false, true] {
+            let w = World::new();
+            let key = w.create("Blocked", Status::Waiting);
+            set_status(&w, &w.agent, &key, Status::Done, TAKEN_OUT);
+
+            let another = put_back(&w, &w.human, &key, by_update, TAKEN_OUT + 1);
+            assert_still_needs_the_note(&w, &key, another, Status::Done);
+
+            let late = put_back(&w, &w.agent, &key, by_update, TAKEN_OUT + TEN_MINUTES + 1);
+            assert_still_needs_the_note(&w, &key, late, Status::Done);
+        }
+    }
+
+    #[test]
+    fn a_later_status_change_ends_the_way_back_into_waiting() {
+        for by_update in [false, true] {
+            // The mover's own next change, then somebody else's.
+            let w = World::new();
+            for next in [&w.agent, &w.human] {
+                let key = w.create("Blocked", Status::Waiting);
+                set_status(&w, &w.agent, &key, Status::InProgress, TAKEN_OUT);
+                set_status(&w, next, &key, Status::Done, TAKEN_OUT + 1);
+
+                let result = put_back(&w, &w.agent, &key, by_update, TAKEN_OUT + 2);
+                assert_still_needs_the_note(&w, &key, result, Status::Done);
+            }
+        }
+    }
+
+    #[test]
+    fn an_issue_that_never_waited_needs_the_note() {
+        for by_update in [false, true] {
+            let w = World::new();
+            let key = w.create("Busy", Status::InProgress);
+            set_status(&w, &w.agent, &key, Status::Done, TAKEN_OUT);
+            let result = put_back(&w, &w.agent, &key, by_update, TAKEN_OUT + 1);
+            assert_still_needs_the_note(&w, &key, result, Status::Done);
+        }
+    }
+
+    #[test]
+    fn a_sub_issue_closed_with_its_parent_is_put_back_the_same_way() {
+        let w = World::new();
+        let parent = w.create("Parent", Status::Waiting);
+        let sub = w.create("Sub", Status::Waiting);
+        w.update(
+            &sub,
+            IssuePatch {
+                add_links: vec![LinkRef {
+                    relation: Relation::Parent,
+                    key: parent.clone(),
+                }],
+                ..IssuePatch::default()
+            },
+        )
+        .unwrap();
+        let close = Command::UpdateIssue {
+            key: parent.clone(),
+            patch: IssuePatch {
+                status: Some(Status::Done),
+                close_sub_issues: true,
+                ..IssuePatch::default()
+            },
+        };
+        run_at(&w, &w.agent, close, TAKEN_OUT).unwrap();
+
+        for key in [&parent, &sub] {
+            put_back(&w, &w.agent, key, true, TAKEN_OUT + 1).unwrap();
+            let id = w.store.id_of(key);
+            assert_eq!(w.store.issue(&id).unwrap().unwrap().status, Status::Waiting);
+            assert!(w.store.comments(&id).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn putting_an_issue_back_into_waiting_takes_the_links_in_the_same_patch() {
+        let w = World::new();
+        let key = w.create("Copy", Status::Waiting);
+        let original = w.create("Original", Status::Todo);
+        let link = || {
+            vec![LinkRef {
+                relation: Relation::DuplicateOf,
+                key: original.clone(),
+            }]
+        };
+        let mark = Command::UpdateIssue {
+            key: key.clone(),
+            patch: IssuePatch {
+                add_links: link(),
+                ..IssuePatch::default()
+            },
+        };
+        run_at(&w, &w.human, mark, TAKEN_OUT).unwrap();
+
+        let unmark = Command::UpdateIssue {
+            key: key.clone(),
+            patch: IssuePatch {
+                status: Some(Status::Waiting),
+                remove_links: link(),
+                ..IssuePatch::default()
+            },
+        };
+        let events = run_at(&w, &w.human, unmark, TAKEN_OUT + 1).unwrap();
+
+        assert!(events.iter().any(|e| e.kind == ISSUE_UNLINKED));
+        let id = w.store.id_of(&key);
+        assert_eq!(w.store.issue(&id).unwrap().unwrap().status, Status::Waiting);
+    }
+
+    #[test]
+    fn putting_an_agents_issue_back_into_waiting_is_still_owned() {
+        let w = World::new();
+        let key = agent_issue(&w, Status::Waiting);
+        set_status(&w, &w.human, &key, Status::Backlog, TAKEN_OUT);
+        let error = put_back(&w, &w.human, &key, false, TAKEN_OUT + 1).unwrap_err();
+        assert_eq!(error.code(), "owned");
     }
 
     #[test]

@@ -174,7 +174,11 @@ same and have no property test.
     comment by the mover in the same decision (`issue.updated` and
     `comment.created`, no other event kind). A move into Waiting without a
     note, and a note with any other change, are refused whole and leave no
-    comment (law 3). Leaving Waiting and reordering inside it carry none.
+    comment (law 3). One move into Waiting goes without a note and writes no
+    comment: when the last change of the issue's status left Waiting, was made
+    by the same member and is at most ten minutes old by the server clock, so
+    that an Undo can put it back. Leaving Waiting and reordering inside it
+    carry none.
     Who may move the issue is law 13, for a human and an agent alike.
 
 23. **Replies.** A comment may answer one earlier comment of its own issue
