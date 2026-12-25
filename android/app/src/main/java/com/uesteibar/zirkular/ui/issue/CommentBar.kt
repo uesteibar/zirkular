@@ -24,6 +24,7 @@ import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.toastsStayAbove
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.RichEditor
 import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
@@ -58,7 +59,7 @@ fun CommentBar(
 ) {
     val c = Zk.colors
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).toastsStayAbove(),
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

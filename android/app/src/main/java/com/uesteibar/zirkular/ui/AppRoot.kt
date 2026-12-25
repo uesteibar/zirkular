@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -19,6 +20,7 @@ import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.session.SessionState
 import com.uesteibar.zirkular.session.StoredSession
+import com.uesteibar.zirkular.ui.components.LocalToastFloors
 import com.uesteibar.zirkular.ui.components.ZkOverlayHost
 import com.uesteibar.zirkular.ui.connect.ConnectScreen
 import com.uesteibar.zirkular.ui.shell.PairLinkSheet
@@ -76,31 +78,34 @@ fun AppRoot(app: ZirkularApp) {
                                 onSignOut = { app.scope.launch { app.sessions.signOut() } },
                             )
                         } else if (replicaKey == s.session.replicaKey) key(workspace.id) {
-                            Shell(
-                                session = s.session,
-                                carry = carry,
-                                waiting = app.waiting.state,
-                                onOpenWorkspace = { slug -> app.scope.launch { app.sessions.openWorkspace(slug) } },
-                                replica = app.replica,
-                                // Bound here: a toast of these pages outlives a switch, and its Undo stays in this workspace.
-                                writes = remember { app.writes.here() },
-                                drafts = app.drafts,
-                                workspaceActions = actions,
-                                api = app.sessions.api,
-                                pulse = app.pulse,
-                                savedScopes = app.savedScopes,
-                                onPersistScope = app::persistScope,
-                                savedLayouts = app.savedLayouts,
-                                onPersistLayout = app::persistLayout,
-                                savedShowSubIssues = app.savedShowSubIssues,
-                                onPersistShowSubIssues = app::persistShowSubIssues,
-                                onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
-                                onSignOut = { app.scope.launch { app.sessions.signOut() } },
-                                // The shell of the workspace being left must not take a link into the next one.
-                                openLink = pageLink?.takeIf { it.workspace == null || it.workspace == s.session.workspace?.slug },
-                                onLinkOpened = app.links::taken,
-                                notices = app.notices,
-                            )
+                            // Its bars at the foot say where they start, so messages stay above them.
+                            CompositionLocalProvider(LocalToastFloors provides carry.toasts.floors) {
+                                Shell(
+                                    session = s.session,
+                                    carry = carry,
+                                    waiting = app.waiting.state,
+                                    onOpenWorkspace = { slug -> app.scope.launch { app.sessions.openWorkspace(slug) } },
+                                    replica = app.replica,
+                                    // Bound here: a toast of these pages outlives a switch, and its Undo stays in this workspace.
+                                    writes = remember { app.writes.here() },
+                                    drafts = app.drafts,
+                                    workspaceActions = actions,
+                                    api = app.sessions.api,
+                                    pulse = app.pulse,
+                                    savedScopes = app.savedScopes,
+                                    onPersistScope = app::persistScope,
+                                    savedLayouts = app.savedLayouts,
+                                    onPersistLayout = app::persistLayout,
+                                    savedShowSubIssues = app.savedShowSubIssues,
+                                    onPersistShowSubIssues = app::persistShowSubIssues,
+                                    onRefreshSession = { app.scope.launch { app.sessions.refresh() } },
+                                    onSignOut = { app.scope.launch { app.sessions.signOut() } },
+                                    // The shell of the workspace being left must not take a link into the next one.
+                                    openLink = pageLink?.takeIf { it.workspace == null || it.workspace == s.session.workspace?.slug },
+                                    onLinkOpened = app.links::taken,
+                                    notices = app.notices,
+                                )
+                            }
                         }
                     }
                     PairLinkSheet(links)

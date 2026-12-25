@@ -75,6 +75,7 @@ import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.toastsStayAbove
 import com.uesteibar.zirkular.ui.files.PictureState
 import com.uesteibar.zirkular.ui.files.rememberPicture
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
@@ -1519,6 +1520,7 @@ fun RequestFloatingActionBar(
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 12.dp)
+            .toastsStayAbove()
             .heightIn(min = 60.dp)
             .zkFloating(shape, lift = 0.7f)
             .padding(

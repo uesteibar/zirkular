@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -35,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +50,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -58,11 +63,13 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -105,6 +112,8 @@ data class ZkToastData(
  */
 @Stable
 class ZkToastState(private val clock: CoroutineScope) {
+    /** The bars the stack stays above, see [toastsStayAbove]. */
+    internal val floors = ZkToastFloors()
     private var nextId = 0L
     private val timers = mutableMapOf<Long, Job>()
     private val holds = mutableSetOf<ZkToastHold>()
@@ -252,18 +261,26 @@ fun ZkToastHost(
         }
     }
 
+    var foot by remember { mutableFloatStateOf(0f) }
+    val gap = with(LocalDensity.current) { TOAST_BAR_GAP.toPx() }
+
     Box(
         modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 20.dp)
-            .padding(bottom = bottomPadding),
+            .padding(bottom = bottomPadding)
+            .onGloballyPositioned { foot = it.positionInWindow().y + it.size.height },
         contentAlignment = Alignment.BottomCenter,
     ) {
         if (isOverlay || state.overlayHosts == 0) {
             DisposableEffect(state) { onDispose { state.hold(ZkToastHold.Focus, false) } }
             Column(
-                Modifier.onFocusChanged { state.hold(ZkToastHold.Focus, it.hasFocus) },
+                // A comment box or a bar of actions can reach the foot, above all with the keyboard up.
+                Modifier.offset {
+                    val lift = if (isOverlay) 0f else toastLift(foot, state.floors.tops.values, gap)
+                    IntOffset(0, -lift.roundToInt())
+                }.onFocusChanged { state.hold(ZkToastHold.Focus, it.hasFocus) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 state.toasts.asReversed().forEach { data -> key(data.id) { ZkToastItem(state, data) } }
@@ -425,6 +442,7 @@ private const val TOAST_ACTION_MS = 5_000L
 
 /** One fade, and one move of the messages above. */
 internal const val TOAST_MOVE_MS = 220L
+private val TOAST_BAR_GAP = 8.dp
 private const val TOAST_MAX_SHOWN = 3
 private val TOAST_GAP = 8.dp
 private const val TOAST_FLING_VELOCITY = 1_000f
