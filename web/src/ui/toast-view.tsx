@@ -1,4 +1,4 @@
-import { dismissToast, useToast } from './toast'
+import { pressToast, useToast } from './toast'
 import { Icon } from './icons'
 
 export function ToastView() {
@@ -10,11 +10,7 @@ export function ToastView() {
       <span>{toast.message}</span>
       {toast.undo && (
         <button
-          onClick={() => {
-            const undo = toast.undo
-            dismissToast(toast.id)
-            undo?.()
-          }}
+          onClick={() => pressToast(toast)}
         >
           {!toast.actionLabel && <Icon name="undo-2" size="sm" />}
           {toast.actionLabel ?? 'Undo'}
