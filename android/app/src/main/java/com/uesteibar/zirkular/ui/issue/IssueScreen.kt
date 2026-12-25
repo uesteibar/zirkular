@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.issue
 
+import androidx.compose.runtime.DisposableEffect
 import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -181,6 +182,15 @@ fun IssueScreen(
     }
     val commentOwner = session?.replicaKey ?: NO_REPLICA
     val commentBox = rememberCommentBox(commentOwner, key, kept, writeScope)
+    LaunchedEffect(commentBox) { commentBox.takeOff(writes.here().goneFiles(commentBox.held)) }
+    DisposableEffect(commentBox) {
+        val pinned = writes.here()
+        onDispose {
+            // One a comment has by now is not the draft's to delete.
+            val posted = replica.state.value.view.files
+            commentBox.takeLoose().filter { posted[it]?.commentId == null }.forEach { id -> writeScope.launch { pinned.removeFile(id) } }
+        }
+    }
     val held = commentBox.hidden
     val ctx = IssueContext(key, r, me, now, session?.credentials, state.writeRefusedReason, issueNav, held)
     val issue = r.issues[key]
@@ -425,6 +435,20 @@ fun IssueScreen(
                         exit = fadeOut(tween(COMMENT_BAR_EXIT_MS)) + slideOutVertically(tween(COMMENT_BAR_EXIT_MS)) { it / 2 },
                     ) {
                         val bg = Zk.colors.bg
+                        Column(
+                            Modifier
+                                .background(Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.92f), bg)))
+                                .padding(bottom = navigationBarPadding()),
+                        ) {
+                        commentBox.note?.let {
+                            ZkText(
+                                it,
+                                Modifier.fillMaxWidth().background(bg).padding(horizontal = ZkDimens.page, vertical = 6.dp),
+                                style = Zk.type.secondary,
+                                color = Zk.colors.t2,
+                                maxLines = 4,
+                            )
+                        }
                         CommentBar(
                             editor = commentEditor,
                             replica = r,
@@ -463,10 +487,8 @@ fun IssueScreen(
                                     if (!commentBox.sending) kept.sendingComments.remove(commentOwner to key, commentBox)
                                 }
                             },
-                            modifier = Modifier
-                                .background(Brush.verticalGradient(listOf(bg.copy(alpha = 0f), bg.copy(alpha = 0.92f), bg)))
-                                .padding(bottom = navigationBarPadding()),
                         )
+                        }
                     }
                 }
                 EditorBar(

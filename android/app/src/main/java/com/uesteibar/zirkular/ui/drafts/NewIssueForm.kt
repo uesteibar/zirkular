@@ -138,6 +138,10 @@ class NewIssueForm(
     var isClosed = false
         private set
 
+    /** What was taken off the draft since Create or a discard. */
+    var note by mutableStateOf<String?>(null)
+        private set
+
     /** Restored from a state saved before it was created: the sheet has nothing left to do. */
     var alreadyCreated = false
         private set
@@ -195,6 +199,7 @@ class NewIssueForm(
     private fun reset() {
         // A picture still going up was for the draft that goes.
         editor.uploads.clear()
+        note = null
         take(SavedNewIssue(newDraftId(), opening.start, "", "", emptyList(), emptyList(), emptyList()))
         note = ""
         old = false
@@ -257,6 +262,7 @@ class NewIssueForm(
                 r.issues.values.filter { it.projectId == project && it.title == title }.map { it.key }
             }
         }.distinct()
+        note = null
         creating = Creating(recurring, project, title, had)
         found = null
         touched = true
@@ -320,15 +326,16 @@ class NewIssueForm(
         keep()
     }
 
-    /** Files the server has no more come off the draft and out of its text. Returns their names. */
-    fun takeOff(ids: Set<String>): List<String> {
-        val names = ids.map { editor.uploaded[it]?.name ?: it }
-        pending.removeAll { it.id in ids }
-        ids.forEach(editor.uploaded::remove)
-        editor.load(withoutFiles(editor.markdown, ids))
+    /** Files the server has no more come off the draft and out of its text. */
+    fun takeOff(ids: Set<String>) {
+        val mine = pending.map { it.id }.filter { it in ids }.toSet()
+        if (mine.isEmpty()) return
+        note = goneNote(mine.map { editor.uploaded[it]?.name ?: it })
+        pending.removeAll { it.id in mine }
+        mine.forEach(editor.uploaded::remove)
+        editor.load(withoutFiles(editor.markdown, mine))
         touched = true
         keep()
-        return names
     }
 }
 

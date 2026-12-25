@@ -197,6 +197,18 @@ class ZirkularApiTest {
     }
 
     @Test
+    fun `a file is gone only when the server says it is not there`() = runTest {
+        val credentials = Credentials(base, "zkd_secret", workspace = "acme")
+        listOf(200 to false, 404 to true, 403 to false, 500 to false).forEach { (code, gone) ->
+            reply(code)
+            assertEquals("$code", gone, api.fileGone(credentials, "a_1f"))
+            val asked = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) { "no request was made" }
+            assertEquals("HEAD", asked.method)
+            assertEquals("/api/files/a_1f/file?workspace=acme", asked.url.encodedPath + "?" + asked.url.encodedQuery)
+        }
+    }
+
+    @Test
     fun `signing out revokes this device`() = runTest {
         reply(204)
 

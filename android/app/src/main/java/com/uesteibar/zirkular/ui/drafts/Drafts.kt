@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
+import com.uesteibar.zirkular.replica.referencedFileIds
+import com.uesteibar.zirkular.replica.withoutFiles
 import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.WriteResult
@@ -94,6 +96,30 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
     private var carried = emptyList<String>()
 
     val sending: Boolean get() = going.isNotEmpty()
+    /** What was taken off the draft since it was last sent. */
+    var note by mutableStateOf<String?>(null)
+        private set
+
+    /** Pictures the server has no more come off the draft and out of its text. */
+    fun takeOff(ids: Set<String>) {
+        val mine = held.filter { it in ids }.toSet()
+        if (mine.isEmpty()) return
+        note = goneNote(mine.map { editor.uploaded[it]?.name ?: it })
+        held = held - mine
+        mine.forEach(editor.uploaded::remove)
+        editor.load(withoutFiles(editor.markdown, mine))
+        keep()
+    }
+
+    /** The box is being left: pictures put in and taken out of the text again are given up. Returns them. */
+    fun takeLoose(): List<String> {
+        val loose = (held - referencedFileIds(editor.markdown)).toList()
+        if (loose.isEmpty()) return loose
+        held = held - loose.toSet()
+        loose.forEach(editor.uploaded::remove)
+        keep()
+        return loose
+    }
 
     init {
         restore(slot.read())
@@ -116,6 +142,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
         editor.uploaded.clear()
         held = emptySet()
         reply = null
+        note = null
         keep()
         return out
     }
@@ -225,3 +252,9 @@ const val TEXT_STILL_HERE = "Your text is still here"
 const val TEXT_KEPT = "Your text is kept"
 const val ANSWER_STILL_HERE = "Your answer is still here"
 const val ANSWER_KEPT = "Your answer is kept"
+
+/** What is said of files a draft had and the server has no more. */
+fun goneNote(names: List<String>): String {
+    val (are, they) = if (names.size == 1) "is" to "it was" else "are" to "they were"
+    return "${names.joinToString()} $are no longer on the server, so $they taken off. Your text is kept."
+}

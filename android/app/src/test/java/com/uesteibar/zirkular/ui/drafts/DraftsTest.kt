@@ -70,6 +70,52 @@ class DraftsTest {
         assertEquals(FILE, again.editor.uploaded[FILE.id])
     }
 
+    private val picture = IssueFile("a_1f", "ACME-1", null, "acme.png", 3, "image/png", "sha", "m1", 1)
+    private val other = picture.copy(id = "a_2e", name = "plan.png")
+
+    private fun withPictures() = box().apply {
+        editor.load("Look ![acme.png](/api/files/a_1f/acme.png) here ![plan.png](/api/files/a_2e/plan.png)")
+        listOf(picture, other).forEach { editor.uploaded[it.id] = it }
+        held = setOf(picture.id, other.id)
+        keep()
+    }
+
+    @Test
+    fun `a gone picture is taken out of a comment, which keeps its text and says so`() {
+        val box = withPictures()
+        box.takeOff(setOf(picture.id, "a_9"))
+        assertEquals("Look  here ![plan.png](/api/files/a_2e/plan.png)", box.editor.markdown)
+        assertEquals(setOf(other.id), box.held)
+        assertEquals("acme.png is no longer on the server, so it was taken off. Your text is kept.", box.note)
+        assertEquals(setOf(other.id), box().held)
+        box.sending()
+        assertNull(box.note)
+    }
+
+    @Test
+    fun `leaving a comment gives up the pictures its text no longer shows`() {
+        val box = withPictures()
+        box.editor.load("Look ![plan.png](/api/files/a_2e/plan.png)")
+        assertEquals(listOf(picture.id), box.takeLoose())
+        assertEquals(setOf(other.id), box().held)
+        assertEquals(emptyList<String>(), box.takeLoose())
+    }
+
+    @Test
+    fun `a comment on its way keeps its pictures`() {
+        val box = withPictures()
+        box.sending()
+        assertEquals(emptyList<String>(), box.takeLoose())
+    }
+
+    @Test
+    fun `two files gone are named together`() {
+        assertEquals(
+            "a.png, b.png are no longer on the server, so they were taken off. Your text is kept.",
+            goneNote(listOf("a.png", "b.png")),
+        )
+    }
+
     private fun CommentBox.send(text: String): SavedComment {
         editor.load(text)
         return sending()

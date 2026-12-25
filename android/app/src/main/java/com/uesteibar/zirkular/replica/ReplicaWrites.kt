@@ -638,6 +638,12 @@ class ReplicaWrites private constructor(
             WrittenOutcome(uploaded.file, uploaded.events, showsEvents = true)
         }
 
+    /** Which of [ids] the server has no more. Ask writes made [here], or another workspace's answer counts. */
+    suspend fun goneFiles(ids: Collection<String>): Set<String> {
+        val creds = store.credentials(at) ?: return emptySet()
+        return ids.filterTo(mutableSetOf()) { api.fileGone(creds, it) }
+    }
+
     suspend fun removeFile(id: String): WriteResult<Unit> {
         val file = view().files[id]
         fun event(kind: String) = listOfNotNull(file?.let { restored(kind, it.issueKey, IssueFile.serializer(), it) })

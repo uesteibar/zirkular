@@ -289,7 +289,8 @@ class NewIssueDraftsTest {
     fun `a file the server has no more is taken off, out of the text too, and named`() {
         val form = typed()
         form.editor.load("Before\n\n$SHOT_TEXT after")
-        assertEquals(listOf("shot.png"), form.takeOff(setOf(SHOT.id)))
+        form.takeOff(setOf(SHOT.id, "a_9"))
+        assertEquals(goneNote(listOf("shot.png")), form.note)
         assertEquals("Before\n\nSee  after", form.editor.markdown)
         assertEquals(emptyList<PendingFile>(), form.pending.toList())
         assertEquals("Before\n\nSee  after", open().editor.markdown)

@@ -235,6 +235,16 @@ class ZirkularApi(
         signedIn(credentials, Request.Builder().url("${credentials.server}/api/files/${pathPart(id)}").delete())
     }
 
+    /** True only when the server says it has no such file: any other answer, or none, is not that. */
+    suspend fun fileGone(credentials: Credentials, id: String): Boolean = try {
+        signedIn(credentials, Request.Builder().url("${credentials.server}/api/files/${pathPart(id)}/file").head())
+        false
+    } catch (e: ApiException) {
+        e.status == 404
+    } catch (e: IOException) {
+        false
+    }
+
     suspend fun restoreFile(credentials: Credentials, id: String): UploadedFile =
         postEmptySignedIn(credentials, "/api/files/${pathPart(id)}/restore", UploadedFile.serializer())
 

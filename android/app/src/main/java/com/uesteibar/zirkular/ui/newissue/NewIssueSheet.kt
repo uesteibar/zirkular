@@ -273,6 +273,10 @@ fun NewIssueSheet(
         toasts.show(DRAFT_DISCARDED, actionLabel = UNDO, onAction = offer::undo, onGone = offer::end)
     }
 
+    // A kept file lives a day on the server, and one it no longer has refuses the whole create.
+    suspend fun dropGoneFiles() = kept.takeOff(writes.here().goneFiles(kept.pending.map { it.id }))
+    LaunchedEffect(kept) { dropGoneFiles() }
+
     fun pictureInto(uri: Uri) {
         val into = kept.id
         editor.upload(
@@ -335,6 +339,7 @@ fun NewIssueSheet(
                     kept.refused(result.code)
                     error = notCreated("the issue", result)
                     busy = false
+                    dropGoneFiles()
                 }
             }
         }
@@ -363,6 +368,7 @@ fun NewIssueSheet(
                 // The shell's toasts are under this sheet: it shows them itself, above its controls.
                 ZkToastHost(toasts, bottomPadding = 8.dp, isOverlay = true)
                 ZkWriteDisabledNote(refused)
+                kept.note?.let { ZkText(it, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t2, maxLines = 4) }
                 error?.let { ZkText(it, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t2, maxLines = 3) }
                 if (editor.isUploading) {
                     ZkText(WAITING_FOR_UPLOADS, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3)
