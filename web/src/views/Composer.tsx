@@ -3,15 +3,16 @@ import { COMMENT_PLACEHOLDER } from '../editor/placeholder'
 import { useSession } from '../session'
 import { Icon } from '../ui/icons'
 import { Av, useMember } from '../ui/people'
+import { whenReached } from '../retry'
 import { useReplica } from '../replica/store'
 import { SendButton } from './composerParts'
 import { useReply } from './replyTarget'
 
 const loadBox = () => import('./CommentBox')
-const LazyCommentBox = lazy(loadBox)
+const LazyCommentBox = lazy(() => whenReached(loadBox))
 
 /** Starts fetching the editor's code. Safe to call again: the module is fetched once. */
-export const preloadCommentBox = () => void loadBox()
+export const preloadCommentBox = () => void loadBox().catch(() => {})
 
 /** The box before the editor's code has arrived: same shape, same words. */
 function StaticBox() {

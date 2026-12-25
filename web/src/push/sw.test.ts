@@ -304,3 +304,28 @@ describe('the picture of who wrote', () => {
     }
   })
 })
+
+describe('a page asked for while the server is away', () => {
+  const shell = new Response('<title>Zirkular</title>')
+
+  /** What a navigation gets, when the network answers `network` and the worker has `kept` of the shell. */
+  async function navigate(network: () => Promise<Response>, kept: Response | undefined) {
+    const caches = { match: async () => kept, open: async () => ({ put: async () => {} }) }
+    const w = loadWorker([], { caches, fetch: network })
+    let answer!: Promise<Response>
+    w.handlers.fetch!({ request: { method: 'GET', mode: 'navigate', url: ORIGIN + '/home/decisions' }, respondWith: (r: Promise<Response>) => (answer = r) })
+    return answer
+  }
+
+  it.each([502, 503, 504, 500])('is the kept app, not the error page of a %i', async (status) => {
+    expect(await navigate(async () => new Response('bad gateway', { status }), shell)).toBe(shell)
+  })
+
+  it('is the error page when nothing is kept', async () => {
+    expect((await navigate(async () => new Response('bad gateway', { status: 502 }), undefined)).status).toBe(502)
+  })
+
+  it('is what the server says for anything else', async () => {
+    expect((await navigate(async () => new Response('no', { status: 404 }), shell)).status).toBe(404)
+  })
+})

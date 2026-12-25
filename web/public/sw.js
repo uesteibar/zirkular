@@ -26,17 +26,20 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith(API_PREFIX)) return
 
   if (req.mode === 'navigate') {
-    // The page itself: always try the network so a new build shows up, fall back to the cached shell.
+    // The page itself: always try the network so a new build shows up, fall back to the cached shell, also when
+    // what answers is the error page of a server that failed or of a proxy without it.
+    const cachedShell = () => caches.match('/')
     event.respondWith(
       fetch(req)
         .then((res) => {
+          if (res.status >= 500) return cachedShell().then((r) => r ?? res)
           if (res.ok) {
             const copy = res.clone()
             void caches.open(CACHE).then((c) => c.put('/', copy))
           }
           return res
         })
-        .catch(() => caches.match('/').then((r) => r ?? Response.error())),
+        .catch(() => cachedShell().then((r) => r ?? Response.error())),
     )
     return
   }

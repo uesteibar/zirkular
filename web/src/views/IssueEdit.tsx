@@ -3,6 +3,7 @@ import { startEditing, stopEditing, useEditing } from '../editor/editing'
 import type { TextField } from '../editor/textField'
 import { issueWrite, useTextField } from '../editor/useTextField'
 import { useReplica } from '../replica/store'
+import { whenReached } from '../retry'
 import type { Issue, Recurrence } from '../replica/types'
 import { useAutoGrow } from '../ui/autogrow'
 import { Rich } from '../ui/rich'
@@ -77,11 +78,11 @@ export function TitleField({ text }: { text: TextField }) {
 // ─────────────────────────── description ───────────────────────────
 
 const loadEditor = () => import('./DescriptionEdit')
-const LazyDescriptionEdit = lazy(loadEditor)
-const LazyRecurrenceDescriptionEdit = lazy(() => loadEditor().then((m) => ({ default: m.RecurrenceDescriptionEdit })))
+const LazyDescriptionEdit = lazy(() => whenReached(loadEditor))
+const LazyRecurrenceDescriptionEdit = lazy(() => whenReached(loadEditor).then((m) => ({ default: m.RecurrenceDescriptionEdit })))
 
 /** Starts fetching the editor's code. Safe to call again: the module is fetched once. */
-export const preloadEditor = () => void loadEditor()
+export const preloadEditor = () => void loadEditor().catch(() => {})
 
 /** The description as text, looking exactly as it does while edited. It stands in until the editor's code has arrived. */
 function StaticDescription({ text }: { text: string }) {

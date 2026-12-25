@@ -35,3 +35,10 @@ export function keepTrying(attempt: () => Promise<boolean>): () => void {
   delay = Math.min(delay * 2, RETRY_MAX_MS)
   return stop
 }
+
+/**
+ * `load`, for a piece of the app that may be out of reach: instead of failing, which would take
+ * the whole page with it, it arrives when it can be fetched. What waits keeps showing its fallback.
+ */
+export const whenReached = <T>(load: () => Promise<T>): Promise<T> =>
+  load().catch(() => new Promise<T>((resolve) => void keepTrying(() => load().then((loaded) => (resolve(loaded), true)))))
