@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Workspace } from '../api'
 import type { AgentRequest } from '../replica/types'
+import { installLayers } from '../ui/layers'
 import { useUi } from '../ui/state'
 import { useFlow, useFlowKeys } from '../views/decision/flow'
 import { useGroupKeys } from '../views/inboxGroup/shared'
@@ -23,6 +24,9 @@ const request = {
   state: 'pending',
   blocks: [{ type: 'choice', id: 'pick', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }],
 } as unknown as AgentRequest
+
+const menuOpened = vi.hoisted(() => vi.fn())
+vi.mock('./issueMenus', async (actual) => ({ ...(await actual<object>()), openIssueMenu: menuOpened }))
 
 const answered = vi.fn()
 const picked = vi.fn()
@@ -182,6 +186,55 @@ describe('the board', () => {
     expect(on()).toBe('A-1')
     press('Enter', {}, document.activeElement!)
     expect(clicked.mock.calls).toEqual([['A-1']])
+  })
+
+  const card$ = (key: string) => board.querySelector<HTMLElement>(`.kcard[data-key="${key}"]`)!
+  const move = (on: Element) => act(() => void on.dispatchEvent(new Event('pointermove', { bubbles: true })))
+  /** The card S acts on. */
+  const acted = () => {
+    menuOpened.mockClear()
+    press('s', {}, document.activeElement!)
+    return menuOpened.mock.calls[0]?.[1]
+  }
+
+  it('gives the property keys to what was done last: a mouse move or a focus', () => {
+    act(() => card$('A-1').focus())
+    move(card$('A-2'))
+    expect(acted()).toBe('A-2')
+    act(() => card$('A-3').focus())
+    expect(acted()).toBe('A-3')
+    // A board that scrolls under a still mouse says "over", and is not a move.
+    act(() => void card$('A-2').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+    expect(acted()).toBe('A-3')
+  })
+
+  it('follows the mouse after a layer closed by mouse gave a card the focus back', async () => {
+    host.querySelector('.palette')!.removeAttribute('role')
+    const uninstall = installLayers()
+    const chip = board.querySelector<HTMLElement>('#b-A-1')!
+    const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 5)))
+    const openAndClose = async (meanwhile: () => void) => {
+      const layer = document.createElement('div')
+      layer.setAttribute('role', 'menu')
+      layer.innerHTML = '<button>row</button>'
+      act(() => void chip.dispatchEvent(new Event('pointerdown', { bubbles: true })))
+      act(() => chip.focus())
+      document.body.appendChild(layer)
+      await settle()
+      act(() => (layer.firstElementChild as HTMLElement).focus())
+      meanwhile()
+      layer.remove()
+      await settle()
+      expect(document.activeElement).toBe(chip)
+    }
+
+    await openAndClose(() => {})
+    move(card$('A-2'))
+    expect(acted()).toBe('A-2')
+    // The mouse is already elsewhere when the focus comes back.
+    await openAndClose(() => move(card$('A-3')))
+    expect(acted()).toBe('A-3')
+    uninstall()
   })
 
   it('leaves Enter on a control to that control', () => {

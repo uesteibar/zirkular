@@ -70,13 +70,18 @@ export function useGlobalKeys() {
   }, [pathname])
 
   useEffect(() => {
-    const onOver = (e: Event) => {
+    // The property keys act on the row or card the user did something with last: moved the mouse over it,
+    // or focused it. A scroll under a still mouse is no move, so `mouseover` is not listened to.
+    const onTake = (e: Event) => {
       const row = (e.target as Element).closest?.(HOVERABLE)
       if (row) hover.current = (row as HTMLElement).dataset.key ?? null
     }
-    document.addEventListener('mouseover', onOver)
-    // A card reached by Tab or by a key is the one the property keys act on.
-    document.addEventListener('focusin', onOver)
+    // Focus handed back after a pointer action is not the user's doing: it takes nothing from the mouse.
+    const onFocus = (e: Event) => {
+      if (!(e.target as Element).hasAttribute?.(QUIET_FOCUS_ATTR)) onTake(e)
+    }
+    document.addEventListener('pointermove', onTake)
+    document.addEventListener('focusin', onFocus)
 
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
@@ -159,9 +164,7 @@ export function useGlobalKeys() {
       }
       if (OWN_KEYS.some((r) => isAt(r, route, true))) return
 
-      // The mouse passing over another card does not take the keys from a card focused by keyboard.
-      const focused = t.hasAttribute(QUIET_FOCUS_ATTR) ? null : t.closest<HTMLElement>('.kcard[data-key]')
-      const issueKey = openIssue ?? focused?.dataset.key ?? hover.current
+      const issueKey = openIssue ?? hover.current
       const kind = PROPERTY_KEYS[e.key]
       if (kind && issueKey) {
         const scope = openIssue
@@ -214,8 +217,8 @@ export function useGlobalKeys() {
     }
     document.addEventListener('keydown', onKey)
     return () => {
-      document.removeEventListener('mouseover', onOver)
-      document.removeEventListener('focusin', onOver)
+      document.removeEventListener('pointermove', onTake)
+      document.removeEventListener('focusin', onFocus)
       document.removeEventListener('keydown', onKey)
     }
   }, [navigate])
