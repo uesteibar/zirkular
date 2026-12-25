@@ -491,15 +491,16 @@ function takenByComment(files: Record<string, IssueFile>, comment: string, ids: 
   return next
 }
 
-/** A file comes (added, restored) or goes (removed). The event is in the issue's history either way. */
+/** A file comes (added, restored) or goes (removed). Either way it is a change of the issue, and in its history. */
 function onFile(s: Replica, e: LogEvent): Replica {
   const key = e.issue_key
-  if (!key || !s.issues[key]) return s
+  const issue = key ? s.issues[key] : undefined
+  if (!key || !issue) return s
   const file = toFile(e.payload as IssueFile)
   const files = { ...s.files }
   if (e.kind === KIND.fileRemoved) delete files[file.id]
   else files[file.id] = file
-  return withHistory({ ...s, files }, key, e)
+  return withHistory({ ...s, issues: { ...s.issues, [key]: { ...issue, updated_at: e.at } }, files }, key, e)
 }
 
 /**

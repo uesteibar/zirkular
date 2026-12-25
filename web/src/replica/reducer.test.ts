@@ -716,6 +716,12 @@ describe('files on issues', () => {
   })
   const added = (id: string, key = 'ZIR-1', extra: object = {}) => ev('file.added', file(id, key, extra), { issue_key: key })
 
+  it.each(['file.added', 'file.removed', 'file.restored'])('%s moves the updated_at of its issue, as the server does', (kind) => {
+    const before = applyEvent(withIssue(), added('a_1'))
+    const e = ev(kind, file('a_1'), { issue_key: 'ZIR-1' })
+    expect(applyEvent(before, e).issues['ZIR-1']!.updated_at).toBe(e.at)
+  })
+
   it('shows a file once it is added, and lists the event in the issue history', () => {
     const r = applyEvent(withIssue(), added('a_1'))
     expect(r.files['a_1']).toEqual(file('a_1'))
