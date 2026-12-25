@@ -1,0 +1,94 @@
+/**
+ * The log can deliver a write's event before the write's own answer arrives. Until then the replica holds the real
+ * event and the local copy of it, so here the local one is left out: each real event retires at most one local one.
+ */
+import { KIND, LOCAL_SEQ } from './reducer'
+import type { LogEvent, Replica } from './types'
+
+export type Overlay = {
+  id: number
+  events: LogEvent[]
+  /** Set once the server accepted the write: the highest seq it appended. */
+  confirmedSeq: number | null
+  /** The log's seq when the write was sent, so only a later event can be its own. Null while it waits to be sent. */
+  since: number | null
+  /** The seqs the server answered with: these events are this write's and no other's. */
+  own: number[]
+  /** The seqs of writes that are gone: their events are accounted for. */
+  taken: number[]
+}
+
+/** The overlays left when `gone` leaves after the server accepted it. */
+export function retire(overlays: Overlay[], gone: Overlay): Overlay[] {
+  const rest = overlays.filter((o) => o.id !== gone.id)
+  return gone.own.length ? rest.map((o) => ({ ...o, taken: [...o.taken, ...gone.own] })) : rest
+}
+
+/** The local events the screen still has to add to `base`. */
+export function uncovered(base: Replica, overlays: Overlay[]): LogEvent[] {
+  const answered = new Set(overlays.flatMap((o) => o.own))
+  /** `seq`, or `seq:field`, of what has already stood for a local event. */
+  const used = new Set<string>()
+  return overlays.flatMap((o) => {
+    const { since } = o
+    if (since === null) return o.events
+    const mayBeOwn = o.own.length ? (seq: number) => o.own.includes(seq) : (seq: number) => !answered.has(seq) && !o.taken.includes(seq)
+    return o.events.flatMap((local) => {
+      const real = (base.history[local.issue_key ?? ''] ?? []).filter(
+        (e) => e.seq !== LOCAL_SEQ && e.seq > since && mayBeOwn(e.seq) && e.kind === local.kind && e.actor === local.actor,
+      )
+      return left(local, real, used)
+    })
+  })
+}
+
+/** What of `local` no event in `real` stands for: nothing, itself, or the fields of an update still missing. */
+function left(local: LogEvent, real: LogEvent[], used: Set<string>): LogEvent[] {
+  if (local.kind !== KIND.issueUpdated) {
+    const match = real.find((e) => !used.has(`${e.seq}`) && same(local, e))
+    if (!match) return [local]
+    used.add(`${match.seq}`)
+    return []
+  }
+  // `due_at` is worked out from the other due fields, by each side on its own.
+  const fields = Object.keys(local.payload).filter((f) => f !== 'due_at')
+  const missing = fields.filter((field) => {
+    const to = canonical(local.payload[field].to)
+    const match = real.find((e) => !used.has(`${e.seq}:${field}`) && e.payload[field] && canonical(e.payload[field].to) === to)
+    if (match) used.add(`${match.seq}:${field}`)
+    return !match
+  })
+  if (missing.length === fields.length) return [local]
+  if (!missing.length) return []
+  const kept = Object.entries(local.payload).filter(([f]) => f === 'due_at' || missing.includes(f))
+  return [{ ...local, payload: Object.fromEntries(kept) }]
+}
+
+/** As the server stores a value: text trimmed, and a list by what it holds. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return JSON.stringify([...new Set(v)].sort())
+  return JSON.stringify(typeof v === 'string' ? v.trim() : (v ?? null))
+}
+
+/** Whether two events of one kind, actor and issue say the same. Ids and mentions are the server's own. */
+function same(local: LogEvent, real: LogEvent): boolean {
+  const a = local.payload ?? {}
+  const b = real.payload ?? {}
+  const equal = (...fields: string[]) => fields.every((f) => canonical(a[f]) === canonical(b[f]))
+  switch (local.kind) {
+    case KIND.commentCreated:
+      return equal('body', 'reply_to') && canonical(a.attachments ?? []) === canonical(b.attachments ?? [])
+    case KIND.issueLinked:
+    case KIND.issueUnlinked:
+      // `relates` reads both ways, and the server writes the direction it holds.
+      return equal('kind') && canonical([a.from, a.to]) === canonical([b.from, b.to])
+    case KIND.fileRemoved:
+    case KIND.fileRestored:
+    case KIND.requestAnswered:
+    case KIND.requestReopened:
+    case KIND.requestResolved:
+      return equal('id')
+    default:
+      return true
+  }
+}

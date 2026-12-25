@@ -4,6 +4,7 @@ import { currentWorkspace, inWorkspace } from '../shell/workspace'
 import { refreshWorkspaces, useWorkspaces } from '../shell/workspaces'
 import { showToast } from '../ui/toast'
 import { BUILD_ID, clearCache, loadCache, saveCache } from './idb'
+import { retire, uncovered, type Overlay } from './covered'
 import { applyEvent, applyEvents, fromSnapshot, isKnownKind, KIND, LOCAL_SEQ, mergeHistory } from './reducer'
 import { routeEvents, type Place, type Routed } from './route'
 import { onStandingChange, standingEvents, standingHandler } from './standing'
@@ -15,13 +16,6 @@ const SAVE_DEBOUNCE_MS = 400
 const CONFIRM_TIMEOUT_MS = 8_000
 /** Between two tries to read the snapshot again. */
 const RELOAD_RETRY_MS = 5_000
-
-type Overlay = {
-  id: number
-  events: LogEvent[]
-  /** Set once the server accepted the write: the highest seq it appended. */
-  confirmedSeq: number | null
-}
 
 type ReplicaStore = {
   phase: 'cold' | 'loading' | 'ready' | 'failed'
@@ -63,7 +57,7 @@ const get = useReplica.getState
 const set = useReplica.setState
 
 const project = (base: Replica, overlays: Overlay[]) =>
-  overlays.reduce((r, o) => o.events.reduce(applyEvent, r), standingEvents().reduce(applyEvent, base))
+  uncovered(base, overlays).reduce(applyEvent, standingEvents().reduce(applyEvent, base))
 
 onStandingChange(() => set({ view: project(get().base, get().overlays) }))
 
@@ -75,7 +69,7 @@ function setBase(base: Replica) {
 
 /** Drop writes the log has caught up with. */
 function settle(base: Replica, overlays: Overlay[]) {
-  return overlays.filter((o) => o.confirmedSeq === null || o.confirmedSeq > base.seq)
+  return overlays.filter((o) => o.confirmedSeq !== null && o.confirmedSeq <= base.seq).reduce(retire, overlays)
 }
 
 /** `mine` is what the workspace on screen takes of a batch; `all` is the batch, with what happened in the others. */
@@ -244,14 +238,19 @@ let overlayId = 0
 
 /** Show a change now. The returned `drop` takes it away again. */
 function stage(local: LogEvent[]) {
-  const overlay: Overlay = { id: ++overlayId, events: local.map((e) => ({ ...e, seq: LOCAL_SEQ })), confirmedSeq: null }
-  set({ overlays: [...get().overlays, overlay], view: project(get().base, [...get().overlays, overlay]) })
-  const drop = () => {
-    const overlays = get().overlays.filter((o) => o.id !== overlay.id)
-    set({ overlays, view: project(get().base, overlays) })
+  const events = local.map((e) => ({ ...e, seq: LOCAL_SEQ }))
+  const overlay: Overlay = { id: ++overlayId, events, confirmedSeq: null, since: null, own: [], taken: [] }
+  show([...get().overlays, overlay])
+  const change = (to: Partial<Overlay>) => show(get().overlays.map((o) => (o.id === overlay.id ? { ...o, ...to } : o)))
+  /** `own`: what the server answered with, when it accepted the write. */
+  const drop = (own: number[] = []) => {
+    const now = get().overlays.find((o) => o.id === overlay.id)
+    if (now) show(retire(get().overlays, { ...now, own: own.length ? own : now.own }))
   }
-  return { overlay, drop }
+  return { overlay, change, drop }
 }
+
+const show = (overlays: Overlay[]) => set({ overlays, view: project(get().base, overlays) })
 
 /**
  * Send a staged change. The local copy stays until the log has delivered what
@@ -265,12 +264,13 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Wr
     return staged.drop(), true
   }
   try {
+    staged.change({ since: get().base.seq })
     const { events } = await send()
-    const confirmedSeq = events.reduce((m, e) => Math.max(m, e.seq), 0)
-    if (confirmedSeq <= get().base.seq) return staged.drop(), true
-    const overlays = get().overlays.map((o) => (o.id === staged.overlay.id ? { ...o, confirmedSeq } : o))
-    set({ overlays })
-    setTimeout(staged.drop, CONFIRM_TIMEOUT_MS)
+    const own = events.map((e) => e.seq)
+    const confirmedSeq = own.reduce((m, seq) => Math.max(m, seq), 0)
+    if (confirmedSeq <= get().base.seq) return staged.drop(own), true
+    staged.change({ confirmedSeq, own })
+    setTimeout(() => staged.drop(), CONFIRM_TIMEOUT_MS)
     return true
   } catch (e) {
     staged.drop()

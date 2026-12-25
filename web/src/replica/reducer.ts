@@ -581,6 +581,8 @@ const bySeq = (a: LogEvent, b: LogEvent) => a.seq - b.seq
 
 function withHistory(s: Replica, key: string, e: LogEvent): Replica {
   const list = s.history[key] ?? []
+  // The history fetch may have brought it before the stream did.
+  if (e.seq !== LOCAL_SEQ && list.some((x) => x.seq === e.seq)) return s
   return { ...s, history: { ...s.history, [key]: [...list, e] } }
 }
 
