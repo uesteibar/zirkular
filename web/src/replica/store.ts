@@ -221,8 +221,10 @@ export async function startReplica(memberId: string, workspaceId: string, onSess
       },
     })
   }
+  /** An answer may have come first, and the stream has yet to bring its events. */
+  const open = (base: Replica) => show({ base, held: ahead(get().held, base), phase: 'ready', error: null })
   if (cached) {
-    show({ base: cached, held: [], overlays: [], phase: 'ready' })
+    open(cached)
     return follow()
   }
   /** Nothing to show yet, so the server has to answer. True once there is no more to try here. */
@@ -230,7 +232,7 @@ export async function startReplica(memberId: string, workspaceId: string, onSess
     try {
       const base = fromSnapshot(await api.snapshot())
       if (mine !== run) return true
-      show({ base, held: [], overlays: [], phase: 'ready', error: null })
+      open(base)
       scheduleSave()
       follow()
       return true

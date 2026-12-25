@@ -196,6 +196,19 @@ describe('a workspace with nothing kept, and no server', () => {
     expect(followed).toEqual(['/api/sync?after=5'])
   })
 
+  it('keeps what an answer told while its first snapshot was on the way', async () => {
+    let late!: (s: Snapshot) => void
+    const answers: (() => Snapshot | Promise<Snapshot>)[] = [away, () => new Promise((r) => (late = r))]
+    serve({ home: () => answers.shift()!() })
+    await open(home)
+    await vi.advanceTimersByTimeAsync(RETRY_MIN_MS)
+    receiveAnswer([retitled(9, 'home', 'What I wrote')])
+    late(snapshot(5, 'As of the snapshot'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(title()).toBe('What I wrote')
+    expect(followed).toEqual(['/api/sync?after=5'])
+  })
+
   it('stops trying once another workspace is opened', async () => {
     const fetch = serve({ home: away, lab: () => snapshot(5, 'Lab issue') })
     await open(home)
