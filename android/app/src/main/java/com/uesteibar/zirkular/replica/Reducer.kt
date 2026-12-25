@@ -579,8 +579,12 @@ internal const val OUTCOME_WITHDRAWN = "withdrawn"
 private fun toAnswer(p: JsonObject, e: LogEvent): Answer =
     Answer(values = p.obj("values"), words = p.text("words").orNullIfEmpty(), at = e.at, by = e.actor)
 
-private fun withHistory(s: Replica, key: String, e: LogEvent): Replica =
-    s.copy(history = s.history + (key to s.history[key].orEmpty() + e))
+private fun withHistory(s: Replica, key: String, e: LogEvent): Replica {
+    val list = s.history[key].orEmpty()
+    // The history fetch may have brought it before the stream did.
+    if (e.seq != LOCAL_SEQ && list.any { it.seq == e.seq }) return s
+    return s.copy(history = s.history + (key to list + e))
+}
 
 /** Fold the history fetched for one issue into what already arrived live: each event once, in log order, local ones last. */
 fun mergeHistory(s: Replica, key: String, loaded: List<LogEvent>): Replica {

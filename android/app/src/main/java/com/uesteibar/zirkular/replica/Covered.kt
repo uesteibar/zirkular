@@ -1,0 +1,97 @@
+package com.uesteibar.zirkular.replica
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/*
+ * The log can deliver a write's event before the write's own answer arrives. Until then the replica holds the
+ * real event and the local copy of it, so here the local one is left out: each real event retires at most one
+ * local one. Matches web/src/replica/covered.ts.
+ */
+
+/** The overlays left when [gone] leaves after the server accepted it, with [own] as the seqs it answered. */
+internal fun retire(overlays: List<Overlay>, gone: Overlay, own: Set<Long> = gone.own): List<Overlay> {
+    val rest = overlays.filterNot { it.id == gone.id }
+    return if (own.isEmpty()) rest else rest.map { it.copy(taken = it.taken + own) }
+}
+
+/** What stood for a local event already: the seq, and the field for an update. */
+private typealias Used = MutableSet<Pair<Long, String?>>
+
+/** The local events of each overlay the screen still has to add to [base]. */
+internal fun uncovered(base: Replica, overlays: List<Overlay>): List<List<LogEvent>> {
+    val answered = overlays.flatMapTo(mutableSetOf()) { it.own }
+    val used: Used = mutableSetOf()
+    return overlays.map { o ->
+        val since = o.since ?: return@map o.events
+        fun mayBeOwn(seq: Long) = if (o.own.isNotEmpty()) seq in o.own else seq !in answered && seq !in o.taken
+        o.events.mapNotNull { local ->
+            // A new issue's key is a guess until the server gives it one, so it may be logged under another.
+            val logged = if (local.kind == Kind.ISSUE_CREATED) {
+                base.history.values.flatten()
+            } else {
+                base.history[local.issueKey].orEmpty()
+            }
+            val real = logged.filter {
+                it.seq != LOCAL_SEQ && it.seq > since && it.kind == local.kind && it.actor == local.actor && mayBeOwn(it.seq)
+            }
+            left(local, real, used)
+        }
+    }
+}
+
+/** What of [local] no event in [real] stands for: nothing, itself, or the fields of an update still missing. */
+private fun left(local: LogEvent, real: List<LogEvent>, used: Used): LogEvent? {
+    val a = local.payload as? JsonObject ?: JsonObject(emptyMap())
+    if (local.kind != Kind.ISSUE_UPDATED) {
+        val match = real.firstOrNull { (it.seq to null) !in used && same(local.kind, a, it.fields) } ?: return local
+        used.add(match.seq to null)
+        return null
+    }
+    // `due_at` is worked out from the other due fields, by each side on its own.
+    val fields = a.keys - DUE_AT
+    val missing = fields.filter { field ->
+        val to = canonical((a[field] as? JsonObject)?.get("to"))
+        val match = real.firstOrNull { e ->
+            val change = e.fields[field] as? JsonObject
+            (e.seq to field) !in used && change != null && canonical(change["to"]) == to
+        }
+        if (match != null) used.add(match.seq to field)
+        match == null
+    }
+    return when {
+        missing.size == fields.size -> local
+        missing.isEmpty() -> null
+        else -> local.copy(payload = JsonObject(a.filterKeys { it == DUE_AT || it in missing }))
+    }
+}
+
+/** As the server stores a value: text trimmed, and a list by what it holds. */
+private fun canonical(v: JsonElement?): String = when (v) {
+    null, JsonNull -> "null"
+    is JsonArray -> v.map { canonical(it) }.distinct().sorted().toString()
+    is JsonPrimitive -> if (v.isString) JsonPrimitive(v.content.trim()).toString() else v.content
+    is JsonObject -> v.toString()
+}
+
+/** Whether two events of one kind, actor and issue say the same. Ids and mentions are the server's own. */
+private fun same(kind: String, a: JsonObject, b: JsonObject): Boolean {
+    fun equal(vararg fields: String) = fields.all { canonical(a[it]) == canonical(b[it]) }
+    fun list(p: JsonObject, field: String) = canonical(p[field] ?: JsonArray(emptyList()))
+    fun ends(p: JsonObject) = canonical(JsonArray(listOfNotNull(p["from"], p["to"])))
+    return when (kind) {
+        Kind.ISSUE_CREATED -> equal("project_id", "title")
+        Kind.COMMENT_CREATED -> equal("body", "reply_to") && list(a, "attachments") == list(b, "attachments")
+        // `relates` reads both ways, and the server writes the direction it holds.
+        Kind.ISSUE_LINKED, Kind.ISSUE_UNLINKED -> equal("kind") && ends(a) == ends(b)
+        Kind.FILE_REMOVED, Kind.FILE_RESTORED,
+        Kind.REQUEST_ANSWERED, Kind.REQUEST_REOPENED, Kind.REQUEST_RESOLVED,
+        -> equal("id")
+        else -> true
+    }
+}
+
+private const val DUE_AT = "due_at"

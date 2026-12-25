@@ -107,6 +107,12 @@ data class Overlay(
     val events: List<LogEvent>,
     /** Highest seq appended by the server once the write succeeded; null while still in flight. */
     val confirmedSeq: Long? = null,
+    /** The log's seq when the write was sent, so only a later event can be its own. Null while it waits to be sent. */
+    val since: Long? = null,
+    /** The seqs the server answered with: these events are this write's and no other's. */
+    val own: Set<Long> = emptySet(),
+    /** The seqs of writes that are gone: their events are accounted for. */
+    val taken: Set<Long> = emptySet(),
 )
 
 /** Snapshot of everything screens and the debug view observe from [ReplicaStore]. */
@@ -413,13 +419,10 @@ class ReplicaStore(
         if (staged.events.isNotEmpty()) {
             updateOverlays { it + staged }
         }
-        fun dropOverlay() {
-            if (staged.events.isNotEmpty()) {
-                updateOverlays { list -> list.filterNot { it.id == id } }
-            }
-        }
+        fun dropOverlay(own: Set<Long> = emptySet()) = dropWrite(id, own)
 
         return try {
+            markSent(id)
             val outcome = send(creds)
             val confirmedSeq = outcome.events.maxOfOrNull { it.seq } ?: 0L
             if (settle != null && staged.events.isNotEmpty()) {
@@ -427,15 +430,13 @@ class ReplicaStore(
                     try {
                         if (heldSettleMs == null) settle() else withTimeoutOrNull(heldSettleMs) { settle() }
                     } finally {
-                        dropOverlay()
+                        dropOverlay(outcome.seqs())
                     }
                 }
             } else if (staged.events.isEmpty() || confirmedSeq == 0L || confirmedSeq <= _state.value.base.seq) {
-                dropOverlay()
+                dropOverlay(outcome.seqs())
             } else {
-                updateOverlays { list ->
-                    list.map { if (it.id == id) it.copy(confirmedSeq = confirmedSeq) else it }
-                }
+                markConfirmed(id, confirmedSeq, outcome.seqs())
                 scope.launch {
                     delay(confirmTimeoutMs)
                     dropOverlay()
@@ -473,9 +474,7 @@ class ReplicaStore(
         val id = overlayIds.incrementAndGet()
         val staged = Overlay(id, local.map { it.copy(seq = LOCAL_SEQ) }, confirmedSeq = null)
         if (staged.events.isNotEmpty()) updateOverlays { it + staged }
-        fun dropStaged() {
-            if (staged.events.isNotEmpty()) updateOverlays { list -> list.filterNot { it.id == id } }
-        }
+        fun dropStaged(own: Set<Long> = emptySet()) = dropWrite(id, own)
 
         val prior = first()
         if (prior is WriteResult.Refused) {
@@ -483,14 +482,13 @@ class ReplicaStore(
             return prior
         }
         return try {
+            markSent(id)
             val outcome = send(creds)
             val confirmedSeq = outcome.events.maxOfOrNull { it.seq } ?: 0L
             if (staged.events.isEmpty() || confirmedSeq == 0L || confirmedSeq <= _state.value.base.seq) {
-                dropStaged()
+                dropStaged(outcome.seqs())
             } else {
-                updateOverlays { list ->
-                    list.map { if (it.id == id) it.copy(confirmedSeq = confirmedSeq) else it }
-                }
+                markConfirmed(id, confirmedSeq, outcome.seqs())
                 scope.launch {
                     delay(confirmTimeoutMs)
                     dropStaged()
@@ -510,6 +508,21 @@ class ReplicaStore(
             dropStaged()
             WriteResult.Refused(e.message ?: "Something went wrong", offline = false)
         }
+    }
+
+    private fun <T> WrittenOutcome<T>.seqs(): Set<Long> = events.mapTo(mutableSetOf()) { it.seq }
+
+    private fun markSent(id: Long) = updateOverlays { list ->
+        list.map { if (it.id == id) it.copy(since = _state.value.base.seq) else it }
+    }
+
+    private fun markConfirmed(id: Long, confirmedSeq: Long, own: Set<Long>) = updateOverlays { list ->
+        list.map { if (it.id == id) it.copy(confirmedSeq = confirmedSeq, own = own) else it }
+    }
+
+    /** Takes a write off the screen. [own] is what the server answered with, when it accepted it. */
+    private fun dropWrite(id: Long, own: Set<Long>) = updateOverlays { list ->
+        list.firstOrNull { it.id == id }?.let { retire(list, it, own.ifEmpty { it.own }) } ?: list
     }
 
     /**
@@ -972,9 +985,10 @@ class ReplicaStore(
         private const val HTTP_NOT_FOUND = 404
 
         internal fun settle(base: Replica, overlays: List<Overlay>): List<Overlay> =
-            overlays.filter { it.confirmedSeq == null || it.confirmedSeq > base.seq }
+            overlays.filter { it.confirmedSeq != null && it.confirmedSeq <= base.seq }
+                .fold(overlays) { rest, gone -> retire(rest, gone) }
 
         internal fun project(base: Replica, overlays: List<Overlay>): Replica =
-            overlays.fold(base) { r, o -> applyEvents(r, o.events) }
+            uncovered(base, overlays).fold(base) { r, events -> applyEvents(r, events) }
     }
 }
