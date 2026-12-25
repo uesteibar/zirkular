@@ -62,6 +62,7 @@ private const val PENDING_READS = 2
 private const val HTTP_NOT_FOUND = 404
 
 /** The server's word for a neighbour that is not there. */
+private const val HTTP_UNPROCESSABLE = 422
 
 private const val CLAIMED_CODE = "claimed"
 private const val INVALID_CODE = "invalid"
@@ -208,7 +209,7 @@ class ReplicaWrites private constructor(
         val local = if (project != null) {
             val number = project.nextNumber
             val provisionalKey = "${project.key}-$number"
-            val rank = rankFor(replica.issues.values.filter { it.projectId == project.id && it.status == status }.sortedWith(byRank), Placement(), own = null) ?: "a0"
+            val rank = topRank(replica, project.id, status)
             val payload = buildJsonObject {
                 put("project_id", project.id)
                 put("number", number)
@@ -252,9 +253,22 @@ class ReplicaWrites private constructor(
         val local = mutableListOf<LogEvent>()
         val actor = actorId()
         val now = store.now()
+        // The server ranks the sub-issues by number and the parent last, so the parent ends on top.
+        val closing = if (issue != null && patch.closeSubIssues == true) {
+            closing(view(), key)
+        } else {
+            emptyList()
+        }
         if (issue != null) {
             val delta = issueDelta(issue, patch)
+            var shown = view()
+            for (sub in closing) {
+                local += localEvent(actor, Kind.ISSUE_UPDATED, sub.key, issueDelta(sub, IssuePatch(status = patch.status)), now)
+                local += rankedEvent(sub.key, topRank(shown, sub.projectId, patch.status!!), now)
+                shown = applyEvents(shown, local.takeLast(2))
+            }
             if (delta.isNotEmpty()) local += localEvent(actor, Kind.ISSUE_UPDATED, key, delta, now)
+            patch.status?.takeIf { it != issue.status }?.let { local += rankedEvent(key, topRank(shown, issue.projectId, it), now) }
             patch.addLinks?.forEach { arg ->
                 local += linkEvent(actor, Kind.ISSUE_LINKED, toIssueLink(key, arg), now)
             }
@@ -276,13 +290,50 @@ class ReplicaWrites private constructor(
         localEvent(actorId(), Kind.ISSUE_RANKED, key, buildJsonObject { put("rank", rank) }, now)
 
     /**
-     * The Undo of a status change. Back into Waiting it goes without a note, which the server takes for a short while
-     * from whoever moved the issue out; when it wants one after all, the refusal says so for a person.
+     * Where [key] stands now and, when they close with it, its open sub-issues: for the Undo of what is about to move
+     * them. From the top of the column down: a card goes back under the one above it, which is there by then.
      */
-    suspend fun undoStatus(key: String, status: String, after: (suspend () -> WriteResult<*>)? = null): WriteResult<Unit> {
-        val result = updateIssue(key, IssuePatch(status = status), after)
-        val wantsNote = status == IssueStatus.Waiting.wire && result is WriteResult.Refused && result.code == INVALID_CODE
+    fun standing(key: String, closeSubIssues: Boolean = false): List<Pair<String, CardPlace>> {
+        val r = view()
+        val moving = listOfNotNull(r.issues[key]) + if (closeSubIssues) closing(r, key) else emptyList()
+        return moving.sortedWith(byRank).map { it.key to placeOf(r, it) }
+    }
+
+    /** The sub-issues that close with [key], in the order the server ranks them. */
+    private fun closing(r: Replica, key: String): List<Issue> = closePlan(r, key, actorId()).close.sortedBy { it.number }
+
+    /**
+     * The Undo of a status change: the old status, beside the card it stood next to if one of the two is still there.
+     * Back into Waiting it goes without a note, which the server takes for a short while from whoever moved the issue out;
+     * when it wants one after all, the refusal says so for a person.
+     */
+    suspend fun undoStatus(key: String, place: CardPlace, after: (suspend () -> WriteResult<*>)? = null): WriteResult<Unit> {
+        val r = view()
+        val issue = r.issues[key]?.takeIf { it.status != place.status }
+        val plan = issue?.let { planMove(r, key, wayBack(r, it, place)) }
+        val beside = plan?.move?.takeIf { it.before != null || it.after != null }
+        val now = store.now()
+        val local = buildList {
+            if (issue == null) return@buildList
+            add(localEvent(actorId(), Kind.ISSUE_UPDATED, key, issueDelta(issue, IssuePatch(status = place.status)), now))
+            plan?.rank?.let { add(rankedEvent(key, it, now)) }
+        }
+        val result = commit(local, names = listOf(key, beside?.before, beside?.after), after = after) { creds ->
+            answered(if (beside == null) toStatus(creds, key, place.status) else toPlace(creds, key, beside, place.status))
+        }
+        val wantsNote = place.status == IssueStatus.Waiting.wire && result is WriteResult.Refused && result.code == INVALID_CODE
         return if (wantsNote) WriteResult.Refused(notBackInWaiting(key), offline = false, code = INVALID_CODE) else result
+    }
+
+    private suspend fun toStatus(creds: Credentials, key: String, status: String): Written =
+        api.updateIssue(creds, key, IssuePatch(status = status))
+
+    /** On top of its column when the neighbour has just left. */
+    private suspend fun toPlace(creds: Credentials, key: String, move: MoveBody, status: String): Written = try {
+        api.moveIssue(creds, key, move)
+    } catch (e: ApiException) {
+        if (e.status != HTTP_UNPROCESSABLE) throw e
+        toStatus(creds, key, status)
     }
 
     /**

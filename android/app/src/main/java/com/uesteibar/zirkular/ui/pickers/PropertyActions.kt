@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.ui.pickers
 
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
+import com.uesteibar.zirkular.replica.CardPlace
 import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.LinkKind
@@ -39,7 +40,10 @@ class PropertyActions(
     /** Undo sends the real inverse write, now. */
     private fun inverse(key: String, patch: IssuePatch): () -> Unit = { send({ writes.updateIssue(key, patch) }) }
 
-    private fun backTo(key: String, status: String): () -> Unit = { send({ writes.undoStatus(key, status) }) }
+    /** Undo of a status change: each issue goes back to its own place, in the order given. */
+    private fun backTo(places: List<Pair<String, CardPlace>>): () -> Unit = {
+        places.forEach { (key, place) -> send({ writes.undoStatus(key, place) }) }
+    }
 
     fun setStatus(
         key: String,
@@ -49,19 +53,16 @@ class PropertyActions(
         stayNote: String? = null,
         toast: String? = null,
     ) {
-        val before = issue(key)?.status ?: return
-        val subs = if (closeSubIssues) writes.view().let { r -> com.uesteibar.zirkular.replica.subIssues(r, key).mapNotNull { r.issues[it] } } else emptyList()
-        val subsBefore = subs.filter { !com.uesteibar.zirkular.replica.isFinished(it.status) }.associate { it.key to it.status }
+        if (issue(key) == null) return
+        val back = backTo(writes.standing(key, closeSubIssues))
         send({ writes.updateIssue(key, IssuePatch(status = to, note = note, closeSubIssues = if (closeSubIssues) true else null)) }) {
             when {
                 closeSubIssues -> toasts.show(
                     listOfNotNull("$key ${if (to == CANCELED) "canceled" else "marked Done"}", stayNote).joinToString(". ") + ".",
-                ) {
-                    backTo(key, before)()
-                    subsBefore.forEach { (k, s) -> backTo(k, s)() }
-                }
-                note != null -> toasts.show("$key moved to ${STATUS_LABEL[to]}", backTo(key, before))
-                toast != null -> toasts.show(toast, backTo(key, before))
+                    back,
+                )
+                note != null -> toasts.show("$key moved to ${STATUS_LABEL[to]}", back)
+                toast != null -> toasts.show(toast, back)
             }
         }
     }

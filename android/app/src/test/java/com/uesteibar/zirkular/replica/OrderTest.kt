@@ -155,18 +155,18 @@ class OrderTest {
     fun `an Undo waits once for the write it takes back`() = runTest {
         val h = open()
         val done = h.change(IssueStatus.Done)
-        h.start { undoStatus("ACME-1", "todo", after = { done.await() }) }
+        h.start { undoStatus("ACME-1", CardPlace("todo", below = "ACME-2"), after = { done.await() }) }
         assertEquals("todo", h.status())
         assertEquals(1, h.sent.size)
         h.answer(0)
-        assertEquals("""PATCH /api/issues/ACME-1 {"status":"todo"}""", h.sent.last())
+        assertEquals("""POST /api/issues/ACME-1/move {"status":"todo","before":"ACME-2"}""", h.sent.last())
     }
 
     @Test
     fun `an Undo of a refused write is not sent`() = runTest {
         val h = open()
         val done = h.change(IssueStatus.Done)
-        val undo = h.start { undoStatus("ACME-1", "todo", after = { done.await() }) }
+        val undo = h.start { undoStatus("ACME-1", CardPlace("todo"), after = { done.await() }) }
         h.refuse(0, 409, "conflict", "Not now")
         assertEquals(1, h.sent.size)
         assertTrue(undo.await() is WriteResult.Refused)
@@ -177,7 +177,7 @@ class OrderTest {
     fun `an Undo of a write with no answer goes out when it had its time`() = runTest {
         val h = open()
         val done = h.change(IssueStatus.Done)
-        h.start { undoStatus("ACME-1", "todo", after = { done.await() }) }
+        h.start { undoStatus("ACME-1", CardPlace("todo"), after = { done.await() }) }
         h.later(TURN_LIMIT_MS - 1)
         assertEquals(1, h.sent.size)
         h.later(1)

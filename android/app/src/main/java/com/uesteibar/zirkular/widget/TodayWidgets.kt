@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import com.uesteibar.zirkular.ZirkularApp
 import com.uesteibar.zirkular.api.IssuePatch
+import com.uesteibar.zirkular.replica.CardPlace
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.isClosed
 import com.uesteibar.zirkular.session.SessionState
@@ -81,6 +82,7 @@ class TodayWidgets(private val app: ZirkularApp, private val clock: () -> Long =
         val write = synchronized(lock) {
             val tap = tapCheck(view, session.member.id, key, checks, clock())
             val send = tap?.toggle as? DoneToggle.Send ?: return@synchronized null
+            val place = checks[key]?.place?.takeIf { it.status == send.target } ?: CardPlace(send.target)
             checks = tap.checks
             val prior = lastWrites[key]
             // Undispatched, so the change is staged in the replica before the redraw below reads it.
@@ -88,7 +90,7 @@ class TodayWidgets(private val app: ZirkularApp, private val clock: () -> Long =
                 val after: (suspend () -> WriteResult<*>)? = prior?.let { { it.await() } }
                 // The only way the widget opens an issue again is by taking its own check back.
                 if (isClosed(send.target)) app.writes.updateIssue(key, IssuePatch(status = send.target), after)
-                else app.writes.undoStatus(key, send.target, after)
+                else app.writes.undoStatus(key, place, after)
             }
             lastWrites[key] = write
             Triple(write, tap.checks[key], key in tap.checks)
@@ -110,7 +112,7 @@ class TodayWidgets(private val app: ZirkularApp, private val clock: () -> Long =
         synchronized(lock) { if (lastWrites[key] === write) lastWrites.remove(key) }
         when (result) {
             is WriteResult.Ok -> {
-                // Pull the event into the replica, or its change would lapse after a few seconds in the background.
+                // The stream is paused in the background, so nothing else brings the event.
                 result.events.maxOfOrNull { it.seq }?.let { app.replica.catchUp(minSeq = it, timeoutMs = REFRESH_TIMEOUT_MS) }
             }
             is WriteResult.Refused -> {

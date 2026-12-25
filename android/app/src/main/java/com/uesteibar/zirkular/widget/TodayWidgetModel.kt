@@ -1,9 +1,11 @@
 package com.uesteibar.zirkular.widget
 
+import com.uesteibar.zirkular.replica.CardPlace
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.isClosed
 import com.uesteibar.zirkular.replica.issuesOf
+import com.uesteibar.zirkular.replica.placeOf
 import com.uesteibar.zirkular.ui.daily.DailyDue
 import com.uesteibar.zirkular.ui.daily.DailyGrouping
 import com.uesteibar.zirkular.ui.daily.DoneToggle
@@ -21,7 +23,7 @@ const val OVERDUE_GROUP_LABEL = "Overdue"
 private const val OVERDUE_GROUP_ID = "overdue"
 
 /** A row checked in the widget: the issue as it was before the check, and when. */
-data class WidgetCheck(val before: Issue, val atMs: Long)
+data class WidgetCheck(val before: Issue, val atMs: Long, val place: CardPlace = CardPlace(before.status))
 
 /** What a tap on a row's round check does in the widget: send the move, or open the issue when it needs a sheet. */
 enum class CheckAction { Toggle, OpenIssue }
@@ -110,7 +112,7 @@ fun tapCheck(view: Replica, me: String, key: String, checks: Map<String, WidgetC
     val toggle = doneToggle(view, issue, me, active[key]?.before?.status, undoing = key in active)
     val next = when {
         toggle !is DoneToggle.Send -> active
-        isClosed(toggle.target) -> active + (key to WidgetCheck(issue, nowMs))
+        isClosed(toggle.target) -> active + (key to WidgetCheck(issue, nowMs, placeOf(view, issue)))
         else -> active - key
     }
     return CheckTap(toggle, next)
