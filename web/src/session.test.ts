@@ -5,7 +5,7 @@ import type { AgentRequest } from './replica/types'
 import { sessionLost, useSession } from './session'
 import { useWorkspaces } from './shell/workspaces'
 import { recalledDraft, rememberDraft } from './views/decision/draft'
-import { keepUnsent, useUnsent } from './views/unsent'
+import { commentDraft } from './views/unsent'
 import { usePulse } from './views/pulse/store'
 
 const unai = { id: 'm_1', kind: 'human', name: 'Unai Esteibar', short: 'Unai', avatar: 'UE' }
@@ -107,6 +107,11 @@ describe('opening without the server', () => {
     vi.stubGlobal('localStorage', {
       getItem: (k: string) => storage.get(k) ?? null,
       setItem: (k: string, v: string) => void storage.set(k, v),
+      removeItem: (k: string) => void storage.delete(k),
+      key: (i: number) => [...storage.keys()][i] ?? null,
+      get length() {
+        return storage.size
+      },
     })
     vi.stubGlobal('fetch', async (path: string) => {
       asked.push(path)
@@ -190,11 +195,12 @@ describe('opening without the server', () => {
   })
 
   describe('drafts that did not reach the server', () => {
-    const typed = { body: 'Half a thought', files: [], reply: null }
+    const file = { id: 'a_1', issue_key: 'ACM-1', name: 'plan.pdf', size: 4, type: 'application/pdf', sha256: 'x', by: unai.id, at: 1 }
+    const typed = { body: 'Half a thought', files: [{ file, inline: false }], reply: null }
     const answer = { values: {}, words: 'Yes, ship it' }
     const request = { id: 'r1', blocks: [] } as unknown as AgentRequest
     const keep = () => {
-      keepUnsent('home/ACM-1', typed)
+      commentDraft('ACM-1').write(typed)
       rememberDraft(request.id, answer)
     }
 
@@ -212,7 +218,7 @@ describe('opening without the server', () => {
       server = { [ME]: answers(200, me) }
       await later()
       expect(session().status).toBe('signed-in')
-      expect(useUnsent.getState()['home/ACM-1']).toEqual(typed)
+      expect(commentDraft('ACM-1').read()).toMatchObject(typed)
       expect(recalledDraft(request)).toEqual(answer)
     })
 
@@ -223,8 +229,19 @@ describe('opening without the server', () => {
       await load({ [ME]: answers(200, me) })
       keep()
       await leave()
-      expect(useUnsent.getState()).toEqual({})
+      await settle()
+      expect([...Array(localStorage.length).keys()].map((i) => localStorage.key(i)).filter((k) => k?.startsWith('zk-draft:'))).toEqual([])
       expect(recalledDraft(request)).not.toEqual(answer)
+    })
+
+    it('deletes the files a draft holds before it signs out, and does not wait for that', async () => {
+      await load({ [ME]: answers(200, me) })
+      keep()
+      asked.length = 0
+      server = { '/api/files/a_1': () => new Promise(() => {}), [LOGOUT]: answers(204) }
+      await session().logout()
+      expect(asked.slice(0, 2)).toEqual(['/api/files/a_1', LOGOUT])
+      expect(session().status).toBe('signed-out')
     })
   })
 

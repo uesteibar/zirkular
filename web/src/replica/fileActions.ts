@@ -165,7 +165,8 @@ export function removeFile(id: string): Undoable | null {
 /** Files uploaded for a comment that was never sent go away, without a toast: nobody asked to keep them. */
 export function discardHeld(ids: string[]) {
   releaseFiles(ids)
-  for (const id of ids) takeOut(id)
+  // One that a comment has by now (sent from another page) is the comment's.
+  for (const id of ids) if (!view().files[id]?.comment_id) takeOut(id)
 }
 
 /** The toast after a removal, with the Undo. */

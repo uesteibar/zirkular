@@ -97,6 +97,15 @@ describe('files held for a comment that is not sent yet', () => {
     expect(files()['a_1']).toBeUndefined()
     expect(useToast.getState().toast).toBeNull()
   })
+
+  it('leaves one that a comment has by now to the comment', () => {
+    receiveEvents([added(2, 'a_1'), event(3, 'comment.created', { id: 'c1', body: 'Sent elsewhere', attachments: ['a_1'] })])
+    holdFile('a_1')
+    const remove = vi.spyOn(api, 'removeFile').mockResolvedValue()
+    discardHeld(['a_1'])
+    expect(remove).not.toHaveBeenCalled()
+    expect(files()['a_1']).toBeDefined()
+  })
 })
 
 describe('removing a file', () => {

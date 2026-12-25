@@ -8,7 +8,7 @@ import { forgetWorkspaces, setWorkspaces, useWorkspaces } from './shell/workspac
 import { clearSignOut, markSignOut, onSignOutElsewhere, sendSignOut, settleSignOut, signOutPending } from './signOutMark'
 import { forgetDrafts } from './views/decision/draft'
 import { forgetPulse } from './views/pulse/store'
-import { forgetUnsent } from './views/unsent'
+import { deleteDraftFiles, forgetUnsent } from './views/unsent'
 
 type Session = {
   /** `loading` until the first `/api/me` answers or fails. `unreachable`: it failed, and nothing was kept here. */
@@ -71,6 +71,8 @@ export const useSession = create<Session>((set, get) => ({
   async logout() {
     markSignOut()
     stopTrying()
+    // While the session still can. Not waited for: a sign-out is never held up by it.
+    deleteDraftFiles()
     await sendSignOut()
     await wipe()
     signedOut()

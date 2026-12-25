@@ -3,6 +3,7 @@ import { hushToasts } from './ui/toast'
 import type { InboxMark, InboxRow } from './views/inbox/rows'
 import type { PulseAnswer } from './views/pulse/pulse'
 import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, IssueLink, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status } from './replica/types'
+import { fileUrl } from './replica/files'
 
 export type { Member }
 
@@ -351,7 +352,13 @@ export const api = {
   uploadPendingFile: (file: File, opts: UploadOptions = {}) =>
     upload<Written & { file: IssueFile }>(here(`/api/files?name=${encodeURIComponent(file.name)}`), file, opts),
   /** 204. For a file in the log everyone learns of it from there; one still waiting for an issue is simply gone. */
-  removeFile: (id: string) => request<void>(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  removeFile: (id: string, opts: { quiet401?: boolean } = {}) => request<void>(`/api/files/${encodeURIComponent(id)}`, { ...opts, method: 'DELETE' }),
+  /** Whether the server says there is no such file for me. Offline, or a server that fails, does not say that. */
+  fileGone: (id: string) =>
+    fetch(fileUrl(id), { method: 'HEAD', cache: 'no-store' }).then(
+      (r) => r.status === 404,
+      () => false,
+    ),
   restoreFile: (id: string) => post<Written & { file: IssueFile }>(`/api/files/${encodeURIComponent(id)}/restore`),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteIssue: (key: string) => request<void>(issuePath(key), { method: 'DELETE' }),

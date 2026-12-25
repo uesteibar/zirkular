@@ -7,6 +7,7 @@ import { staysWaiting } from '../lazyChunk'
 import { useReplica } from '../replica/store'
 import { SendButton } from './composerParts'
 import { useReply } from './replyTarget'
+import { holdDrafted } from './unsent'
 
 const loadBox = () => import('./CommentBox')
 const LazyCommentBox = lazy(() => staysWaiting(loadBox))
@@ -54,6 +55,8 @@ export function Composer({ issueKey }: { issueKey: string }) {
   const target = useReply((s) => (s.target?.issueKey === issueKey ? s.target : null))
   // A reply set on one issue is not carried to the next.
   useEffect(() => () => useReply.getState().cancel(), [issueKey])
+  // The files a draft holds are kept off the issue's list, also before the box has loaded.
+  useEffect(() => holdDrafted(issueKey), [issueKey])
   // Esc drops the reply, and only while there is one: any other Esc goes on to where it was going.
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || !target) return

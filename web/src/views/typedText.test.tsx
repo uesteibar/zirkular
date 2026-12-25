@@ -7,17 +7,22 @@ import { api, ApiError, type Member } from '../api'
 import { applyEvents } from '../replica/reducer'
 import { createIssue } from '../replica/actions'
 import { createRecurrence } from '../replica/recurrenceActions'
+import { useUploads } from '../replica/fileActions'
 import { useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
 import { useSession } from '../session'
 import { setCurrentWorkspace } from '../shell/workspace'
+import { pickFiles } from '../ui/pickFiles'
 import { useToast } from '../ui/toast'
 import { BundleCard } from './BundleCard'
 import CommentBox from './CommentBox'
 import { AgendaDetail } from './inboxGroup/Agenda'
 import { useFlow, type Flow } from './decision/flow'
 import { sendAnswer } from './decision/send'
-import { forgetUnsent } from './unsent'
+import { useReply } from './replyTarget'
+import { commentDraft, forgetUnsent } from './unsent'
+
+vi.mock('../ui/pickFiles', () => ({ pickFiles: vi.fn(async () => []) }))
 
 const events: LogEvent[] = [
   {
@@ -92,6 +97,64 @@ describe('a comment that fails to send', () => {
     await unmount()
     await mount(<CommentBox issueKey="ACM-1" />)
     expect(boxText()).toBe('')
+  })
+})
+
+describe('a comment left half written', () => {
+  const plan = { id: 'a_1', issue_key: 'ACM-1', name: 'plan.pdf', size: 4, type: 'application/pdf', sha256: 'x', by: 'u1', at: 3_000 }
+  const added: LogEvent = { seq: 4, at: 3_000, actor: 'u1', kind: 'file.added', issue_key: 'ACM-1', payload: plan }
+  const reply = { issueKey: 'ACM-1', id: 'c1', author: 'a1', text: 'Which day?' }
+  const attach = () => act(async () => void host.querySelector<HTMLButtonElement>('button[aria-label="Attach file"]')!.click())
+  const chips = () => [...host.querySelectorAll('.composer-chip .name')].map((c) => c.textContent)
+  const writeWithFile = async () => {
+    vi.spyOn(api, 'uploadFile').mockResolvedValue({ events: [added], file: plan })
+    vi.mocked(pickFiles).mockResolvedValueOnce([new File(['plan'], plan.name)])
+    await mount(<CommentBox issueKey="ACM-1" />)
+    await type('Friday works')
+    await attach()
+  }
+  /** As the composer does when its issue is left: the reply is not carried to the next. */
+  const leave = async () => {
+    await unmount()
+    await act(async () => useReply.getState().cancel())
+  }
+
+  it('is kept as it is typed, and is back with its file and its reply', async () => {
+    const remove = vi.spyOn(api, 'removeFile').mockResolvedValue(undefined)
+    vi.spyOn(api, 'fileGone').mockResolvedValue(false)
+    await writeWithFile()
+    await act(async () => useReply.getState().reply(reply))
+    expect(commentDraft('ACM-1').read()).toMatchObject({ body: 'Friday works', files: [{ file: { id: 'a_1' } }], reply: { id: 'c1' } })
+    await leave()
+    useUploads.setState({ held: {} })
+    await mount(<CommentBox issueKey="ACM-1" />)
+    expect(boxText()).toBe('Friday works')
+    expect(chips()).toEqual(['plan.pdf'])
+    expect(useReply.getState().target).toEqual(reply)
+    expect(useUploads.getState().held).toEqual({ a_1: true })
+    expect(remove).not.toHaveBeenCalled()
+    await leave()
+  })
+
+  it('leaves nothing once it is emptied', async () => {
+    await mount(<CommentBox issueKey="ACM-1" />)
+    await type('Never mind')
+    await act(async () => void editor().commands.clearContent(true))
+    expect(commentDraft('ACM-1').read()).toBeUndefined()
+  })
+
+  it.each([
+    ['says a file that is gone is gone, and keeps the text', true, [], 'plan.pdf is no longer on the server, so it was taken off. Your text is kept.'],
+    ['keeps a file the server does not say is gone', false, ['plan.pdf'], undefined],
+  ])('%s', async (_, gone, files, said) => {
+    vi.spyOn(api, 'fileGone').mockResolvedValue(gone)
+    await writeWithFile()
+    await leave()
+    await mount(<CommentBox issueKey="ACM-1" />)
+    expect(boxText()).toBe('Friday works')
+    expect(chips()).toEqual(files)
+    expect(host.querySelector('.draft-gone')?.textContent).toBe(said)
+    expect(commentDraft('ACM-1').read()?.files).toHaveLength(files.length)
   })
 })
 

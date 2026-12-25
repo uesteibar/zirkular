@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core'
-import { fileHref, mediaKind } from '../replica/files'
+import { fileHref, fileIdOfUrl, mediaKind } from '../replica/files'
 import type { IssueFile } from '../replica/types'
 import { FILE_NODE, FILE_UPLOAD_NODE } from './extensions'
 
@@ -59,4 +59,16 @@ export function uploadInto(editor: Editor, files: File[], upload: FileUploader, 
     }
     void upload(file, true).then((uploaded) => settle(editor, token, uploaded))
   }
+}
+
+/** Takes the pictures and videos of the files `ids` out of the text. The rest of it stays. */
+export function takeOutFiles(editor: Editor, ids: ReadonlySet<string>) {
+  const places: number[] = []
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === FILE_NODE && ids.has(fileIdOfUrl(String(node.attrs.src)) ?? '')) places.push(pos)
+  })
+  if (!places.length) return
+  // From the end, so that taking one out does not move the next.
+  const tr = places.reduceRight((t, at) => t.delete(at, at + 1), editor.state.tr)
+  editor.view.dispatch(tr)
 }
