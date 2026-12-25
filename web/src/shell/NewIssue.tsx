@@ -45,6 +45,12 @@ let dialogs = 0
 
 type ModalMenu = 'status' | 'assignee' | 'project' | 'epic' | 'labels' | 'complexity'
 
+/** Closes the Waiting prompt when it is New issue that asked. */
+function dismissOwnAsk() {
+  const ask = useWaitingAsk.getState().ask
+  if (ask && 'title' in ask) dismissWaitingAsk()
+}
+
 /** The page the dialog opens from decides the project and the epic. */
 function useOrigin() {
   const { pathname } = useLocation()
@@ -131,13 +137,7 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // The prompt goes with the dialog that asked: it has nothing to create after it.
-  useEffect(
-    () => () => {
-      const ask = useWaitingAsk.getState().ask
-      if (ask && 'title' in ask) dismissWaitingAsk()
-    },
-    [],
-  )
+  useEffect(() => dismissOwnAsk, [])
 
   const close = () => useUi.getState().closeNewIssue()
   const attach = async () => {
@@ -254,6 +254,7 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
     const what = now.current.repeat ? 'This recurring issue' : kept.arrived
     kept.alreadyMade()
     clear()
+    dismissOwnAsk()
     showToast(`${what} was already created`)
   }, [kept.arrived]) // eslint-disable-line react-hooks/exhaustive-deps
 

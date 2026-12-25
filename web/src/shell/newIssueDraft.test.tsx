@@ -16,6 +16,8 @@ import { dismissToast, showToast, useToast } from '../ui/toast'
 import { ToastView } from '../ui/toast-view'
 import { deleteDraftFiles, forgetUnsent, newIssueDraft } from '../views/unsent'
 import { NewIssue } from './NewIssue'
+import { WaitingHost } from '../views/issue/WaitingPrompt'
+import { dismissWaitingAsk, useWaitingAsk, WAITING_QUESTION } from '../replica/waiting'
 import { leave } from './WorkspaceGate'
 import { setCurrentWorkspace } from './workspace'
 
@@ -44,6 +46,7 @@ const open = async (project = 'p1', status?: Status) => {
       <StrictMode>
         <MemoryRouter initialEntries={[`/acme/project/${project}`]}>
           <NewIssue />
+          <WaitingHost />
         </MemoryRouter>
       </StrictMode>,
     )
@@ -546,5 +549,74 @@ describe('a create still on its way when the dialog goes', () => {
     await act(async () => answered(answer()))
     expect(api.removeFile).not.toHaveBeenCalled()
     expect(newIssueDraft().read()).toBeUndefined()
+  })
+})
+
+describe('the Waiting prompt over a draft', () => {
+  afterEach(() => dismissWaitingAsk())
+  const note = () => host.querySelector<HTMLInputElement>(`input[aria-label="${WAITING_QUESTION}"]`)
+  const answerPrompt = async (text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(note()!, text)
+      note()!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => void note()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  }
+  const write = async () => {
+    await open('p1', 'waiting')
+    await typeTitle('Weekly review')
+  }
+
+  it('is not a create: opening and closing it notes nothing on the draft', async () => {
+    const create = vi.spyOn(api, 'createIssue')
+    await write()
+    await click('Create issue')
+    expect(note()).not.toBeNull()
+    expect(newIssueDraft().read()!.creating).toBeUndefined()
+    await act(async () => dismissWaitingAsk())
+    expect(titleIn().value).toBe('Weekly review')
+    await close()
+    expect(newIssueDraft().read()).toMatchObject({ title: 'Weekly review', status: 'waiting' })
+    expect(newIssueDraft().read()!.creating).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('leaves the Undo of a discard until the create goes out', async () => {
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await write()
+    await close()
+    await open('p1', 'waiting')
+    await click('Discard draft')
+    await typeTitle('Another')
+    await click('Create issue')
+    expect(useToast.getState().toast?.undo).toBeDefined()
+    expect(useToast.getState().toast?.leaving).toBeFalsy()
+    await answerPrompt('legal')
+    expect(useToast.getState().toast?.leaving ?? true).toBe(true)
+    expect(newIssueDraft().read()!.creating).toMatchObject({ title: 'Another' })
+  })
+
+  it('keeps the draft of a create refused for its note', async () => {
+    vi.spyOn(api, 'createIssue').mockRejectedValue(new ApiError(422, 'invalid', 'a create in waiting needs a note'))
+    await write()
+    await click('Create issue')
+    await answerPrompt('legal')
+    await close()
+    expect(newIssueDraft().read()).toMatchObject({ title: 'Weekly review' })
+    expect(newIssueDraft().read()!.creating).toBeUndefined()
+  })
+
+  it('closes when the issue of an earlier create arrives under it', async () => {
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await write()
+    await click('Create issue')
+    await answerPrompt('legal')
+    await reload()
+    await open()
+    await click('Create issue')
+    expect(note()).not.toBeNull()
+    await made(4, 'ACM-4', 'Weekly review')
+    expect(useWaitingAsk.getState().ask).toBeNull()
+    expect(titleIn().value).toBe('')
   })
 })
