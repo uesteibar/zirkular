@@ -11,6 +11,7 @@ use crate::events::{
     WorkspaceStanding, WorkspaceUpdated,
 };
 use crate::model::{Kind, MemberId, Membership, NewEvent, WorkspaceRole};
+use crate::refusal;
 use crate::store::Tx;
 use crate::workspace;
 
@@ -353,7 +354,7 @@ fn membership(tx: &mut dyn Tx, workspace: &str, member: &str) -> Result<Option<M
 }
 
 fn not_in(member: &str) -> Error {
-    Error::NotFound(format!("member {member} not found"))
+    Error::NotFound(refusal::no_member(member))
 }
 
 /// Whether a workspace has this slug, or had it and can still come back.

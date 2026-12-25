@@ -15,6 +15,7 @@ use crate::model::{
     LaneEntry, MemberId, NewEvent, Project, Status, PROJECT_ICONS,
 };
 use crate::push::quiet;
+use crate::refusal;
 use crate::store::{IssueFilter, Tx};
 use crate::{pull_request, rank};
 use jiff::civil::DateTime;
@@ -279,9 +280,16 @@ fn no_project(id: &str) -> Error {
     Error::NotFound(format!("project {id} not found"))
 }
 
+pub(crate) fn no_epic(id: &str) -> String {
+    format!(
+        "epic {} not found; {}",
+        refusal::shown(id),
+        refusal::FIND_EPICS
+    )
+}
+
 fn find_epic(tx: &mut dyn Tx, id: &str) -> Result<Epic> {
-    tx.epic(id)?
-        .ok_or_else(|| Error::NotFound(format!("epic {id} not found")))
+    tx.epic(id)?.ok_or_else(|| Error::NotFound(no_epic(id)))
 }
 
 /// The epic, when it is there and in this project.
@@ -1044,21 +1052,24 @@ pub(super) fn resolve_assignee(tx: &mut dyn Tx, id: &str) -> Result<MemberId> {
     match tx.member(id)? {
         Some(member) if member.revoked_at.is_none() => Ok(member.id),
         _ => Err(Error::Unprocessable(format!(
-            "assignee {id} is not an active member"
+            "assignee {} is not an active member; {}",
+            refusal::shown(id),
+            refusal::FIND_MEMBERS
         ))),
     }
 }
 
 pub(super) fn resolve_epic(tx: &mut dyn Tx, id: &str, project_id: &str) -> Result<EpicId> {
     match tx.epic(id)? {
-        Some(epic) if epic.project_id == project_id && epic.archived => {
-            Err(Error::Unprocessable(format!("epic {id} is archived")))
-        }
+        Some(epic) if epic.project_id == project_id && epic.archived => Err(Error::Unprocessable(
+            format!("epic {id} is archived; {}", refusal::FIND_EPICS),
+        )),
         Some(epic) if epic.project_id == project_id => Ok(epic.id),
         Some(_) => Err(Error::Unprocessable(format!(
-            "epic {id} belongs to another project"
+            "epic {id} belongs to another project; {}",
+            refusal::FIND_EPICS
         ))),
-        None => Err(Error::Unprocessable(format!("epic {id} not found"))),
+        None => Err(Error::Unprocessable(no_epic(id))),
     }
 }
 
@@ -1114,8 +1125,9 @@ pub(super) fn resolve_labels(
 
 fn unknown_label(name: &str) -> Error {
     Error::Unprocessable(format!(
-        "label {name} does not exist; list the labels with `get_workspace` or `GET /api/labels`, \
-         and make one with `create_label` or `POST /api/labels`"
+        "label {} does not exist; list the labels with `get_workspace` or `GET /api/labels`, \
+         and make one with `create_label` or `POST /api/labels`",
+        refusal::shown(name)
     ))
 }
 

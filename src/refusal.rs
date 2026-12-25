@@ -19,6 +19,35 @@ const MAX_PROBES: usize = 64;
 /// How much of what was sent a message quotes.
 const MAX_QUOTED: usize = 60;
 
+/// Where the right one is found, for a member, an epic or a label nobody has.
+pub const FIND_MEMBERS: &str =
+    "`get_workspace` or `GET /api/members` lists the members and their ids";
+pub const FIND_EPICS: &str = "`get_workspace` with `project`, or `GET /api/projects/{id}/epics`, \
+                              lists a project's epics and their ids";
+pub const FIND_LABELS: &str = "`get_workspace` or `GET /api/labels` lists the labels";
+
+/// What was sent, quoted where it would not read on its own: blank, or spaced.
+pub fn shown(sent: &str) -> Cow<'_, str> {
+    if sent.is_empty() || sent.contains(char::is_whitespace) {
+        quoted(&Value::from(sent)).into()
+    } else {
+        sent.into()
+    }
+}
+
+/// A member id nobody the caller knows of has.
+pub fn no_member(id: &str) -> String {
+    format!("member {} not found; {FIND_MEMBERS}", shown(id))
+}
+
+/// The moment as a human reads it: `2026-12-26 14:00 UTC`.
+pub fn utc_minute(ms: i64) -> String {
+    jiff::Timestamp::from_millisecond(ms).map_or_else(
+        |_| "further on than a date can say".into(),
+        |at| at.strftime("%Y-%m-%d %H:%M UTC").to_string(),
+    )
+}
+
 /// The words for a name that is none of the ones a field takes.
 pub fn not_one_of(field: &str, sent: &str, valid: &[&str]) -> String {
     let sent = quoted(&Value::from(sent));

@@ -34,6 +34,7 @@ use crate::model::{
     NotificationSettings, PendingAction, PendingFile, Project, ProjectId, Recurrence,
     ReleaseReason, Request, Status, Workspace, WorkspaceId, WorkspaceRole, SYSTEM_ACTOR,
 };
+use crate::refusal;
 use crate::store::{Hidden, IssueFilter, Tx, Viewer};
 
 #[cfg(test)]
@@ -611,7 +612,11 @@ fn require_agent(tx: &mut dyn Tx, project: &Project, member: &str) -> Result<()>
         Some(_) => Err(Error::Unprocessable(format!(
             "{member} is not an agent: only agents are let in or out"
         ))),
-        _ => Err(Error::NotFound(format!("agent {member} not found"))),
+        _ => Err(Error::NotFound(format!(
+            "agent {} not found; {}",
+            refusal::shown(member),
+            refusal::FIND_MEMBERS
+        ))),
     }
 }
 

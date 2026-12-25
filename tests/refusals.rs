@@ -356,7 +356,7 @@ async fn a_refused_request_says_which_field_what_was_sent_and_what_is_valid() {
         (
             "get_feed",
             json!({"limit": -1}),
-            vec!["limit: -1 is not a whole number of 0 or more"],
+            vec!["limit must be from 1 to 500, not -1"],
         ),
         (
             "list_issues",
@@ -432,4 +432,326 @@ async fn an_unknown_status_gets_the_same_words_everywhere() {
         let (_, answer) = w.tool(&forge, name, arguments).await;
         assert_eq!(message(&answer), expected, "{name}");
     }
+}
+
+impl World {
+    /// A human who can be named in a mention, as an agent's workspace sees them.
+    fn human(&self, name: &str) -> String {
+        let events = apply(
+            &*self.store,
+            &Actor::System,
+            Command::JoinHuman {
+                name: name.into(),
+                email: format!("{}@acme.example", name.to_lowercase()),
+                role: None,
+                password_hash: "not a hash".into(),
+            },
+        )
+        .unwrap();
+        events[0].payload["id"].as_str().unwrap().to_string()
+    }
+}
+
+#[tokio::test]
+async fn a_claim_refusal_names_the_holder_and_the_time() {
+    let w = World::new();
+    let (forge, scout) = (w.agent("Forge"), w.agent("Scout"));
+    let (_, key) = w.issue(&forge).await;
+    let claim = format!("/api/issues/{key}/claim");
+    let (status, held) = w
+        .call(&forge, "POST", &claim, Some(json!({"session": "qa:a"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+
+    let (status, refused) = w
+        .call(&scout, "POST", &claim, Some(json!({"session": "qa:b"})))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["error"]["code"], "claimed");
+    let holder = &refused["error"]["holder"];
+    let until = jiff::Timestamp::from_millisecond(holder["expires_at"].as_i64().unwrap())
+        .unwrap()
+        .strftime("%Y-%m-%d %H:%M UTC");
+    assert_eq!(
+        message(&refused),
+        format!("claimed by Forge (session qa:a) until {until}")
+    );
+
+    let (is_error, through_tool) = w
+        .tool(
+            &scout,
+            "claim_issue",
+            json!({"key": key, "session": "qa:b"}),
+        )
+        .await;
+    assert!(is_error);
+    assert_eq!(message(&through_tool), message(&refused));
+}
+
+#[tokio::test]
+async fn an_unknown_member_epic_or_label_says_where_to_find_the_right_one() {
+    let w = World::new();
+    let forge = w.agent("Forge");
+    let (project, key) = w.issue(&forge).await;
+    let issue = format!("/api/issues/{key}");
+    const MEMBERS: &str = "`get_workspace` or `GET /api/members`";
+    const EPICS: &str = "`GET /api/projects/{id}/epics`";
+    const LABELS: &str = "`get_workspace` or `GET /api/labels`";
+
+    let cases: Vec<(&str, String, Option<Value>, &str, &str)> = vec![
+        (
+            "PATCH",
+            issue.clone(),
+            Some(json!({"assignee_id": "Jon"})),
+            "assignee Jon is not",
+            MEMBERS,
+        ),
+        (
+            "PATCH",
+            issue.clone(),
+            Some(json!({"assignee_id": " "})),
+            r#"assignee " " is not"#,
+            MEMBERS,
+        ),
+        (
+            "POST",
+            "/api/issues".into(),
+            Some(json!({"project_id": project, "title": "T", "assignee_id": "Jon"})),
+            "assignee Jon",
+            MEMBERS,
+        ),
+        (
+            "GET",
+            "/api/issues?assignee=Jon".into(),
+            None,
+            "member Jon not found",
+            MEMBERS,
+        ),
+        (
+            "GET",
+            "/api/issues?assignee=".into(),
+            None,
+            r#"member "" not found"#,
+            MEMBERS,
+        ),
+        (
+            "POST",
+            format!("{issue}/requests"),
+            Some(json!({"to": "Jon", "title": "T", "blocks": [{"type": "text", "text": "A"}]})),
+            "Jon is not an active human",
+            MEMBERS,
+        ),
+        (
+            "PATCH",
+            issue.clone(),
+            Some(json!({"epic_id": "Launch"})),
+            "epic Launch not found",
+            EPICS,
+        ),
+        (
+            "GET",
+            "/api/issues?epic=Launch".into(),
+            None,
+            "epic Launch not found",
+            EPICS,
+        ),
+        (
+            "PATCH",
+            "/api/epics/Launch".into(),
+            Some(json!({"name": "x"})),
+            "epic Launch not found",
+            EPICS,
+        ),
+        (
+            "GET",
+            "/api/issues?label=nope".into(),
+            None,
+            "label nope not found",
+            LABELS,
+        ),
+        (
+            "PATCH",
+            issue.clone(),
+            Some(json!({"add_labels": ["nope"]})),
+            "label nope does not exist",
+            LABELS,
+        ),
+        (
+            "GET",
+            "/api/pulse?tz=UTC&members=Jon".into(),
+            None,
+            "member Jon not found",
+            MEMBERS,
+        ),
+    ];
+    let mut misses = vec![];
+    for (method, path, body, wrong, look) in cases {
+        let (status, refusal) = w.call(&forge, method, &path, body.clone()).await;
+        assert!(status.is_client_error(), "{method} {path}: {refusal}");
+        check(
+            &mut misses,
+            &format!("{method} {path} {body:?}"),
+            &refusal,
+            &[wrong, look],
+        );
+    }
+
+    let tools = [
+        (
+            "update_issue",
+            json!({"key": key, "assignee_id": "Jon"}),
+            MEMBERS,
+        ),
+        ("list_issues", json!({"assignee": "Jon"}), MEMBERS),
+        (
+            "update_issue",
+            json!({"key": key, "epic_id": "Launch"}),
+            EPICS,
+        ),
+        ("update_epic", json!({"epic": "Launch", "name": "x"}), EPICS),
+        ("list_issues", json!({"label": "nope"}), LABELS),
+    ];
+    for (name, arguments, look) in tools {
+        let (is_error, refusal) = w.tool(&forge, name, arguments.clone()).await;
+        assert!(is_error, "{name}: {refusal}");
+        check(
+            &mut misses,
+            &format!("{name} {arguments}"),
+            &refusal,
+            &[look],
+        );
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+#[tokio::test]
+async fn a_name_written_without_braces_is_saved_and_answered_with_a_hint() {
+    let w = World::new();
+    let forge = w.agent("Forge");
+    w.agent("Scout");
+    let ane = w.human("Ane");
+    let (project, key) = w.issue(&forge).await;
+    let comments = format!("/api/issues/{key}/comments");
+    let form = format!("@{{{ane}}}");
+
+    let told = "@Ane please look";
+    let (status, answer) = w
+        .call(&forge, "POST", &comments, Some(json!({"body": told})))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert_eq!(answer["comment"]["body"], told);
+    assert_eq!(answer["comment"]["mentions"], json!([]));
+    let hint = answer["hint"].as_str().expect("a hint");
+    assert!(hint.contains(&form) && hint.contains("@Ane"), "{hint}");
+
+    let (_, through_tool) = w
+        .tool(
+            &forge,
+            "add_comment",
+            json!({"key": key, "body": "ask @ane, then ship"}),
+        )
+        .await;
+    assert!(
+        through_tool["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains(&form)),
+        "{through_tool}"
+    );
+
+    let silent = [
+        format!("{form} please look"),
+        format!("{form}: @Ane is you"),
+        "`@Ane` is the form to avoid".to_string(),
+        "```\n@Ane\n```".to_string(),
+        "~~~text\nhi @Ane\n~~~".to_string(),
+        "text\n\n    @Ane in a block".to_string(),
+        "write to team@ane.example or bot@Ane".to_string(),
+        "@Anette and @Ane-bot are not Ane".to_string(),
+        "@Nobody, please look".to_string(),
+    ];
+    for body in silent {
+        let (_, answer) = w
+            .call(&forge, "POST", &comments, Some(json!({"body": body})))
+            .await;
+        assert!(answer.get("hint").is_none(), "{body:?}: {answer}");
+    }
+
+    let described = json!({"project_id": project, "title": "T", "description": "For @Ane."});
+    let (_, created) = w.call(&forge, "POST", "/api/issues", Some(described)).await;
+    assert!(created["hint"].is_string(), "{created}");
+    let issue = format!("/api/issues/{}", created["issue"]["key"].as_str().unwrap());
+    let kept = json!({"description": "For @Ane. And more."});
+    let (status, answer) = w.call(&forge, "PATCH", &issue, Some(kept)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.get("hint").is_none(), "{answer}");
+    let added = json!({"description": "For @Ane. And @Scout."});
+    let (_, answer) = w.call(&forge, "PATCH", &issue, Some(added)).await;
+    let hint = answer["hint"].as_str().expect("a hint");
+    assert!(hint.contains("@Scout") && !hint.contains("@Ane"), "{hint}");
+
+    let (_, through_tool) = w
+        .tool(
+            &forge,
+            "update_issue",
+            json!({"key": key, "description": "@Ane, yours"}),
+        )
+        .await;
+    assert!(through_tool["hint"].is_string(), "{through_tool}");
+    let (_, through_tool) = w
+        .tool(
+            &forge,
+            "create_issue",
+            json!({"project": project, "title": "T2", "description": "@Ane, yours"}),
+        )
+        .await;
+    assert!(through_tool["hint"].is_string(), "{through_tool}");
+}
+
+#[tokio::test]
+async fn both_feeds_refuse_a_limit_outside_their_range_alike() {
+    let w = World::new();
+    let forge = w.agent("Forge");
+    let (project, _) = w.issue(&forge).await;
+    let feeds = [
+        "/api/me/events".to_string(),
+        format!("/api/projects/{project}/events"),
+    ];
+    for limit in [0, -1, 501] {
+        let said = format!(
+            "limit must be from 1 to 500, not {limit}: leave it out for 100, and read on with \
+             after set to next"
+        );
+        for feed in &feeds {
+            let (status, body) = w
+                .call(&forge, "GET", &format!("{feed}?limit={limit}"), None)
+                .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{feed} {limit}: {body}");
+            assert_eq!(message(&body), said, "{feed}");
+        }
+    }
+    for feed in &feeds {
+        let (status, body) = w
+            .call(&forge, "GET", &format!("{feed}?limit=500"), None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (is_error, refusal) = w.tool(&forge, "get_feed", json!({"limit": 0})).await;
+    assert!(is_error, "{refusal}");
+}
+
+#[tokio::test]
+async fn every_refusal_of_the_api_is_the_same_envelope() {
+    let w = World::new();
+    let forge = w.agent("Forge");
+    w.issue(&forge).await;
+    let (status, headers, body) = w.raw(&forge, "DELETE", "/api/issues", None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(headers[header::ALLOW], "GET,HEAD,POST");
+    assert_eq!(body["error"]["code"], "method_not_allowed", "{body}");
+    assert!(message(&body).contains("GET, HEAD, POST"), "{body}");
+
+    // A path that is not UTF-8 once decoded.
+    let (status, _, body) = w.raw(&forge, "GET", "/api/issues/%FF", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid", "{body}");
 }

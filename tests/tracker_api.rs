@@ -856,7 +856,7 @@ async fn the_feed_of_a_mentioned_agent_can_be_read_page_by_page() {
     assert_eq!(bodies.len(), 4);
     assert!(bodies[0].starts_with("hi "));
     // The author's own feed holds none of the author's own events.
-    let (_, own) = c.get("/api/me/events?limit=1000").await;
+    let (_, own) = c.get("/api/me/events?limit=500").await;
     assert!(own["events"]
         .as_array()
         .unwrap()
@@ -874,7 +874,7 @@ async fn the_snapshot_holds_the_whole_replica_and_the_seq_it_is_at() {
 
     let (status, snapshot) = c.get("/api/snapshot").await;
     assert_eq!(status, StatusCode::OK);
-    let (_, feed) = c.another("Reader").get("/api/me/events?limit=1000").await;
+    let (_, feed) = c.another("Reader").get("/api/me/events?limit=500").await;
     assert!(feed["next"].as_i64().unwrap() >= snapshot["seq"].as_i64().unwrap());
     for (field, len) in [
         ("members", 1),

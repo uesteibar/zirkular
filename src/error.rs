@@ -16,11 +16,10 @@ pub enum Error {
     /// Only the member who asked a request can close it.
     NotRequester(String),
     NotFound(String),
-    /// Another session holds an active claim on the issue.
-    Claimed(Box<crate::model::Claim>),
-    /// An active claim stops a command that would take the issue from under it,
-    /// and the message says what to do. Same code and `holder` as `Claimed`.
-    Held(Box<crate::model::Claim>, String),
+    /// An active claim of another session on the issue, or one that stops a
+    /// command that would take the issue from under it. The message names the
+    /// holder.
+    Claimed(Box<crate::model::Claim>, String),
     /// The issue is assigned to an agent, and only that agent moves it. Others
     /// may send it to Backlog, or from Backlog to Todo.
     Owned(String),
@@ -46,7 +45,7 @@ impl Error {
             Error::HumanOnly => "human_only",
             Error::NotRequester(_) => "not_requester",
             Error::NotFound(_) => "not_found",
-            Error::Claimed(_) | Error::Held(..) => "claimed",
+            Error::Claimed(..) => "claimed",
             Error::Owned(_) => "owned",
             Error::Conflict(_) => "conflict",
             Error::Unprocessable(_) => "unprocessable",
@@ -61,7 +60,7 @@ impl Error {
             Error::Unauthenticated(_) => 401,
             Error::Forbidden(_) | Error::HumanOnly | Error::NotRequester(_) => 403,
             Error::NotFound(_) => 404,
-            Error::Claimed(_) | Error::Held(..) | Error::Owned(_) | Error::Conflict(_) => 409,
+            Error::Claimed(..) | Error::Owned(_) | Error::Conflict(_) => 409,
             Error::Unprocessable(_) => 422,
             Error::TooLarge(_) => 413,
             Error::Internal(_) => 500,
@@ -71,11 +70,7 @@ impl Error {
     pub fn message(&self) -> String {
         match self {
             Error::HumanOnly => "this action is only for humans".to_string(),
-            Error::Claimed(holder) => format!(
-                "claimed by {} (session {}) until {}",
-                holder.member, holder.session, holder.expires_at
-            ),
-            Error::Held(_, m)
+            Error::Claimed(_, m)
             | Error::Invalid(m)
             | Error::Unauthenticated(m)
             | Error::Forbidden(m)

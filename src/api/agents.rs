@@ -321,7 +321,12 @@ pub(super) fn present<'de, D: serde::Deserializer<'de>>(
 async fn read_member(state: &AppState, id: &str) -> Result<crate::model::Member> {
     let store = state.store.clone();
     let id = id.to_string();
-    blocking(move || store.member(&id)?.ok_or_else(|| not_found("member", &id))).await
+    blocking(move || {
+        store
+            .member(&id)?
+            .ok_or_else(|| Error::NotFound(crate::refusal::no_member(&id)))
+    })
+    .await
 }
 
 /// An account's own: no workspace has a say in it.

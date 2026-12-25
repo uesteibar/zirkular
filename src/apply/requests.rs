@@ -9,6 +9,7 @@ use crate::events::{
     self, IssuePaused, RequestAnswered, RequestCreated, RequestResolved, ResolveOutcome,
 };
 use crate::model::{App, Block, Kind, MemberId, NewEvent, Request, RequestState, Resolution};
+use crate::refusal;
 use crate::store::Tx;
 
 /// The human a request is addressed to.
@@ -16,7 +17,9 @@ fn resolve_addressee(tx: &mut dyn Tx, id: &str) -> Result<MemberId> {
     match tx.member(id)? {
         Some(m) if m.kind == Kind::Human && m.revoked_at.is_none() => Ok(m.id),
         _ => Err(Error::Unprocessable(format!(
-            "{id} is not an active human to ask"
+            "{} is not an active human to ask; {}",
+            refusal::shown(id),
+            refusal::FIND_MEMBERS
         ))),
     }
 }

@@ -47,9 +47,130 @@ fn is_glue(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == KEY_SEPARATOR
 }
 
+/// How often each of `names` is written as `@Name`, without braces, in the
+/// markdown `text`: plain words that tell nobody. Code and email addresses are
+/// not counted, and where one name is the start of another the longer one is.
+pub fn written_names(text: &str, names: &[&str]) -> Vec<usize> {
+    let lower: Vec<Vec<char>> = names.iter().map(|n| folded(n)).collect();
+    let prose = folded(&prose(text));
+    let mut counts = vec![0; names.len()];
+    for at in 0..prose.len() {
+        let glued = at > 0 && (is_glue(prose[at - 1]) || ".+/".contains(prose[at - 1]));
+        if prose[at] != '@' || glued {
+            continue;
+        }
+        let rest = &prose[at + 1..];
+        let here = |name: &[char]| {
+            let after = &rest[name.len().min(rest.len())..];
+            // A dot ends a sentence, or carries on into a domain.
+            let goes_on = after.first().is_some_and(|c| is_glue(*c))
+                || (after.first() == Some(&'.') && after.get(1).is_some_and(|c| is_glue(*c)));
+            !name.is_empty() && rest.starts_with(name) && !goes_on
+        };
+        let longest = lower.iter().filter(|n| here(n)).map(Vec::len).max();
+        for (count, name) in counts.iter_mut().zip(&lower) {
+            if Some(name.len()) == longest && here(name) {
+                *count += 1;
+            }
+        }
+    }
+    counts
+}
+
+fn folded(text: &str) -> Vec<char> {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// The markdown `text` without its code: fenced blocks, indented blocks and
+/// spans between backticks.
+fn prose(text: &str) -> String {
+    let mut kept = String::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut may_indent = true;
+    let mut paragraph = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let mark = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let run = mark.map_or(0, |m| trimmed.chars().take_while(|c| *c == m).count());
+        if let Some((open, len)) = fence {
+            if mark == Some(open) && run >= len && trimmed[run..].trim().is_empty() {
+                fence = None;
+                may_indent = true;
+            }
+            continue;
+        }
+        let indented = line.starts_with("    ") || line.starts_with('\t');
+        if run >= 3 {
+            fence = mark.map(|m| (m, run));
+        } else if !(indented && may_indent) && !trimmed.is_empty() {
+            may_indent = false;
+            paragraph.push_str(line);
+            paragraph.push('\n');
+            continue;
+        } else {
+            may_indent = true;
+        }
+        without_spans(&paragraph, &mut kept);
+        paragraph.clear();
+    }
+    without_spans(&paragraph, &mut kept);
+    kept
+}
+
+/// Appends `paragraph` less its code spans: a run of backticks up to the next
+/// run of the same length.
+fn without_spans(paragraph: &str, kept: &mut String) {
+    let ticks = |from: &str| from.len() - from.trim_start_matches('`').len();
+    let mut rest = paragraph;
+    while let Some(at) = rest.find('`') {
+        kept.push_str(&rest[..at]);
+        let len = ticks(&rest[at..]);
+        let inside = &rest[at + len..];
+        let mut from = 0;
+        let end = loop {
+            let Some(next) = inside[from..].find('`').map(|n| n + from) else {
+                break None;
+            };
+            let run = ticks(&inside[next..]);
+            if run == len {
+                break Some(next + run);
+            }
+            from = next + run;
+        };
+        match end {
+            Some(end) => {
+                kept.push(' ');
+                rest = &inside[end..];
+            }
+            None => {
+                kept.push_str(&rest[at..at + len]);
+                rest = inside;
+            }
+        }
+    }
+    kept.push_str(rest);
+    kept.push('\n');
+}
+
 #[cfg(test)]
 mod tests {
-    use super::issue_keys;
+    use super::{issue_keys, written_names};
+
+    #[test]
+    fn counts_names_written_in_prose_only() {
+        let names = ["Ane", "Ane Lopez", "Scout"];
+        for (text, counts) in [
+            ("@Ane, (@scout) and @ANE.", [2, 0, 1]),
+            ("@Ane Lopez's turn", [0, 1, 0]),
+            ("`@Ane` ``a ` @Ane`` @Scout", [0, 0, 1]),
+            ("a lone ` then @Ane", [1, 0, 0]),
+            ("```rust\n@Ane\n````\n@Scout", [0, 0, 1]),
+            ("    @Ane\n\n- item\n    @Scout", [0, 0, 1]),
+            ("x@Ane x.@Ane @Ane.example @Anex @Ane_b @{Ane}", [0, 0, 0]),
+        ] {
+            assert_eq!(written_names(text, &names), counts, "{text:?}");
+        }
+    }
 
     #[test]
     fn finds_each_key_once_in_order() {

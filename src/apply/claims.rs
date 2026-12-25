@@ -12,6 +12,7 @@ use crate::model::{
     Issue, NewEvent, ReleaseReason, Status, DEFAULT_CLAIM_TTL_SECS, MAX_CLAIM_LABEL_CHARS,
     MAX_CLAIM_TTL_SECS, MAX_CLAIM_URL_CHARS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS,
 };
+use crate::refusal;
 use crate::store::Tx;
 
 const MILLIS_PER_SEC: i64 = 1000;
@@ -112,7 +113,13 @@ pub(super) fn claim_issue(
     let (label, url) = match &issue.claim {
         Some(held) if !held.is_stale(now) => {
             if !held.is_held_by(&who.id, &session) {
-                return Err(Error::Claimed(Box::new(held.clone())));
+                let message = format!(
+                    "claimed by {} (session {}) until {}",
+                    holder_name(tx, &held.member)?,
+                    held.session,
+                    refusal::utc_minute(held.expires_at)
+                );
+                return Err(Error::Claimed(Box::new(held.clone()), message));
             }
             // Renewing without a label or url keeps the ones the claim has.
             (
@@ -133,6 +140,12 @@ pub(super) fn claim_issue(
         events: vec![who.event_on(now, events::ISSUE_CLAIMED, Some(&issue.id()), &payload)?],
         ..Decision::default()
     })
+}
+
+/// What a refusal calls whoever holds a claim.
+pub(super) fn holder_name(tx: &mut dyn Tx, member: &str) -> Result<String> {
+    let found = tx.member(member)?;
+    Ok(found.map_or_else(|| member.to_string(), |m| m.name))
 }
 
 pub(super) fn release_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> Result<Decision> {
@@ -294,7 +307,7 @@ mod tests {
         let error = other_member.unwrap_err();
         assert_eq!(error.code(), "claimed");
         match error {
-            crate::error::Error::Claimed(holder) => {
+            crate::error::Error::Claimed(holder, _) => {
                 assert_eq!(
                     (holder.member.as_str(), holder.session.as_str()),
                     (team.bot.as_str(), "s1")

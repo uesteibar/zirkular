@@ -10,6 +10,7 @@ use axum::extract::{
 use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -265,11 +266,16 @@ pub fn router(store: Arc<dyn Store>) -> Router {
 pub fn router_with(state: AppState) -> Router {
     let api = rest_router(state);
     // The MCP tools call the REST routes in-process, so they share every rule.
-    api.clone()
+    let app = api
+        .clone()
         .nest_service(crate::mcp::MCP_PATH, crate::mcp::service(api))
         .route(LLMS_PATH, get(llms_txt))
         .route(SKILL_PATH, get(skill_md))
-        .fallback(crate::web::serve_asset)
+        .fallback(crate::web::serve_asset);
+    // Around the whole router: a route adds `Allow` after its own layers ran.
+    Router::new()
+        .fallback_service(app)
+        .layer(axum::middleware::from_fn(one_envelope))
 }
 
 fn rest_router(state: AppState) -> Router {
@@ -445,7 +451,7 @@ impl IntoResponse for Error {
             other => other.message(),
         };
         let mut error = json!({ "code": self.code(), "message": message });
-        if let Error::Claimed(holder) | Error::Held(holder, _) = &self {
+        if let Error::Claimed(holder, _) = &self {
             error["holder"] = json!(holder);
         }
         (status, Json(json!({ "error": error }))).into_response()
@@ -778,6 +784,39 @@ async fn health(State(state): State<AppState>) -> Response {
         )
             .into_response(),
     }
+}
+
+/// The refusals the router makes on its own, like a method a path does not
+/// take, in the envelope every other one comes in. Their headers stay.
+async fn one_envelope(request: AnyRequest, next: Next) -> Response {
+    let of_the_api = request.uri().path().starts_with("/api/");
+    let method = request.method().clone();
+    let response = next.run(request).await;
+    let status = response.status();
+    let is_json = (response.headers().get(header::CONTENT_TYPE))
+        .is_some_and(|v| v.as_bytes().starts_with(b"application/json"));
+    if !of_the_api || is_json || !(status.is_client_error() || status.is_server_error()) {
+        return response;
+    }
+    let mut headers = response.headers().clone();
+    headers.remove(header::CONTENT_TYPE);
+    headers.remove(header::CONTENT_LENGTH);
+    let (code, message) = match status {
+        StatusCode::METHOD_NOT_ALLOWED => {
+            let takes = (headers.get(header::ALLOW))
+                .and_then(|v| v.to_str().ok())
+                .map(|allow| allow.replace(',', ", "))
+                .unwrap_or_default();
+            (
+                "method_not_allowed",
+                format!("this path does not take {method}; it takes {takes}"),
+            )
+        }
+        status if status.is_server_error() => ("internal", "the request failed".into()),
+        _ => ("invalid", "the path of the request cannot be read".into()),
+    };
+    let body = Json(json!({ "error": { "code": code, "message": message } }));
+    (status, headers, body).into_response()
 }
 
 async fn api_not_found() -> Error {

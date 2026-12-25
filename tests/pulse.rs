@@ -331,9 +331,10 @@ async fn pulse_says_how_to_ask_again_when_it_refuses() {
     let (code, message) = w.ana.refused("?projects=web,NOPE").await;
     assert_eq!((&*code, &*message), ("not_found", "project NOPE not found"));
     let (code, message) = w.ana.refused("?members=nobody").await;
-    assert_eq!(
-        (&*code, &*message),
-        ("not_found", "member nobody not found")
+    assert_eq!(code, "not_found");
+    assert!(
+        message.starts_with("member nobody not found; "),
+        "{message}"
     );
     assert_eq!(w.ana.refused("?tz=Mars/Base").await.0, "invalid");
     assert_eq!(w.ana.refused("?project=WEB").await.0, "invalid");

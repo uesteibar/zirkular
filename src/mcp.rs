@@ -122,8 +122,8 @@ struct FeedArgs {
     workspace: Option<String>,
     /// The `next` of your latest call, never an older one. Leave out the first time. `limit` events back means there are more: call again.
     after: Option<i64>,
-    /// Most events to return, 1 to 500 (default 100).
-    limit: Option<usize>,
+    /// Most events to return, 1 to 500 (default 100); any other number is refused.
+    limit: Option<i64>,
 }
 
 #[derive(Deserialize, JsonSchema)]

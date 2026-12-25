@@ -283,8 +283,7 @@ fn unheld(tx: &mut dyn Tx, who: &Who, now: i64, ids: &[IssueId], stopped: Stoppe
         let holder = if own {
             format!("you (session {})", claim.session)
         } else {
-            let member = tx.member(&claim.member)?;
-            member.map_or_else(|| claim.member.clone(), |m| m.name)
+            super::claims::holder_name(tx, &claim.member)?
         };
         let (cannot, then) = match stopped {
             Stopped::Move(root) if root == key => (
@@ -306,7 +305,7 @@ fn unheld(tx: &mut dyn Tx, who: &Who, now: i64, ids: &[IssueId], stopped: Stoppe
             format!("ask {holder} to release it, or a human releases it")
         };
         let message = format!("{key} is claimed by {holder}, so {cannot}: {what}");
-        return Err(Error::Held(Box::new(claim), message));
+        return Err(Error::Claimed(Box::new(claim), message));
     }
     Ok(())
 }

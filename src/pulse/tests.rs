@@ -956,7 +956,7 @@ fn an_unknown_project_or_member_is_not_found() {
     );
     assert_eq!(
         w.ask().members(&["m_gone"]).refusal(),
-        "not_found: member m_gone not found"
+        format!("not_found: {}", crate::refusal::no_member("m_gone"))
     );
 }
 

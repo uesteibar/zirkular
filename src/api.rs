@@ -27,6 +27,7 @@ use crate::coalesce;
 use crate::error::{Error, Result};
 use crate::events::PROJECT_UPDATED;
 use crate::issue_files::view as file_view;
+use crate::mentions;
 use crate::model::{
     Actor, AgentAccess, Command, Comment, Epic, Event, InboxMark, Issue, IssueDraft, IssueId,
     IssueLink, IssuePatch, Kind, Label, LinkRef, Member, Mention, MyWorkspace, Project, ProjectId,
@@ -36,7 +37,7 @@ use crate::placed::{Placed, Places};
 use crate::reader::Reader;
 use crate::relations;
 use crate::server::{blocking, json_body, query, AppState, Auth, Body, Params};
-use crate::store::{AssigneeFilter, IssueFilter, ParentFilter};
+use crate::store::{AssigneeFilter, IssueFilter, ParentFilter, Viewer};
 
 const DEFAULT_FEED_LIMIT: usize = 100;
 const MAX_FEED_LIMIT: usize = 500;
@@ -125,6 +126,66 @@ fn without_reorders(events: Vec<Event>) -> Vec<Event> {
         .into_iter()
         .filter(|e| e.kind != crate::events::ISSUE_RANKED)
         .collect()
+}
+
+/// What an answer adds when the text just written, `now` over `before`, names a
+/// member as `@Name`: the form that would have told them. Only members who can
+/// be mentioned there, as the writer sees them.
+async fn name_hint(
+    state: &AppState,
+    me: &Reader,
+    project_id: &str,
+    before: &str,
+    now: &str,
+) -> Result<Option<String>> {
+    if !now.contains('@') {
+        return Ok(None);
+    }
+    let store = state.store.clone();
+    let (me, project_id) = (me.clone(), project_id.to_string());
+    let (before, now) = (before.to_string(), now.to_string());
+    blocking(move || {
+        let Some(workspace) = store.workspace_of_project(&project_id)? else {
+            return Ok(None);
+        };
+        let members = store.members_in(Viewer {
+            member: &me.id,
+            workspace: Some(&workspace),
+        })?;
+        let members: Vec<Member> = (members.into_iter())
+            .filter(|m| m.revoked_at.is_none())
+            .collect();
+        let names: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
+        let had = mentions::written_names(&before, &names);
+        let has = mentions::written_names(&now, &names);
+        let mut meant = vec![];
+        for ((member, had), has) in members.iter().zip(had).zip(has) {
+            if has <= had || now.contains(&format!("@{{{}}}", member.id)) {
+                continue;
+            }
+            let theirs = Viewer {
+                member: &member.id,
+                workspace: Some(&workspace),
+            };
+            if !store.hidden_in(theirs)?.project(&project_id) {
+                meant.push(format!("@{{{}}} for @{}", member.id, member.name));
+            }
+        }
+        Ok((!meant.is_empty()).then(|| {
+            format!(
+                "An @Name is saved as plain text and notifies nobody. A mention is \
+                 @{{member_id}}: write {}.",
+                meant.join(", ")
+            )
+        }))
+    })
+    .await
+}
+
+fn add_hint(answer: &mut Value, hint: Option<String>) {
+    if let (Some(fields), Some(hint)) = (answer.as_object_mut(), hint) {
+        fields.insert("hint".into(), hint.into());
+    }
 }
 
 fn not_found(what: &str, id: &str) -> Error {
@@ -595,7 +656,7 @@ async fn issues(
                 store
                     .epic(e)?
                     .filter(|epic| !hidden.project(&epic.project_id))
-                    .ok_or_else(|| not_found("epic", e))?
+                    .ok_or_else(|| Error::NotFound(crate::apply::no_epic(e)))?
                     .id,
             ),
             None => None,
@@ -614,7 +675,7 @@ async fn issues(
             Some(id) => Some(AssigneeFilter::Member(
                 (store.members_in(me.viewer())?.into_iter())
                     .find(|m| m.id == id)
-                    .ok_or_else(|| not_found("member", id))?
+                    .ok_or_else(|| Error::NotFound(crate::refusal::no_member(id)))?
                     .id,
             )),
         };
@@ -626,7 +687,13 @@ async fn issues(
                         .filter(|known| known.workspace_id == *here)
                         .map(|known| known.name)
                         .find(|known| known.eq_ignore_ascii_case(l.trim()))
-                        .ok_or_else(|| not_found("label", l))?,
+                        .ok_or_else(|| {
+                            Error::NotFound(format!(
+                                "label {} not found; {}",
+                                crate::refusal::shown(l),
+                                crate::refusal::FIND_LABELS
+                            ))
+                        })?,
                 )
             }
             None => None,
@@ -697,6 +764,7 @@ async fn create_issue(
         .project_id
         .or(b.project)
         .ok_or_else(|| Error::Invalid("project or project_id is required".into()))?;
+    let written_text = b.description.clone().unwrap_or_default();
     let draft = IssueDraft {
         project_id,
         title: b.title,
@@ -722,8 +790,10 @@ async fn create_issue(
         Ok((issue, store.issue_files(&id)?))
     })
     .await?;
+    let hint = name_hint(&state, &me, &issue.project_id, "", &written_text).await?;
     let places = state.places().await?;
     let (status, mut answer) = written(&places, "issue", places.of(&issue), &events);
+    add_hint(&mut answer.0, hint);
     if let Some(fields) = answer.0.as_object_mut() {
         fields.insert("attachments".into(), files.iter().map(file_view).collect());
     }
@@ -869,6 +939,14 @@ async fn update_issue(
         close_sub_issues: b.close_sub_issues,
         note: b.note,
     };
+    // The description this write replaces, to tell what it adds.
+    let rewritten = match &patch.description {
+        Some(text) if text.contains('@') => Some((
+            read_issue(&state, &me, &key).await?.description,
+            text.clone(),
+        )),
+        _ => None,
+    };
     let events = state
         .apply(
             &me,
@@ -879,6 +957,7 @@ async fn update_issue(
         )
         .await?;
     let store = state.store.clone();
+    let reader = me.clone();
     let (issue, relations, files) = blocking(move || {
         let issue = visible_issue(&*store, &me, &key)?;
         let hidden = store.hidden_in(me.viewer())?;
@@ -887,8 +966,13 @@ async fn update_issue(
         Ok((issue, relations, files))
     })
     .await?;
+    let hint = match &rewritten {
+        Some((before, now)) => name_hint(&state, &reader, &issue.project_id, before, now).await?,
+        None => None,
+    };
     let places = state.places().await?;
     let mut answer = changed(&places, "issue", places.of(&issue), &events);
+    add_hint(&mut answer.0, hint);
     if let (Some(fields), Value::Object(links)) = (answer.0.as_object_mut(), relations) {
         fields.extend(links);
     }
@@ -1102,6 +1186,7 @@ async fn create_comment(
         reply_to,
     } = json_body(body)?;
     let key = normalized_key(&key);
+    let written_text = body.clone();
     let events = state
         .apply(
             &me,
@@ -1114,6 +1199,7 @@ async fn create_comment(
         )
         .await?;
     let (id, issue) = (payload_id(&events)?, issue_id(&events)?);
+    let issue_project = issue.project().to_string();
     let store = state.store.clone();
     let (comment, files) = blocking(move || {
         let comment = store.comments(&issue)?.into_iter().find(|c| c.id == id);
@@ -1131,7 +1217,11 @@ async fn create_comment(
             .collect();
         fields.insert("attachments".into(), on_it.into());
     }
-    Ok(written(&state.places().await?, "comment", comment, &events))
+    let project = issue_project;
+    let hint = name_hint(&state, &me, &project, "", &written_text).await?;
+    let (status, mut answer) = written(&state.places().await?, "comment", comment, &events);
+    add_hint(&mut answer.0, hint);
+    Ok((status, answer))
 }
 
 // ---- inbox ----
@@ -1215,7 +1305,23 @@ async fn mark_inbox(
 #[serde(deny_unknown_fields)]
 struct FeedQuery {
     after: Option<i64>,
-    limit: Option<usize>,
+    /// Signed, so that a negative one is told the range too.
+    limit: Option<i64>,
+}
+
+/// How many events a page of either feed holds.
+fn feed_limit(asked: Option<i64>) -> Result<usize> {
+    let Some(asked) = asked else {
+        return Ok(DEFAULT_FEED_LIMIT);
+    };
+    (usize::try_from(asked).ok())
+        .filter(|n| (1..=MAX_FEED_LIMIT).contains(n))
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "limit must be from 1 to {MAX_FEED_LIMIT}, not {asked}: leave it out for \
+                 {DEFAULT_FEED_LIMIT}, and read on with after set to next"
+            ))
+        })
 }
 
 async fn my_events(
@@ -1225,10 +1331,7 @@ async fn my_events(
 ) -> Result<Json<Value>> {
     let q = query(params)?;
     let after = q.after.unwrap_or(0).max(0);
-    let limit = q
-        .limit
-        .unwrap_or(DEFAULT_FEED_LIMIT)
-        .clamp(1, MAX_FEED_LIMIT);
+    let limit = feed_limit(q.limit)?;
     let store = state.store.clone();
     let mut feed = blocking(move || coalesce::feed(&*store, me.viewer(), after, limit)).await?;
     // This feed is for agents, who read text: a picture's bytes are for screens.
@@ -1247,7 +1350,6 @@ async fn my_events(
 #[serde(deny_unknown_fields)]
 struct ProjectFeedQuery {
     after: Option<i64>,
-    /// Signed, so that a negative one is told the range too.
     limit: Option<i64>,
 }
 
@@ -1260,17 +1362,7 @@ async fn project_events(
 ) -> Result<Json<Value>> {
     let q = query(params)?;
     let after = q.after.unwrap_or(0).max(0);
-    let limit = match q.limit {
-        None => DEFAULT_FEED_LIMIT,
-        Some(asked) => (usize::try_from(asked).ok())
-            .filter(|n| (1..=MAX_FEED_LIMIT).contains(n))
-            .ok_or_else(|| {
-                Error::Invalid(format!(
-                    "limit must be from 1 to {MAX_FEED_LIMIT}, not {asked}: leave it out for \
-                     {DEFAULT_FEED_LIMIT}, and read on with after set to next"
-                ))
-            })?,
-    };
+    let limit = feed_limit(q.limit)?;
     let project = read_project(&state, &me, &id).await?;
     let store = state.store.clone();
     let feed =

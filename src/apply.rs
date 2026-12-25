@@ -31,6 +31,7 @@ mod transfer;
 mod workspaces;
 
 pub use tracker::is_calendar_day;
+pub(crate) use tracker::no_epic;
 
 use serde::Serialize;
 
@@ -41,6 +42,7 @@ use crate::model::{
     Actor, CodeKind, Command, Effect, Event, IssueId, Kind, Member, MemberId, NewEvent,
     WorkspaceId, WorkspaceRole, GLYPHS,
 };
+use crate::refusal;
 use crate::store::{Store, Tx};
 use crate::workspace;
 
@@ -679,7 +681,7 @@ fn decide_update_member(
 ) -> Result<Decision> {
     let target: Member = tx
         .member(id)?
-        .ok_or_else(|| Error::NotFound(format!("member {id} not found")))?;
+        .ok_or_else(|| Error::NotFound(refusal::no_member(id)))?;
     if who.kind.is_some() && who.id != target.id {
         return Err(Error::Forbidden(
             "members edit only their own profile".into(),

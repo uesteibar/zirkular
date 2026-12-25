@@ -27,6 +27,7 @@ use crate::model::{
     Event, Issue, IssueId, IssueLink, Kind, LinkKind, Member, MemberId, Project, ProjectId,
     Request, RequestState, Status,
 };
+use crate::refusal;
 
 /// Kinds of event that do not prove work.
 pub const IGNORED_KINDS: [&str; 6] = [
@@ -256,7 +257,7 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
         board.members.iter().map(|m| (m.id.as_str(), m)).collect();
     let reader = *members
         .get(ask.reader.as_str())
-        .ok_or_else(|| not_found("member", &ask.reader))?;
+        .ok_or_else(|| Error::NotFound(refusal::no_member(&ask.reader)))?;
 
     let mut projects: Vec<&Project> = board.projects.iter().collect();
     projects.sort_by_cached_key(|p| (p.name.to_lowercase(), p.key.clone()));
@@ -280,7 +281,7 @@ pub fn compose(board: &Board, ask: &Ask) -> Result<Pulse> {
             id => members
                 .get(id)
                 .map(|m| m.id.as_str())
-                .ok_or_else(|| not_found("member", given)),
+                .ok_or_else(|| Error::NotFound(refusal::no_member(given))),
         })
         .collect::<Result<_>>()?;
 

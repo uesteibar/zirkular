@@ -8,6 +8,7 @@ use super::{glyph, human_account, join_agent, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, MemberRevoked};
 use crate::model::{Code, CodeKind, CodeProblem, Effect, Kind, WorkspaceId};
+use crate::refusal;
 use crate::store::Tx;
 
 pub(super) fn create_code(
@@ -190,7 +191,7 @@ pub(super) fn end_account(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
     }
     let target = tx
         .member(id)?
-        .ok_or_else(|| Error::NotFound(format!("member {id} not found")))?;
+        .ok_or_else(|| Error::NotFound(refusal::no_member(id)))?;
     if target.revoked_at.is_some() {
         return Ok(Decision::default());
     }
