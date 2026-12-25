@@ -216,6 +216,32 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `signing out by the button deletes what only drafts hold, each in its workspace, then revokes`() = runBlocking {
+        replyConnected("zkd_a", "work", "home")
+        val repo = SessionRepository(
+            store, OkHttpClient(), scope,
+            draftFiles = { mapOf("w_home" to setOf("a_1f"), "w_work" to setOf("a_2e"), "w_left" to setOf("a_3d")) },
+        )
+        repo.pair(base, code = "ONE")
+        repeat(2) { server.takeRequest(5, TimeUnit.SECONDS) }
+        reply(404, """{"error":{"code":"not_found","message":"No such file"}}""")
+        reply(204)
+        reply(204)
+
+        repo.signOut()
+
+        val sent = List(3) { server.takeRequest(5, TimeUnit.SECONDS)?.requestLine }
+        assertEquals(
+            listOf(
+                "DELETE /api/files/a_1f?workspace=home HTTP/1.1",
+                "DELETE /api/files/a_2e?workspace=work HTTP/1.1",
+                "DELETE /api/devices/current HTTP/1.1",
+            ),
+            sent.take(2).sortedBy { it } + sent.drop(2),
+        )
+    }
+
+    @Test
     fun `connecting opens the first workspace, and every call names the one that is open`() = runBlocking {
         replyConnected("zkd_a", "work", "home")
         val repo = repository()

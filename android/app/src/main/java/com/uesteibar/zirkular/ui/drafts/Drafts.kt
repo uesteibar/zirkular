@@ -258,3 +258,25 @@ fun goneNote(names: List<String>): String {
     val (are, they) = if (names.size == 1) "is" to "it was" else "are" to "they were"
     return "${names.joinToString()} $are no longer on the server, so $they taken off. Your text is kept."
 }
+
+/**
+ * The files that only drafts hold, by workspace id: what a sign-out deletes. [attached] is what the
+ * server has of files: one that a comment, or for a New issue any issue, has by now stays. So do those
+ * of a comment on its way and of a create whose end was not heard.
+ */
+fun DraftStore.onlyDraftFiles(attached: Map<String, IssueFile>): Map<String, Set<String>> {
+    fun onNoIssue(id: String) = attached[id]?.issueKey.isNullOrEmpty()
+    val written = boxes().flatMap { (owner, box, text) ->
+        val ids = if (box == NEW_ISSUE_BOX) {
+            decodedNewIssue(text)?.takeIf { it.creating == null }?.files()?.filter(::onNoIssue)
+        } else {
+            val bar = runCatching { draftJson.decodeFromString(SavedBar.serializer(), text) }.getOrNull()
+            bar?.let { (it.back + it.draft).flatMap(SavedComment::held).filter { id -> attached[id]?.commentId == null } }
+        }
+        ids.orEmpty().map { owner to it }
+    }
+    return (written + offeredFiles().filter { onNoIssue(it.second) })
+        .mapNotNull { (owner, id) -> owner.workspaceId?.let { it to id } }
+        .groupBy({ it.first }, { it.second })
+        .mapValues { it.value.toSet() }
+}

@@ -16,12 +16,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 
 enum class SignOutReason {
     /** The server stopped taking this device's token: it was revoked, or the server was reset. */
     Expired,
 }
+
+private const val DRAFT_FILES_TIMEOUT_MS = 10_000L
 
 sealed interface SessionState {
     data object Loading : SessionState
@@ -38,6 +41,7 @@ class SessionRepository(
     http: OkHttpClient,
     private val scope: CoroutineScope,
     private val deviceName: () -> String = ::thisDeviceName,
+    private val draftFiles: () -> Map<String, Set<String>> = { emptyMap() },
 ) {
     val api = ZirkularApi(http, onUnauthorized = ::expire)
 
@@ -141,12 +145,22 @@ class SessionRepository(
 
     /**
      * Forgets this device here at once, then revokes its token on the server if it can be
-     * reached: a slow or absent server never keeps the phone signed in.
+     * reached: a slow or absent server never keeps the phone signed in. The files only drafts
+     * hold are deleted before that, best effort.
      */
     suspend fun signOut() {
-        val credentials = credentials()
+        val session = session()
+        // Read first: forgetting the session clears the drafts, and the replica that says what else has them.
+        val files = runCatching(draftFiles).getOrDefault(emptyMap())
         forget(reason = null, onlyIf = null)
-        credentials?.let { runCatching { api.signOut(it) } }
+        session ?: return
+        withTimeoutOrNull(DRAFT_FILES_TIMEOUT_MS) {
+            for (workspace in session.workspaces) {
+                val there = session.credentials.copy(workspace = workspace.slug)
+                files[workspace.id].orEmpty().forEach { runCatching { api.removeFile(there, it) } }
+            }
+        }
+        runCatching { api.signOut(session.credentials) }
     }
 
     /** Called by any signed-in transport (REST or SSE) when the server answers 401. */

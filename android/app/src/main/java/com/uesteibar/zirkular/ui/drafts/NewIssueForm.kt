@@ -53,7 +53,7 @@ data class SavedNewIssue(
     internal fun encoded(): String = draftJson.encodeToString(serializer(), this)
 }
 
-private fun decoded(written: String?): SavedNewIssue? =
+internal fun decodedNewIssue(written: String?): SavedNewIssue? =
     written?.let { runCatching { draftJson.decodeFromString(SavedNewIssue.serializer(), it) }.getOrNull() }
 
 /** What an opening of the sheet knows: what its page asks for, and what the phone has of the server. */
@@ -114,7 +114,7 @@ private fun broughtBack(gone: SavedNewIssue, since: SavedNewIssue?): SavedNewIss
 
 /** Undo with no sheet open: [gone] goes back on disk. */
 fun bringBack(slot: DraftSlot, gone: SavedNewIssue) =
-    slot.write(broughtBack(gone, decoded(slot.read())).encoded())
+    slot.write(broughtBack(gone, decodedNewIssue(slot.read())).encoded())
 
 /** What the New issue sheet holds, but for which pickers are open, written to disk as it changes. */
 class NewIssueForm(
@@ -169,7 +169,7 @@ class NewIssueForm(
         atOpen = content()
     }
 
-    private fun read() = decoded(slot.read())
+    private fun read() = decodedNewIssue(slot.read())
 
     private fun removeOwn(own: String) {
         if (read()?.id == own) slot.write(null)
@@ -238,7 +238,7 @@ class NewIssueForm(
     }
 
     fun restore(saved: String?) {
-        val was = decoded(saved) ?: return
+        val was = decodedNewIssue(saved) ?: return
         if (was.id in receipts) {
             alreadyCreated = true
             return
@@ -354,7 +354,15 @@ class DiscardOffer(
     var isOpen = true
         private set
 
-    private fun take(): Boolean = (isOpen && slot.isLive).also { isOpen = false }
+    init {
+        // A create whose end was not heard may have made an issue of them: a sign-out leaves those.
+        if (gone.creating == null) slot.offer(gone.files())
+    }
+
+    private fun take(): Boolean = (isOpen && slot.isLive).also {
+        isOpen = false
+        if (it) slot.offerOver(gone.files())
+    }
 
     fun undo() {
         if (take()) shown()?.takeBack(gone) ?: bringBack(slot, gone)

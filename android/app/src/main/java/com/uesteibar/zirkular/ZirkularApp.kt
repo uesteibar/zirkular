@@ -39,6 +39,7 @@ import com.uesteibar.zirkular.text.JsonDraftFile
 import com.uesteibar.zirkular.text.ReplicaDraftServer
 import com.uesteibar.zirkular.text.TextDrafts
 import com.uesteibar.zirkular.ui.drafts.DraftStore
+import com.uesteibar.zirkular.ui.drafts.onlyDraftFiles
 import com.uesteibar.zirkular.ui.drafts.PrefsDraftDisk
 import com.uesteibar.zirkular.ui.lists.ProjectLayout
 import com.uesteibar.zirkular.ui.shell.LinkDesk
@@ -74,7 +75,12 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         val data = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) {
             preferencesDataStoreFile(SESSION_FILE)
         }
-        SessionRepository(SessionStore(data, AesGcmBox { KeystoreKey.getOrCreate(KEY_ALIAS) }), http, scope)
+        SessionRepository(
+            SessionStore(data, AesGcmBox { KeystoreKey.getOrCreate(KEY_ALIAS) }),
+            http,
+            scope,
+            draftFiles = { draftStore.onlyDraftFiles(replica.state.value.view.files) },
+        )
     }
 
     private val replicaCache by lazy { FileReplicaCache(File(noBackupFilesDir, REPLICA_DIR)) }
