@@ -46,14 +46,15 @@ function whenUnsent(r: AgentRequest) {
     const now = here ? useReplica.getState().view.requests[r.id] : undefined
     // Answered or withdrawn by someone else: there is nothing to go back to.
     if (now && now.state !== 'pending') return showToast(notSent('your answer', error), 'x')
-    answerUnsent(r.id)
+    const stay = typed || !here
+    answerUnsent(r.id, stay ? 'stay' : 'back')
     const message = notSent('your answer', error, 'It is still here')
     if (location.pathname === back) return showToast(message, 'x')
     const go = () => {
       keyGuard.focusMoved(Date.now())
       goTo(back)
     }
-    if (typed || !here) return showToast(message, 'x', go, 'Back to it')
+    if (stay) return showToast(message, 'x', go, 'Back to it')
     showToast(message, 'x')
     go()
   }

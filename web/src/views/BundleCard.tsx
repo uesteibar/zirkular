@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
+import { unsentOf, useBackToUnsent } from './decision/draft'
 import { useShallow } from 'zustand/react/shallow'
 import { useReplica } from '../replica/store'
 import type { AgentRequest } from '../replica/types'
@@ -31,7 +32,7 @@ export function BundleCard({ ids, me }: { ids: string[]; me: string }) {
   useNow()
   const rs = useReplica(useShallow((s) => ids.flatMap((id) => (s.view.requests[id] ? [s.view.requests[id]!] : []))))
   const mine = rs[0]?.to === me
-  const [open, setOpen] = useState<string | null>(() => (mine ? (rs.find((r) => r.state === 'pending')?.id ?? null) : null))
+  const [open, setOpen] = useState<string | null>(() => (mine ? (unsentOf(rs) ?? rs.find((r) => r.state === 'pending')?.id ?? null) : null))
   const root = useRef<HTMLDivElement>(null)
   // Set when a person (or a link) opens a line, so that arriving on the page never scrolls it.
   const reveal = useRef<{ id: string; centre: boolean } | null>(null)
@@ -40,6 +41,7 @@ export function BundleCard({ ids, me }: { ids: string[]; me: string }) {
     reveal.current = id ? { id, centre } : null
     setOpen(id)
   }
+  useBackToUnsent(ids, show)
   useEffect(() => {
     const el = root.current
     if (!el) return

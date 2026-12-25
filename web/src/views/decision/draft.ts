@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import type { AgentRequest, Answer, AnswerBlock, AnswerDraft, BlockValue, ChoiceOption } from '../../replica/types'
 import { answerBlocks, approvalOf } from './blocks'
@@ -34,11 +35,28 @@ export function initialDraft(r: AgentRequest): Draft {
 }
 
 const remembered = new Map<string, Draft>()
-/** The requests whose last answer did not reach the server: their flow takes the draft up again. */
-export const useUnsentAnswers = create<Record<string, true>>(() => ({}))
+/**
+ * The requests whose last answer did not reach the server: their flow takes the draft up again.
+ * `back`: the reader is taken back to the request. `stay`: they are busy with something else.
+ */
+export const useUnsentAnswers = create<Record<string, 'back' | 'stay'>>(() => ({}))
 
 export const answerSending = (id: string) => useUnsentAnswers.setState(({ [id]: _, ...rest }) => rest, true)
-export const answerUnsent = (id: string) => useUnsentAnswers.setState({ [id]: true })
+export const answerUnsent = (id: string, to: 'back' | 'stay') => useUnsentAnswers.setState({ [id]: to })
+
+/** Calls `open` when an answer of one of `ids` fails and the reader is to be taken back to it. */
+export function useBackToUnsent(ids: string[], open: (id: string) => void) {
+  const unsent = useUnsentAnswers()
+  const seen = useRef(unsent)
+  useEffect(() => {
+    const id = ids.find((x) => unsent[x] === 'back' && seen.current[x] !== 'back')
+    seen.current = unsent
+    if (id) open(id)
+  }, [unsent]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** The line to open first: one whose answer did not go, among those still waiting. */
+export const unsentOf = (rs: AgentRequest[]) => rs.find((r) => r.state === 'pending' && useUnsentAnswers.getState()[r.id])?.id
 
 /** Sign out: nothing typed stays on the device's memory. */
 export function forgetDrafts() {

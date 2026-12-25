@@ -11,7 +11,9 @@ import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
 import { useSession } from '../session'
 import { setCurrentWorkspace } from '../shell/workspace'
 import { useToast } from '../ui/toast'
+import { BundleCard } from './BundleCard'
 import CommentBox from './CommentBox'
+import { AgendaDetail } from './inboxGroup/Agenda'
 import { useFlow, type Flow } from './decision/flow'
 import { sendAnswer } from './decision/send'
 import { forgetUnsent } from './unsent'
@@ -26,6 +28,7 @@ const events: LogEvent[] = [
     payload: { project_id: 'p1', number: 1, epic_id: null, title: 'First', description: '', status: 'todo', assignee_id: null, labels: [], rank: 'V' },
   },
   { seq: 2, at: 2_000, actor: 'a1', kind: 'request.created', issue_key: 'ACM-1', payload: { id: 'r1', to: 'u1', title: 'Why?', blocks: [{ type: 'free_text', id: 'why' }] } },
+  { seq: 3, at: 2_000, actor: 'a1', kind: 'request.created', issue_key: 'ACM-1', payload: { id: 'r2', to: 'u1', title: 'When?', blocks: [{ type: 'free_text', id: 'when' }] } },
 ]
 
 let root: Root
@@ -160,5 +163,34 @@ describe('a decision answer that fails to send', () => {
     await unmount()
     await mount(<Asking />)
     expect(flow.draft.values.why).toBeUndefined()
+  })
+})
+
+describe('one answer of several that fails to send', () => {
+  const rs = () => ['r1', 'r2'].map((id) => useReplica.getState().view.requests[id]!)
+  const Bundled = () => <BundleCard ids={['r1', 'r2']} me="u1" />
+  const Listed = () => {
+    useReplica((s) => s.view.requests)
+    return <AgendaDetail g={{ kind: 'group', id: 'g1', issue_key: 'ACM-1', requests: rs() } as never} onAllSent={() => {}} onEdge={() => {}} />
+  }
+  const openField = () => host.querySelector<HTMLTextAreaElement>('[aria-expanded="true"]')!.parentElement!.querySelector('textarea')!
+
+  it.each([
+    ['the card on the issue', Bundled],
+    ['the list of a group', Listed],
+  ])('opens its line again in %s', async (_, Screen) => {
+    let fail: (e: Error) => void = () => {}
+    vi.spyOn(api, 'answer').mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    Element.prototype.scrollIntoView = () => {}
+    await mount(<Screen />)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(openField(), 'The first one')
+      openField().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const sendButton = [...host.querySelectorAll<HTMLButtonElement>('[aria-expanded="true"] ~ * button.primary, button.primary')].find((b) => b.textContent!.startsWith('Send'))!
+    await act(async () => sendButton.click())
+    expect(openField().value).toBe('')
+    await act(async () => fail(new TypeError('Failed to fetch')))
+    expect(openField().value).toBe('The first one')
   })
 })

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { unsentOf, useBackToUnsent } from '../decision/draft'
 import type { AgentRequest, AnswerDraft } from '../../replica/types'
 import { Icon } from '../../ui/icons'
 import { usePhone } from '../../ui/state'
@@ -48,7 +49,7 @@ export function AgendaDetail({
   const ids = rs.map((r) => r.id)
   const { send, undo, undoable, accept, sentInVisit } = useAnswers(rs)
   const linkedId = linked && ids.includes(linked) ? linked : undefined
-  const [active, setActive] = useState<string | null>(linkedId ?? openOf(rs)[0]?.id ?? null)
+  const [active, setActive] = useState<string | null>(linkedId ?? unsentOf(rs) ?? openOf(rs)[0]?.id ?? null)
   // Only a new link moves the open line: answering goes on from there, under the same address.
   useEffect(() => {
     if (linkedId) setActive(linkedId)
@@ -69,6 +70,8 @@ export function AgendaDetail({
     if (byKey) keyGuard.focusMoved(Date.now())
     setActive(id)
   }
+
+  useBackToUnsent(ids, (id) => moveTo(id, true))
 
   /** After answering `done`: on to the next open request, or finish when none is left. Whether it finished. */
   const advance = (from: string, done: string[]) => {
