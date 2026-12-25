@@ -1,4 +1,5 @@
-import { currentWorkspace } from './shell/workspace'
+import { currentWorkspace, workspaceLeft } from './shell/workspace'
+import { hushToasts } from './ui/toast'
 import type { InboxMark, InboxRow } from './views/inbox/rows'
 import type { PulseAnswer } from './views/pulse/pulse'
 import type { AgentAccess, AgentRequest, AnswerDraft, Complexity, Epic, Issue, IssueFile, IssueLink, LogEvent, Member, Project, RecurrenceRead, RuleKind, Snapshot, Status } from './replica/types'
@@ -25,17 +26,23 @@ export function setUnauthenticatedHandler(fn: (() => void) | null) {
 /** `unread`: a write whose answer this client does not read, so a 200 with no body is as good as a 204. */
 async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean; unread?: boolean }): Promise<T> {
   const { json, quiet401, unread, ...rest } = init ?? {}
-  const res = await fetch(path, {
-    ...rest,
-    headers: json === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: json === undefined ? rest.body : JSON.stringify(json),
-  })
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: { code: string; message: string } } | null
-    if (res.status === 401 && !quiet401) onUnauthenticated?.()
-    throw new ApiError(res.status, body?.error?.code ?? 'unknown', body?.error?.message ?? res.statusText)
+  const left = workspaceLeft()
+  try {
+    const res = await fetch(path, {
+      ...rest,
+      headers: json === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: json === undefined ? rest.body : JSON.stringify(json),
+    })
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: { code: string; message: string } } | null
+      if (res.status === 401 && !quiet401) onUnauthenticated?.()
+      throw new ApiError(res.status, body?.error?.code ?? 'unknown', body?.error?.message ?? res.statusText)
+    }
+    return res.status === 204 || unread ? (undefined as T) : ((await res.json()) as T)
+  } finally {
+    // Decided as the answer arrives: a toast after the caller's own navigation is still said.
+    if (left()) hushToasts()
   }
-  return res.status === 204 || unread ? (undefined as T) : ((await res.json()) as T)
 }
 
 const post = <T>(path: string, json?: unknown) => request<T>(path, { method: 'POST', json: json ?? {} })

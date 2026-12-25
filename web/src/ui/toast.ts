@@ -6,6 +6,10 @@ const SHORT_MS = 2600
 const UNDO_MS = 5000
 const LEAVE_MS = 220
 
+/** The icon of a toast that says something failed. */
+const FAILURE_ICON = 'x'
+
+let hushed = false
 let nextId = 1
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -13,8 +17,21 @@ type ToastStore = { toast: Toast | null }
 
 export const useToast = create<ToastStore>(() => ({ toast: null }))
 
+/**
+ * For what runs on an answer about a workspace the person has left, until the next task: a success is not said, and a
+ * failure comes with nothing to press. An Undo or a Retry would act on the workspace on screen, where keys repeat.
+ */
+export function hushToasts() {
+  hushed = true
+  setTimeout(() => (hushed = false), 0)
+}
+
 /** One toast at a time, like the prototype: a new one replaces the old. */
 export function showToast(message: string, icon = 'check', undo?: () => void, actionLabel?: string) {
+  if (hushed) {
+    if (icon !== FAILURE_ICON) return
+    undo = actionLabel = undefined
+  }
   clearTimeout(timer)
   const id = nextId++
   useToast.setState({ toast: { id, message, icon, undo, actionLabel, leaving: false } })

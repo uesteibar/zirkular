@@ -324,7 +324,7 @@ export async function removeMember(id: string): Promise<boolean> {
   const m = view().members[id]
   if (!m) return false
   const ok = await commit([localEvent(me(), KIND.workspaceMemberRemoved, null, { member: id })], () => api.removeFromWorkspace(currentWorkspace(), id))
-  if (ok) showToast(`${m.short} removed`, 'x')
+  if (ok) showToast(`${m.short} removed`, 'user-round')
   return ok
 }
 
