@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.shell
 
+import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.newissue.NEW_ISSUE_ORIGIN_SAVER
 import com.uesteibar.zirkular.ui.drafts.notSent
 import com.uesteibar.zirkular.ui.drafts.ANSWER_STILL_HERE
@@ -151,10 +152,9 @@ import kotlinx.coroutines.launch
 
 private val ISSUE_TOAST_CLEARANCE = 84.dp
 private const val MEMBER_ROUTE = "member/{id}"
-
-/** The signed-in app: pages under the floating pill, the search button and the pill's menu. */
 private const val BACK_TO_REQUEST = "Back to request"
 
+/** The signed-in app: pages under the floating pill, the search button and the pill's menu. */
 @Composable
 fun Shell(
     session: StoredSession,
@@ -986,30 +986,32 @@ fun Shell(
             },
             onDismiss = { removing = null },
         )
-        NewIssueSheet(
-            origin = newIssue,
-            replica = replica,
-            writes = writes,
-            credentials = session.credentials,
-            me = session.member.id,
-            writeScope = scope,
-            onCreated = { key ->
-                newIssue = null
-                showToast("$key created")
-            },
-            onDismiss = { newIssue = null },
-            preview = recurrenceReads::preview,
-            toaster = toastState.asToaster(),
-            onRecurringCreated = { rec, first ->
-                newIssue = null
-                toastState.show(
-                    recurringCreatedMessage(first, LocalDate.now()),
-                    actionLabel = OPEN_LABEL,
-                    onAction = { open(recurringRoute(rec.projectId, rec.id)) },
-                    icon = ZkIcons.Repeat,
-                )
-            },
-        )
+        SavedWhileOpen(newIssue != null) {
+            NewIssueSheet(
+                origin = newIssue,
+                replica = replica,
+                writes = writes,
+                credentials = session.credentials,
+                me = session.member.id,
+                writeScope = scope,
+                onCreated = { key ->
+                    newIssue = null
+                    showToast("$key created")
+                },
+                onDismiss = { newIssue = null },
+                preview = recurrenceReads::preview,
+                toaster = toastState.asToaster(),
+                onRecurringCreated = { rec, first ->
+                    newIssue = null
+                    toastState.show(
+                        recurringCreatedMessage(first, LocalDate.now()),
+                        actionLabel = OPEN_LABEL,
+                        onAction = { open(recurringRoute(rec.projectId, rec.id)) },
+                        icon = ZkIcons.Repeat,
+                    )
+                },
+            )
+        }
         ConnectAgentSheet(
             visible = connectAgentOpen,
             credentials = session.credentials,

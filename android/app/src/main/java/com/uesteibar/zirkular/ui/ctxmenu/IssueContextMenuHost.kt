@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
+import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.components.ZkActionSheet
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
@@ -222,15 +223,18 @@ fun IssueContextMenuHost(
 
     val currentPickerKey = state.pickerKey
     if (currentPickerKey != null) {
-        PropertyPickers(
-            open = state.pickerProperty,
-            key = currentPickerKey,
-            replica = view,
-            me = me,
-            writeRefusedReason = writeRefusedReason,
-            actions = propertyActions,
-            onDismiss = { state.dismissPicker() },
-        )
+        // Which issue these are for is not saved, so what is typed in them is not either.
+        SavedWhileOpen(open = false) {
+            PropertyPickers(
+                open = state.pickerProperty,
+                key = currentPickerKey,
+                replica = view,
+                me = me,
+                writeRefusedReason = writeRefusedReason,
+                actions = propertyActions,
+                onDismiss = { state.dismissPicker() },
+            )
+        }
     }
 }
 

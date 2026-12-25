@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.issue
 
+import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.ClipData
@@ -497,16 +498,18 @@ fun IssueScreen(
                 onBack()
             },
         )
-        RepeatSheet(
-            open = repeatOpen.takeIf { !leaving },
-            replica = replica,
-            writes = writes,
-            preview = repeatPreview,
-            writeScope = writeScope,
-            toaster = toasts,
-            onDismiss = { repeatOpen = null },
-            onOpenRecurrence = nav.recurrence,
-        )
+        SavedWhileOpen(repeatOpen != null) {
+            RepeatSheet(
+                open = repeatOpen.takeIf { !leaving },
+                replica = replica,
+                writes = writes,
+                preview = repeatPreview,
+                writeScope = writeScope,
+                toaster = toasts,
+                onDismiss = { repeatOpen = null },
+                onOpenRecurrence = nav.recurrence,
+            )
+        }
         PictureViewer(picture, ctx.credentials) { picture = null }
     }
 }

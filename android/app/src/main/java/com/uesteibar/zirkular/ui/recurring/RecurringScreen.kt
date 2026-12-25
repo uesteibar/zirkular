@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.recurring
 
+import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
@@ -298,15 +299,17 @@ private fun RecurringBody(
         EditorBar(description, r, onPicture = null, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
-    RepeatSheet(
-        open = repeat.takeIf { !leaving },
-        replica = replica,
-        writes = writes,
-        preview = reads::preview,
-        writeScope = writeScope,
-        toaster = toaster,
-        onDismiss = { repeat = null },
-    )
+    SavedWhileOpen(repeat != null) {
+        RepeatSheet(
+            open = repeat.takeIf { !leaving },
+            replica = replica,
+            writes = writes,
+            preview = reads::preview,
+            writeScope = writeScope,
+            toaster = toaster,
+            onDismiss = { repeat = null },
+        )
+    }
     ZonePickerCard(visible = zones && !leaving, current = rec.tz, onPick = { patch(RecurrencePatch(tz = it)) }, onDismiss = { zones = false })
     val draft = rec.asDraft()
     DraftPickers(

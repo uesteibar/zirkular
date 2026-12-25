@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.newissue
 
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -354,16 +355,18 @@ fun NewIssueSheet(
         },
         onDismiss = ::closePicker,
     )
-    RepeatSheet(
-        open = repeatOpen,
-        replica = replica,
-        writes = writes,
-        preview = preview,
-        writeScope = writeScope,
-        toaster = toaster,
-        onDismiss = { repeatOpen = null },
-        onDraft = { draft = draft.copy(repeat = it) },
-    )
+    SavedWhileOpen(repeatOpen != null) {
+        RepeatSheet(
+            open = repeatOpen,
+            replica = replica,
+            writes = writes,
+            preview = preview,
+            writeScope = writeScope,
+            toaster = toaster,
+            onDismiss = { repeatOpen = null },
+            onDraft = { draft = draft.copy(repeat = it) },
+        )
+    }
 }
 
 @Composable

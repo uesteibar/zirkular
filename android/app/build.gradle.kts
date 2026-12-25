@@ -118,6 +118,11 @@ android {
         buildConfig = true
     }
 
+    // A JVM test can then run a composition: Compose traces through Android classes.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/versions/9/OSGI-INF/MANIFEST.MF")
     }
