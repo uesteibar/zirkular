@@ -81,6 +81,21 @@ function laneOf(issue: Issue, patch: Lane | null): Lane | undefined {
   return { ...('epic_id' in patch && { epic_id: issue.epic_id }), ...('assignee_id' in patch && { assignee_id: issue.assignee_id }) }
 }
 
+/**
+ * An Undo's message can outlive the issue, which was deleted or moved to another project since: then there is
+ * nothing to write to, and it says so.
+ */
+function saidGone(key: string): boolean {
+  if (view().issues[key]) return false
+  showToast(`${key} is deleted or moved, so this cannot be undone`, 'x')
+  return true
+}
+
+/** The write of an Undo of a field. */
+export function undoUpdate(key: string, p: IssuePatch, dueAt: number | null = null): Promise<boolean> {
+  return saidGone(key) ? Promise.resolve(false) : updateIssue(key, p, dueAt)
+}
+
 /** No epic, or nobody: the lane of a card whose own is gone. */
 const noLane = (lane: Lane): Lane => ({ ...('epic_id' in lane && { epic_id: null }), ...('assignee_id' in lane && { assignee_id: null }) })
 
@@ -123,8 +138,8 @@ type Also = { patch?: IssuePatch; lane?: Lane; events: LogEvent[] }
  * into Waiting it asks for no note.
  */
 export async function putBack(key: string, place: Place, also?: Also): Promise<boolean> {
-  const issue = view().issues[key]
-  if (!issue) return false
+  if (saidGone(key)) return false
+  const issue = view().issues[key]!
   const lane = also?.lane
   if (issue.status === place.status) return !also || commit(also.events, () => (lane ? toLane(key, lane) : api.updateIssue(key, also.patch!)))
   if (refusedAsOwned({ ...issue, ...lane }, place.status)) return false
@@ -208,8 +223,8 @@ export async function setDueDate(key: string, to: Due | null): Promise<boolean> 
 
 /** A time goes back in the zone it was set in, which may not be the zone of this device. */
 function restoreDue(key: string, { due_date, due_time, due_tz, due_at }: Issue): Promise<boolean> {
-  if (due_time && due_tz) return updateIssue(key, { due_date, due_time, due_tz }, due_at)
-  return updateIssue(key, dueWrite(dueOf({ due_date }), hasDueTime(key)))
+  if (due_time && due_tz) return undoUpdate(key, { due_date, due_time, due_tz }, due_at)
+  return undoUpdate(key, dueWrite(dueOf({ due_date }), hasDueTime(key)))
 }
 
 /** Set or clear the complexity, and offer to put it back: the inverse is a real write too. */
@@ -217,7 +232,7 @@ export async function setComplexity(key: string, to: Complexity | null): Promise
   const before = view().issues[key]?.complexity ?? null
   if (before === to) return true
   const ok = await updateIssue(key, { complexity: to })
-  if (ok) showToast(to ? `Complexity set to ${COMPLEXITY_LABEL[to]}` : 'Complexity removed', 'gauge', () => void updateIssue(key, { complexity: before }))
+  if (ok) showToast(to ? `Complexity set to ${COMPLEXITY_LABEL[to]}` : 'Complexity removed', 'gauge', () => void undoUpdate(key, { complexity: before }))
   return ok
 }
 

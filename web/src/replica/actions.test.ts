@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, OFFLINE_WRITE_REASON, type Member } from '../api'
 import { useSession } from '../session'
-import { addComment, removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setProjectIcon, setDueDate, updateIssue, toggleLabel, saveText, SAVE_FAILED } from './actions'
+import { addComment, removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, putBack, pickAllowedAgent, renameEpic, renameProject, setComplexity, setProjectIcon, setDueDate, updateIssue, toggleLabel, saveText, SAVE_FAILED } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, settledRequest, useReplica, wipeReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
 import { resetToasts } from '../ui/toast'
 import { lastToast } from '../ui/toast.testkit'
 import { dismissWaitingAsk, useWaitingAsk } from './waiting'
+import { confirmClose } from './linkActions'
+import { unlinkPullRequest } from '../views/pullRequests/actions'
 
 const created: LogEvent = {
   seq: 1,
@@ -794,5 +796,44 @@ describe('label writes', () => {
     void toggleLabel('ZIR-1', 'red')
     receiveEvents([logged(3, 'u1', ['docs'], ['docs', 'red']), logged(4, 'u2', ['docs', 'red'], ['docs'])])
     expect(shown()).toEqual(['docs'])
+  })
+})
+
+describe('an older Undo of an issue that is gone', () => {
+  beforeEach(() => {
+    const base = applyEvents(EMPTY_REPLICA, [created])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+    resetToasts()
+  })
+
+  /** Each makes a change and hands back its Undo. */
+  const changes: [string, () => Promise<() => void>][] = [
+    ['a move to Waiting', async () => (await updateIssue('ZIR-1', { status: 'waiting', note: 'Waiting for the parts' }), lastToast()!.undo!)],
+    ['a due date', async () => (await setDueDate('ZIR-1', { day: '2026-12-30', time: null }), lastToast()!.undo!)],
+    ['a complexity', async () => (await setComplexity('ZIR-1', 'deep'), lastToast()!.undo!)],
+    ['an unlinked pull request', async () => (await unlinkPullRequest('ZIR-1', 'https://github.com/acme/app/pull/1'), lastToast()!.undo!)],
+    // Daily's Undo of a tick or a status.
+    ['a status', async () => () => void putBack('ZIR-1', { status: 'in_progress' })],
+    ['a closed parent', async () => (await confirmClose({ key: 'ZIR-1', status: 'done', close: [], stay: [] }), lastToast()!.undo!)],
+  ]
+
+  it.each(changes)('says so for %s, writes nothing, and leaves the Undo of the delete working', async (_, change) => {
+    const update = vi.spyOn(api, 'updateIssue').mockResolvedValue({ events: [] })
+    vi.spyOn(api, 'deleteIssue').mockResolvedValue()
+    const restore = vi.spyOn(api, 'restoreIssue').mockResolvedValue({ events: [] } as never)
+    const undo = await change()
+    const removal = deleteIssue('ZIR-1')!
+    update.mockClear()
+
+    undo()
+
+    expect(lastToast()).toMatchObject({ message: 'ZIR-1 is deleted or moved, so this cannot be undone', icon: 'x' })
+    expect(update).not.toHaveBeenCalled()
+    const restored = removal.undo()
+    expect(held()).toBe(true)
+    receiveEvents([{ ...deleted, seq: useReplica.getState().base.seq + 1 }])
+    expect(await restored).toBe(true)
+    expect(restore).toHaveBeenCalledWith('ZIR-1')
   })
 })

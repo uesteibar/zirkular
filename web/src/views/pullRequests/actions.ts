@@ -1,4 +1,4 @@
-import { updateIssue } from '../../replica/actions'
+import { undoUpdate, updateIssue } from '../../replica/actions'
 import { useReplica } from '../../replica/store'
 import { showToast } from '../../ui/toast'
 import { changePullRequests, describePullRequest, MAX_PULL_REQUESTS, normalizePullRequest } from './links'
@@ -21,6 +21,6 @@ export function linkPullRequest(issueKey: string, raw: string): string | null {
 /** Unlinks at once; the toast's Undo links it again. */
 export async function unlinkPullRequest(issueKey: string, url: string): Promise<boolean> {
   const ok = await updateIssue(issueKey, { pull_requests: { remove: [url] } })
-  if (ok) showToast(`Unlinked ${describePullRequest(url).label} from ${issueKey}`, 'link', () => void updateIssue(issueKey, { pull_requests: { add: [url] } }))
+  if (ok) showToast(`Unlinked ${describePullRequest(url).label} from ${issueKey}`, 'link', () => void undoUpdate(issueKey, { pull_requests: { add: [url] } }))
   return ok
 }
