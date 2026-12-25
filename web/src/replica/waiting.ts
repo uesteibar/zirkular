@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { ApiError } from '../api'
 import type { Issue, Status } from './types'
 
 export const WAITING: Status = 'waiting'
@@ -8,6 +9,20 @@ export const WAITING_QUESTION = 'What are you waiting for, and from whom?'
 
 /** Whether a change of status is a move into Waiting, the only one that carries a note. */
 export const entersWaiting = (issue: Pick<Issue, 'status'>, to: Status | undefined) => to === WAITING && issue.status !== WAITING
+
+/** What the person reads when an Undo cannot put an issue back: the server's own words are for agents. */
+const notBackInWaiting = (key: string) => `Could not put ${key} back in Waiting. Move it there with a note.`
+
+/**
+ * The answer to an Undo that sets a status. Back into Waiting it went without a note, which the server takes for a
+ * short while from whoever moved the issue out; when it wants one after all, the failure says so for a person.
+ */
+export function answerToUndo<T>(key: string, to: Status | undefined, sent: Promise<T>): Promise<T> {
+  if (to !== WAITING) return sent
+  return sent.catch((e) => {
+    throw e instanceof ApiError && e.code === 'invalid' ? new Error(notBackInWaiting(key)) : e
+  })
+}
 
 export type WaitingAsk = { key: string; send: (note: string) => Promise<boolean> }
 

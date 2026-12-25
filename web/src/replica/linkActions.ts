@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import { api, type IssuePatch, type LinkRelation } from '../api'
 import { useSession } from '../session'
 import { showToast } from '../ui/toast'
-import { createIssue, statusGate, updateIssue } from './actions'
+import { createIssue, statusGate, undoStatus } from './actions'
+import { answerToUndo } from './waiting'
 import { lockOwner } from './ownership'
 import { KIND } from './reducer'
 import { closePlan, isFinished, linkProblem, LINK } from './relations'
@@ -84,7 +85,7 @@ export async function markDuplicate(dup: string, canonical: string): Promise<voi
   const local: LogEvent[] = [linkEvent(KIND.issueLinked, link)]
   if (cancels) local.push(statusEvent(dup, issue.status, 'canceled'))
   if (!(await commit(local, () => api.updateIssue(dup, { add_links: [ref(link)] })))) return
-  const undo = (patch: IssuePatch, events: LogEvent[]) => () => void commit(events, () => api.updateIssue(dup, patch))
+  const undo = (patch: IssuePatch, events: LogEvent[]) => () => void commit(events, () => answerToUndo(dup, patch.status, api.updateIssue(dup, patch)))
   if (owner) {
     const stays = `${dup} is assigned to ${owner.short}, so it stays open. Linked as a duplicate of ${canonical}.`
     return showToast(stays, 'link', undo({ remove_links: [ref(link)] }, [linkEvent(KIND.issueUnlinked, link)]))
@@ -146,7 +147,7 @@ export async function confirmClose(ask: CloseAsk): Promise<void> {
   ].filter(Boolean)
   const outcome = ask.status === 'canceled' ? 'canceled' : 'marked Done'
   showToast([`${ask.key} ${outcome}`, ...parts].join('. ') + '.', 'check', () => {
-    for (const [k, status] of before) if (status) void updateIssue(k, { status })
+    for (const [k, status] of before) if (status) void undoStatus(k, status)
   })
 }
 

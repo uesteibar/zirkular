@@ -7,7 +7,7 @@ import { commit, commitAfter, localEvent, receiveAnswer, told, useReplica } from
 import { standingHandler } from './standing'
 import { COMPLEXITY_LABEL, projectIssues } from './select'
 import { planMove, type Drop } from './move'
-import { askWaitingNote, entersWaiting } from './waiting'
+import { answerToUndo, askWaitingNote, entersWaiting } from './waiting'
 import { KIND, labelsAfter, type IssueSlice } from './reducer'
 import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
 import type { AgentAccess, AnswerDraft, Complexity, Issue, Replica, Status } from './types'
@@ -67,22 +67,26 @@ function askForNote(key: string, send: (note: string) => Promise<boolean>): fals
   return false
 }
 
-/** After a move into Waiting: Undo is a real move back with no note. The comment stays. */
+/** After a move into Waiting: Undo is a real move back to where it was. The comment stays. */
 function offerBack(key: string, from: Status) {
   showToast(`${key} moved to Waiting`, 'check', () => void updateIssue(key, { status: from }))
 }
 
-export async function updateIssue(key: string, p: IssuePatch, dueAt: number | null = null): Promise<boolean> {
+/** The Undo of a status change. Back into Waiting it asks for no note. */
+export const undoStatus = (key: string, status: Status) => updateIssue(key, { status }, null, true)
+
+export async function updateIssue(key: string, p: IssuePatch, dueAt: number | null = null, undoing = false): Promise<boolean> {
   const issue = view().issues[key]
   if (!issue) return false
   if (refusedAsOwned(issue, p.status)) return false
   if (p.status && statusGate.current?.(key, p.status)) return false
-  if (p.note === undefined && entersWaiting(issue, p.status)) return askForNote(key, (note) => updateIssue(key, { ...p, note }))
+  if (!undoing && p.note === undefined && entersWaiting(issue, p.status)) return askForNote(key, (note) => updateIssue(key, { ...p, note }))
   const d = delta(issue, p, dueAt)
   // Only what really changes goes out, like the server's own no-op rule.
   for (const f of Object.keys(d)) if (JSON.stringify(d[f]!.from) === JSON.stringify(d[f]!.to)) delete d[f]
   if (!Object.keys(d).length) return true
-  const ok = await commit([localEvent(me(), KIND.issueUpdated, key, d)], () => api.updateIssue(key, p))
+  const send = () => api.updateIssue(key, p)
+  const ok = await commit([localEvent(me(), KIND.issueUpdated, key, d)], undoing ? () => answerToUndo(key, p.status, send()) : send)
   if (ok && p.note !== undefined) offerBack(key, issue.status)
   const to = p.assignee_id && view().members[p.assignee_id]
   if (ok && to && to.kind === 'agent') showToast(`Assigned to ${to.short}. It sees it in its next feed read.`)

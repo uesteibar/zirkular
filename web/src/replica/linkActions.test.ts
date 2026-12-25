@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, type Member } from '../api'
+import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
 import { useToast } from '../ui/toast'
+import { useWaitingAsk, dismissWaitingAsk } from './waiting'
 import { updateIssue } from './actions'
 import { addSubIssue, confirmClose, dismissCloseAsk, installCloseGate, linkIssues, markDuplicate, unlinkIssues, useCloseAsk } from './linkActions'
 import { applyEvents } from './reducer'
@@ -30,12 +31,16 @@ const shown = (key: string): Issue => useReplica.getState().view.issues[key]!
 const links = () => useReplica.getState().view.links
 const sub = (parent: number, child: number): IssueLink => ({ kind: 'parent', from: `ZIR-${child}`, to: `ZIR-${parent}` })
 /** The server took it, and the log has not delivered it yet: the local copy stays on screen. */
+/** The server's refusal of a move into Waiting without a note, in its words for agents. */
+const needsNote = new ApiError(400, 'invalid', 'Moving to waiting needs a `note`')
+const plain = (key: string) => `Could not put ${key} back in Waiting. Move it there with a note.`
 const written = { events: [{ seq: 999, at: 9_999, actor: 'h', kind: 'issue.updated', issue_key: null, payload: {} } as LogEvent] }
 
 beforeEach(() => {
   seq = 0
   useToast.setState({ toast: null })
   dismissCloseAsk()
+  dismissWaitingAsk()
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -114,6 +119,25 @@ describe('duplicates', () => {
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-2', { status: 'in_progress', remove_links: [{ relation: 'duplicate_of', key: 'ZIR-1' }] }))
   })
 
+  it('Undo puts a Waiting duplicate back with no note asked or sent', async () => {
+    given([created(1), created(2, 'waiting')])
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
+    await markDuplicate('ZIR-2', 'ZIR-1')
+    useToast.getState().toast!.undo!()
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('ZIR-2', { status: 'waiting', remove_links: [{ relation: 'duplicate_of', key: 'ZIR-1' }] }))
+    expect(useWaitingAsk.getState().ask).toBeNull()
+  })
+
+  it('says a refused Undo back into Waiting in plain words, and shows what the server holds', async () => {
+    given([created(1), created(2, 'waiting')])
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
+    await markDuplicate('ZIR-2', 'ZIR-1')
+    send.mockRejectedValue(needsNote)
+    useToast.getState().toast!.undo!()
+    await vi.waitFor(() => expect(useToast.getState().toast?.message).toBe(plain('ZIR-2')))
+    expect(useReplica.getState().overlays.filter((o) => o.confirmedSeq === null)).toEqual([])
+  })
+
   it("only links an agent's issue, because a human cannot move it", async () => {
     given([created(1), created(2, 'in_progress', 'a')])
     vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
@@ -171,5 +195,32 @@ describe('closing a parent', () => {
     expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'in_progress' })
     expect(send).toHaveBeenCalledWith('ZIR-2', { status: 'backlog' })
     expect(send).toHaveBeenCalledWith('ZIR-3', { status: 'in_review' })
+  })
+
+  const closed = async () => {
+    given([created(1, 'waiting'), created(2, 'waiting')], [sub(1, 2)])
+    const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
+    const uninstall = installCloseGate()
+    await updateIssue('ZIR-1', { status: 'done' })
+    uninstall()
+    await confirmClose(useCloseAsk.getState().ask!)
+    send.mockClear()
+    return send
+  }
+
+  it('Undo puts a Waiting parent and Waiting sub-issues back with no note asked or sent', async () => {
+    const send = await closed()
+    useToast.getState().toast!.undo!()
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    expect(send).toHaveBeenCalledWith('ZIR-1', { status: 'waiting' })
+    expect(send).toHaveBeenCalledWith('ZIR-2', { status: 'waiting' })
+    expect(useWaitingAsk.getState().ask).toBeNull()
+  })
+
+  it('says which issue a refused Undo could not put back in Waiting', async () => {
+    const send = await closed()
+    send.mockImplementation((key) => (key === 'ZIR-2' ? Promise.reject(needsNote) : Promise.resolve(written)))
+    useToast.getState().toast!.undo!()
+    await vi.waitFor(() => expect(useToast.getState().toast?.message).toBe(plain('ZIR-2')))
   })
 })

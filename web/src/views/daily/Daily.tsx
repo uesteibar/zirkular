@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { updateIssue } from '../../replica/actions'
+import { undoStatus, updateIssue } from '../../replica/actions'
 import { projectsPersonalFirst } from '../../replica/personal'
 import { STATUS_LABEL } from '../../replica/select'
 import { useReplica } from '../../replica/store'
@@ -110,7 +110,7 @@ export function Daily({ issues: real, scope, page, hideEpic, upcoming }: Props) 
     // (a parent with open sub-issues, a note for Waiting): the row stays where it is.
     if (useReplica.getState().view.issues[key]?.status !== to) return
     setLeaving((l) => ({ ...l, [key]: { was: issue, to } }))
-    showToast(to === 'done' ? `Done · ${key}` : `${STATUS_LABEL[to]} · ${key}`, 'check', () => void updateIssue(key, { status: from }))
+    showToast(to === 'done' ? `Done · ${key}` : `${STATUS_LABEL[to]} · ${key}`, 'check', () => void undoStatus(key, from))
   }, [])
   const gone = useCallback((key: string) => {
     setLeaving((l) => {
