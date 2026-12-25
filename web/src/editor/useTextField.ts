@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
 import { api, isUnreachable } from '../api'
 import { saveText } from '../replica/actions'
+import { saveRecurrenceText } from '../replica/recurrenceActions'
 import { replicaWorkspace } from '../replica/store'
 import type { LogEvent } from '../replica/types'
 import { useSession } from '../session'
@@ -29,6 +30,11 @@ export function issueWrite(key: string, field: EditField): Write {
     if (!slug) return
     await inWorkspace(slug, () => api.updateIssue(key, { [field]: to }, opts))
   }
+}
+
+/** The write of one field of one recurrence. */
+export function recurrenceWrite(id: string, field: EditField): Write {
+  return (to, opts) => saveRecurrenceText(id, field, to, opts)
 }
 
 /** The last edit of a field by anyone else, newest first. */

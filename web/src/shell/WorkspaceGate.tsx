@@ -47,7 +47,7 @@ function renamed(slug: string, pathname: string): string | null {
 }
 
 /** Nothing of a workspace may reach the next one: an Undo would act on it, and issue keys repeat. */
-function leave() {
+export function leave() {
   if (useToast.getState().toast?.undo) dismissToast()
   useReply.getState().cancel()
   useUploads.setState({ items: [], held: {}, pending: {} })

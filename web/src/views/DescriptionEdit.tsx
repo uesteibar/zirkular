@@ -4,9 +4,8 @@ import { stopEditing, useEditing, type CaretAt } from '../editor/editing'
 import { markdownOf, setMarkdown, useRichEditor } from '../editor/useRichEditor'
 import type { FileUploader } from '../editor/fileUploads'
 import type { TextField } from '../editor/textField'
-import { issueWrite, useTextField } from '../editor/useTextField'
+import { issueWrite, recurrenceWrite, useTextField } from '../editor/useTextField'
 import { uploadFile } from '../replica/fileActions'
-import { saveRecurrenceText } from '../replica/recurrenceActions'
 import { useReplica } from '../replica/store'
 import type { Issue, Recurrence } from '../replica/types'
 import { Clash } from './Clash'
@@ -27,7 +26,7 @@ export function RecurrenceDescriptionEdit({ rec }: { rec: Recurrence }) {
     id: rec.id,
     field: 'description',
     stored: rec.template.description,
-    write: (to, opts) => saveRecurrenceText(rec.id, 'description', to, opts),
+    write: recurrenceWrite(rec.id, 'description'),
   })
   return <DescriptionField key={rec.id} field={field} />
 }

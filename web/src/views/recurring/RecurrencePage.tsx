@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import type { Occurrence, RecurrenceCopy } from '../../api'
-import { useTextField } from '../../editor/useTextField'
-import { saveRecurrenceText, setRecurrencePaused } from '../../replica/recurrenceActions'
+import { recurrenceWrite, useTextField } from '../../editor/useTextField'
+import { setRecurrencePaused } from '../../replica/recurrenceActions'
 import { COMPLEXITY_LABEL } from '../../replica/select'
 import { useReplica } from '../../replica/store'
 import type { Recurrence, RecurrenceRead } from '../../replica/types'
@@ -77,7 +77,7 @@ function RecurrenceMain({ rec, read, copies }: { rec: Recurrence; read?: Recurre
     id: rec.id,
     field: 'title',
     stored: rec.template.title,
-    write: (to, opts) => saveRecurrenceText(rec.id, 'title', to, opts),
+    write: recurrenceWrite(rec.id, 'title'),
   })
   return (
     <>
