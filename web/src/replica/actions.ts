@@ -280,6 +280,9 @@ export function undoable(sent: Promise<boolean>, inverse: (sent: Promise<boolean
  */
 const ASK_HELD_AFTER_MS = UNDO_WINDOW_MS + 5_000
 
+/** How often the server must say `pending` before a held answer counts as taken back: a busy server may be late with it once. */
+const PENDING_READS = 2
+
 /**
  * An answer on its way, by request: whether the server took the hold, and how to let its local copy go.
  * Both the receipt's Undo and the ordinary Reopen take it back through it.
@@ -329,13 +332,14 @@ export function answerRequest(id: string, body: AnswerDraft, hooks?: AnswerHooks
 /** A held answer taken back on another device never reaches the log: past its time, the server says whether it stands. */
 async function askHeld(id: string, issueKey: string, delivered: Delivered, release: () => void) {
   const waits = () => useReplica.getState().overlays.some((o) => o.delivered === delivered)
+  let pending = 0
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, ASK_HELD_AFTER_MS))
     if (!waits()) return
     try {
       const { requests } = await api.issue(issueKey)
-      if (requests.find((q) => q.id === id)?.state === 'pending' && waits()) release()
-      return
+      if (requests.find((q) => q.id === id)?.state !== 'pending' || !waits()) return
+      if (++pending === PENDING_READS) return release()
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return release()
     }

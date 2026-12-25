@@ -206,6 +206,18 @@ describe('a held answer', () => {
     expect(overlays()).toEqual([])
   })
 
+  it('stays when the server says pending only once: the log was late', async () => {
+    held()
+    const read = vi.spyOn(api, 'issue').mockResolvedValueOnce(serverSays('pending')).mockResolvedValue(serverSays('answered'))
+    answerRequest('q1', ANSWER)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(decision()).toBe('answered')
+    await minute()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(decision()).toBe('answered')
+  })
+
   it('is not asked about while the server still holds it', async () => {
     held()
     const read = vi.spyOn(api, 'issue').mockResolvedValue(serverSays('pending'))
