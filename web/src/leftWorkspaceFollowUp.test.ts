@@ -129,7 +129,7 @@ describe('the later requests of an action whose workspace was left', () => {
     switchWorkspace()
     await answer()
     await answer(made)
-    expect(lines()).toEqual(['POST /api/labels?workspace=home', 'POST /api/projects/p1/recurrences'])
+    expect(lines()).toEqual(['POST /api/labels?workspace=home', 'POST /api/projects/p1/recurrences?workspace=home'])
     expect(result).toEqual(made.recurrence)
   })
 
@@ -139,6 +139,12 @@ describe('the later requests of an action whose workspace was left', () => {
     await answer()
     expect(lines()).toEqual(['POST /api/labels?workspace=home', 'PATCH /api/recurrences/r1'])
     await answer(made)
+  })
+
+  // Keys repeat: without the workspace the server cannot tell which issue `from_issue` names, and refuses.
+  it('says which workspace the issue that starts to repeat is in', () => {
+    void createRecurrence('p1', { text: 'every day', title: 'First', from_issue: 'ACME-1' })
+    return settle().then(() => expect(lines()).toEqual(['POST /api/projects/p1/recurrences?workspace=home']))
   })
 
   it('adds a new label to the issue it was made on, not to the one with the same key', async () => {
@@ -208,7 +214,7 @@ describe('the later requests of an action whose workspace was left', () => {
     previewer.stop()
     await settle()
     while (pending[0]?.url.endsWith('/preview')) await answer(read)
-    expect(pending[0]?.url).toBe('/api/projects/p1/recurrences')
+    expect(pending[0]?.url).toBe('/api/projects/p1/recurrences?workspace=home')
     expect(pending[0]?.body).toMatchObject({ text: 'every monday', from_issue: 'ACME-1' })
     await answer(made)
     await vi.advanceTimersByTimeAsync(10_000)

@@ -307,7 +307,7 @@ export const api = {
   recurrences: (projectId: string) => request<{ recurrences: RecurrenceRead[] }>(`/api/projects/${encodeURIComponent(projectId)}/recurrences`),
   recurrence: (id: string) => request<{ recurrence: RecurrenceRead; copies: RecurrenceCopy[] }>(`/api/recurrences/${encodeURIComponent(id)}`),
   createRecurrence: (projectId: string, body: NewRecurrence) =>
-    post<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/projects/${encodeURIComponent(projectId)}/recurrences`, body).then(withEvents),
+    post<Partial<Written> & { recurrence: RecurrenceRead }>(here(`/api/projects/${encodeURIComponent(projectId)}/recurrences`), body).then(withEvents),
   /** `keepalive` lets a typed title or description finish saving while the page is closing. */
   updateRecurrence: (id: string, body: RecurrencePatch, opts?: { keepalive?: boolean }) =>
     request<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'PATCH', json: body, keepalive: opts?.keepalive }).then(withEvents),
