@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { holdToasts, pressToast, useToast, type Toast } from './toast'
 import { reducedMotion } from './state'
+import { clearEdge, IN_THE_WAY, PHONE_QUERY } from './toast-lift'
 import { Icon } from './icons'
 
 const SLIDE_MS = 220
@@ -18,6 +19,38 @@ export function ToastView() {
   const release = useRef<ReturnType<typeof setTimeout>>(undefined)
   /** How high above the foot of the stack each message was drawn. */
   const places = useRef(new Map<string, number>())
+
+  /** How far the stack is raised above its foot, and whether it must not move now. */
+  const lift = useRef(0)
+  const held = useRef(false)
+
+  const place = () => {
+    const el = box.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    let next = 0
+    if (r.height && window.matchMedia(PHONE_QUERY).matches) {
+      const foot = r.bottom + lift.current
+      const obstacles = [...document.querySelectorAll(IN_THE_WAY)]
+        .map((o) => o.getBoundingClientRect())
+        .filter((o) => o.height && o.left < r.right && o.right > r.left)
+      next = Math.round(foot - clearEdge(foot, r.height, obstacles))
+    }
+    if (next === lift.current) return
+    lift.current = next
+    el.style.translate = next ? `0 ${-next}px` : ''
+  }
+
+  // The page under the messages scrolls, grows and changes while they are up.
+  const up = toasts.length > 0
+  useEffect(() => {
+    if (!up) return
+    let frame = requestAnimationFrame(function follow() {
+      if (!held.current) place()
+      frame = requestAnimationFrame(follow)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [up])
 
   const inside = (el: Element | null) => !!el && !!box.current?.contains(el)
 
@@ -37,6 +70,8 @@ export function ToastView() {
     const pill = inside(at) ? at!.closest<HTMLElement>('[data-toast]') : null
     if (pill && toasts.some((t) => String(t.id) === pill.dataset.toast && (t.leaving || t.vacated))) moveFocus(Number(pill.dataset.toast))
     else if (!inside(document.activeElement)) holdToasts('focus', false)
+
+    place()
 
     // One that went leaves the others higher than they belong: they come down calmly, and take no press on the way.
     const now = new Map<string, number>()
@@ -81,13 +116,18 @@ export function ToastView() {
       aria-atomic="false"
       onPointerEnter={(e) => {
         clearTimeout(release.current)
+        held.current = true
         holdToasts(holdOf(e.pointerType), true)
       }}
       onPointerLeave={(e) => {
+        held.current = false
         if (e.pointerType !== 'touch') return holdToasts('pointer', false)
         release.current = setTimeout(() => holdToasts('touch', false), TOUCH_RELEASE_MS)
       }}
-      onPointerCancel={(e) => holdToasts(holdOf(e.pointerType), false)}
+      onPointerCancel={(e) => {
+        held.current = false
+        holdToasts(holdOf(e.pointerType), false)
+      }}
       onFocus={(e) => {
         if (e.relatedTarget && !inside(e.relatedTarget)) from.current = e.relatedTarget as HTMLElement
         if (e.target.matches(':focus-visible')) holdToasts('focus', true)
