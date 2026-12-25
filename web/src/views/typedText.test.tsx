@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, StrictMode } from 'react'
+import { act, StrictMode, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,6 +133,28 @@ describe('a comment left half written', () => {
     expect(useReply.getState().target).toEqual(reply)
     expect(useUploads.getState().held).toEqual({ a_1: true })
     expect(remove).not.toHaveBeenCalled()
+    await leave()
+  })
+
+  // As on a first load: by the time its effects run, the editor has given up on being shown and made way for another.
+  it.each([
+    ['its draft', () => commentDraft('ACM-1').write({ body: 'Friday works', files: [], reply: null }), 'Friday works'],
+    ['a reply chosen before it was there', () => useReply.getState().reply(reply), ''],
+  ])('comes up late with %s', async (_, before, text) => {
+    const Late = () => {
+      useLayoutEffect(() => void vi.advanceTimersByTime(10), [])
+      return null
+    }
+    before()
+    vi.useFakeTimers()
+    await mount(
+      <>
+        <CommentBox issueKey="ACM-1" />
+        <Late />
+      </>,
+    )
+    vi.useRealTimers()
+    expect(boxText()).toBe(text)
     await leave()
   })
 

@@ -73,14 +73,15 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
 
   // Choosing a comment to answer brings the box into view with the caret in it.
   useEffect(() => {
-    if (!reply || !editor || quietReply.current === reply.id) return
+    if (!reply || !editor || editor.isDestroyed || quietReply.current === reply.id) return
     editor.commands.focus('end')
     box.current?.closest('.composer-box')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [reply?.id, editor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The draft, or a comment that did not go, comes into the box: before anything typed since.
   useEffect(() => {
-    if (!editor) return
+    // A box that comes up late is handed an editor that is already gone, then its successor.
+    if (!editor || editor.isDestroyed) return
     let here = true
     const dropGone = async (files: Held[]) => {
       const lost = await goneAmong(files.map((h) => h.file))
