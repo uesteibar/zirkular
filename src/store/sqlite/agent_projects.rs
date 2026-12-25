@@ -19,10 +19,11 @@ struct AgentProject {
     holds_work: bool,
 }
 
-/// Delete each agent's personal project that holds no issue, epic or
-/// recurrence: with an event, so the log replays to the same, and with nothing
-/// to restore it from, so it does not come back. One that holds work is kept
-/// and named to the operator. A project in no workspace waits for one.
+/// Delete each agent's personal project that holds no issue or recurrence,
+/// its epics with it (only a human could delete those, and none sees them):
+/// with an event, so the log replays to the same, and with nothing to restore
+/// it from, so it does not come back. One that holds work is kept and named to
+/// the operator. A project in no workspace waits for one.
 pub fn delete_empty(conn: &Connection, now: i64) -> Result<()> {
     for found in agent_projects(conn)? {
         let AgentProject {
@@ -69,7 +70,6 @@ fn agent_projects(conn: &Connection) -> Result<Vec<AgentProject>> {
     let mut stmt = conn.prepare(
         "SELECT p.id, p.key, p.name, p.owner_id, p.workspace_id, p.next_number,
                 EXISTS (SELECT 1 FROM issues i WHERE i.project_id = p.id)
-                OR EXISTS (SELECT 1 FROM epics e WHERE e.project_id = p.id)
                 OR EXISTS (SELECT 1 FROM recurrences r WHERE r.project_id = p.id)
          FROM projects p JOIN members m ON m.id = p.owner_id
          WHERE m.kind = ?1 AND p.workspace_id IS NOT NULL
@@ -232,12 +232,35 @@ mod tests {
             .unwrap();
     }
 
+    /// Only a human can delete an epic, and none sees this project.
+    #[test]
+    fn an_epic_with_no_issue_goes_with_the_agent_project_that_holds_it() {
+        let team = Team::new();
+        let home = first_workspace(&team);
+        let project = team.personal_from_before(&team.bot, &home);
+        let epic = Command::CreateEpic {
+            project_id: project,
+            name: "Later".into(),
+            description: None,
+        };
+        let epic = payload_id(&team.run(&team.agent(), epic, T0).unwrap()[0]);
+
+        let team = team.restart();
+
+        assert_eq!(owned(&team, Kind::Agent), Vec::<String>::new());
+        assert_eq!(team.store.epics(None).unwrap(), vec![]);
+        team.store.rebuild_projections().unwrap();
+        assert_eq!(team.store.epics(None).unwrap(), vec![]);
+        let viewer = Viewer::everywhere(&team.ana);
+        let (events, _) = team.store.events_after_in(viewer, 0, usize::MAX).unwrap();
+        assert!(!serde_json::json!(events).to_string().contains(&epic));
+    }
+
     #[test]
     fn an_agent_project_with_content_is_kept_until_it_is_emptied() {
         let team = Team::new();
         let home = first_workspace(&team);
         let with_issue = team.personal_from_before(&team.bot, &home);
-        let with_epic = team.personal_from_before(&team.scout, &home);
         let draft = IssueDraft {
             project_id: with_issue.clone(),
             title: "Mine".into(),
@@ -247,28 +270,16 @@ mod tests {
             .run(&team.agent(), Command::CreateIssue(draft), T0)
             .unwrap();
         let key = filed[0].issue_key.clone().unwrap();
-        let epic = Command::CreateEpic {
-            project_id: with_epic.clone(),
-            name: "Later".into(),
-            description: None,
-        };
-        let scout = Actor::Member(team.scout.clone());
-        team.run(&scout, epic, T0).unwrap();
-        let join = Command::JoinAgent {
-            name: "Daily".into(),
-            avatar: "orbit".into(),
-            avatar_image: None,
-        };
-        let daily = payload_id(&team.run(&team.human(), join, T0).unwrap()[0]);
-        let with_recurrence = team.personal_from_before(&daily, &home);
+        let with_recurrence = team.personal_from_before(&team.scout, &home);
         let recurrence = Command::CreateRecurrence(RecurrenceDraft {
             project_id: with_recurrence.clone(),
             text: "every day at 9".into(),
             title: Some("Tidy".into()),
             ..RecurrenceDraft::default()
         });
-        team.run(&Actor::Member(daily), recurrence, T0).unwrap();
-        let mut kept = vec![with_issue.clone(), with_epic, with_recurrence];
+        let scout = Actor::Member(team.scout.clone());
+        team.run(&scout, recurrence, T0).unwrap();
+        let mut kept = vec![with_issue.clone(), with_recurrence];
         kept.sort();
         let before = log(&team);
 

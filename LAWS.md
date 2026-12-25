@@ -90,10 +90,10 @@ same and have no property test.
     text before the run did not. Giving the command again writes nothing.
 15. **Personal projects.** Every human member of a workspace has exactly one
     personal project there, which is never deleted. An agent gets none; one it
-    has from before is deleted when the server starts, once it holds no issue,
-    epic or recurrence, and nothing restores it. When its owner leaves the
-    workspace nobody sees it, and when they come back it is the same one. Its owner is
-    the only human who sees it or anything in
+    has from before is deleted when the server starts, once it holds no issue
+    or recurrence (its epics go with it), and nothing restores it. When its
+    owner leaves the workspace nobody sees it, and when they come back it is
+    the same one. Its owner is the only human who sees it or anything in
     it: its events and everything built on them (stream, feed, snapshot,
     inbox, search, mentions) never reach another human, and neither assignees
     nor requests point at one. It keeps its lock: it never has an icon, and
