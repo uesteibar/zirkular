@@ -169,6 +169,15 @@ describe('picking a project for an issue', () => {
     expect(go.mock.calls).toEqual([['/acme/issue/ZIR-1', { replace: true }]])
   })
 
+  it('says in plain words that a claim stops the Undo, where the server names a tool for agents', async () => {
+    movesZir1()
+    const refusal = 'WEB-1 is claimed by you (session s1), so the move cannot be undone: release it (release_issue), then undo'
+    vi.spyOn(api, 'restoreIssue').mockRejectedValue(new ApiError(409, 'claimed', refusal))
+    await moveNow('ZIR-1', 'p2')
+    toast()!.undo!()
+    await vi.waitFor(() => expect(toast()?.message).toBe('The move cannot be undone while an issue in it is claimed'))
+  })
+
   it('says why a move did not happen, and changes nothing', async () => {
     vi.spyOn(api, 'moveToProject').mockRejectedValue(new ApiError(0, 'offline', 'You are offline'))
     pickProject('ZIR-1', 'p2')

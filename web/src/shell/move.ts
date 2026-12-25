@@ -1,4 +1,4 @@
-import { api, type MoveOutcome } from '../api'
+import { api, ApiError, type MoveOutcome } from '../api'
 import { activeClaim } from '../replica/claims'
 import { subIssues } from '../replica/relations'
 import { receiveAnswer, useReplica } from '../replica/store'
@@ -57,12 +57,16 @@ export async function moveNow(key: string, project: string) {
   showToast(`Moved to ${name} as ${issue.key}${along}`, MOVE_ICON, () => void undoMove(workspace, key, moved.issues))
 }
 
+const CLAIMED = 'claimed'
+/** The server's own sentence for this can name a tool for agents (`release_issue`). */
+const UNDO_CLAIMED = 'The move cannot be undone while an issue in it is claimed'
+
 async function undoMove(workspace: string, old: string, moved: MoveOutcome['issues']) {
   try {
     const { events } = await inWorkspace(workspace, () => api.restoreIssue(old))
     receiveAnswer(events)
     follow(workspace, moved.map((i) => [i.to, i.from]))
   } catch (e) {
-    showToast(moveFailure(e), 'x')
+    showToast(e instanceof ApiError && e.code === CLAIMED ? UNDO_CLAIMED : moveFailure(e), 'x')
   }
 }

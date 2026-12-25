@@ -478,4 +478,18 @@ class ReplicaWritesTest {
         assertEquals("""{"add_labels":["red"]}""", server.takeRequest().body?.utf8())
         assertEquals(2, changes())
     }
+
+    @Test
+    fun `a claim that stops the Undo of a move is said in plain words, not with the tool the server names`() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+        val refusal = "WEB-1 is claimed by you (session s1), so the move cannot be undone: release it (release_issue), then undo"
+        answer(409, """{"error":{"code":"claimed","message":"$refusal"}}""")
+
+        val back = ReplicaWrites(store, ZirkularApi(OkHttpClient())).undoMove("ZIR-1") as WriteResult.Refused
+
+        assertEquals("The move cannot be undone while an issue in it is claimed", back.message)
+    }
 }

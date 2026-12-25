@@ -59,6 +59,11 @@ const val UNDO_WINDOW_MS = 5_000L
 /** How long an Undo waits for the local copy of a held answer to go. */
 private const val HELD_RELEASE_MS = 1_000L
 
+private const val CLAIMED_CODE = "claimed"
+
+/** The server's own sentence for this can name a tool for agents (`release_issue`). */
+private const val UNDO_CLAIMED = "The move cannot be undone while an issue in it is claimed"
+
 /** On an event of a request: which one. */
 internal val LogEvent.requestId: String get() = fields["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
@@ -325,10 +330,14 @@ class ReplicaWrites private constructor(
     }
 
     /** Takes a move back by restoring the old [key]. */
-    suspend fun undoMove(key: String): WriteResult<Issue> = commit(emptyList()) { creds ->
-        val restored = api.restoreIssue(creds, key)
-        awaitBase { key in it.issues }
-        WrittenOutcome(restored.issue, restored.events)
+    suspend fun undoMove(key: String): WriteResult<Issue> {
+        val back = commit(emptyList()) { creds ->
+            val restored = api.restoreIssue(creds, key)
+            awaitBase { key in it.issues }
+            WrittenOutcome(restored.issue, restored.events)
+        }
+        val claimed = back is WriteResult.Refused && back.code == CLAIMED_CODE
+        return if (claimed) WriteResult.Refused(UNDO_CLAIMED, code = CLAIMED_CODE) else back
     }
 
     /**
