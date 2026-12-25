@@ -112,6 +112,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val OPEN_ISSUE = "Open"
 private const val DISABLED_ALPHA = 0.4f
 private const val CLOCK_TICK_MS = 30_000L
 private const val UNKNOWN_FILE_TYPE = "application/octet-stream"
@@ -447,11 +448,15 @@ fun IssueScreen(
                                     if (refused == null) {
                                         actions.discardFiles(unused)
                                     } else {
-                                        val left = commentBox.left
-                                        toasts.show(
-                                            if (left) notSent("your comment on $key", refused, TEXT_KEPT)
-                                            else notSent("your comment", refused, TEXT_STILL_HERE),
-                                        )
+                                        // Open leads to this issue only while its workspace is the one on screen.
+                                        val here = "${replica.activeSession()?.replicaKey}/$key" == commentKey
+                                        when {
+                                            !commentBox.left -> toasts.show(notSent("your comment", refused, TEXT_STILL_HERE))
+                                            here -> toasts.showAction(notSent("your comment on $key", refused, TEXT_KEPT), OPEN_ISSUE) {
+                                                nav.issue(key)
+                                            }
+                                            else -> toasts.show(notSent("your comment on $key", refused, TEXT_KEPT))
+                                        }
                                     }
                                     commentBox.sent(refused == null) { kept.unsentComments.keep(commentKey, it) }
                                 }
