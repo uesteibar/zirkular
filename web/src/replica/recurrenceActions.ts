@@ -5,24 +5,18 @@ import { showToast } from '../ui/toast'
 import { deleting, ensureLabels, notCreated, saveFailure, undoable, untilConfirmed, type Undoable } from './actions'
 import { KIND } from './reducer'
 import { commit, commitAfter, localEvent, receiveAnswer, useReplica, type Quiet } from './store'
-import type { LogEvent, Recurrence, RecurrenceRead, RecurrenceTemplate, Replica } from './types'
+import type { LogEvent, Recurrence, RecurrenceRead, RecurrenceTemplate } from './types'
 
 const me = () => useSession.getState().member!.id
 const view = () => useReplica.getState().view
 
 type Answer = { recurrence: RecurrenceRead; events: LogEvent[] }
 
-/**
- * A recurrence write answers the recurrence, and its events may come only through the log: the local copy stays
- * on screen until the confirmed state shows `landed`, so nothing flickers back in between.
- */
-function landing(send: () => Promise<Answer>, landed: (r: Replica) => boolean) {
-  return async () => {
-    const { events } = await send()
-    if (events.length) receiveAnswer(events)
-    else await untilConfirmed(landed)
-    return { events }
-  }
+/** The events a recurrence write answered with show at once. */
+const landing = (send: () => Promise<Answer>) => async () => {
+  const answer = await send()
+  if (answer.events.length) receiveAnswer(answer.events)
+  return answer
 }
 
 const TEMPLATE_FIELDS = ['title', 'description', 'labels', 'assignee_id', 'epic_id', 'complexity'] as const satisfies readonly (keyof RecurrenceTemplate)[]
@@ -44,14 +38,6 @@ function delta(r: Recurrence, p: RecurrencePatch, preview?: RecurrencePreview) {
   return out
 }
 
-/** Every field of the patch reads as sent in the confirmed recurrence. */
-const shows = (id: string, p: RecurrencePatch) => (r: Replica) => {
-  const rec = r.recurrences[id]
-  if (!rec) return false
-  const fields: Record<string, unknown> = { ...rec, ...rec.template }
-  return Object.entries(p).every(([k, v]) => same(fields[k], v))
-}
-
 /**
  * Shows the change at once and sends only what changed. `preview` is what the popover read of a new `text`, so its
  * sentence shows before the server answers. `quiet` leaves the failure to the caller.
@@ -69,7 +55,7 @@ export async function updateRecurrence(id: string, p: RecurrencePatch, preview?:
   const payload = delta(r, p, preview)
   if (Object.keys(payload).length === 1) return true
   const local = localEvent(me(), KIND.recurrenceUpdated, null, payload)
-  return commit([local], landing(request, shows(id, p)), opts?.quiet)
+  return commit([local], landing(request), opts?.quiet)
 }
 
 /** Save a title or description typed in place. Throws on failure: the text on screen is the person's. */
@@ -85,9 +71,9 @@ export const setRecurrencePaused = (id: string, paused: boolean) => updateRecurr
 export function deleteRecurrence(id: string): Undoable | null {
   const r = view().recurrences[id]
   if (!r) return null
-  const sent = commit([localEvent(me(), KIND.recurrenceDeleted, null, r)], deleting(() => api.deleteRecurrence(id), (s) => !!s.recurrences[id]))
+  const sent = commit([localEvent(me(), KIND.recurrenceDeleted, null, r)], deleting(KIND.recurrenceDeleted, id, () => api.deleteRecurrence(id)))
   return undoable(sent, (sent) =>
-    commitAfter(sent, [localEvent(me(), KIND.recurrenceRestored, null, r)], landing(() => api.restoreRecurrence(id), (s) => !!s.recurrences[id])),
+    commitAfter(sent, [localEvent(me(), KIND.recurrenceRestored, null, r)], landing(() => api.restoreRecurrence(id))),
   )
 }
 
@@ -100,7 +86,10 @@ export async function createRecurrence(projectId: string, body: NewRecurrence, a
     await ensureLabels(body.labels ?? [], act)
     const answer = await act.send(() => api.createRecurrence(projectId, body))
     // The replica of another workspace will never show it: there is nothing to wait for.
-    if (!act.left()) await landing(async () => answer, (s) => !!s.recurrences[answer.recurrence.id])()
+    if (!act.left()) {
+      if (answer.events.length) receiveAnswer(answer.events)
+      else await untilConfirmed((s) => !!s.recurrences[answer.recurrence.id])
+    }
     return answer.recurrence
   } catch (e) {
     // From an issue nothing was typed, so there is no text to speak of.

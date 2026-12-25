@@ -37,9 +37,9 @@ export const isUnreachable = (e: unknown) => e instanceof ApiError && e.code ===
 
 const unreachable = (method = 'GET', status = 0) => new ApiError(status, UNREACHABLE, method === 'GET' ? SERVER_UNREACHABLE : OFFLINE_WRITE_REASON)
 
-/** `unread`: a write whose answer this client does not read, so a 200 with no body is as good as a 204. */
-async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean; unread?: boolean }): Promise<T> {
-  const { json, quiet401, unread, ...rest } = init ?? {}
+/** `bodiless`: a write an older server answers with a bare 200, which is as good as a 204. */
+async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean; bodiless?: boolean }): Promise<T> {
+  const { json, quiet401, bodiless, ...rest } = init ?? {}
   // `fetch` rejects with a TypeError when the network fails, and so does reading the body. A cancelled request is not one.
   const lost = (e: unknown) => {
     throw e instanceof TypeError ? unreachable(rest.method) : e
@@ -57,7 +57,8 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown; q
       if (!body?.error && GATEWAY.includes(res.status)) throw unreachable(rest.method, res.status)
       throw new ApiError(res.status, body?.error?.code ?? 'unknown', body?.error?.message ?? res.statusText)
     }
-    return res.status === 204 || unread ? (undefined as T) : ((await res.json().catch(lost)) as T)
+    if (res.status === 204) return undefined as T
+    return (bodiless ? await res.json().catch(() => undefined) : await res.json().catch(lost)) as T
   } finally {
     // Decided as the answer arrives: a toast after the caller's own navigation is still said.
     if (left()) hushToasts()
@@ -80,6 +81,10 @@ const issuePath = (key: string, rest = '') => here(`/api/issues/${encodeURICompo
 
 /** Every write answers with the events it appended. */
 export type Written = { events: LogEvent[] }
+/** A write on an issue, a project or an epic answers that too, as it is now. */
+type IssueWritten = Written & { issue?: Issue }
+type ProjectWritten = Written & { project?: Project }
+type EpicWritten = Written & { epic?: Epic }
 
 /** How far an upload is, from 0 to 1, as the browser reports the bytes it sent. */
 export type UploadOptions = { onProgress?: (fraction: number) => void; signal?: AbortSignal }
@@ -287,19 +292,19 @@ export const api = {
     request<{ requests: AgentRequest[]; history: LogEvent[] }>(issuePath(key)),
 
   createProject: (body: { name: string; key: string }) => post<Written & { project: Project }>(here('/api/projects'), body),
-  renameProject: (id: string, name: string) => patch<Written>(`/api/projects/${encodeURIComponent(id)}`, { name }),
+  renameProject: (id: string, name: string) => patch<ProjectWritten>(`/api/projects/${encodeURIComponent(id)}`, { name }),
   /** One of the project icons; empty puts the default back. A personal project refuses it. */
-  setProjectIcon: (id: string, icon: string) => patch<Written>(`/api/projects/${encodeURIComponent(id)}`, { icon }),
+  setProjectIcon: (id: string, icon: string) => patch<ProjectWritten>(`/api/projects/${encodeURIComponent(id)}`, { icon }),
   /** Humans choose the agents of a shared project; only its owner those of a personal one. */
   updateProjectAgents: (id: string, body: AgentsBody) =>
-    patch<Written>(`/api/projects/${encodeURIComponent(id)}`, body),
+    patch<ProjectWritten>(`/api/projects/${encodeURIComponent(id)}`, body),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteProject: (id: string) => request<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Undo a delete within ten minutes: the project comes back with its epics and issues. */
   restoreProject: (id: string) => post<Written>(`/api/projects/${encodeURIComponent(id)}/restore`),
   createEpic: (projectId: string, body: { name: string; description?: string }) =>
     post<Written & { epic: Epic }>(`/api/projects/${encodeURIComponent(projectId)}/epics`, body),
-  updateEpic: (id: string, body: { name?: string; description?: string; archived?: boolean }) => patch<Written>(`/api/epics/${encodeURIComponent(id)}`, body),
+  updateEpic: (id: string, body: { name?: string; description?: string; archived?: boolean }) => patch<EpicWritten>(`/api/epics/${encodeURIComponent(id)}`, body),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteEpic: (id: string) => request<void>(`/api/epics/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   restoreEpic: (id: string) => post<Written>(`/api/epics/${encodeURIComponent(id)}/restore`),
@@ -313,8 +318,7 @@ export const api = {
   /** `keepalive` lets a typed title or description finish saving while the page is closing. */
   updateRecurrence: (id: string, body: RecurrencePatch, opts?: { keepalive?: boolean }) =>
     request<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'PATCH', json: body, keepalive: opts?.keepalive }).then(withEvents),
-  /** Answers a bare 200: everyone learns of it from the log. */
-  deleteRecurrence: (id: string) => request<void>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'DELETE', unread: true }),
+  deleteRecurrence: (id: string) => request<Written | void>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'DELETE', bodiless: true }),
   restoreRecurrence: (id: string) => post<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}/restore`).then(withEvents),
   /** The periods not created yet between two days, inclusive, at most 62 days apart. */
   occurrences: (from: string, to: string, projectId?: string) =>
@@ -322,15 +326,15 @@ export const api = {
   pulse: (query: Record<string, string>) => request<PulseAnswer>(here(`/api/pulse?${new URLSearchParams(query)}`)),
   /** `keepalive` lets the write finish while the page is closing. */
   updateIssue: (key: string, changes: IssuePatch, opts?: { keepalive?: boolean }) =>
-    request<Written>(issuePath(key), { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
+    request<IssueWritten>(issuePath(key), { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
   createIssue: (body: NewIssue) => post<Written & { issue: Issue }>(here('/api/issues'), body),
-  moveIssue: (key: string, body: MoveBody) => post<Written>(issuePath(key, '/move'), body),
+  moveIssue: (key: string, body: MoveBody) => post<IssueWritten>(issuePath(key, '/move'), body),
   /** Writes nothing: what `moveToProject` would take and leave behind now. */
   movePreview: (key: string, project: string) => request<MoveOutcome>(issuePath(key, `/move?${new URLSearchParams({ project })}`)),
   /** The issue gets a new key in `project`, with its sub-issues. `restoreIssue` of the old key takes it back. */
   moveToProject: (key: string, project: string) => post<Written & { issue: Issue; moved: MoveOutcome }>(issuePath(key, '/move'), { project }),
   /** Everyone edits only their own profile. `avatar_image`: a `data:` URI sets the picture, `null` removes it. */
-  updateMember: (id: string, body: { avatar_image: string | null }) => patch<Written>(`/api/members/${encodeURIComponent(id)}`, body),
+  updateMember: (id: string, body: { avatar_image: string | null }) => patch<Written & { member?: Member }>(`/api/members/${encodeURIComponent(id)}`, body),
   createLabel: (name: string) => post<Written>(here('/api/labels'), { name }),
   /** `attachments`: ids of files already uploaded to this issue, which the comment takes. `replyTo`: the comment it answers. */
   comment: (key: string, body: string, attachments?: string[], replyTo?: string) =>
@@ -350,10 +354,10 @@ export const api = {
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteIssue: (key: string) => request<void>(issuePath(key), { method: 'DELETE' }),
   restoreIssue: (key: string) => post<Written & { issue: Issue }>(issuePath(key, '/restore')),
-  pause: (key: string) => post<Written>(issuePath(key, '/pause')),
-  resume: (key: string) => post<Written>(issuePath(key, '/resume')),
+  pause: (key: string) => post<IssueWritten>(issuePath(key, '/pause')),
+  resume: (key: string) => post<IssueWritten>(issuePath(key, '/resume')),
   /** Humans release any claim. Claiming is for agents, through MCP or REST. */
-  releaseClaim: (key: string) => request<Written>(issuePath(key, '/claim'), { method: 'DELETE' }),
+  releaseClaim: (key: string) => request<IssueWritten>(issuePath(key, '/claim'), { method: 'DELETE' }),
 
   /** A short-lived URL that shows one HTML demo in a sandboxed frame. */
   demoTicket: (attachment: string) => post<{ url: string; expires_at: number }>(`/api/attachments/${encodeURIComponent(attachment)}/ticket`),

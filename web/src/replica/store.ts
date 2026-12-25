@@ -1,10 +1,11 @@
 import { create } from 'zustand'
-import { api, ApiError, type Written } from '../api'
+import { api, ApiError } from '../api'
 import { currentWorkspace, inWorkspace } from '../shell/workspace'
 import { refreshWorkspaces, useWorkspaces } from '../shell/workspaces'
 import { showToast } from '../ui/toast'
 import { BUILD_ID, clearCache, loadCache, saveCache } from './idb'
-import { retire, uncovered, type Overlay } from './covered'
+import { uncovered, type Overlay } from './covered'
+import { foundDone, noteSeen, settle, type Answer } from './settle'
 import { applyEvent, applyEvents, fromSnapshot, isKnownKind, KIND, LOCAL_SEQ, mergeHistory } from './reducer'
 import { routeEvents, type Place, type Routed } from './route'
 import { onStandingChange, standingEvents, standingHandler } from './standing'
@@ -13,8 +14,6 @@ import { keepTrying } from '../retry'
 import { EMPTY_REPLICA, type LogEvent, type Replica } from './types'
 
 const SAVE_DEBOUNCE_MS = 400
-/** A confirmed write waits for the log to reach it; past this the local copy is dropped anyway. */
-const CONFIRM_TIMEOUT_MS = 8_000
 /** Between two tries to read the snapshot again. */
 const RELOAD_RETRY_MS = 5_000
 
@@ -75,22 +74,22 @@ const project = (s: Pick<ReplicaStore, 'base' | 'held' | 'overlays'>) => {
 
 onStandingChange(() => set({ view: project(get()) }))
 
-/** Set what the server told or what is in flight, and the screen with it. */
+/** Set what the server told or what is in flight, and the screen with it. A write the log has caught up with goes. */
 function show(to: Partial<Pick<ReplicaStore, 'base' | 'held' | 'overlays' | 'phase' | 'error'>>) {
-  set({ ...to, view: project({ ...get(), ...to }) })
+  const next = { ...get(), ...to }
+  const overlays = settle(next.overlays, told(next), next.base.seq)
+  set({ ...to, overlays, view: project({ ...next, overlays }) })
 }
+
+/** Look again at what is over: something outside the log ended a write. */
+export const resettle = () => show({})
 
 /** The held events `base` has not reached: one it has is never applied over what came after it. */
 const ahead = (held: LogEvent[], base: Replica) => held.filter((e) => e.seq > base.seq)
 
-function setBase(base: Replica) {
-  show({ base, held: ahead(get().held, base), overlays: settle(base, get().overlays) })
+function setBase(base: Replica, overlays = get().overlays) {
+  show({ base, held: ahead(get().held, base), overlays })
   scheduleSave()
-}
-
-/** Drop writes the log has caught up with. */
-function settle(base: Replica, overlays: Overlay[]) {
-  return overlays.filter((o) => o.confirmedSeq !== null && o.confirmedSeq <= base.seq).reduce(retire, overlays)
 }
 
 /** `mine` is what the workspace on screen takes of a batch; `all` is the batch, with what happened in the others. */
@@ -123,7 +122,7 @@ export function receiveEvents(events: LogEvent[]) {
   sinceReload?.push(...mine)
   const base = applyEvents(get().base, mine)
   // Past the events of the other workspaces too: the stream carries them all, and resumes after this.
-  setBase({ ...base, seq: events.reduce((seq, e) => Math.max(seq, e.seq), base.seq) })
+  setBase({ ...base, seq: events.reduce((seq, e) => Math.max(seq, e.seq), base.seq) }, noteSeen(get().overlays, mine))
   for (const follow of followers) follow(mine, events)
   if (reload) void reloadSnapshot()
 }
@@ -139,6 +138,8 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 let skippedEvent = false
 /** While the snapshot is read again: the events that came since. The snapshot may not have them. */
 let sinceReload: LogEvent[] | null = null
+/** How many snapshots came over what the replica had. */
+let reloads = 0
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 
 /** The id of the workspace the replica holds. */
@@ -165,11 +166,16 @@ async function reloadSnapshot() {
   try {
     await refreshWorkspaces()
     if (mine !== run || since !== sinceReload) return
+    // What the server had written before the read is in it, also when it named no event the stream would bring now.
+    const written = new Set(get().overlays.filter((o) => o.delivered && !o.unwritten).map((o) => o.id))
     const snapshot = await api.snapshot()
     if (mine !== run || since !== sinceReload) return
     const before = get().base
     sinceReload = null
-    setBase(applyEvents({ ...fromSnapshot(snapshot), history: before.history }, since))
+    reloads++
+    setBase(applyEvents({ ...fromSnapshot(snapshot), history: before.history }, since), get().overlays.filter((o) => !written.has(o.id)))
+    // Accepted while it was read: the snapshot may have it or not, and the next one has.
+    if (get().overlays.some((o) => o.delivered && !o.unwritten)) void reloadSnapshot()
     // The log will not bring what the snapshot is already past, and a snapshot has no history.
     if (snapshot.seq > before.seq) for (const { key } of shownHistories) void loadHistory(key)
   } catch {
@@ -281,25 +287,24 @@ let overlayId = 0
 /** Show a change now. The returned `drop` takes it away again. */
 function stage(local: LogEvent[]) {
   const events = local.map((e) => ({ ...e, seq: LOCAL_SEQ }))
-  const overlay: Overlay = { id: ++overlayId, events, confirmedSeq: null, since: null, own: [], taken: [] }
+  const overlay: Overlay = { id: ++overlayId, events, confirmedSeq: null, delivered: null, unwritten: false, since: null, seen: [], own: [], taken: [] }
   show({ overlays: [...get().overlays, overlay] })
   const change = (to: Partial<Overlay>) => show({ overlays: get().overlays.map((o) => (o.id === overlay.id ? { ...o, ...to } : o)) })
-  /** `own`: what the server answered with, when it accepted the write. */
-  const drop = (own: number[] = []) => {
-    const now = get().overlays.find((o) => o.id === overlay.id)
-    if (now) show({ overlays: retire(get().overlays, { ...now, own: own.length ? own : now.own }) })
-  }
+  const drop = () => show({ overlays: get().overlays.filter((o) => o.id !== overlay.id) })
   return { overlay, change, drop }
 }
 
 /** Say nothing of a failure; a function is told what it was. */
 export type Quiet = boolean | ((error: unknown) => void)
 
+/** The newest event any answer or the stream told of: what is sent now comes after it in the log. */
+const newest = () => get().overlays.reduce((seq, o) => Math.max(seq, o.confirmedSeq ?? 0), told(get()).seq)
+
 /**
- * Send a staged change. The local copy stays until the log has delivered what
- * the server answered. On an error it is dropped and a toast says why.
+ * Send a staged change. Resolves when the server accepts it; the local copy stays until the log has
+ * brought it, however long that takes. On an error it is dropped and a toast says why.
  */
-async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Written>, quiet: Quiet = false): Promise<boolean> {
+async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Answer>, quiet: Quiet = false): Promise<boolean> {
   const standing = standingHandler()
   if (standing?.claims(staged.overlay.events)) {
     // A write to data only this client holds: keep it there, and let the staged copy go.
@@ -307,14 +312,16 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Wr
     return staged.drop(), true
   }
   try {
-    // Past the held answers too: what they brought is another write's.
-    staged.change({ since: told(get()).seq })
-    const { events } = await send()
-    const own = events.map((e) => e.seq)
-    const confirmedSeq = own.reduce((m, seq) => Math.max(m, seq), 0)
-    if (confirmedSeq <= get().base.seq) return staged.drop(own), true
-    staged.change({ confirmedSeq, own })
-    setTimeout(() => staged.drop(), CONFIRM_TIMEOUT_MS)
+    staged.change({ since: newest() })
+    const reloaded = reloads
+    const answer = await send()
+    const own = answer.events.map((e) => e.seq)
+    if (own.length) staged.change({ own, confirmedSeq: Math.max(...own) })
+    else {
+      staged.change({ delivered: answer.delivered ?? foundDone(answer), unwritten: !!answer.unwritten })
+      // Its event may lie under a snapshot that came meanwhile, and then the stream never brings it.
+      if (reloaded !== reloads) void reloadSnapshot()
+    }
     return true
   } catch (e) {
     staged.drop()
@@ -328,7 +335,7 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Wr
  * Optimistic write: show `local` at once, send it, reconcile when the log catches up.
  * `quiet` leaves the failure to the caller, which has its own way of saying so.
  */
-export function commit(local: LogEvent[], send: () => Promise<Written>, quiet: Quiet = false): Promise<boolean> {
+export function commit(local: LogEvent[], send: () => Promise<Answer>, quiet: Quiet = false): Promise<boolean> {
   return transmit(stage(local), send, quiet)
 }
 
@@ -337,7 +344,7 @@ export function commit(local: LogEvent[], send: () => Promise<Written>, quiet: Q
  * the write it takes back. When `first` failed there is nothing to take back,
  * so the local copy goes and nothing is sent.
  */
-export async function commitAfter(first: Promise<boolean>, local: LogEvent[], send: () => Promise<Written>): Promise<boolean> {
+export async function commitAfter(first: Promise<boolean>, local: LogEvent[], send: () => Promise<Answer>): Promise<boolean> {
   const staged = stage(local)
   const made = currentWorkspace()
   if (await first) return transmit(staged, () => inWorkspace(made, send))

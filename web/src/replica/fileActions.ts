@@ -152,7 +152,7 @@ function takeOut(id: string): Undoable | null {
   if (!file) return null
   const sent = commit(
     [localEvent(me(), KIND.fileRemoved, file.issue_key, file)],
-    deleting(() => api.removeFile(id), (r) => !!r.files[id]),
+    deleting(KIND.fileRemoved, id, () => api.removeFile(id)),
   )
   return undoable(sent, (sent) => commitAfter(sent, [localEvent(me(), KIND.fileRestored, file.issue_key, file)], () => api.restoreFile(id)))
 }

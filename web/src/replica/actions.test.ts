@@ -374,7 +374,7 @@ describe('epics', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     const base = applyEvents(EMPTY_REPLICA, [created, ev0('project.created', { id: 'p1', key: 'ZIR', name: 'Zirkular' }, 1), epic, assigned])
-    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useReplica.setState({ base, view: base, held: [], overlays: [], phase: 'ready' })
     useSession.setState({ member: { id: 'u1' } as Member })
   })
   afterEach(() => vi.useRealTimers())

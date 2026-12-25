@@ -1,10 +1,11 @@
-import { api, ApiError, isUnreachable, OFFLINE_CLAUSE, type IssuePatch } from '../api'
+import { api, ApiError, isUnreachable, OFFLINE_CLAUSE, type IssuePatch, type Written } from '../api'
 import { useSession } from '../session'
 import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { startAction, type Action } from '../shell/action'
 import { currentWorkspace, inWorkspace } from '../shell/workspace'
 import { showToast } from '../ui/toast'
-import { commit, commitAfter, localEvent, receiveAnswer, told, useReplica } from './store'
+import { commit, commitAfter, localEvent, receiveAnswer, resettle, told, useReplica } from './store'
+import { alreadyGone, deletedBy, type Answer, type Delivered } from './settle'
 import { standingHandler } from './standing'
 import { COMPLEXITY_LABEL, projectIssues } from './select'
 import { planMove, type Drop } from './move'
@@ -221,14 +222,17 @@ export function undoable(sent: Promise<boolean>, inverse: (sent: Promise<boolean
   return { undo: () => (undone ??= inverse(sent)) }
 }
 
-/** How long a held answer may take to reach the log: the server writes it a few seconds after it is sent. */
-const HELD_ANSWER_SETTLE_MS = 15_000
+/**
+ * When the server is asked what became of a held answer the log has not brought: well after it was due there. It counts
+ * from when the hold was taken, because the clock of this device may be wrong.
+ */
+const ASK_HELD_AFTER_MS = UNDO_WINDOW_MS + 5_000
 
 /**
- * An answer on its way, by request: whether the server took the hold, how to let its local copy go,
- * and when that copy has gone. Both the receipt's Undo and the ordinary Reopen take it back through it.
+ * An answer on its way, by request: whether the server took the hold, and how to let its local copy go.
+ * Both the receipt's Undo and the ordinary Reopen take it back through it.
  */
-type HeldAnswer = { accepted: Promise<boolean>; release: () => void; settled: Promise<boolean> }
+type HeldAnswer = { accepted: Promise<boolean>; release: () => void }
 const heldAnswers = new Map<string, HeldAnswer>()
 
 /** `taken`: the server has the answer. `failed`: it does not, and the caller says so itself. */
@@ -243,31 +247,47 @@ export type AnswerHooks = { taken: () => void; failed: (error: unknown) => void 
 export function answerRequest(id: string, body: AnswerDraft, hooks?: AnswerHooks): Undoable | null {
   const r = view().requests[id]
   if (!r) return null
-  let accepted: (ok: boolean) => void = () => {}
-  const held = new Promise<boolean>((resolve) => (accepted = resolve))
-  let release = () => {}
-  const released = new Promise<void>((resolve) => (release = resolve))
+  let released = false
+  const delivered: Delivered = (_, told, seen) =>
+    released || told.requests[id]?.state !== 'pending' || seen.some((e) => e.kind === KIND.requestAnswered && e.payload.id === id)
   let error: unknown
-  const settled = commit([localEvent(me(), KIND.requestAnswered, r.issue_key, { id, ...body })], async () => {
-    try {
-      await api.answer(id, body, { hold: true })
-    } catch (e) {
-      error = e
-      accepted(false)
-      answerTakenBack(id)
-      throw e
-    }
-    accepted(true)
+  const send = async () => {
+    const { events } = await api.answer(id, body, { hold: true })
     hooks?.taken()
-    await Promise.race([untilGone((s) => s.requests[id]?.state === 'pending', HELD_ANSWER_SETTLE_MS), released])
-    return { events: [] }
-  }, !!hooks)
-  void settled.then((ok) => ok || hooks?.failed(error))
-  const answer: HeldAnswer = { accepted: held, release, settled }
+    return { events, delivered, unwritten: true }
+  }
+  const accepted = commit([localEvent(me(), KIND.requestAnswered, r.issue_key, { id, ...body })], send, hooks && ((e) => (error = e)))
+  const forget = () => heldAnswers.get(id) === answer && heldAnswers.delete(id)
+  const release = () => {
+    released = true
+    forget()
+    answerTakenBack(id)
+    resettle()
+  }
+  const answer: HeldAnswer = { accepted, release }
   heldAnswers.set(id, answer)
   answerHeld(id)
-  void settled.then(() => heldAnswers.get(id) === answer && heldAnswers.delete(id))
-  return undoable(held, () => takeBack(id, r.issue_key, answer))
+  void accepted.then((ok) => {
+    if (!ok) return release(), hooks?.failed(error)
+    void askHeld(id, r.issue_key, delivered, release).then(forget)
+  })
+  return undoable(accepted, () => takeBack(id, r.issue_key, answer))
+}
+
+/** A held answer taken back on another device never reaches the log: past its time, the server says whether it stands. */
+async function askHeld(id: string, issueKey: string, delivered: Delivered, release: () => void) {
+  const waits = () => useReplica.getState().overlays.some((o) => o.delivered === delivered)
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, ASK_HELD_AFTER_MS))
+    if (!waits()) return
+    try {
+      const { requests } = await api.issue(issueKey)
+      if (requests.find((q) => q.id === id)?.state === 'pending' && waits()) release()
+      return
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return release()
+    }
+  }
 }
 
 /**
@@ -277,9 +297,7 @@ export function answerRequest(id: string, body: AnswerDraft, hooks?: AnswerHooks
 function takeBack(id: string, issueKey: string, answer: HeldAnswer): Promise<boolean> {
   return commitAfter(answer.accepted, [localEvent(me(), KIND.requestReopened, issueKey, { id })], async () => {
     const written = await api.reopenRequest(id)
-    answerTakenBack(id)
     answer.release()
-    await answer.settled
     return written
   })
 }
@@ -296,35 +314,32 @@ export function reopenRequest(id: string): Promise<boolean> {
   return commit([localEvent(me(), KIND.requestReopened, r.issue_key, { id })], () => api.reopenRequest(id))
 }
 
-/** How long to wait for the log to show a delete the server has accepted. */
-const DELETE_SETTLE_MS = 8_000
+/** How long a page waits for the log to bring the thing it is about to open. */
+const OPEN_WAIT_MS = 8_000
 
 /** Resolves when what the server told, by the stream or an answer, shows `landed` (or after a while). */
-export function untilConfirmed(landed: (r: Replica) => boolean, settleMs = DELETE_SETTLE_MS) {
+export function untilConfirmed(landed: (r: Replica) => boolean) {
   return new Promise<void>((resolve) => {
     const done = () => (unsubscribe(), clearTimeout(timer), resolve())
     const unsubscribe = useReplica.subscribe((s) => !landed(told(s)) || done())
-    const timer = setTimeout(done, settleMs)
+    const timer = setTimeout(done, OPEN_WAIT_MS)
     if (landed(told(useReplica.getState()))) done()
   })
 }
 
-/** Resolves when the confirmed state no longer holds the issue (or after a while). */
-const untilGone = (held: (r: Replica) => boolean, settleMs = DELETE_SETTLE_MS) => untilConfirmed((r) => !held(r), settleMs)
-
 /**
- * A DELETE answers 204 with no events: the local removal stays until the log
- * has delivered the delete. One someone made first meets the goal.
+ * A DELETE answers 204 with no events: the local removal (`kind`, of `id`) stays until the log
+ * has brought the delete. One someone made first meets the goal.
  */
-export function deleting(request: () => Promise<void>, held: (r: Replica) => boolean) {
-  return async () => {
+export function deleting(kind: string, id: string, request: () => Promise<Written | void>) {
+  return async (): Promise<Answer> => {
     try {
-      await request()
+      const { events = [] } = (await request()) ?? {}
+      return { events, delivered: deletedBy(me(), kind, id) }
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 404)) throw e
+      return { events: [], delivered: alreadyGone(kind, id) }
     }
-    await untilGone(held)
-    return { events: [] }
   }
 }
 
@@ -346,7 +361,7 @@ export function deleteIssue(key: string): Undoable | null {
   const payload = { key, title: issue.title, project_id: issue.project_id }
   const sent = commit(
     [localEvent(me(), KIND.issueDeleted, key, payload)],
-    deleting(() => api.deleteIssue(key), (r) => !!r.issues[key]),
+    deleting(KIND.issueDeleted, key, () => api.deleteIssue(key)),
   )
   return undoable(sent, (sent) => commitAfter(sent, [localEvent(me(), KIND.issueRestored, key, was)], () => api.restoreIssue(key)))
 }
@@ -411,9 +426,10 @@ export async function moveIssue(key: string, drop: Drop, note?: string): Promise
   if (plan.move && plan.rank !== null) local.push(localEvent(me(), KIND.issueRanked, key, { rank: plan.rank }))
   const slug = currentWorkspace()
   const send = async () => {
-    const events = plan.move ? (await api.moveIssue(key, note === undefined ? plan.move : { ...plan.move, note })).events : []
-    if (plan.patch) events.push(...(await inWorkspace(slug, () => api.updateIssue(key, plan.patch!))).events)
-    return { events }
+    const moved = plan.move ? await api.moveIssue(key, note === undefined ? plan.move : { ...plan.move, note }) : null
+    if (!plan.patch) return moved!
+    const patched = await inWorkspace(slug, () => api.updateIssue(key, plan.patch!))
+    return { ...patched, events: [...(moved?.events ?? []), ...patched.events] }
   }
   const ok = await commit(local, send)
   if (ok && note !== undefined) offerBack(key, issue.status)
@@ -567,7 +583,7 @@ export function deleteEpic(id: string): Undoable | null {
     members.map((i) => localEvent(me(), KIND.issueUpdated, i.key, { epic: { from, to } }))
   const sent = commit(
     [...setEpic(id, null), localEvent(me(), KIND.epicDeleted, null, { id, project_id: epic.project_id, name: epic.name, issues: members.length })],
-    deleting(() => api.deleteEpic(id), (r) => !!r.epics[id]),
+    deleting(KIND.epicDeleted, id, () => api.deleteEpic(id)),
   )
   const back = [localEvent(me(), KIND.epicRestored, null, epic), ...setEpic(null, id)]
   return undoable(sent, (sent) => commitAfter(sent, back, () => api.restoreEpic(id)))
@@ -585,6 +601,6 @@ export function deleteProject(id: string): Undoable | null {
     issues: issues.map((i) => sliceOf(view(), i.key)),
   }
   const local = localEvent(me(), KIND.projectDeleted, null, { id, key: project.key, name: project.name, issues: issues.length })
-  const sent = commit([local], deleting(() => api.deleteProject(id), (r) => !!r.projects[id]))
+  const sent = commit([local], deleting(KIND.projectDeleted, id, () => api.deleteProject(id)))
   return undoable(sent, (sent) => commitAfter(sent, [localEvent(me(), KIND.projectRestored, null, contents)], () => api.restoreProject(id)))
 }
