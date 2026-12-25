@@ -255,6 +255,12 @@ async fn serve_file(
             return Ok((
                 StatusCode::RANGE_NOT_SATISFIABLE,
                 [(CONTENT_RANGE, format!("bytes */{size}"))],
+                Json(json!({ "error": {
+                    "code": "invalid",
+                    "message": format!(
+                        "the range asked for is outside the file, which is {size} bytes"
+                    ),
+                } })),
             )
                 .into_response())
         }

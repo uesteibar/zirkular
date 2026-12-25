@@ -813,7 +813,9 @@ async fn one_envelope(request: AnyRequest, next: Next) -> Response {
             )
         }
         status if status.is_server_error() => ("internal", "the request failed".into()),
-        _ => ("invalid", "the path of the request cannot be read".into()),
+        // Of axum's extractors only `Path` answers in words of its own.
+        StatusCode::BAD_REQUEST => ("invalid", "the path of the request cannot be read".into()),
+        status => ("invalid", format!("the request was refused: {status}")),
     };
     let body = Json(json!({ "error": { "code": code, "message": message } }));
     (status, headers, body).into_response()
@@ -841,5 +843,28 @@ mod tests {
             .to_str()
             .unwrap()
             .ends_with("; Secure"));
+    }
+
+    #[tokio::test]
+    async fn an_unforeseen_refusal_is_not_blamed_on_the_path() {
+        use tower::ServiceExt;
+
+        let too_large = || async { (StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded") };
+        let app = Router::new()
+            .route("/api/x", axum::routing::get(too_large))
+            .layer(axum::middleware::from_fn(one_envelope));
+        let request = AnyRequest::get("/api/x")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let said: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            said["error"]["message"],
+            "the request was refused: 413 Payload Too Large"
+        );
     }
 }

@@ -342,6 +342,14 @@ async fn a_range_gets_a_partial_answer_and_a_bad_one_is_refused() {
         .await;
     assert_eq!(past.status, StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(past.header("content-security-policy"), "sandbox");
+    let size = MP4.len();
+    assert_eq!(past.header("content-range"), format!("bytes */{size}"));
+    let refused: serde_json::Value = serde_json::from_slice(&past.bytes).unwrap();
+    assert_eq!(refused["error"]["code"], "invalid");
+    assert_eq!(
+        refused["error"]["message"],
+        format!("the range asked for is outside the file, which is {size} bytes")
+    );
 
     let again = ana
         .raw(
