@@ -54,6 +54,7 @@ import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.drafts.notCreated
+import com.uesteibar.zirkular.ui.drafts.createError
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.mediaKind
 import com.uesteibar.zirkular.replica.ReplicaKey
@@ -274,8 +275,8 @@ fun NewIssueSheet(
     }
 
     // A kept file lives a day on the server, and one it no longer has refuses the whole create.
-    suspend fun dropGoneFiles() = kept.takeOff(writes.here().goneFiles(kept.pending.map { it.id }))
-    LaunchedEffect(kept) { dropGoneFiles() }
+    suspend fun dropGoneFiles(): Boolean = kept.takeOff(writes.here().goneFiles(kept.pending.map { it.id }))
+    LaunchedEffect(kept) { dropGoneFiles(); Unit }
 
     fun pictureInto(uri: Uri) {
         val into = kept.id
@@ -337,9 +338,8 @@ fun NewIssueSheet(
                 }
                 is WriteResult.Refused -> {
                     kept.refused(result.code)
-                    error = notCreated("the issue", result)
+                    error = createError("the issue", result, fileGone = dropGoneFiles())
                     busy = false
-                    dropGoneFiles()
                 }
             }
         }
@@ -433,12 +433,12 @@ fun NewIssueSheet(
         action = CREATE_IN_WAITING,
         onDismiss = ::closePicker,
         onNote = {
-            kept.note = it
+            kept.waitingNote = it
             closePicker()
             create(it)
         },
         subject = title.trim(),
-        initial = kept.note,
+        initial = kept.waitingNote,
     )
     SavedWhileOpen(repeatOpen != null) {
         RepeatSheet(

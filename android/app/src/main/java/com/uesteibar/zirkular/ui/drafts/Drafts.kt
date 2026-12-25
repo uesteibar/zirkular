@@ -240,6 +240,13 @@ fun notSent(what: String, refused: WriteResult.Refused, kept: String): String {
 fun notCreated(what: String, refused: WriteResult.Refused): String =
     if (refused.code.isNotEmpty()) refused.message else "Could not create $what${why(refused)} $TEXT_STILL_HERE"
 
+/**
+ * What the New issue sheet says of a create that did not go. Nothing when the server refused it and a file of it
+ * turned out to be gone: the note of that says it, and the server's words are for agents.
+ */
+fun createError(what: String, refused: WriteResult.Refused, fileGone: Boolean): String? =
+    if (fileGone && refused.code.isNotEmpty()) null else notCreated(what, refused)
+
 /** Ends the first sentence. Only the server's own "no" comes with a code; a lost line is in the transport's words. */
 private fun why(refused: WriteResult.Refused): String = when {
     refused.code.isNotEmpty() -> ": " + refused.message.removeSuffix(".") + "."

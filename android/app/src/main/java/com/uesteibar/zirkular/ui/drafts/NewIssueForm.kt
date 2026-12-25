@@ -40,7 +40,7 @@ data class SavedNewIssue(
     /** The sheet showing it opened with a draft. */
     val old: Boolean = false,
     /** Only in the saved instance state: closing the sheet drops it. */
-    val note: String = "",
+    val waitingNote: String = "",
 ) {
     fun files(): List<String> = pending.map { it.id }
 
@@ -130,7 +130,7 @@ class NewIssueForm(
     val extraLabels = mutableStateListOf<String>()
 
     /** What was last answered to the Waiting prompt, so that a create the server refused asks with it again. */
-    var note by mutableStateOf("")
+    var waitingNote by mutableStateOf("")
 
     /** It opened with a draft, so there is something to discard. */
     var old by mutableStateOf(false)
@@ -201,7 +201,7 @@ class NewIssueForm(
         editor.uploads.clear()
         note = null
         take(SavedNewIssue(newDraftId(), opening.start, "", "", emptyList(), emptyList(), emptyList()))
-        note = ""
+        waitingNote = ""
         old = false
         touched = false
         atOpen = content()
@@ -234,7 +234,7 @@ class NewIssueForm(
     /** The saved instance state: what the disk does not have, the picks of a sheet with no draft. */
     fun save(): String? {
         if (title.length + editor.markdown.length > MAX_SAVED_CHARS) return null
-        return snapshot().copy(note = note).encoded()
+        return snapshot().copy(waitingNote = waitingNote).encoded()
     }
 
     fun restore(saved: String?) {
@@ -246,7 +246,7 @@ class NewIssueForm(
         // The disk was written after the state was saved.
         take(read()?.takeIf { it.id == was.id } ?: was)
         old = was.old
-        note = was.note
+        waitingNote = was.waitingNote
         atOpen = content()
     }
 
@@ -326,16 +326,17 @@ class NewIssueForm(
         keep()
     }
 
-    /** Files the server has no more come off the draft and out of its text. */
-    fun takeOff(ids: Set<String>) {
+    /** Files the server has no more come off the draft and out of its text. Whether any did. */
+    fun takeOff(ids: Set<String>): Boolean {
         val mine = pending.map { it.id }.filter { it in ids }.toSet()
-        if (mine.isEmpty()) return
+        if (mine.isEmpty()) return false
         note = goneNote(mine.map { editor.uploaded[it]?.name ?: it })
         pending.removeAll { it.id in mine }
         mine.forEach(editor.uploaded::remove)
         editor.load(withoutFiles(editor.markdown, mine))
         touched = true
         keep()
+        return true
     }
 }
 

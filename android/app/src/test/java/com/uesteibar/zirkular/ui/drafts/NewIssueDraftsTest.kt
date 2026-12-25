@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.drafts
 
 import com.uesteibar.zirkular.api.RecurrencePreview
+import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.HUMAN
@@ -170,6 +171,15 @@ class NewIssueDraftsTest {
     }
 
     @Test
+    fun `a create refused over a file that is gone says nothing of its own`() {
+        val refused = WriteResult.Refused("file a_1 is not one of your uploads", code = "invalid")
+        assertEquals(null, createError("the issue", refused, fileGone = true))
+        assertEquals("file a_1 is not one of your uploads", createError("the issue", refused, fileGone = false))
+        val unanswered = WriteResult.Refused("timeout")
+        assertEquals(notCreated("the issue", unanswered), createError("the issue", unanswered, fileGone = true))
+    }
+
+    @Test
     fun `the note of a create holds only while title, description, project and files are unchanged`() {
         val changes = listOf<Pair<String, NewIssueForm.() -> Unit>>(
             "title" to { title = "Acme poster" },
@@ -294,6 +304,15 @@ class NewIssueDraftsTest {
         assertEquals("Before\n\nSee  after", form.editor.markdown)
         assertEquals(emptyList<PendingFile>(), form.pending.toList())
         assertEquals("Before\n\nSee  after", open().editor.markdown)
+    }
+
+    @Test
+    fun `the answer to the Waiting prompt outlives a process death, not a closed sheet`() {
+        val form = typed()
+        form.waitingNote = "the wording, from legal"
+        assertEquals("the wording, from legal", open().apply { restore(form.save()) }.waitingNote)
+        form.close()
+        assertEquals("", open().waitingNote)
     }
 
     @Test
