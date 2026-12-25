@@ -130,8 +130,26 @@ fn without_reorders(events: Vec<Event>) -> Vec<Event> {
 
 /// What an answer adds when the text just written, `now` over `before`, names a
 /// member as `@Name`: the form that would have told them. Only members who can
-/// be mentioned there, as the writer sees them.
+/// be mentioned there, as the writer sees them, and never the writer.
+///
+/// It is asked once the write is committed, so a lookup that fails is no hint:
+/// an error would have the caller write again.
 async fn name_hint(
+    state: &AppState,
+    me: &Reader,
+    project_id: &str,
+    before: &str,
+    now: &str,
+) -> Option<String> {
+    find_name_hint(state, me, project_id, before, now)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!("looking up who a text names failed: {e}");
+            None
+        })
+}
+
+async fn find_name_hint(
     state: &AppState,
     me: &Reader,
     project_id: &str,
@@ -160,7 +178,8 @@ async fn name_hint(
         let has = mentions::written_names(&now, &names);
         let mut meant = vec![];
         for ((member, had), has) in members.iter().zip(had).zip(has) {
-            if has <= had || now.contains(&format!("@{{{}}}", member.id)) {
+            // The writer stays among the names, so a longer one still wins.
+            if member.id == me.id || has <= had || now.contains(&format!("@{{{}}}", member.id)) {
                 continue;
             }
             let theirs = Viewer {
@@ -790,7 +809,7 @@ async fn create_issue(
         Ok((issue, store.issue_files(&id)?))
     })
     .await?;
-    let hint = name_hint(&state, &me, &issue.project_id, "", &written_text).await?;
+    let hint = name_hint(&state, &me, &issue.project_id, "", &written_text).await;
     let places = state.places().await?;
     let (status, mut answer) = written(&places, "issue", places.of(&issue), &events);
     add_hint(&mut answer.0, hint);
@@ -941,10 +960,9 @@ async fn update_issue(
     };
     // The description this write replaces, to tell what it adds.
     let rewritten = match &patch.description {
-        Some(text) if text.contains('@') => Some((
-            read_issue(&state, &me, &key).await?.description,
-            text.clone(),
-        )),
+        // Unread, there is no hint: whether the write goes through is its own matter.
+        Some(text) if text.contains('@') => (read_issue(&state, &me, &key).await.ok())
+            .map(|issue| (issue.description, text.clone())),
         _ => None,
     };
     let events = state
@@ -967,7 +985,7 @@ async fn update_issue(
     })
     .await?;
     let hint = match &rewritten {
-        Some((before, now)) => name_hint(&state, &reader, &issue.project_id, before, now).await?,
+        Some((before, now)) => name_hint(&state, &reader, &issue.project_id, before, now).await,
         None => None,
     };
     let places = state.places().await?;
@@ -1218,7 +1236,7 @@ async fn create_comment(
         fields.insert("attachments".into(), on_it.into());
     }
     let project = issue_project;
-    let hint = name_hint(&state, &me, &project, "", &written_text).await?;
+    let hint = name_hint(&state, &me, &project, "", &written_text).await;
     let (status, mut answer) = written(&state.places().await?, "comment", comment, &events);
     add_hint(&mut answer.0, hint);
     Ok((status, answer))

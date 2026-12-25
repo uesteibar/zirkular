@@ -755,3 +755,75 @@ async fn every_refusal_of_the_api_is_the_same_envelope() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid", "{body}");
 }
+
+#[tokio::test]
+async fn the_writer_is_not_hinted_at_their_own_name() {
+    let w = World::new();
+    let forge = w.agent("Forge");
+    let ane = w.human("Ane");
+    let (_, key) = w.issue(&forge).await;
+    let comments = format!("/api/issues/{key}/comments");
+
+    let own = json!({"body": "@Forge starts here"});
+    let (status, answer) = w.call(&forge, "POST", &comments, Some(own)).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert!(answer.get("hint").is_none(), "{answer}");
+
+    let both = json!({"body": "@Forge asks @Ane"});
+    let (_, answer) = w.call(&forge, "POST", &comments, Some(both)).await;
+    let hint = answer["hint"].as_str().expect("a hint");
+    assert!(
+        hint.contains(&format!("@{{{ane}}}")) && !hint.contains("@Forge"),
+        "{hint}"
+    );
+}
+
+/// The write is committed before the hint is looked up: a caller told it
+/// failed would send it again.
+#[tokio::test]
+async fn a_hint_that_cannot_be_looked_up_does_not_fail_the_write() {
+    let home = tempfile::tempdir().unwrap();
+    let database = home.path().join("zirkular.db");
+    let store = Arc::new(SqliteStore::open(&database).unwrap());
+    let w = World {
+        app: router(store.clone()),
+        store,
+    };
+    let forge = w.agent("Forge");
+    let ane = w.human("Ane");
+    let (project, key) = w.issue(&forge).await;
+    // A member row the list of members cannot read. The writes here never
+    // load it: only the lookup for the hint does.
+    let broken = rusqlite::Connection::open(&database).unwrap();
+    let rows = broken
+        .execute("UPDATE members SET avatar = x'00' WHERE id = ?1", [&ane])
+        .unwrap();
+    assert_eq!(rows, 1);
+
+    let issue = format!("/api/issues/{key}");
+    let writes = [
+        (
+            "POST",
+            format!("{issue}/comments"),
+            json!({"body": "@Ane please look"}),
+            StatusCode::CREATED,
+        ),
+        (
+            "POST",
+            "/api/issues".to_string(),
+            json!({"project_id": project, "title": "T", "description": "For @Ane."}),
+            StatusCode::CREATED,
+        ),
+        (
+            "PATCH",
+            issue.clone(),
+            json!({"description": "For @Ane."}),
+            StatusCode::OK,
+        ),
+    ];
+    for (method, path, body, expected) in writes {
+        let (status, answer) = w.call(&forge, method, &path, Some(body)).await;
+        assert_eq!(status, expected, "{method} {path}: {answer}");
+        assert!(answer.get("hint").is_none(), "{answer}");
+    }
+}
