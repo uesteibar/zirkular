@@ -333,8 +333,21 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<An
   }
 }
 
-/** A write with no answer yet, and the keys and ids it changes or names. */
-type Unanswered = { about: string[]; answered: Promise<boolean> }
+/**
+ * How long a write holds the later ones about the same thing, from when it goes out. A request has no time limit of its
+ * own, because one given up may still be in: this is only about when the next one is sent, and takes nothing off the screen.
+ */
+export const TURN_LIMIT_MS = 20_000
+
+/** Settles with `sent`, or when it has had `TURN_LIMIT_MS`. */
+function inTime(sent: Promise<boolean>): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout>
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, TURN_LIMIT_MS)))
+  return Promise.race([sent, late]).finally(() => clearTimeout(timer))
+}
+
+/** A write whose turn is not over, and the keys and ids it changes or names. `over`: it has its answer, or had its time. */
+type Unanswered = { about: string[]; over: Promise<unknown> }
 const unanswered = new Set<Unanswered>()
 
 export type Turn = {
@@ -348,17 +361,21 @@ export type Turn = {
 const ordered = (local: LogEvent[]) => local.filter((e) => e.kind !== KIND.commentCreated)
 
 /**
- * Hands a write its turn: the server gets the writes about one thing in the order they were made. `task` gets what to
- * wait for, or nothing when it may go at once. A refused write has had its turn too.
+ * Hands a write its turn: the server gets the writes about one thing in the order they were made. `send` runs at once
+ * when nothing is before it, `first` included. A refused write has had its turn too.
  */
-function inTurn(local: LogEvent[], { names = [], now }: Turn, task: (turn: Promise<unknown> | null) => Promise<boolean>) {
+function inTurn(local: LogEvent[], { names = [], now }: Turn, send: () => Promise<boolean>, first?: Promise<boolean>) {
   const things = [...ordered(local).flatMap(subjectsOf), ...names.filter((n) => n !== undefined)]
   const about = things.map((thing) => `${workspace}/${thing}`)
-  const earlier = now ? [] : [...unanswered].filter((w) => w.about.some((thing) => about.includes(thing))).map((w) => w.answered)
-  const answered = task(earlier.length ? Promise.all(earlier) : null)
-  const write = { about, answered }
+  const earlier = now ? [] : [...unanswered].filter((w) => w.about.some((thing) => about.includes(thing))).map((w) => w.over)
+  if (first) earlier.push(inTime(first))
+  const turn = earlier.length ? Promise.all(earlier) : null
+  const answered = turn ? turn.then(send) : send()
+  const write = { about, over: turn ? turn.then(() => inTime(answered)) : inTime(answered) }
   unanswered.add(write)
-  void answered.finally(() => unanswered.delete(write))
+  const done = () => void unanswered.delete(write)
+  void answered.then(done)
+  void write.over.then(done)
   return answered
 }
 
@@ -369,28 +386,25 @@ function inTurn(local: LogEvent[], { names = [], now }: Turn, task: (turn: Promi
 export function commit(local: LogEvent[], send: () => Promise<Answer>, quiet: Quiet = false, turn: Turn = {}): Promise<boolean> {
   const staged = stage(local)
   const made = currentWorkspace()
-  return inTurn(local, turn, (wait) => {
-    if (!wait) return transmit(staged, send, quiet)
-    return wait.then(() => transmit(staged, () => inWorkspace(made, send), quiet))
-  })
+  return inTurn(local, turn, () => transmit(staged, () => inWorkspace(made, send), quiet))
 }
 
 /**
- * Show `local` now and send it once `first` has settled: an Undo goes out after
- * the write it takes back. When `first` failed there is nothing to take back,
- * so the local copy goes and nothing is sent.
+ * Show `local` now and send it after `first`: an Undo goes out after the write it takes back. When `first` was refused
+ * there is nothing to take back, so the local copy goes and nothing is sent. One with no answer in time may be in, so
+ * the Undo goes out.
  */
 export function commitAfter(first: Promise<boolean>, local: LogEvent[], send: () => Promise<Answer>, turn: Turn = {}): Promise<boolean> {
   const staged = stage(local)
   const made = currentWorkspace()
-  return inTurn(local, turn, async (wait) => {
-    if (await first) {
-      await wait
-      return transmit(staged, () => inWorkspace(made, send))
-    }
+  let refused = false
+  void first.then((ok) => (refused = !ok))
+  const go = async () => {
+    if (!refused) return transmit(staged, () => inWorkspace(made, send))
     staged.drop()
     return false
-  })
+  }
+  return inTurn(local, turn, go, first)
 }
 
 export const localEvent = (actor: string, kind: string, issueKey: string | null, payload: object): LogEvent => ({

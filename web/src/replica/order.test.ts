@@ -6,7 +6,7 @@ import { currentWorkspace, setCurrentWorkspace } from '../shell/workspace'
 import { answerRequest, deleteIssue, moveIssue, saveText, updateIssue } from './actions'
 import { linkIssues } from './linkActions'
 import { applyEvents } from './reducer'
-import { stopReplica, useReplica } from './store'
+import { stopReplica, TURN_LIMIT_MS, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent, type Status } from './types'
 
 const ME = 'ane'
@@ -102,6 +102,43 @@ describe('two changes of one issue', () => {
     answer()
     await answersSoon()
     expect(sent.at(-1)).toBe('ZIR-1 in_review @acme')
+  })
+})
+
+describe('a change behind one that gets no answer', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const later = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+  it('waits only so long for it, and the screen stays as it is', async () => {
+    void updateIssue('ZIR-1', { title: 'Order the parts' })
+    void updateIssue('ZIR-1', { status: 'in_review' })
+    await later(TURN_LIMIT_MS - 1)
+    expect(sent).toHaveLength(1)
+    await later(1)
+    expect(sent.slice(1)).toEqual(['ZIR-1 in_review @acme'])
+    expect(useReplica.getState().view.issues['ZIR-1']).toMatchObject({ title: 'Order the parts', status: 'in_review' })
+  })
+
+  it('goes out before the next one, which waits for its answer', async () => {
+    void updateIssue('ZIR-1', { status: 'in_progress' })
+    const second = vi.spyOn(api, 'moveIssue').mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ events: [] } as never), TURN_LIMIT_MS / 2)))
+    void moveIssue('ZIR-1', { status: 'todo', after: 'ZIR-2' })
+    void updateIssue('ZIR-1', { status: 'in_review' })
+    await later(TURN_LIMIT_MS)
+    expect(second).toHaveBeenCalledOnce()
+    expect(sent).toHaveLength(1)
+    await later(TURN_LIMIT_MS / 2)
+    expect(sent.slice(1)).toEqual(['ZIR-1 in_review @acme'])
+  })
+
+  it('takes it back all the same: the server may have it', async () => {
+    vi.spyOn(api, 'deleteIssue').mockReturnValue(new Promise(() => {}))
+    const restore = vi.spyOn(api, 'restoreIssue').mockResolvedValue({ events: [] } as never)
+    void deleteIssue('ZIR-1')!.undo()
+    await later(TURN_LIMIT_MS)
+    expect(restore).toHaveBeenCalledWith('ZIR-1')
+    expect(status()).toBe('todo')
   })
 })
 
