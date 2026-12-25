@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { ApiError } from '../api'
+import { ApiError, isUnreachable, OFFLINE_CLAUSE } from '../api'
 import { addComment } from '../replica/actions'
 import { holdFile } from '../replica/fileActions'
 import { replicaWorkspace } from '../replica/store'
@@ -68,10 +68,11 @@ export function watchTyping(): () => boolean {
   }
 }
 
-/** What a toast says of a write that did not go. A refusal gives its reason; a lost line or a broken server does not. */
+/** What a toast says of a write that did not go. A refusal gives its reason, a lost line says so, a broken server neither. */
 export function notSent(what: string, error: unknown, kept?: string): string {
   const refused = error instanceof ApiError && error.status >= 400 && error.status < 500
-  const said = `Could not send ${what}${refused ? `: ${error.message.replace(/\.$/, '')}` : ''}`
+  const why = refused ? `: ${error.message.replace(/\.$/, '')}` : isUnreachable(error) ? `. ${OFFLINE_CLAUSE}` : ''
+  const said = `Could not send ${what}${why}`
   return kept ? `${said}. ${kept}` : said
 }
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { applyEvents } from '../replica/reducer'
 import { createIssue } from '../replica/actions'
+import { createRecurrence } from '../replica/recurrenceActions'
 import { useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
 import { useSession } from '../session'
@@ -90,6 +91,51 @@ describe('a comment that fails to send', () => {
     await unmount()
     await mount(<CommentBox issueKey="ACM-1" />)
     expect(boxText()).toBe('')
+  })
+})
+
+describe('a write that does not reach the server', () => {
+  const offline = () => vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+  const toasts = () => {
+    const said: string[] = []
+    const stop = useToast.subscribe((s) => s.toast && said.push(s.toast.message))
+    return { said, stop }
+  }
+
+  it('says once that the app is offline and the comment is kept', async () => {
+    offline()
+    await mount(<CommentBox issueKey="ACM-1" />)
+    await type('Written offline')
+    const { said, stop } = toasts()
+    await send()
+    stop()
+    expect(said).toEqual(["Could not send your comment. You're offline. Your text is still here"])
+  })
+
+  it('says once that the app is offline and the answer is kept', async () => {
+    offline()
+    const r = useReplica.getState().view.requests['r1']!
+    const { said, stop } = toasts()
+    await act(async () => void sendAnswer(r, { answers: { why: { type: 'free_text', text: 'Because' } } }, 'Lark', { quiet: true }))
+    stop()
+    expect(said).toEqual(["Could not send your answer. You're offline. It is still here"])
+  })
+
+  it.each([
+    ['a new issue', () => createIssue({ project_id: 'p1', title: 'Written offline' }), 'Could not create the issue'],
+    ['a new recurring issue', () => createRecurrence('p1', { title: 'Weekly', text: 'every week' }), 'Could not create the recurring issue'],
+  ])('says once that the app is offline and %s is kept', async (_, create, what) => {
+    offline()
+    const { said, stop } = toasts()
+    expect(await create()).toBeNull()
+    stop()
+    expect(said).toEqual([`${what}. You're offline. Your text is still here`])
+  })
+
+  it('still says why the server refused a new issue', async () => {
+    vi.spyOn(api, 'createIssue').mockRejectedValue(new ApiError(400, 'validation', 'The title is too long'))
+    await createIssue({ project_id: 'p1', title: 'Long' })
+    expect(useToast.getState().toast?.message).toBe('The title is too long')
   })
 })
 

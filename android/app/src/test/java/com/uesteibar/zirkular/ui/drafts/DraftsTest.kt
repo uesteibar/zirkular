@@ -3,6 +3,7 @@ package com.uesteibar.zirkular.ui.drafts
 import com.uesteibar.zirkular.api.RecurrencePreview
 import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.IssueFile
+import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.inbox.BlockValue
 import com.uesteibar.zirkular.ui.inbox.DecisionDraft
@@ -180,8 +181,23 @@ class DraftsTest {
     @Test
     fun `a failed send is said in words, with the reason only when the server gave one`() {
         val lost = WriteResult.Refused("Failed to connect to /10.0.2.2:80", offline = true)
-        assertEquals("Could not send your comment. Your text is still here", notSent("your comment", lost, "Your text is still here"))
+        assertEquals("Could not send your comment. You're offline. Your text is still here", notSent("your comment", lost, "Your text is still here"))
         val refused = WriteResult.Refused("comment is too long.", code = "validation")
         assertEquals("Could not send your comment: comment is too long. Your text is kept", notSent("your comment", refused, "Your text is kept"))
+        val broken = WriteResult.Refused("unexpected response")
+        assertEquals("Could not send your comment. Your text is still here", notSent("your comment", broken, "Your text is still here"))
+    }
+
+    @Test
+    fun `a write held back while connecting is not called offline`() {
+        val early = WriteResult.Refused(CONNECTING_WRITE_REASON, offline = true)
+        assertEquals("Could not send your comment. Connecting to server… Your text is still here", notSent("your comment", early, "Your text is still here"))
+    }
+
+    @Test
+    fun `the New issue sheet says why it kept the text`() {
+        val lost = WriteResult.Refused("Failed to connect to /10.0.2.2:80", offline = true)
+        assertEquals("Could not create the issue. You're offline. Your text is still here", notCreated("the issue", lost))
+        assertEquals("The title is too long", notCreated("the issue", WriteResult.Refused("The title is too long", code = "validation")))
     }
 }

@@ -1,8 +1,8 @@
-import { api, type NewRecurrence, type RecurrencePatch, type RecurrencePreview } from '../api'
+import { api, isUnreachable, type NewRecurrence, type RecurrencePatch, type RecurrencePreview } from '../api'
 import { useSession } from '../session'
 import { startAction, type Action } from '../shell/action'
 import { showToast } from '../ui/toast'
-import { deleting, ensureLabels, saveFailure, undoable, untilConfirmed, type Undoable } from './actions'
+import { deleting, ensureLabels, notCreated, saveFailure, undoable, untilConfirmed, type Undoable } from './actions'
 import { KIND } from './reducer'
 import { commit, commitAfter, localEvent, receiveAnswer, useReplica, type Quiet } from './store'
 import type { LogEvent, Recurrence, RecurrenceRead, RecurrenceTemplate, Replica } from './types'
@@ -103,7 +103,9 @@ export async function createRecurrence(projectId: string, body: NewRecurrence, a
     if (!act.left()) await landing(async () => answer, (s) => !!s.recurrences[answer.recurrence.id])()
     return answer.recurrence
   } catch (e) {
-    showToast(e instanceof Error ? e.message : 'Could not make it repeat', 'x')
+    // From an issue nothing was typed, so there is no text to speak of.
+    const typed = isUnreachable(e) && !body.from_issue
+    showToast(typed ? notCreated('the recurring issue', e) : e instanceof Error ? e.message : 'Could not make it repeat', 'x')
     return null
   }
 }

@@ -53,6 +53,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.WriteResult
+import com.uesteibar.zirkular.ui.drafts.notCreated
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.mediaKind
 import com.uesteibar.zirkular.ui.drafts.rememberNewIssueForm
@@ -252,7 +253,7 @@ fun NewIssueSheet(
                         onRecurringCreated(result.value, firstDay(repeat.preview))
                     }
                     is WriteResult.Refused -> {
-                        error = result.message
+                        error = notCreated("the recurring issue", result)
                         busy = false
                     }
                 }
@@ -270,7 +271,7 @@ fun NewIssueSheet(
                     onCreated(result.value.key)
                 }
                 is WriteResult.Refused -> {
-                    error = result.message
+                    error = notCreated("the issue", result)
                     busy = false
                 }
             }

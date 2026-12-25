@@ -26,6 +26,8 @@ export function setUnauthenticatedHandler(fn: (() => void) | null) {
 /** The words of the Android app (`OFFLINE_WRITE_REASON`), for a write that did not reach the server. */
 export const OFFLINE_WRITE_REASON = "You're offline. Reconnect to make changes."
 export const SERVER_UNREACHABLE = 'The server cannot be reached.'
+/** The same news inside a toast that goes on to say the text is kept. */
+export const OFFLINE_CLAUSE = "You're offline"
 /** No network, or a proxy without its server behind it: nothing the server said. */
 export const UNREACHABLE = 'unreachable'
 /** What a proxy answers for a server that is away. */

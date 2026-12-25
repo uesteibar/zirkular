@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
+import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.ui.inbox.DecisionDraft
@@ -209,11 +210,21 @@ class KeptDrafts {
     fun decisions(workspace: ReplicaKey?) = decisions.getOrPut(workspace) { mutableStateMapOf() }
 }
 
-/** What a toast says of a write that did not go. A refusal gives its reason; a lost line does not. */
+/** What is said of a write that did not go. A refusal gives its reason; a lost line says the app is offline. */
 fun notSent(what: String, refused: WriteResult.Refused, kept: String): String {
-    // Only the server's own "no" comes with a code; anything else is a lost line, in the transport's words.
-    val reason = if (refused.code.isEmpty()) "" else ": " + refused.message.removeSuffix(".")
-    return "Could not send $what$reason. $kept"
+    return "Could not send $what${why(refused)} $kept"
+}
+
+/** The New issue sheet's line: the server's own "no" as it is, and otherwise that the text is still here. */
+fun notCreated(what: String, refused: WriteResult.Refused): String =
+    if (refused.code.isNotEmpty()) refused.message else "Could not create $what${why(refused)} $TEXT_STILL_HERE"
+
+/** Ends the first sentence. Only the server's own "no" comes with a code; a lost line is in the transport's words. */
+private fun why(refused: WriteResult.Refused): String = when {
+    refused.code.isNotEmpty() -> ": " + refused.message.removeSuffix(".") + "."
+    refused.message == CONNECTING_WRITE_REASON -> ". $CONNECTING_WRITE_REASON"
+    refused.offline -> ". You're offline."
+    else -> "."
 }
 
 const val TEXT_STILL_HERE = "Your text is still here"
