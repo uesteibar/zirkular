@@ -52,7 +52,6 @@ fun CommentBar(
     reply: ReplyTarget?,
     onClearReply: () -> Unit,
     canWrite: Boolean,
-    sending: Boolean,
     onAttach: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
@@ -89,7 +88,7 @@ fun CommentBar(
             "Send comment",
             onSend,
             look = if (!editor.isEmpty) ZkButtonLook.Filled else ZkButtonLook.Floating,
-            enabled = canWrite && !sending && !editor.isEmpty && !editor.isUploading,
+            enabled = canWrite && !editor.isEmpty && !editor.isUploading,
         )
     }
 }

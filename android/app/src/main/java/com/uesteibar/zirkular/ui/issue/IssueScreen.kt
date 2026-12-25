@@ -181,7 +181,7 @@ fun IssueScreen(
     }
     val commentKey = "${session?.replicaKey}/$key"
     val commentBox = rememberCommentBox(commentKey, kept, writeScope)
-    val held = commentBox.held
+    val held = commentBox.hidden
     val ctx = IssueContext(key, r, me, now, session?.credentials, state.writeRefusedReason, issueNav, held)
     val issue = r.issues[key]
     val replicaKey = state.key ?: NO_REPLICA
@@ -434,18 +434,18 @@ fun IssueScreen(
                             reply = commentBox.reply,
                             onClearReply = { commentBox.reply = null },
                             canWrite = ctx.canWrite,
-                            sending = commentBox.sending,
                             onAttach = { picker.launch("*/*") },
-                            onSend = {
+                            onSend = send@{
+                                // A second tap can land before the button has seen the bar empty.
+                                if (commentEditor.isEmpty) return@send
                                 val text = commentEditor.markdown.trim()
                                 val used = referencedFileIds(text)
                                 val owned = commentBox.held.filter { it in used }
                                 val unused = commentBox.held - owned.toSet()
                                 val reply = commentBox.reply
-                                commentBox.sending()
+                                val out = commentBox.sending()
                                 kept.sendingComments[commentKey] = commentBox
                                 actions.comment(key, text, reply?.commentId, reply?.authorId, owned) { refused ->
-                                    kept.sendingComments.remove(commentKey)
                                     if (refused == null) {
                                         actions.discardFiles(unused)
                                     } else {
@@ -459,7 +459,8 @@ fun IssueScreen(
                                             else -> toasts.show(notSent("your comment on $key", refused, TEXT_KEPT))
                                         }
                                     }
-                                    commentBox.sent(refused == null) { kept.unsentComments.keep(commentKey, it) }
+                                    commentBox.sent(out, refused == null) { kept.unsentComments.keep(commentKey, it) }
+                                    if (!commentBox.sending) kept.sendingComments.remove(commentKey, commentBox)
                                 }
                             },
                             modifier = Modifier

@@ -70,30 +70,137 @@ class DraftsTest {
         assertEquals(FILE, again.editor.uploaded[FILE.id])
     }
 
-    @Test
-    fun `a sent comment never comes back, even from state saved before it was sent`() {
-        val box = filled()
-        val savedWhileSending = box.save()
-        box.sent(ok = true) {}
-        assertEquals("", box.editor.markdown)
-        assertEquals("", box().apply { restore(savedWhileSending) }.editor.markdown)
-        assertEquals("", box().apply { restore(box.save()) }.editor.markdown)
+    private fun CommentBox.send(text: String): SavedComment {
+        editor.load(text)
+        return sending()
     }
 
     @Test
-    fun `a comment that fails on a page still open stays in its box`() {
+    fun `send empties the bar at once, and keeps its files out of the issue's list`() {
+        val box = filled()
+        box.sending()
+        assertEquals("", box.editor.markdown)
+        assertEquals(emptySet<String>(), box.held)
+        assertEquals(emptyMap<String, IssueFile>(), box.editor.uploaded.toMap())
+        assertNull(box.reply)
+        assertEquals(setOf(FILE.id), box.hidden)
+    }
+
+    @Test
+    fun `a sent comment leaves what was typed since as it is`() {
+        val box = box()
+        val out = box.send("ok")
+        box.editor.load("ok, and one more thing")
+        box.sent(out, ok = true) {}
+        assertEquals("ok, and one more thing", box.editor.markdown)
+        assertEquals(false, box.sending)
+    }
+
+    @Test
+    fun `a sent comment never comes back, even from state saved before it was sent`() {
+        val box = filled()
+        val savedBefore = box.save()
+        val out = box.sending()
+        val savedWhileSending = box.save()
+        box.sent(out, ok = true) {}
+        assertEquals("", box.editor.markdown)
+        assertEquals(emptySet<String>(), box.hidden)
+        assertEquals("", box().apply { restore(savedBefore) }.editor.markdown)
+        assertEquals("", box().apply { restore(savedWhileSending) }.editor.markdown)
+        assertNull(box.save())
+    }
+
+    @Test
+    fun `a refused comment comes back with its files and reply`() {
         val box = filled()
         var handedOver: SavedComment? = null
-        box.sent(ok = false) { handedOver = it }
+        box.sent(box.sending(), ok = false) { handedOver = it }
         assertEquals(TEXT, box.editor.markdown)
+        assertEquals(setOf(FILE.id), box.held)
+        assertEquals(FILE, box.editor.uploaded[FILE.id])
+        assertEquals(REPLY, box.reply)
         assertNull(handedOver)
+    }
+
+    @Test
+    fun `a refused comment comes back before what was typed since, and the caret stays in that`() {
+        val box = box()
+        val out = box.send("first\n\nsecond")
+        box.editor.load("typed since")
+        box.editor.focusChanged(box.editor.doc.blocks.single().id, true)
+        box.sent(out, ok = false) {}
+        assertEquals("first\n\nsecond\n\ntyped since", box.editor.markdown)
+        assertEquals(box.editor.doc.blocks.last().id, box.editor.focusedId)
+        assertEquals(box.editor.focusedId, box.editor.focusRequest?.blockId)
+    }
+
+    @Test
+    fun `two comments on their way each come back once, in the order sent`() {
+        val files = listOf("f1", "f2")
+        for (ok in listOf(listOf(true, true), listOf(true, false), listOf(false, true), listOf(false, false))) {
+            for (ends in listOf(listOf(0, 1), listOf(1, 0))) {
+                for (left in listOf(false, true)) {
+                    val case = "ok=$ok ends=$ends left=$left"
+                    val unsent = UnsentComments()
+                    val box = box()
+                    val outs = listOf("one", "two").mapIndexed { i, text ->
+                        box.held = setOf(files[i])
+                        box.send(text)
+                    }
+                    assertEquals(case, files.toSet(), box.hidden)
+                    box.editor.load("typed")
+                    box.left = left
+                    var handOvers = 0
+                    ends.forEach { i ->
+                        box.sent(outs[i], ok[i]) {
+                            handOvers++
+                            unsent.keep("ws/ACME-1", it)
+                        }
+                    }
+                    val failed = listOf("one", "two").filterIndexed { i, _ -> !ok[i] }
+                    val expected = (failed + "typed").joinToString("\n\n")
+                    val expectedFiles = files.filterIndexed { i, _ -> !ok[i] }.toSet()
+                    assertEquals(case, expected, box.editor.markdown)
+                    assertEquals(case, expectedFiles, box.held)
+                    assertEquals(case, if (left && failed.isNotEmpty()) 1 else 0, handOvers)
+                    if (handOvers > 0) {
+                        val next = box()
+                        next.putBack(unsent.take("ws/ACME-1")!!)
+                        assertEquals(case, expected, next.editor.markdown)
+                        assertEquals(case, expectedFiles, next.held)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `two comments that say the same and fail both come back`() {
+        val box = box()
+        val outs = listOf(box.send("ok"), box.send("ok"))
+        outs.forEach { box.sent(it, ok = false) {} }
+        assertEquals("ok\n\nok", box.editor.markdown)
+    }
+
+    @Test
+    fun `the reply of the comment sent first wins`() {
+        val box = box()
+        box.reply = REPLY
+        val first = box.send("one")
+        box.reply = ReplyTarget("c9", "m9", "Grace")
+        val second = box.send("two")
+        box.sent(second, ok = false) {}
+        box.sent(first, ok = false) {}
+        assertEquals(REPLY, box.reply)
     }
 
     @Test
     fun `a comment that fails after its page was left is there when the issue opens again`() {
         val unsent = UnsentComments()
-        val box = filled().apply { left = true }
-        box.sent(ok = false) { unsent.keep("ws/ACME-1", it) }
+        val box = filled()
+        val out = box.sending()
+        box.left = true
+        box.sent(out, ok = false) { unsent.keep("ws/ACME-1", it) }
         val next = box().apply { editor.load("typed later") }
         assertNull(unsent.take("ws/ACME-2"))
         next.putBack(unsent.take("ws/ACME-1")!!)
@@ -101,6 +208,48 @@ class DraftsTest {
         assertEquals(setOf(FILE.id), next.held)
         assertEquals(REPLY, next.reply)
         assertNull(unsent.take("ws/ACME-1"))
+    }
+
+    @Test
+    fun `comments on their way come back after the process died, but for those the server took`() {
+        val box = filled()
+        val first = box.sending()
+        box.send("two")
+        box.editor.load("typed")
+        val saved = box.save()
+
+        val before = box().apply { restore(saved) }
+        assertEquals("$TEXT\n\ntwo\n\ntyped", before.editor.markdown)
+        assertEquals(setOf(FILE.id), before.held)
+        assertEquals(FILE, before.editor.uploaded[FILE.id])
+        assertEquals(REPLY, before.reply)
+
+        box.sent(first, ok = true) {}
+        val after = box().apply { restore(saved) }
+        assertEquals("two\n\ntyped", after.editor.markdown)
+        assertEquals(emptySet<String>(), after.held)
+        assertNull(after.reply)
+    }
+
+    @Test
+    fun `a failed comment sent again never comes back from state saved while it first went`() {
+        val box = box()
+        val out = box.send("one")
+        val saved = box.save()
+        box.sent(out, ok = false) {}
+        box.sent(box.sending(), ok = true) {}
+        assertEquals("", box().apply { restore(saved) }.editor.markdown)
+    }
+
+    @Test
+    fun `comments too long together for the saved state keep those that fit`() {
+        val box = box()
+        box.send("x".repeat(MAX_SAVED_CHARS))
+        box.send("two")
+        box.editor.load("typed")
+        val saved = box.save()!!
+        assertEquals(true, saved.length < MAX_SAVED_CHARS + 1_000)
+        assertEquals("x".repeat(MAX_SAVED_CHARS), box().apply { restore(saved) }.editor.markdown)
     }
 
     @Test

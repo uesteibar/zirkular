@@ -41,7 +41,7 @@ class SentDrafts(private val read: () -> String, private val write: (String) -> 
 
 private fun newDraftId(): String = UUID.randomUUID().toString()
 
-/** A comment being written: what is saved for process death, and what a failed send hands back. */
+/** A comment being written or on its way: what is saved for process death, and what a failed send hands back. */
 @Serializable
 data class SavedComment(
     val id: String,
@@ -49,75 +49,137 @@ data class SavedComment(
     val held: List<String> = emptyList(),
     val files: List<IssueFile> = emptyList(),
     val reply: ReplyTarget? = null,
+    /** The place of a send among those of its box: failed ones come back in this order. */
+    val order: Int = 0,
+    /** Failed comments that this one holds: sending it sends them too. */
+    val also: List<String> = emptyList(),
 )
+
+/** The bar as saved: the comments on their way, oldest first, and the one being written. */
+@Serializable
+private data class SavedBar(val going: List<SavedComment>, val draft: SavedComment)
+
+private const val COMMENT_GAP = "\n\n"
+
+private fun joinComments(texts: List<String>) = texts.filter { it.isNotBlank() }.joinToString(COMMENT_GAP)
+
+/** Whether [text] begins with [comment] as a whole comment: words that only contain it are not it. */
+private fun startsWith(text: String, comment: String) = text == comment || text.startsWith("$comment$COMMENT_GAP")
 
 /** The comment bar of one issue. It outlives its page's composition, so a send that ends late still reaches it. */
 class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts) {
     val editor = EditorState("", scope)
     var held by mutableStateOf(emptySet<String>())
     var reply by mutableStateOf<ReplyTarget?>(null)
-    var sending by mutableStateOf(false)
 
     /** Its page is gone for good. */
     var left = false
     private var id = newDraftId()
+    private var sends = 0
 
-    /** What was handed to the send on its way. */
-    private var out: SavedComment? = null
+    /** The comments on their way, oldest first. */
+    private val going = mutableStateListOf<SavedComment>()
 
-    fun snapshot() = SavedComment(id, editor.markdown, held.toList(), editor.uploaded.values.toList(), reply)
+    /** Failed sends put back in the bar and not sent again, in the order they were sent. */
+    private val back = mutableListOf<SavedComment>()
 
-    fun sending() {
-        out = snapshot()
-        sending = true
+    /** The ids of the failed comments that the bar holds. */
+    private var carried = emptyList<String>()
+
+    val sending: Boolean get() = going.isNotEmpty()
+
+    /** The files of a comment being written or on its way: the issue's list does not show them. */
+    val hidden: Set<String> get() = held + going.flatMap { it.held }
+
+    fun snapshot() =
+        SavedComment(id, editor.markdown, held.toList(), editor.uploaded.values.toList(), reply, also = carried)
+
+    /** Takes what the bar holds to send it, and leaves the bar empty. [sent] gets the result back. */
+    fun sending(): SavedComment {
+        val out = snapshot().copy(order = ++sends)
+        going += out
+        back.clear()
+        carried = emptyList()
+        id = newDraftId()
+        editor.load("")
+        editor.uploaded.clear()
+        held = emptySet()
+        reply = null
+        return out
     }
 
-    /** What process death must not lose; null when there is nothing, or too much to put in the saved state. */
+    /**
+     * What process death must not lose; null when there is nothing. A comment that would take the saved state
+     * over its size is left out.
+     */
     fun save(): String? {
-        val now = snapshot()
-        val nothing = now.text.isBlank() && now.held.isEmpty() && now.reply == null
-        if (nothing || now.text.length > MAX_SAVED_CHARS) return null
-        return json.encodeToString(SavedComment.serializer(), now)
+        var room = MAX_SAVED_CHARS
+        fun fits(comment: SavedComment) = (comment.text.length <= room).also { if (it) room -= comment.text.length }
+        val onWay = going.filter(::fits)
+        val draft = snapshot().takeIf(::fits) ?: SavedComment(id, "")
+        val nothing = onWay.isEmpty() && draft.text.isBlank() && draft.held.isEmpty() && draft.reply == null
+        return if (nothing) null else json.encodeToString(SavedBar.serializer(), SavedBar(onWay, draft))
     }
 
+    /** A send on its way when the state was saved comes back with the draft, unless the server took it. */
     fun restore(saved: String?) {
-        val was = saved?.let { json.decodeFromString(SavedComment.serializer(), it) } ?: return
-        if (was.id in receipts) return
-        id = was.id
-        editor.load(was.text)
-        was.files.forEach { editor.uploaded[it.id] = it }
-        held = was.held.toSet()
-        reply = was.reply
+        val was = saved?.let { json.decodeFromString(SavedBar.serializer(), it) } ?: return
+        val draft = was.draft.takeIf { it.id !in receipts }
+        val comments = was.going.filter { it.id !in receipts } + listOfNotNull(draft)
+        if (comments.isEmpty()) return
+        draft?.let { id = it.id }
+        editor.load(joinComments(comments.map { it.text }))
+        comments.flatMap { it.files }.forEach { editor.uploaded[it.id] = it }
+        held = comments.flatMap { it.held }.toSet()
+        reply = comments.firstNotNullOfOrNull { it.reply }
+        carried = comments.flatMap { it.also + it.id } - id
     }
 
-    /** A send that failed somewhere else comes back before what the box holds now. */
+    /** A comment that failed on a page left before comes back before what the box holds now. */
     fun putBack(failed: SavedComment) {
         val now = editor.markdown.trim()
         val text = failed.text.trim()
-        // There already, as a whole comment at the start: words that only contain it are not it.
-        val there = now == text || now.startsWith("$text\n\n")
-        if (!there) editor.load(listOf(text, now).filter { it.isNotEmpty() }.joinToString("\n\n"))
-        failed.files.forEach { editor.uploaded[it.id] = it }
-        held = held + failed.held
+        // The saved state of the page may have brought it back already.
+        if (!startsWith(now, text)) editor.loadBefore(joinComments(listOf(text, now)))
+        takeExtras(failed)
         reply = reply ?: failed.reply
     }
 
-    /** The send of what the box holds ended. [handOver] gets it when it failed with no page left to show it. */
-    fun sent(ok: Boolean, handOver: (SavedComment) -> Unit) {
-        val was = out ?: snapshot()
-        out = null
-        sending = false
-        if (!ok) {
-            if (left) handOver(snapshot())
-            return
+    private fun takeExtras(failed: SavedComment) {
+        failed.files.forEach { editor.uploaded[it.id] = it }
+        held = held + failed.held
+        carried = carried + failed.also + failed.id
+    }
+
+    /** A failed send goes back after those sent before it, and before everything else. */
+    private fun takeBack(failed: SavedComment) {
+        var rest = editor.markdown.trim()
+        val earlier = mutableListOf<String>()
+        for (before in back.filter { it.order < failed.order }) {
+            val text = before.text.trim()
+            // Edited since it came back: it counts as typed, and stays where it is.
+            if (!startsWith(rest, text)) continue
+            earlier += text
+            rest = rest.removePrefix(text).trim()
         }
-        receipts.add(id)
-        id = newDraftId()
-        // Words added while it went are not sent yet: they stay.
-        editor.load(editor.markdown.trim().removePrefix(was.text.trim()).trim())
-        editor.uploaded.keys.removeAll(was.held.toSet())
-        held = held - was.held.toSet()
-        if (reply == was.reply) reply = null
+        editor.loadBefore(joinComments(earlier + failed.text.trim() + rest))
+        takeExtras(failed)
+        val later = back.filter { it.order > failed.order }
+        if (reply == null || later.any { it.reply == reply }) reply = failed.reply ?: reply
+        back.add(back.size - later.size, failed)
+    }
+
+    /**
+     * The send of [comment] ended. [handOver] gets what the bar holds, once, when the last send has ended with
+     * no page left to show a failed one.
+     */
+    fun sent(comment: SavedComment, ok: Boolean, handOver: (SavedComment) -> Unit) {
+        going.remove(comment)
+        if (ok) (comment.also + comment.id).forEach(receipts::add) else takeBack(comment)
+        if (left && !sending && back.isNotEmpty()) {
+            back.clear()
+            handOver(snapshot())
+        }
     }
 }
 
@@ -135,6 +197,7 @@ class UnsentComments {
                 held = had.held + comment.held,
                 files = had.files + comment.files,
                 reply = had.reply ?: comment.reply,
+                also = had.also + comment.also + comment.id,
             )
         }
     }
