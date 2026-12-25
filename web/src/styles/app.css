@@ -637,6 +637,9 @@ pre.snippet .c{color:#8b8b94}
   .tab .count{position:absolute;top:6px;left:calc(50% + 4px);min-width:17px;height:17px;line-height:17px;font-size:10px;padding:0 5px}
   .toast{bottom:calc(70px + env(safe-area-inset-bottom))}
   body:has(.tabbar) .open-app{bottom:calc(72px + env(safe-area-inset-bottom))}
+  /* The pill covers no control: bars that stick to the bottom stick above it, and a page scrolls clear of it. */
+  body:has(.open-app) :is(.composer,.rq-d-actions){bottom:60px}
+  body:has(.open-app) :is(.issue-inner,.ib-inner,.rq-a-inner){padding-bottom:92px}
   .m-row{grid-template-columns:28px minmax(0,1fr) auto}
   .m-row .m-open{display:none}
 }
