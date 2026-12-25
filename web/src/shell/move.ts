@@ -1,7 +1,7 @@
 import { api, type MoveOutcome } from '../api'
 import { activeClaim } from '../replica/claims'
 import { subIssues } from '../replica/relations'
-import { receiveEvents, useReplica } from '../replica/store'
+import { receiveAnswer, useReplica } from '../replica/store'
 import type { Replica } from '../replica/types'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
@@ -49,7 +49,7 @@ function follow(workspace: string, renamed: [gone: string, came: string][]) {
 export async function moveNow(key: string, project: string) {
   const workspace = currentWorkspace()
   const { issue, moved, events } = await api.moveToProject(key, project)
-  receiveEvents(events)
+  receiveAnswer(events)
   follow(workspace, moved.issues.map((i) => [i.from, i.to]))
   const name = useReplica.getState().view.projects[issue.project_id]?.name
   const subs = moved.issues.length - 1
@@ -60,7 +60,7 @@ export async function moveNow(key: string, project: string) {
 async function undoMove(workspace: string, old: string, moved: MoveOutcome['issues']) {
   try {
     const { events } = await inWorkspace(workspace, () => api.restoreIssue(old))
-    receiveEvents(events)
+    receiveAnswer(events)
     follow(workspace, moved.map((i) => [i.to, i.from]))
   } catch (e) {
     showToast(moveFailure(e), 'x')

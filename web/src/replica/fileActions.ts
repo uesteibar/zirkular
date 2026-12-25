@@ -5,7 +5,7 @@ import { showToast } from '../ui/toast'
 import { deleting, undoable, type Undoable } from './actions'
 import { KIND } from './reducer'
 import type { IssueFile } from './types'
-import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './store'
+import { commit, commitAfter, localEvent, receiveAnswer, useReplica } from './store'
 
 /** A file on its way up: what the screen shows under the issue's files while it goes. */
 export type Uploading = { id: string; issue_key: string; name: string; size: number; type: string; fraction: number; held: boolean }
@@ -63,9 +63,9 @@ export function uploadFile(issueKey: string, file: File, opts: { hold?: boolean 
     !!opts.hold,
     (o) => api.uploadFile(issueKey, file, o),
     (sent) => {
-      // Held before the log delivers it, so the issue's list never shows it for a moment.
+      // Held before the replica shows it, so the issue's list never shows it for a moment.
       if (opts.hold) holdFile(sent.file.id)
-      receiveEvents(sent.events)
+      receiveAnswer(sent.events)
       return sent.file
     },
   )

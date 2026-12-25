@@ -19,9 +19,11 @@ const RELOAD_RETRY_MS = 5_000
 
 type ReplicaStore = {
   phase: 'cold' | 'loading' | 'ready' | 'failed'
-  /** What the server has told us, in log order. */
+  /** The snapshot and the stream, in log order: what is cached, and where the stream resumes. */
   base: Replica
-  /** `base` with the writes still in flight on top: what the screen shows. */
+  /** Events that writes answered with and the stream has not reached, by `seq`. Never cached. */
+  held: LogEvent[]
+  /** `told` with the writes still in flight on top: what the screen shows. */
   view: Replica
   overlays: Overlay[]
   /** Whether the sync stream is connected. */
@@ -34,6 +36,7 @@ type ReplicaStore = {
 export const useReplica = create<ReplicaStore>(() => ({
   phase: 'cold',
   base: EMPTY_REPLICA,
+  held: [],
   view: EMPTY_REPLICA,
   overlays: [],
   live: false,
@@ -41,29 +44,46 @@ export const useReplica = create<ReplicaStore>(() => ({
   error: null,
 }))
 
+let memo: { base: Replica; held: LogEvent[]; replica: Replica } | null = null
+
+/** What the server has told us: `base` with the held answers on it. The same object for the same two. */
+export function told({ base, held }: Pick<ReplicaStore, 'base' | 'held'>): Replica {
+  if (memo?.base !== base || memo.held !== held) memo = { base, held, replica: applyEvents(base, held) }
+  return memo.replica
+}
+
 /** Request events carry the request's id; a write in flight on one makes what the screen shows a guess. */
 const REQUEST_KINDS = new Set<string>([KIND.requestCreated, KIND.requestAnswered, KIND.requestReopened, KIND.requestResolved])
 
 /**
- * A request as the log holds it, or undefined while a write on it is on its way: what its
+ * A request as the server told it, or undefined while a write on it is on its way: what its
  * agent reads. The screen's copy may lack what the server fills in (labels, `changed`).
  */
-export function settledRequest(s: Pick<ReplicaStore, 'base' | 'overlays'>, id: string) {
+export function settledRequest(s: Pick<ReplicaStore, 'base' | 'held' | 'overlays'>, id: string) {
   const writing = s.overlays.some((o) => o.events.some((e) => REQUEST_KINDS.has(e.kind) && e.payload?.id === id))
-  return writing ? undefined : s.base.requests[id]
+  return writing ? undefined : told(s).requests[id]
 }
 
 const get = useReplica.getState
 const set = useReplica.setState
 
-const project = (base: Replica, overlays: Overlay[]) =>
-  uncovered(base, overlays).reduce(applyEvent, standingEvents().reduce(applyEvent, base))
+const project = (s: Pick<ReplicaStore, 'base' | 'held' | 'overlays'>) => {
+  const replica = told(s)
+  return uncovered(replica, s.overlays).reduce(applyEvent, standingEvents().reduce(applyEvent, replica))
+}
 
-onStandingChange(() => set({ view: project(get().base, get().overlays) }))
+onStandingChange(() => set({ view: project(get()) }))
+
+/** Set what the server told or what is in flight, and the screen with it. */
+function show(to: Partial<Pick<ReplicaStore, 'base' | 'held' | 'overlays' | 'phase'>>) {
+  set({ ...to, view: project({ ...get(), ...to }) })
+}
+
+/** The held events `base` has not reached: one it has is never applied over what came after it. */
+const ahead = (held: LogEvent[], base: Replica) => held.filter((e) => e.seq > base.seq)
 
 function setBase(base: Replica) {
-  const overlays = settle(base, get().overlays)
-  set({ base, overlays, view: project(base, overlays) })
+  show({ base, held: ahead(get().held, base), overlays: settle(base, get().overlays) })
   scheduleSave()
 }
 
@@ -82,7 +102,20 @@ export function onLogEvents(follower: LogFollower): () => void {
   return () => void followers.delete(follower)
 }
 
-/** Events from the log: they move the confirmed state and settle the writes they cover. */
+/**
+ * The events a write answered with: shown at once, and held until the stream reaches them. They do not move the
+ * cursor, because the stream may still have to bring events below them.
+ */
+export function receiveAnswer(events: LogEvent[]) {
+  const { events: mine, reload } = routed(events)
+  const { base, held } = get()
+  const bySeq = new Map([...held, ...mine].map((e) => [e.seq, e]))
+  show({ held: ahead([...bySeq.values()].sort((a, b) => a.seq - b.seq), base) })
+  for (const follow of followers) follow(mine, events)
+  if (reload) void reloadSnapshot()
+}
+
+/** Events from the stream: they move `base` and settle the writes they cover. */
 export function receiveEvents(events: LogEvent[]) {
   const { events: mine, reload } = routed(events)
   if (mine.some((e) => !isKnownKind(e.kind))) skippedEvent = true
@@ -167,12 +200,12 @@ export async function startReplica(memberId: string, workspaceId: string, onSess
   const cached = await loadCache(owner, workspace)
   if (mine !== run) return
   if (cached) {
-    set({ base: cached, view: project(cached, []), overlays: [], phase: 'ready' })
+    show({ base: cached, held: [], overlays: [], phase: 'ready' })
   } else {
     try {
       const base = fromSnapshot(await api.snapshot())
       if (mine !== run) return
-      set({ base, view: project(base, []), overlays: [], phase: 'ready' })
+      show({ base, held: [], overlays: [], phase: 'ready' })
       scheduleSave()
     } catch (e) {
       if (mine !== run) return
@@ -202,7 +235,7 @@ export function stopReplica() {
   clearTimeout(reloadTimer)
   sinceReload = null
   workspace = ''
-  set({ phase: 'cold', base: EMPTY_REPLICA, view: EMPTY_REPLICA, overlays: [], live: false, caughtUp: false })
+  set({ phase: 'cold', base: EMPTY_REPLICA, held: [], view: EMPTY_REPLICA, overlays: [], live: false, caughtUp: false })
 }
 
 /** Forget every workspace on this device (sign out). */
@@ -240,17 +273,15 @@ let overlayId = 0
 function stage(local: LogEvent[]) {
   const events = local.map((e) => ({ ...e, seq: LOCAL_SEQ }))
   const overlay: Overlay = { id: ++overlayId, events, confirmedSeq: null, since: null, own: [], taken: [] }
-  show([...get().overlays, overlay])
-  const change = (to: Partial<Overlay>) => show(get().overlays.map((o) => (o.id === overlay.id ? { ...o, ...to } : o)))
+  show({ overlays: [...get().overlays, overlay] })
+  const change = (to: Partial<Overlay>) => show({ overlays: get().overlays.map((o) => (o.id === overlay.id ? { ...o, ...to } : o)) })
   /** `own`: what the server answered with, when it accepted the write. */
   const drop = (own: number[] = []) => {
     const now = get().overlays.find((o) => o.id === overlay.id)
-    if (now) show(retire(get().overlays, { ...now, own: own.length ? own : now.own }))
+    if (now) show({ overlays: retire(get().overlays, { ...now, own: own.length ? own : now.own }) })
   }
   return { overlay, change, drop }
 }
-
-const show = (overlays: Overlay[]) => set({ overlays, view: project(get().base, overlays) })
 
 /**
  * Send a staged change. The local copy stays until the log has delivered what
@@ -264,7 +295,8 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<Wr
     return staged.drop(), true
   }
   try {
-    staged.change({ since: get().base.seq })
+    // Past the held answers too: what they brought is another write's.
+    staged.change({ since: told(get()).seq })
     const { events } = await send()
     const own = events.map((e) => e.seq)
     const confirmedSeq = own.reduce((m, seq) => Math.max(m, seq), 0)

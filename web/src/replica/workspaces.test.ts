@@ -3,7 +3,7 @@ import type { Workspace } from '../api'
 import { setCurrentWorkspace } from '../shell/workspace'
 import { openWorkspace, useWorkspaces } from '../shell/workspaces'
 import * as idb from './idb'
-import { commitAfter, localEvent, onLogEvents, receiveEvents, startReplica, stopReplica, useReplica } from './store'
+import { commitAfter, localEvent, onLogEvents, receiveAnswer, receiveEvents, startReplica, stopReplica, useReplica } from './store'
 import type { LogEvent, Snapshot } from './types'
 
 const home: Workspace = { id: 'w-home', slug: 'home', name: 'Home', role: 'owner', owners: ['ada'] }
@@ -125,4 +125,42 @@ it('an Undo that waited goes to the workspace it was made in', async () => {
   first(true)
   await undone
   expect(fetch.mock.calls.map(([path]) => path)).toContain('/api/issues/APP-1/restore?workspace=home')
+})
+
+describe('the answers the stream has not reached', () => {
+  const held = () => useReplica.getState().held.map((e) => e.seq)
+
+  it('are gone with their workspace, and one that comes for it later is left out', async () => {
+    serve({ home: () => snapshot(5, 'Home issue'), lab: () => snapshot(5, 'Lab issue') })
+    await open(home)
+    receiveAnswer([retitled(8, 'home', 'Held at home')])
+    expect(title()).toBe('Held at home')
+    await open(lab)
+    receiveAnswer([retitled(9, 'home', 'Late from home')])
+    expect(held()).toEqual([])
+    expect(title()).toBe('Lab issue')
+    expect(useReplica.getState().base.seq).toBe(5)
+  })
+
+  const joined: LogEvent = { seq: 6, at: 6, actor: 'ada', kind: 'workspace.member_added', issue_key: null, workspace: 'home', payload: { id: 'w-home', member: 'eve' } }
+  const reloadTo = async (answer: Snapshot) => {
+    const answers = [snapshot(5, 'Old'), answer]
+    serve({ home: () => answers.shift()! })
+    await open(home)
+    receiveAnswer([retitled(9, 'home', 'What I wrote')])
+    receiveEvents([joined])
+    await vi.waitFor(() => expect(useReplica.getState().base.seq).toBe(answer.seq))
+  }
+
+  it('stay over a snapshot read again from before them', async () => {
+    await reloadTo(snapshot(7, 'As of the snapshot'))
+    expect(title()).toBe('What I wrote')
+    expect(held()).toEqual([9])
+  })
+
+  it('give way to a snapshot that is past them', async () => {
+    await reloadTo(snapshot(10, 'Newer than what I wrote'))
+    expect(title()).toBe('Newer than what I wrote')
+    expect(held()).toEqual([])
+  })
 })

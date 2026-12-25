@@ -3,7 +3,7 @@ import { useSession } from '../session'
 import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { currentWorkspace, inWorkspace } from '../shell/workspace'
 import { showToast } from '../ui/toast'
-import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './store'
+import { commit, commitAfter, localEvent, receiveAnswer, told, useReplica } from './store'
 import { standingHandler } from './standing'
 import { COMPLEXITY_LABEL, projectIssues } from './select'
 import { planMove, type Drop } from './move'
@@ -265,13 +265,13 @@ export function reopenRequest(id: string): Promise<boolean> {
 /** How long to wait for the log to show a delete the server has accepted. */
 const DELETE_SETTLE_MS = 8_000
 
-/** Resolves when the confirmed state shows `landed` (or after a while). */
+/** Resolves when what the server told, by the stream or an answer, shows `landed` (or after a while). */
 export function untilConfirmed(landed: (r: Replica) => boolean, settleMs = DELETE_SETTLE_MS) {
   return new Promise<void>((resolve) => {
     const done = () => (unsubscribe(), clearTimeout(timer), resolve())
-    const unsubscribe = useReplica.subscribe((s) => !landed(s.base) || done())
+    const unsubscribe = useReplica.subscribe((s) => !landed(told(s)) || done())
     const timer = setTimeout(done, settleMs)
-    if (landed(useReplica.getState().base)) done()
+    if (landed(told(useReplica.getState()))) done()
   })
 }
 
@@ -406,7 +406,7 @@ export async function createIssue(input: NewIssue): Promise<string | null> {
   try {
     await ensureLabels(input.labels ?? [])
     const { issue, events } = await api.createIssue(input)
-    receiveEvents(events)
+    receiveAnswer(events)
     return issue.key
   } catch (e) {
     showToast(e instanceof Error ? e.message : 'Could not create the issue', 'x')
@@ -418,7 +418,7 @@ export async function createIssue(input: NewIssue): Promise<string | null> {
 export async function createProject(name: string, key: string): Promise<string | null> {
   try {
     const { project, events } = await api.createProject({ name, key })
-    receiveEvents(events)
+    receiveAnswer(events)
     return project.id
   } catch (e) {
     showToast(e instanceof Error ? e.message : 'Could not create the project', 'x')
@@ -481,7 +481,7 @@ export async function createEpic(projectId: string, name: string, description = 
   if (standing?.ownsProject(projectId)) return standing.createEpic(projectId, name.trim(), description.trim())
   try {
     const { epic, events } = await api.createEpic(projectId, { name: name.trim(), description: description.trim() })
-    receiveEvents(events)
+    receiveAnswer(events)
     return epic.id
   } catch (e) {
     showToast(e instanceof Error ? e.message : 'Could not create the epic', 'x')

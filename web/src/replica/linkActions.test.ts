@@ -23,7 +23,7 @@ const joined = (m: Member): LogEvent => ({ seq: ++seq, at: 1, actor: 'h', kind: 
 const given = (events: LogEvent[], links: IssueLink[] = []) => {
   const inOrder = [joined(member('h', 'human')), joined(member('a', 'agent')), ...events].map((e, i) => ({ ...e, seq: i + 1 }))
   const base = { ...applyEvents(EMPTY_REPLICA, inOrder), links }
-  useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+  useReplica.setState({ base, view: base, held: [], overlays: [], phase: 'ready' })
   useSession.setState({ member: member('h', 'human') })
 }
 const shown = (key: string): Issue => useReplica.getState().view.issues[key]!

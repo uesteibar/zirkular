@@ -52,7 +52,7 @@ beforeEach(() => {
     created('ZIR-3', 'p1', 3),
     ev('issue.linked', { kind: 'parent', from: 'ZIR-3', to: 'ZIR-2' }, 'ZIR-3'),
   ])
-  useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+  useReplica.setState({ base, view: base, held: [], overlays: [], phase: 'ready' })
   useSession.setState({ member: { id: 'u1', kind: 'human' } as Member })
   useUi.setState({ moving: null })
   useToast.setState({ toast: null })

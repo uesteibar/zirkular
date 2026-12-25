@@ -3,7 +3,7 @@ import { useSession } from '../session'
 import { showToast } from '../ui/toast'
 import { deleting, ensureLabels, SAVE_FAILED, undoable, untilConfirmed, type Undoable } from './actions'
 import { KIND } from './reducer'
-import { commit, commitAfter, localEvent, receiveEvents, useReplica } from './store'
+import { commit, commitAfter, localEvent, receiveAnswer, useReplica } from './store'
 import type { LogEvent, Recurrence, RecurrenceRead, RecurrenceTemplate, Replica } from './types'
 
 const me = () => useSession.getState().member!.id
@@ -18,7 +18,7 @@ type Answer = { recurrence: RecurrenceRead; events: LogEvent[] }
 function landing(send: () => Promise<Answer>, landed: (r: Replica) => boolean) {
   return async () => {
     const { events } = await send()
-    if (events.length) receiveEvents(events)
+    if (events.length) receiveAnswer(events)
     else await untilConfirmed(landed)
     return { events }
   }

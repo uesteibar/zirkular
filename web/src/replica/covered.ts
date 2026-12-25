@@ -10,7 +10,7 @@ export type Overlay = {
   events: LogEvent[]
   /** Set once the server accepted the write: the highest seq it appended. */
   confirmedSeq: number | null
-  /** The log's seq when the write was sent, so only a later event can be its own. Null while it waits to be sent. */
+  /** The newest seq told when the write was sent, so only a later event can be its own. Null while it waits to be sent. */
   since: number | null
   /** The seqs the server answered with: these events are this write's and no other's. */
   own: number[]
