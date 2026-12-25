@@ -29,7 +29,10 @@ export class TextField {
   private emptied = false
   /** The server text as last seen. */
   private server: string
-  /** The server text a write under way started from: a failed one goes back to it, which is nobody's edit. */
+  /**
+   * The server text a write under way started from: a failed one goes back to it, which is nobody's edit.
+   * It stays until a write succeeds or someone else writes: a failed write may take mine off the screen late.
+   */
   private before: string | null = null
   /** Every text typed here. The server showing one of them back is not someone else's edit. */
   private mine = new Set<string>()
@@ -43,7 +46,7 @@ export class TextField {
       delay,
       onError,
       write: async (to) => {
-        this.before = this.server
+        this.before ??= this.server
         await write(to)
         this.before = null
       },
@@ -111,6 +114,7 @@ export class TextField {
     this.server = text
     const echo = this.mine.has(text) || (this.unsaved() !== undefined && text === this.before)
     if (!echo) {
+      this.before = null
       if (this.keeps() || this.typing()) this.theirs = { text, by }
       else this.held = null
     }
