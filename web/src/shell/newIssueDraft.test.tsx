@@ -16,6 +16,7 @@ import { dismissToast, showToast, useToast } from '../ui/toast'
 import { ToastView } from '../ui/toast-view'
 import { deleteDraftFiles, forgetUnsent, newIssueDraft } from '../views/unsent'
 import { NewIssue } from './NewIssue'
+import { leave } from './WorkspaceGate'
 import { setCurrentWorkspace } from './workspace'
 
 vi.mock('../ui/pickFiles', () => ({ pickFiles: vi.fn(async () => []) }))
@@ -492,5 +493,58 @@ describe('a discarded draft', () => {
     expect(newIssueDraft().read()).toBeUndefined()
     expect(useToast.getState().toast?.leaving ?? true).toBe(true)
     expect(api.removeFile).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ZIR-309: closing the dialog must not delete what a create still on its way names.
+describe('a create still on its way when the dialog goes', () => {
+  const shot: IssueFile = { ...plan, id: 'a_2', name: 'shot.png', type: 'image/png' }
+  const leaving = {
+    Escape: async () => {
+      await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+      await unmount()
+    },
+    // The shell closes the dialog when the page changes.
+    'a navigation': close,
+    // The shell goes first, then the workspace is left.
+    'a workspace switch': async () => {
+      await unmount()
+      await act(async () => {
+        leave()
+        setCurrentWorkspace('zed')
+      })
+      useUi.setState({ newIssue: null })
+    },
+  }
+
+  for (const [how, go] of Object.entries(leaving))
+    for (const [what, file, inline] of [['an attached file', plan, false], ['a picture in the text', shot, true]] as const)
+      it(`keeps ${what} through ${how}`, async () => {
+        let answered!: (v: never) => void
+        const create = vi.spyOn(api, 'createIssue').mockImplementation(() => new Promise((done) => (answered = done)))
+        newIssueDraft().write({ title: 'With a file', description: inline ? `![${file.name}](/api/files/${file.id}/file)` : '', project: 'p1', epic: null, status: 'todo', assignee: null, complexity: null, labels: [], extraLabels: [], due: null, repeat: null, files: [{ ...file, scope: '', inline }] })
+        await open()
+        await click('Create issue')
+        await go()
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ files: [file.id] }))
+        expect(api.removeFile).not.toHaveBeenCalled()
+        await act(async () => answered(answer()))
+        expect(api.removeFile).not.toHaveBeenCalled()
+        expect(useUploads.getState().pending).toEqual({})
+      })
+
+  it('keeps the file when New issue is opened and closed again before the answer', async () => {
+    let answered!: (v: never) => void
+    vi.spyOn(api, 'createIssue').mockImplementation(() => new Promise((done) => (answered = done)))
+    await open()
+    await typeTitle('With a file')
+    await attach()
+    await click('Create issue')
+    await close()
+    await open()
+    await close()
+    await act(async () => answered(answer()))
+    expect(api.removeFile).not.toHaveBeenCalled()
+    expect(newIssueDraft().read()).toBeUndefined()
   })
 })
