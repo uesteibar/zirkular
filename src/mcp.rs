@@ -640,7 +640,7 @@ struct MoveIssueArgs {
     before: Option<String>,
     /// Put the issue right below this issue (key), which must be in the target status.
     after: Option<String>,
-    /// Another project's key or id (`list_projects`): the issue moves there with its sub-issues.
+    /// Another project's key or id (`projects` in `get_workspace`): the issue moves there with its sub-issues.
     /// Send it with `key` alone. Refused while it or a sub-issue is claimed, by you too:
     /// `release_issue`, move, then `claim_issue` the new key. Each becomes a new issue with a new
     /// key and the old key stops working: from then on use the keys in `moved.issues`. Links to
