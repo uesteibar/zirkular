@@ -24,14 +24,18 @@ const val MAX_SAVED_CHARS = 100_000
 
 /** How many sends are remembered, so that state saved before one of them does not bring its text back. */
 private const val SENT_KEPT = 50
+private const val ID_SEPARATOR = "\n"
 
 private val json = Json { ignoreUnknownKeys = true }
 
 /** The drafts that went out, on disk: the saved state of a stopped app is not written again when a send ends. */
-class SentDrafts(private val read: () -> Set<String>, private val write: (Set<String>) -> Unit) {
-    fun add(id: String) = write((read().toList().takeLast(SENT_KEPT - 1) + id).toSet())
+class SentDrafts(private val read: () -> String, private val write: (String) -> Unit) {
+    /** Oldest first: a string set in the preferences has no order, so the oldest could not be told. */
+    private fun ids() = read().split(ID_SEPARATOR).filter { it.isNotEmpty() }
 
-    operator fun contains(id: String): Boolean = id in read()
+    fun add(id: String) = write((ids().takeLast(SENT_KEPT - 1) + id).joinToString(ID_SEPARATOR))
+
+    operator fun contains(id: String): Boolean = id in ids()
 }
 
 private fun newDraftId(): String = UUID.randomUUID().toString()
@@ -89,7 +93,9 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts) {
     fun putBack(failed: SavedComment) {
         val now = editor.markdown.trim()
         val text = failed.text.trim()
-        if (text !in now) editor.load(listOf(text, now).filter { it.isNotEmpty() }.joinToString("\n\n"))
+        // There already, as a whole comment at the start: words that only contain it are not it.
+        val there = now == text || now.startsWith("$text\n\n")
+        if (!there) editor.load(listOf(text, now).filter { it.isNotEmpty() }.joinToString("\n\n"))
         failed.files.forEach { editor.uploaded[it.id] = it }
         held = held + failed.held
         reply = reply ?: failed.reply

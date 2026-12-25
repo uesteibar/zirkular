@@ -23,10 +23,34 @@ private const val TEXT = "Ship the **Acme** banner\n\n- one\n- two"
 
 class DraftsTest {
     private val scope = CoroutineScope(Dispatchers.Unconfined)
-    private val receipts = mutableSetOf<String>()
-    private val sent = SentDrafts({ receipts.toSet() }, { receipts.clear(); receipts += it })
+    private var receipts = ""
+    private val sent = SentDrafts({ receipts }, { receipts = it })
 
     private fun box() = CommentBox(scope, sent)
+
+    @Test
+    fun `the newest sent receipts are the ones kept`() {
+        val ids = (100..159).map { "id-$it" }
+        ids.forEach(sent::add)
+        assertEquals(ids.takeLast(50), ids.filter { it in sent })
+    }
+
+    @Test
+    fun `a failed comment is put back before words that merely contain it`() {
+        val failed = SavedComment("c", "ok")
+        val cases = mapOf(
+            "" to "ok",
+            "ok" to "ok",
+            "ok\n\nand more" to "ok\n\nand more",
+            "ok, thanks, will look" to "ok\n\nok, thanks, will look",
+            "looks ok" to "ok\n\nlooks ok",
+        )
+        cases.forEach { (there, expected) ->
+            val box = box().apply { editor.load(there) }
+            box.putBack(failed)
+            assertEquals("box held '$there'", expected, box.editor.markdown)
+        }
+    }
 
     private fun filled() = box().apply {
         editor.load(TEXT)

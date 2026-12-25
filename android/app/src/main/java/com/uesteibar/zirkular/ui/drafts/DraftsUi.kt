@@ -12,7 +12,7 @@ import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
 import kotlinx.coroutines.CoroutineScope
 
 private const val SENT_PREFS = "sent_drafts"
-private const val SENT_IDS = "ids"
+private const val SENT_IDS = "sent"
 
 @Composable
 fun rememberSentDrafts(): SentDrafts {
@@ -20,8 +20,8 @@ fun rememberSentDrafts(): SentDrafts {
     return remember(context) {
         val prefs = context.getSharedPreferences(SENT_PREFS, Context.MODE_PRIVATE)
         SentDrafts(
-            read = { prefs.getStringSet(SENT_IDS, emptySet()).orEmpty() },
-            write = { prefs.edit().putStringSet(SENT_IDS, it).apply() },
+            read = { prefs.getString(SENT_IDS, null).orEmpty() },
+            write = { prefs.edit().putString(SENT_IDS, it).apply() },
         )
     }
 }
