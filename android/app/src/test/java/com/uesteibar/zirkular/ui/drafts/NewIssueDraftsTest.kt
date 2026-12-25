@@ -248,6 +248,20 @@ class NewIssueDraftsTest {
     }
 
     @Test
+    fun `closing while a create is on its way deletes none of its files, however often`() {
+        val attached = PendingFile("a_2f", inline = false)
+        val form = typed().apply {
+            editor.uploaded[attached.id] = IssueFile(attached.id, "", null, "plan.pdf", 3, "application/pdf", "sha", "ada", 1)
+            pending += attached
+        }
+        form.sending(REPLICA, REPLICA)
+        assertEquals(emptyList<String>(), form.close())
+        val again = open()
+        assertEquals(listOf(SHOT.id, attached.id), again.pending.map { it.id })
+        assertEquals(emptyList<String>(), again.close())
+    }
+
+    @Test
     fun `discard empties the sheet and the disk, and Undo brings it all back`() {
         typed()
         val form = open()
