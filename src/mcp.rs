@@ -17,7 +17,7 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, ErrorData,
+    CallToolRequestParams, CallToolResponse, CallToolResult, DiscoverResult, ErrorCode, ErrorData,
     GetSkillRequestParams, GetSkillResult, Implementation, InitializeRequestParams,
     InitializeResult, ListResourcesResult, ListSkillsResult, ListToolsResult,
     PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
@@ -1551,12 +1551,21 @@ impl ServerHandler for Zirkular {
     ) -> Result<InitializeResult, ErrorData> {
         context.peer.set_peer_info(request.clone());
         let mut info = self.negotiate_initialize(&request)?;
-        let (caller, filter) = self.scope(&context).await?;
-        let visible = Self::visible_tools(caller, &filter);
-        info.instructions = Some(instructions::for_tools(
-            visible.iter().map(|t| t.name.as_ref()),
-        ));
+        info.instructions = Some(self.instructions(&context).await?);
         Ok(info)
+    }
+
+    /// Some clients (Claude Code) open with `server/discover` and never call `initialize`.
+    async fn discover(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, ErrorData> {
+        let mut info = self.get_info();
+        info.instructions = Some(self.instructions(&context).await?);
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            info,
+        ))
     }
 
     async fn list_resources(
@@ -1654,6 +1663,15 @@ impl Zirkular {
                 Some(json!({"code": UNAUTHENTICATED})),
             )),
         }
+    }
+
+    /// The instructions for this caller on this connection.
+    async fn instructions(&self, ctx: &RequestContext<RoleServer>) -> Result<String, ErrorData> {
+        let (caller, filter) = self.scope(ctx).await?;
+        let visible = Self::visible_tools(caller, &filter);
+        Ok(instructions::for_tools(
+            visible.iter().map(|t| t.name.as_ref()),
+        ))
     }
 
     fn visible_tools(caller: Caller, filter: &Filter) -> Vec<Tool> {

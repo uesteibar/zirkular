@@ -300,6 +300,55 @@ async fn catalogue(server: &Server, path: &str, who: &Credential) -> (Vec<Value>
     (listed["tools"].as_array().unwrap().clone(), instructions)
 }
 
+/// The instructions `server/discover` gives at `path`: how Claude Code opens a connection.
+async fn discovered(server: &Server, path: &str, who: &Credential) -> Value {
+    const VERSION: &str = "2026-07-28";
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::HOST, "zirkular.test")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", VERSION)
+        .header("mcp-method", "server/discover");
+    if let Credential::Bearer(token) = who {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": VERSION,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let body =
+        json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}});
+    let res = router_with(server.state.clone())
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(json.get("error").is_none(), "{json}");
+    json["result"]["instructions"].clone()
+}
+
+#[tokio::test]
+async fn discover_carries_the_same_instructions_as_initialize() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    for (path, who) in [
+        ("/mcp", &forge),
+        ("/mcp", &Credential::None),
+        ("/mcp?toolsets=issues&read_only=true", &forge),
+    ] {
+        let (_, instructions) = catalogue(&server, path, who).await;
+        assert_eq!(
+            discovered(&server, path, who).await,
+            json!(instructions),
+            "{path}"
+        );
+    }
+}
+
 fn names(tools: &[Value]) -> Vec<&str> {
     let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
