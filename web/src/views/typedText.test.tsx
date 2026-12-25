@@ -249,14 +249,14 @@ describe('a decision answer that fails to send', () => {
       if (type === 'input') watching.delete(listener)
       remove(type, listener, options)
     })
-    vi.spyOn(api, 'answer').mockResolvedValue(undefined as never)
+    vi.spyOn(api, 'answer').mockResolvedValue({ events: [] })
     await mount(<Asking />)
     await answer()
     expect(watching.size).toBe(0)
   })
 
   it('is forgotten once the server has taken it', async () => {
-    vi.spyOn(api, 'answer').mockResolvedValue(undefined as never)
+    vi.spyOn(api, 'answer').mockResolvedValue({ events: [] })
     await mount(<Asking />)
     await answer()
     await unmount()
