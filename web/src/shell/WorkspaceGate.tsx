@@ -15,6 +15,9 @@ import { EmptyPanels, Shell } from './Shell'
 import { useWaitingFeed } from './waiting'
 import { NewWorkspaceDialog } from './WorkspaceDialogs'
 import { closeWorkspace, lastWorkspace, openWorkspace, slugNow, useWorkspaces } from './workspaces'
+import { dismissCloseAsk } from '../replica/linkActions'
+import { dismissWaitingAsk } from '../replica/waiting'
+import { useEpicUi } from './epics'
 
 /** Opens the workspace that the address names. An address without one, or with an old slug, goes where it leads now. */
 export function WorkspaceGate() {
@@ -52,6 +55,10 @@ export function leave() {
   useReply.getState().cancel()
   useUploads.setState({ items: [], held: {}, pending: {} })
   useUi.setState({ connect: false, invite: false, renaming: null, flash: null, newWorkspace: false, transfer: null })
+  // A prompt or popover that holds a write names an issue by key, which the next workspace may use too.
+  dismissCloseAsk()
+  dismissWaitingAsk()
+  useEpicUi.setState({ creating: null, deleting: null, editing: null })
   stopReplica()
   closeWorkspace()
 }
