@@ -409,7 +409,12 @@ async fn a_signed_in_caller_sees_every_tool_and_only_an_agent_the_one_to_connect
         }
         assert!(instructions.contains("in_progress"));
         // The one working rule kept here: without it a small model leaves results nobody is told about.
-        assert!(instructions.contains("reaches nobody"));
+        // Claude Code 2.1.358 shows the model no more than the first 4096 characters.
+        assert!(instructions
+            .chars()
+            .take(4096)
+            .collect::<String>()
+            .contains("reaches nobody"));
         // A client may cut long instructions short, so where the skill is comes first.
         let first = instructions.lines().next().unwrap();
         assert!(

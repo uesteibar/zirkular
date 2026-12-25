@@ -31,6 +31,10 @@ Codes: `unauthenticated`, `human_only`, `forbidden`, `not_found`, `invalid` (als
 
 const GUIDE: [Line; 29] = [
     line(
+        &["ask_human", "move_issue"],
+        "An issue never stops on a person without a request: to have a result checked, `ask_human` with an `approval` block, then `move_issue` to `in_review`. A comment or a status move alone reaches nobody.",
+    ),
+    line(
         &["get_workspace"],
         "Start with `get_workspace`: `me` is your member id (others mention you as `@{me}`), and `workspaces` are the ones you are in. A workspace keeps its own projects, members and labels, and nobody outside it sees any of them. In one workspace, `get_workspace` shows all of it; in more, pass `workspace` (its `slug`) to see that one. Add `project` to get its epics.",
     ),
@@ -114,10 +118,6 @@ Mention a member with `@{member_id}`; the braces are part of the syntax, and the
 Nothing leaves `waiting` by itself when the blocker closes, and a waiting issue is not ready to start. \
 `before` or `after` (an issue key) sets the order inside a status. Ordering keys are internal and left out. \
 An issue assigned to an agent changes status only by that agent; anyone else can only move it to `backlog`, or from `backlog` to `todo` (error `owned`).",
-    ),
-    line(
-        &["ask_human", "move_issue"],
-        "An issue never stops on a person without a request: to have a result checked, `ask_human` with an `approval` block, then `move_issue` to `in_review`. A comment or a status move alone reaches nobody.",
     ),
     line(
         &["upload_file", "add_comment"],
