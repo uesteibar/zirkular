@@ -1,14 +1,14 @@
 import { EditorContent } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { markdownOf, useRichEditor } from '../editor/useRichEditor'
+import { markdownOf, setMarkdown, useRichEditor } from '../editor/useRichEditor'
 import { assignablePeople } from '../replica/agentAccess'
 import { personalProject, projectsPersonalFirst } from '../replica/personal'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { createIssue } from '../replica/actions'
 import { createRecurrence } from '../replica/recurrenceActions'
 import { api } from '../api'
-import { pendingOf, uploadPending, useUploads } from '../replica/fileActions'
+import { pendingOf, restorePending, uploadPending, useUploads } from '../replica/fileActions'
 import { sortPending } from '../replica/files'
 import { COMPLEXITY_LABEL, sortedProjects, STATUS_LABEL } from '../replica/select'
 import { useReplica } from '../replica/store'
@@ -27,6 +27,7 @@ import { dayTitle } from '../views/daily/days'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
 import { GoneFiles } from '../views/GoneFiles'
+import { endUndiscard, showsNewIssue } from '../views/unsent'
 import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
 import { defaultAssignee, firstDay, keptPicks, recurrenceOf, type Picks } from './newIssue'
 import { NewIssueFiles } from './NewIssueFiles'
@@ -161,6 +162,9 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
     if (left()) return false
     setBusy(true)
     const d = now.current
+    // Only now does a create go out: the Waiting prompt before it is none.
+    endUndiscard()
+    kept.creating({ kind: d.repeat ? 'recurrence' : 'issue', project: d.project, title: typed })
     const description = editorNow.current ? markdownOf(editorNow.current) : ''
     const waiting = pendingOf(scope)
     // A create the server refused may name a file that expired.
@@ -171,7 +175,7 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
     // The issue takes the pictures the text still shows and the files attached; the rest were taken back.
     if (d.repeat) {
       const fields = { title: typed, description, assignee: d.assignee, epic: d.epic, complexity: d.complexity, labels: d.labels }
-      const made = await createRecurrence(d.project, recurrenceOf(d.repeat, fields))
+      const made = await createRecurrence(d.project, recurrenceOf(d.repeat, fields), undefined, kept.refused)
       if (made) kept.made(waiting, [])
       if (left()) return !!made
       if (!made) {
@@ -196,7 +200,7 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
       labels: d.labels,
       ...(d.due ? dueWrite(d.due, false) : {}),
       ...(link.length ? { files: link } : {}),
-    })
+    }, undefined, kept.refused)
     if (!key) {
       if (!left()) failed()
       return false
@@ -228,9 +232,8 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
   }, [])
 
   const set = (patch: Partial<Picks>) => setDraft((d) => ({ ...d, ...patch }))
-  /** Start clean: the draft and its files go, and the dialog is as it opens with none. */
-  const discard = () => {
-    kept.discard()
+  /** The dialog as it opens with no draft. */
+  const clear = () => {
     setOld(false)
     setText('')
     editorNow.current?.commands.clearContent(true)
@@ -239,6 +242,39 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
     setDraft(fresh())
     title.current?.focus()
   }
+  /** Start clean: the draft goes, with an Undo. */
+  const discard = () => {
+    kept.discard({ ...now.current, title: text, description, extraLabels: extraLabels.current })
+    clear()
+  }
+
+  // The issue of the create this draft was sent with showed up, and nothing here was changed.
+  useEffect(() => {
+    if (!kept.arrived) return
+    const what = now.current.repeat ? 'This recurring issue' : kept.arrived
+    kept.alreadyMade()
+    clear()
+    showToast(`${what} was already created`)
+  }, [kept.arrived]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Undo of a discard, while this dialog is open: what was written since stays with it.
+  const takeIn = useRef<Parameters<typeof showsNewIssue>[0]>(null!)
+  takeIn.current = (back, together) => {
+    const editor = editorNow.current!
+    const since = { ...now.current, title: text, description: markdownOf(editor), extraLabels: extraLabels.current, files: pendingOf(scope) }
+    const all = together(back, since)
+    restorePending(scope, all.files)
+    extraLabels.current = all.extraLabels
+    setText(all.title)
+    setMarkdown(editor, all.description)
+    setDescription(all.description)
+    setDraft(keptPicks(all, fresh(), {}, view))
+    setOld(true)
+  }
+  const ready = !!editor && !busy
+  useEffect(() => {
+    if (ready) return showsNewIssue((back, together) => takeIn.current(back, together))
+  }, [ready])
   const openRepeatPicker = (anchor: Element) =>
     openRepeat(anchor, { kind: 'draft', value: now.current.repeat, onChoose: (repeat) => set({ repeat }) })
   const live = () => useReplica.getState().view

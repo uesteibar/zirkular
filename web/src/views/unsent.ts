@@ -2,7 +2,7 @@ import { api, ApiError, isUnreachable, OFFLINE_CLAUSE } from '../api'
 import { addComment } from '../replica/actions'
 import { holdFile, type PendingFile } from '../replica/fileActions'
 import { replicaWorkspace, useReplica } from '../replica/store'
-import type { Complexity, IssueFile, Status } from '../replica/types'
+import type { Complexity, IssueFile, Replica, Status } from '../replica/types'
 import { useSession } from '../session'
 import { goTo } from '../shell/navigator'
 import { pathIn } from '../shell/routes'
@@ -10,7 +10,7 @@ import { currentWorkspace } from '../shell/workspace'
 import { useWorkspaces } from '../shell/workspaces'
 import type { Due } from '../ui/dueDate'
 import type { RepeatDraft } from '../ui/RepeatPicker'
-import { showToast, showWayBack } from '../ui/toast'
+import { dismissToast, showToast, showWayBack, useToast } from '../ui/toast'
 import type { ReplyTarget } from './replyTarget'
 
 /** A file uploaded for a comment, and whether the text shows it (a picture pasted in) or a chip does. */
@@ -34,6 +34,9 @@ export type NewIssueDraft = {
   repeat: RepeatDraft | null
   files: PendingFile[]
 }
+
+/** A create that went out from a draft, and what of its title there was already: what shows up later is what it made. */
+export type Creating = { kind: 'issue' | 'recurrence'; project: string; title: string; had: string[] }
 
 /**
  * The drafts: what is being written and was not sent, one for each comment box and one for the New issue dialog, of each
@@ -101,19 +104,22 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 /** Where one box or dialog keeps its draft. Ask for it when the box opens: it stays with that member and workspace. */
 export type DraftSlot<T> = {
   key: string
-  read: () => T | undefined
+  read: () => (T & { creating?: Creating }) | undefined
   /** Keep what is on screen. Nothing worth keeping removes it. */
   write: (content: T) => void
+  /** Note on the stored draft that it is being created; nothing takes the note off. It holds while the words stay. */
+  creating: (what: Creating | undefined) => void
   /** Sent, created or discarded: gone, and no page writes it back. What is typed next is a new draft. */
   finish: () => void
   /** Whether what this box shows was sent, here or in another page. */
   sent: () => boolean
 }
 
-function slot<T>(what: string, worth: (content: T) => boolean): DraftSlot<T> {
+/** `words`: what of the content, once changed, makes it another thing than what was sent. */
+function slot<T>(what: string, worth: (content: T) => boolean, words: (content: T) => string = () => ''): DraftSlot<T> {
   const key = `${DRAFT_PREFIX}:${useSession.getState().member?.id}:${replicaWorkspace()}:${what}`
   const stillMine = sentBy()
-  const stored = () => load<T & { id: string }>(key)
+  const stored = () => load<T & { id: string; creating?: Creating }>(key)
   let id = stored()?.id ?? newId()
   const sent = () => sentIds().includes(id)
   return {
@@ -122,9 +128,17 @@ function slot<T>(what: string, worth: (content: T) => boolean): DraftSlot<T> {
     sent,
     write(content) {
       if (!stillMine() || sent()) return
-      if (worth(content)) setItem(key, JSON.stringify({ ...content, id }))
+      const was = stored()
+      if (worth(content)) {
+        const creating = was?.id === id && words(was) === words(content) ? was.creating : undefined
+        setItem(key, JSON.stringify({ ...content, id, creating }))
+      }
       // Another page may have started a draft of its own since: that one stays.
-      else if (stored()?.id === id) removeItem(key)
+      else if (was?.id === id) removeItem(key)
+    },
+    creating(what) {
+      const was = stored()
+      if (stillMine() && !sent() && was?.id === id) setItem(key, JSON.stringify({ ...was, creating: what }))
     },
     finish() {
       if (!stillMine()) return
@@ -140,7 +154,81 @@ export const commentDraft = (issueKey: string) =>
 
 /** Picked properties alone are not a draft: they would come back with no words to explain them. */
 export const newIssueDraft = () =>
-  slot<NewIssueDraft>(NEW_ISSUE, (d) => !!(d.title.trim() || d.description.trim() || d.files.some((f) => !f.inline)))
+  slot<NewIssueDraft>(NEW_ISSUE, worthKeeping, (d) => JSON.stringify([d.title, d.description, d.project, d.files.map((f) => f.id).sort()]))
+
+export const worthKeeping = (d: NewIssueDraft) => !!(d.title.trim() || d.description.trim() || d.files.some((f) => !f.inline))
+
+/** The issues, or recurrences, of this title in this project: their keys or ids, and who made each. */
+function titled(r: Replica, { kind, project, title }: Omit<Creating, 'had'>): { id: string; by: string }[] {
+  if (kind === 'issue') return Object.values(r.issues).flatMap((i) => (i.project_id === project && i.title === title ? [{ id: i.key, by: i.creator_id }] : []))
+  return Object.values(r.recurrences).flatMap((c) => (c.project_id === project && c.template.title === title ? [{ id: c.id, by: c.maker_id }] : []))
+}
+
+export const creatingNow = (r: Replica, what: Omit<Creating, 'had'>): Creating => ({ ...what, had: titled(r, what).map((t) => t.id) })
+
+/** What a create made, if it got there: one of mine of that title that was not there when it went out. */
+export function madeBy(r: Replica, me: string | undefined, sent: Creating): string | undefined {
+  return titled(r, sent).find((t) => t.by === me && !sent.had.includes(t.id))?.id
+}
+
+/**
+ * A discarded draft brought back over what was written since: none of it is lost. The discarded one leads, and the newer
+ * title, if both have one, and description go under its description.
+ */
+function broughtBack(old: NewIssueDraft, since: NewIssueDraft | undefined): NewIssueDraft {
+  if (!since || !worthKeeping(since)) return old
+  const title = old.title.trim() ? old.title : since.title
+  const more = [since.title.trim() === title.trim() ? '' : since.title.trim(), since.description === old.description ? '' : since.description]
+  const have = new Set(old.files.map((f) => f.id))
+  return {
+    ...old,
+    title,
+    description: [old.description, ...more].filter((s) => s.trim()).join('\n\n'),
+    extraLabels: [...new Set([...old.extraLabels, ...since.extraLabels])],
+    files: [...old.files, ...since.files.filter((f) => !have.has(f.id))],
+  }
+}
+
+/** The New issue dialog on screen: it takes in a discarded draft that is brought back. */
+let dialog: ((old: NewIssueDraft, together: typeof broughtBack) => void) | null = null
+
+export function showsNewIssue(takeIn: NonNullable<typeof dialog>): () => void {
+  dialog = takeIn
+  return () => {
+    if (dialog === takeIn) dialog = null
+  }
+}
+
+/** The discard that can still be undone: the files it keeps on the server, and its toast. */
+let offered: { files: PendingFile[]; toast?: number } | null = null
+
+/** "Draft discarded", with Undo. Its files are deleted once the toast is gone without it. */
+export function offerUndiscard(old: NewIssueDraft) {
+  const stillMine = sentBy()
+  const offer: NonNullable<typeof offered> = { files: old.files }
+  const undo = () => {
+    if (!stillMine()) return
+    offered = null
+    if (dialog) return dialog(old, broughtBack)
+    const slot = newIssueDraft()
+    slot.write(broughtBack(old, slot.read()))
+  }
+  const gone = () => {
+    if (!stillMine()) return
+    offered = null
+    const attached = useReplica.getState().view.files
+    for (const f of offer.files) if (!attached[f.id]) api.removeFile(f.id).catch(() => {})
+  }
+  showToast('Draft discarded', 'trash-2', undo, undefined, gone)
+  // Set after: showing it ends the offer before.
+  offered = offer
+  offer.toast = useToast.getState().toast?.id
+}
+
+/** A create makes the offer moot: an Undo while it is on its way would bring the draft into what is about to be sent. */
+export function endUndiscard() {
+  if (offered) dismissToast(offered.toast)
+}
 
 /** The files a comment draft holds are not the issue's to list, also before its box is on screen. */
 export function holdDrafted(issueKey: string) {
@@ -193,6 +281,9 @@ export function sentBy() {
 export function forgetUnsent() {
   session++
   for (const key of draftKeys()) removeItem(key)
+  // After the count moved: neither its Undo nor its end does anything now.
+  endUndiscard()
+  offered = null
 }
 
 /**
@@ -201,8 +292,9 @@ export function forgetUnsent() {
  */
 export function deleteDraftFiles() {
   const attached = useReplica.getState().view.files
-  for (const key of draftKeys()) {
-    for (const f of load<{ files?: (Held | PendingFile)[] }>(key)?.files ?? []) {
+  const drafted = draftKeys().map((key) => load<{ files?: (Held | PendingFile)[] }>(key)?.files ?? [])
+  for (const files of [...drafted, offered?.files ?? []]) {
+    for (const f of files) {
       const comment = 'file' in f
       const id = comment ? f.file.id : f.id
       if (comment ? attached[id]?.comment_id : attached[id]) continue

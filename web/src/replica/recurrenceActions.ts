@@ -1,4 +1,4 @@
-import { api, isUnreachable, type NewRecurrence, type RecurrencePatch, type RecurrencePreview } from '../api'
+import { api, ApiError, isUnreachable, type NewRecurrence, type RecurrencePatch, type RecurrencePreview } from '../api'
 import { useSession } from '../session'
 import { startAction, type Action } from '../shell/action'
 import { showToast } from '../ui/toast'
@@ -82,7 +82,7 @@ export function deleteRecurrence(id: string): Undoable | null {
  * Make a recurrence, or with `from_issue` make that issue its first copy. Resolves to it once the replica holds it,
  * so a page that opens on it finds it, or to `null` after a toast.
  */
-export async function createRecurrence(projectId: string, body: NewRecurrence, act: Action = startAction()): Promise<RecurrenceRead | null> {
+export async function createRecurrence(projectId: string, body: NewRecurrence, act: Action = startAction(), onRefused?: () => void): Promise<RecurrenceRead | null> {
   try {
     await ensureLabels(body.labels ?? [], act)
     const answer = await act.send(() => api.createRecurrence(projectId, body))
@@ -95,6 +95,7 @@ export async function createRecurrence(projectId: string, body: NewRecurrence, a
   } catch (e) {
     // From an issue nothing was typed, so there is no text to speak of.
     const typed = isUnreachable(e) && !body.from_issue
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500) onRefused?.()
     showToast(typed ? notCreated('the recurring issue', e, act) : e instanceof Error ? e.message : 'Could not make it repeat', 'x')
     return null
   }

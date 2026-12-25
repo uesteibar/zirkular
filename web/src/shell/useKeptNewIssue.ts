@@ -1,9 +1,10 @@
 import type { Editor } from '@tiptap/core'
 import { useEffect, useRef, useState } from 'react'
 import { takeOutFiles } from '../editor/fileUploads'
-import { discardPending, keepPending, pendingOf, releasePending, restorePending, type PendingFile } from '../replica/fileActions'
+import { cancelUploads, discardPending, keepPending, pendingOf, releasePending, restorePending, type PendingFile } from '../replica/fileActions'
 import { useReplica } from '../replica/store'
-import { goneAmong, newIssueDraft, type NewIssueDraft } from '../views/unsent'
+import { useSession } from '../session'
+import { creatingNow, goneAmong, madeBy, newIssueDraft, offerUndiscard, worthKeeping, type Creating, type NewIssueDraft } from '../views/unsent'
 import { workspaceLeft } from './workspace'
 
 /**
@@ -16,8 +17,10 @@ export function useKeptNewIssue(scope: string) {
   const [left] = useState(() => workspaceLeft())
   const [saved] = useState(() => {
     const draft = slot.read()
-    // An issue has one of its files: the create got there, and the page was gone before it heard.
-    if (!draft?.files.some((f) => useReplica.getState().view.files[f.id])) return draft
+    // The create got there, and the page was gone before it heard: an issue has one of its files, or one of its title is new.
+    const { view } = useReplica.getState()
+    const there = draft?.creating && madeBy(view, useSession.getState().member?.id, draft.creating)
+    if (!draft || (!there && !draft.files.some((f) => view.files[f.id]))) return draft
     slot.finish()
     return undefined
   })
@@ -25,6 +28,10 @@ export function useKeptNewIssue(scope: string) {
   /** What the dialog showed before anything was done in it: opening must not write over a newer draft. */
   const opened = useRef<string | null>(null)
   const changed = useRef(false)
+  // The create the draft opened with, not heard of yet: the replica may still be catching up.
+  const awaited = useRef(saved?.creating)
+  const me = useSession((s) => s.member?.id)
+  const arrived = useReplica((s) => (awaited.current && !changed.current ? madeBy(s.view, me, awaited.current) : undefined))
 
   useEffect(() => {
     restorePending(scope, saved?.files ?? [])
@@ -41,7 +48,8 @@ export function useKeptNewIssue(scope: string) {
   const keep = (content: Omit<NewIssueDraft, 'files'>) => {
     if (left()) return
     const shown = { ...content, files: pendingOf(scope) }
-    const said = JSON.stringify(shown)
+    // The preview of a repeat rule is read again at each opening: that is no change.
+    const said = JSON.stringify(shown, (k, v) => (k === 'preview' ? undefined : v))
     opened.current ??= said
     if (said === opened.current && !changed.current) return
     changed.current = true
@@ -62,20 +70,48 @@ export function useKeptNewIssue(scope: string) {
 
   /** The issue was made from `files`, using `used` of them: the draft is gone, and the others are deleted. */
   const made = (files: PendingFile[], used: string[]) => {
+    awaited.current = undefined
     slot.finish()
     // A dialog closed meanwhile let go of them.
     restorePending(scope, files)
     keepPending(scope, used)
   }
 
-  const discard = () => {
-    if (slot.sent()) releasePending(pendingOf(scope).map((f) => f.id))
-    discardPending(scope)
+  /** The dialog starts over: what it held is no longer its draft. */
+  const startOver = () => {
     slot.finish()
     opened.current = null
     changed.current = false
+    awaited.current = undefined
     setGone([])
   }
 
-  return { saved, gone, keep, dropGone, made, discard }
+  /** `shown` is what the dialog holds: it can be brought back until the toast is gone. */
+  const discard = (shown: Omit<NewIssueDraft, 'files'>) => {
+    const content = { ...shown, files: pendingOf(scope) }
+    // Sent from another page: its files are on the issue, and there is nothing to bring back.
+    const sent = slot.sent()
+    const offer = !sent && worthKeeping(content)
+    cancelUploads(scope)
+    if (sent || offer) releasePending(content.files.map((f) => f.id))
+    else discardPending(scope)
+    startOver()
+    if (offer) offerUndiscard(content)
+  }
+
+  /** The create the dialog opened with turned out to have made its issue: nothing of it is a draft any more. */
+  const alreadyMade = () => {
+    releasePending(pendingOf(scope).map((f) => f.id))
+    startOver()
+  }
+
+  /** A create goes out: noted on the draft, so a reload finds out whether it got there. */
+  const creating = (what: Omit<Creating, 'had'>) => {
+    awaited.current = undefined
+    slot.creating(creatingNow(useReplica.getState().view, what))
+  }
+  /** The server said no: whatever shows up later was not made by this. */
+  const refused = () => slot.creating(undefined)
+
+  return { saved, gone, arrived, keep, dropGone, made, discard, alreadyMade, creating, refused }
 }

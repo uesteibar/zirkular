@@ -12,8 +12,9 @@ import { useSession } from '../session'
 import { useMenu } from '../ui/menu'
 import { pickFiles } from '../ui/pickFiles'
 import { useUi } from '../ui/state'
-import { useToast } from '../ui/toast'
-import { forgetUnsent, newIssueDraft } from '../views/unsent'
+import { dismissToast, showToast, useToast } from '../ui/toast'
+import { ToastView } from '../ui/toast-view'
+import { deleteDraftFiles, forgetUnsent, newIssueDraft } from '../views/unsent'
 import { NewIssue } from './NewIssue'
 import { setCurrentWorkspace } from './workspace'
 
@@ -28,6 +29,9 @@ const events = [
 const plan: IssueFile = { id: 'a_1', issue_key: null as never, name: 'plan.pdf', size: 4, type: 'application/pdf', sha256: 'x', by: 'u1', at: 3_000 }
 
 let root: Root | null = null
+/** The toast lives beside the dialog, and stays when it closes. */
+let toasts: Root
+let toastHost: HTMLElement
 let host: HTMLElement
 /** Open the dialog from the page of a project, as its button does. */
 const open = async (project = 'p1', status?: Status) => {
@@ -93,11 +97,18 @@ beforeEach(() => {
   useToast.setState({ toast: null })
   forgetUnsent()
   setCurrentWorkspace('acme')
+  toastHost = document.body.appendChild(document.createElement('div'))
+  act(() => {
+    toasts = createRoot(toastHost)
+    toasts.render(<ToastView />)
+  })
   vi.spyOn(api, 'fileGone').mockResolvedValue(false)
   vi.spyOn(api, 'removeFile').mockResolvedValue(undefined)
 })
 afterEach(async () => {
   await unmount()
+  await act(async () => toasts.unmount())
+  toastHost.remove()
   vi.restoreAllMocks()
 })
 
@@ -203,7 +214,6 @@ describe('a new issue left half written', () => {
     expect(project()).toBe('Acme')
     expect(listsPlan()).toBe(false)
     expect(button('Discard draft')).toBeUndefined()
-    expect(api.removeFile).toHaveBeenCalledWith('a_1')
     expect(newIssueDraft().read()).toBeUndefined()
     await typeTitle('A clean start')
     expect(newIssueDraft().read()).toMatchObject({ title: 'A clean start', project: 'p1', files: [] })
@@ -262,5 +272,225 @@ describe('a new issue left half written', () => {
     create.mockResolvedValue(answer())
     await click('Create issue')
     expect(create).toHaveBeenLastCalledWith(expect.not.objectContaining({ files: expect.anything() }))
+  })
+})
+
+/** A create whose answer never comes: the page is reloaded first. */
+const silent = () => new Promise<never>(() => {})
+const reload = async () => {
+  await unmount()
+  useUi.setState({ newIssue: null })
+  useUploads.setState({ items: [], held: {}, pending: {} })
+}
+const made = (seq: number, key: string, title: string, actor = 'u1', project = 'p1') =>
+  act(async () => receiveEvents([{ ...event(seq, 'issue.created', { project_id: project, number: seq, epic_id: null, title, description: '', status: 'todo', assignee_id: null, labels: [], rank: 'V' }, key), actor }]))
+const writeReview = async () => {
+  await open()
+  await typeTitle('Weekly review')
+}
+const said = () => toastHost.textContent
+
+describe('a create that was on its way at a reload, with no files', () => {
+  it('is not offered again once the issue is there', async () => {
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await writeReview()
+    await click('Create issue')
+    await reload()
+    await made(4, 'ACM-4', 'Weekly review')
+    await open()
+    expect(titleIn().value).toBe('')
+    expect(newIssueDraft().read()).toBeUndefined()
+  })
+
+  it('keeps the draft when the issue of that title was there before, or is not mine, or is of another project', async () => {
+    await made(4, 'ACM-4', 'Weekly review')
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await writeReview()
+    await click('Create issue')
+    await reload()
+    await made(5, 'ACM-5', 'Weekly review', 'u2')
+    await made(6, 'OTH-6', 'Weekly review', 'u1', 'p2')
+    await open()
+    expect(titleIn().value).toBe('Weekly review')
+  })
+
+  it('is dropped under an open dialog, when the issue arrives late and nothing was changed', async () => {
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await writeReview()
+    await click('Create issue')
+    await reload()
+    await open()
+    expect(titleIn().value).toBe('Weekly review')
+    await made(4, 'ACM-4', 'Weekly review')
+    expect(titleIn().value).toBe('')
+    expect(said()).toContain('ACM-4 was already created')
+    expect(newIssueDraft().read()).toBeUndefined()
+  })
+
+  it('stays under a dialog that was changed', async () => {
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await writeReview()
+    await click('Create issue')
+    await reload()
+    await open()
+    await pick('complexity', 'deep')
+    await made(4, 'ACM-4', 'Weekly review')
+    expect(titleIn().value).toBe('Weekly review')
+    expect(chip('complexity')).toBe('Deep')
+  })
+
+  it('is not offered again when only the answer was lost', async () => {
+    vi.spyOn(api, 'createIssue').mockRejectedValue(new TypeError('Failed to fetch'))
+    await writeReview()
+    await click('Create issue')
+    await close()
+    await made(4, 'ACM-4', 'Weekly review')
+    await open()
+    expect(titleIn().value).toBe('')
+  })
+
+  it('keeps the draft of a create the server refused, whatever is made later', async () => {
+    vi.spyOn(api, 'createIssue').mockRejectedValue(new ApiError(422, 'invalid', 'no'))
+    await writeReview()
+    await click('Create issue')
+    await close()
+    await made(4, 'ACM-4', 'Weekly review')
+    await open()
+    expect(titleIn().value).toBe('Weekly review')
+  })
+
+  it('keeps what was written after the create went out', async () => {
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await writeReview()
+    await click('Create issue')
+    await describeIt('And one more thing')
+    await reload()
+    await made(4, 'ACM-4', 'Weekly review')
+    await open()
+    expect(editor().getText()).toBe('And one more thing')
+  })
+
+  it('says nothing of the sort when this dialog makes it on a second try', async () => {
+    const create = vi.spyOn(api, 'createIssue').mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await writeReview()
+    await click('Create issue')
+    await close()
+    await open()
+    create.mockResolvedValue({ events: [{ ...event(4, 'issue.created', { project_id: 'p1', number: 4, epic_id: null, title: 'Weekly review', description: '', status: 'todo', assignee_id: null, labels: [], rank: 'V' }, 'ACM-7') }], issue: { key: 'ACM-7' } } as never)
+    await click('Create issue')
+    expect(said()).toContain('ACM-7 created')
+    expect(said()).not.toContain('already')
+  })
+
+  it('does the same for a recurring issue', async () => {
+    const preview = { sentence: 'Every Monday', tz: 'UTC', next: [Date.UTC(2027, 2, 8, 12)] } as never
+    vi.spyOn(api, 'previewRecurrence').mockResolvedValue(preview)
+    vi.spyOn(api, 'createRecurrence').mockImplementation(silent)
+    newIssueDraft().write({ title: 'Weekly review', description: '', project: 'p1', epic: null, status: 'todo', assignee: null, complexity: null, labels: [], extraLabels: [], due: null, repeat: { text: 'every monday', tz: null, preview }, files: [] })
+    await open()
+    await click('Create recurring issue')
+    await reload()
+    const template = { title: 'Weekly review', description: '', labels: [], assignee_id: null, epic_id: null, complexity: null }
+    await act(async () => receiveEvents([event(4, 'recurrence.created', { id: 'r1', project_id: 'p1', text: 'every monday', rule: '', rule_kind: 'rrule', sentence: 'Every Monday', tz: 'UTC', starts_at: 0, template, paused: false, maker_id: 'u1', created_at: 4000, updated_at: 4000 })]))
+    await open()
+    expect(titleIn().value).toBe('')
+    expect(newIssueDraft().read()).toBeUndefined()
+  })
+})
+
+describe('a discarded draft', () => {
+  const discardOld = async () => {
+    await open('p2')
+    await typeTitle('Ship the draft')
+    await describeIt('Keep what was typed')
+    await pick('complexity', 'deep')
+    await attach()
+    await close()
+    await open('p2')
+    await click('Discard draft')
+  }
+  const undo = () => act(async () => [...toastHost.querySelectorAll('button')].find((b) => b.textContent?.trim().endsWith('Undo'))!.click())
+  const gone = () => act(async () => dismissToast())
+  const restored = () => {
+    expect(titleIn().value).toBe('Ship the draft')
+    expect(editor().getText()).toBe('Keep what was typed')
+    expect(chip('complexity')).toBe('Deep')
+    expect(listsPlan()).toBe(true)
+  }
+
+  it('comes back into the dialog with Undo', async () => {
+    await discardOld()
+    expect(said()).toContain('Draft discarded')
+    await undo()
+    restored()
+    expect(button('Discard draft')).toBeDefined()
+    expect(newIssueDraft().read()).toMatchObject({ title: 'Ship the draft', files: [{ id: 'a_1' }] })
+    await close()
+    expect(api.removeFile).not.toHaveBeenCalled()
+  })
+
+  it('is there for the next New issue when Undo is pressed after the dialog closed', async () => {
+    await discardOld()
+    await close()
+    expect(api.removeFile).not.toHaveBeenCalled()
+    await undo()
+    await open('p1')
+    restored()
+    expect(project()).toBe('Other')
+  })
+
+  it('keeps its files until the toast is gone without an Undo', async () => {
+    await discardOld()
+    await close()
+    expect(api.removeFile).not.toHaveBeenCalled()
+    await gone()
+    expect(api.removeFile).toHaveBeenCalledWith('a_1')
+  })
+
+  it('is over when another toast takes its place', async () => {
+    await discardOld()
+    await act(async () => showToast('Copied'))
+    expect(api.removeFile).toHaveBeenCalledWith('a_1')
+    expect(said()).not.toContain('Undo')
+  })
+
+  it('is no longer offered once a create goes out, which would take it along', async () => {
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await discardOld()
+    await typeTitle('A new thought')
+    await click('Create issue')
+    expect(useToast.getState().toast?.leaving ?? true).toBe(true)
+    expect(api.removeFile).toHaveBeenCalledWith('a_1')
+  })
+
+  it('does not take away what was typed since', async () => {
+    await discardOld()
+    await typeTitle('A new thought')
+    await describeIt('With its own words')
+    await undo()
+    expect(titleIn().value).toBe('Ship the draft')
+    expect(editor().getText({ blockSeparator: ' | ' })).toBe('Keep what was typed | A new thought | With its own words')
+    expect(listsPlan()).toBe(true)
+  })
+
+  it('does not take away what was typed since in a dialog that closed again', async () => {
+    await discardOld()
+    await typeTitle('A new thought')
+    await close()
+    await undo()
+    expect(newIssueDraft().read()).toMatchObject({ title: 'Ship the draft', description: 'Keep what was typed\n\nA new thought' })
+  })
+
+  it('never comes back after a sign-out, and its files go with the sign-out', async () => {
+    await discardOld()
+    await close()
+    await act(async () => deleteDraftFiles())
+    expect(api.removeFile).toHaveBeenCalledWith('a_1', { quiet401: true })
+    const press = useToast.getState().toast!.undo!
+    await act(async () => forgetUnsent())
+    await act(async () => press())
+    expect(newIssueDraft().read()).toBeUndefined()
+    expect(useToast.getState().toast?.leaving ?? true).toBe(true)
+    expect(api.removeFile).toHaveBeenCalledTimes(1)
   })
 })
