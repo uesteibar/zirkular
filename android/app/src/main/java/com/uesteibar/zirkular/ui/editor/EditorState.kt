@@ -79,18 +79,36 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
      * The Markdown the writer sees is [markdown], whatever came from outside; a change already shown is not loaded
      * again. With the caret in the text, it stays in the block at the same place.
      */
-    fun load(markdown: String) {
+    fun load(markdown: String) = load(markdown, fromEnd = false)
+
+    /**
+     * [load] for a text that ends in what the editor holds: the caret stays in what was typed, counted from the
+     * end. With nothing typed it goes to the end.
+     */
+    fun loadBefore(markdown: String) = load(markdown, fromEnd = true)
+
+    private fun load(markdown: String, fromEnd: Boolean) {
         if (markdown == lastMarkdown || markdown == doc.toMarkdown()) return
         lastMarkdown = markdown
         val had = focusedId
-        val at = indexOf(had)
+        val old = indexOf(had)
+        val typed = !isEmpty
+        val caret = had?.let(::caretOf)
+        val behind = doc.blocks.size - old
         val next = shown(EditorDoc.parse(markdown))
         // The block that takes the caret keeps the old one's id, and with it its field on screen.
-        val keep = if (had == null || at < 0) null else next.blocks.getOrNull(at)?.takeIf { it.typeable } ?: next.blocks.last()
+        val at = when {
+            !fromEnd -> old
+            typed -> (next.blocks.size - behind).coerceAtLeast(0)
+            else -> next.blocks.lastIndex
+        }
+        val keep = if (had == null || old < 0) null else next.blocks.getOrNull(at)?.takeIf { it.typeable } ?: next.blocks.last()
         doc = if (keep == null) next else next.copy(blocks = next.blocks.map { if (it === keep) it.copy(id = had!!) else it })
         syncFields()
         trigger = null
-        if (keep != null) focusRequest = FocusRequest(had!!, keep.text.length, ++nonce)
+        if (keep == null) return
+        val to = if (fromEnd && typed) caret!!.coerceAtMost(keep.text.length) else keep.text.length
+        focusRequest = FocusRequest(had!!, to, ++nonce)
     }
 
     private val EditorBlock.typeable: Boolean get() = kind != BlockKind.Rule && picture() == null
