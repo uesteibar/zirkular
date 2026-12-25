@@ -11,16 +11,28 @@ const isTextField = (target: EventTarget | null) => target instanceof Element &&
 
 /**
  * Whether the reader is in a text field. A field that the page focused as it loaded, the sign-in's email, brings no
- * keyboard up until it is touched: it was focused before this listens.
+ * keyboard up until the reader touches it or types in it, or leaves it and comes back. The browser fires `focusin` on
+ * it again each time the window gets the focus, so those do not count.
  */
 function useTyping() {
   const [typing, setTyping] = useState(false)
   useEffect(() => {
-    const enter = (e: Event) => isTextField(e.target) && setTyping(true)
-    const leave = () => setTyping(false)
-    const events = [['focusin', enter], ['pointerdown', (e: Event) => e.target === document.activeElement && enter(e)], ['focusout', leave]] as const
-    events.forEach(([type, on]) => document.addEventListener(type, on, true))
-    return () => events.forEach(([type, on]) => document.removeEventListener(type, on, true))
+    let pages: Element | null = document.activeElement
+    const type = (e: Event) => {
+      if (!isTextField(e.target)) return
+      pages = null
+      setTyping(true)
+    }
+    const enter = (e: Event) => e.target !== pages && type(e)
+    const touch = (e: Event) => e.target === document.activeElement && type(e)
+    const leave = (e: Event) => {
+      setTyping(false)
+      // A window that loses the focus leaves the field the active element.
+      if (e.target !== document.activeElement) pages = null
+    }
+    const events = [['focusin', enter], ['pointerdown', touch], ['input', type], ['focusout', leave]] as const
+    events.forEach(([name, on]) => document.addEventListener(name, on, true))
+    return () => events.forEach(([name, on]) => document.removeEventListener(name, on, true))
   }, [])
   return typing
 }

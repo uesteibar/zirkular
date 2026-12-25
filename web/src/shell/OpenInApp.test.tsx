@@ -78,6 +78,32 @@ describe('the Open in app pill', () => {
     expect(link()).not.toBeNull()
   })
 
+  /** What a browser fires when the window loses the focus and gets it back: the field stays the active element. */
+  const awayAndBack = (field: HTMLElement) =>
+    act(() => {
+      field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      field.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    })
+
+  it('stays over the field the page focused, however often the window gets the focus back', () => {
+    awayAndBack(at('input[type="email"]'))
+    awayAndBack(at('input[type="email"]'))
+    expect(link()).not.toBeNull()
+  })
+
+  it('hides once the reader types in that field, also after the window was away', () => {
+    act(() => void at('input[type="email"]').dispatchEvent(new Event('input', { bubbles: true })))
+    expect(link()).toBeNull()
+    awayAndBack(at('input[type="email"]'))
+    expect(link()).toBeNull()
+  })
+
+  it.each(['[contenteditable]', 'input[type="checkbox"]', null])('hides when the reader comes back to that field after leaving it for %s', (other) => {
+    act(() => (other ? at(other).focus() : at('input[type="email"]').blur()))
+    act(() => at('input[type="email"]').focus())
+    expect(link()).toBeNull()
+  })
+
   it('hides while an editor has the focus, not a checkbox', () => {
     act(() => at('input[type="checkbox"]').focus())
     expect(link()).not.toBeNull()
