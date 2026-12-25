@@ -1315,8 +1315,8 @@ async fn closing_an_issue_releases_its_claim_and_tells_the_involved_members() {
         .iter()
         .map(|e| e["kind"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(kinds, ["issue.updated", "issue.released"]);
-    assert_eq!(body["events"][1]["payload"]["reason"], "done");
+    assert_eq!(kinds, ["issue.updated", "issue.ranked", "issue.released"]);
+    assert_eq!(body["events"][2]["payload"]["reason"], "done");
 
     // The creator hears about both, because it did not cause them.
     let (_, feed) = tenex.get("/api/me/events").await;
