@@ -66,6 +66,7 @@ describe('the menu of a shared project', () => {
     expect(send).toHaveBeenCalledWith('p1', { remove: ['a1'] })
     expect(menu().selected()).toEqual(['a2'])
     pickRow(ALL_AGENTS_ROW)
+    await vi.advanceTimersByTimeAsync(0)
     expect(send).toHaveBeenLastCalledWith('p1', { agent_access: 'all' })
   })
 })
