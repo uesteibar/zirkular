@@ -8,7 +8,7 @@ import { standingHandler } from './standing'
 import { COMPLEXITY_LABEL, projectIssues } from './select'
 import { planMove, type Drop } from './move'
 import { askWaitingNote, entersWaiting } from './waiting'
-import { KIND, type IssueSlice } from './reducer'
+import { KIND, labelsAfter, type IssueSlice } from './reducer'
 import { lockOwner, mayMoveTo, ownedMessage } from './ownership'
 import type { AgentAccess, AnswerDraft, Complexity, Issue, Replica, Status } from './types'
 import { ASKER_GONE, agentAccess, agentPickMessage, lostWork as lostWorkOf, planAgentPick } from './agentAccess'
@@ -37,7 +37,10 @@ function delta(issue: Issue, p: IssuePatch, dueAt: number | null = null) {
     d.due_at = { from: issue.due_at ?? null, to: dueAt }
   }
   if (p.complexity !== undefined) d.complexity = { from: issue.complexity, to: p.complexity }
-  if (p.labels !== undefined) d.labels = { from: issue.labels, to: p.labels }
+  if (p.add_labels || p.remove_labels) {
+    const change = { add: p.add_labels, remove: p.remove_labels }
+    d.labels = { from: issue.labels, to: labelsAfter(issue.labels, change), ...change }
+  }
   if (p.pull_requests) {
     const to = changePullRequests(issue.pull_requests, p.pull_requests.add ?? [], p.pull_requests.remove ?? [])
     if (to) d.pull_requests = { from: issue.pull_requests, to }
@@ -132,8 +135,7 @@ export const setStatus = (key: string, status: Status) => updateIssue(key, { sta
 export function toggleLabel(key: string, label: string) {
   const issue = view().issues[key]
   if (!issue) return
-  const labels = issue.labels.includes(label) ? issue.labels.filter((l) => l !== label) : [...issue.labels, label]
-  return updateIssue(key, { labels })
+  return updateIssue(key, issue.labels.includes(label) ? { remove_labels: [label] } : { add_labels: [label] })
 }
 
 /** A label must exist before an issue can carry it. */
@@ -147,7 +149,7 @@ export async function createLabelAndAdd(key: string, name: string) {
       return
     }
   }
-  return toggleLabel(key, name)
+  return updateIssue(key, { add_labels: [name] })
 }
 
 let localComment = 0

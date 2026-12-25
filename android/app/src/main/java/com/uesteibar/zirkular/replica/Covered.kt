@@ -54,10 +54,10 @@ private fun left(local: LogEvent, real: List<LogEvent>, used: Used): LogEvent? {
     // `due_at` is worked out from the other due fields, by each side on its own.
     val fields = a.keys - DUE_AT
     val missing = fields.filter { field ->
-        val to = canonical((a[field] as? JsonObject)?.get("to"))
+        val mine = a[field] as? JsonObject
         val match = real.firstOrNull { e ->
             val change = e.fields[field] as? JsonObject
-            (e.seq to field) !in used && change != null && canonical(change["to"]) == to
+            (e.seq to field) !in used && change != null && wrote(mine, change)
         }
         if (match != null) used.add(match.seq to field)
         match == null
@@ -67,6 +67,17 @@ private fun left(local: LogEvent, real: List<LogEvent>, used: Used): LogEvent? {
         missing.isEmpty() -> null
         else -> local.copy(payload = JsonObject(a.filterKeys { it == DUE_AT || it in missing }))
     }
+}
+
+/** Whether the change [real] made is the one [mine] asks for: the same value, or the labels it adds and removes. */
+private fun wrote(mine: JsonObject?, real: JsonObject): Boolean {
+    val add = mine?.texts("add")
+    val remove = mine?.texts("remove")
+    if (add == null && remove == null) return canonical(mine?.get("to")) == canonical(real["to"])
+    val from = real.texts("from").orEmpty()
+    val to = real.texts("to").orEmpty()
+    return add.orEmpty().all { to.hasLabel(it) && !from.hasLabel(it) } &&
+        remove.orEmpty().all { from.hasLabel(it) && !to.hasLabel(it) }
 }
 
 /** As the server stores a value: text trimmed, and a list by what it holds. */

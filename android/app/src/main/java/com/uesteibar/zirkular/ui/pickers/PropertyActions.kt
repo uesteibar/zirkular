@@ -90,16 +90,22 @@ class PropertyActions(
         }
     }
 
-    fun setLabels(key: String, labels: List<String>) {
-        send({ writes.updateIssue(key, IssuePatch(labels = labels)) })
+    fun toggleLabel(key: String, label: String) {
+        val labels = issue(key)?.labels ?: return
+        if (label !in labels) return addLabel(key, label)
+        send({ writes.updateIssue(key, IssuePatch(removeLabels = listOf(label))) })
+    }
+
+    private fun addLabel(key: String, label: String) {
+        send({ writes.updateIssue(key, IssuePatch(addLabels = listOf(label))) })
     }
 
     /** A label that does not exist yet is created first; one that already does (a 409) is as good as made. */
-    fun createLabelAndAdd(key: String, current: List<String>, name: String) {
+    fun createLabelAndAdd(key: String, name: String) {
         scope.launch {
             when (val made = writes.createLabel(name)) {
-                is WriteResult.Ok -> setLabels(key, toggled(current, name))
-                is WriteResult.Refused -> if (made.code == LABEL_EXISTS) setLabels(key, toggled(current, name)) else toasts.show(made.message)
+                is WriteResult.Ok -> addLabel(key, name)
+                is WriteResult.Refused -> if (made.code == LABEL_EXISTS) addLabel(key, name) else toasts.show(made.message)
             }
         }
     }

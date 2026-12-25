@@ -2,7 +2,7 @@
  * The log can deliver a write's event before the write's own answer arrives. Until then the replica holds the real
  * event and the local copy of it, so here the local one is left out: each real event retires at most one local one.
  */
-import { KIND, LOCAL_SEQ } from './reducer'
+import { hasLabel, KIND, LOCAL_SEQ, type LabelChange } from './reducer'
 import type { LogEvent, Replica } from './types'
 
 export type Overlay = {
@@ -53,8 +53,7 @@ function left(local: LogEvent, real: LogEvent[], used: Set<string>): LogEvent[] 
   // `due_at` is worked out from the other due fields, by each side on its own.
   const fields = Object.keys(local.payload).filter((f) => f !== 'due_at')
   const missing = fields.filter((field) => {
-    const to = canonical(local.payload[field].to)
-    const match = real.find((e) => !used.has(`${e.seq}:${field}`) && e.payload[field] && canonical(e.payload[field].to) === to)
+    const match = real.find((e) => !used.has(`${e.seq}:${field}`) && e.payload[field] && wrote(local.payload[field], e.payload[field]))
     if (match) used.add(`${match.seq}:${field}`)
     return !match
   })
@@ -62,6 +61,15 @@ function left(local: LogEvent, real: LogEvent[], used: Set<string>): LogEvent[] 
   if (!missing.length) return []
   const kept = Object.entries(local.payload).filter(([f]) => f === 'due_at' || missing.includes(f))
   return [{ ...local, payload: Object.fromEntries(kept) }]
+}
+
+/** Whether the change `real` made is the one `mine` asks for: the same value, or the labels it adds and removes. */
+function wrote(mine: { to: unknown } | LabelChange, real: { to: unknown } | LabelChange): boolean {
+  const { add, remove } = mine as Partial<LabelChange>
+  if (!add && !remove) return canonical(mine.to) === canonical(real.to)
+  const { from, to } = real as LabelChange
+  const gained = (add ?? []).every((n) => hasLabel(to, n) && !hasLabel(from, n))
+  return gained && (remove ?? []).every((n) => hasLabel(from, n) && !hasLabel(to, n))
 }
 
 /** As the server stores a value: text trimmed, and a list by what it holds. */

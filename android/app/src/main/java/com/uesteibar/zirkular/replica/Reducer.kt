@@ -487,6 +487,20 @@ private fun onFile(s: Replica, e: LogEvent): Replica {
     return withHistory(s.copy(files = files), key, e)
 }
 
+/** As the server matches label names. */
+internal fun List<String>.hasLabel(name: String) = any { it.equals(name, ignoreCase = true) }
+
+/**
+ * The labels after an `issue.updated`. The server's change says the whole set, `from` and `to`. A local one also names
+ * what it adds and removes: that goes on whatever the issue has by then, so nobody else's label drops off the screen.
+ */
+internal fun labelsAfter(labels: List<String>, change: JsonObject): List<String> {
+    val add = change.texts("add")
+    val remove = change.texts("remove")
+    if (add == null && remove == null) return change.texts(TO).orEmpty()
+    return (labels + add.orEmpty().filterNot(labels::hasLabel)).filterNot { remove.orEmpty().hasLabel(it) }
+}
+
 /** Events that belong to an issue's history and move its `updated_at`. */
 private fun onIssue(s: Replica, e: LogEvent): Replica {
     val issue = s.issues[e.issueKey] ?: return s
@@ -532,7 +546,7 @@ private fun onIssue(s: Replica, e: LogEvent): Replica {
             p.obj("due_tz")?.let { next = next.copy(dueTz = it.text(TO)) }
             p.obj("due_at")?.let { next = next.copy(dueAt = it.long(TO)) }
             p.obj("complexity")?.let { next = next.copy(complexity = it.text(TO)) }
-            p.obj("labels")?.let { next = next.copy(labels = it.texts(TO).orEmpty()) }
+            p.obj("labels")?.let { next = next.copy(labels = labelsAfter(next.labels, it)) }
             p.obj("pull_requests")?.let { next = next.copy(pullRequests = it.texts(TO).orEmpty()) }
         }
         Kind.ISSUE_PAUSED -> next = next.copy(pausedBy = e.actor, pausedAt = e.at)
@@ -609,7 +623,7 @@ private fun JsonObject.long(name: String): Long? = (this[name] as? JsonPrimitive
 
 private fun JsonObject.bool(name: String): Boolean? = (this[name] as? JsonPrimitive)?.booleanOrNull
 
-private fun JsonObject.texts(name: String): List<String>? =
+internal fun JsonObject.texts(name: String): List<String>? =
     (this[name] as? JsonArray)?.mapNotNull { item -> (item as? JsonPrimitive)?.takeIf { it.isString }?.content }
 
 private fun JsonObject.need(name: String): String = requireNotNull(text(name)) { "event without $name" }

@@ -771,13 +771,22 @@ class ReplicaWrites(
         patch.epicId?.takeIf { it.value != issue.epicId }?.let { put("epic", change(issue.epicId, it.value)) }
         dueDelta(issue, patch)
         patch.complexity?.takeIf { it.value != issue.complexity }?.let { put("complexity", change(issue.complexity, it.value)) }
-        patch.labels?.takeIf { it != issue.labels }?.let {
-            put("labels", changeList(issue.labels, it))
-        }
+        labelDelta(issue, patch)
         patch.pullRequests?.let { pr ->
             val next = (issue.pullRequests.filterNot { it in pr.remove } + pr.add.filterNot { it in issue.pullRequests })
             if (next != issue.pullRequests) put("pull_requests", changeList(issue.pullRequests, next))
         }
+    }
+
+    /** `from` and `to` for the activity line, and what is added and removed for whatever the issue has by then. */
+    private fun JsonObjectBuilder.labelDelta(issue: Issue, patch: IssuePatch) {
+        if (patch.addLabels == null && patch.removeLabels == null) return
+        val change = buildJsonObject {
+            patch.addLabels?.let { put("add", JsonArray(it.map(::JsonPrimitive))) }
+            patch.removeLabels?.let { put("remove", JsonArray(it.map(::JsonPrimitive))) }
+        }
+        val next = labelsAfter(issue.labels, change)
+        if (next != issue.labels) put("labels", JsonObject(changeList(issue.labels, next) + change))
     }
 
     /** The due date as the server will have it after [patch]: a time goes with its day, and its moment follows both. */

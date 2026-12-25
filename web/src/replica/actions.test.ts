@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
-import { addComment, removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setProjectIcon, setDueDate, updateIssue } from './actions'
+import { addComment, removePicture, setPicture, answerRequest, createEpic, reopenRequest, setEpicArchived, deleteEpic, deleteIssue, deleteProject, describeEpic, moveIssue, pickAllowedAgent, renameEpic, renameProject, setComplexity, setProjectIcon, setDueDate, updateIssue, toggleLabel } from './actions'
 import { applyEvents } from './reducer'
 import { receiveEvents, settledRequest, useReplica } from './store'
 import { EMPTY_REPLICA, type LogEvent } from './types'
@@ -719,5 +719,55 @@ describe('addComment', () => {
     expect(send).toHaveBeenCalledWith('ZIR-1', 'Just a note', [])
     const [shown] = useReplica.getState().view.history['ZIR-1']!.filter((e) => e.kind === 'comment.created')
     expect(shown!.payload).not.toHaveProperty('reply_to')
+  })
+})
+
+describe('label writes', () => {
+  const logged = (seq: number, actor: string, from: string[], to: string[]): LogEvent => ({ seq, at: seq * 1_000, actor, kind: 'issue.updated', issue_key: 'ZIR-1', payload: { labels: { from, to } } })
+  const shown = () => useReplica.getState().view.issues['ZIR-1']!.labels
+  const changes = () => (useReplica.getState().view.history['ZIR-1'] ?? []).filter((e) => e.kind === 'issue.updated').length
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    const base = applyEvents(EMPTY_REPLICA, [created, logged(2, 'u1', [], ['docs'])])
+    useReplica.setState({ base, view: base, held: [], overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  /** A patch whose answer waits for the test. */
+  function patch() {
+    let answer!: (events: LogEvent[]) => void
+    const sent = vi.spyOn(api, 'updateIssue').mockImplementation(() => new Promise((resolve) => (answer = (events) => resolve({ events }))))
+    return { sent, answer: (...events: LogEvent[]) => answer(events) }
+  }
+
+  it('sends only the label that changed', async () => {
+    const write = patch()
+    void toggleLabel('ZIR-1', 'red')
+    expect(write.sent).toHaveBeenLastCalledWith('ZIR-1', { add_labels: ['red'] })
+    void toggleLabel('ZIR-1', 'docs')
+    expect(write.sent).toHaveBeenLastCalledWith('ZIR-1', { remove_labels: ['docs'] })
+  })
+
+  it('keeps the label someone else added while the write is on its way, and shows the write once', async () => {
+    const write = patch()
+    const done = toggleLabel('ZIR-1', 'red')
+    expect(shown()).toEqual(['docs', 'red'])
+    receiveEvents([logged(3, 'u2', ['docs'], ['blue', 'docs'])])
+    expect(shown()).toEqual(['blue', 'docs', 'red'])
+    receiveEvents([logged(4, 'u1', ['blue', 'docs'], ['blue', 'docs', 'red'])])
+    expect(shown()).toEqual(['blue', 'docs', 'red'])
+    expect(changes()).toBe(3)
+    write.answer(logged(4, 'u1', ['blue', 'docs'], ['blue', 'docs', 'red']))
+    await done
+    expect(changes()).toBe(3)
+  })
+
+  it('does not take back what someone did to the label after the write was logged', () => {
+    patch()
+    void toggleLabel('ZIR-1', 'red')
+    receiveEvents([logged(3, 'u1', ['docs'], ['docs', 'red']), logged(4, 'u2', ['docs', 'red'], ['docs'])])
+    expect(shown()).toEqual(['docs'])
   })
 })

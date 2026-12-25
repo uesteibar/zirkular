@@ -113,9 +113,7 @@ class PickerOptionsTest {
     }
 
     @Test
-    fun `labels toggle on and off, and a new label name is trimmed and only offered when it is new`() {
-        assertEquals(listOf("a", "b"), toggled(listOf("a"), "b"))
-        assertEquals(listOf("a"), toggled(listOf("a", "b"), "b"))
+    fun `a new label name is trimmed and only offered when it is new`() {
         assertEquals("Fresh", newLabelName(listOf("a", "b"), "  Fresh "))
         assertNull(newLabelName(listOf("Fresh"), "fresh"))
         assertNull(newLabelName(listOf("a"), "   "))

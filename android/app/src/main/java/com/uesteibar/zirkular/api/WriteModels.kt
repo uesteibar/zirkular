@@ -221,7 +221,9 @@ data class IssuePatch(
     val dueTime: SetTo? = null,
     val dueTz: SetTo? = null,
     val complexity: SetTo? = null,
-    val labels: List<String>? = null,
+    /** Labels to put on and to take off, by name: the others stay. */
+    val addLabels: List<String>? = null,
+    val removeLabels: List<String>? = null,
     val pullRequests: PullRequestsPatch? = null,
     val addLinks: List<LinkArg>? = null,
     val removeLinks: List<LinkArg>? = null,
@@ -238,7 +240,8 @@ data class IssuePatch(
         dueTime?.let { put("due_time", it.value?.let(::JsonPrimitive) ?: JsonNull) }
         dueTz?.let { put("due_tz", it.value?.let(::JsonPrimitive) ?: JsonNull) }
         complexity?.let { put("complexity", it.value?.let(::JsonPrimitive) ?: JsonNull) }
-        labels?.let { list -> put("labels", JsonArray(list.map(::JsonPrimitive))) }
+        addLabels?.let { list -> put("add_labels", JsonArray(list.map(::JsonPrimitive))) }
+        removeLabels?.let { list -> put("remove_labels", JsonArray(list.map(::JsonPrimitive))) }
         pullRequests?.let { pr ->
             put("pull_requests", buildJsonObject {
                 if (pr.add.isNotEmpty()) put("add", JsonArray(pr.add.map(::JsonPrimitive)))

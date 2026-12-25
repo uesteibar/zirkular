@@ -502,6 +502,22 @@ function onFile(s: Replica, e: LogEvent): Replica {
   return withHistory({ ...s, files }, key, e)
 }
 
+/**
+ * What an `issue.updated` says about labels. The server's says the whole set, `from` and `to`. A local one also names
+ * what it adds and removes: that goes on whatever the issue has by then, so nobody else's label drops off the screen.
+ */
+export type LabelChange = { from: string[]; to: string[]; add?: string[]; remove?: string[] }
+
+/** As the server matches label names. */
+export const hasLabel = (labels: string[], name: string) => labels.some((l) => l.toLowerCase() === name.toLowerCase())
+
+export function labelsAfter(labels: string[], change: Partial<LabelChange>): string[] {
+  const { add, remove } = change
+  if (!add && !remove) return change.to!
+  const next = [...labels, ...(add ?? []).filter((n) => !hasLabel(labels, n))]
+  return next.filter((l) => !hasLabel(remove ?? [], l))
+}
+
 /** Events that belong to an issue's history and move its `updated_at`. */
 function onIssue(s: Replica, e: LogEvent): Replica {
   const key = e.issue_key
@@ -531,7 +547,7 @@ function onIssue(s: Replica, e: LogEvent): Replica {
       if (p.due_tz) next.due_tz = p.due_tz.to
       if (p.due_at) next.due_at = p.due_at.to
       if (p.complexity) next.complexity = p.complexity.to
-      if (p.labels) next.labels = p.labels.to
+      if (p.labels) next.labels = labelsAfter(issue.labels, p.labels)
       if (p.pull_requests) next.pull_requests = p.pull_requests.to
       break
     case KIND.issuePaused:

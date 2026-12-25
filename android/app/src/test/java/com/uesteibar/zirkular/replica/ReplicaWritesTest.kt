@@ -19,13 +19,17 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import com.uesteibar.zirkular.api.ZkJson
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -36,6 +40,8 @@ import org.junit.Before
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReplicaWritesTest {
@@ -423,5 +429,53 @@ class ReplicaWritesTest {
         val refused = writes.moveToProject("ZIR-1", "p_2") as WriteResult.Refused
         assertEquals(OFFLINE_WRITE_REASON, refused.message)
         assertEquals(2, server.requestCount)
+    }
+
+    private fun labelsLogged(seq: Long, actor: String, from: List<String>, to: List<String>) = localEvent(
+        actor = actor,
+        kind = Kind.ISSUE_UPDATED,
+        issueKey = "ZIR-1",
+        payload = buildJsonObject {
+            put("labels", buildJsonObject {
+                put("from", JsonArray(from.map(::JsonPrimitive)))
+                put("to", JsonArray(to.map(::JsonPrimitive)))
+            })
+        },
+    ).copy(seq = seq)
+
+    @Test
+    fun aLabelWriteSendsAndShowsOnlyItsChange() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica().copy(issues = mapOf(issue.key to issue.copy(labels = listOf("docs")))), events)
+        store.start(session)
+        runCurrent()
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                release.await(5, TimeUnit.SECONDS)
+                return MockResponse.Builder().body("""{"events":[]}""").build()
+            }
+        }
+        val writes = ReplicaWrites(store, ZirkularApi(OkHttpClient()))
+        fun shown() = store.state.value.view.issues["ZIR-1"]?.labels
+        fun changes() = store.state.value.view.history["ZIR-1"].orEmpty().size
+
+        val write = async { writes.updateIssue("ZIR-1", IssuePatch(addLabels = listOf("red"))) }
+        runCurrent()
+        assertEquals(listOf("docs", "red"), shown())
+
+        // Someone else's label arrives, then this write's own event, both before the answer.
+        events.send(StreamItem.Events(listOf(labelsLogged(11, bot.id, listOf("docs"), listOf("blue", "docs")))))
+        runCurrent()
+        assertEquals(listOf("blue", "docs", "red"), shown())
+        events.send(StreamItem.Events(listOf(labelsLogged(12, ada.id, listOf("blue", "docs"), listOf("blue", "docs", "red")))))
+        runCurrent()
+        assertEquals(listOf("blue", "docs", "red"), shown())
+        assertEquals(2, changes())
+
+        release.countDown()
+        assertTrue(write.await() is WriteResult.Ok)
+        assertEquals("""{"add_labels":["red"]}""", server.takeRequest().body?.utf8())
+        assertEquals(2, changes())
     }
 }

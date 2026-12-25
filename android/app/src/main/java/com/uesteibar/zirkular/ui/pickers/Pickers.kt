@@ -107,8 +107,8 @@ fun PropertyPickers(
     )
     LabelPicker(
         open == Property.Labels, issue, replica, writeRefusedReason,
-        toggle = { if (can) actions.setLabels(key, toggled(issue.labels, it)) },
-        create = { if (can) actions.createLabelAndAdd(key, issue.labels, it) },
+        toggle = { if (can) actions.toggleLabel(key, it) },
+        create = { if (can) actions.createLabelAndAdd(key, it) },
         onDismiss = onDismiss,
     )
     DuePicker(open == Property.Due, issue, writeRefusedReason, { if (can) actions.setDue(key, it) }, onDismiss)

@@ -117,7 +117,9 @@ export type IssuePatch = {
   due_tz?: string
   /** `trivial`, `mid` or `deep`; null clears it. */
   complexity?: Complexity | null
-  labels?: string[]
+  /** Labels to put on and to take off, by name: the others stay. */
+  add_labels?: string[]
+  remove_labels?: string[]
   /** Links to add and to remove, by URL. */
   pull_requests?: { add?: string[]; remove?: string[] }
   add_links?: LinkArg[]

@@ -78,10 +78,6 @@ fun parentOptions(r: Replica, key: String, query: String): List<ParentOption> {
         }
 }
 
-/** The labels after one is ticked or unticked. */
-fun toggled(labels: List<String>, label: String): List<String> =
-    if (label in labels) labels - label else labels + label
-
 /** The name to create a label with: trimmed, and only when no label has it already (case aside). Null otherwise. */
 fun newLabelName(existing: List<String>, typed: String): String? {
     val name = typed.trim()
