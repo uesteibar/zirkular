@@ -604,12 +604,22 @@ async fn get_workspace_lists_the_callers_workspaces_and_shows_the_one_it_names()
     let first = json!({"slug": "zirkular", "name": "Zirkular", "role": "member"});
     let home = json!({"slug": "home", "name": "Home", "role": "member"});
 
+    let project = |workspace: &str, key: &str| {
+        let path = format!("/api/projects?workspace={workspace}");
+        (path, json!({"key": key, "name": key}))
+    };
+    let (path, body) = project("zirkular", "ZIR");
+    server.rest(&ana, "POST", &path, Some(body)).await;
+
+    // An agent has no personal project: what it sees are the shared ones.
     let only = server.ok(&forge, "get_workspace", json!({})).await;
     assert_eq!(only["workspaces"], json!([first]));
     assert_eq!(only["projects"].as_array().unwrap().len(), 1);
 
     let code = home_code(&server, &ana).await;
     server.ok(&forge, CONNECT_TOOL, json!({"code": code})).await;
+    let (path, body) = project("home", "HOM");
+    server.rest(&ana, "POST", &path, Some(body)).await;
 
     // In two, it says which there are and shows none until one is named.
     let both = server.ok(&forge, "get_workspace", json!({})).await;

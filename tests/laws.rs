@@ -56,7 +56,7 @@ const NOBODY: &str = "ghost";
 const NO_ISSUE: &str = "ZIR-0";
 /// The keys and labels a town picks from: few, so that workspaces share them.
 /// The last two are also the keys of personal projects in a town.
-const TOWN_KEYS: [&str; 6] = ["ZIR", "OPS", "WEB", "APP", "BOT", "EVE"];
+const TOWN_KEYS: [&str; 6] = ["ZIR", "OPS", "WEB", "APP", "CY", "EVE"];
 const TOWN_LABELS: [&str; 2] = ["bug", "chore"];
 /// An issue no town ever makes.
 const NO_TOWN_ISSUE: &str = "NONE-1";
@@ -1068,8 +1068,8 @@ fn setup() -> Vec<Step> {
         by(
             ActorSpec::Member(1),
             CommandSpec::CreateIssue {
-                // After the personal projects of Ada and Bot.
-                project: 2,
+                // After Ada's personal project.
+                project: 1,
                 title: "First".into(),
                 description: None,
                 status: None,
@@ -2727,7 +2727,7 @@ fn law_18_questions_of_whoever_is_shut_out() {
     };
     let mut removed = setup();
     removed.push(by(CommandSpec::RemoveAgent {
-        project: 2,
+        project: 1,
         member: 1,
     }));
     let mut restored = setup();
@@ -2795,19 +2795,19 @@ fn law_18_two_projects_with_one_key() {
                 email: "ax@x.io".into(),
             },
         ),
-        // Ax lets Bot into the personal project here, after those of Ada and
-        // Bot and the shared one, and writes an issue in it.
+        // Ax lets Bot into the personal project here, after Ada's and the
+        // shared one, and writes an issue in it.
         by(
             ActorSpec::Member(2),
             CommandSpec::InviteAgent {
-                project: 3,
+                project: 2,
                 member: 1,
             },
         ),
         by(
             ActorSpec::Member(2),
             CommandSpec::CreateIssue {
-                project: 3,
+                project: 2,
                 title: "Mine".into(),
                 description: None,
                 status: None,
@@ -5265,6 +5265,37 @@ proptest! {
         prop_assert_eq!((state(&town.store), read()), live);
     }
 
+    /// Law 15. Whoever is or was a human in a workspace has exactly one
+    /// personal project there, and none is ever made for an agent.
+    #[test]
+    fn law_15_personal_projects(ops in town_ops()) {
+        let town = town(&ops, |_, _| Ok(()));
+        let mut made: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut gone = vec![];
+        for event in log(&town.store) {
+            match (event.kind.as_str(), event.payload["owner_id"].as_str()) {
+                (events::PROJECT_CREATED, Some(owner)) => {
+                    let there = event.workspace_id.clone().unwrap();
+                    *made.entry((there, owner.to_string())).or_default() += 1;
+                }
+                (events::PROJECT_DELETED, _) => gone.push(event.payload["id"].clone()),
+                _ => {}
+            }
+        }
+        let mut due = BTreeMap::new();
+        for home in &town.homes {
+            let humans = home.roles.keys().map(|account| &town.accounts[*account]);
+            for human in humans.filter(|a| a.kind == Kind::Human) {
+                due.insert((home.id.clone(), human.id.clone()), 1);
+            }
+        }
+        prop_assert_eq!(made, due);
+        for project in &town.projects {
+            let personal = project.owner.is_some();
+            prop_assert!(!personal || !gone.contains(&serde_json::json!(project.id)));
+        }
+    }
+
     /// Law 30. A member reads exactly what the workspaces they are in now hold,
     /// all of them or the one they name; what they read before leaving is gone
     /// but for the event that took them out, and so is, for everyone, the
@@ -5304,16 +5335,17 @@ proptest! {
     }
 }
 
-// The town below: what starts it is five accounts in `zirkular`, with a personal
-// project each. Ada then makes `club`, where Bot comes, and `attic`.
+// The town below: what starts it is five accounts in `zirkular`, the three
+// humans with a personal project each. Ada then makes `club`, where Eve comes,
+// and `attic`.
 
-/// Bot's personal project in `club`, which took the key BOT.
-const BOTS: usize = 6;
-/// The shared project with that key, made in `attic` after Bot was in `club`.
-const WANTED: usize = 8;
+/// Eve's personal project in `club`, which took the key EVE.
+const EVES: usize = 4;
+/// The shared project with that key, made in `attic` after Eve was in `club`.
+const WANTED: usize = 6;
 /// A step names the shared projects first, so these are what it calls them.
 const AIM_WANTED: usize = 0;
-const AIM_BOTS: usize = BOTS + 1;
+const AIM_EVES: usize = EVES + 1;
 const CLUB: usize = 1;
 const ATTIC_HOME: usize = 2;
 
@@ -5323,14 +5355,14 @@ fn in_the_way() -> Vec<TownOp> {
         TownOp::MakeCode {
             by: 0,
             at: At::Home(CLUB),
-            kind: CodeKind::Connect,
+            kind: CodeKind::Invite,
         },
-        TownOp::Redeem { by: 2, code: 0 },
+        TownOp::Redeem { by: 3, code: 0 },
         TownOp::Create { by: 0, slug: 4 },
         TownOp::Work {
             by: 0,
             at: At::Home(ATTIC_HOME),
-            what: Work::Project { key: 4 },
+            what: Work::Project { key: 5 },
         },
     ]
 }
@@ -5368,7 +5400,7 @@ fn replays(town: &Town) {
 fn law_11_only_an_empty_personal_project_changes_its_key() {
     let mut ops = in_the_way();
     ops.push(bring(CLUB));
-    // Kit comes to `club` too, and Eve, who makes a project there.
+    // Kit, an agent, comes to `club` too.
     ops.push(TownOp::MakeCode {
         by: 0,
         at: At::Home(CLUB),
@@ -5377,8 +5409,8 @@ fn law_11_only_an_empty_personal_project_changes_its_key() {
     ops.push(TownOp::Redeem { by: 4, code: 0 });
     let town = town(&ops, |_, _| Ok(()));
 
-    assert_eq!(town.projects[BOTS].key, "BOT2");
-    assert_eq!(town.projects[WANTED].key, "BOT");
+    assert_eq!(town.projects[EVES].key, "EVE2");
+    assert_eq!(town.projects[WANTED].key, "EVE");
     assert_eq!(town.projects[WANTED].home, CLUB);
     keys_hold(&town);
     for account in 0..town.accounts.len() {
@@ -5398,7 +5430,7 @@ fn law_34_a_transfer_past_an_empty_personal_project_goes_both_ways() {
         Ok(_) => Ok(()),
     });
 
-    assert_eq!(town.projects[BOTS].key, "BOT2");
+    assert_eq!(town.projects[EVES].key, "EVE2");
     assert_eq!(town.projects[WANTED].home, CLUB);
     replays(&town);
 }
@@ -5409,10 +5441,10 @@ fn law_34_a_transfer_past_an_empty_personal_project_goes_both_ways() {
 fn law_34_a_transfer_past_a_personal_project_with_an_issue_is_refused() {
     let mut ops = in_the_way();
     ops.push(TownOp::Work {
-        by: 2,
+        by: 3,
         at: At::Right,
         what: Work::Issue {
-            project: AIM_BOTS,
+            project: AIM_EVES,
             labelled: false,
         },
     });
@@ -5424,7 +5456,7 @@ fn law_34_a_transfer_past_a_personal_project_with_an_issue_is_refused() {
     });
 
     assert_eq!(last, Some(Err("conflict")));
-    assert_eq!(town.projects[BOTS].key, "BOT");
+    assert_eq!(town.projects[EVES].key, "EVE");
     assert_eq!(town.projects[WANTED].home, ATTIC_HOME);
     replays(&town);
 }

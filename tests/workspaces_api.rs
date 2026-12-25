@@ -919,9 +919,13 @@ async fn an_agent_comes_in_to_a_second_workspace_with_the_token_it_has() {
     assert_eq!(joined["workspace"]["slug"], "home");
     assert_eq!(joined["token"], Value::Null);
     assert_eq!(
-        all(&kit.read("/api/projects").await, "workspace"),
-        ["home", "zirkular"],
-        "a personal project in each"
+        all(&kit.read("/api/workspaces").await, "slug"),
+        ["home", "zirkular"]
+    );
+    assert_eq!(
+        kit.read("/api/projects").await,
+        json!([]),
+        "no personal project in either"
     );
 
     let spare = ada.connect_code("home").await;
@@ -959,9 +963,10 @@ async fn a_signed_in_human_accepts_an_invite_without_a_body() {
 #[tokio::test]
 async fn a_member_reads_only_what_their_workspaces_hold() {
     let World { bob, zed, .. } = world().await;
-    for (client, workspace, key, label, people) in [
-        (&bob, "home", "HOM", "chores", ["Ada", "Bob", "Kit"]),
-        (&zed, "zirkular", "ZIR", "infra", ["Ada", "Kit", "Zed"]),
+    // Bob, a human, sees their personal project too; Zed, an agent, has none.
+    for (client, workspace, key, label, people, projects) in [
+        (&bob, "home", "HOM", "chores", ["Ada", "Bob", "Kit"], 2),
+        (&zed, "zirkular", "ZIR", "infra", ["Ada", "Kit", "Zed"], 1),
     ] {
         assert_eq!(all(&client.read("/api/members").await, "name"), people);
         assert_eq!(
@@ -978,7 +983,7 @@ async fn a_member_reads_only_what_their_workspaces_hold() {
         assert_eq!(snapshot["labels"], json!([label]));
         assert_eq!(all(&snapshot["issues"], "key"), [issue]);
         for project in [&client.read("/api/projects").await, &snapshot["projects"]] {
-            assert_eq!(all(project, "workspace"), [workspace, workspace]);
+            assert_eq!(all(project, "workspace"), vec![workspace; projects]);
         }
     }
 }
@@ -1016,7 +1021,7 @@ async fn naming_a_workspace_narrows_a_read_to_it() {
     );
     assert_eq!(
         all(&kit.read(&here("/api/projects")).await, "workspace"),
-        ["home", "home"]
+        ["home"]
     );
     let snapshot = kit.read(&here("/api/snapshot")).await;
     assert_eq!(all(&snapshot["issues"], "key"), ["HOM-1"]);
@@ -1292,7 +1297,7 @@ async fn a_key_or_a_label_means_the_one_of_the_workspace_that_is_named() {
 fn placed_rows<'a>(value: &'a Value, found: &mut Vec<&'a Value>) {
     const SHAPES: [&[&str]; 4] = [
         &["project_id", "title", "status"],
-        &["key", "owner_id"],
+        &["key", "next_number"],
         &["seq", "actor", "payload"],
         &["issue_key", "blocks"],
     ];
@@ -1502,8 +1507,8 @@ async fn a_key_an_empty_personal_project_gives_up_is_told_to_those_who_see_it_al
     let ada = ada().await;
     ada.make("/api/workspaces", json!({"name": "Acme", "slug": "acme"}))
         .await;
-    let pde = ada.connect("acme", "Acme PDE").await;
-    // Made after the agent came in, so its personal project has the key.
+    let acme = ada.member("acme", "Acme").await;
+    // Made after this human came in, so their personal project has the key.
     ada.make(
         "/api/projects?workspace=zirkular",
         json!({"key": "ACME", "name": "Acme"}),
@@ -1522,7 +1527,7 @@ async fn a_key_an_empty_personal_project_gives_up_is_told_to_those_who_see_it_al
     );
     let told = ada.stream(&format!("/api/sync?after={seen}")).await;
     assert_eq!(kinds(&told), ["project.transferred"]);
-    let theirs = pde.stream(&format!("/api/sync?after={seen}")).await;
+    let theirs = acme.stream(&format!("/api/sync?after={seen}")).await;
     let renamed = theirs.iter().find(|e| e["kind"] == "project.updated");
     assert_eq!(
         renamed.unwrap()["payload"]["key"],

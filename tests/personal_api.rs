@@ -146,7 +146,7 @@ async fn personal(of: &Client) -> Value {
         .iter()
         .find(|p| p["owner_id"] == of.id.as_str())
         .cloned()
-        .expect("every member has a personal project")
+        .expect("every human has a personal project")
 }
 
 /// Ana (a human) with a private issue in her personal project; Bot and Cy are agents.
@@ -174,15 +174,14 @@ async fn world() -> World {
 }
 
 #[tokio::test]
-async fn everyone_gets_a_personal_project_named_after_them_that_nobody_can_delete() {
+async fn every_human_gets_a_personal_project_named_after_them_that_nobody_can_delete() {
     let w = world().await;
     let ana = personal(&w.ana).await;
     assert_eq!(
         (ana["name"].as_str(), ana["key"].as_str()),
         (Some("Ana"), Some("ANA"))
     );
-    let bot = personal(&w.bot).await;
-    assert_eq!(bot["name"], "Tenex");
+    assert_eq!(w.bot.get("/api/projects").await.1, json!([]));
     // The owner is a human, so the refusal is about the project, not about who asks.
     let (status, body) = w
         .ana

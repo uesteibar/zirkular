@@ -222,8 +222,8 @@ async fn projects_epics_and_labels_can_be_created_and_listed() {
     assert_eq!(labels, json!([{"name": "Bug", "workspace": "zirkular"}]));
 
     let (_, projects) = c.get("/api/projects").await;
-    // The new project, and the personal one of whoever created it.
-    assert_eq!(projects.as_array().unwrap().len(), 2);
+    // The new project alone: an agent has no personal one.
+    assert_eq!(projects.as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -817,8 +817,7 @@ async fn the_snapshot_holds_the_whole_replica_and_the_seq_it_is_at() {
     assert!(feed["next"].as_i64().unwrap() >= snapshot["seq"].as_i64().unwrap());
     for (field, len) in [
         ("members", 1),
-        // The project, and the personal one of each of the members.
-        ("projects", 2),
+        ("projects", 1),
         ("issues", 1),
         ("comments", 1),
         ("epics", 0),
@@ -1083,10 +1082,10 @@ async fn an_agent_cannot_delete_a_project() {
     let (status, body) = agent.call("DELETE", "/api/projects/ZIR", None).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(error_code(&body), "human_only");
-    // The shared project and the agent's own personal one; Ana's stays hidden.
+    // The shared project; Ana's personal one stays hidden.
     assert_eq!(
         agent.get("/api/projects").await.1.as_array().unwrap().len(),
-        2
+        1
     );
 }
 

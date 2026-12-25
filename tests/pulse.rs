@@ -163,7 +163,7 @@ impl Client {
         let (_, projects) = self.call("GET", "/api/projects", None).await;
         let mine = (projects.as_array().unwrap().iter())
             .find(|p| p["owner_id"] == self.id.as_str())
-            .expect("every member has a personal project");
+            .expect("every human has a personal project");
         (text(&mine["id"]), text(&mine["key"]))
     }
 }
@@ -389,12 +389,8 @@ async fn pulse_tells_nobody_about_a_project_they_cannot_see() {
     }
     // Nothing Ana did where Cy can see it, but making the shared issue.
     let theirs = cy.pulse("").await;
-    // Cy's own personal project is a choice too, and Ana's is not.
-    let (_, own) = cy.personal_project().await;
-    assert_eq!(
-        list(&theirs["choices"]["projects"], "key"),
-        ["WEB", own.as_str()]
-    );
+    // The shared project is a choice, and Ana's personal one is not.
+    assert_eq!(list(&theirs["choices"]["projects"], "key"), ["WEB"]);
     for named in [&private, &key] {
         let (code, message) = cy.refused(&format!("?projects={named}")).await;
         assert_eq!(code, "not_found", "{message}");
