@@ -23,22 +23,39 @@ export function setUnauthenticatedHandler(fn: (() => void) | null) {
   onUnauthenticated = fn
 }
 
+/** The words of the Android app (`OFFLINE_WRITE_REASON`), for a write that did not reach the server. */
+export const OFFLINE_WRITE_REASON = "You're offline. Reconnect to make changes."
+export const SERVER_UNREACHABLE = 'The server cannot be reached.'
+/** No network, or a proxy without its server behind it: nothing the server said. */
+export const UNREACHABLE = 'unreachable'
+/** What a proxy answers for a server that is away. */
+const GATEWAY: readonly number[] = [502, 503, 504]
+
+export const isUnreachable = (e: unknown) => e instanceof ApiError && e.code === UNREACHABLE
+
+const unreachable = (method = 'GET', status = 0) => new ApiError(status, UNREACHABLE, method === 'GET' ? SERVER_UNREACHABLE : OFFLINE_WRITE_REASON)
+
 /** `unread`: a write whose answer this client does not read, so a 200 with no body is as good as a 204. */
 async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean; unread?: boolean }): Promise<T> {
   const { json, quiet401, unread, ...rest } = init ?? {}
+  // `fetch` rejects with a TypeError when the network fails, and so does reading the body. A cancelled request is not one.
+  const lost = (e: unknown) => {
+    throw e instanceof TypeError ? unreachable(rest.method) : e
+  }
   const left = workspaceLeft()
   try {
     const res = await fetch(path, {
       ...rest,
       headers: json === undefined ? {} : { 'Content-Type': 'application/json' },
       body: json === undefined ? rest.body : JSON.stringify(json),
-    })
+    }).catch(lost)
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { error?: { code: string; message: string } } | null
       if (res.status === 401 && !quiet401) onUnauthenticated?.()
+      if (!body?.error && GATEWAY.includes(res.status)) throw unreachable(rest.method, res.status)
       throw new ApiError(res.status, body?.error?.code ?? 'unknown', body?.error?.message ?? res.statusText)
     }
-    return res.status === 204 || unread ? (undefined as T) : ((await res.json()) as T)
+    return res.status === 204 || unread ? (undefined as T) : ((await res.json().catch(lost)) as T)
   } finally {
     // Decided as the answer arrives: a toast after the caller's own navigation is still said.
     if (left()) hushToasts()
@@ -80,7 +97,7 @@ function upload<T>(path: string, file: File, { onProgress, signal }: UploadOptio
     xhr.open('POST', path)
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total)
-    xhr.onerror = () => reject(new ApiError(0, 'network', 'The upload failed: check the connection and try again'))
+    xhr.onerror = () => reject(unreachable('POST'))
     xhr.onabort = () => reject(new ApiError(0, ABORTED, 'Upload cancelled'))
     xhr.onload = () => {
       let body: unknown = null
@@ -92,6 +109,7 @@ function upload<T>(path: string, file: File, { onProgress, signal }: UploadOptio
       if (xhr.status >= 200 && xhr.status < 300) return resolve(body as T)
       if (xhr.status === 401) onUnauthenticated?.()
       const error = (body as { error?: { code: string; message: string } } | null)?.error
+      if (!error && GATEWAY.includes(xhr.status)) return reject(unreachable('POST', xhr.status))
       reject(new ApiError(xhr.status, error?.code ?? 'unknown', error?.message ?? (xhr.statusText || `The upload failed (${xhr.status})`)))
     }
     if (signal?.aborted) return reject(new ApiError(0, ABORTED, 'Upload cancelled'))

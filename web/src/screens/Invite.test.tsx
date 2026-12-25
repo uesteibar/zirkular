@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { Me } from '../api'
+import { ApiError, SERVER_UNREACHABLE, UNREACHABLE, type Me } from '../api'
 import { useSession } from '../session'
-import { Join } from './Invite'
+import { checkAfter, Join } from './Invite'
 
 const ana = { id: 'u1', name: 'Ana', kind: 'human', email: 'ana@example.com' } as Me
 /** A static render reads the store's initial state, so who is signed in goes there. */
@@ -25,5 +25,15 @@ describe('the page of an invite that works', () => {
 
   it('still lets in when the server could not say which one', () => {
     expect(title()).toBe('Join a workspace')
+  })
+})
+
+describe('an invite that could not be looked up', () => {
+  it.each([
+    ['there is no network', new ApiError(0, UNREACHABLE, SERVER_UNREACHABLE), 'valid'],
+    ['a proxy answers 502', new ApiError(502, UNREACHABLE, SERVER_UNREACHABLE), 'valid'],
+    ['the server does not know it', new ApiError(404, 'not_found', 'No such invite'), 'invalid'],
+  ])('is not called bad when %s', (_, error, check) => {
+    expect(checkAfter(error)).toBe(check)
   })
 })

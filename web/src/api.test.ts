@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from './api'
+import { api, isUnreachable, OFFLINE_WRITE_REASON, SERVER_UNREACHABLE } from './api'
 import { inWorkspace, setCurrentWorkspace } from './shell/workspace'
 
 const draft = { values: { free_text: { type: 'free_text' as const, text: 'Because' } } }
@@ -96,5 +96,63 @@ describe('the workspace on screen', () => {
   it('is the one a waiting write was made in, not the one on screen when it goes out', async () => {
     setCurrentWorkspace('lab')
     expect(await pathOf(() => inWorkspace('home', () => api.restoreIssue('ZIR-1')))).toBe('/api/issues/ZIR-1/restore?workspace=home')
+  })
+})
+
+describe('a request the server never answers', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const noLine = () => Promise.reject(new TypeError('Failed to fetch'))
+  const gateway = async () => new Response('<h1>bad gateway</h1>', { status: 502 })
+  const failure = (request: Promise<unknown>) => request.then(() => null).catch((e: unknown) => e)
+
+  it.each([
+    ['there is no network', noLine],
+    ['a proxy answers 502', gateway],
+    ['a proxy answers 503', async () => new Response(null, { status: 503 })],
+    ['a proxy answers 504', async () => new Response(null, { status: 504 })],
+  ])('tells a write it is offline, in the words of the Android app, when %s', async (_, fetch) => {
+    vi.stubGlobal('fetch', fetch)
+    const e = await failure(api.pause('ZIR-1'))
+    expect(e).toMatchObject({ message: OFFLINE_WRITE_REASON })
+    expect(isUnreachable(e)).toBe(true)
+  })
+
+  it('tells a read that the server cannot be reached', async () => {
+    vi.stubGlobal('fetch', noLine)
+    expect(await failure(api.snapshot())).toMatchObject({ message: SERVER_UNREACHABLE })
+  })
+
+  it('tells the same when the line drops while the answer is read', async () => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, json: noLine }))
+    expect(await failure(api.pause('ZIR-1'))).toMatchObject({ message: OFFLINE_WRITE_REASON })
+  })
+
+  it('keeps what the server itself says, whatever the status', async () => {
+    const error = { error: { code: 'unavailable', message: 'the database is busy' } }
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify(error), { status: 503 }))
+    const e = await failure(api.pause('ZIR-1'))
+    expect(e).toMatchObject({ message: 'the database is busy', status: 503 })
+    expect(isUnreachable(e)).toBe(false)
+  })
+
+  it('leaves a cancelled request cancelled', async () => {
+    const abort = new DOMException('The operation was aborted', 'AbortError')
+    vi.stubGlobal('fetch', () => Promise.reject(abort))
+    expect(await failure(api.previewRecurrence({ text: 'every day' }, new AbortController().signal))).toBe(abort)
+  })
+
+  it('says the same of an upload', async () => {
+    class Dead {
+      upload = {}
+      onerror = () => {}
+      open() {}
+      setRequestHeader() {}
+      send() {
+        queueMicrotask(() => this.onerror())
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', Dead)
+    expect(await failure(api.uploadFile('ZIR-1', new File(['x'], 'a.txt')))).toMatchObject({ message: OFFLINE_WRITE_REASON })
   })
 })

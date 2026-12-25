@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, ApiError } from '../../api'
+import { api, ApiError, isUnreachable } from '../../api'
 import { BUILD_ID, loadPulse, savePulse } from '../../replica/idb'
 import { useReplica } from '../../replica/store'
 import type { LogEvent } from '../../replica/types'
@@ -57,7 +57,7 @@ export async function refreshPulse() {
     void savePulse({ owner, workspace, build: BUILD_ID, answer })
   } catch (e) {
     if (mine !== asked) return
-    const refused = e instanceof ApiError && !NOT_REACHED.includes(e.status)
+    const refused = e instanceof ApiError && !isUnreachable(e) && !NOT_REACHED.includes(e.status)
     set({ offline: !refused, failed: refused })
   }
   waiting = false

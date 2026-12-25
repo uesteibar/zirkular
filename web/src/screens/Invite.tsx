@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
-import { api, ApiError, type InviteInfo, type NewAccount } from '../api'
+import { api, ApiError, isUnreachable, type InviteInfo, type NewAccount } from '../api'
 import { useSession } from '../session'
 import { AccountForm, useLanding } from './AccountForm'
 import { AuthFrame, Login } from './Login'
@@ -10,6 +10,9 @@ type Target = InviteInfo['workspace']
 
 const FALLBACK = 'Could not accept the invite'
 const joinTitle = (workspace: Target) => `Join ${workspace?.name ?? 'a workspace'}`
+
+/** A look-up that failed. Only the server's own word makes an invite bad: else the form shows, and joining tells. */
+export const checkAfter = (e: unknown): Check => (e instanceof ApiError && !isUnreachable(e) && e.status < 500 ? 'invalid' : 'valid')
 
 /** `/invite/:code`: a person joins the invite's workspace, with a new account or with the one they have. */
 export function Invite() {
@@ -27,7 +30,7 @@ export function Invite() {
         setWorkspace(i.workspace)
         setCheck(i.valid === false ? 'invalid' : 'valid')
       })
-      .catch((e) => live && setCheck(e instanceof ApiError && e.status < 500 ? 'invalid' : 'valid'))
+      .catch((e) => live && setCheck(checkAfter(e)))
     return () => {
       live = false
     }

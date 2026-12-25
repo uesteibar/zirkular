@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, ApiError, setUnauthenticatedHandler, type Me, type Member } from './api'
+import { api, ApiError, isUnreachable, SERVER_UNREACHABLE, setUnauthenticatedHandler, type Me, type Member } from './api'
 import { loadMe, saveMe, wipes } from './replica/idb'
 import { wipeReplica } from './replica/store'
 import { keepTrying } from './retry'
@@ -146,5 +146,7 @@ useWorkspaces.subscribe(({ list }, before) => {
 })
 
 function messageOf(e: unknown): string {
+  // Signing in is not a write: the form says what is wrong with the line.
+  if (isUnreachable(e)) return SERVER_UNREACHABLE
   return e instanceof Error ? e.message : 'Something went wrong'
 }

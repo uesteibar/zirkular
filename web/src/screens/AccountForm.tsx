@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import type { Landed } from '../api'
+import { isUnreachable, SERVER_UNREACHABLE, type Landed } from '../api'
 import { useSession } from '../session'
 import { pathIn } from '../shell/routes'
+import { settleSignOut } from '../signOutMark'
 
 /** Signs in whoever the server just let in, and opens the workspace it says. `landed` keeps the page still until then. */
 export function useLanding() {
@@ -37,9 +38,10 @@ export function AccountForm({ action, busyAction, fallback, onSubmit }: AccountF
     setBusy(true)
     setError(null)
     try {
+      await settleSignOut()
       await onSubmit({ name: name.trim(), email: email.trim(), password })
     } catch (err) {
-      setError(err instanceof Error ? err.message : fallback)
+      setError(isUnreachable(err) ? SERVER_UNREACHABLE : err instanceof Error ? err.message : fallback)
       setBusy(false)
     }
   }

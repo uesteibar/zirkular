@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError } from '../../api'
+import { api, ApiError, SERVER_UNREACHABLE, UNREACHABLE } from '../../api'
 import * as idb from '../../replica/idb'
 import { useReplica } from '../../replica/store'
 import type { LogEvent } from '../../replica/types'
@@ -171,7 +171,7 @@ describe('new events', () => {
 
 describe('a request that fails', () => {
   it.each([
-    ['no network', new TypeError('Failed to fetch'), true],
+    ['no network', new ApiError(0, UNREACHABLE, SERVER_UNREACHABLE), true],
     ['a proxy without its server', new ApiError(502, 'unknown', 'Bad Gateway'), true],
     ['a refusal', new ApiError(404, 'not_found', 'No such project'), false],
   ])('keeps the page, and says it is offline only when the server was not reached: %s', async (_, error, offline) => {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SERVER_UNREACHABLE } from './api'
 import { memoryIndexedDB } from './replica/memoryIdb.testkit'
 import { sessionLost, useSession } from './session'
 import { useWorkspaces } from './shell/workspaces'
@@ -104,7 +105,7 @@ describe('opening without the server', () => {
       getItem: (k: string) => storage.get(k) ?? null,
       setItem: (k: string, v: string) => void storage.set(k, v),
     })
-    vi.stubGlobal('fetch', (path: string) => {
+    vi.stubGlobal('fetch', async (path: string) => {
       asked.push(path)
       return (server[path] ?? noLine)()
     })
@@ -177,6 +178,12 @@ describe('opening without the server', () => {
     expect(line.location.reload).toHaveBeenCalledOnce()
     expect(session().member?.id).not.toBe('m_2')
     expect([...kept.keys()]).toEqual([])
+  })
+
+  it('tells the sign-in form that the server cannot be reached, not that a write failed', async () => {
+    await load({ [ME]: expired })
+    await session().login('unai@example.test', 'pw')
+    expect(session().error).toBe(SERVER_UNREACHABLE)
   })
 
   describe('signing out', () => {
