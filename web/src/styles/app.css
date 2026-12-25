@@ -566,6 +566,13 @@ pre.snippet .c{color:#8b8b94}
 
 .tabbar{display:none}
 
+/* "Open in app", on Android: over the tab bar, under sheets (40), menus, dialogs and toasts. */
+.open-app{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:35;display:flex;align-items:center;height:44px;border-radius:22px;background:var(--ink);color:#fff;box-shadow:var(--shadow-lg);font-weight:500;white-space:nowrap}
+.open-app a,.open-app button{display:grid;place-items:center;height:44px;color:inherit}
+.open-app a{padding:0 16px 0 22px;border-radius:22px 0 0 22px;text-decoration:none}
+.open-app button{width:48px;padding:0 4px 0 0;border:0;border-radius:0 22px 22px 0;background:none;cursor:pointer;position:relative}
+.open-app button::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:1px;background:rgba(255,255,255,.2)}
+
 /* mobile */
 @media (max-width:760px){
   body{font-size:14px}
@@ -629,6 +636,7 @@ pre.snippet .c{color:#8b8b94}
   .tab.on{color:var(--t1);font-weight:500}
   .tab .count{position:absolute;top:6px;left:calc(50% + 4px);min-width:17px;height:17px;line-height:17px;font-size:10px;padding:0 5px}
   .toast{bottom:calc(70px + env(safe-area-inset-bottom))}
+  body:has(.tabbar) .open-app{bottom:calc(72px + env(safe-area-inset-bottom))}
   .m-row{grid-template-columns:28px minmax(0,1fr) auto}
   .m-row .m-open{display:none}
 }

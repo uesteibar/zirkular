@@ -29,6 +29,7 @@ export const ROUTE = {
   decisions: `${WORKSPACE}/${PAGE.decisions}`,
   decision: `${WORKSPACE}/${PAGE.decisions}/:id`,
   inbox: `${WORKSPACE}/${PAGE.inbox}`,
+  inboxEntry: `${WORKSPACE}/${PAGE.inbox}/:id`,
   pulse: `${WORKSPACE}/${PAGE.pulse}`,
   my: `${WORKSPACE}/${PAGE.my}`,
   all: `${WORKSPACE}/${PAGE.all}`,
@@ -127,6 +128,7 @@ export const samePageIn = (slug: string, pathname: string) => `/${slug}/${KEPT[f
 
 /** An issue key as a link carries it: `ZIR-12`. Request ids (`r_…`) and group ids (`issue:…`) never match. */
 const ISSUE_KEY = /^[a-z][a-z0-9]*-\d+$/i
+export const isIssueKey = (id: string) => ISSUE_KEY.test(id)
 
 /** Decisions lived at `/inbox/<request or group id>` before the Inbox held issues; such a link goes on to Decisions. */
-export const oldInboxRedirect = (id: string): string | null => (ISSUE_KEY.test(id) ? null : path.decisions(id))
+export const oldInboxRedirect = (id: string): string | null => (isIssueKey(id) ? null : path.decisions(id))

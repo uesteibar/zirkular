@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { NavigatorBridge } from './shell/navigator'
+import { OpenInApp } from './shell/OpenInApp'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { endDesktopNotifications, startDesktopNotifications } from './push/desktop'
 import { keepPictures } from './push/pictures'
@@ -38,6 +39,7 @@ export function App() {
   return (
     <BrowserRouter>
       <NavigatorBridge />
+      <OpenInApp />
       <Routes>
         <Route path="/invite/:code" element={<Invite />} />
         <Route path={outside.signup} element={<Signup />} />
