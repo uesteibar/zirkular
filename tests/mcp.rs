@@ -360,8 +360,88 @@ fn sorted(mut names: Vec<&str>) -> Vec<&str> {
     names
 }
 
-/// The instructions carry tool facts only: working rules belong in the skill.
-const MAX_INSTRUCTIONS: usize = 14_300;
+/// Claude Code (2.1.358) shows the model the first 4096 characters of a server's
+/// instructions and cuts the rest, so a byte past this is a fact nobody reads.
+const MAX_INSTRUCTIONS: usize = 4_096;
+const TOOLSETS: [&str; 5] = ["workspace", "issues", "feed", "claims", "requests"];
+
+/// `/mcp` with every `toolsets` choice, each with and without `read_only`.
+fn filtered_paths() -> Vec<String> {
+    (0..1u32 << TOOLSETS.len())
+        .flat_map(|picked| {
+            let toolsets: Vec<&str> = TOOLSETS
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| picked & (1 << i) != 0)
+                .map(|(_, name)| *name)
+                .collect();
+            // Nothing picked is the whole catalogue: no `toolsets` at all.
+            let query = match toolsets.is_empty() {
+                true => String::new(),
+                false => format!("&toolsets={}", toolsets.join(",")),
+            };
+            [false, true].map(|read_only| format!("/mcp?read_only={read_only}{query}"))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_whole_instructions_reach_the_model_for_every_caller_and_filter() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let ana = server.human("Ana", "ana@example.test").await;
+    for who in [&forge, &ana, &Credential::None] {
+        for path in filtered_paths() {
+            let (_, instructions) = catalogue(&server, &path, who).await;
+            assert!(
+                instructions.len() <= MAX_INSTRUCTIONS,
+                "the instructions for {path} are {} bytes, over {MAX_INSTRUCTIONS}. Claude Code \
+                 cuts there, so never raise the cap: put the fact in the field doc or tool \
+                 description where it is used, in the error that refuses the mistake, or, if it \
+                 is a working rule, in skills/zirkular/SKILL.md",
+                instructions.len()
+            );
+        }
+    }
+}
+
+/// A tool's description, or with `field` the description of that argument.
+fn doc_of<'a>(tools: &'a [Value], tool: &str, field: Option<&str>) -> &'a str {
+    let found = tools.iter().find(|t| t["name"] == tool).unwrap();
+    match field {
+        Some(field) => &found["inputSchema"]["properties"][field]["description"],
+        None => &found["description"],
+    }
+    .as_str()
+    .unwrap()
+}
+
+/// What the instructions no longer say is read where it is used.
+#[tokio::test]
+async fn facts_the_instructions_leave_out_are_on_the_tool_that_needs_them() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let (tools, _) = catalogue(&server, "/mcp", &forge).await;
+    for (tool, field, fact) in [
+        ("connect_agent", None, "only `code`"),
+        ("update_project", None, "`invite` / `remove`"),
+        ("update_issue", Some("add_links"), "Links to add"),
+        ("update_issue", Some("remove_links"), "Links to remove"),
+        ("update_issue", Some("pull_requests"), "Link the PR"),
+        ("move_issue", Some("status"), "`in_progress`"),
+        ("get_feed", Some("after"), "never an older one"),
+        ("get_pulse", Some("since"), "`7d`"),
+        ("get_issue", None, "with your token"),
+        ("add_comment", Some("attachments"), "paste its `markdown`"),
+        ("add_comment", Some("body"), "An image shows only"),
+        ("attach_file", None, "with your token"),
+        ("attach_file", Some("html"), "360 px"),
+        ("create_recurrence", Some("text"), "due that day"),
+    ] {
+        let doc = doc_of(&tools, tool, field);
+        assert!(doc.contains(fact), "{tool} {field:?} lacks {fact}: {doc}");
+    }
+}
 
 /// Every tool name that shows up in the instructions, as `name`.
 fn mentioned<'a>(instructions: &str, tools: &[&'a str]) -> Vec<&'a str> {
@@ -397,44 +477,18 @@ async fn a_signed_in_caller_sees_every_tool_and_only_an_agent_the_one_to_connect
         expected.extend(connects.then_some(CONNECT_TOOL));
         assert_eq!(names(&tools), sorted(expected.clone()));
         // The instructions teach the tools that are there, and only those.
-        assert_eq!(instructions.contains(CONNECT_TOOL), connects);
-        for name in [
-            "get_workspace",
-            "get_feed",
-            "move_issue",
-            "claim_issue",
-            "ask_human",
-        ] {
+        assert!(connects || !instructions.contains(CONNECT_TOOL));
+        for name in ["get_workspace", "get_feed", "move_issue", "ask_human"] {
             assert!(instructions.contains(&format!("`{name}`")), "{name}");
         }
-        assert!(instructions.contains("in_progress"));
         // The one working rule kept here: without it a small model leaves results nobody is told about.
-        // Claude Code 2.1.358 shows the model no more than the first 4096 characters.
-        assert!(instructions
-            .chars()
-            .take(4096)
-            .collect::<String>()
-            .contains("reaches nobody"));
+        assert!(instructions.contains("reaches nobody"), "{instructions}");
         // A client may cut long instructions short, so where the skill is comes first.
         let first = instructions.lines().next().unwrap();
         assert!(
             first.contains(SKILL_URI) && first.contains("`/skill.md`"),
             "{first}"
         );
-        assert!(
-            instructions.len() <= MAX_INSTRUCTIONS,
-            "the instructions are {} bytes: a working rule goes in the skill; \
-             rewrite or merge a line instead of adding one",
-            instructions.len()
-        );
-        // Agent access, issue links and pull request links are each taught once.
-        for (feature, parameter) in [
-            ("agent access", "`invite` / `remove`"),
-            ("issue links", "`add_links` and `remove_links`"),
-            ("pull request links", "`pull_requests: {add: [url]}`"),
-        ] {
-            assert_eq!(instructions.matches(parameter).count(), 1, "{feature}");
-        }
     }
 }
 

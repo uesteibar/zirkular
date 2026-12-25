@@ -117,7 +117,7 @@ struct WorkspaceArgs {
 struct FeedArgs {
     /// Only the events of this workspace: a `slug` from `workspaces` in `get_workspace`. Leave it out to follow all of yours with one `next`: each event says its `workspace`.
     workspace: Option<String>,
-    /// The `next` of your previous call. Leave out the first time.
+    /// The `next` of your latest call, never an older one. Leave out the first time. `limit` events back means there are more: call again.
     after: Option<i64>,
     /// Most events to return, 1 to 500 (default 100).
     limit: Option<usize>,
@@ -151,7 +151,7 @@ struct PulseArgs {
     workspace: Option<String>,
 }
 
-/// `since` as REST takes it, or the number a Pulse's `until` is.
+// No doc comment: it would replace the field's own, which lists the forms.
 #[derive(Deserialize, JsonSchema)]
 #[serde(untagged)]
 enum SinceArg {
@@ -288,7 +288,7 @@ struct UpdateEpicArgs {
 }
 
 /// The `text` field of `create_recurrence` and `update_recurrence`.
-const RULE_TEXT_DOC: &str = "When a copy is due, in one of three forms: English (`every weekday at 9`), cron (`0 9 * * 1-5`) or RRULE (`FREQ=WEEKLY;BYDAY=MO;BYHOUR=9`). Read in `tz`. Periods at least 15 minutes apart. No time means 00:00.";
+const RULE_TEXT_DOC: &str = "When a copy is due, in one of three forms: English (`every weekday at 9`), cron (`0 9 * * 1-5`) or RRULE (`FREQ=WEEKLY;BYDAY=MO;BYHOUR=9`). Read in `tz`. Periods at least 15 minutes apart. No time means 00:00. Each period makes a copy in `todo`, due that day; while one is open, later ones wait.";
 
 fn rule_text_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": "string", "description": RULE_TEXT_DOC})
@@ -658,9 +658,9 @@ struct CommentArgs {
     key: String,
     #[schemars(description = WORKSPACE_FIELD)]
     workspace: Option<String>,
-    /// Markdown. Mention a member with `@{member_id}`; the braces are part of it.
+    /// Markdown. Mention a member with `@{member_id}`; the braces are part of it. An image shows only from an uploaded file (`/api/files/...`); link anything else.
     body: String,
-    /// Ids of files already attached to this issue and not yet on a comment (from `upload_file`). They are linked to this comment.
+    /// Ids of files already attached to this issue and not yet on a comment (from `upload_file`). They are linked to this comment. To show an image in the text, also paste its `markdown` into `body`.
     attachments: Option<Vec<String>>,
     /// Id of the earlier comment this one answers (`comments[].id` from `get_issue`, or `payload.id` of its `comment.created` in the feed). Always set it when you answer a comment that mentions you or replies to you.
     reply_to: Option<String>,
@@ -742,7 +742,7 @@ struct ResolveArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AttachArgs {
-    /// A self-contained responsive HTML page to try (inline CSS, JS and images as data: URIs; no network).
+    /// A self-contained HTML page to try, responsive from 360 px wide (inline CSS, JS and images as data: URIs; no network). The answer controls are outside it: put none inside.
     html: Option<String>,
     /// A png, jpeg, webp or gif (or HTML) to fetch once, with no credentials. Give this or `html`.
     url: Option<String>,
@@ -1128,7 +1128,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "One issue with its `comments`, `requests` (with answers), `history` (description edits as a `diff`) and links. `paused: true` means stop. Read it before you work.",
+        description = "One issue with its `comments`, `requests` (with answers), `history` (description edits as a `diff`) and links. `paused: true` means stop. Fetch a file's `url` with your token. Read it before you work.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_issue(
@@ -1459,7 +1459,7 @@ impl Zirkular {
     }
 
     #[tool(
-        description = "Add a file for `ask_human` blocks: an HTML demo you wrote (`html`) or a picture fetched once from `url`. Returns `{attachment}`; use its `id`. Up to 5 MB. Local files: POST them to /api/attachments.",
+        description = "Add a file for `ask_human` blocks: an HTML demo you wrote (`html`) or a picture fetched once from `url`. Returns `{attachment}`; use its `id`. Up to 5 MB. Local files: `curl -F file=@shot.png <server>/api/attachments` with your token.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
