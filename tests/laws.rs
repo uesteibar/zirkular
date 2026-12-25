@@ -217,6 +217,8 @@ enum CommandSpec {
         due_tz: Option<Option<usize>>,
         complexity: Option<Option<usize>>,
         labels: Option<Vec<usize>>,
+        add_labels: Vec<usize>,
+        remove_labels: Vec<usize>,
         pr_add: Vec<usize>,
         pr_remove: Vec<usize>,
         /// Links to add and remove, by relation and the index of the other issue.
@@ -797,7 +799,8 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             prop::option::of(status()),
             prop::option::of(prop::option::of(index())),
             prop::option::of(prop::option::of(index())),
-            prop::option::of(prop::collection::vec(index(), 0..3)),
+            // The whole set, or (refused together with it) what to add and remove.
+            (prop::option::of(prop::collection::vec(index(), 0..3)), prop::collection::vec(index(), 0..3), prop::collection::vec(index(), 0..3)),
             prop::collection::vec(pr_index(), 0..4),
             prop::collection::vec(pr_index(), 0..3),
             prop::option::of((relation(), index())),
@@ -805,7 +808,7 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
             (any::<bool>(), prop::option::of(prop::option::of(due_date_index())), changed_due_time(), prop::option::of(prop::option::of(complexity_index())), note()),
         )
             .prop_map(
-                |(issue, title, description, status, assignee, epic, labels, pr_add, pr_remove, add_link, remove_link, (close_sub_issues, due_date, (due_time, due_tz), complexity, note))| {
+                |(issue, title, description, status, assignee, epic, (labels, add_labels, remove_labels), pr_add, pr_remove, add_link, remove_link, (close_sub_issues, due_date, (due_time, due_tz), complexity, note))| {
                     CommandSpec::UpdateIssue {
                         issue,
                         title,
@@ -818,6 +821,8 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                         due_tz,
                         complexity,
                         labels,
+                        add_labels,
+                        remove_labels,
                         pr_add,
                         pr_remove,
                         add_link,
@@ -841,6 +846,8 @@ fn command_spec() -> impl Strategy<Value = CommandSpec> {
                 due_tz: None,
                 complexity: None,
                 labels: None,
+                add_labels: vec![],
+                remove_labels: vec![],
                 pr_add: vec![],
                 pr_remove: vec![],
                 add_link: Some((relation, other)),
@@ -1376,6 +1383,8 @@ impl CommandSpec {
                 due_tz,
                 complexity,
                 labels,
+                add_labels,
+                remove_labels,
                 pr_add,
                 pr_remove,
                 add_link,
@@ -1397,6 +1406,8 @@ impl CommandSpec {
                     labels: labels
                         .as_ref()
                         .map(|names| names.iter().filter_map(|n| label(*n)).collect()),
+                    add_labels: add_labels.iter().filter_map(|n| label(*n)).collect(),
+                    remove_labels: remove_labels.iter().filter_map(|n| label(*n)).collect(),
                     pull_requests_add: pr_add
                         .iter()
                         .map(|n| PULL_REQUEST_LINKS[*n].into())

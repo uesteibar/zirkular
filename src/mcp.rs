@@ -272,6 +272,16 @@ struct CreateEpicArgs {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CreateLabelArgs {
+    #[schemars(description = WORKSPACE_FIELD)]
+    #[serde(skip_serializing)]
+    workspace: Option<String>,
+    /// The new label's name, such as `bug`.
+    name: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct UpdateEpicArgs {
     /// Epic id.
     #[serde(skip_serializing)]
@@ -563,9 +573,16 @@ struct UpdateIssueArgs {
     )]
     #[schemars(with = "Option<String>")]
     complexity: Option<Option<String>>,
-    /// The complete new set of label names; replaces the old set.
+    /// The complete new set of label names; replaces the old set, also what others added. To put
+    /// on or take off some, use `add_labels` / `remove_labels` and leave this out.
     #[serde(skip_serializing_if = "Option::is_none")]
     labels: Option<Vec<String>>,
+    /// Names of labels to put on; the ones there stay. They must exist: `create_label` makes one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    add_labels: Option<Vec<String>>,
+    /// Names of labels to take off; the others stay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remove_labels: Option<Vec<String>>,
     /// Pull request URLs to link (`add`) or unlink (`remove`). Link the PR when you open one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pull_requests: Option<PullRequestChanges>,
@@ -878,6 +895,25 @@ impl Zirkular {
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/projects/{}/epics", segment(&args.project));
         let path = in_workspace(&path, &args.workspace);
+        let body = serde_json::to_value(&args).unwrap_or(Value::Null);
+        self.rest(&ctx, Method::POST, path, Some(body)).await
+    }
+
+    #[tool(
+        description = "Make a label that issues can then take, when the one you need is not in `labels` of `get_workspace`. A workspace has one label per name, whatever its case.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_label(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(args): Parameters<CreateLabelArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = in_workspace("/api/labels", &args.workspace);
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
         self.rest(&ctx, Method::POST, path, Some(body)).await
     }

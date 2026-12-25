@@ -1149,6 +1149,10 @@ pub struct IssuePatch {
     pub complexity: Option<Option<String>>,
     /// Replaces the whole set.
     pub labels: Option<Vec<String>>,
+    /// Labels to put on, then to take off, leaving the others as they are.
+    /// Never together with `labels`.
+    pub add_labels: Vec<String>,
+    pub remove_labels: Vec<String>,
     /// Pull request links to add, then to remove, as given (not yet normalised).
     pub pull_requests_add: Vec<String>,
     pub pull_requests_remove: Vec<String>,

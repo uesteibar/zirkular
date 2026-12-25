@@ -17,11 +17,12 @@ use zirkular::store::{SqliteStore, Store};
 const PASSWORD: &str = "correct horse";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Every tool a signed-in caller sees, with its toolset.
-const MEMBER_TOOLS: [(&str, &str); 27] = [
+const MEMBER_TOOLS: [(&str, &str); 28] = [
     ("get_workspace", "workspace"),
     ("create_project", "workspace"),
     ("update_project", "workspace"),
     ("create_epic", "workspace"),
+    ("create_label", "workspace"),
     ("update_epic", "workspace"),
     ("create_recurrence", "workspace"),
     ("update_recurrence", "workspace"),
@@ -752,11 +753,12 @@ async fn get_workspace_lists_the_callers_workspaces_and_shows_the_one_it_names()
 }
 
 /// Tools that take `workspace`: a key, a label or a list means nothing without one.
-const WORKSPACE_TOOLS: [&str; 21] = [
+const WORKSPACE_TOOLS: [&str; 22] = [
     "get_workspace",
     "create_project",
     "update_project",
     "create_epic",
+    "create_label",
     "create_recurrence",
     "list_recurrences",
     "list_issues",
@@ -816,6 +818,7 @@ async fn a_tool_acts_on_the_workspace_it_names_and_an_unnamed_one_is_taught() {
         ("create_project", json!({"key": "SIDE", "name": "Side"})),
         ("update_project", json!({"project": "APP", "name": "Ours"})),
         ("create_epic", json!({"project": "APP", "name": "Ship"})),
+        ("create_label", json!({"name": "docs"})),
         (
             "create_recurrence",
             json!({"project": "APP", "text": "every day at 9:00", "title": "Water"}),
@@ -921,6 +924,72 @@ async fn the_tools_that_need_a_workspace_take_one_and_the_others_do_not() {
     assert_eq!(sorted(names(&taking)), sorted(WORKSPACE_TOOLS.to_vec()));
 }
 
+#[tokio::test]
+async fn an_agent_makes_the_label_it_is_told_is_missing_and_adds_it_to_what_is_there() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    server
+        .ok(
+            &forge,
+            "create_project",
+            json!({"key": "ACME", "name": "Acme"}),
+        )
+        .await;
+    let made = server
+        .ok(&forge, "create_label", json!({"name": " bug "}))
+        .await;
+    assert_eq!(made["label"], "bug");
+    server
+        .ok(
+            &forge,
+            "create_issue",
+            json!({"project": "ACME", "title": "Fix it", "labels": ["bug"]}),
+        )
+        .await;
+
+    let add = json!({"key": "ACME-1", "add_labels": ["urgent"]});
+    let refused = server.tool(&forge, "update_issue", add.clone()).await;
+    assert_eq!(refused.code(), "unprocessable");
+    assert!(
+        refused.json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("make one with `create_label`"),
+        "{}",
+        refused.json
+    );
+    server
+        .ok(&forge, "create_label", json!({"name": "urgent"}))
+        .await;
+    let added = server.ok(&forge, "update_issue", add).await;
+    assert_eq!(added["issue"]["labels"], json!(["bug", "urgent"]));
+    let removed = server
+        .ok(
+            &forge,
+            "update_issue",
+            json!({"key": "ACME-1", "remove_labels": ["BUG"], "add_labels": []}),
+        )
+        .await;
+    assert_eq!(removed["issue"]["labels"], json!(["urgent"]));
+
+    let both = server
+        .tool(
+            &forge,
+            "update_issue",
+            json!({"key": "ACME-1", "labels": ["bug"], "remove_labels": ["urgent"]}),
+        )
+        .await;
+    assert_eq!(both.code(), "invalid");
+    let twice = server
+        .tool(&forge, "create_label", json!({"name": "URGENT"}))
+        .await;
+    assert_eq!(twice.code(), "conflict");
+    let blank = server
+        .tool(&forge, "create_label", json!({"name": " "}))
+        .await;
+    assert_eq!(blank.code(), "invalid");
+}
+
 /// Every tool is exercised end to end by this tour. The tour records each name
 /// it calls, and the test fails when the catalogue has a tool it never called.
 #[tokio::test]
@@ -1001,6 +1070,9 @@ async fn the_tour_calls_every_tool_the_server_lists() {
         "Everything that reads feeds"
     );
     let forge_id = workspace["me"].as_str().unwrap().to_string();
+
+    tour.ok(&forge, "create_label", json!({"name": "docs"}))
+        .await;
 
     // recurrences
     let weekly = tour

@@ -811,6 +811,9 @@ struct IssueChanges {
     #[serde(default, deserialize_with = "nullable")]
     complexity: Option<Option<String>>,
     labels: Option<Vec<String>>,
+    /// Labels to put on and to take off; the others stay. Not with `labels`.
+    add_labels: Option<Vec<String>>,
+    remove_labels: Option<Vec<String>>,
     pull_requests: Option<PullRequestChanges>,
     #[serde(default)]
     add_links: Vec<LinkRef>,
@@ -866,6 +869,8 @@ async fn update_issue(
         due_tz: b.due_tz,
         complexity: b.complexity,
         labels: b.labels,
+        add_labels: b.add_labels.unwrap_or_default(),
+        remove_labels: b.remove_labels.unwrap_or_default(),
         pull_requests_add: pull_requests.add,
         pull_requests_remove: pull_requests.remove,
         add_links: b.add_links,

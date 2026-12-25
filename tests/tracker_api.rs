@@ -374,6 +374,67 @@ async fn creating_and_updating_an_issue_reports_the_events_it_wrote() {
 }
 
 #[tokio::test]
+async fn a_patch_changes_single_labels_and_leaves_the_others() {
+    let c = Client::app();
+    let project = c.project("ZIR").await;
+    for name in ["bug", "blue", "red"] {
+        c.post("/api/labels", json!({"name": name})).await;
+    }
+    let key = c.issue(&project, "Fix it", "todo").await;
+    let path = format!("/api/issues/{key}");
+
+    // Two clients add from the same empty view; neither undoes the other.
+    for name in ["blue", "red"] {
+        let (status, body) = c.patch(&path, json!({"add_labels": [name]})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, body) = c
+        .patch(
+            &path,
+            json!({"add_labels": ["BUG"], "remove_labels": ["red", "nope"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["issue"]["labels"], json!(["blue", "bug"]));
+    assert_eq!(
+        body["events"][0]["payload"]["labels"],
+        json!({"from": ["blue", "red"], "to": ["blue", "bug"]})
+    );
+
+    // A client that sends every field sends these empty or null.
+    for body in [
+        json!({"add_labels": [], "remove_labels": null}),
+        json!({"labels": ["blue", "bug"], "add_labels": null, "remove_labels": []}),
+    ] {
+        let (status, answer) = c.patch(&path, body).await;
+        assert_eq!((status, &answer["events"]), (StatusCode::OK, &json!([])));
+    }
+
+    let (status, body) = c
+        .patch(&path, json!({"labels": ["red"], "add_labels": ["bug"]}))
+        .await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid")
+    );
+    assert_eq!(
+        body["error"]["message"],
+        "`labels` replaces the whole set, so send it or `add_labels` and `remove_labels`, not both"
+    );
+    let (status, body) = c.patch(&path, json!({"add_labels": [" nope "]})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["error"]["message"],
+        "label nope does not exist; list the labels with `get_workspace` or `GET /api/labels`, \
+         and make one with `create_label` or `POST /api/labels`"
+    );
+    let (status, _) = c.patch(&path, json!({"add_label": ["red"]})).await;
+    assert!(status.is_client_error());
+    let (_, body) = c.get(&path).await;
+    assert_eq!(body["issue"]["labels"], json!(["blue", "bug"]));
+}
+
+#[tokio::test]
 async fn an_issue_moves_to_another_project_after_a_preview_and_back_with_a_restore() {
     let c = Client::app();
     let zir = c.project("ZIR").await;

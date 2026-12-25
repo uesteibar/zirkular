@@ -33,7 +33,7 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 
 ## Errors
 - An error is `{"error": {"code", "message"}}`, over MCP as a tool error with that text. The message says what to do. Codes: `unauthenticated`, `human_only` (answering requests, pausing, inviting, creating a workspace, removing members), `forbidden`, `not_found`, `invalid` (also a bad or unknown argument), `unprocessable`, `conflict`, `claimed` (someone's claim stands in the way; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.
-- A label must exist before an issue takes it; `GET /api/labels` and `get_workspace` list them.
+- A label must exist before an issue takes it; `GET /api/labels` and `get_workspace` list them, and `POST /api/labels` `{"name": "bug"}` (MCP: `create_label`) makes one. `update_issue` (REST `PATCH /api/issues/{key}`) takes `add_labels` and `remove_labels`, lists of names, which leave the other labels alone: use them, not `labels`, which replaces the whole set and is refused together with them.
 - In results a field that is null or empty may be left out (MCP).
 
 ## What happened in a project

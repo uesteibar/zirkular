@@ -670,9 +670,8 @@ pub(super) fn update_issue(
             .transpose()?;
         update.complexity = delta(&issue.complexity, complexity);
     }
-    if let Some(labels) = &patch.labels {
-        let project = find_project(tx, &issue.project_id)?;
-        update.labels = delta(&issue.labels, resolve_labels(tx, labels, &project)?);
+    if let Some(labels) = changed_labels(tx, &issue, patch)? {
+        update.labels = delta(&issue.labels, labels);
     }
     if !patch.pull_requests_add.is_empty() || !patch.pull_requests_remove.is_empty() {
         let list = pull_request::apply_changes(
@@ -1043,6 +1042,39 @@ pub(super) fn resolve_epic(tx: &mut dyn Tx, id: &str, project_id: &str) -> Resul
     }
 }
 
+/// The set of labels the patch leaves on the issue, when it says anything about
+/// them: the whole set, or what to add and then remove from what is there now,
+/// so that two writers do not undo each other.
+fn changed_labels(
+    tx: &mut dyn Tx,
+    issue: &Issue,
+    patch: &IssuePatch,
+) -> Result<Option<Vec<String>>> {
+    let each = !patch.add_labels.is_empty() || !patch.remove_labels.is_empty();
+    if !each && patch.labels.is_none() {
+        return Ok(None);
+    }
+    if each && patch.labels.is_some() {
+        return Err(Error::Invalid(
+            "`labels` replaces the whole set, so send it or `add_labels` and `remove_labels`, not both"
+                .into(),
+        ));
+    }
+    let project = find_project(tx, &issue.project_id)?;
+    if let Some(labels) = &patch.labels {
+        return resolve_labels(tx, labels, &project).map(Some);
+    }
+    let mut labels = issue.labels.clone();
+    labels.extend(resolve_labels(tx, &patch.add_labels, &project)?);
+    for name in &patch.remove_labels {
+        // A label nobody made is on no issue, so there is nothing to take off.
+        if let Some(label) = tx.label(&project.workspace_id, name.trim())? {
+            labels.retain(|l| *l != label.name);
+        }
+    }
+    Ok(Some(sorted_labels(labels)))
+}
+
 /// The stored spelling of each label of the project's workspace, without
 /// duplicates, in one stable order.
 pub(super) fn resolve_labels(
@@ -1054,10 +1086,17 @@ pub(super) fn resolve_labels(
     for name in names {
         let label = tx
             .label(&project.workspace_id, name.trim())?
-            .ok_or_else(|| Error::Unprocessable(format!("label {name} does not exist")))?;
+            .ok_or_else(|| unknown_label(name.trim()))?;
         labels.push(label.name);
     }
     Ok(sorted_labels(labels))
+}
+
+fn unknown_label(name: &str) -> Error {
+    Error::Unprocessable(format!(
+        "label {name} does not exist; list the labels with `get_workspace` or `GET /api/labels`, \
+         and make one with `create_label` or `POST /api/labels`"
+    ))
 }
 
 /// A rank above every issue of the column.
@@ -1648,6 +1687,86 @@ mod tests {
         )
         .unwrap();
         key
+    }
+
+    fn labelled(w: &World, names: &[&str]) -> String {
+        for name in ["Bug", "blue", "red"] {
+            let _ = w.do_as(&w.human, Command::CreateLabel { name: name.into() });
+        }
+        let key = w.create("Labelled", Status::Todo);
+        w.update(
+            &key,
+            IssuePatch {
+                labels: Some(names.iter().map(|n| n.to_string()).collect()),
+                ..IssuePatch::default()
+            },
+        )
+        .unwrap();
+        key
+    }
+
+    fn change_labels(add: &[&str], remove: &[&str]) -> IssuePatch {
+        IssuePatch {
+            add_labels: add.iter().map(|n| n.to_string()).collect(),
+            remove_labels: remove.iter().map(|n| n.to_string()).collect(),
+            ..IssuePatch::default()
+        }
+    }
+
+    fn labels_of(w: &World, key: &str) -> Vec<String> {
+        w.store.issue(&w.store.id_of(key)).unwrap().unwrap().labels
+    }
+
+    #[test]
+    fn two_writers_who_each_add_a_label_both_keep_theirs() {
+        let w = World::new();
+        let key = labelled(&w, &["Bug"]);
+
+        // Neither has seen the other's write.
+        w.update(&key, change_labels(&["blue"], &[])).unwrap();
+        let events = w.update(&key, change_labels(&["red"], &[])).unwrap();
+
+        assert_eq!(labels_of(&w, &key), ["blue", "Bug", "red"]);
+        assert_eq!(
+            events[0].payload["labels"],
+            serde_json::json!({"from": ["blue", "Bug"], "to": ["blue", "Bug", "red"]})
+        );
+    }
+
+    #[test]
+    fn labels_are_added_and_removed_by_name_and_what_changes_nothing_writes_nothing() {
+        let w = World::new();
+        let key = labelled(&w, &["Bug", "blue"]);
+
+        for patch in [
+            change_labels(&[" BUG "], &[]),
+            change_labels(&[], &["red", "nope"]),
+        ] {
+            assert!(w.update(&key, patch).unwrap().is_empty());
+        }
+        w.update(&key, change_labels(&[], &[" bug "])).unwrap();
+        assert_eq!(labels_of(&w, &key), ["blue"]);
+        // The same label in both: added, then removed.
+        w.update(&key, change_labels(&["red"], &["RED", "blue"]))
+            .unwrap();
+        assert!(labels_of(&w, &key).is_empty());
+    }
+
+    #[test]
+    fn a_label_change_that_cannot_be_read_is_refused_and_writes_nothing() {
+        let w = World::new();
+        let key = labelled(&w, &["Bug"]);
+
+        let unknown = change_labels(&["blue", "nope"], &["Bug"]);
+        assert_eq!(w.update(&key, unknown).unwrap_err(), "unprocessable");
+        for patch in [change_labels(&["red"], &[]), change_labels(&[], &["Bug"])] {
+            let both = IssuePatch {
+                labels: Some(vec![]),
+                ..patch
+            };
+            assert_eq!(w.update(&key, both).unwrap_err(), "invalid");
+        }
+        assert_eq!(labels_of(&w, &key), ["Bug"]);
     }
 
     #[test]
