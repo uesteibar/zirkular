@@ -27,9 +27,11 @@ use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{tool, tool_handler, tool_router, RoleServer, ServerHandler};
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use tower::ServiceExt;
 
@@ -37,6 +39,7 @@ use crate::decision::{App, Block, BlockValue};
 use crate::issue_files;
 use crate::model::{Kind, PROJECT_ICONS};
 use crate::reader::WORKSPACE_PARAM;
+use crate::refusal;
 
 mod catalog;
 mod instructions;
@@ -632,6 +635,38 @@ struct LinkArg {
     key: String,
 }
 
+/// Arguments that say what is wrong with them in our words. `rmcp` reads them
+/// with `Deserialize` and passes its error on, which `invalid_arguments` shapes.
+struct Checked<T>(T);
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Checked<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let sent = Value::deserialize(deserializer)?;
+        refusal::value(&sent, refusal::ARGUMENTS)
+            .map(Checked)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+/// The schema is the arguments' own.
+impl<T: JsonSchema> JsonSchema for Checked<T> {
+    fn inline_schema() -> bool {
+        T::inline_schema()
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        T::schema_name()
+    }
+
+    fn schema_id() -> Cow<'static, str> {
+        T::schema_id()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        T::json_schema(generator)
+    }
+}
+
 /// Absent stays `None`; a present `null` becomes `Some(None)`.
 fn nullable<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
 where
@@ -793,7 +828,7 @@ impl Zirkular {
     async fn get_workspace(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<WorkspaceArgs>,
+        Parameters(Checked(args)): Parameters<Checked<WorkspaceArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let headers = caller_headers(&ctx);
         let (status, me) = self.send(&headers, Method::GET, "/api/me", None).await?;
@@ -841,7 +876,7 @@ impl Zirkular {
     async fn create_project(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<CreateProjectArgs>,
+        Parameters(Checked(args)): Parameters<Checked<CreateProjectArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
         let path = in_workspace("/api/projects", &args.workspace);
@@ -860,7 +895,7 @@ impl Zirkular {
     async fn update_project(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<UpdateProjectArgs>,
+        Parameters(Checked(args)): Parameters<Checked<UpdateProjectArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/projects/{}", segment(&args.project));
         let path = in_workspace(&path, &args.workspace);
@@ -893,7 +928,7 @@ impl Zirkular {
     async fn create_epic(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<CreateEpicArgs>,
+        Parameters(Checked(args)): Parameters<Checked<CreateEpicArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/projects/{}/epics", segment(&args.project));
         let path = in_workspace(&path, &args.workspace);
@@ -913,7 +948,7 @@ impl Zirkular {
     async fn create_label(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<CreateLabelArgs>,
+        Parameters(Checked(args)): Parameters<Checked<CreateLabelArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = in_workspace("/api/labels", &args.workspace);
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
@@ -932,7 +967,7 @@ impl Zirkular {
     async fn update_epic(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<UpdateEpicArgs>,
+        Parameters(Checked(args)): Parameters<Checked<UpdateEpicArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/epics/{}", segment(&args.epic));
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
@@ -951,7 +986,7 @@ impl Zirkular {
     async fn create_recurrence(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<CreateRecurrenceArgs>,
+        Parameters(Checked(args)): Parameters<Checked<CreateRecurrenceArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         if args.dry_run == Some(true) {
             let body = json!({"text": args.text, "tz": args.tz, "starts_at": args.starts_at});
@@ -975,7 +1010,7 @@ impl Zirkular {
     async fn update_recurrence(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<UpdateRecurrenceArgs>,
+        Parameters(Checked(args)): Parameters<Checked<UpdateRecurrenceArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/recurrences/{}", segment(&args.recurrence));
         if args.dry_run == Some(true) {
@@ -1003,7 +1038,7 @@ impl Zirkular {
     async fn list_recurrences(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<ProjectArgs>,
+        Parameters(Checked(args)): Parameters<Checked<ProjectArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/projects/{}/recurrences", segment(&args.project));
         let path = in_workspace(&path, &args.workspace);
@@ -1022,7 +1057,7 @@ impl Zirkular {
     async fn delete_recurrence(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<RecurrenceArgs>,
+        Parameters(Checked(args)): Parameters<Checked<RecurrenceArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/recurrences/{}", segment(&args.recurrence));
         self.rest(&ctx, Method::DELETE, path, None).await
@@ -1040,7 +1075,7 @@ impl Zirkular {
     async fn restore_recurrence(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<RecurrenceArgs>,
+        Parameters(Checked(args)): Parameters<Checked<RecurrenceArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/recurrences/{}/restore", segment(&args.recurrence));
         self.rest(&ctx, Method::POST, path, None).await
@@ -1053,7 +1088,7 @@ impl Zirkular {
     async fn get_feed(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<FeedArgs>,
+        Parameters(Checked(args)): Parameters<Checked<FeedArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut q = Vec::new();
         if let Some(after) = args.after {
@@ -1079,7 +1114,7 @@ impl Zirkular {
     async fn get_project_feed(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<ProjectFeedArgs>,
+        Parameters(Checked(args)): Parameters<Checked<ProjectFeedArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut q = Vec::new();
         if let Some(after) = args.after {
@@ -1104,7 +1139,7 @@ impl Zirkular {
     async fn get_pulse(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<PulseArgs>,
+        Parameters(Checked(args)): Parameters<Checked<PulseArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut q = Vec::new();
         if let Some(since) = args.since {
@@ -1138,7 +1173,7 @@ impl Zirkular {
     async fn list_issues(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<ListIssuesArgs>,
+        Parameters(Checked(args)): Parameters<Checked<ListIssuesArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let limit = args.limit.unwrap_or(shape::DEFAULT_LIMIT);
         if !(1..=shape::MAX_LIMIT).contains(&limit) {
@@ -1172,7 +1207,7 @@ impl Zirkular {
     async fn get_issue(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<KeyArgs>,
+        Parameters(Checked(args)): Parameters<Checked<KeyArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1197,7 +1232,7 @@ impl Zirkular {
     async fn create_issue(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<CreateIssueArgs>,
+        Parameters(Checked(args)): Parameters<Checked<CreateIssueArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut body = serde_json::to_value(&args).unwrap_or(Value::Null);
         if let Some(fields) = body.as_object_mut() {
@@ -1221,7 +1256,7 @@ impl Zirkular {
     async fn update_issue(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<UpdateIssueArgs>,
+        Parameters(Checked(args)): Parameters<Checked<UpdateIssueArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1244,7 +1279,7 @@ impl Zirkular {
     async fn move_issue(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<MoveIssueArgs>,
+        Parameters(Checked(args)): Parameters<Checked<MoveIssueArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/move", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1270,7 +1305,7 @@ impl Zirkular {
     async fn delete_issue(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<KeyArgs>,
+        Parameters(Checked(args)): Parameters<Checked<KeyArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1297,7 +1332,7 @@ impl Zirkular {
     async fn restore_issue(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<KeyArgs>,
+        Parameters(Checked(args)): Parameters<Checked<KeyArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/restore", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1316,7 +1351,7 @@ impl Zirkular {
     async fn add_comment(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<CommentArgs>,
+        Parameters(Checked(args)): Parameters<Checked<CommentArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/comments", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1342,7 +1377,7 @@ impl Zirkular {
     async fn upload_file(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<IssueFileArgs>,
+        Parameters(Checked(args)): Parameters<Checked<IssueFileArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let key = args.key.as_deref().map(str::trim).filter(|k| !k.is_empty());
         if key.is_none() && args.comment.is_some() {
@@ -1413,7 +1448,7 @@ impl Zirkular {
     async fn claim_issue(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<ClaimArgs>,
+        Parameters(Checked(args)): Parameters<Checked<ClaimArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/claim", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1438,7 +1473,7 @@ impl Zirkular {
     async fn release_issue(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<KeyArgs>,
+        Parameters(Checked(args)): Parameters<Checked<KeyArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/claim", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1457,7 +1492,7 @@ impl Zirkular {
     async fn ask_human(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<AskArgs>,
+        Parameters(Checked(args)): Parameters<Checked<AskArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/issues/{}/requests", segment(&args.key));
         let path = in_workspace(&path, &args.workspace);
@@ -1480,7 +1515,7 @@ impl Zirkular {
     async fn resolve_request(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<ResolveArgs>,
+        Parameters(Checked(args)): Parameters<Checked<ResolveArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let path = format!("/api/requests/{}/resolve", segment(&args.id));
         let mut body = json!({"outcome": args.outcome});
@@ -1508,7 +1543,7 @@ impl Zirkular {
     async fn attach_file(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<AttachArgs>,
+        Parameters(Checked(args)): Parameters<Checked<AttachArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut body = json!({});
         for (field, value) in [("html", args.html), ("url", args.url), ("name", args.name)] {
@@ -1532,7 +1567,7 @@ impl Zirkular {
     async fn connect_agent(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(args): Parameters<ConnectArgs>,
+        Parameters(Checked(args)): Parameters<Checked<ConnectArgs>>,
     ) -> Result<CallToolResult, ErrorData> {
         let mut body = json!({"code": args.code});
         for (field, value) in [

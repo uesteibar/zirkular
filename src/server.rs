@@ -1,15 +1,19 @@
 //! HTTP API and web shell.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequestParts, MatchedPath, State};
+use axum::body::Bytes;
+use axum::extract::{
+    FromRequest, FromRequestParts, MatchedPath, OptionalFromRequest, Request as AnyRequest, State,
+};
 use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -616,9 +620,78 @@ pub(crate) fn session_cookie(value: &str, max_age_secs: i64, secure: bool) -> He
     HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
-pub(crate) fn json_body<T>(body: std::result::Result<Json<T>, JsonRejection>) -> Result<T> {
-    body.map(|Json(v)| v)
-        .map_err(|e| Error::Invalid(format!("bad request body: {}", e.body_text())))
+/// A JSON body, read or refused in our own words. The handler decides when to
+/// look, so that who may not ask hears that first.
+pub(crate) struct Body<T>(Result<T>);
+
+pub(crate) fn json_body<T>(body: Body<T>) -> Result<T> {
+    body.0
+}
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
+    type Rejection = Infallible;
+
+    async fn from_request(request: AnyRequest, state: &S) -> std::result::Result<Self, Infallible> {
+        Ok(Body(read_body(request, state).await))
+    }
+}
+
+/// `None` for a request that says nothing about a body.
+impl<T: DeserializeOwned, S: Send + Sync> OptionalFromRequest<S> for Body<T> {
+    type Rejection = Infallible;
+
+    async fn from_request(
+        request: AnyRequest,
+        state: &S,
+    ) -> std::result::Result<Option<Self>, Infallible> {
+        if !request.headers().contains_key(header::CONTENT_TYPE) {
+            return Ok(None);
+        }
+        Ok(Some(Body(read_body(request, state).await)))
+    }
+}
+
+async fn read_body<T: DeserializeOwned, S: Send + Sync>(
+    request: AnyRequest,
+    state: &S,
+) -> Result<T> {
+    if !says_json(request.headers()) {
+        return Err(Error::Invalid(
+            "send the body as JSON, with `Content-Type: application/json`".into(),
+        ));
+    }
+    let bytes = Bytes::from_request(request, state)
+        .await
+        .map_err(|_| Error::Invalid("the body is too large".into()))?;
+    crate::refusal::body(&bytes).map_err(Error::Invalid)
+}
+
+/// `application/json`, or a type that ends in `+json`.
+fn says_json(headers: &HeaderMap) -> bool {
+    let kind = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    let kind = kind.to_ascii_lowercase();
+    kind.strip_prefix("application/")
+        .is_some_and(|sub| sub == "json" || sub.ends_with("+json"))
+}
+
+/// The query as a `T`, read or refused in our own words.
+pub(crate) struct Params<T>(Result<T>);
+
+pub(crate) fn query<T>(params: Params<T>) -> Result<T> {
+    params.0
+}
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Params<T> {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> std::result::Result<Self, Infallible> {
+        let read = crate::refusal::query(parts.uri.query().unwrap_or_default());
+        Ok(Params(read.map_err(Error::Invalid)))
+    }
 }
 
 #[derive(Deserialize)]
@@ -630,7 +703,7 @@ struct LoginBody {
 async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
-    body: std::result::Result<Json<LoginBody>, JsonRejection>,
+    body: Body<LoginBody>,
 ) -> Result<Response> {
     let LoginBody { email, password } = json_body(body)?;
     let store = state.store.clone();

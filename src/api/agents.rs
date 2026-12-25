@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::header::{AUTHORIZATION, HOST, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
@@ -136,22 +135,21 @@ async fn accept_invite(
     State(state): State<AppState>,
     Path(code): Path<String>,
     headers: HeaderMap,
-    body: std::result::Result<Option<Json<NewAccount>>, JsonRejection>,
+    body: Option<Body<NewAccount>>,
 ) -> Result<Response> {
     let body =
         match (body, me) {
-            (Ok(None), Some(me)) => {
+            (None, Some(me)) => {
                 let workspace = join(&state, &me, CodeKind::Invite, code).await?.slug;
                 let me = Me::load(&state, me).await?;
                 return Ok((StatusCode::CREATED, Json(Landed { me, workspace })).into_response());
             }
-            (Ok(None), None) => return Err(Error::Invalid(
+            (None, None) => return Err(Error::Invalid(
                 "a new account needs a JSON body with name, email and password; someone who has \
                  one signs in first and then accepts without a body"
                     .into(),
             )),
-            (Ok(Some(body)), _) => Ok(body),
-            (Err(e), _) => Err(e),
+            (Some(body), _) => body,
         };
     let NewAccount {
         name,

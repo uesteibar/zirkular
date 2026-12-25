@@ -14,8 +14,7 @@ pub use attachments::{DEMO_CSP, DEMO_PATH};
 
 use std::collections::HashSet;
 
-use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
@@ -36,7 +35,7 @@ use crate::model::{
 use crate::placed::{Placed, Places};
 use crate::reader::Reader;
 use crate::relations;
-use crate::server::{blocking, json_body, AppState, Auth};
+use crate::server::{blocking, json_body, query, AppState, Auth, Body, Params};
 use crate::store::{AssigneeFilter, IssueFilter, ParentFilter};
 
 const DEFAULT_FEED_LIMIT: usize = 100;
@@ -45,9 +44,6 @@ const MAX_FEED_LIMIT: usize = 500;
 const AVATAR_IMAGE: &str = "avatar_image";
 const FILTER_ME: &str = "me";
 const FILTER_NONE: &str = "none";
-
-type Body<T> = std::result::Result<Json<T>, JsonRejection>;
-type Params<T> = std::result::Result<Query<T>, QueryRejection>;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -92,12 +88,6 @@ pub fn routes() -> Router<AppState> {
 /// The routes of files, with the body limit only the upload gets.
 pub fn attachment_routes(upload_limit: usize) -> Router<AppState> {
     issue_files::routes(upload_limit)
-}
-
-fn query<T>(params: Params<T>) -> Result<T> {
-    params
-        .map(|Query(v)| v)
-        .map_err(|e| Error::Invalid(format!("bad query: {}", e.body_text())))
 }
 
 fn normalized_key(key: &str) -> String {
@@ -611,9 +601,10 @@ async fn issues(
             None => None,
         };
         let status = match &q.status {
-            Some(s) => Some(
-                Status::parse(s).ok_or_else(|| Error::Invalid(format!("unknown status {s}")))?,
-            ),
+            Some(s) => Some(Status::parse(s).ok_or_else(|| {
+                let valid = Status::ALL.map(Status::as_str);
+                Error::Invalid(crate::refusal::not_one_of("status", s, &valid))
+            })?),
             None => None,
         };
         let assignee = match q.assignee.as_deref() {

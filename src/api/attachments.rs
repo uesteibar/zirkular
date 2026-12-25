@@ -182,8 +182,8 @@ const JSON_SHAPES: &str =
     "send {\"url\": \"https://...\"} to fetch a file once, or {\"html\": \"<!doctype html>...\"} to upload a demo";
 
 async fn from_json(policy: &fetch::Policy, body: &[u8]) -> Result<Upload> {
-    let JsonBody { url, html, name } =
-        serde_json::from_slice(body).map_err(|e| Error::Invalid(format!("{JSON_SHAPES}: {e}")))?;
+    let JsonBody { url, html, name } = crate::refusal::body(body)
+        .map_err(|why| Error::Invalid(format!("{why}; {JSON_SHAPES}")))?;
     match (url, html) {
         (Some(url), None) => from_url(policy, url, name).await,
         (None, Some(html)) => Ok(Upload {

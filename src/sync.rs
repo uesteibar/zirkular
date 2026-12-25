@@ -6,17 +6,17 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::request::Parts;
 use axum::response::sse::{Event as Message, KeepAlive, Sse};
 use futures_util::stream::{self, Stream};
 use serde::Deserialize;
 use tokio::sync::watch;
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::model::Event;
 use crate::reader::Reader;
-use crate::server::{blocking, AppState, Auth, SignIn};
+use crate::server::{blocking, query, AppState, Auth, Params, SignIn};
 use crate::store::Store;
 
 /// Events read from the log per query while replaying.
@@ -33,14 +33,13 @@ pub struct SyncQuery {
     after: Option<i64>,
 }
 
-pub async fn sync(
+pub(crate) async fn sync(
     Auth(me): Auth,
     State(state): State<AppState>,
-    query: std::result::Result<Query<SyncQuery>, axum::extract::rejection::QueryRejection>,
+    params: Params<SyncQuery>,
     parts: Parts,
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Message, Infallible>>>> {
-    let Query(SyncQuery { after }) =
-        query.map_err(|e| Error::Invalid(format!("bad query: {}", e.body_text())))?;
+    let SyncQuery { after } = query(params)?;
     // A reconnecting EventSource resumes from the id of the last message.
     let after = after
         .or_else(|| {
