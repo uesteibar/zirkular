@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Workspace } from '../api'
+import { SERVER_UNREACHABLE, type Workspace } from '../api'
+import { RETRY_MIN_MS } from '../retry'
 import { setCurrentWorkspace } from '../shell/workspace'
 import { openWorkspace, useWorkspaces } from '../shell/workspaces'
 import * as idb from './idb'
@@ -162,5 +163,46 @@ describe('the answers the stream has not reached', () => {
     await reloadTo(snapshot(10, 'Newer than what I wrote'))
     expect(title()).toBe('Newer than what I wrote')
     expect(held()).toEqual([])
+  })
+})
+
+describe('a workspace with nothing kept, and no server', () => {
+  const away = () => Promise.reject(new TypeError('Failed to fetch'))
+  let followed: string[]
+  beforeEach(() => {
+    vi.useFakeTimers()
+    followed = []
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        constructor(url: string) {
+          followed.push(url)
+        }
+        close() {}
+      },
+    )
+  })
+
+  it('says so, tries again by itself, and then opens and follows the log', async () => {
+    const answers: (() => Snapshot | Promise<Snapshot>)[] = [away, away, () => snapshot(5, 'Home issue')]
+    serve({ home: () => answers.shift()!() })
+    await open(home)
+    expect(useReplica.getState()).toMatchObject({ phase: 'failed', error: SERVER_UNREACHABLE })
+    await vi.advanceTimersByTimeAsync(RETRY_MIN_MS)
+    expect(useReplica.getState().phase).toBe('failed')
+    await vi.advanceTimersByTimeAsync(2 * RETRY_MIN_MS)
+    expect(useReplica.getState().phase).toBe('ready')
+    expect(title()).toBe('Home issue')
+    expect(followed).toEqual(['/api/sync?after=5'])
+  })
+
+  it('stops trying once another workspace is opened', async () => {
+    const fetch = serve({ home: away, lab: () => snapshot(5, 'Lab issue') })
+    await open(home)
+    await open(lab)
+    const asked = fetch.mock.calls.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fetch).toHaveBeenCalledTimes(asked)
+    expect(title()).toBe('Lab issue')
   })
 })

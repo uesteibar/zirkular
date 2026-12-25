@@ -1,8 +1,7 @@
+import { RETRY_MAX_MS, RETRY_MIN_MS } from '../retry'
 import type { LogEvent } from './types'
 
 const SYNC_PATH = '/api/sync'
-const RETRY_MIN_MS = 1_000
-const RETRY_MAX_MS = 15_000
 /** The stream does not say where its replay ends: open and quiet this long, it has caught up. */
 export const SETTLE_MS = 1_000
 
@@ -20,7 +19,8 @@ export type SyncHandlers = {
 /**
  * Follow the log. An EventSource cannot change its URL on its own reconnect, and
  * the server prefers `?after=` over `Last-Event-ID`, so a drop closes the source
- * and the retry opens a new one after the last seq applied.
+ * and the retry opens a new one after the last seq applied. A browser does not
+ * always fail an open stream when the network goes, so its own word counts too.
  */
 export function followLog(h: SyncHandlers): () => void {
   let source: EventSource | null = null
@@ -31,6 +31,7 @@ export function followLog(h: SyncHandlers): () => void {
   let stopped = false
   let settle: ReturnType<typeof setTimeout> | undefined
   let caughtUp = false
+  let open = false
 
   const awaitQuiet = () => {
     clearTimeout(settle)
@@ -51,6 +52,7 @@ export function followLog(h: SyncHandlers): () => void {
     if (stopped) return
     source = new EventSource(`${SYNC_PATH}?after=${h.seq()}`)
     source.onopen = () => {
+      open = true
       delay = RETRY_MIN_MS
       h.onLive(true)
       awaitQuiet()
@@ -61,22 +63,42 @@ export function followLog(h: SyncHandlers): () => void {
       // A replay arrives as a burst: apply it in one go.
       flush ??= setTimeout(deliver, 0)
     }
-    source.onerror = () => {
-      source?.close()
-      source = null
-      h.onLive(false)
-      clearTimeout(settle)
-      if (caughtUp) h.onCaughtUp(false)
-      caughtUp = false
-      h.onDropped()
-      timer = setTimeout(connect, delay)
-      delay = Math.min(delay * 2, RETRY_MAX_MS)
-    }
+    source.onerror = drop
   }
 
+  /** Closes the stream and sets the next try. */
+  const drop = () => {
+    source?.close()
+    source = null
+    open = false
+    h.onLive(false)
+    clearTimeout(settle)
+    if (caughtUp) h.onCaughtUp(false)
+    caughtUp = false
+    h.onDropped()
+    timer = setTimeout(connect, delay)
+    delay = Math.min(delay * 2, RETRY_MAX_MS)
+  }
+
+  const online = () => {
+    if (open) return
+    clearTimeout(timer)
+    source?.close()
+    delay = RETRY_MIN_MS
+    connect()
+  }
+  const offline = () => {
+    if (source) drop()
+  }
+
+  const line = typeof window === 'undefined' ? null : window
+  line?.addEventListener('online', online)
+  line?.addEventListener('offline', offline)
   connect()
   return () => {
     stopped = true
+    line?.removeEventListener('online', online)
+    line?.removeEventListener('offline', offline)
     source?.close()
     clearTimeout(timer)
     clearTimeout(flush)

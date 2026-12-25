@@ -9,6 +9,7 @@ import { applyEvent, applyEvents, fromSnapshot, isKnownKind, KIND, LOCAL_SEQ, me
 import { routeEvents, type Place, type Routed } from './route'
 import { onStandingChange, standingEvents, standingHandler } from './standing'
 import { followLog } from './sync'
+import { keepTrying } from '../retry'
 import { EMPTY_REPLICA, type LogEvent, type Replica } from './types'
 
 const SAVE_DEBOUNCE_MS = 400
@@ -75,7 +76,7 @@ const project = (s: Pick<ReplicaStore, 'base' | 'held' | 'overlays'>) => {
 onStandingChange(() => set({ view: project(get()) }))
 
 /** Set what the server told or what is in flight, and the screen with it. */
-function show(to: Partial<Pick<ReplicaStore, 'base' | 'held' | 'overlays' | 'phase'>>) {
+function show(to: Partial<Pick<ReplicaStore, 'base' | 'held' | 'overlays' | 'phase' | 'error'>>) {
   set({ ...to, view: project({ ...get(), ...to }) })
 }
 
@@ -199,32 +200,40 @@ export async function startReplica(memberId: string, workspaceId: string, onSess
   set({ phase: 'loading', error: null })
   const cached = await loadCache(owner, workspace)
   if (mine !== run) return
+  const follow = () => {
+    stopSync = followLog({
+      seq: () => get().base.seq,
+      onEvents: receiveEvents,
+      onLive: (live) => set({ live }),
+      onCaughtUp: (caughtUp) => set({ caughtUp }),
+      onDropped: () => {
+        // The stream carries no status code: ask the API whether the session is still good.
+        api.me().catch((e) => {
+          if (e instanceof ApiError && e.status === 401) onSessionLost()
+        })
+      },
+    })
+  }
   if (cached) {
     show({ base: cached, held: [], overlays: [], phase: 'ready' })
-  } else {
+    return follow()
+  }
+  /** Nothing to show yet, so the server has to answer. True once there is no more to try here. */
+  const first = async () => {
     try {
       const base = fromSnapshot(await api.snapshot())
-      if (mine !== run) return
-      show({ base, held: [], overlays: [], phase: 'ready' })
+      if (mine !== run) return true
+      show({ base, held: [], overlays: [], phase: 'ready', error: null })
       scheduleSave()
+      follow()
+      return true
     } catch (e) {
-      if (mine !== run) return
+      if (mine !== run) return true
       set({ phase: 'failed', error: e instanceof Error ? e.message : 'Could not load' })
-      return
+      return false
     }
   }
-  stopSync = followLog({
-    seq: () => get().base.seq,
-    onEvents: receiveEvents,
-    onLive: (live) => set({ live }),
-    onCaughtUp: (caughtUp) => set({ caughtUp }),
-    onDropped: () => {
-      // The stream carries no status code: ask the API whether the session is still good.
-      api.me().catch((e) => {
-        if (e instanceof ApiError && e.status === 401) onSessionLost()
-      })
-    },
-  })
+  if (!(await first()) && mine === run) stopSync = keepTrying(first)
 }
 
 export function stopReplica() {

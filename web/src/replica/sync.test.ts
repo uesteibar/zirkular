@@ -3,13 +3,18 @@ import { followLog, SETTLE_MS } from './sync'
 
 class Source {
   static last: Source
+  static opened = 0
+  closed = false
   onopen?: () => void
   onmessage?: (m: { data: string }) => void
   onerror?: () => void
   constructor() {
     Source.last = this
+    Source.opened++
   }
-  close() {}
+  close() {
+    this.closed = true
+  }
   event(seq: number) {
     this.onmessage?.({ data: JSON.stringify({ seq }) })
   }
@@ -54,5 +59,61 @@ describe('catching up with the log', () => {
     Source.last.onerror!()
     vi.advanceTimersByTime(SETTLE_MS)
     expect(states).not.toContain(true)
+  })
+})
+
+describe('the line of the browser', () => {
+  const live: boolean[] = []
+  let line: EventTarget
+  let stop: () => void
+  beforeEach(() => {
+    vi.useFakeTimers()
+    line = new EventTarget()
+    vi.stubGlobal('window', line)
+    vi.stubGlobal('EventSource', Source)
+    live.length = 0
+    Source.opened = 0
+    stop = followLog({ seq: () => 0, onEvents: () => {}, onLive: (l) => live.push(l), onCaughtUp: () => {}, onDropped: () => {} })
+  })
+  afterEach(() => {
+    stop()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const says = (event: 'online' | 'offline') => line.dispatchEvent(new Event(event))
+
+  it('drops a stream that stays open when the line is gone', () => {
+    Source.last.onopen!()
+    const open = Source.last
+    says('offline')
+    expect(open.closed).toBe(true)
+    expect(live).toEqual([true, false])
+  })
+
+  it('connects at once when the line is back, without waiting for the next try', () => {
+    for (let i = 0; i < 5; i++) {
+      Source.last.onerror!()
+      vi.runOnlyPendingTimers()
+    }
+    Source.last.onerror!()
+    const before = Source.opened
+    says('online')
+    expect(Source.opened).toBe(before + 1)
+    Source.last.onopen!()
+    vi.advanceTimersByTime(60_000)
+    expect(Source.opened).toBe(before + 1)
+  })
+
+  it('leaves an open stream alone', () => {
+    Source.last.onopen!()
+    says('online')
+    expect(Source.opened).toBe(1)
+  })
+
+  it('is not listened to after the stream is stopped', () => {
+    stop()
+    says('online')
+    says('offline')
+    expect(Source.opened).toBe(1)
   })
 })
