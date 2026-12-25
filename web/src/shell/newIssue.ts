@@ -1,5 +1,7 @@
 import type { NewRecurrence, RecurrencePreview } from '../api'
-import type { Complexity } from '../replica/types'
+import { assignablePeople } from '../replica/agentAccess'
+import type { Complexity, Replica, Status } from '../replica/types'
+import type { NewIssueDraft } from '../views/unsent'
 import { dayIn } from '../ui/repeat'
 import type { RepeatDraft } from '../ui/RepeatPicker'
 import { isAt, ROUTE } from './routes'
@@ -29,4 +31,22 @@ export function recurrenceOf(repeat: RepeatDraft, f: Fields): NewRecurrence {
 export function firstDay(preview: RecurrencePreview): string | null {
   const [first] = preview.next
   return first === undefined ? null : dayIn(first, preview.tz)
+}
+
+/** What the dialog's chips pick. */
+export type Picks = Pick<NewIssueDraft, 'project' | 'epic' | 'status' | 'assignee' | 'complexity' | 'labels' | 'due' | 'repeat'>
+
+/**
+ * The picks a kept draft opens with, over those of a `fresh` dialog: it keeps its own project, and the status or day the
+ * opening button asks for wins. A project, epic or assignee that is gone by now falls back without a word.
+ */
+export function keptPicks(saved: Picks, fresh: Picks, asked: { status?: Status; day?: string }, r: Replica): Picks {
+  const there = !!r.projects[saved.project]
+  const project = there ? saved.project : fresh.project
+  const epic = !there ? fresh.epic : saved.epic && r.epics[saved.epic]?.project_id === project ? saved.epic : null
+  const who = assignablePeople(r, project)
+  const assignable = !!saved.assignee && !!r.members[saved.assignee] && (!who || who.some((m) => m.id === saved.assignee))
+  const due = !asked.day || saved.due?.day === asked.day ? saved.due : fresh.due
+  const { complexity, labels, repeat } = saved
+  return { project, epic, status: asked.status ?? saved.status, assignee: assignable ? saved.assignee : null, complexity, labels, due, repeat }
 }

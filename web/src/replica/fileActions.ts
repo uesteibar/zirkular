@@ -99,7 +99,23 @@ function deletePending(ids: string[]) {
     for (const id of ids) delete pending[id]
     return { pending }
   })
-  for (const id of ids) api.removeFile(id).catch(() => {})
+  // One that an issue has by now (created from another page) is the issue's.
+  for (const id of ids) if (!view().files[id]) api.removeFile(id).catch(() => {})
+}
+
+/** The dialog lets go of files that stay on the server: its draft holds them. */
+export function releasePending(ids: string[]) {
+  useUploads.setState((s) => {
+    const pending = { ...s.pending }
+    for (const id of ids) delete pending[id]
+    return { pending }
+  })
+}
+
+/** The files of a draft, back in the dialog `scope`. */
+export function restorePending(scope: string, files: PendingFile[]) {
+  if (!files.length) return
+  useUploads.setState((s) => ({ pending: { ...s.pending, ...Object.fromEntries(files.map((f) => [f.id, { ...f, scope }])) } }))
 }
 
 /** One file taken out of the dialog. */
