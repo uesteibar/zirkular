@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { api, ApiError } from '../api'
-import { currentWorkspace, inWorkspace } from '../shell/workspace'
+import { startAction, type Action } from '../shell/action'
 import { refreshWorkspaces, useWorkspaces } from '../shell/workspaces'
 import { showToast } from '../ui/toast'
 import { BUILD_ID, clearCache, loadCache, saveCache } from './idb'
@@ -286,14 +286,18 @@ async function loadHistory(key: string) {
 
 let overlayId = 0
 
-/** Show a change now. The returned `drop` takes it away again. */
+/**
+ * Show a change now. `drop` takes it away again, and `waits` tells whether it is still there. A write with nothing to
+ * show leaves nothing on the screen.
+ */
 function stage(local: LogEvent[]) {
   const events = local.map((e) => ({ ...e, seq: LOCAL_SEQ }))
   const overlay: Overlay = { id: ++overlayId, events, confirmedSeq: null, delivered: null, unwritten: false, since: null, seen: [], own: [], taken: [] }
-  show({ overlays: [...get().overlays, overlay] })
+  if (events.length) show({ overlays: [...get().overlays, overlay] })
   const change = (to: Partial<Overlay>) => show({ overlays: get().overlays.map((o) => (o.id === overlay.id ? { ...o, ...to } : o)) })
   const drop = () => show({ overlays: get().overlays.filter((o) => o.id !== overlay.id) })
-  return { overlay, change, drop }
+  const waits = () => get().overlays.some((o) => o.id === overlay.id)
+  return { overlay, change, drop, waits }
 }
 
 /** Say nothing of a failure; a function is told what it was. */
@@ -322,7 +326,7 @@ async function transmit(staged: ReturnType<typeof stage>, send: () => Promise<An
     else {
       staged.change({ delivered: answer.delivered ?? foundDone(answer), unwritten: !!answer.unwritten })
       // Its event may lie under a snapshot that came meanwhile, and then the stream never brings it.
-      if (reloaded !== reloads) void reloadSnapshot()
+      if (reloaded !== reloads && staged.waits()) void reloadSnapshot()
     }
     return true
   } catch (e) {
@@ -351,8 +355,10 @@ type Unanswered = { about: string[]; over: Promise<unknown> }
 const unanswered = new Set<Unanswered>()
 
 export type Turn = {
-  /** Issues the write names and does not change: the neighbours of a drop. */
+  /** What the write is about and `local` does not say: the neighbours of a drop, or all of it when nothing shows. */
   names?: (string | undefined)[]
+  /** The action it is part of, when that started earlier: the write goes to its workspace. */
+  act?: Action
   /** Goes out without waiting: the page is closing. */
   now?: boolean
 }
@@ -362,11 +368,12 @@ const ordered = (local: LogEvent[]) => local.filter((e) => e.kind !== KIND.comme
 
 /**
  * Hands a write its turn: the server gets the writes about one thing in the order they were made. `send` runs at once
- * when nothing is before it, `first` included. A refused write has had its turn too.
+ * when nothing is before it, `first` included. A refused write has had its turn too. Keys repeat between workspaces, so
+ * the one the write goes to is part of what it is about.
  */
-function inTurn(local: LogEvent[], { names = [], now }: Turn, send: () => Promise<boolean>, first?: Promise<boolean>) {
+function inTurn(local: LogEvent[], act: Action, { names = [], now }: Turn, send: () => Promise<boolean>, first?: Promise<boolean>) {
   const things = [...ordered(local).flatMap(subjectsOf), ...names.filter((n) => n !== undefined)]
-  const about = things.map((thing) => `${workspace}/${thing}`)
+  const about = things.map((thing) => `${act.workspace}/${thing}`)
   const earlier = now ? [] : [...unanswered].filter((w) => w.about.some((thing) => about.includes(thing))).map((w) => w.over)
   if (first) earlier.push(inTime(first))
   const turn = earlier.length ? Promise.all(earlier) : null
@@ -385,8 +392,8 @@ function inTurn(local: LogEvent[], { names = [], now }: Turn, send: () => Promis
  */
 export function commit(local: LogEvent[], send: () => Promise<Answer>, quiet: Quiet = false, turn: Turn = {}): Promise<boolean> {
   const staged = stage(local)
-  const made = currentWorkspace()
-  return inTurn(local, turn, () => transmit(staged, () => inWorkspace(made, send), quiet))
+  const act = turn.act ?? startAction()
+  return inTurn(local, act, turn, () => transmit(staged, () => act.send(send), quiet))
 }
 
 /**
@@ -396,15 +403,15 @@ export function commit(local: LogEvent[], send: () => Promise<Answer>, quiet: Qu
  */
 export function commitAfter(first: Promise<boolean>, local: LogEvent[], send: () => Promise<Answer>, turn: Turn = {}): Promise<boolean> {
   const staged = stage(local)
-  const made = currentWorkspace()
+  const act = turn.act ?? startAction()
   let refused = false
   void first.then((ok) => (refused = !ok))
   const go = async () => {
-    if (!refused) return transmit(staged, () => inWorkspace(made, send))
+    if (!refused) return transmit(staged, () => act.send(send))
     staged.drop()
     return false
   }
-  return inTurn(local, turn, go, first)
+  return inTurn(local, act, turn, go, first)
 }
 
 export const localEvent = (actor: string, kind: string, issueKey: string | null, payload: object): LogEvent => ({

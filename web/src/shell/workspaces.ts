@@ -72,6 +72,9 @@ export function slugNow(slug: string): string {
   return list.find((w) => w.id === former[slug])?.slug ?? slug
 }
 
+/** What names a workspace for good, by any slug it had: its id. The slug itself when it is none of mine. */
+export const lastingName = (slug: string): string => get().list.find((w) => w.slug === slugNow(slug))?.id ?? slug
+
 /** They stand in a column of their own, above a phone's width, when there is one to go to. */
 export const inColumn = (list: readonly Workspace[]) => list.length > 1
 

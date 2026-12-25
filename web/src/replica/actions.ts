@@ -2,7 +2,7 @@ import { api, ApiError, isUnreachable, OFFLINE_CLAUSE, type IssuePatch, type Mov
 import { useSession } from '../session'
 import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { startAction, type Action } from '../shell/action'
-import { currentWorkspace, inWorkspace } from '../shell/workspace'
+import { currentWorkspace } from '../shell/workspace'
 import { showToast } from '../ui/toast'
 import { commit, commitAfter, localEvent, receiveAnswer, resettle, told, useReplica } from './store'
 import { alreadyGone, deletedBy, type Answer, type Delivered } from './settle'
@@ -115,16 +115,16 @@ const NO_SUCH_PLACE = 422
 
 /** One `move`, then the patch of what a move does not say. `unplaced`: what to send when the neighbour has just left. */
 async function moveThen(key: string, move: MoveBody, patch?: IssuePatch | null, unplaced?: () => Promise<Written>): Promise<Written> {
-  const slug = currentWorkspace()
+  const act = startAction()
   let moved: Written
   try {
     moved = await api.moveIssue(key, move)
   } catch (e) {
-    if (unplaced && e instanceof ApiError && e.status === NO_SUCH_PLACE) return inWorkspace(slug, unplaced)
+    if (unplaced && e instanceof ApiError && e.status === NO_SUCH_PLACE) return act.send(unplaced)
     throw e
   }
   if (!patch) return moved
-  const patched = await inWorkspace(slug, () => api.updateIssue(key, patch))
+  const patched = await act.send(() => api.updateIssue(key, patch))
   return { ...patched, events: [...moved.events, ...patched.events] }
 }
 
@@ -204,7 +204,7 @@ export function toggleLabel(key: string, label: string) {
  * A later write of an action whose workspace was left: it goes there, and nothing shows but a failure. The replica on
  * screen is another one, where the same key is another issue.
  */
-export const patchLeft = (act: Action, key: string, p: IssuePatch) => commit([], () => act.send(() => api.updateIssue(key, p)))
+export const patchLeft = (act: Action, key: string, p: IssuePatch) => commit([], () => api.updateIssue(key, p), false, { names: [key], act })
 
 /** A label must exist before an issue can carry it. */
 export async function createLabelAndAdd(key: string, name: string) {

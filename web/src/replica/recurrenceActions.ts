@@ -49,13 +49,14 @@ export async function updateRecurrence(id: string, p: RecurrencePatch, preview?:
     return act.send(() => api.updateRecurrence(id, p, opts?.keepalive ? { keepalive: true } : undefined))
   }
   // Left before anything was sent: the replica no longer holds it, and the change is still the person's.
-  if (act.left()) return commit([], request, opts?.quiet)
+  const now = opts?.keepalive
+  if (act.left()) return commit([], request, opts?.quiet, { names: [id], act, now })
   const r = view().recurrences[id]
   if (!r) return false
   const payload = delta(r, p, preview)
   if (Object.keys(payload).length === 1) return true
   const local = localEvent(me(), KIND.recurrenceUpdated, null, payload)
-  return commit([local], landing(request), opts?.quiet, { now: opts?.keepalive })
+  return commit([local], landing(request), opts?.quiet, { act, now })
 }
 
 /** Save a title or description typed in place. Throws on failure: the text on screen is the person's. */
