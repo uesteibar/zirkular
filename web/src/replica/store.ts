@@ -4,7 +4,7 @@ import { startAction, type Action } from '../shell/action'
 import { refreshWorkspaces, useWorkspaces } from '../shell/workspaces'
 import { showToast } from '../ui/toast'
 import { BUILD_ID, clearCache, loadCache, saveCache } from './idb'
-import { uncovered, type Overlay } from './covered'
+import { applyLocal, uncovered, type Overlay } from './covered'
 import { foundDone, noteSeen, settle, type Answer } from './settle'
 import { subjectsOf } from './subjects'
 import { applyEvent, applyEvents, fromSnapshot, isKnownKind, KIND, LOCAL_SEQ, mergeHistory } from './reducer'
@@ -70,7 +70,7 @@ const set = useReplica.setState
 
 const project = (s: Pick<ReplicaStore, 'base' | 'held' | 'overlays'>) => {
   const replica = told(s)
-  return uncovered(replica, s.overlays).reduce(applyEvent, standingEvents().reduce(applyEvent, replica))
+  return uncovered(replica, s.overlays).reduce(applyLocal, standingEvents().reduce(applyEvent, replica))
 }
 
 onStandingChange(() => set({ view: project(get()) }))

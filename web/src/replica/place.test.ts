@@ -242,6 +242,17 @@ describe('Undo puts a card back in its place', () => {
       expect(patch.mock.calls[0]).toEqual(['ACME-2', { epic_id: 'e1' }])
       expect(inColumn('todo')).toEqual(COLUMN)
     })
+
+    it('shows the card with no epic from when the log says that its epic is gone, before the log has the Undo', async () => {
+      const { patch, sent } = await dragged({ epic_id: 'e1' }, { epic_id: 'e2' })
+      patch.mockRejectedValueOnce(gone)
+      undo()
+      await vi.waitFor(() => expect(sent).toHaveLength(2))
+      receiveEvents([event(109, KIND.epicDeleted, '', { id: 'e1' }, SOMEONE)])
+      expect(useReplica.getState().overlays).toHaveLength(1)
+      expect(lane()).toMatchObject({ epic_id: null })
+      expect(inColumn('todo')).toEqual(COLUMN)
+    })
   })
 
   describe('a duplicate', () => {

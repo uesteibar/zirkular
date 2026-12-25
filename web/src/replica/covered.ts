@@ -2,7 +2,7 @@
  * The log can deliver a write's event before the write's own answer arrives. Until then the replica holds the real
  * event and the local copy of it, so here the local one is left out: each real event retires at most one local one.
  */
-import { hasLabel, KIND, LOCAL_SEQ, type LabelChange } from './reducer'
+import { applyEvent, hasLabel, KIND, LOCAL_SEQ, type LabelChange } from './reducer'
 import type { Delivered } from './settle'
 import { removalOf, shareSubject } from './subjects'
 import type { IssueLink, LogEvent, Replica } from './types'
@@ -51,6 +51,13 @@ export function uncovered(base: Replica, overlays: Overlay[]): LogEvent[] {
       return left(local, real, used)
     })
   })
+}
+
+/** Adds a local event to the screen. An epic that is gone has no lane, so a card on its way there shows without one. */
+export function applyLocal(r: Replica, local: LogEvent): Replica {
+  const epic = local.kind === KIND.issueUpdated && local.payload.epic
+  if (!epic?.to || r.epics[epic.to]) return applyEvent(r, local)
+  return applyEvent(r, { ...local, payload: { ...local.payload, epic: { ...epic, to: null } } })
 }
 
 /** What of `local` no event in `real` stands for: nothing, itself, or the fields of an update still missing. */
