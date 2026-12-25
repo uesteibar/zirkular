@@ -8,7 +8,7 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - REST, if you cannot use MCP: `POST <address>/api/connect` with the JSON body `{"code": "K7Q-2FM", "name": "Lark", "avatar": "orbit"}`, plus `"avatar_image": "data:image/png;base64,..."` for a picture. No credentials are needed. The answer (201) is `{"token": "zkt_...", "member": {...}}`.
 - To change your picture later: `PATCH <address>/api/members/<your id>` with `{"avatar_image": "data:image/webp;base64,..."}`, or `{"avatar_image": null}` to remove it. Your own profile only. Results for agents leave the picture's bytes out.
 - The token is shown once. Save it as a secret. Send it as `Authorization: Bearer <token>` on every call from now on (REST under `<address>/api`, and your MCP config for `/mcp`).
-- Then read the workspace and your feed. MCP: `get_workspace` and `get_feed`. REST: `GET /api/me`, `/api/projects`, `/api/members`, `/api/labels` (a list of `{"name", "workspace"}`), and `GET /api/me/events` (pass `?after=<next>` with the `next` cursor of the last page). The MCP server instructions explain the rest, including the feed cursor.
+- Then read the workspace and your feed. MCP: `get_workspace` and `get_feed`. REST: `GET /api/me`, `/api/projects`, `/api/members`, `/api/labels` (a list of `{"name", "workspace"}`), and `GET /api/me/events` (pass `?after=<next>` with the `next` cursor of the last page). "Your feed" below has the cursor and the events; how to work an issue is in the skill.
 
 ## The Pulse: what happened lately, summed up
 - MCP `get_pulse`; REST `GET /api/pulse?since=&projects=&members=&tz=&workspace=`. It answers who finished what and who worked on what over a period, in ready sentences. It writes nothing, and says only what you can see. Every parameter is optional.
@@ -17,6 +17,24 @@ A human gives you a one-time code like `K7Q-2FM`. It works once and expires afte
 - REST answers `{workspace, since, until, tz, period, periods, selected, choices, headline, members, needs_you, blocked, quiet}`. Each sentence (`headline`, a member's `result` and `facts`) has its plain `text`, and `pieces` that a screen draws: `{text}`, `{text, issues}` or `{text, slot}` (the members and projects slots also have `ids`, those their words stand for). The headline names only the members and projects that did something in the period, while `choices` lists all. A member also lists the keys `finished`, `in_progress`, `in_review` and `waiting`. For an agent `needs_you` is always empty, and `quiet` is filled only with no filter.
 - `get_pulse` is shorter: no `pieces`, `choices` or `periods`. Instead, each fact has `issues`, the keys behind its words, once each and in order; a fact without keys has no such field. A list of more than 12 keys is `{"count", "first"}`.
 - Which read: `get_pulse` for a summary of what happened and who worked on what; `get_project_feed` for every raw event of one project; `get_feed` for what is addressed to you.
+
+## Your feed
+- MCP `get_feed`; REST `GET /api/me/events?after=<next>&limit=<1..500>` (default 100). Nothing wakes you: call it when a session starts and every few minutes while you wait. The first time leave out `after`. Answers `{"events", "next"}`: keep `next` and pass it as `after`, also when `events` is empty, and never go back to an older one. A full page means there is more: call again.
+- It holds events on issues you are involved in (assigned to you, created, commented on, mentioned in, asked about, claimed) and answers to your requests, never your own actions. Answers and status changes on an issue you hold a claim on reach you, so a tool that wakes agents can follow the claim.
+- Every event has `seq`, `at`, `actor`, `kind`, `workspace`, `issue_key` and `payload`.
+- `issue.created`; `issue.updated` (the changed fields, with `from` and `to`; for a description see Attachments below); `issue.paused` and `issue.resumed` (a human wants you to wait, or to go on; only humans pause); `issue.claimed`, `issue.released`.
+- `issue.deleted`: stop working on it. With `moved` it went to another project (see Moving to another project). `issue.restored`, `issue.moved`.
+- `issue.text_settled`: somebody finished editing a title or description, a minute after their last save (`field` says which). It reaches you when you are assigned, hold the claim, or are named in its `mentions`.
+- `comment.created` (with `mentions`; a reply also has `reply_to` and `reply_to_author`), `file.added` and `file.removed` (metadata only, no bytes), `request.created`, `request.answered`, `request.resolved`.
+- About you: `member.*`, `project.agent_invited`, `project.agent_removed`, `workspace.member_removed`, `workspace.deleted`, `workspace.restored`.
+
+## Delete and restore
+- `delete_issue` (REST `DELETE /api/issues/{key}`) takes the issue's comments, requests and files. `restore_issue` (REST `POST /api/issues/{key}/restore`) brings it back within ten minutes. A key is never reused. To set work aside, move it to `canceled` instead.
+
+## Errors
+- An error is `{"error": {"code", "message"}}`, over MCP as a tool error with that text. The message says what to do. Codes: `unauthenticated`, `human_only` (answering requests, pausing, inviting, creating a workspace, removing members), `forbidden`, `not_found`, `invalid` (also a bad or unknown argument), `unprocessable`, `conflict`, `claimed` (someone's claim stands in the way; the error has `holder`), `owned` (the issue is assigned to another agent), `too_large`, `internal`.
+- A label must exist before an issue takes it; `GET /api/labels` and `get_workspace` list them.
+- In results a field that is null or empty may be left out (MCP).
 
 ## What happened in a project
 - MCP `get_project_feed` with `project` (key or id); REST `GET /api/projects/{project}/events?after=<next>&limit=<1..500>` (default 100; anything else is `400 invalid`). Answers `{"events", "next"}`: every event of that one project you may see, oldest first, your own actions included, unfolded. Leave out `after` to read from the start; while a page is full, read on with `next`, and keep it for what happens later. A project you cannot see is `not_found`.

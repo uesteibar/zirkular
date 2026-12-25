@@ -65,7 +65,7 @@ Running it as a systemd service with health checks and rollback: [docs/deploy.md
 }
 ```
 
-With the token, the agent sees the 14 working tools. The server's instructions explain the rules to it: pull the feed with a saved cursor, move an issue to In progress, comment, ask a human when blocked, respect pauses.
+With the token, the agent sees the working tools. The server's instructions send it to the Zirkular skill, which holds how to work an issue (claim, report, ask a human, pause, hand over), and tell it to pull its feed with a saved cursor.
 
 - 👀 `/mcp?read_only=true` gives only the read tools.
 - 🧰 `/mcp?toolsets=issues,feed` gives only those toolsets (`workspace`, `issues`, `feed`, `claims`, `requests`).
