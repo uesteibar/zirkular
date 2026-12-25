@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import type { Occurrence, RecurrenceCopy } from '../../api'
-import { useAutosave } from '../../editor/useTextAutosave'
+import { useTextField } from '../../editor/useTextField'
 import { saveRecurrenceText, setRecurrencePaused } from '../../replica/recurrenceActions'
 import { COMPLEXITY_LABEL } from '../../replica/select'
 import { useReplica } from '../../replica/store'
@@ -73,7 +73,12 @@ export function RecurrencePage() {
 }
 
 function RecurrenceMain({ rec, read, copies }: { rec: Recurrence; read?: RecurrenceRead; copies?: RecurrenceCopy[] }) {
-  const title = useAutosave(rec.id + '|title', (to, opts) => saveRecurrenceText(rec.id, 'title', to, opts))
+  const title = useTextField({
+    id: rec.id,
+    field: 'title',
+    stored: rec.template.title,
+    write: (to, opts) => saveRecurrenceText(rec.id, 'title', to, opts),
+  })
   return (
     <>
       {rec.paused && (
@@ -90,7 +95,7 @@ function RecurrenceMain({ rec, read, copies }: { rec: Recurrence; read?: Recurre
         <Icon name="repeat" size="sm" />
         Recurring issue · makes a new copy each period
       </div>
-      <TitleField value={rec.template.title} save={title} />
+      <TitleField text={title} />
       <div className="mprops">
         <RecurrenceChips rec={rec} />
       </div>

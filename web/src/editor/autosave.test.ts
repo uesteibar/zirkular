@@ -30,14 +30,28 @@ describe('autosave', () => {
     expect(write).toHaveBeenCalledTimes(1)
   })
 
-  it('does not write a value that was already written', async () => {
+  it('writes a text typed again after it was saved: what holds it may have moved on', async () => {
     const write = vi.fn()
     const save = createAutosave({ write, onError: vi.fn() })
     save.change('a')
     await save.flush()
     save.change('a')
     await save.flush()
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+
+  it('has nothing left to write once the text was taken back, also after a failure that was on its way', async () => {
+    const write = vi.fn().mockRejectedValue(new Error('offline'))
+    const onError = vi.fn()
+    const save = createAutosave({ write, onError })
+    save.change('a')
+    const sent = save.flush()
+    save.drop()
+    await sent
+    await save.flush()
     expect(write).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalled()
+    expect(save.pending()).toBeUndefined()
   })
 
   it('reports a failed write with a way to retry, and keeps the value to retry with', async () => {

@@ -19,6 +19,8 @@
 :is(.ed-desc,.ed-comment) .ProseMirror-selectednode .mention{box-shadow:0 0 0 2px var(--sel)}
 .ed-clash{max-width:68ch;margin:2px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--t3);animation:edin .2s var(--ease)}
 .ed-clash .linkish{font-size:inherit}
+.issue-title+.ed-clash{margin:-8px 0 12px}
+.ed-theirs .ed-theirs-title{margin:0;color:var(--t3)}
 .ed-theirs{margin-top:8px;padding:2px 0 2px 12px;border-left:2px solid var(--line2)}
 .ed-theirs .desc{color:var(--t3)}
 .ed-theirs .linkish{margin-top:2px}

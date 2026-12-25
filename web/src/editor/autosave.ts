@@ -1,26 +1,27 @@
 export const SAVE_DELAY_MS = 500
 
 type Options<T> = {
+  /** Writes the value, unless what it writes to already holds it. */
   write: (value: T) => void | Promise<void>
-  /** Called with the failure and a function that writes the same value again. */
+  /** Called with the failure and a function that writes what is still unsaved. */
   onError: (error: unknown, retry: () => Promise<void>) => void
   delay?: number
 }
 
-/** Debounced writes for text that is saved while it is typed. */
+/** Debounced writes for text that is saved while it is typed. A value is pending until a write of it succeeds. */
 export function createAutosave<T>({ write, onError, delay = SAVE_DELAY_MS }: Options<T>) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let latest: { value: T } | null = null
-  let saved: { value: T } | null = null
 
   const attempt = async (): Promise<void> => {
     const next = latest
-    if (!next || (saved && Object.is(saved.value, next.value))) return
+    if (!next) return
     try {
       await write(next.value)
-      saved = next
+      if (latest === next) latest = null
     } catch (e) {
-      onError(e, run)
+      // Taken back while it was on its way: there is no text left to speak of.
+      if (latest) onError(e, run)
     }
   }
 
@@ -43,7 +44,14 @@ export function createAutosave<T>({ write, onError, delay = SAVE_DELAY_MS }: Opt
       clearTimeout(timer)
       timer = setTimeout(() => void run(), delay)
     },
+    /** Forget what is waiting: no later flush or retry writes it. */
+    drop() {
+      latest = null
+      clearTimeout(timer)
+      timer = undefined
+    },
     flush: run,
-    isPending: () => timer !== undefined,
+    /** The value not saved yet. */
+    pending: () => latest?.value,
   }
 }

@@ -1,11 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { startEditing, stopEditing, useEditing } from '../editor/editing'
-import { useTextAutosave } from '../editor/useTextAutosave'
+import type { TextField } from '../editor/textField'
+import { issueWrite, useTextField } from '../editor/useTextField'
+import { useReplica } from '../replica/store'
 import type { Issue, Recurrence } from '../replica/types'
 import { useAutoGrow } from '../ui/autogrow'
 import { Rich } from '../ui/rich'
 import { Clamp, DESCRIPTION_LINES } from '../ui/Clamp'
 import { DESCRIPTION_PLACEHOLDER } from '../editor/placeholder'
+import { Clash } from './Clash'
 
 const KEY_ENTER = 'Enter'
 const KEY_ESCAPE = 'Escape'
@@ -14,29 +17,19 @@ const IDLE_PRELOAD_MS = 300
 // ───────────────────────────── title ─────────────────────────────
 
 export function TitleEdit({ issue }: { issue: Issue }) {
-  const save = useTextAutosave(issue.key, 'title')
-  return <TitleField value={issue.title} save={save} />
+  const history = useReplica((s) => s.view.history[issue.key])
+  const text = useTextField({ id: issue.key, field: 'title', stored: issue.title, write: issueWrite(issue.key, 'title'), history })
+  return <TitleField text={text} />
 }
 
-type Autosave = ReturnType<typeof useTextAutosave>
-
 /**
- * A title edited in place, saved as it is typed. `value` is what the replica holds.
+ * A title edited in place, saved as it is typed. An emptied one is not saved: the last saved one comes back.
  * Enter goes on to the description; Escape leaves the box.
  */
-export function TitleField({ value, save }: { value: string; save: Autosave }) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const focused = useRef(false)
+export function TitleField({ text }: { text: TextField }) {
   const ref = useRef<HTMLTextAreaElement>(null)
-  const stored = useRef(value)
-  stored.current = value
-  const text = draft ?? value
-  useAutoGrow(ref, text)
-
-  // Once the replica says what was typed, the box goes back to showing the replica.
-  useEffect(() => {
-    if (draft !== null && !focused.current && draft.trim() === value) setDraft(null)
-  }, [draft, value])
+  const value = text.shown()
+  useAutoGrow(ref, value)
 
   const focus = useEditing((s) => s.field === 'title')
   useEffect(() => {
@@ -49,9 +42,7 @@ export function TitleField({ value, save }: { value: string; save: Autosave }) {
 
   const onChange = (next: string) => {
     const line = next.replace(/\n/g, ' ')
-    setDraft(line)
-    // An emptied title saves nothing new: what was saved last stays.
-    save.change(line.trim() || stored.current)
+    text.type(line, line.trim() || null)
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === KEY_ENTER) {
@@ -64,27 +55,22 @@ export function TitleField({ value, save }: { value: string; save: Autosave }) {
     }
   }
   return (
-    <h1 className="issue-title">
-      <textarea
-        ref={ref}
-        rows={1}
-        value={text}
-        aria-label="Title"
-        spellCheck
-        onFocus={() => {
-          focused.current = true
-          setDraft((d) => d ?? value)
-        }}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={onKey}
-        onBlur={() => {
-          focused.current = false
-          // An empty title is not saved: the last saved one comes back, without a word.
-          if (!text.trim()) return setDraft(null)
-          void save.flush().then(() => setDraft((d) => (d !== null && d.trim() === stored.current ? null : d)))
-        }}
-      />
-    </h1>
+    <>
+      <h1 className="issue-title">
+        <textarea
+          ref={ref}
+          rows={1}
+          value={value}
+          aria-label="Title"
+          spellCheck
+          onFocus={() => text.focus()}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={onKey}
+          onBlur={() => text.blur()}
+        />
+      </h1>
+      <Clash field={text} plain />
+    </>
   )
 }
 
