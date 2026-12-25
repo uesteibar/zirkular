@@ -444,7 +444,9 @@ export async function createIssue(input: NewIssue, act: Action = startAction()):
     receiveAnswer(events)
     return issue.key
   } catch (e) {
-    showToast(e instanceof Error ? e.message : 'Could not create the issue', 'x')
+    // A refusal says why. Anything else did not get there, and the dialog still holds what was typed.
+    const refused = e instanceof ApiError && e.status < 500
+    showToast(refused ? e.message : 'Could not create the issue. Your text is still here', 'x')
     return null
   }
 }

@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { applyEvents } from '../replica/reducer'
+import { createIssue } from '../replica/actions'
 import { useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
 import { useSession } from '../session'
@@ -86,6 +87,14 @@ describe('a comment that fails to send', () => {
     await unmount()
     await mount(<CommentBox issueKey="ACM-1" />)
     expect(boxText()).toBe('')
+  })
+})
+
+describe('a new issue that fails to send', () => {
+  it('says so in words, and that the text is kept', async () => {
+    vi.spyOn(api, 'createIssue').mockRejectedValue(new TypeError('Failed to fetch'))
+    expect(await createIssue({ project_id: 'p1', title: 'Written offline' })).toBeNull()
+    expect(useToast.getState().toast?.message).toBe('Could not create the issue. Your text is still here')
   })
 })
 
