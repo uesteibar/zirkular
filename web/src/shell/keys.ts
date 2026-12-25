@@ -149,6 +149,8 @@ export function useGlobalKeys() {
         return
       }
       if (e.key === 'Escape') {
+        // A dialog's Escape closes the dialog; the page behind it stays.
+        if (e.defaultPrevented || document.querySelector(DIALOG)) return
         if (openIssue) {
           const i = useReplica.getState().view.issues[openIssue]
           void navigate(i ? path.project(i.project_id, i.epic_id) : path.decisions())

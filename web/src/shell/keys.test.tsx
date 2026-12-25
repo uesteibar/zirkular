@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Workspace } from '../api'
 import type { AgentRequest } from '../replica/types'
@@ -190,5 +190,34 @@ describe('the board', () => {
     button.focus()
     press('Enter', {}, button)
     expect(clicked).not.toHaveBeenCalled()
+  })
+})
+
+describe('Escape on an issue page', () => {
+  let at = ''
+  function Where() {
+    at = useLocation().pathname
+    return null
+  }
+
+  it('belongs to an open dialog, and leaves the page only without one', () => {
+    act(() => root.unmount())
+    root = createRoot(host)
+    act(() =>
+      root.render(
+        <MemoryRouter initialEntries={['/home/issue/A-1']}>
+          <Asking />
+          <Where />
+        </MemoryRouter>,
+      ),
+    )
+    host.querySelector('.palette')!.removeAttribute('aria-modal')
+    const dialog = host.appendChild(document.createElement('div'))
+    dialog.setAttribute('aria-modal', 'true')
+    press('Escape')
+    expect(at).toBe('/home/issue/A-1')
+    dialog.remove()
+    press('Escape')
+    expect(at).not.toBe('/home/issue/A-1')
   })
 })

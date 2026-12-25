@@ -28,16 +28,18 @@ const refOf = (el: HTMLElement): Ref => ({
   menu: el.closest<HTMLElement>('[data-menu]')?.dataset.menu,
 })
 
-const usable = (el: Element | null | undefined): el is HTMLElement => !!el && el.isConnected && !el.matches(':disabled') && !el.closest('[inert]')
+/** Can take the focus: not disabled, and drawn (the desktop and phone copies of a control are both in the page). */
+const usable = (el: Element | null | undefined): el is HTMLElement =>
+  !!el && el.isConnected && !el.matches(':disabled') && !el.closest('[inert], [hidden]') && (el.checkVisibility?.({ visibilityProperty: true }) ?? true)
 
 /** The opener; else the same control of the same issue, else its card or row, else the page. */
 function resolve(ref: Ref | null): HTMLElement | null {
   if (ref && usable(ref.el) && ref.el.matches(FOCUSABLE)) return ref.el
   const item = ref?.key ? `.content [data-key="${CSS_escape(ref.key)}"]` : null
   const control = ref?.menu ? `[data-menu="${ref.menu}"]` : null
-  const found =
-    (control && document.querySelector(item ? `${item} ${control}` : `#main ${control}`)) || (item && document.querySelector(item))
-  if (usable(found as HTMLElement | null)) return found as HTMLElement
+  const first = (selector: string | null) => (selector ? [...document.querySelectorAll(selector)].find(usable) : undefined)
+  const found = first(control && (item ? `${item} ${control}` : `#main ${control}`)) ?? first(item)
+  if (found) return found
   const page = document.getElementById('main') ?? document.querySelector('main')
   page?.setAttribute('tabindex', '-1')
   return page
@@ -51,9 +53,7 @@ const lost = (closed?: Element) => {
 }
 
 function tabbable(scope: Element) {
-  return [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (el) => el.tabIndex >= 0 && usable(el) && !el.closest('[hidden]') && (el.checkVisibility?.({ visibilityProperty: true }) ?? true),
-  )
+  return [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.tabIndex >= 0 && usable(el))
 }
 
 export function installLayers(): () => void {
@@ -130,7 +130,8 @@ export function installLayers(): () => void {
   const onPointerDown = (e: Event) => {
     pointer = true
     held = null
-    note((e.target as Element).closest?.<HTMLElement>(FOCUSABLE) ?? null)
+    // A row of a menu that takes no focus still says which menu was acted on.
+    note((e.target as Element).closest?.<HTMLElement>(`${FOCUSABLE}, ${LAYER}`) ?? null)
   }
   const onFocus = (e: Event) => {
     if (e.target instanceof HTMLElement) note(e.target)

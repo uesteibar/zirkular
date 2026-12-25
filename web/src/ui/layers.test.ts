@@ -74,6 +74,25 @@ describe('where the focus goes when a layer closes', () => {
     expect(focused().id).toBe('s3')
   })
 
+  it('passes over a copy of the control that is not shown', async () => {
+    await open('#s1', MENU, '#q')
+    el('.kcard').remove()
+    el('#main').insertAdjacentHTML('beforeend', '<div data-key="A-1"><button data-menu="status" id="hidden">s</button><button data-menu="status" id="shown">s</button></div>')
+    el('#hidden').checkVisibility = () => false
+    await close('#menu')
+    expect(focused().id).toBe('shown')
+  })
+
+  it('goes back after a press on a row of the menu that opened a dialog', async () => {
+    await open('#opener', '<div class="menu" role="dialog" id="menu"><div id="row">Waiting</div></div>')
+    el('#row').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    el('#menu').remove()
+    html(DIALOG)
+    await settle()
+    await close('#dlg')
+    expect(focused().id).toBe('opener')
+  })
+
   it('goes to the page content when the issue is gone', async () => {
     await open('#s1', MENU, '#q')
     el('.kcard').remove()
