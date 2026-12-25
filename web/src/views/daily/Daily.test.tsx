@@ -31,7 +31,9 @@ let host: HTMLElement
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-  window.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
+  // Reduced motion: a done row goes at once. The fold runs on a timer, and jsdom has no `animate`.
+  window.matchMedia = (query: string) =>
+    ({ matches: query.includes('reduced-motion'), addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
   vi.spyOn(api, 'occurrences').mockResolvedValue({ occurrences: [] })
   const view = applyEvents(EMPTY_REPLICA, [waiting])
   useReplica.setState({ base: view, view, held: [], overlays: [], phase: 'ready' })
