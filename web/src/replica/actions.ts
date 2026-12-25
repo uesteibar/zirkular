@@ -434,9 +434,9 @@ export async function ensureLabels(names: string[], act: Action) {
   }
 }
 
-/** A new thing that did not get there, while the dialog still holds what was typed. */
-export const notCreated = (what: string, e: unknown) =>
-  `Could not create ${what}${isUnreachable(e) ? `. ${OFFLINE_CLAUSE}` : ''}. Your text is still here`
+/** A new thing that did not get there. A dialog left with its workspace no longer holds what was typed. */
+export const notCreated = (what: string, e: unknown, act: Action) =>
+  `Could not create ${what}${isUnreachable(e) ? `. ${OFFLINE_CLAUSE}` : ''}${act.left() ? '' : '. Your text is still here'}`
 
 /** Create an issue. Resolves to its key once the server has made it, or `null` after a toast. */
 export async function createIssue(input: NewIssue, act: Action = startAction()): Promise<string | null> {
@@ -448,9 +448,9 @@ export async function createIssue(input: NewIssue, act: Action = startAction()):
     receiveAnswer(events)
     return issue.key
   } catch (e) {
-    // A refusal says why. Anything else did not get there, and the dialog still holds what was typed.
+    // A refusal says why. Anything else did not get there.
     const refused = e instanceof ApiError && e.status >= 400 && e.status < 500
-    showToast(refused ? e.message : notCreated('the issue', e), 'x')
+    showToast(refused ? e.message : notCreated('the issue', e, act), 'x')
     return null
   }
 }

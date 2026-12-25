@@ -105,7 +105,7 @@ export async function createRecurrence(projectId: string, body: NewRecurrence, a
   } catch (e) {
     // From an issue nothing was typed, so there is no text to speak of.
     const typed = isUnreachable(e) && !body.from_issue
-    showToast(typed ? notCreated('the recurring issue', e) : e instanceof Error ? e.message : 'Could not make it repeat', 'x')
+    showToast(typed ? notCreated('the recurring issue', e, act) : e instanceof Error ? e.message : 'Could not make it repeat', 'x')
     return null
   }
 }

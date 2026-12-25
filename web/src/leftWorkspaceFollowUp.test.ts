@@ -114,6 +114,21 @@ describe('the later requests of an action whose workspace was left', () => {
     expect(lines()).toEqual(['POST /api/labels?workspace=home', 'POST /api/labels?workspace=home', 'POST /api/issues?workspace=home'])
   })
 
+  it('does not say the text is still there for a create whose dialog left with its workspace', async () => {
+    void createIssue({ project_id: 'p1', title: 'New' })
+    switchWorkspace()
+    await settle()
+    await answer(new Response(null, { status: 503 }))
+    expect(toast()?.message).toBe("Could not create the issue. You're offline")
+
+    setCurrentWorkspace('home')
+    void createRecurrence('p1', { text: 'every day', title: 'Water' })
+    switchWorkspace()
+    await settle()
+    await answer(new Response(null, { status: 503 }))
+    expect(toast()?.message).toBe("Could not create the recurring issue. You're offline")
+  })
+
   it('follows a new slug of the workspace that was left', async () => {
     useWorkspaces.setState({ list: [{ id: 'w1', slug: 'house' } as Workspace], former: { home: 'w1' } })
     void createIssue({ project_id: 'p1', title: 'New', labels: ['one'] })
