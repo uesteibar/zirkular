@@ -286,3 +286,90 @@ describe('tasks and steps under a numbered step', () => {
     expect(outline(parseMarkdown(md))).toEqual(items)
   })
 })
+
+describe('parseMarkdown tables', () => {
+  const words = (s: string) => (s ? [{ t: 'text', text: s }] : [])
+  const row = (...cells: string[]) => cells.map(words)
+  const table = (head: string[], rows: string[][], align = head.map(() => null as string | null)) => ({
+    t: 'table',
+    align,
+    head: row(...head),
+    rows: rows.map((r) => row(...r)),
+  })
+
+  it('reads a header, a delimiter row and body rows, with inline Markdown in the cells', () => {
+    const src = '| Key | Owner | Issues |\n|---|---|---|\n| `ADA` | Ada | 31 |\n| **BOB** | @{m_1} | ZIR-4 |'
+    expect(parseMarkdown(src)).toEqual([
+      {
+        t: 'table',
+        align: [null, null, null],
+        head: row('Key', 'Owner', 'Issues'),
+        rows: [
+          [[{ t: 'code', text: 'ADA' }], words('Ada'), words('31')],
+          [[{ t: 'strong', children: words('BOB') }], [{ t: 'mention', id: 'm_1' }], [{ t: 'issue', key: 'ZIR-4' }]],
+        ],
+      },
+    ])
+  })
+
+  it('takes the leading and trailing pipes as optional', () => {
+    expect(parseMarkdown('a | b\n--- | ---\n1 | 2')).toEqual([table(['a', 'b'], [['1', '2']])])
+    expect(parseMarkdown('| a |\n|---|\n| 1 |')).toEqual([table(['a'], [['1']])])
+  })
+
+  it('reads the alignment of each column', () => {
+    expect(parseMarkdown('|a|b|c|d|\n|---|:--|:-:|--:|')).toEqual([table(['a', 'b', 'c', 'd'], [], [null, 'left', 'center', 'right'])])
+  })
+
+  it('takes an escaped pipe and a pipe inside code as part of the cell', () => {
+    expect(parseMarkdown('| a | b |\n|---|---|\n| x \\| y | `p | q` `r \\| s` |')).toEqual([
+      {
+        t: 'table',
+        align: [null, null],
+        head: row('a', 'b'),
+        rows: [[words('x | y'), [{ t: 'code', text: 'p | q' }, { t: 'text', text: ' ' }, { t: 'code', text: 'r | s' }]]],
+      },
+    ])
+  })
+
+  it('keeps an empty cell, pads a short row and widens for a long one', () => {
+    expect(parseMarkdown('| a | b |\n|:-:|---|\n|  | 2 |\n| 1 |\n| 1 | 2 | 3 |')).toEqual([
+      table(
+        ['a', 'b', ''],
+        [
+          ['', '2', ''],
+          ['1', '', ''],
+          ['1', '2', '3'],
+        ],
+        ['center', null, null],
+      ),
+    ])
+  })
+
+  it('leaves text with pipes and no delimiter row, or one of another size, as text', () => {
+    for (const src of ['a | b\nc | d', '| a | b |\n|---|', '| a |\n|---|---|', '| a | b |\n| x | --- |', 'a\n---|---']) {
+      expect(parseMarkdown(src).map((b) => b.t)).not.toContain('table')
+    }
+  })
+
+  it('starts right after a paragraph line and ends at a line with no pipe, a blank line or another block', () => {
+    const t = table(['a', 'b'], [['1', '2']])
+    const src = 'Here:\n| a | b |\n|---|---|\n| 1 | 2 |'
+    expect(parseMarkdown(`${src}\nafter`)).toEqual([{ t: 'p', children: words('Here:') }, t, { t: 'p', children: words('after') }])
+    for (const next of ['\n| c | d |', '- c | d', '1. c | d', '> c | d', '## c | d', '```\nc | d\n```', '---']) {
+      const blocks = parseMarkdown(`${src}\n${next}`)
+      expect(blocks[1]).toEqual(t)
+      expect(blocks).toHaveLength(3)
+    }
+  })
+
+  it('puts a table indented under a list item under that item', () => {
+    expect(parseMarkdown('- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |')).toEqual([
+      { t: 'ul', items: [words('item')], nested: [[table(['a', 'b'], [['1', '2']])]] },
+    ])
+  })
+
+  it('keeps a fenced table as code', () => {
+    expect(parseMarkdown('```\n| a |\n|---|\n```')).toEqual([{ t: 'pre', text: '| a |\n|---|' }])
+  })
+})

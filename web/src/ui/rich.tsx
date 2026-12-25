@@ -74,6 +74,28 @@ function block(b: Block, k: number): ReactNode {
           ))}
         </ul>
       )
+    case 'table': {
+      const cells = (row: Inline[][], Cell: 'th' | 'td') =>
+        row.map((c, i) => (
+          <Cell key={i} style={{ textAlign: b.align[i] ?? undefined }}>
+            <div>{inline(c)}</div>
+          </Cell>
+        ))
+      return (
+        <div key={k} className="md-table">
+          <table>
+            <thead>
+              <tr>{cells(b.head, 'th')}</tr>
+            </thead>
+            <tbody>
+              {b.rows.map((row, i) => (
+                <tr key={i}>{cells(row, 'td')}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )
+    }
     case 'hr':
       return <hr key={k} className="md-hr" />
     case 'quote':

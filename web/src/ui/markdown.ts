@@ -12,6 +12,8 @@ export type Inline =
   /** A picture or video of one of the issue files; which one is told by the file's type. */
   | { t: 'file'; id: string; alt: string }
 
+export type Align = 'left' | 'center' | 'right' | null
+
 type TaskBlockItem = { checked: boolean; children: Inline[]; nested?: Block[] }
 
 export type Block =
@@ -25,6 +27,8 @@ export type Block =
   | { t: 'tasks'; items: TaskBlockItem[] }
   | { t: 'pre'; text: string; lang?: string }
   | { t: 'hr' }
+  /** Every row has as many cells as `align` and `head`: what a row lacks is empty. */
+  | { t: 'table'; align: Align[]; head: Inline[][]; rows: Inline[][][] }
 
 export const SAFE_HREF = /^(https?:\/\/|mailto:|\/)/i
 export const FENCE = '```'
@@ -166,6 +170,51 @@ function item(input: string[], at: number, text: string): { children: Inline[]; 
   return nested.length ? { children, nested, end } : { children, end }
 }
 
+const DELIMITER_CELL = /^:?-+:?$/
+// A code span, an escaped pipe, a pipe that splits, or a run of anything else.
+const ROW_TOKEN = /`[^`]+`|\\\||\||[^`\\|]+|[^]/g
+const BLOCK_STARTS = [BULLET, NUMBERED, RULE, HEADING, QUOTE]
+
+/** The cells of a table row, or null when no pipe splits the line. */
+function cellsOf(line: string): string[] | null {
+  const cells = ['']
+  const tokens = line.trim().match(ROW_TOKEN) ?? []
+  for (const token of tokens) {
+    if (token === '|') cells.push('')
+    // `\|` is a pipe, in a code span too.
+    else cells[cells.length - 1] += token.replaceAll('\\|', '|')
+  }
+  if (cells.length === 1) return null
+  if (tokens[0] === '|') cells.shift()
+  if (tokens[tokens.length - 1] === '|') cells.pop()
+  return cells.map((c) => c.trim())
+}
+
+function alignOf(cell: string): Align {
+  const right = cell.endsWith(':')
+  if (cell.startsWith(':')) return right ? 'center' : 'left'
+  return right ? 'right' : null
+}
+
+const endsTable = (line: string) => !line.includes('|') || line.trim().startsWith(FENCE) || BLOCK_STARTS.some((re) => re.test(line))
+
+/**
+ * The table whose header is on line `at`, and the last line it takes. A row with more cells than the header
+ * widens the table: GFM would drop them, and a reader here never hides text.
+ */
+function table(input: string[], at: number): { block: Block; end: number } | null {
+  const head = cellsOf(input[at]!)
+  const delimiter = head && cellsOf(input[at + 1] ?? '')
+  if (!head || !delimiter || delimiter.length !== head.length || !delimiter.every((c) => DELIMITER_CELL.test(c))) return null
+  const rows: string[][] = []
+  let end = at + 1
+  while (end + 1 < input.length && !endsTable(input[end + 1]!)) rows.push(cellsOf(input[++end]!) ?? [input[end]!.trim()])
+  const width = Math.max(head.length, ...rows.map((r) => r.length))
+  const filled = (row: string[]) => Array.from({ length: width }, (_, i) => parseInline(row[i] ?? ''))
+  const align = Array.from({ length: width }, (_, i) => alignOf(delimiter[i] ?? ''))
+  return { block: { t: 'table', align, head: filled(head), rows: rows.map(filled) }, end }
+}
+
 export function parseMarkdown(src: string): Block[] {
   const blocks: Block[] = []
   const input = src.replace(/\r\n?/g, '\n').split('\n')
@@ -234,6 +283,13 @@ export function parseMarkdown(src: string): Block[] {
       for (; k < input.length && QUOTE.test(input[k]!); k++) body.push(QUOTE.exec(input[k]!)![1]!)
       k--
       blocks.push({ t: 'quote', children: lines(body) })
+      continue
+    }
+    const read = table(input, k)
+    if (read) {
+      flush()
+      blocks.push(read.block)
+      k = read.end
       continue
     }
     para.push(line)

@@ -13,3 +13,10 @@ describe('plainText', () => {
     expect(plainText('- [ ] a\n  - b\n    1. c\n- [ ] d', () => undefined)).toBe('a b c d')
   })
 })
+
+describe('plainText of a table', () => {
+  it('reads the words of the cells, without pipes or dashes', () => {
+    const body = 'Projects:\n| Key | Owner |\n|:--|--:|\n| `ADA` | @{m_1} |\n| x \\| y |  |'
+    expect(plainText(body, (id) => names[id])).toBe('Projects: Key Owner ADA @Tenex x | y')
+  })
+})

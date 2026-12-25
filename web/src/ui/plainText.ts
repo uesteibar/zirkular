@@ -38,6 +38,8 @@ export function plainText(src: string, nameOf: (id: string) => string | undefine
         return b.items.map((i) => withNested(i.children, i.nested)).join(' ')
       case 'pre':
         return b.text
+      case 'table':
+        return [b.head, ...b.rows].flat().map(inline).join(' ')
       case 'hr':
         return ''
     }
