@@ -1,3 +1,4 @@
+import type { Me } from '../api'
 import type { Pictures } from '../push/pictures'
 import type { PulseAnswer } from '../views/pulse/pulse'
 import type { Replica } from './types'
@@ -10,6 +11,8 @@ const keyOf = (workspace: string) => `replica:${workspace}`
 const pulseKeyOf = (workspace: string) => `pulse:${workspace}`
 /** The members' pictures for the service worker, which reads every key with this prefix (web/public/sw.js). */
 const picturesKeyOf = (workspace: string) => `pictures:${workspace}`
+/** Who was signed in, to open as them while the server cannot say. Not of one web build: a newer one reads it too. */
+const ME_KEY = 'me'
 
 /** The replica as last saved, and whose it is: a different sign-in or a fresh database must not reuse it. */
 export type Cached = Saved & { replica: Replica }
@@ -89,6 +92,26 @@ export async function savePictures(workspace: string, pictures: Pictures, since:
     await run('readwrite', (s) => s.put(pictures, picturesKeyOf(workspace)))
   } catch {
     // A full or blocked disk only costs the pictures.
+  }
+}
+
+export async function loadMe(): Promise<Me | null> {
+  if (!available()) return null
+  try {
+    const me = await run<Me | undefined>('readonly', (s) => s.get(ME_KEY))
+    return me && typeof me.id === 'string' && typeof me.name === 'string' && Array.isArray(me.workspaces) ? me : null
+  } catch {
+    return null
+  }
+}
+
+/** `since` is `wipes()` from when `me` was told: after a sign-out it is not written back. */
+export async function saveMe(me: Me, since: number): Promise<void> {
+  if (!available() || since !== wiped) return
+  try {
+    await run('readwrite', (s) => s.put(me, ME_KEY))
+  } catch {
+    // A full or blocked disk only costs opening without the server.
   }
 }
 
