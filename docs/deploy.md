@@ -14,9 +14,10 @@ Every deploy keeps the old binary as `bin/zirkular.prev`, polls `/api/health` fo
 
 ## The CI check
 
-`just ship` asks GitHub (`gh run list`) for the CI runs of the commit it ships. CI runs `just verify` there, with `PROPTEST_CASES=256`.
+`just ship` asks GitHub (`gh run list`) for the CI runs of the commit it ships. CI runs the parts of `just verify` there, with `PROPTEST_CASES=256`: on a push to `main` and on a pull request.
 
-- It ships only when no run failed and at least one succeeded. A push and a pull request on the same commit make two runs.
+- It ships only when no run failed and at least one succeeded.
+- While the commit's own run is not done (or not listed yet), the pull request it came from can prove it, and then nothing is waited for. All of this must hold: the PR was merged into `main` from a branch of this repository, its head has the same git tree as the commit, `main` had nothing that head lacked, and CI passed that head by the rule above. The message names the PR. Any doubt, a red or unfinished PR run included, leaves the commit's own run to decide. A red run of the commit is refused whatever the PR says.
 - A run that is queued or in progress is waited for, at most 30 minutes (`ZK_CI_WAIT`, seconds). Right after a push it waits up to a minute for GitHub to list the run (`ZK_CI_APPEAR_WAIT`). The ship holds the lock meanwhile: to roll back, kill the waiting ship first.
 - It refuses when a run failed or was cancelled, when `gh` cannot answer, and when the checkout changed during the wait. To retry a flaky run, re-run it on GitHub, then `just ship` again.
 - CI skips a commit that changes only `android/`, `desktop/`, `relay/` or `site/`. Such a commit ships on the newest earlier run of `main`, if nothing outside those folders differs since.

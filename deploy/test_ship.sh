@@ -137,16 +137,27 @@ esac
 EOF
 
 # GitHub: the `verify` runs of a commit are the lines of $ZK_T/ci/<sha>, else of $ZK_T/ci/default,
-# each "<status> <conclusion> <url>". With $ZK_T/gh-fails it cannot answer.
+# each "<status> <conclusion> <url>". With $ZK_T/gh-fails it cannot answer, and neither for a commit
+# whose line is "unanswered". The pull requests of a commit are $ZK_T/pulls/<sha>, as the API gives
+# them; with $ZK_T/gh-api-fails that one question gets no answer.
 stub "$tmp/stubs/gh" <<'EOF'
 #!/usr/bin/env bash
 . stub-lib
+if [[ "$1 $2" == "api repos/{owner}/{repo}/commits/"*/pulls && "$3" == --jq ]]; then
+  linger
+  [ ! -e "$ZK_T/gh-api-fails" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+  sha=${2%/pulls}
+  pulls="$ZK_T/pulls/${sha##*/}"
+  [ -f "$pulls" ] || pulls="$ZK_T/pulls/none"
+  exec jq -r "$4" "$pulls"
+fi
 [[ "$*" == "run list --workflow ci.yml --commit "* ]] || { echo "gh stub: unexpected: $*" >&2; exit 2; }
 echo "$6" >>"$ZK_T/gh.calls"
 linger
 [ ! -e "$ZK_T/gh-fails" ] || { echo "gh: HTTP 502" >&2; exit 1; }
 runs="$ZK_T/ci/$6"
 [ -f "$runs" ] || runs="$ZK_T/ci/default"
+[ "$(cat "$runs")" != unanswered ] || { echo "gh: HTTP 502" >&2; exit 1; }
 cat "$runs"
 EOF
 
@@ -199,8 +210,9 @@ git clone -q "$tmp/origin.git" "$tmp/b"
 # ---- helpers --------------------------------------------------------------------------------
 reset() {
   rm -f "$tmp"/out.* "$tmp"/gate.* "$tmp"/at.* "$tmp"/open.* "$tmp"/running.* "$tmp/no-health" "$tmp/linger"
-  rm -rf "$tmp/ci" "$tmp/gh.calls" "$tmp/gh-fails"
-  mkdir "$tmp/ci"
+  rm -rf "$tmp/ci" "$tmp/gh.calls" "$tmp/gh-fails" "$tmp/gh-api-fails" "$tmp/pulls"
+  mkdir "$tmp/ci" "$tmp/pulls"
+  echo '[]' >"$tmp/pulls/none"
   ci default "completed success https://ci/green"
   export ZK_CI_POLL=0.05 ZK_CI_APPEAR_WAIT=0
   unset ZK_CI_WAIT
@@ -721,6 +733,135 @@ case_ci_refuses_a_checkout_that_moved_during_the_wait() {
   assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
 }
 
+# ---- the pull request that proves a commit -----------------------------------------------------
+
+# A PR's head, on origin only as pull/7/head: its branch is gone, and the checkout that ships never
+# had it. Sets pr_head.
+open_pr() {
+  echo "$RANDOM$RANDOM" >>"$tmp/b/feature.rs"
+  git -C "$tmp/b" add -- feature.rs
+  git -C "$tmp/b" commit -qm feature
+  pr_head=$(full_sha b)
+  git -C "$tmp/b" push -qf origin "$pr_head:refs/pull/7/head"
+  git -C "$tmp/b" reset -q --hard HEAD^
+}
+# The rebase merge of that PR: a new commit on main, whose own CI run is not done. Sets merged.
+merge_pr() {
+  git -C "$tmp/b" cherry-pick -x "$pr_head" >/dev/null
+  git -C "$tmp/b" push -q origin HEAD:main
+  git -C "$tmp/a" pull -q origin main
+  merged=$(full_sha a)
+  ci "$merged" "in_progress - https://ci/main"
+}
+pulls_of_merged() { # pulls_of_merged [repo of the head] [base] [merged_at]
+  local at=${3:-'"2026-01-01T00:00:00Z"'}
+  printf '[{"number":7,"merged_at":%s,"head":{"sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"%s","repo":{"full_name":"acme/zirkular"}}}]\n' \
+    "$at" "$pr_head" "${1:-acme/zirkular}" "${2:-main}" >"$tmp/pulls/$merged"
+}
+green_pr() { # a merged PR with a green run, while main's own run is not done
+  reset
+  open_pr
+  merge_pr
+  pulls_of_merged
+  ci "$pr_head" "completed success https://ci/pr"
+}
+waits_for_main() { # waits_for_main <why>: the ship waits for the commit's own run, then ships on it
+  ship 1 a
+  wait_for "ship 1 to wait for main's run ($1)" grep -q "waiting for CI" "$tmp/out.1"
+  assert_eq "$(events_of 1)" "" "nothing starts before main's run is done ($1)"
+  ci "$merged" "completed success https://ci/main"
+  succeeded 1
+  assert_has "$tmp/out.1" "passed on ${merged:0:8}: https://ci/main" "shipped on main's run ($1)"
+}
+
+case_ci_same_tree_pr_ships_without_waiting() {
+  local own
+  for own in "in_progress - https://ci/main" "queued - https://ci/main" ""; do
+    green_pr
+    ci "$merged" ${own:+"$own"}
+    shipped
+    assert_has "$tmp/out.1" "PR #7" "naming the PR that proved it"
+    assert_has "$tmp/out.1" "https://ci/pr" "and its run"
+    assert_lacks "$tmp/out.1" "waiting for CI" "without waiting for main's run ($own)"
+  done
+}
+
+case_ci_pr_of_another_tree_waits() {
+  reset
+  open_pr
+  commit_to_main other.rs # the PR head lacks it
+  merge_pr
+  pulls_of_merged
+  ci "$pr_head" "completed success https://ci/pr"
+  waits_for_main "main has a commit the PR head lacks"
+
+  reset
+  open_pr
+  merge_pr
+  git -C "$tmp/b" checkout -q --detach "$pr_head" # the PR head has a commit that did not land
+  echo more >>"$tmp/b/feature.rs"
+  git -C "$tmp/b" commit -qam more
+  pr_head=$(full_sha b)
+  git -C "$tmp/b" push -qf origin "$pr_head:refs/pull/7/head"
+  git -C "$tmp/b" checkout -q main
+  pulls_of_merged
+  ci "$pr_head" "completed success https://ci/pr"
+  waits_for_main "the PR head has more than what landed"
+}
+
+# The PR's run tested its head merged with a main that had a commit the head lacks. That the commit
+# was taken back before the merge makes the trees equal, not what ran.
+case_ci_pr_behind_main_waits() {
+  reset
+  open_pr
+  commit_to_main other.rs
+  git -C "$tmp/b" revert --no-edit HEAD >/dev/null
+  git -C "$tmp/b" push -q origin HEAD:main
+  merge_pr
+  assert_eq "$(git -C "$tmp/b" rev-parse "HEAD^{tree}")" "$(git -C "$tmp/b" rev-parse "$pr_head^{tree}")" \
+    "the trees are equal"
+  pulls_of_merged
+  ci "$pr_head" "completed success https://ci/pr"
+  waits_for_main "main had commits the PR head lacked"
+}
+
+case_ci_pr_without_a_green_run_waits() {
+  local run
+  for run in "completed failure https://ci/pr" "in_progress - https://ci/pr" \
+    "completed skipped https://ci/pr" "" unanswered; do
+    green_pr
+    ci "$pr_head" ${run:+"$run"}
+    waits_for_main "the PR's run is: ${run:-none}"
+  done
+}
+
+case_ci_pr_that_is_no_proof_waits() {
+  green_pr
+  pulls_of_merged someone/zirkular
+  waits_for_main "a PR from a fork"
+  green_pr
+  pulls_of_merged acme/zirkular topic
+  waits_for_main "a PR into another branch"
+  green_pr
+  pulls_of_merged acme/zirkular main null
+  waits_for_main "a PR that is not merged"
+  green_pr
+  echo '[]' >"$tmp/pulls/$merged"
+  waits_for_main "no PR"
+  green_pr
+  git -C "$tmp/b" push -q origin :refs/pull/7/head
+  waits_for_main "the head cannot be fetched"
+  green_pr
+  touch "$tmp/gh-api-fails"
+  waits_for_main "GitHub does not say which PR"
+}
+
+case_ci_green_pr_does_not_outweigh_a_red_main_run() {
+  green_pr
+  ci "$merged" "completed failure https://ci/red"
+  refused "https://ci/red (failure)"
+}
+
 cases=("$@")
 [ "${#cases[@]}" -gt 0 ] || cases=(
   second_ship_waits
@@ -756,6 +897,12 @@ cases=("$@")
   ci_does_not_look_past_a_red_ancestor
   ci_killed_wait_releases_the_lock
   ci_refuses_a_checkout_that_moved_during_the_wait
+  ci_same_tree_pr_ships_without_waiting
+  ci_pr_of_another_tree_waits
+  ci_pr_behind_main_waits
+  ci_pr_without_a_green_run_waits
+  ci_pr_that_is_no_proof_waits
+  ci_green_pr_does_not_outweigh_a_red_main_run
 )
 for c in "${cases[@]}"; do "case_$c"; done
 echo "ship tests: ok"
