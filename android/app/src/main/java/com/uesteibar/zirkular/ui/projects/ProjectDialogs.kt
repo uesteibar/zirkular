@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.replica.Epic
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.isPersonal
+import com.uesteibar.zirkular.ui.components.rememberSheetQuery
 import com.uesteibar.zirkular.ui.components.ZkButton
 import com.uesteibar.zirkular.ui.components.ZkButtonKind
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
@@ -396,13 +397,14 @@ fun TextEditCardSheet(
 @Composable
 fun ProjectIconPicker(
     visible: Boolean,
+    open: Boolean,
     project: Project?,
     writeRefusedReason: String?,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val active = visible && project != null && !isPersonal(project)
-    var query by remember(active, project?.id) { mutableStateOf("") }
+    var query by rememberSheetQuery(open)
     val current = project?.icon?.takeIf { it.isNotEmpty() } ?: DEFAULT_PROJECT_ICON
     val found = remember(query) { findProjectIcons(query) }
     val rows = remember(found) { found.chunked(ICON_GRID_COLUMNS) }

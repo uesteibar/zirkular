@@ -90,6 +90,13 @@ private val PROJECT_MANAGEMENT_SAVER = listSaver<ProjectManagementState, String?
 )
 
 /**
+ * Whether the icon picker was left open on [pickedId]. No projects means the replica is not back yet, which
+ * is not a closed picker: after a restore the search text must outlast it. A deleted project closes it.
+ */
+internal fun iconPickerOpen(pickedId: String?, projects: Map<String, Project>): Boolean =
+    pickedId != null && (projects.isEmpty() || pickedId in projects)
+
+/**
  * Popover `⋯` menu for a project (`web/src/shell/projectMenu.tsx` + `personalProject.tsx`).
  */
 @Composable
@@ -197,6 +204,7 @@ fun ProjectManagementOverlays(
     val iconProject = state.pickingIconProjectId?.let { replica.projects[it] }
     ProjectIconPicker(
         visible = iconProject != null,
+        open = iconPickerOpen(state.pickingIconProjectId, replica.projects),
         project = iconProject,
         writeRefusedReason = writeRefusedReason,
         onPick = { iconName -> iconProject?.let { actions.setProjectIcon(it, iconName) } },
