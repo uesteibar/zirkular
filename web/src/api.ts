@@ -279,6 +279,24 @@ export type NewAccount = { name: string; email: string; password: string }
 
 const workspacePath = (slug: string, rest = '') => `/api/workspaces/${encodeURIComponent(slug)}${rest}`
 
+/** The files that creates going out name, and how many creates name each. */
+const named = new Map<string, number>()
+
+/**
+ * A create that names `files` is on its way: they are not to be deleted, or the server refuses it. Call the result only
+ * when the create was refused. Otherwise it made its issue, or may yet: a file left over expires on the server.
+ */
+export function nameFiles(files: string[]): () => void {
+  for (const id of files) named.set(id, (named.get(id) ?? 0) + 1)
+  return () => {
+    for (const id of files) {
+      const others = named.get(id)! - 1
+      if (others) named.set(id, others)
+      else named.delete(id)
+    }
+  }
+}
+
 export const api = {
   me: () => request<Me>('/api/me', { quiet401: true }),
   version: () => request<{ version: string; sha: string; built_at: string }>('/api/version', { quiet401: true }),
@@ -352,7 +370,12 @@ export const api = {
   uploadPendingFile: (file: File, opts: UploadOptions = {}) =>
     upload<Written & { file: IssueFile }>(here(`/api/files?name=${encodeURIComponent(file.name)}`), file, opts),
   /** 204. For a file in the log everyone learns of it from there; one still waiting for an issue is simply gone. */
-  removeFile: (id: string, opts: { quiet401?: boolean } = {}) => request<void>(`/api/files/${encodeURIComponent(id)}`, { ...opts, method: 'DELETE' }),
+  /**
+   * The only DELETE of a file. It sends nothing for one a create names (`nameFiles`), unless it is `attached`: taken off
+   * the issue that has it.
+   */
+  removeFile: (id: string, { attached, ...opts }: { quiet401?: boolean; attached?: boolean } = {}) =>
+    !attached && named.has(id) ? Promise.resolve() : request<void>(`/api/files/${encodeURIComponent(id)}`, { ...opts, method: 'DELETE' }),
   /** Whether the server says there is no such file for me. Offline, or a server that fails, does not say that. */
   fileGone: (id: string) =>
     fetch(fileUrl(id), { method: 'HEAD', cache: 'no-store' }).then(

@@ -242,6 +242,24 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun `signing out leaves a file that a create on its way names`() = runBlocking {
+        replyConnected("zkd_a", "work")
+        val repo = SessionRepository(store, OkHttpClient(), scope, draftFiles = { mapOf("w_work" to setOf("a_1f", "a_2e")) })
+        repo.pair(base, code = "ONE")
+        repeat(2) { server.takeRequest(5, TimeUnit.SECONDS) }
+        repo.api.nameFiles(listOf("a_1f"))
+        reply(204)
+        reply(204)
+
+        repo.signOut()
+
+        assertEquals(
+            listOf("DELETE /api/files/a_2e?workspace=work HTTP/1.1", "DELETE /api/devices/current HTTP/1.1"),
+            List(2) { server.takeRequest(5, TimeUnit.SECONDS)?.requestLine },
+        )
+    }
+
+    @Test
     fun `connecting opens the first workspace, and every call names the one that is open`() = runBlocking {
         replyConnected("zkd_a", "work", "home")
         val repo = repository()

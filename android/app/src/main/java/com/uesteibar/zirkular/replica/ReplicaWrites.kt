@@ -231,11 +231,16 @@ class ReplicaWrites private constructor(
             emptyList()
         }
 
-        return commit(local) { creds ->
+        // From now, not from when the request goes out: it may wait for its turn.
+        val refusedFiles = api.nameFiles(input.files.orEmpty())
+        val result = commit(local) { creds ->
             val created = api.createIssue(creds, input)
             // Its real key comes with them: from now on it is that issue, whatever this device guessed.
             WrittenOutcome(created.issue, created.events, showsEvents = true)
         }
+        // Only the server's own "no", which has a code, says for sure that nothing was made.
+        if (result is WriteResult.Refused && result.code.isNotEmpty()) refusedFiles()
+        return result
     }
 
     /**
@@ -647,7 +652,7 @@ class ReplicaWrites private constructor(
     suspend fun removeFile(id: String): WriteResult<Unit> {
         val file = view().files[id]
         fun event(kind: String) = listOfNotNull(file?.let { restored(kind, it.issueKey, IssueFile.serializer(), it) })
-        return delete(Kind.FILE_REMOVED, id, event(Kind.FILE_REMOVED), event(Kind.FILE_RESTORED)) { api.removeFile(it, id) }
+        return delete(Kind.FILE_REMOVED, id, event(Kind.FILE_REMOVED), event(Kind.FILE_RESTORED)) { api.removeFile(it, id, attached = !file?.issueKey.isNullOrEmpty()) }
     }
 
     suspend fun restoreFile(id: String): WriteResult<IssueFile> = restore(id) { creds ->

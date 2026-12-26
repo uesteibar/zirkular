@@ -1,4 +1,4 @@
-import { api, ApiError, isUnreachable, OFFLINE_CLAUSE, type IssuePatch, type MoveBody, type Written } from '../api'
+import { api, nameFiles, ApiError, isUnreachable, OFFLINE_CLAUSE, type IssuePatch, type MoveBody, type Written } from '../api'
 import { useSession } from '../session'
 import { answerHeld, answerTakenBack } from '../shell/waiting'
 import { startAction, type Action } from '../shell/action'
@@ -561,6 +561,8 @@ export const notCreated = (what: string, e: unknown, act: Action) =>
 export async function createIssue(input: NewIssue, act: Action = startAction(), onRefused?: () => Promise<boolean>): Promise<string | null> {
   const standing = standingHandler()
   if (standing?.ownsProject(input.project_id)) return standing.createIssue(input)
+  // From now, not from when the request goes out: it may wait for its turn.
+  const refusedFiles = nameFiles(input.files ?? [])
   try {
     await ensureLabels(input.labels ?? [], act)
     const { issue, events } = await act.send(() => api.createIssue(input))
@@ -569,6 +571,7 @@ export async function createIssue(input: NewIssue, act: Action = startAction(), 
   } catch (e) {
     // A refusal says why. Anything else did not get there.
     const refused = e instanceof ApiError && e.status >= 400 && e.status < 500
+    if (refused) refusedFiles()
     if (refused && (await onRefused?.())) return null
     showToast(refused ? e.message : notCreated('the issue', e, act), 'x')
     return null

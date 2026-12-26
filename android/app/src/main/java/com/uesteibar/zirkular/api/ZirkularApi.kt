@@ -21,6 +21,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -42,6 +43,18 @@ class ZirkularApi(
     private val http: OkHttpClient,
     private val onUnauthorized: (Credentials) -> Unit = {},
 ) {
+    /** The files that creates going out name, and how many creates name each. */
+    private val named = ConcurrentHashMap<String, Int>()
+
+    /**
+     * A create that names [files] is on its way: they are not to be deleted, or the server refuses it. Call the result
+     * only when the create was refused. Otherwise it made its issue, or may yet: a file left over expires on the server.
+     */
+    fun nameFiles(files: List<String>): () -> Unit {
+        files.forEach { named.merge(it, 1, Int::plus) }
+        return { files.forEach { named.computeIfPresent(it) { _, creates -> (creates - 1).takeIf { left -> left > 0 } } } }
+    }
+
     /** Trades a one-time code from the web's "Connect a phone" for a device token. */
     suspend fun pair(server: String, code: String, name: String, platform: String = PLATFORM): DeviceSession =
         session(server, post("$server/api/devices/pair", PairBody(code, name, platform), PairBody.serializer()))
@@ -231,7 +244,12 @@ class ZirkularApi(
         return UploadedFile(pending.file.asFile(), pending.events)
     }
 
-    suspend fun removeFile(credentials: Credentials, id: String) {
+    /**
+     * The only DELETE of a file. It sends nothing for one a create names ([nameFiles]), unless it is [attached]: taken
+     * off the issue that has it.
+     */
+    suspend fun removeFile(credentials: Credentials, id: String, attached: Boolean = false) {
+        if (!attached && id in named.keys) return
         signedIn(credentials, Request.Builder().url("${credentials.server}/api/files/${pathPart(id)}").delete())
     }
 

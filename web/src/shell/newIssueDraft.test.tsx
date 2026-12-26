@@ -584,6 +584,61 @@ describe('a create still on its way when the dialog goes', () => {
   })
 })
 
+// Whatever asks for it: a create on its way must find the files it names.
+describe('a file a create on its way names', () => {
+  /** What the client really asks of the server, with the create unanswered. */
+  const createHeld = async (id: string) => {
+    vi.mocked(api.removeFile).mockRestore()
+    const requests = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+    let answered!: (v: never) => void
+    let refused!: (e: unknown) => void
+    vi.spyOn(api, 'createIssue').mockImplementation(() => new Promise((done, fail) => ((answered = done), (refused = fail))))
+    newIssueDraft().write({ title: 'With a file', description: '', project: 'p1', epic: null, status: 'todo', assignee: null, complexity: null, labels: [], extraLabels: [], due: null, repeat: null, files: [{ ...plan, id, scope: '', inline: false }] })
+    await open()
+    await click('Create issue')
+    await close()
+    await open()
+    return {
+      deletes: () => requests.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([url]) => String(url)),
+      answer: () => act(async () => answered(answer())),
+      refuse: () => act(async () => refused(new ApiError(422, 'invalid', 'no'))),
+    }
+  }
+  const discard = async () => {
+    await click('Discard draft')
+    await act(async () => dismissToast())
+  }
+
+  it('is not deleted by Discard draft and its toast running out, also after the answer', async () => {
+    const create = await createHeld('a_held1')
+    await discard()
+    expect(create.deletes()).toEqual([])
+    await create.answer()
+    expect(create.deletes()).toEqual([])
+  })
+
+  it('is not deleted by removing it', async () => {
+    const create = await createHeld('a_held2')
+    await click(`Remove ${plan.name}`)
+    expect(listsPlan()).toBe(false)
+    await close()
+    expect(create.deletes()).toEqual([])
+  })
+
+  it('is not deleted by a sign-out', async () => {
+    const create = await createHeld('a_held3')
+    await act(async () => deleteDraftFiles())
+    expect(create.deletes()).toEqual([])
+  })
+
+  it('is deleted again once the server has refused the create', async () => {
+    const create = await createHeld('a_held4')
+    await create.refuse()
+    await discard()
+    expect(create.deletes()).toEqual([expect.stringContaining('/api/files/a_held4')])
+  })
+})
+
 describe('the Waiting prompt over a draft', () => {
   afterEach(() => dismissWaitingAsk())
   const note = () => host.querySelector<HTMLInputElement>(`input[aria-label="${WAITING_QUESTION}"]`)

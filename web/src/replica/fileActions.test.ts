@@ -93,7 +93,7 @@ describe('files held for a comment that is not sent yet', () => {
     holdFile('a_1')
     const remove = vi.spyOn(api, 'removeFile').mockResolvedValue()
     discardHeld(['a_1'])
-    expect(remove).toHaveBeenCalledWith('a_1')
+    expect(remove).toHaveBeenCalledWith('a_1', { attached: true })
     expect(files()['a_1']).toBeUndefined()
     expect(useToast.getState().toast).toBeNull()
   })
@@ -115,7 +115,7 @@ describe('removing a file', () => {
     const send = vi.spyOn(api, 'removeFile').mockResolvedValue()
     removeFile('a_1')
     expect(files()['a_1']).toBeUndefined()
-    expect(send).toHaveBeenCalledWith('a_1')
+    expect(send).toHaveBeenCalledWith('a_1', { attached: true })
   })
 
   it('Undo is a real restore, sent as soon as the removal is in, and the file is back at once', async () => {
