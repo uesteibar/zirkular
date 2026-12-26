@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.Progress
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.WaitingOn
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
@@ -161,6 +162,24 @@ fun PausedMark(compact: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+/** "2/5" sub-issues finished: a bare mark on rows, a pill on board cards. */
+@Composable
+fun SubProgressMark(progress: Progress, compact: Boolean) {
+    val count = "${progress.done}/${progress.total}"
+    if (compact) {
+        val c = Zk.colors
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ZkIcon(ZkIcons.CircleDot, tint = c.t3, size = 12.dp, contentDescription = "Sub-issues")
+            ZkText(count, style = Zk.type.secondary.copy(fontFeatureSettings = TABULAR), color = c.t3)
+        }
+    } else {
+        CardMetaPill(text = count, icon = ZkIcons.CircleDot)
+    }
+}
+
 /** Waiting mark: solid ink when waiting on me, outlined when waiting on someone else. */
 @Composable
 fun WaitingMark(
@@ -241,6 +260,7 @@ fun IssueRowItem(
     val waiting = marks.waitingByIssue[issue.key]
     val isBlocked = issue.key in marks.hasOpenBlockers
     val parentTitle = marks.parentTitleByChild[issue.key]
+    val subProgress = marks.subProgressByParent[issue.key]
     val project = if (showProjectIcon) view.projects[issue.projectId] else null
 
     val coordHolder = remember { RowCoordHolder() }
@@ -371,6 +391,9 @@ fun IssueRowItem(
             }
             if (waiting != null) {
                 WaitingMark(waiting, view.members[waiting.who]?.short, compact = true)
+            }
+            if (subProgress != null) {
+                SubProgressMark(subProgress, compact = true)
             }
             if (isBlocked) {
                 ZkIcon(ZkIcons.Ban, tint = c.t3, size = 14.dp, contentDescription = "Blocked")

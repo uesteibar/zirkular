@@ -1437,10 +1437,7 @@ fun BoardCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (subProgress != null) {
-                    CardMetaPill(
-                        text = "${subProgress.done}/${subProgress.total}",
-                        icon = ZkIcons.CircleDot,
-                    )
+                    SubProgressMark(subProgress, compact = false)
                 }
                 if (isBlocked) {
                     CardMetaPill(
@@ -1478,7 +1475,7 @@ fun BoardCard(
 }
 
 @Composable
-private fun CardMetaPill(
+internal fun CardMetaPill(
     text: String?,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     strong: Boolean = false,

@@ -9,6 +9,7 @@ import com.uesteibar.zirkular.replica.IssueLink
 import com.uesteibar.zirkular.replica.LinkKind
 import com.uesteibar.zirkular.replica.LanePatch
 import com.uesteibar.zirkular.replica.Placement
+import com.uesteibar.zirkular.replica.Progress
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.SetTo
@@ -71,6 +72,22 @@ class ListsBehaviorTest {
         labels = listOf("android", "bug", "ux"),
         issues = issues.associateBy { it.key },
     )
+
+    @Test
+    fun subIssueProgressCountsDoneAndCanceledOutOfAllAndIsAbsentWithoutSubIssues() {
+        val replica = sampleReplica(
+            issue("ZIR-1"),
+            issue("ZIR-2", status = IssueStatus.Done),
+            issue("ZIR-3", status = IssueStatus.Canceled),
+            issue("ZIR-4", status = IssueStatus.InProgress),
+            issue("ZIR-5"),
+        ).copy(links = listOf("ZIR-2", "ZIR-3", "ZIR-4").map { IssueLink(from = it, to = "ZIR-1", kind = LinkKind.PARENT) })
+
+        val progress = IssueMarksIndex.build(replica, ada.id).subProgressByParent
+
+        assertEquals(Progress(done = 2, total = 3), progress["ZIR-1"])
+        assertNull(progress["ZIR-5"])
+    }
 
     @Test
     fun anIssueIsBlockedOnlyWhileABlockerInTheReplicaIsNotDoneOrCanceled() {
