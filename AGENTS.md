@@ -14,6 +14,16 @@ Several agents share one host, so the full check belongs to CI.
 - The tests of the deploy scripts and `tools/` are not in `just check`: run the one your change
   touches (`deploy/verify.sh` lists them).
 
+## Proof: tests for the cases, one run on screen
+
+- Put every case in a test. On screen, show each surface you changed once, plus what a test
+  cannot see: layout, the app killed by the system, a real network.
+- For a throwaway server, pictures or an emulator, use `just scratch`
+  ([tools/scratch/README.md](tools/scratch/README.md)). Do not write your own server, seed,
+  sign-in or driver.
+- Run `just check` once, when the code is done. After a rebase with no conflicts, push: CI
+  checks the result.
+
 ## Surfaces: web, Android, REST and MCP have equal weight
 
 - Zirkular has four surfaces: the web app, the Android app, the REST API and MCP.
