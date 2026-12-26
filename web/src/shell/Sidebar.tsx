@@ -9,6 +9,7 @@ import { useSession } from '../session'
 import { Icon } from '../ui/icons'
 import { ProjectIcon } from '../ui/ProjectIcon'
 import { GetStarted } from './GetStarted'
+import { UpdateLine } from './UpdateNotice'
 import { ProjectIconButton } from './IconPicker'
 import { AvById } from '../ui/people'
 import { useUi } from '../ui/state'
@@ -223,6 +224,7 @@ export function Sidebar() {
         )}
         <div className="side-foot">
           <GetStarted />
+          <UpdateLine />
           <AccountButton active={on(path.member(me.id))} />
         </div>
       </aside>

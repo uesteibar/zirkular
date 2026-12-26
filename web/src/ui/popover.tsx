@@ -48,18 +48,18 @@ export function PopoverButton({ icon, label, badge, title, children }: Props) {
   )
 }
 
-/** The panel of a popover: under `anchor`, or a bottom sheet on a phone. */
-export function Panel({ anchor, title, onClose, className, children }: { anchor: { current: Element | null }; className?: string; title: string; onClose: () => void; children: ReactNode }) {
+/** The panel of a popover: under `anchor` (or `above` it), or a bottom sheet on a phone. */
+export function Panel({ anchor, title, onClose, className, above, children }: { anchor: { current: Element | null }; above?: boolean; className?: string; title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const sheet = isMobile()
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null)
 
   useLayoutEffect(() => {
     if (sheet || !ref.current || !anchor.current) return
     const r = anchor.current.getBoundingClientRect()
     const w = ref.current.offsetWidth
-    setPos({ left: popoverLeft(r, w, boundsFor(r)), top: r.bottom + 6 })
-  }, [anchor, sheet])
+    setPos({ left: popoverLeft(r, w, boundsFor(r)), ...(above ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }) })
+  }, [anchor, sheet, above])
 
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('button, input, [tabindex]')?.focus({ preventScroll: true })
@@ -92,7 +92,7 @@ export function Panel({ anchor, title, onClose, className, children }: { anchor:
         className={'pop' + (className ? ' ' + className : '') + (sheet ? ' pop-sheet' : '')}
         role="dialog"
         aria-label={title}
-        style={sheet ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
+        style={sheet ? undefined : (pos ?? { left: -9999, top: -9999 })}
       >
         {sheet && <div className="msheet-h">{title}</div>}
         {children}

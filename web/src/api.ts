@@ -42,6 +42,9 @@ const unreachable = (method = 'GET', status = 0) => new ApiError(status, UNREACH
 const IDEMPOTENCY_KEY = 'Idempotency-Key'
 
 /** `bodiless`: a write an older server answers with a bare 200, which is as good as a 204. */
+/** A newer release than the server runs, and how to get it. */
+export type UpdateNotice = { current: string; newest: string; notes: string | null; command: string }
+
 async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean; bodiless?: boolean }): Promise<T> {
   const { json, quiet401, bodiless, ...rest } = init ?? {}
   // `fetch` rejects with a TypeError when the network fails, and so does reading the body. A cancelled request is not one.
@@ -305,6 +308,7 @@ export function nameFiles(files: string[]): () => void {
 
 export const api = {
   me: () => request<Me>('/api/me', { quiet401: true }),
+  update: () => request<UpdateNotice | null>('/api/update', { quiet401: true }),
   version: () => request<{ version: string; sha: string; built_at: string }>('/api/version', { quiet401: true }),
   login: (email: string, password: string) =>
     request<Me>('/api/login', { method: 'POST', json: { email, password }, quiet401: true }),
