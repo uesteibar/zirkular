@@ -23,6 +23,8 @@ class WorkspaceActions(
     private val carry: ShellCarry,
     private val openLink: (AppLink) -> Unit,
 ) {
+    fun open(link: AppLink) = openLink(link)
+
     suspend fun create(name: String, slug: String): String? {
         val left = carry.place
         carry.place = Place.Projects

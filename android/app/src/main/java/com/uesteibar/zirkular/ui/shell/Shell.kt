@@ -548,6 +548,7 @@ fun Shell(
                                 },
                                 request = { open("request/${Uri.encode(it)}") },
                                 url = { runCatching { uri.openUri(it) } },
+                                link = workspaceActions::open,
                                 recurrence = { pid, rid -> open(recurringRoute(pid, rid)) },
                             ),
                             onBack = {

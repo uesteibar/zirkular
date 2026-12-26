@@ -68,7 +68,6 @@ import com.uesteibar.zirkular.ui.move.MOVE_LABEL
 import com.uesteibar.zirkular.ui.move.moveHold
 import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.drafts.KeptDrafts
-import com.uesteibar.zirkular.ui.drafts.TEXT_KEPT
 import com.uesteibar.zirkular.ui.drafts.TEXT_STILL_HERE
 import com.uesteibar.zirkular.ui.drafts.notSent
 import com.uesteibar.zirkular.ui.drafts.rememberCommentBox
@@ -103,6 +102,7 @@ import com.uesteibar.zirkular.api.RecurrencePreview
 import com.uesteibar.zirkular.api.RecurrencePreviewBody
 import com.uesteibar.zirkular.ui.repeat.RepeatOpen
 import com.uesteibar.zirkular.ui.repeat.RepeatSheet
+import com.uesteibar.zirkular.ui.shell.AppLink
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.replica.ReplicaKey
@@ -511,16 +511,14 @@ fun IssueScreen(
                                 actions.comment(key, out.text.trim(), reply?.commentId, reply?.authorId, out.owned) { refused ->
                                     if (refused == null) {
                                         actions.discardFiles(unused)
-                                    } else {
-                                        // Open leads to this issue only while its workspace is the one on screen.
-                                        val here = replica.activeSession()?.replicaKey == commentOwner
-                                        when {
-                                            !commentBox.left -> toasts.show(notSent("your comment", refused, TEXT_STILL_HERE))
-                                            here -> toasts.showAction(notSent("your comment on $key", refused, TEXT_KEPT), OPEN_ISSUE, "unsent-comment:$commentOwner/$key") {
-                                                nav.issue(key)
-                                            }
-                                            else -> toasts.show(notSent("your comment on $key", refused, TEXT_KEPT))
+                                    } else if (commentBox.left) {
+                                        val elsewhere = replica.activeSession()?.replicaKey != commentOwner
+                                        val unsent = unsentComment(key, refused, session?.workspace, elsewhere)
+                                        toasts.showAction(unsent.message, OPEN_ISSUE, "unsent-comment:$commentOwner/$key") {
+                                            nav.link(unsent.link)
                                         }
+                                    } else {
+                                        toasts.show(notSent("your comment", refused, TEXT_STILL_HERE))
                                     }
                                     commentBox.sent(out, refused == null)
                                     if (!commentBox.sending) kept.sendingComments.remove(commentOwner to key, commentBox)
@@ -603,6 +601,8 @@ class IssueNavTargets(
     val issue: (String) -> Unit,
     val request: (String) -> Unit,
     val url: (String) -> Unit,
+    /** Opens a page in the workspace the link names, this one or another. */
+    val link: (AppLink) -> Unit,
     val recurrence: (projectId: String, id: String) -> Unit = { _, _ -> },
 )
 
