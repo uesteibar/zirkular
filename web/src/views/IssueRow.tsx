@@ -155,9 +155,10 @@ export function EmptyList() {
       <div>
         <Icon name="list-todo" />
         <h2>No issues here</h2>
-        <p>
+        <p className="by-key">
           Press <kbd>C</kbd> to create one.
         </p>
+        <p className="by-touch">Tap + to create one.</p>
       </div>
     </div>
   )
