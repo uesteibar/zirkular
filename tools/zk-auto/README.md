@@ -131,9 +131,19 @@ Each issue is claimed first (session `hermes:SLUG/KEY`, where `SLUG` is the work
 While a session waits on a person it keeps its claim and costs no slot. A comment, an answered request, a pause or a status change on that issue resumes the session with a digest. Events that arrive during a turn wait for it to end.
 `--max-running N` (default 2) counts sessions on a turn plus sessions with a live background process that will notify them.
 An issue in Done has its session archived once it is quiet.
-If a turn fails, zk-auto releases the claim and comments on the issue.
+If a turn fails, zk-auto releases the claim and waits before it starts that issue again (see [Failed turns](#failed-turns)).
 The prompt names no one and carries only the facts of the run: the issue, the claim, where to read the Zirkular skill (the MCP resource `skill://zirkular/SKILL.md`, or `<board>/skill.md` for a session that cannot read resources), the project's own rules, how background work and waiting go under zk-auto, and what to do when the issue cannot be worked now. The rules for working an issue are in the skill. The wake prompt says to read the skill again if the session no longer has it, and to move an issue in In review or Waiting to In Progress before working on it.
 Project know-how comes from the project's own folder (an `AGENTS.md`) and the agent's own skills. `--prompt-file FILE` swaps the template (`{key} {workspace} {title} {project} {link} {board} {session} {label}`). `{link}` is `<board>/<workspace>/issue/<KEY>`.
+
+## Failed turns
+
+A turn fails when the harness is not logged in, the model is wrong, the folder is missing, and so on. Then zk-auto releases the claim and waits before it starts that issue again: 15, 30, 60, then every 120 min. A held issue is not claimed and takes no `--max-running` slot. Other issues are not affected.
+
+- Only the first failure of a series comments on the issue: why, where the log is, and when the next try is. Later failures release the claim in silence; the log has a line with the attempt and the next try. The next try is named only when zk-auto would start the issue: it is in a `--status`, assigned to the agent and not paused.
+- A comment or a change on the issue by a person (a member with `kind: "human"`) ends the wait: a comment, a status move, an edit, an answer, a resume. The next pass tries again, also when the change arrived while the failing turn ran. It starts a new series, so a new failure comments again. What agents do, this one or another, changes nothing.
+- A turn that ends `ended` or `asking` ends the series. A usage limit is not a failure.
+- A turn that only answers a mention holds no claim: it comments each time it fails and starts no wait.
+- `failed.json` in `SLUG/KEY/` holds the wait (`attempt`, `until`, `reason`), so a restart of the watcher keeps it. `zk-auto status` shows `held: failed, next try after HH:MM` and the last reason.
 
 ## Several workspaces
 
@@ -153,7 +163,7 @@ A comment by someone else that mentions the agent, or replies to one of its comm
 - The agent holds the issue for its zk-auto session: the session wakes with a digest line that says who mentioned or replied and to answer with `reply_to`. Same as any wake, so a comment is never delivered twice.
 - This member holds it for another session (`chat:...`): left alone, one log line.
 - No claim, a stale one, or another member's: zk-auto starts the issue's session, or resumes it. It makes no claim. The session makes the claim itself only if it takes on the work, and answers even when the claim is refused (409).
-- If such a turn fails and the session holds no claim, zk-auto posts one short comment on the issue (it could not answer, the exit code, where the log is), so the person who asked knows. A turn that does hold the claim keeps the older behaviour: release it and comment.
+- If such a turn fails and the session holds no claim, zk-auto posts one short comment on the issue (it could not answer, the exit code, where the log is), so the person who asked knows. A turn that does hold the claim follows [Failed turns](#failed-turns).
 - These turns run outside `--max-running`. A mention that arrives during a live turn of that issue waits in `SLUG/KEY/pending.json`. If the issue is started while a mention waits, the mention goes out as a wake after that turn.
 - `status` lists `would answer mention SLUG/KEY (by Name)`. When the issue later goes to Todo for the agent, the normal start resumes the same session by title. Done archives it as before.
 
@@ -261,7 +271,7 @@ Last the outcome:
 - `ended`: the turn is over. The claim stays.
 - `asking`: the session waits on a person inside the harness. The claim stays, and comments and mentions wait until `sessions` says it no longer asks.
 - `usage_limit`: the model provider refused. `resets_at` (optional) is in seconds since 1970. See [Usage limit](#usage-limit).
-- `failed`: zk-auto releases the claim and comments with the `reason`.
+- `failed`: zk-auto releases the claim, says the `reason` and waits before the next try (see [Failed turns](#failed-turns)).
 
 zk-auto ignores other records in between. The outcome counts, not the exit code.
 No outcome on the last line, for example after a crash, is `failed`.
@@ -369,7 +379,7 @@ if __name__ == "__main__":
 ## Usage limit
 
 A model usage limit does not fail a turn.
-The adapter says so with the outcome `usage_limit`. A `failed` turn keeps the rule above: release the claim and comment.
+The adapter says so with the outcome `usage_limit`. A `failed` turn follows [Failed turns](#failed-turns).
 
 What zk-auto does next depends on the model of the session. A model is **routed** when `--router` or `--model` chose a model or a provider. A route with only `reasoning` does not choose a model.
 
@@ -399,7 +409,7 @@ What zk-auto does next depends on the model of the session. A model is **routed*
 - `limit.json` in the state dir holds the wait (`until`, `reason`, `attempt`, `key`, who was told). It survives a watcher restart. It goes away once the retried turns ended without a new limit.
 - The log has one line when a wait starts, when it is extended and when it ends. `zk-auto status` shows `usage limit: waits until HH:MM (attempt N, hit on SLUG/KEY)` and the retries it would run, and changes nothing.
 
-State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `first-workspace`, `limit.json` during a usage limit, `fallback.json` for routed models that hit one, and in a folder `SLUG/KEY/` per issue `prompt.md`, `route.json`, `pending.json`, `retry.json`, `retry-prompt.md`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
+State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `first-workspace`, `limit.json` during a usage limit, `fallback.json` for routed models that hit one, `failed.lock`, and in a folder `SLUG/KEY/` per issue `prompt.md`, `route.json`, `pending.json`, `retry.json`, `retry-prompt.md`, `failed.json`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
 To try another board without touching the profile: `--url`, `--token-var NAME`, `--state-dir DIR`, `--title-prefix PREFIX`.
 Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--harness`, `--harness-cmd`.
 Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error. The token is never printed or logged.
