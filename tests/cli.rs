@@ -7,7 +7,20 @@ use serde_json::Value;
 use zirkular::store::Store;
 
 fn zirkular(home: &std::path::Path, args: &[&str], stdin: Option<&str>) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_zirkular"))
+    zirkular_at(None, home, args, stdin)
+}
+
+/// The same, with `ZIRKULAR_PUBLIC_URL` as said.
+fn zirkular_at(
+    public_url: Option<&str>,
+    home: &std::path::Path,
+    args: &[&str],
+    stdin: Option<&str>,
+) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zirkular"));
+    command.env_remove("ZIRKULAR_PUBLIC_URL");
+    command.envs(public_url.map(|url| ("ZIRKULAR_PUBLIC_URL", url)));
+    let mut child = command
         .arg("--home")
         .arg(home)
         .args(args)
@@ -64,6 +77,30 @@ fn init_then_create_a_user_then_doctor_reports_the_state() {
         (Some(4), Some(1))
     );
     assert_eq!(report["problems"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn creating_a_user_ends_by_saying_where_to_connect_an_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    zirkular(dir.path(), &["init"], None);
+    for (public_url, email, end) in [
+        (
+            Some("https://tracker.example.com/"),
+            "ana@example.com",
+            "connect an agent: open https://tracker.example.com/connect",
+        ),
+        (
+            None,
+            "bo@example.com",
+            "connect an agent: open /connect in the web app",
+        ),
+    ] {
+        let args = ["user", "create", "--email", email, "--name", "Someone"];
+        let created = zirkular_at(public_url, dir.path(), &args, Some("a long password\n"));
+
+        let said = String::from_utf8(created.stdout).unwrap();
+        assert_eq!(said.lines().last(), Some(end), "{said}");
+    }
 }
 
 #[test]
