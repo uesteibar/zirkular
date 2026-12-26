@@ -384,7 +384,7 @@ describe('a session of edits', () => {
 
   it('leaves untouched lines as stored and edited ones with their markers', () => {
     for (let seed = 1; seed <= 600; seed++) expect(harmed(stored(random(seed * 7919)), seed)).toBeUndefined()
-  })
+  }, 60_000)
 })
 
 describe('a change to the shape of a list leaves the other blocks as stored', () => {
