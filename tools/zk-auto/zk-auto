@@ -57,8 +57,8 @@ longer holds this session's claim, drops its retry; a paused one keeps it until 
 limit.json in the state dir, retry.json and retry-prompt.md in the issue folder.
 
 Failed turns: a failed turn releases the claim, and zk-auto waits before it starts that issue again: 15,
-30, 60, then every 120 minutes. Meanwhile the issue takes no slot and is not claimed. Only the first
-failure of a series comments on the issue. A comment or a change on the issue by a person (not by an
+30, 60, then every 120 minutes. Meanwhile the issue takes no slot and is not claimed. A series of
+failures comments on the issue once (a comment the board did not take is tried at the next failure). A comment or a change on the issue by a person (not by an
 agent) ends the wait and the series; so does a turn that ends or asks. A turn that only answered a
 mention holds no claim: it says so each time and starts no wait. State: failed.json in the issue folder.
 
@@ -1020,11 +1020,23 @@ def record_failure(args, issue, why):
         seen = read_json(args.state_dir / FEED_CURSOR_FILE, 0)
     with open(args.state_dir / FAILED_LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        attempt = int((read_json(path, None) or {}).get("attempt") or 0) + 1
+        old = read_json(path, None) or {}
+        attempt = int(old.get("attempt") or 0) + 1
         wait = {"workspace": issue.workspace, "attempt": attempt, "after": seen, "reason": why,
+                "told": bool(old.get("told")),  # whether a comment of this series is on the issue
                 "until": time.time() + LIMIT_BACKOFF[min(attempt, len(LIMIT_BACKOFF)) - 1]}
         write_json(path, wait)
     return wait
+
+
+def mark_told(args, issue):
+    """The board accepted a comment of this series: its later failures are silent."""
+    path = args.state_dir / issue.name / FAILED_FILE
+    with open(args.state_dir / FAILED_LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        wait = read_json(path, None)
+        if wait:
+            write_json(path, {**wait, "told": True})
 
 
 def end_failures(args, issue):
@@ -1083,7 +1095,7 @@ def next_try(args, board, info, wait):
 def release_failed_claim(args, board, issue, why, log_path, worked=False):
     """A failed turn frees the claim this session held and says why; with no claim it only says why.
     When the turn had the issue (now, or at its start: ``worked``), zk-auto waits before it starts it
-    again, and only the first failure of a series is told."""
+    again, and a series of failures is told once: by the first comment the board accepts."""
     try:
         info = get_issue(board, issue)
         claim = info.get("claim") or {}
@@ -1100,8 +1112,10 @@ def release_failed_claim(args, board, issue, why, log_path, worked=False):
         if wait:
             log(f"{issue.ref}: failed (attempt {wait['attempt']}){', released the claim' if released else ''}; "
                 f"next try after {clock(wait['until'], time.time())}")
-        if not wait or wait["attempt"] == 1:
+        if not wait or not wait["told"]:
             board.call("POST", issue_path(issue, "/comments"), {"body": body})
+            if wait:
+                mark_told(args, issue)
     except ApiError as e:
         log(f"{issue.ref}: cleanup failed: {e}")
 

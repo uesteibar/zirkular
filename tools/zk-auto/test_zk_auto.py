@@ -238,6 +238,7 @@ class FakeBoard:
         self.events = []
         self.requests = []
         self.claim_conflicts = set()
+        self.comment_failures = 0  # how many of the next comments are refused
         self.on_claim = self.on_release = None  # called with the issue, before the answer
         self.token = TOKEN
         board = self
@@ -358,6 +359,9 @@ class FakeBoard:
                 issue["claim"] = None
                 return 200, {"issue": issue}
             if path.endswith("/comments") and method == "POST":
+                if self.comment_failures:
+                    self.comment_failures -= 1
+                    return 500, {"error": "the board is down"}
                 return 201, {"ok": True}
             if method == "GET" and path.count("/") == 3:
                 return 200, {"issue": issue}
@@ -1721,6 +1725,14 @@ class FailedStartTests(ZkAutoCase):
                 self.assertEqual(len(self.comments()), 1)
         log = (self.state_dir / named("ZIR-1") / "zk-auto.log").read_text()
         self.assertRegex(log, rf"attempt 5.*released the claim.*next try after {CLOCK}")
+
+    def test_a_series_whose_comment_was_not_accepted_is_told_by_a_later_failure(self):
+        self.board.comment_failures = 1
+        self.fail_first()
+        for posts in (2, 2):  # the next failure comments; once that is accepted, silence
+            self.end_wait()
+            self.assertEqual(len(self.turn().pids), 1)
+            self.assertEqual(len(self.comments()), posts)
 
     def test_the_wait_is_on_disk_before_the_claim_is_released(self):
         on_disk = []

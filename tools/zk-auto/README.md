@@ -139,11 +139,11 @@ Project know-how comes from the project's own folder (an `AGENTS.md`) and the ag
 
 A turn fails when the harness is not logged in, the model is wrong, the folder is missing, and so on. Then zk-auto releases the claim and waits before it starts that issue again: 15, 30, 60, then every 120 min. A held issue is not claimed and takes no `--max-running` slot. Other issues are not affected.
 
-- Only the first failure of a series comments on the issue: why, where the log is, and when the next try is. Later failures release the claim in silence; the log has a line with the attempt and the next try. The next try is named only when zk-auto would start the issue: it is in a `--status`, assigned to the agent and not paused.
+- A series of failures comments on the issue once: why, where the log is, and when the next try is. Later failures release the claim in silence; the log has a line with the attempt and the next try. If the board did not take the comment, the next failure posts it. The next try is named only when zk-auto would start the issue: it is in a `--status`, assigned to the agent and not paused.
 - A comment or a change on the issue by a person (a member with `kind: "human"`) ends the wait: a comment, a status move, an edit, an answer, a resume. The next pass tries again, also when the change arrived while the failing turn ran. It starts a new series, so a new failure comments again. What agents do, this one or another, changes nothing.
 - A turn that ends `ended` or `asking` ends the series. A usage limit is not a failure.
 - A turn that only answers a mention holds no claim: it comments each time it fails and starts no wait.
-- `failed.json` in `SLUG/KEY/` holds the wait (`attempt`, `until`, `reason`), so a restart of the watcher keeps it. `zk-auto status` shows `held: failed, next try after HH:MM` and the last reason.
+- `failed.json` in `SLUG/KEY/` holds the wait (`attempt`, `until`, `reason`, `told`), so a restart of the watcher keeps it. `zk-auto status` shows `held: failed, next try after HH:MM` and the last reason.
 
 ## Several workspaces
 
