@@ -29,6 +29,8 @@ start preview 'deploy/test_preview.sh'
 start backup 'deploy/test_backup.sh'
 start rollback 'deploy/test_rollback.sh'
 start ship 'deploy/test_ship.sh'
+# It runs the binary and web/dist of the cargo job, the first one, so it starts when that is done.
+wait "${pids[0]}" && start scratch 'node --test tools/scratch/scratch.test.ts'
 
 failed=()
 for i in "${!names[@]}"; do
