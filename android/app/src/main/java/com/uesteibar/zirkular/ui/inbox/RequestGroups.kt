@@ -180,8 +180,8 @@ fun entryFor(
     }
 }
 
-/** What the Decisions tab & bottom pill badge count: pending rows (each bundle counts as one). */
-fun pendingRowCount(all: List<AgentRequest>, me: String): Int = groupInbox(all, me).pending.size
+/** What the Decisions tab & bottom pill badge count, as the Pulse does: requests waiting for me, each of a group on its own. */
+fun pendingRequestCount(all: List<AgentRequest>, me: String): Int = all.count { it.state == AgentRequest.PENDING && it.to == me }
 
 fun answeredCount(rs: List<AgentRequest>): Int = rs.count { it.state == AgentRequest.ANSWERED }
 

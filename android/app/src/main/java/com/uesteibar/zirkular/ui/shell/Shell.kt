@@ -95,7 +95,7 @@ import com.uesteibar.zirkular.ui.inbox.RequestScreen
 import com.uesteibar.zirkular.ui.inbox.ScopePage
 import com.uesteibar.zirkular.ui.inbox.archiveMark
 import com.uesteibar.zirkular.ui.inbox.forYou
-import com.uesteibar.zirkular.ui.inbox.pendingRowCount
+import com.uesteibar.zirkular.ui.inbox.pendingRequestCount
 import com.uesteibar.zirkular.ui.inbox.previousMark
 import com.uesteibar.zirkular.ui.inbox.unreadMark
 import com.uesteibar.zirkular.ui.ctxmenu.IssueContextMenuHost
@@ -285,7 +285,7 @@ fun Shell(
     }
     val mentionsState by mentionsStore.state.collectAsStateWithLifecycle()
     val openDecisionCount = remember(replicaState.view.requests, session.member.id) {
-        pendingRowCount(replicaState.view.requests.values.toList(), session.member.id)
+        pendingRequestCount(replicaState.view.requests.values.toList(), session.member.id)
     }
     val hasUnreadMentions = mentionsState.unreadCount > 0
     val pillTabs = remember(openDecisionCount, hasUnreadMentions) {

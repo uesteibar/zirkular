@@ -144,7 +144,7 @@ fun InboxScreen(
         offeredProjects(scopeOrder(r, meId), mentionRows, rowProject)
     }
 
-    val decCount = grouped.pending.size
+    val decCount = remember(r.requests, meId) { pendingRequestCount(r.requests.values.toList(), meId) }
     val menCount = mentionsState.unreadCount
     val tabs = listOf(
         if (decCount > 0) "Decisions  $decCount" else "Decisions",

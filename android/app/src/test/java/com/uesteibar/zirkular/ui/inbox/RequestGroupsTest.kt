@@ -248,14 +248,14 @@ class RequestGroupsTest {
     }
 
     @Test
-    fun pendingRowCountCountsEachBundleAsOne() {
+    fun pendingRequestCountCountsEveryRequestToMeThoseOfOneIssueEach() {
         val rs = listOf(
-            req("a", "ZIR-1"), req("b", "ZIR-1"), req("c", "ZIR-1"),
-            req("d", "ZIR-2"),
-            req("e", "ZIR-3"), req("f", "ZIR-3"),
-            answered("g", "ZIR-4", 1, 2),
+            req("a", "ZIR-1"), req("b", "ZIR-1"),
+            req("c", "ZIR-2"),
+            req("d", "ZIR-3", to = "ane"),
+            answered("e", "ZIR-4", 1, 2),
         )
-        assertEquals(3, pendingRowCount(rs, me))
+        assertEquals(3, pendingRequestCount(rs, me))
     }
 
     @Test
