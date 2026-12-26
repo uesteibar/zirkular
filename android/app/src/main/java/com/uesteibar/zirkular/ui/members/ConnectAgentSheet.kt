@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.api.ConnectCode
 import com.uesteibar.zirkular.api.Credentials
+import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.replica.ReplicaStore
@@ -61,12 +62,20 @@ import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.shell.Person
+import com.uesteibar.zirkular.ui.shell.Step
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.zkFloating
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val COPIED_RESET_MS = 1_400L
+
+/**
+ * What the sheet needs to offer the next step of Get started. [writing]: a New issue is open under it. [take]
+ * runs after the sheet closed.
+ */
+class ConnectNext(val person: Person, val severalWorkspaces: Boolean, val writing: Boolean, val take: (Step, Member) -> Unit)
 
 /**
  * "Connect an agent" bottom sheet (`web/src/shell/ConnectSheet.tsx` + `05-connect-agent-light.png`).
@@ -85,6 +94,7 @@ fun ConnectAgentSheet(
     onOpenMember: (String) -> Unit,
     onToast: (String) -> Unit,
     onDismiss: () -> Unit,
+    next: ConnectNext,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -101,16 +111,12 @@ fun ConnectAgentSheet(
     var showAll by rememberSaveable(visible) { mutableStateOf(false) }
     var byHand by rememberSaveable(visible) { mutableStateOf(false) }
 
-    val knownMemberIds = rememberSaveable(visible) {
-        if (visible) ArrayList(replica.state.value.view.members.keys) else ArrayList()
+    var knownMemberIds by rememberSaveable(visible) { mutableStateOf<ArrayList<String>?>(null) }
+    // Until the replica is caught up, who was there is not known.
+    LaunchedEffect(visible, replicaState.caughtUp) {
+        if (visible && replicaState.caughtUp && knownMemberIds == null) knownMemberIds = ArrayList(replicaState.view.members.keys)
     }
-    val joined = if (visible) {
-        replicaState.view.members.values.firstOrNull { m ->
-            m.isAgent && (m.revokedAt ?: 0L) == 0L && m.id !in knownMemberIds
-        }
-    } else {
-        null
-    }
+    val joined = if (visible) newAgent(replicaState.view.members, knownMemberIds) else null
 
     LaunchedEffect(visible, attempt) {
         if (!visible) return@LaunchedEffect
@@ -138,40 +144,46 @@ fun ConnectAgentSheet(
 
     MemberBottomSheet(
         visible = visible,
-        title = "Connect an agent",
+        title = connectTitle(workspace, next.severalWorkspaces),
         onDismiss = onDismiss,
     ) {
         val c = Zk.colors
         when {
             joined != null -> {
+                val says = joinedSays(replicaState.view, next.person, joined, workspace, next.writing)
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     ZkAvatar(joined, size = 76.dp)
                     Spacer(Modifier.height(14.dp))
-                    ZkText("${joined.name} is connected", style = Zk.type.headline, align = TextAlign.Center, maxLines = 2)
+                    ZkText(says.heading, style = Zk.type.headline, align = TextAlign.Center, maxLines = 2)
                     Spacer(Modifier.height(6.dp))
                     ZkText(
-                        "It reads its feed from now on.",
+                        says.text,
                         style = Zk.type.secondary,
                         color = c.t3,
+                        maxLines = 4,
                         align = TextAlign.Center,
                     )
                     Spacer(Modifier.height(20.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val offer = says.offer
                         ZkButton(
-                            label = "Open profile",
+                            label = if (offer == null) "Open profile" else "Done",
                             onClick = {
                                 onDismiss()
-                                onOpenMember(joined.id)
+                                if (offer == null) onOpenMember(joined.id)
                             },
                             modifier = Modifier.weight(1f),
                             kind = ZkButtonKind.Secondary,
                         )
                         ZkButton(
-                            label = "Done",
-                            onClick = onDismiss,
+                            label = says.button ?: "Done",
+                            onClick = {
+                                onDismiss()
+                                if (offer != null) next.take(offer, joined)
+                            },
                             modifier = Modifier.weight(1f),
                         )
                     }

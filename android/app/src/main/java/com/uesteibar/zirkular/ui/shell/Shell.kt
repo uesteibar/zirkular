@@ -115,6 +115,7 @@ import com.uesteibar.zirkular.ui.newissue.NewIssueOrigin
 import com.uesteibar.zirkular.ui.newissue.NewIssueSheet
 import com.uesteibar.zirkular.ui.lists.ProjectScreen
 import com.uesteibar.zirkular.ui.members.ConnectAgentSheet
+import com.uesteibar.zirkular.ui.members.ConnectNext
 import com.uesteibar.zirkular.ui.members.InviteHumanSheet
 import com.uesteibar.zirkular.ui.members.MemberScreen
 import com.uesteibar.zirkular.ui.members.MembersScreen
@@ -336,6 +337,11 @@ fun Shell(
                 newIssue = NewIssueOrigin(picks = firstIssuePicks(view, myAgents(view, person)))
             }
         }
+    }
+
+    val connectNext = ConnectNext(person, session.workspaces.size > 1, writing = newIssue != null) { step, agent ->
+        val picks = if (step == Step.Issue) firstIssuePicks(replica.state.value.view, listOf(agent)) else null
+        if (picks != null) newIssue = NewIssueOrigin(picks = picks) else openStep(step)
     }
 
     // A route another slice has not built yet is not in the graph: say so instead of crashing.
@@ -662,6 +668,7 @@ fun Shell(
                                     onOpenMember = { id -> nav.navigate("member/$id") },
                                     onToast = { showToast(it) },
                                     onDismiss = { nav.popBackStack() },
+                                    next = connectNext,
                                 )
                                 Place.InviteHuman -> InviteHumanSheet(
                                     visible = true,
@@ -1073,6 +1080,7 @@ fun Shell(
             onOpenMember = { id -> nav.navigate("member/$id") },
             onToast = { showToast(it) },
             onDismiss = { connectAgentOpen = false },
+            next = connectNext,
         )
         InviteHumanSheet(
             visible = inviteHumanOpen,
