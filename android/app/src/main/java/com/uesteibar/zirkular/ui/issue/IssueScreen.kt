@@ -64,7 +64,6 @@ import com.uesteibar.zirkular.ui.pickers.RelationPickers
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.mentionsOf
-import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.ui.move.MOVE_LABEL
 import com.uesteibar.zirkular.ui.move.moveHold
 import com.uesteibar.zirkular.ui.daily.rememberNow
@@ -76,6 +75,7 @@ import com.uesteibar.zirkular.ui.drafts.rememberCommentBox
 import com.uesteibar.zirkular.ui.editor.EditorBar
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.SavedCaret
+import com.uesteibar.zirkular.ui.editor.readPicked
 import com.uesteibar.zirkular.ui.editor.upload
 import com.uesteibar.zirkular.replica.pauseOffered
 import com.uesteibar.zirkular.ui.components.ZkAction
@@ -298,6 +298,17 @@ fun IssueScreen(
             onUploaded = { if (forComment) commentBox.held = commentBox.held + it.id },
         )
     }
+    // The comment bar's paperclip: the files wait in the box, and the comment owns them once sent.
+    val commentFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.forEach { uri ->
+            commentBox.attach(
+                scope,
+                read = { readPicked(context, uri) },
+                send = { writes.uploadFile(key, it.name, it.type, it.bytes) },
+                onRefused = { toasts.show(it) },
+            )
+        }
+    }
     val pictures = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val target = pictureFor
         if (uri != null && target != null) pictureInto(target, uri)
@@ -480,19 +491,24 @@ fun IssueScreen(
                             onPicture = { pictureInto(commentEditor, it) },
                             reply = commentBox.reply,
                             onClearReply = { commentBox.reply = null },
+                            files = commentBox.attachedFiles,
+                            attaching = commentBox.attaching,
+                            onRemoveFile = { file ->
+                                commentBox.detach(file.id)
+                                // A send the server took but never confirmed leaves a chip for a file its comment owns.
+                                if (r.files[file.id]?.commentId == null) actions.discardFiles(listOf(file.id))
+                            },
+                            canSend = commentBox.canSend,
                             canWrite = ctx.canWrite,
-                            onAttach = { picker.launch("*/*") },
+                            onAttach = { commentFiles.launch("*/*") },
                             onSend = send@{
                                 // A second tap can land before the button has seen the bar empty.
-                                if (commentEditor.isEmpty) return@send
-                                val text = commentEditor.markdown.trim()
-                                val used = referencedFileIds(text)
-                                val owned = commentBox.held.filter { it in used }
-                                val unused = commentBox.held - owned.toSet()
+                                if (!commentBox.canSend) return@send
                                 val reply = commentBox.reply
                                 val out = commentBox.sending()
+                                val unused = out.held - out.owned.toSet()
                                 kept.sendingComments[commentOwner to key] = commentBox
-                                actions.comment(key, text, reply?.commentId, reply?.authorId, owned) { refused ->
+                                actions.comment(key, out.text.trim(), reply?.commentId, reply?.authorId, out.owned) { refused ->
                                     if (refused == null) {
                                         actions.discardFiles(unused)
                                     } else {
