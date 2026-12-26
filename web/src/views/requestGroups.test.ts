@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
-import { answerNote, answerSummary, answeredCount, askers, bundlesOf, entryFor, groupId, groupInbox, groupIssueKey, pendingRowCount, splitAnswered, waitingBanners } from './requestGroups'
+import { answerNote, answerSummary, answeredCount, askers, bundlesOf, entryFor, groupId, groupInbox, groupIssueKey, pendingRequestCount, splitAnswered, waitingBanners } from './requestGroups'
 
 const ME = 'me'
 const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -173,10 +173,10 @@ describe('answerNote', () => {
   })
 })
 
-describe('pendingRowCount', () => {
-  it('counts an issue group as one row, as the inbox list shows it', () => {
-    const rs = [req('a', 'ZIR-1'), req('b', 'ZIR-1'), req('c', 'ZIR-1'), req('d', 'ZIR-2'), req('e', 'ZIR-3'), req('f', 'ZIR-3'), answered('g', 'ZIR-4', 1, 2)]
-    expect(pendingRowCount(rs, ME)).toBe(3)
+describe('pendingRequestCount', () => {
+  it('counts every pending request to me, those of one issue group each', () => {
+    const rs = [req('a', 'ZIR-1'), req('b', 'ZIR-1'), req('c', 'ZIR-2'), req('d', 'ZIR-3', { to: 'someone-else' }), answered('e', 'ZIR-4', 1, 2)]
+    expect(pendingRequestCount(rs, ME)).toBe(3)
   })
 })
 

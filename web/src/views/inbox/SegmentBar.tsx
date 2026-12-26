@@ -4,14 +4,14 @@ import { useReplica } from '../../replica/store'
 import { useSession } from '../../session'
 import { segmentPath, type Segment } from '../../shell/inboxNav'
 import { useUi } from '../../ui/state'
-import { pendingRowCount } from '../requestGroups'
+import { pendingRequestCount } from '../requestGroups'
 import { unreadCount } from './rows'
 import { useInbox } from './store'
 
-/** The open decisions, one per row of their list, and my unread mentions: totals, whatever the project filter shows. */
+/** The requests waiting for me and my unread mentions: totals, whatever the project filter shows. */
 export function useInboxTotals() {
   const me = useSession((s) => s.member!.id)
-  const decisions = useReplica((s) => pendingRowCount(Object.values(s.view.requests), me))
+  const decisions = useReplica((s) => pendingRequestCount(Object.values(s.view.requests), me))
   const mentions = useInbox((s) => unreadCount(s.rows))
   return { decisions, mentions }
 }
