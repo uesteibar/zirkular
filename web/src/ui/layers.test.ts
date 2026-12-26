@@ -10,8 +10,14 @@ const press = (on: Element, key = 'Enter', shiftKey = false) => {
   on.dispatchEvent(e)
   return e
 }
-/** The observer runs as a microtask and the return one task later. */
-const settle = () => new Promise((r) => setTimeout(r, 5))
+/**
+ * The observer runs as a microtask and queues the return as a timer. Ours is queued behind both, so
+ * it fires after the return however late they run.
+ */
+const settle = async () => {
+  await Promise.resolve()
+  await new Promise((r) => setTimeout(r))
+}
 /** Opens a layer as a key press on `from` does, with the focus moved into it. */
 async function open(from: string, markup: string, focus?: string) {
   el(from).focus()

@@ -3448,6 +3448,78 @@ fn outcome_shape(result: &Result<Vec<Event>, Error>) -> String {
     }
 }
 
+/// Law 22 lets whoever just took an issue out of Waiting put it back without a
+/// note, so the same note-less move is not the same for a human and an agent.
+#[test]
+fn law_7_parity_leaves_out_the_undo_out_of_waiting() {
+    let update = |status, note: Option<&str>| CommandSpec::UpdateIssue {
+        issue: 0,
+        title: None,
+        description: None,
+        status: Some(status),
+        assignee: None,
+        epic: None,
+        due_date: None,
+        due_time: None,
+        due_tz: None,
+        complexity: None,
+        labels: None,
+        add_labels: vec![],
+        remove_labels: vec![],
+        pr_add: vec![],
+        pr_remove: vec![],
+        add_link: None,
+        remove_link: None,
+        close_sub_issues: false,
+        note: note.map(str::to_string),
+    };
+    let moved = |status| CommandSpec::MoveIssue {
+        issue: 0,
+        status: Some(status),
+        before: None,
+        after: None,
+        note: None,
+    };
+    // Ada, then the agent: each takes it out and can put it back.
+    for mover in [0, 1] {
+        for back in [update(Status::Waiting, None), moved(Status::Waiting)] {
+            let mut steps = setup()[..3].to_vec();
+            steps.push(Step {
+                actor: ActorSpec::Member(0),
+                command: CommandSpec::CreateIssue {
+                    project: 1,
+                    title: "A".into(),
+                    description: None,
+                    status: Some(Status::Waiting),
+                    note: Some("the deploy, from ops".into()),
+                    assignee: None,
+                    epic: None,
+                    due_date: None,
+                    due_time: None,
+                    due_tz: None,
+                    complexity: None,
+                    labels: vec![],
+                },
+            });
+            steps.push(Step {
+                actor: ActorSpec::Member(mover),
+                command: update(Status::Todo, None),
+            });
+            steps.push(Step {
+                actor: ActorSpec::Member(mover),
+                command: back,
+            });
+            let store = SqliteStore::open_in_memory_copy().unwrap();
+            let mut trail = Trail::default();
+            let last = steps.len() - 1;
+            for index in 0..last {
+                execute(&store, &steps, index, Reads::Commands, &mut trail);
+            }
+            assert_eq!(parity_difference(&store, &steps, last, &mut trail), None);
+        }
+    }
+}
+
 /// The step as a live human and as a live agent, each in the same state (the
 /// attempts are rolled back). `None` when they got the same result.
 /// What is in a personal project, or in one only selected agents can use,
@@ -3557,6 +3629,33 @@ fn parity_difference(
             .is_some_and(|e| e.payload["moved"] == true)
     };
     let now = clock(steps, index);
+    // Whoever last took an issue out of Waiting can put it back without a note
+    // for ten minutes (law 22). When that is one of the two, the same note-less
+    // move goes for them and not for the other.
+    let undoes_leaving_waiting = |command: &Command| {
+        let (key, status, note) = match command {
+            Command::MoveIssue {
+                key, status, note, ..
+            } => (key, *status, note),
+            Command::UpdateIssue { key, patch } => (key, patch.status, &patch.note),
+            _ => return false,
+        };
+        let without_note = note.as_deref().is_none_or(|note| note.trim().is_empty());
+        if status != Some(Status::Waiting) || !without_note {
+            return false;
+        }
+        let Some(issue) = issue(world, key).filter(|i| i.status != Status::Waiting) else {
+            return false;
+        };
+        (past.iter().rev())
+            .filter(|e| e.kind == events::ISSUE_UPDATED && e.issue == Some(issue.id()))
+            .find(|e| !e.payload["status"].is_null())
+            .is_some_and(|e| {
+                e.payload["status"]["from"] == json!(Status::Waiting)
+                    && now - e.at <= RESTORE_WINDOW_MS
+                    && (e.actor == human.id || e.actor == agent.id)
+            })
+    };
     let mut shapes = vec![];
     for who in [human, agent] {
         let actor = Actor::Member(who.id.clone());
@@ -3568,6 +3667,7 @@ fn parity_difference(
             || about_a_holder
             || about_the_assignee
             || undoes_a_move(&command)
+            || undoes_leaving_waiting(&command)
             || in_a_closed_project(world, past, &command)
         {
             return None;
