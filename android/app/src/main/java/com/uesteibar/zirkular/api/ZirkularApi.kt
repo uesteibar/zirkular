@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.api
 
 import com.uesteibar.zirkular.connect.PLATFORM
 import com.uesteibar.zirkular.replica.MoveBody
+import com.uesteibar.zirkular.replica.OFFLINE_WRITE_REASON
 import com.uesteibar.zirkular.replica.Snapshot
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -601,6 +602,9 @@ class ZirkularApi(
         if (answer.isSuccessful) return answer.text
         val error = runCatching { ZkJson.decodeFromString(ErrorBody.serializer(), answer.text).error }.getOrNull()
         if (signedIn != null && answer.code == 401) onUnauthorized(signedIn)
+        if (isGatewayAnswer(answer.code, error)) {
+            throw UnreachableException(if (request.method == "GET") SERVER_UNREACHABLE else OFFLINE_WRITE_REASON, cause = null)
+        }
         throw ApiException(answer.code, error?.code.orEmpty(), error?.message?.ifBlank { null } ?: "The server answered ${answer.code}.")
     }
 

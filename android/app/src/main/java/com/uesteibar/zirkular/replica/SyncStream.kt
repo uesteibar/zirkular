@@ -3,7 +3,9 @@ package com.uesteibar.zirkular.replica
 import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.ErrorBody
+import com.uesteibar.zirkular.api.SERVER_UNREACHABLE
 import com.uesteibar.zirkular.api.UnreachableException
+import com.uesteibar.zirkular.api.isGatewayAnswer
 import com.uesteibar.zirkular.api.ZkJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -81,6 +83,7 @@ class OkHttpSyncStream(
                 val text = runCatching { res.body.string() }.getOrDefault("")
                 val error = runCatching { ZkJson.decodeFromString(ErrorBody.serializer(), text).error }.getOrNull()
                 if (res.code == 401) onUnauthorized(credentials)
+                if (isGatewayAnswer(res.code, error)) throw UnreachableException(SERVER_UNREACHABLE, cause = null)
                 throw ApiException(
                     res.code,
                     error?.code.orEmpty(),

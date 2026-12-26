@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.api
 
+import com.uesteibar.zirkular.replica.OFFLINE_WRITE_REASON
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -49,6 +50,32 @@ class ZirkularApiTest {
         server.enqueue(MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build())
 
     private fun sentJson() = server.takeRequest().let { it to Json.parseToJsonElement(it.body!!.utf8()).jsonObject }
+
+    @Test
+    fun `a gateway that answers for a server that is away reads as offline`() = runTest {
+        val creds = Credentials(base, "zkd_secret")
+        for (code in listOf(502, 503, 504)) {
+            reply(code, "<html><body>Bad gateway</body></html>")
+            val write = runCatching { api.createLabel(creds, "acme") }.exceptionOrNull()
+            assertEquals("$code", OFFLINE_WRITE_REASON, (write as UnreachableException).message)
+
+            reply(code)
+            val read = runCatching { api.issueDetail(creds, "ACME-1") }.exceptionOrNull()
+            assertEquals("$code", SERVER_UNREACHABLE, (read as UnreachableException).message)
+        }
+    }
+
+    @Test
+    fun `an answer the server worded itself, or another empty one, stays a refusal`() = runTest {
+        val creds = Credentials(base, "zkd_secret")
+        reply(503, """{"error":{"code":"unavailable","message":"push is off"}}""")
+        val worded = runCatching { api.createLabel(creds, "acme") }.exceptionOrNull()
+        assertEquals("push is off", (worded as ApiException).message)
+
+        reply(500)
+        val empty = runCatching { api.createLabel(creds, "acme") }.exceptionOrNull()
+        assertEquals(500, (empty as ApiException).status)
+    }
 
     @Test
     fun `pairing sends the code and this device, without a token, and returns the session`() = runTest {
