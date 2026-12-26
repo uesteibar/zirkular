@@ -58,7 +58,7 @@ calls about the account itself (`Credentials.account`): the server answers 404 t
   says one may have changed. A request just answered on this phone is left out at once: the server counts it until
   the time for Undo is over.
 - **Indicator:** a dot on the menu button says that another workspace has something new. How much is in the menu, on
-  that workspace's row.
+  that workspace's row. The same dot stands for the steps of *Get started*; the button's name says which, or both.
 - **Settings:** owners rename a workspace, change its address, change roles, remove members and delete it. The
   server's refusals are shown as it words them. The project menu has *Transfer to workspace…* for an owner of two or more.
 - **Undoing a delete:** the server can restore a workspace for ten minutes. The one that opens next has the Undo, and so
@@ -66,6 +66,13 @@ calls about the account itself (`Credentials.account`): the server answers 404 t
   session holds which one it was (`StoredSession.restorable`), so signing out forgets it.
 - **App icon:** a long press lists up to three workspaces, the open one first and then by last use, and *New issue*:
   launchers show four rows (`shortcuts/`).
+
+## Get started
+
+The web's card (`web/src/shell/getStarted.ts`) on the phone: the same three steps and rules (`ui/shell/GetStartedRules.kt`,
+tested with the web's cases), as a group at the top of the pill's menu. While it shows, the menu button has a dot.
+*Hide these steps* and the finished state are kept on the phone, per server, member and workspace. The connect sheet
+offers the next step once the agent is in, and every list that sets an assignee ends with *Connect an agent…*.
 
 ## Pulse
 
