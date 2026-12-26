@@ -24,13 +24,13 @@ jobs:
         include:
           - parts: lint
             cache: lint
-          - parts: test
+          - parts: test pre-reset
             cache: test
           - parts: laws-1
             cache: test
           - parts: laws-2
             cache: test
-          - parts: web zk-wait zk-auto pre-reset preview backup rollback ship verify warm-worktree
+          - parts: web zk-wait zk-auto preview backup rollback ship verify warm-worktree
     steps:
       - uses: actions/checkout@v4
       - if: matrix.cache
