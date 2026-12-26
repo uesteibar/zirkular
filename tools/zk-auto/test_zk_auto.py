@@ -1305,10 +1305,77 @@ class ArchiveTests(ZkAutoCase):
         self.assertFalse(self.archived("sess-5"), "a notifying background process is live")
         (self.home / "processes.json").write_text("[]")
         (self.state_dir / "ZIR-5").mkdir(parents=True)
-        (self.state_dir / "ZIR-5" / "pending.json").write_text("[]")
         self.once()
-        self.assertFalse(self.archived("sess-5"), "a wake is pending")
-        (self.state_dir / "ZIR-5" / "pending.json").unlink()
+        self.assertTrue(self.archived("sess-5"))
+
+    def pending(self, mention=False):
+        """Write ZIR-5's pending.json as the feed pass does."""
+        entry = {"seq": 1, "line": "Alex edited the description"}
+        if mention:
+            entry = {"seq": 1, "line": "Alex mentioned you in comment c_1", "mention": True, "by": "Alex",
+                     "workspace": FIRST}
+        path = self.state_dir / "ZIR-5" / "pending.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps([entry]))
+        return path
+
+    def limit_wait(self, seconds):
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.state_dir / "limit.json").write_text(json.dumps({"until": time.time() + seconds, "attempt": 1}))
+
+    def test_events_nothing_can_deliver_are_dropped_when_the_session_is_archived(self):
+        self.seed_session("sess-5", "ZIR-5", cwd=self.folder)
+        path = self.pending()
+        run = self.once()
+        self.assertTrue(self.archived("sess-5"))
+        self.assertFalse(path.exists())
+        self.assertIn(f"{FIRST}/ZIR-5: issue is Done; dropped 1 event(s) nothing can deliver", run.stdout)
+
+    def test_dead_events_stay_while_the_session_is_not_archived(self):
+        self.seed_session("sess-5", "ZIR-5", cwd=self.folder)
+        path = self.pending()
+        self.live_run("ZIR-5")
+        self.once()
+        self.assertFalse(self.archived("sess-5"))
+        self.assertTrue(path.exists())
+
+    def test_status_lists_dead_events_as_archivable_and_keeps_them(self):
+        self.seed_session("sess-5", "ZIR-5", cwd=self.folder)
+        path = self.pending()
+        before = path.read_text()
+        status = self.zk("status", "--profile", PROFILE)
+        self.assertRegex(status.stdout, rf"would archive +{FIRST}/ZIR-5")
+        self.assertEqual(path.read_text(), before)
+        self.assertFalse(self.archived("sess-5"))
+
+    def test_a_mention_on_a_done_issue_is_answered_before_the_session_is_archived(self):
+        self.seed_session("sess-5", "ZIR-5", cwd=self.folder)
+        path = self.pending(mention=True)
+        self.limit_wait(3600)  # nothing answers now
+        self.once()
+        self.assertFalse(self.archived("sess-5"))
+        self.assertTrue(path.exists())
+        self.limit_wait(-1)
+        run = self.once()
+        self.assertFalse(self.archived("sess-5"), "the turn that answers was only just started")
+        self.assertIn("mentioned you", self.wait_chats(1)[0]["prompt"])
+        self.assertTrue(wait_for(lambda: run_ended(run.pids[0])))
+        self.once()
+        self.assertTrue(self.archived("sess-5"))
+
+    def test_events_on_a_done_issue_that_is_still_claimed_wake_it_before_it_is_archived(self):
+        self.board.add_issue("ZIR-5", status="done", claim=self.claim("ZIR-5"))
+        self.seed_session("sess-5", "ZIR-5", cwd=self.folder)
+        path = self.pending()
+        self.limit_wait(3600)
+        self.once()
+        self.assertFalse(self.archived("sess-5"))
+        self.assertTrue(path.exists())
+        self.limit_wait(-1)
+        run = self.once()
+        self.assertFalse(self.archived("sess-5"), "the turn that was woken was only just started")
+        self.assertIn("edited the description", self.wait_chats(1)[0]["prompt"])
+        self.assertTrue(wait_for(lambda: run_ended(run.pids[0])))
         self.once()
         self.assertTrue(self.archived("sess-5"))
 
