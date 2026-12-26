@@ -47,6 +47,7 @@ part backup deploy/test_backup.sh
 part rollback deploy/test_rollback.sh
 part ship deploy/test_ship.sh
 part publish deploy/test_publish.sh
+part install deploy/test_install.sh
 part verify deploy/test_verify.sh
 part warm-worktree tools/test_warm_worktree.sh
 
