@@ -67,6 +67,15 @@ class SyncStreamTest {
     }
 
     @Test
+    fun aGatewayInFrontOfAServerThatIsAwayIsUnreachable() = runBlocking {
+        server.enqueue(MockResponse.Builder().code(502).build())
+
+        val failed = runCatching { stream.follow(creds, after = 0).toList() }.exceptionOrNull()
+
+        assertTrue("$failed", failed is UnreachableException)
+    }
+
+    @Test
     fun unauthorizedCallsHandlerAndThrows401() = runBlocking {
         server.enqueue(
             MockResponse.Builder()
