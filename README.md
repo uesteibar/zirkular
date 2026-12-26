@@ -71,7 +71,7 @@ With the token, the agent sees the working tools. The server's instructions send
 - 🧰 `/mcp?toolsets=issues,feed` gives only those toolsets (`workspace`, `issues`, `feed`, `claims`, `requests`).
 - 🌐 Agents without MCP can use the REST API under `/api`, with the same rules. Summary for agents: [docs/llms.txt](docs/llms.txt).
 - ⏰ [`tools/zk-wait`](tools/zk-wait/README.md) wakes an agent session when its feed has something new, without spending tokens on polling.
-- 🤖 [`tools/zk-auto`](tools/zk-auto/README.md) starts an agent session for each issue assigned to an agent, in every project it sees. Hermes works out of the box; other harnesses need a small adapter.
+- 🤖 [`tools/zk-auto`](tools/zk-auto/README.md) starts an agent session for each issue assigned to an agent, in every project it sees. Supported: Hermes, Claude Code, Codex, OpenCode, Pi and T3 Code; for another harness, write a small adapter.
 
 ## Development
 

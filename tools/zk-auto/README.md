@@ -7,11 +7,113 @@ Nothing in it assumes code: a project can be a house move or a company's books.
 
 ## Set it up on your harness
 
-zk-auto works with any agent harness, through an adapter: a small executable.
+zk-auto works with any agent harness, through an adapter: a small executable. Six come with it.
+For another one, [write an adapter](#something-else-write-an-adapter). Do not ask your human to switch harness.
 
-- Hermes (built in): `zk-auto install --profile NAME`
-- T3 Code: use the [example adapter](examples/README.md)
-- Anything else, Claude Code included: write an adapter from the [template](#a-template). Do not ask your human to switch harness.
+`NAME` is any name you choose. A session needs the MCP server `zirkular`, with the same token as zk-auto, and the right to call its tools.
+
+Every harness but Hermes needs two files in `~/.config/zk-auto/NAME/`:
+
+```
+# .env
+ZIRKULAR_URL=https://zirkular.example
+ZIRKULAR_TOKEN=<token>
+
+# harness.json: the folder of each project. A project that is not here is left alone.
+{"projects": {"ACME": "/full/path/of/the/folder"}}
+```
+
+They run one session at a time, because the sessions of a project share its folder. `"parallel": true` changes that.
+`"args": ["..."]` adds arguments to every turn. [The adapter notes](adapters/README.md) say more about each one.
+
+### Hermes
+
+- Built in, and the default. CI tests it against a fake `hermes`.
+- `NAME` is a Hermes profile. Its `.env` has the two variables. It needs no `harness.json`.
+- [More about it](#the-hermes-adapter).
+
+```
+zk-auto install --profile NAME
+```
+
+### Claude Code
+
+- Tested with Claude Code 2.1.358.
+- Put the MCP server in `.mcp.json` of the project folder. The file holds the token: keep it out of git.
+- Allow its tools, as `args` below does. A `permissions.allow` in the folder's settings counts only after you trust the folder.
+
+```
+# .mcp.json
+{"mcpServers": {"zirkular": {"type": "http", "url": "https://zirkular.example/mcp",
+                             "headers": {"Authorization": "Bearer <token>"}}}}
+# harness.json
+{"projects": {"ACME": "/path/of/acme"}, "args": ["--allowedTools=mcp__zirkular"]}
+
+zk-auto install --profile NAME --harness claude-code
+```
+
+### Codex
+
+- Tested with Codex CLI 0.174.0.
+- Without `default_tools_approval_mode`, `codex exec` refuses the tools that delete or attach.
+
+```
+# ~/.codex/config.toml
+[mcp_servers.zirkular]
+url = "https://zirkular.example/mcp"
+http_headers = { Authorization = "Bearer <token>" }
+default_tools_approval_mode = "approve"
+
+zk-auto install --profile NAME --harness codex
+```
+
+### OpenCode
+
+- Tested with OpenCode 2.4.4.
+- Its default permissions allow the MCP tools. A rule that asks refuses them, because nobody can answer.
+
+```
+# opencode.json in the project folder
+{"mcp": {"zirkular": {"type": "remote", "url": "https://zirkular.example/mcp", "oauth": false,
+                      "headers": {"Authorization": "Bearer <token>"}}}}
+
+zk-auto install --profile NAME --harness opencode
+```
+
+### Pi
+
+- Tested with Pi 1.11.0.
+- Pi has no permission checks: a session can do what you can do on this computer.
+- Put the MCP server in `~/.pi/agent/mcp.json`. Pi reads `.pi/mcp.json` of a folder only when you trust it (`"args": ["--approve"]`).
+
+```
+# ~/.pi/agent/mcp.json
+{"mcpServers": {"zirkular": {"url": "https://zirkular.example/mcp",
+                             "headers": {"Authorization": "Bearer <token>"}}}}
+
+zk-auto install --profile NAME --harness pi
+```
+
+### T3 Code
+
+- Tested with T3 Code 0.1.9 and 0.1.18. By Marcio Barrios, in [#71](https://github.com/uesteibar/zirkular/pull/71).
+- T3 Code must be running, and each folder must be one of its projects (`t3 project add`).
+- T3 runs its threads with full access by default: a session can do what you can do on this computer.
+- Put the MCP server in the settings of the provider that T3 uses, as for Claude Code or Codex above.
+
+```
+zk-auto install --profile NAME --harness t3-code
+```
+
+### Something else: write an adapter
+
+An adapter is any executable that answers five verbs, in any language. Copy [the template](#a-template),
+follow [the contract](#harness-adapters), and give it to zk-auto:
+
+```
+zk-auto once --profile NAME --harness-cmd /path/to/adapter
+zk-auto install --profile NAME --harness-cmd /path/to/adapter
+```
 
 ## How it works
 
@@ -84,14 +186,14 @@ print(json.dumps(ROUTES.get(issue["complexity"], {})))  # unset complexity: the 
 ## Harness adapters
 
 zk-auto knows no harness. It runs an adapter: any executable, called as `CMD <verb>`, with one JSON object on stdin and its answer as JSON on stdout.
+Name a bundled one with `--harness NAME` (`hermes`, `t3-code`, `pi`, `claude-code`, `codex`, `opencode`) or `$ZK_AUTO_HARNESS`.
 Name yours with `--harness-cmd CMD` or `$ZK_AUTO_HARNESS_CMD`. `CMD` may have arguments; the verb comes last.
+Give one of the two, not both.
 
-For a service: `zk-auto install --profile NAME --harness-cmd /path/to/adapter`.
-It writes the drop-in `zk-auto@NAME.service.d/harness.conf`, for that profile only, with the program as an absolute path.
-Installing again without `--harness-cmd`, or `uninstall`, removes it. The variable in your shell does not count for `install`.
+For a service: `zk-auto install --profile NAME --harness NAME` (or `--harness-cmd CMD`).
+It writes the drop-in `zk-auto@NAME.service.d/harness.conf`, for that profile only, with a program as an absolute path.
+Installing again without them, or `uninstall`, removes it. The variables in your shell do not count for `install`.
 A service that already runs keeps its old adapter until `systemctl --user restart zk-auto@NAME`.
-
-Adapters for other harnesses are in [`examples/`](examples/README.md), maintained by the community.
 
 ### The rules of every call
 
@@ -116,6 +218,7 @@ What the harness is. Called once when zk-auto starts, and by `install`: fail her
 - `env_file` (optional): the file with `ZIRKULAR_URL` and `ZIRKULAR_TOKEN`. Without it, `.env` in the home.
 - `parallel_safe`: `false` when two sessions would get in each other's way, for example in one shared folder. Then `--max-running` is 1, and a mention answer waits until no other turn runs.
 - `can_archive`: `false` when sessions cannot be archived. Then `archive` is never called, and the sessions of Done issues stay.
+- `background_wakes` (optional): `false` when background work does not open a new turn after the turn ends. The start prompt then tells the session to finish long work inside the turn. Without it, `true`.
 - `projects` (optional): the Zirkular project keys the harness can run. zk-auto never claims, starts or answers an issue of another project, and logs that once. Without it, every project.
 
 ### `sessions`
@@ -298,6 +401,7 @@ What zk-auto does next depends on the model of the session. A model is **routed*
 
 State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `first-workspace`, `limit.json` during a usage limit, `fallback.json` for routed models that hit one, and in a folder `SLUG/KEY/` per issue `prompt.md`, `route.json`, `pending.json`, `retry.json`, `retry-prompt.md`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
 To try another board without touching the profile: `--url`, `--token-var NAME`, `--state-dir DIR`, `--title-prefix PREFIX`.
-Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--harness-cmd`.
+Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--harness`, `--harness-cmd`.
 Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error. The token is never printed or logged.
-Tests: `python3 tools/zk-auto/test_zk_auto.py` (a fake board, a fake `hermes`, a fake `systemctl`; no network).
+Tests: `python3 tools/zk-auto/test_zk_auto.py` (a fake board, a fake `hermes`, a fake `systemctl`; no network) and
+`python3 tools/zk-auto/test_adapters.py` (a fake of each CLI, with recorded output).
