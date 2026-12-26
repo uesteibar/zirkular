@@ -73,6 +73,26 @@ class ListsBehaviorTest {
     )
 
     @Test
+    fun anIssueIsBlockedOnlyWhileABlockerInTheReplicaIsNotDoneOrCanceled() {
+        val blocked = issue("ZIR-1")
+        val open = issue("ZIR-2")
+        val done = issue("ZIR-3", status = IssueStatus.Done)
+        val canceled = issue("ZIR-4", status = IssueStatus.Canceled)
+        fun marked(vararg blockers: String): Boolean {
+            val replica = sampleReplica(blocked, open, done, canceled)
+                .copy(links = blockers.map { IssueLink(from = it, to = blocked.key, kind = LinkKind.BLOCKS) })
+            return blocked.key in IssueMarksIndex.build(replica, ada.id).hasOpenBlockers
+        }
+
+        assertTrue(marked("ZIR-2"))
+        assertTrue(marked("ZIR-3", "ZIR-2"))
+        assertFalse(marked("ZIR-3"))
+        assertFalse(marked("ZIR-4"))
+        assertFalse(marked("ZIR-99"))
+        assertFalse(marked())
+    }
+
+    @Test
     fun withoutSubIssuesDropsIssuesWithAParentLinkEvenWhenAFilterSelectsThem() {
         val parent = issue("ZIR-1")
         val sub = issue("ZIR-2", assigneeId = ada.id)

@@ -239,6 +239,7 @@ fun IssueRowItem(
     val hasActiveClaim = activeClaim(issue, nowMs) != null
     val isPaused = !issue.pausedBy.isNullOrEmpty()
     val waiting = marks.waitingByIssue[issue.key]
+    val isBlocked = issue.key in marks.hasOpenBlockers
     val parentTitle = marks.parentTitleByChild[issue.key]
     val project = if (showProjectIcon) view.projects[issue.projectId] else null
 
@@ -370,6 +371,9 @@ fun IssueRowItem(
             }
             if (waiting != null) {
                 WaitingMark(waiting, view.members[waiting.who]?.short, compact = true)
+            }
+            if (isBlocked) {
+                ZkIcon(ZkIcons.Ban, tint = c.t3, size = 14.dp, contentDescription = "Blocked")
             }
             if (showAssignee) {
                 IssueAvatarWithClaim(
