@@ -76,7 +76,7 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .gs-step.done{color:var(--t4);cursor:default}
 .gs-step.done i{background:var(--ink);box-shadow:none;color:#fff}
 .gs-step i .i{width:9px;height:9px;stroke-width:4}
-.gs-step i.pop{animation:gs-tick .32s var(--ease)}
+.gs-step i.gs-new{animation:gs-tick .32s var(--ease)}
 @keyframes gs-tick{from{opacity:0;transform:scale(.7)}}
 .gs-rail{display:none}
 .app.rail .gs-card{display:none}
