@@ -50,6 +50,60 @@ A channel file is at `https://github.com/uesteibar/zirkular/releases/download/se
 
 To release, tag a commit of `main` that CI passed, and push the tag: `git tag server-v1.2.3 <commit> && git push origin server-v1.2.3`. The workflow (`server-release.yml`) refuses a tag of another shape, a commit that is not on `main` and one without a green CI run (a commit that only changes what CI skips is judged by the one before it). It makes the GitHub Release `server-v1.2.3` with both binaries and `SHA256SUMS`. No release of the server is "Latest": that belongs to the Mac app, whose updater reads `releases/latest`.
 
+### A server from the binary
+
+This is for a server installed from a published build. The scripts of `deploy/` above are another thing: they build and ship from a checkout.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/uesteibar/zirkular/main/install.sh | sh
+~/.local/bin/zirkular init
+~/.local/bin/zirkular user create --email you@acme.test --name "Your Name"
+```
+
+[`install.sh`](../install.sh) takes `--channel main` and `--dir <folder>` (after `sh -s --`), checks the download's `sha256`, and installs the binary only. To run it as a user service, copy this to `~/.config/systemd/user/zirkular.service`:
+
+```ini
+[Unit]
+Description=Zirkular
+After=network-online.target
+
+[Service]
+# Local settings such as ZIRKULAR_PUBLIC_URL, one NAME=value per line.
+EnvironmentFile=-%h/.config/zirkular/zirkular.env
+ExecStart=%h/.local/bin/zirkular serve --port 7780
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload && systemctl --user enable --now zirkular
+loginctl enable-linger    # keep it running after you sign out
+```
+
+### Updating
+
+```
+$ zirkular update
+✓ Updated 0.2.0 → 0.3.0
+  release channel · healthy on port 7780
+```
+
+Nothing updates itself. `zirkular update` is run by hand, by the user who owns the binary:
+
+- It takes the channel its binary came from. `--channel main` or `--channel release` switches; a build from source has none, so it needs one of the two. A switch to a channel whose newest build is older is refused: that binary may not know the database's schema.
+- `zirkular update --check` only says whether there is a newer build (`--json` for scripts).
+- It downloads over HTTPS from GitHub, checks both checksums and runs the new binary once before it replaces the old one, which stays beside it as `zirkular.prev`.
+- It restarts every systemd unit, user or system, whose main process is a `zirkular serve` of this binary, and waits for `/api/health` to answer with the new build. A server with no unit is left running: restart it by hand.
+- A system unit needs `sudo zirkular update`, with the binary's full path when `sudo` does not find it.
+- In the container image it changes nothing: use `docker compose pull && docker compose up -d`.
+
+**Rollback.** The old binary goes back and the units restart again, with exit 1, when a unit stops or restarts itself, when its server answers but is not healthy after 30 s, or when it is still not listening after 10 minutes. The long limit is for a big database, which is copied and migrated before the server listens. An update that is interrupted (Ctrl-C, a lost SSH session) while it waits does not roll back.
+
+**After a failed update** the old version runs, and the message names the unit's log. A later `zirkular update` tries the newest build again. The new build may have migrated the database first: the old one ignores the newer schema and runs. To undo that migration too, stop the server and put back the copy made before it ([Data](#data)). After an interrupted update, `mv zirkular.prev zirkular` beside the binary and restart the unit.
+
 ### Docker
 
 [`compose.yaml`](../compose.yaml) is the example to copy. The data is in the volume at `/data`, the server runs as user 65532, and the port is published on `127.0.0.1` only: put your own HTTPS route in front and set `ZIRKULAR_PUBLIC_URL` to its address. The image starts with `serve --init`, so an empty volume gets a new database; without `--init`, `serve` refuses a missing one. Make the first account with `docker compose exec zirkular zirkular user create --email you@acme.test --name "Your Name"` and type the password. The image sets `ZIRKULAR_CONTAINER=1`.
