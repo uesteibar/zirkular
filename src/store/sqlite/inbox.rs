@@ -150,6 +150,7 @@ mod tests {
             .run(
                 &Actor::Member(by.into()),
                 Command::CreateComment {
+                    idempotency_key: None,
                     attachments: vec![],
                     reply_to: reply_to.map(str::to_string),
                     issue_key: team.issue.clone(),
@@ -369,6 +370,7 @@ mod tests {
         team.run(
             &Actor::Member(team.bo.clone()),
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: other.clone(),

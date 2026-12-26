@@ -103,6 +103,7 @@ pub(super) fn create_recurrence(
         from_issue: source.map(|issue| issue.key),
     };
     Ok(Decision {
+        repeat: None,
         events: vec![who.event(now, events::RECURRENCE_CREATED, &payload)?],
         effects: vec![],
     })
@@ -256,6 +257,7 @@ pub(super) fn update_recurrence(
         return Ok(Decision::default());
     }
     Ok(Decision {
+        repeat: None,
         events: vec![who.event(now, events::RECURRENCE_UPDATED, &update)?],
         effects: vec![],
     })
@@ -316,6 +318,7 @@ pub(super) fn delete_recurrence(
 ) -> Result<Decision> {
     let recurrence = find_recurrence(tx, id)?;
     Ok(Decision {
+        repeat: None,
         events: vec![who.event(now, events::RECURRENCE_DELETED, &recurrence)?],
         effects: vec![],
     })
@@ -354,6 +357,7 @@ pub(super) fn restore_recurrence(
         recurrence.maker_id = who.id.clone();
     }
     Ok(Decision {
+        repeat: None,
         events: vec![who.event(now, events::RECURRENCE_RESTORED, &recurrence)?],
         effects: vec![],
     })
@@ -411,6 +415,7 @@ pub(super) fn create_copy(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
         payload: serde_json::to_value(&payload)?,
     };
     Ok(Decision {
+        repeat: None,
         events: vec![event],
         effects: vec![],
     })

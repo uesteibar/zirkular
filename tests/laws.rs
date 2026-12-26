@@ -1456,6 +1456,7 @@ impl CommandSpec {
                     .map(|n| format!("@{{{}}}", member(*n)))
                     .collect();
                 Command::CreateComment {
+                    idempotency_key: None,
                     attachments: attachments
                         .iter()
                         .map(|n| {
@@ -4999,6 +5000,7 @@ impl Town {
                     body = format!("{body} @{{{}}}", id_of(about));
                 }
                 let command = Command::CreateComment {
+                    idempotency_key: None,
                     issue_key,
                     body,
                     attachments: vec![],
@@ -5581,4 +5583,129 @@ fn law_34_a_transfer_past_a_personal_project_with_an_issue_is_refused() {
     assert_eq!(town.projects[EVES].key, "EVE");
     assert_eq!(town.projects[WANTED].home, ATTIC_HOME);
     replays(&town);
+}
+
+// ---- Law 40: a comment sent with a key is posted once ----
+
+#[derive(Debug, Clone, Copy)]
+struct Send {
+    writer: usize,
+    issue: usize,
+    /// `None` and the blank one are a send without a key.
+    key: Option<&'static str>,
+    text: &'static str,
+    /// Whether it answers the first comment of its issue.
+    reply: bool,
+}
+
+#[derive(Debug, Clone)]
+enum SendOp {
+    Send(Send),
+    Replay,
+}
+
+fn send_op() -> impl Strategy<Value = SendOp> {
+    let send = (
+        0..3usize,
+        0..2usize,
+        prop::sample::select(vec![None, Some(" "), Some("k-1"), Some("k-2")]),
+        prop::sample::select(vec!["Acme", "Acme ", "Acme two"]),
+        any::<bool>(),
+    )
+        .prop_map(|(writer, issue, key, text, reply)| {
+            SendOp::Send(Send {
+                writer,
+                issue,
+                key,
+                text,
+                reply,
+            })
+        });
+    prop_oneof![8 => send, 1 => Just(SendOp::Replay)]
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Law 40. A writer's send with a key they used on that issue writes
+    /// nothing: the same content gets the first comment's event again, other
+    /// content is refused.
+    #[test]
+    fn law_40_a_comment_sent_with_a_key_is_posted_once(
+        ops in prop::collection::vec(send_op(), 1..30),
+    ) {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let apply = |actor: &Actor, command: Command| {
+            store.transact(&mut |tx| apply_to_in(tx, actor, None, &command, CLOCK_START))
+        };
+        for (name, kind) in [("Ada", Kind::Human), ("Bea", Kind::Human), ("Bot", Kind::Agent)] {
+            apply(&Actor::System, join(name, kind)).unwrap();
+        }
+        apply(&Actor::System, Command::CreateProject {
+            key: "ZIR".into(),
+            name: "Zirkular".into(),
+        }).unwrap();
+        let world = store.snapshot().unwrap();
+        let writers: Vec<Actor> =
+            world.members.iter().map(|m| Actor::Member(m.id.clone())).collect();
+        let project = &world.projects.iter().find(|p| p.key == "ZIR").unwrap().id;
+        let comment = |issue: &str, key: Option<&str>, body: &str, reply_to: Option<String>| {
+            Command::CreateComment {
+                issue_key: issue.into(),
+                body: body.into(),
+                attachments: vec![],
+                reply_to,
+                idempotency_key: key.map(String::from),
+            }
+        };
+        let issues: Vec<(String, String)> = ["One", "Two"]
+            .into_iter()
+            .map(|title| {
+                let draft = IssueDraft { project_id: project.clone(), title: title.into(), ..IssueDraft::default() };
+                let made = apply(&writers[0], Command::CreateIssue(draft)).unwrap();
+                let key = made[0].issue_key.clone().unwrap();
+                let first = apply(&writers[0], comment(&key, None, "first", None)).unwrap();
+                (key, first[0].payload["id"].as_str().unwrap().to_string())
+            })
+            .collect();
+
+        // What each writer's key on an issue stands for.
+        let mut taken: BTreeMap<(usize, usize, &str), (String, bool, Event)> = BTreeMap::new();
+        for op in ops {
+            let SendOp::Send(send) = op else {
+                let live = state(&store);
+                store.rebuild_projections().unwrap();
+                prop_assert_eq!(state(&store), live);
+                continue;
+            };
+            let (issue, first) = &issues[send.issue];
+            let reply_to = send.reply.then(|| first.clone());
+            let key = send.key.filter(|k| !k.trim().is_empty());
+            let before = state(&store);
+            let result = apply(&writers[send.writer], comment(issue, send.key, send.text, reply_to));
+            let used = key.and_then(|k| taken.get(&(send.writer, send.issue, k)));
+            match used {
+                Some((text, reply, event)) if (text.as_str(), *reply) == (send.text.trim(), send.reply) => {
+                    let again = result.unwrap();
+                    prop_assert_eq!((again.len(), again[0].seq, &again[0].payload), (1, event.seq, &event.payload));
+                    prop_assert_eq!(state(&store), before);
+                }
+                Some((_, _, event)) => {
+                    let refused = result.unwrap_err();
+                    prop_assert_eq!(refused.status(), 422);
+                    prop_assert!(refused.message().contains(event.payload["id"].as_str().unwrap()));
+                    prop_assert_eq!(state(&store), before);
+                }
+                None => {
+                    let written = result.unwrap();
+                    prop_assert_eq!(written.len(), 1);
+                    prop_assert_eq!(log(&store).len(), before.0.len() + 1);
+                    if let Some(k) = key {
+                        let content = (send.text.trim().to_string(), send.reply, written[0].clone());
+                        taken.insert((send.writer, send.issue, k), content);
+                    }
+                }
+            }
+        }
+    }
 }

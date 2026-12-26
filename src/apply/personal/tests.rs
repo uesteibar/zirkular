@@ -204,6 +204,7 @@ fn someone_outside_gets_not_found_for_everything_in_a_personal_project() {
             },
         },
         Command::CreateComment {
+            idempotency_key: None,
             attachments: vec![],
             reply_to: None,
             issue_key: key.clone(),
@@ -240,6 +241,7 @@ fn an_outsider_gets_the_same_error_for_a_hidden_issue_as_for_a_missing_one() {
     let (_, key) = ana_secret(&team);
     let bo = Actor::Member(team.bo.clone());
     let comment = |key: &str| Command::CreateComment {
+        idempotency_key: None,
         attachments: vec![],
         reply_to: None,
         issue_key: key.into(),
@@ -307,6 +309,7 @@ fn an_invited_agent_works_in_the_project_and_others_stay_out() {
     team.run(
         &team.agent(),
         Command::CreateComment {
+            idempotency_key: None,
             attachments: vec![],
             reply_to: None,
             issue_key: key.clone(),
@@ -320,6 +323,7 @@ fn an_invited_agent_works_in_the_project_and_others_stay_out() {
         team.refused(
             &scout,
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: key,
@@ -407,6 +411,7 @@ fn removing_an_agent_unassigns_and_releases_what_it_held_and_hides_the_project()
         team.refused(
             &team.agent(),
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: key,
@@ -427,6 +432,7 @@ fn a_mention_of_someone_who_cannot_see_the_issue_notifies_nobody() {
         .run(
             &team.human(),
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: key,
@@ -537,6 +543,7 @@ fn access(project_id: &str, access: AgentAccess, agents: &[&str]) -> Command {
 
 fn comment(key: &str) -> Command {
     Command::CreateComment {
+        idempotency_key: None,
         attachments: vec![],
         reply_to: None,
         issue_key: key.into(),
@@ -770,6 +777,7 @@ fn only_agents_that_can_use_a_project_are_assigned_asked_or_mentioned_in_it() {
         .run(
             &team.human(),
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: team.issue.clone(),
@@ -884,6 +892,7 @@ fn no_event_of_a_personal_project_reaches_anyone_outside_it() {
     team.run(
         &team.human(),
         Command::CreateComment {
+            idempotency_key: None,
             attachments: vec![],
             reply_to: None,
             issue_key: key.clone(),
@@ -959,6 +968,7 @@ fn closing_a_project_after_the_fact_hides_its_past_from_the_agents_left_out_and_
     team.run(
         &Actor::Member(team.bo.clone()),
         Command::CreateComment {
+            idempotency_key: None,
             attachments: vec![],
             reply_to: None,
             issue_key: team.issue.clone(),

@@ -686,6 +686,7 @@ mod tests {
         assert_eq!(account.revoked_at, None);
         // In no workspace now, they are told that and not whether the key exists.
         let comment = Command::CreateComment {
+            idempotency_key: None,
             issue_key: team.issue.clone(),
             body: "hi".into(),
             attachments: vec![],

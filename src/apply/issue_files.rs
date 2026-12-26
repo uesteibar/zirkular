@@ -252,6 +252,7 @@ mod tests {
 
     fn comment(key: &str, ids: &[&str]) -> Command {
         Command::CreateComment {
+            idempotency_key: None,
             issue_key: key.into(),
             body: "see the file".into(),
             attachments: ids.iter().map(|s| s.to_string()).collect(),

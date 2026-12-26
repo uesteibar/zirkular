@@ -662,6 +662,7 @@ mod tests {
         team.run(
             &team.agent(),
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: team.issue.clone(),

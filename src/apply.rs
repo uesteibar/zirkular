@@ -46,6 +46,9 @@ use crate::refusal;
 use crate::store::{Store, Tx};
 use crate::workspace;
 
+/// For MCP, which refuses a bad key before it can be a header.
+pub(crate) use tracker::idempotency_key;
+
 /// Check `command` and commit its events with their projections, or nothing.
 pub fn apply(store: &dyn Store, actor: &Actor, command: Command) -> Result<Vec<Event>> {
     apply_to(store, actor, None, command)
@@ -78,6 +81,10 @@ pub fn apply_to_in(
 ) -> Result<Vec<Event>> {
     let who = Who::resolve(tx, actor)?.within(workspace)?;
     let decision = decide(tx, &who, command, now)?;
+
+    if let Some(first) = decision.repeat {
+        return Ok(vec![first]);
+    }
 
     let mut written = Vec::with_capacity(decision.events.len());
     for new_event in decision.events {
@@ -132,6 +139,9 @@ struct Decision {
     events: Vec<NewEvent>,
     /// Stored next to the log, never in it, after the events.
     effects: Vec<Effect>,
+    /// An event already in the log that answers a repeated command, which
+    /// writes nothing (law 40).
+    repeat: Option<Event>,
 }
 
 /// The actor, checked against the current members.
@@ -504,6 +514,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             body,
             attachments,
             reply_to,
+            idempotency_key,
         } => tracker::create_comment(
             tx,
             who,
@@ -512,6 +523,7 @@ fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Re
             body,
             attachments,
             reply_to.as_deref(),
+            idempotency_key.as_deref(),
         ),
         Command::AddAttachment {
             issue_key,
@@ -593,6 +605,7 @@ fn human_account(
         connected_by: None,
     };
     let decision = Decision {
+        repeat: None,
         events: vec![who.event(now, events::MEMBER_JOINED, &member)?],
         effects: vec![Effect::Credential {
             member_id: member.id.clone(),

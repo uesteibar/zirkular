@@ -489,6 +489,7 @@ mod tests {
         t.run(
             &t.agent(),
             Command::CreateComment {
+                idempotency_key: None,
                 issue_key: key.into(),
                 body: body.into(),
                 attachments: vec![],

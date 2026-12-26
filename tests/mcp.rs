@@ -168,6 +168,35 @@ impl Server {
         (status, json)
     }
 
+    /// A REST POST with an `Idempotency-Key`.
+    async fn send_with_key(
+        &self,
+        credential: &Credential,
+        path: &str,
+        key: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let Credential::Bearer(token) = credential else {
+            panic!("an agent's token")
+        };
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(header::HOST, "zirkular.test")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("Idempotency-Key", key.as_bytes())
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = router_with(self.state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
     /// One JSON-RPC request to `/mcp`; the `result` (or the whole error).
     async fn rpc(&self, credential: &Credential, method: &str, params: Value) -> Value {
         self.rpc_at("/mcp", credential, method, params).await
@@ -1942,6 +1971,102 @@ async fn a_reply_over_mcp_or_rest_shows_in_get_issue_and_a_bad_reply_to_teaches(
             .unwrap()
             .contains("comments[].id"));
     }
+}
+
+/// A comment sent with a key, then sent again because no answer came.
+#[tokio::test]
+async fn a_comment_sent_again_with_its_key_is_answered_with_the_first_over_mcp_and_rest() {
+    let server = Server::new();
+    let forge = server.agent("Forge");
+    let spark = server.agent("Spark");
+    let project = server.project(&forge, "ZIR").await;
+    let mut keys = vec![];
+    for title in ["One", "Two"] {
+        let args = json!({"project": project, "title": title});
+        let made = server.ok(&forge, "create_issue", args).await;
+        keys.push(made["issue"]["key"].as_str().unwrap().to_string());
+    }
+    let (key, other) = (keys[0].clone(), keys[1].clone());
+    let path = format!("/api/issues/{key}/comments");
+    let upload = json!({"key": key, "name": "acme.txt", "data": "YWNtZQ=="});
+    let file = server.ok(&forge, "upload_file", upload).await["file"]["id"].clone();
+    let first_of =
+        json!({"key": key, "body": "Acme", "attachments": [file], "idempotency_key": "k-1"});
+
+    let first = server.ok(&forge, "add_comment", first_of.clone()).await;
+    let again = server.ok(&forge, "add_comment", first_of).await;
+    assert_eq!(again["comment"], first["comment"]);
+    let body = json!({"body": "Acme", "attachments": [file]});
+    let (status, by_rest) = server.send_with_key(&forge, &path, "k-1", body).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(by_rest["comment"]["id"], first["comment"]["id"]);
+    assert_eq!(by_rest["events"][0]["kind"], "comment.created");
+    assert_eq!(by_rest["events"][0]["payload"]["idempotency_key"], "k-1");
+
+    let (status, refused) = server
+        .send_with_key(&forge, &path, "k-1", json!({"body": "Acme two"}))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(first["comment"]["id"].as_str().unwrap()),
+        "{message}"
+    );
+    assert!(message.contains("new key"), "{message}");
+
+    // Another writer, another issue, another key and no key each post.
+    let plain = json!({"body": "Acme"});
+    server
+        .send_with_key(&spark, &path, "k-1", plain.clone())
+        .await;
+    let elsewhere = format!("/api/issues/{other}/comments");
+    server
+        .send_with_key(&forge, &elsewhere, "k-1", plain.clone())
+        .await;
+    server
+        .send_with_key(&forge, &path, "k-2", plain.clone())
+        .await;
+    for blank in ["", "  "] {
+        server
+            .send_with_key(&forge, &path, blank, plain.clone())
+            .await;
+        let args = json!({"key": key, "body": "Acme", "idempotency_key": blank});
+        server.ok(&forge, "add_comment", args).await;
+    }
+    let comments = |key: &str| {
+        let args = json!({"key": key});
+        let (server, forge) = (&server, &forge);
+        async move {
+            server.ok(forge, "get_issue", args).await["comments"]
+                .as_array()
+                .unwrap()
+                .len()
+        }
+    };
+    assert_eq!((comments(&key).await, comments(&other).await), (7, 1));
+
+    for bad in [
+        "two words".to_string(),
+        "clé".to_string(),
+        "k".repeat(201),
+        "a\nb".to_string(),
+    ] {
+        let args = json!({"key": key, "body": "Acme", "idempotency_key": bad});
+        let tool = server.tool(&forge, "add_comment", args).await;
+        assert_eq!((tool.is_error, tool.code()), (true, "invalid"), "{bad:?}");
+        assert!(tool.json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("UUID"));
+    }
+    let (status, _) = server
+        .send_with_key(&forge, &path, &"k".repeat(201), plain.clone())
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = server
+        .send_with_key(&forge, &path, &"k".repeat(200), plain)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
 }
 
 #[tokio::test]
