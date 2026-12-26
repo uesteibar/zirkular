@@ -7,7 +7,7 @@ use axum::body::Bytes;
 use axum::extract::{
     FromRequest, FromRequestParts, MatchedPath, OptionalFromRequest, Request as AnyRequest, State,
 };
-use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
+use axum::http::header::{AUTHORIZATION, COOKIE, HOST, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -598,6 +598,23 @@ fn session_secret(headers: &HeaderMap) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(name, _)| *name == SESSION_COOKIE)
         .map(|(_, value)| value.to_string())
+}
+
+/// Where people and agents reach this server, like `https://host`: from the
+/// environment, or else from the request.
+pub(crate) fn public_base(headers: &HeaderMap) -> String {
+    if let Ok(url) = std::env::var(crate::api::PUBLIC_URL_ENV) {
+        return url.trim_end_matches('/').to_string();
+    }
+    let host = headers
+        .get(HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("localhost");
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("http");
+    format!("{scheme}://{host}")
 }
 
 /// Whether the browser reached us over HTTPS: the proxy says so, or the

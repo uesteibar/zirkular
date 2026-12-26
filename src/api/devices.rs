@@ -8,12 +8,11 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::agents::public_base;
 use super::{not_found, Body};
 use crate::access::{self, SignedInDevice};
 use crate::error::{Error, Result};
 use crate::model::{Actor, Device, Kind, Platform};
-use crate::server::{blocking, json_body, AppState, Caller};
+use crate::server::{blocking, json_body, public_base, AppState, Caller};
 
 /// What the phone app opens when it scans the code.
 const PAIR_URL: &str = "zirkular://pair";

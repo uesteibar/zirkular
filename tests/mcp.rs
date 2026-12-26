@@ -459,6 +459,11 @@ async fn a_caller_without_credentials_sees_only_how_to_connect() {
     let (tools, instructions) = catalogue(&server, "/mcp", &Credential::None).await;
     assert_eq!(names(&tools), [CONNECT_TOOL]);
     assert!(instructions.contains("`connect_agent`"), "{instructions}");
+    // Where the human gets the code, at the address this request came to.
+    assert!(
+        instructions.contains(" http://zirkular.test/connect "),
+        "{instructions}"
+    );
     let all: Vec<&str> = MEMBER_TOOLS.iter().map(|(name, _)| *name).collect();
     assert!(mentioned(&instructions, &all).is_empty(), "{instructions}");
 
