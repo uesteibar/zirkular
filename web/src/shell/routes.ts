@@ -97,9 +97,9 @@ const firstSegments = (pathname: string) => pathname.split('/').filter(Boolean)
 
 /**
  * Where a path from before workspaces, or no path at all, leads: the same page in the workspace used last, or in the
- * first one. `/connect` leads to the
- * workspace used last. Null when the path already names a workspace of mine, or nothing at all. A slug can be a page's name, so
- * `/inbox` is the workspace called inbox when there is one, and `/inbox/ZIR-1` is still the old Inbox.
+ * first one. `/connect` leads to that workspace's Inbox. Null when the path already names a workspace of mine, or
+ * nothing at all. A slug can be a page's name, so `/inbox` is the workspace called inbox when there is one, and
+ * `/inbox/ZIR-1` is still the old Inbox.
  */
 export function redirectTo(pathname: string, mine: readonly string[], last: string | null): string | null {
   const home = last && mine.includes(last) ? last : mine[0]
