@@ -1,7 +1,7 @@
 import { updateRecurrence } from '../../replica/recurrenceActions'
 import { useReplica } from '../../replica/store'
 import type { Complexity } from '../../replica/types'
-import { complexityItems, epicItems, labelItems, NONE, peopleItems } from '../../shell/issueMenus'
+import { assigneeItems, complexityItems, epicItems, labelItems, NONE, pickAssignee } from '../../shell/issueMenus'
 import { Icon } from '../../ui/icons'
 import { openMenu, type MenuConfig } from '../../ui/menu'
 import { TIME_ZONES } from '../../ui/repeat'
@@ -30,10 +30,10 @@ export function recurrencePropConfig(kind: RecurrencePropKind, id: string): Menu
       return {
         ...common,
         title: 'Assignee',
-        items: peopleItems(live(), rec.project_id),
+        items: assigneeItems(live(), rec.project_id),
         selected: () => [now().template.assignee_id ?? NONE],
         placeholder: 'Assign each copy to…',
-        onPick: (v) => void updateRecurrence(id, { assignee_id: v || null }),
+        onPick: (v) => pickAssignee(v, (assignee_id) => void updateRecurrence(id, { assignee_id })),
       }
     case 'epic':
       return {
