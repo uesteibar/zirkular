@@ -44,6 +44,7 @@ export class Refused extends Error {
   body: any;
   constructor(what: string, status: number, body: any) {
     super(`${what}: ${status || "tool error"} ${JSON.stringify(body)}`);
+    this.name = "Refused";
     this.status = status;
     this.body = body;
   }
@@ -101,7 +102,7 @@ function binaryIsStale(root: string, binary: string) {
   if (target !== binary) return true;
   // A debug binary reads web/dist from the disk, and .git changes with every commit.
   const code = sources.split(/(?<!\\) /).filter((f) => !f.startsWith(join(root, "web")) && !f.startsWith(join(root, ".git")));
-  return newest(code) > builtAt(binary);
+  return newest([...code, join(root, "Cargo.toml"), join(root, "Cargo.lock")]) > builtAt(binary);
 }
 
 /** Builds the web app and the debug binary of a checkout, when their sources changed. */
@@ -168,8 +169,10 @@ async function serve(dir: string, binary: string, wanted?: number) {
   const base = `http://${HOST}:${port}`;
   for (const end = Date.now() + START_MS; ; await sleep(30)) {
     if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
-    if (child.exitCode !== null || Date.now() > end)
+    if (child.exitCode !== null || Date.now() > end) {
+      child.kill();
       throw new Error(`the server did not start (its data may be from other code: try --fresh)\n${readFileSync(log, "utf8")}`);
+    }
   }
   return { base, pid: child.pid!, home, built: builtAt(binary) };
 }
@@ -208,8 +211,7 @@ async function start(dir: string, binary: string): Promise<Env> {
 }
 
 /** origin/main on a copy of the data of `now`, made anew each time, so both show the same. */
-async function startBefore(now: Env): Promise<Env> {
-  const dir = join(SCRATCH, "before");
+async function startBefore(now: Env, dir: string): Promise<Env> {
   const old = readEnv(dir);
   if (old) await stop(old.pid, mark(old.home));
   const root = mainTree();
@@ -247,7 +249,7 @@ export async function up({ fresh = false, before = false, dir = SCRATCH } = {}):
     env = { ...env, ...(await serve(dir, binary, Number(new URL(env.base).port))) };
     writeEnv(dir, env);
   }
-  return before ? startBefore(env) : env;
+  return before ? startBefore(env, join(dir, "before")) : env;
 }
 
 /** Stops the server of `dir`, and the one of origin/main beside it. Their data stays. */
