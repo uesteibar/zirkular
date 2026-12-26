@@ -212,7 +212,12 @@ describe('the board', () => {
     host.querySelector('.palette')!.removeAttribute('role')
     const uninstall = installLayers()
     const chip = board.querySelector<HTMLElement>('#b-A-1')!
-    const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 5)))
+    // The observer runs as a microtask and queues the return as a timer: ours is queued behind both.
+    const settle = () =>
+      act(async () => {
+        await Promise.resolve()
+        await new Promise<void>((done) => setTimeout(done))
+      })
     const openAndClose = async (meanwhile: () => void) => {
       const layer = document.createElement('div')
       layer.setAttribute('role', 'menu')
