@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listHeightOnRow, popoverLeft, popoverTop } from './place'
+import { listHeightOnRow, popoverLeft, popoverTop, tableToolsPlace } from './place'
 
 const panel = { left: 250, right: 1434 }
 const window = { left: 0, right: 1440 }
@@ -60,5 +60,39 @@ describe('popoverTop', () => {
 
   it('never starts above the window', () => {
     expect(popoverTop({ top: 200, bottom: 220 }, { now: 300, most: 330, full: 390 }, 320)).toBe(8)
+  })
+})
+
+describe('tableToolsPlace', () => {
+  const view = { left: 0, right: 800, top: 0, bottom: 600 }
+  const sizes = { beside: { width: 120, height: 110 }, above: { width: 300, height: 30 } }
+  const table = { left: 40, right: 400, top: 200, bottom: 400 }
+  const cell = { left: 40, right: 100, top: 230, bottom: 260 }
+  const at = (more: Partial<Parameters<typeof tableToolsPlace>[0]>) => tableToolsPlace({ table, cell, view, ...more }, sizes)
+
+  it('puts the tools at the right of the table, level with its top', () => {
+    expect(at({})).toEqual({ across: false, left: 420, top: 200 })
+  })
+
+  it('keeps them in view beside a table that is scrolled', () => {
+    expect(at({ table: { ...table, top: -300 } }).top).toBe(8)
+    expect(at({ table: { ...table, top: 560, bottom: 900 } }).top).toBe(482)
+  })
+
+  it('puts them in a row above a table with no room at its right', () => {
+    expect(at({ table: { ...table, right: 700 } })).toEqual({ across: true, left: 40, top: 164 })
+  })
+
+  it('puts them above the table where they may not be beside it, as on a phone', () => {
+    expect(tableToolsPlace({ table, cell, view }, { ...sizes, beside: null })).toEqual({ across: true, left: 40, top: 164 })
+  })
+
+  it('keeps the row inside a narrow window', () => {
+    expect(at({ view: { ...view, right: 340 }, table: { ...table, right: 330 } }).left).toBe(32)
+  })
+
+  it('never covers the cell with the caret: a row with no room above goes under it', () => {
+    const top = { table: { ...table, right: 700, top: 10 }, cell: { ...cell, top: 10, bottom: 40 } }
+    expect(at(top).top).toBe(46)
   })
 })

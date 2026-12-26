@@ -4,8 +4,25 @@
  */
 import type { JSONContent } from '@tiptap/core'
 import { fileIdOfUrl } from '../replica/files'
-import { BULLET, EMPTY_ITEM, FENCE, HEADING, INLINE, itemBody, NUMBERED, QUOTE, RULE, SAFE_HREF, TASK, trimUrl } from '../ui/markdown'
-import { FILE_NODE, ISSUE_NODE, MENTION_NODE } from './nodeNames'
+import {
+  type Budget,
+  BULLET,
+  EMPTY_ITEM,
+  FENCE,
+  HEADING,
+  INLINE,
+  itemBody,
+  MAX_CELLS,
+  NUMBERED,
+  QUOTE,
+  RULE,
+  SAFE_HREF,
+  tableAt,
+  type TableLines,
+  TASK,
+  trimUrl,
+} from '../ui/markdown'
+import { CELL_NODE, FILE_NODE, HEADER_CELL_NODE, ISSUE_NODE, MENTION_NODE, TABLE_HEAD_NODE, TABLE_NODE, TABLE_ROW_NODE } from './nodeNames'
 
 export type ReadOptions = {
   /** Whether a key like ZIR-12 names an issue: only those become mentions. Everything counts by default. */
@@ -13,7 +30,8 @@ export type ReadOptions = {
 }
 
 type Mark = NonNullable<JSONContent['marks']>[number]
-type Inside = { marks: Mark[]; inLink: boolean; knownIssue: (key: string) => boolean }
+/** `nested`: in a list item, where a table is text. It still spends the `budget`, as it does in the reader. */
+type Inside = { marks: Mark[]; inLink: boolean; knownIssue: (key: string) => boolean; budget: Budget; nested: boolean }
 
 const LINE_BREAK = /\r\n?|\n/
 const NUMBER = /\d+/
@@ -77,7 +95,7 @@ const lines = (src: string[], inside: Inside): JSONContent[] =>
 function item(input: string[], at: number, own: string, inside: Inside): { content: JSONContent[]; end: number } {
   const children = own === EMPTY_ITEM ? [] : inline(own, inside)
   const { body, end } = itemBody(input, at)
-  const nested = body.length ? blocks(body, inside) : []
+  const nested = body.length ? blocks(body, { ...inside, nested: true }) : []
   // A line of text right under the marker's line goes on with the item's own text.
   if (body[0] && nested[0]?.type === 'paragraph') children.push({ type: 'hardBreak' }, ...(nested.shift()!.content ?? []))
   return { content: [paragraph(joined(children)), ...nested], end }
@@ -91,6 +109,19 @@ function quote(body: string[], inside: Inside): JSONContent {
     else parts[parts.length - 1]!.push(line)
   })
   return { type: 'blockquote', content: parts.map((part) => paragraph(lines(part, inside))) }
+}
+
+function table({ align, rows }: TableLines, inside: Inside): JSONContent {
+  return {
+    type: TABLE_NODE,
+    content: rows.map((row, k) => ({
+      type: k ? TABLE_ROW_NODE : TABLE_HEAD_NODE,
+      content: row.map((cell, column) => {
+        const content = inline(cell, inside)
+        return { type: k ? CELL_NODE : HEADER_CELL_NODE, attrs: { align: align[column] }, ...(content.length ? { content } : {}) }
+      }),
+    })),
+  }
 }
 
 function blocks(input: string[], inside: Inside): JSONContent[] {
@@ -167,13 +198,28 @@ function blocks(input: string[], inside: Inside): JSONContent[] {
       out.push(quote(body, inside))
       continue
     }
-    para.push(line)
+    const found = tableAt(input, k, inside.budget)
+    if (found?.lines && !inside.nested) {
+      flush()
+      out.push(table(found.lines, inside))
+      k = found.end
+      continue
+    }
+    // A table that stays text is taken whole, so no later line of it starts a list or a smaller table.
+    if (found) while (k < found.end) para.push(input[k++]!)
+    para.push(input[k]!)
   }
   flush()
   return out
 }
 
-export function readMarkdown(src: string, { knownIssue = () => true }: ReadOptions = {}): JSONContent {
-  const content = blocks(src.split(LINE_BREAK), { marks: [], inLink: false, knownIssue })
+const everyKey = () => true
+const outside = ({ knownIssue = everyKey }: ReadOptions): Inside => ({ marks: [], inLink: false, knownIssue, budget: { cells: MAX_CELLS }, nested: false })
+
+/** One line of text with no blocks in it, as a cell holds. */
+export const readLine = (src: string, options: ReadOptions = {}): JSONContent[] => inline(src, outside(options))
+
+export function readMarkdown(src: string, options: ReadOptions = {}): JSONContent {
+  const content = blocks(src.split(LINE_BREAK), outside(options))
   return { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] }
 }

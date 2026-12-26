@@ -50,3 +50,25 @@ export function listHeightOnRow(rowBottoms: number[], max: number, bottomPad: nu
   const fit = rowBottoms.filter((b) => b + bottomPad <= max)
   return fit.length ? fit[fit.length - 1]! + bottomPad : undefined
 }
+
+type Box = Span & { top: number; bottom: number }
+type Size = { width: number; height: number }
+
+/** The room between a table and the tools at its right. */
+const TABLE_TOOLS_GAP_PX = 20
+
+/**
+ * The tools of the table the caret is in: a column at its right, level with its top, or a row above it when `view` has
+ * no room there or `beside` is null. A row that would cover the caret's cell goes under the cell.
+ */
+export function tableToolsPlace({ table, cell, view }: { table: Box; cell: Box; view: Box }, { beside, above }: { beside: Size | null; above: Size }) {
+  const within = (at: number, from: number, to: number) => Math.max(from + POPOVER_EDGE_PX, Math.min(at, to - POPOVER_EDGE_PX))
+  const left = table.right + TABLE_TOOLS_GAP_PX
+  if (beside && left + beside.width + POPOVER_EDGE_PX <= view.right) return { across: false, left, top: within(table.top, view.top, view.bottom - beside.height) }
+  const over = within(table.top - POPOVER_GAP_PX - above.height, view.top, view.bottom - above.height)
+  return {
+    across: true,
+    left: within(table.left, view.left, view.right - above.width),
+    top: over + above.height <= cell.top ? over : cell.bottom + POPOVER_GAP_PX,
+  }
+}

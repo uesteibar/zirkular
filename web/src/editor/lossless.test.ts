@@ -81,7 +81,7 @@ const AS_TYPED: [string, string][] = [
 ]
 
 describe('text the reader draws as typed is written back as typed, in a block that was edited too', () => {
-  it.each(AS_TYPED.filter(([name]) => !['a plus list', 'underscored emphasis', 'a setext heading', 'indented code', 'a letter step under a number'].includes(name)))(
+  it.each(AS_TYPED.filter(([name]) => !['a table', 'a plus list', 'underscored emphasis', 'a setext heading', 'indented code', 'a letter step under a number'].includes(name)))(
     'keeps %s',
     (_, md) => {
       checked(readMarkdown(md))
@@ -437,14 +437,6 @@ describe('empty things reload as what they were', () => {
 
   it.each(['>', '> ', '- a\n  >', '```', '- ', '1. ', '- [ ] ', '# ', '', '\n\n'])('makes a valid document of %j', (md) => {
     checked(readMarkdown(md))
-  })
-})
-
-describe('pasted Markdown', () => {
-  it('keeps the text of a table', () => {
-    const table = '| a | b |\n| - | - |\n| 1 | 2 |'
-    const paste = (state: EditorState) => state.tr.replaceWith(at(state, 'x') + 1, at(state, 'x') + 1, readMarkdown(table).content![0]!.content!.map((n) => state.schema.nodeFromJSON(n)))
-    expect(edited('x', paste)).toBe(`x${table}`)
   })
 })
 

@@ -13,6 +13,7 @@ import { linkClicks, openLink } from './linkClicks'
 import { isBareUrl } from './links'
 import { inlineOnly } from './paste'
 import { readMarkdown } from './readMarkdown'
+import { inCell, textPlace } from './tableEditing'
 import { closeTriggerMenu, trackTriggers } from './triggerMenu'
 
 /** `@{id}` shows the same chip as everywhere else. */
@@ -136,6 +137,8 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
         }
         const text = event.clipboardData?.getData('text/plain')
         if (!text?.trim() || event.clipboardData?.getData('text/html') || view.state.selection.$from.parent.type.spec.code) return false
+        // A cell takes it on one line.
+        if (inCell(view.state.selection.$from)) return false
         if (isBareUrl(text) && !view.state.selection.empty) return false
         const ed = editorRef.current
         if (!ed) return false
@@ -147,7 +150,7 @@ export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, 
         if (!files.length || !editorRef.current) return false
         event.preventDefault()
         const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
-        uploadInto(editorRef.current, files, latest.current.uploader!, at)
+        uploadInto(editorRef.current, files, latest.current.uploader!, at === undefined ? at : textPlace(view.state.doc, at))
         return true
       },
       handleClick: (_view, _pos, event) => {

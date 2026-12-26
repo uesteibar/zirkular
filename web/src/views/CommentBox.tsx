@@ -2,6 +2,7 @@ import { EditorContent } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
 import { altOf, takeOutFiles } from '../editor/fileUploads'
 import { COMMENT_PLACEHOLDER } from '../editor/placeholder'
+import { TableTools } from '../editor/TableTools'
 import { markdownOf, prependMarkdown, setMarkdown, useRichEditor } from '../editor/useRichEditor'
 import { cancelUpload, discardHeld, holdFile, releaseFiles, uploadFile, useUploads } from '../replica/fileActions'
 import { fileHref, formatSize } from '../replica/files'
@@ -199,6 +200,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
           <Icon name="paperclip" />
         </button>
         <EditorContent editor={editor} className="ed-comment composer-text" />
+        <TableTools editor={editor} />
         <SendButton disabled={empty || going.length > 0} onSend={send} />
       </div>
     </div>

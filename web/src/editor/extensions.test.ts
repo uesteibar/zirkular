@@ -199,6 +199,7 @@ describe('inlineOnly', () => {
     ['a list', '- one\n- two'],
     ['a heading', '## Scope'],
     ['a code block', '```\nlet a\n```'],
+    ['a table', '| a |\n| - |'],
   ])('leaves %s to be pasted as blocks', (_name, md) => {
     expect(inlineOnly(readMarkdown(md))).toBeNull()
   })

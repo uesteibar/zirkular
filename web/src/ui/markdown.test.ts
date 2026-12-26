@@ -347,7 +347,7 @@ describe('parseMarkdown tables', () => {
   })
 
   it('leaves text with pipes and no delimiter row, or one of another size, as text', () => {
-    for (const src of ['a | b\nc | d', '| a | b |\n|---|', '| a |\n|---|---|', '| a | b |\n| x | --- |', 'a\n---|---']) {
+    for (const src of ['a | b\nc | d', '| a | b |\n|---|', '| a |\n|---|---|', '| a | b |\n| x | --- |', 'a\n---|---', '|\n|']) {
       expect(parseMarkdown(src).map((b) => b.t)).not.toContain('table')
     }
   })

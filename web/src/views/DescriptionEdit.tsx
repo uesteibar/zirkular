@@ -1,6 +1,7 @@
 import { EditorContent, type Editor } from '@tiptap/react'
 import { useCallback, useEffect, useRef } from 'react'
 import { stopEditing, useEditing, type CaretAt } from '../editor/editing'
+import { TableTools } from '../editor/TableTools'
 import { markdownOf, setMarkdown, useRichEditor } from '../editor/useRichEditor'
 import type { FileUploader } from '../editor/fileUploads'
 import type { TextField } from '../editor/textField'
@@ -71,6 +72,7 @@ function DescriptionField({ field, uploader }: { field: TextField; uploader?: Fi
   return (
     <>
       <EditorContent editor={editor} className="desc ed-desc" />
+      <TableTools editor={editor} />
       <Clash field={field} />
     </>
   )

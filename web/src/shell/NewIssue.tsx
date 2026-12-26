@@ -1,6 +1,7 @@
 import { EditorContent } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
+import { TableTools } from '../editor/TableTools'
 import { markdownOf, setMarkdown, useRichEditor } from '../editor/useRichEditor'
 import { assignablePeople } from '../replica/agentAccess'
 import { personalProject, projectsPersonalFirst } from '../replica/personal'
@@ -387,6 +388,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
           autoComplete="off"
         />
         <EditorContent editor={editor} id="ni-desc" className="desc ed-desc" />
+        <TableTools editor={editor} />
         <NewIssueFiles scope={scope} />
         <GoneFiles names={kept.gone} />
         <div className="modal-chips">
