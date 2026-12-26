@@ -61,7 +61,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
     placeholder: COMMENT_PLACEHOLDER,
     onChange: (md) => {
       bodyNow.current = md
-      setEmpty(!md && !chips(heldNow.current).length)
+      setEmpty(!md)
       write()
     },
     onSubmit: () => send(),
@@ -92,7 +92,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
       releaseFiles([...ids])
       changeHeld(heldNow.current.filter((h) => !ids.has(h.file.id)))
       takeOutFiles(editor, ids)
-      setEmpty(!bodyNow.current && !chips(heldNow.current).length)
+      setEmpty(!bodyNow.current)
       setGone(named.map((f) => f.name))
       write()
     }
@@ -104,7 +104,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
       if (!now.body) setMarkdown(editor, all.body)
       else if (all.body !== now.body) prependMarkdown(editor, back.body)
       bodyNow.current = markdownOf(editor)
-      setEmpty(!bodyNow.current && !chips(all.files).length)
+      setEmpty(!bodyNow.current)
       if (all.reply && !replyNow.current) {
         quietReply.current = all.reply.id
         replyNow.current = all.reply
@@ -134,7 +134,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
   const send = () => {
     if (!editor || going.length) return
     const body = markdownOf(editor)
-    if (!body && !shown.length) return
+    if (!body) return
     // A picture still in the text goes with the comment; one taken out of the text is not wanted any more.
     const kept = held.filter((h) => !h.inline || body.includes(fileHref(h.file)))
     const dropped = held.filter((h) => !kept.includes(h))
@@ -159,7 +159,6 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
   const take = (id: string) => {
     discardHeld([id])
     changeHeld(heldNow.current.filter((x) => x.file.id !== id))
-    setEmpty(!bodyNow.current && !chips(heldNow.current).length)
     write()
   }
 
@@ -200,7 +199,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
           <Icon name="paperclip" />
         </button>
         <EditorContent editor={editor} className="ed-comment composer-text" />
-        <SendButton disabled={(empty && !shown.length) || going.length > 0} onSend={send} />
+        <SendButton disabled={empty || going.length > 0} onSend={send} />
       </div>
     </div>
   )
