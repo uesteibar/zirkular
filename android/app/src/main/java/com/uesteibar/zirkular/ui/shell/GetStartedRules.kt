@@ -57,6 +57,13 @@ fun showsGetStarted(steps: List<GetStartedStep>, mark: GetStartedMark?, caughtUp
 fun finishesGetStarted(steps: List<GetStartedStep>, mark: GetStartedMark?, caughtUp: Boolean): Boolean =
     caughtUp && mark == null && nextStep(steps) == null
 
+/** The steps the menu offers now, or null for no group. [marks] is null until it is read from this phone. */
+fun shownSteps(view: Replica, caughtUp: Boolean, person: Person, marks: Map<String, GetStartedMark>?, key: String): List<GetStartedStep>? {
+    if (marks == null) return null
+    val steps = getStartedSteps(view, person)
+    return steps.takeIf { showsGetStarted(it, marks[key], caughtUp) }
+}
+
 /** A shared project before a personal one, then the first of [agents] that can use it. */
 fun firstIssuePicks(r: Replica, agents: List<Member>): IssuePicks? {
     val projects = sharedProjects(r) + sortedProjects(r).filter(::isPersonal)

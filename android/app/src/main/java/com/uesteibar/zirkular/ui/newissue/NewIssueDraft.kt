@@ -12,6 +12,7 @@ import com.uesteibar.zirkular.replica.personalProject
 import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.replica.sortedProjects
 import com.uesteibar.zirkular.ui.repeat.RepeatDraft
+import com.uesteibar.zirkular.ui.shell.IssuePicks
 import java.time.ZoneId
 
 /** The sheet offers the open statuses; canceled and done are for existing issues. */
@@ -39,6 +40,10 @@ data class NewIssueDraft(
         val keep = people == null || people.any { it.id == assignee }
         return copy(project = id, epic = null, assignee = if (keep) assignee else null)
     }
+
+    /** The agent and project an opening asks for: they win over the picks the draft had. */
+    fun withPicks(r: Replica, picks: IssuePicks?): NewIssueDraft =
+        if (picks == null) this else withProject(r, picks.project).copy(assignee = picks.assignee)
 
     fun withLabelToggled(label: String): NewIssueDraft =
         copy(labels = if (label in labels) labels - label else labels + label)

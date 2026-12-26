@@ -14,6 +14,7 @@ import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
 import com.uesteibar.zirkular.ui.newissue.PendingFile
 import com.uesteibar.zirkular.ui.newissue.keptPicks
 import com.uesteibar.zirkular.ui.newissue.sortPending
+import com.uesteibar.zirkular.ui.shell.IssuePicks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.Serializable
 
@@ -66,6 +67,8 @@ class NewIssueOpening(
     val view: Replica,
     /** What the server has confirmed: an issue still on its way is not in it. */
     val confirmed: Replica,
+    /** The agent and project this opening was asked for. */
+    val picks: IssuePicks? = null,
 )
 
 /** An issue the draft turned out to have made already; no [key] for a recurring issue. */
@@ -163,7 +166,7 @@ class NewIssueForm(
         if (was != null && (was.id in receipts || madeBy(was, opening.confirmed, opening.me) != null)) {
             finish(was.id)
         } else if (was != null) {
-            take(was, keptPicks(opening.view, was.draft, opening.start, opening.day))
+            take(was, keptPicks(opening.view, was.draft, opening.start, opening.day).withPicks(opening.view, opening.picks))
             old = true
         }
         atOpen = content()

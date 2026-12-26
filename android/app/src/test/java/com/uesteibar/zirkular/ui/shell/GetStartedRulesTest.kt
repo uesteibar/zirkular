@@ -165,4 +165,13 @@ class GetStartedRulesTest {
         assertFalse(finishesGetStarted(open, mark = null, caughtUp = true))
         assertFalse(finishesGetStarted(all, GetStartedMark.Hidden, caughtUp = true))
     }
+
+    @Test
+    fun `no group shows until the mark is read from the phone`() {
+        val r = replica(projects = listOf(personal("p")))
+        assertNull(shownSteps(r, caughtUp = true, invited, marks = null, key = "here"))
+        assertEquals(getStartedSteps(r, invited), shownSteps(r, caughtUp = true, invited, emptyMap(), "here"))
+        assertNull(shownSteps(r, caughtUp = true, invited, mapOf("here" to GetStartedMark.Hidden), "here"))
+        assertNull(shownSteps(r, caughtUp = false, invited, emptyMap(), "here"))
+    }
 }
