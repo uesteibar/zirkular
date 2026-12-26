@@ -428,6 +428,7 @@ function SubMenu({
           lastGroup = x.group ?? lastGroup
           return (
             <div key={x.id}>
+              {x.divided && <div className="menu-sep" role="separator" />}
               {head}
               <MenuRow
                 item={x}

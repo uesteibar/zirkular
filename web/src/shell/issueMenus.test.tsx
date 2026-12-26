@@ -4,6 +4,7 @@ import { useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type LogEvent, type Member } from '../replica/types'
 import { useSession } from '../session'
 import { closeMenu, useMenu } from '../ui/menu'
+import { useUi } from '../ui/state'
 import { issueMenuConfig, openIssueMenu } from './issueMenus'
 
 const ev = (seq: number, kind: string, payload: object, issue_key: string | null = null): LogEvent => ({ seq, at: seq, actor: 'u1', kind, issue_key, payload })
@@ -35,6 +36,31 @@ describe('a property menu opened from a card', () => {
     openIssueMenu('labels', 'ZIR-1', chip)
 
     expect(useMenu.getState().menu?.anchor).toEqual(rect(180, 150, 80, 24))
+  })
+})
+
+describe('the assignee menu', () => {
+  beforeEach(() => {
+    const base = applyEvents(EMPTY_REPLICA, [
+      ev(1, 'member.joined', { id: 'u1', name: 'Ane', short: 'Ane', kind: 'human' }),
+      ev(2, 'project.created', { id: 'p1', key: 'ZIR', name: 'Zirkular' }),
+      ev(3, 'issue.created', { project_id: 'p1', number: 1, epic_id: null, title: 'First', description: '', status: 'todo', assignee_id: null, labels: [], rank: 'V' }, 'ZIR-1'),
+    ])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1', kind: 'human' } as Member })
+    useUi.setState({ connect: false })
+  })
+
+  it('ends with the way to a new agent, apart from the people, and picking it assigns nothing', () => {
+    const menu = issueMenuConfig('assignee', 'ZIR-1')!
+    const last = menu.itemsNow!().at(-1)!
+    expect(last).toMatchObject({ label: 'Connect an agent…', divided: true })
+    expect(menu.items.at(-1)!.id).toBe(last.id)
+
+    menu.onPick(last.id)
+
+    expect(useUi.getState().connect).toBe(true)
+    expect(useReplica.getState().overlays).toEqual([])
   })
 })
 

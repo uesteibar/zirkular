@@ -178,6 +178,21 @@ describe('a new issue left half written', () => {
     expect(chip('epic')).toBe('Epic')
   })
 
+  it('stays under the connect sheet its assignee menu opens', async () => {
+    useUi.setState({ connect: false })
+    await open('p2')
+    await typeTitle('Ship the draft')
+    await act(async () => void host.querySelector<HTMLButtonElement>('[data-menu="ni-assignee"]')!.click())
+    const last = useMenu.getState().menu!.items.at(-1)!
+    expect(last.label).toBe('Connect an agent…')
+    await act(async () => useMenu.getState().menu!.onPick(last.id))
+    expect(useUi.getState().connect).toBe(true)
+    expect(useUi.getState().newIssue).not.toBeNull()
+    expect(titleIn().value).toBe('Ship the draft')
+    expect(chip('assignee')).toBe('Assignee')
+    useUi.setState({ connect: false })
+  })
+
   it('takes the status of the button that opens it', async () => {
     await write()
     await close()

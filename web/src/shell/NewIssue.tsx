@@ -28,7 +28,7 @@ import { useUi, type IssuePick } from '../ui/state'
 import { recurrenceToast, showToast } from '../ui/toast'
 import { GoneFiles } from '../views/GoneFiles'
 import { endUndiscard, showsNewIssue } from '../views/unsent'
-import { complexityItems, epicItems, labelItems, NONE, peopleItems, statusItems } from './issueMenus'
+import { assigneeItems, complexityItems, epicItems, labelItems, NONE, pickAssignee, statusItems } from './issueMenus'
 import { defaultAssignee, firstDay, keptPicks, recurrenceOf, type Picks } from './newIssue'
 import { NewIssueFiles } from './NewIssueFiles'
 import { epicAt, isAt, issueAt, path, projectAt, ROUTE } from './routes'
@@ -299,10 +299,10 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
       assignee: {
         ...base,
         title: 'Assignee',
-        items: peopleItems(live(), now.current.project),
+        items: assigneeItems(live(), now.current.project),
         selected: () => [now.current.assignee ?? NONE],
         placeholder: 'Assign to…',
-        onPick: (v) => set({ assignee: v || null }),
+        onPick: (v) => pickAssignee(v, (assignee) => set({ assignee })),
       },
       project: {
         ...base,

@@ -4,6 +4,7 @@ import { lockOwner, lockReason, mayMoveTo } from '../replica/ownership'
 import { projectsPersonalFirst } from '../replica/personal'
 import { useReplica } from '../replica/store'
 import { useSession } from '../session'
+import { useUi } from '../ui/state'
 import type { Complexity, Replica } from '../replica/types'
 import { Icon, StatusIcon } from '../ui/icons'
 import { ProjectIcon } from '../ui/ProjectIcon'
@@ -33,7 +34,7 @@ export function issueStatusItems(r: Replica, key: string): MenuItem[] {
   )
 }
 
-/** The assignee list: only the people who can use the project, which in an open shared one is everyone. */
+/** Who can be assigned: only the people who can use the project, which in an open shared one is everyone. */
 export function peopleItems(r: Replica, projectId?: string): MenuItem[] {
   const only = projectId ? assignablePeople(r, projectId) : null
   const person = (kind: 'human' | 'agent', group: string) =>
@@ -43,6 +44,20 @@ export function peopleItems(r: Replica, projectId?: string): MenuItem[] {
     ...person('human', 'Humans'),
     ...person('agent', 'Agents'),
   ]
+}
+
+const CONNECT_ROW = 'connect-agent'
+
+/** The list of a menu that sets an assignee: the people, and at the end the way to a new agent. */
+export const assigneeItems = (r: Replica, projectId?: string): MenuItem[] => [
+  ...peopleItems(r, projectId),
+  { id: CONNECT_ROW, label: 'Connect an agent…', lead: <Icon name="plug" size="sm" />, divided: true },
+]
+
+/** What picking a row of such a menu does: `assign` gets the member, or null for nobody. */
+export function pickAssignee(row: string, assign: (id: string | null) => void) {
+  if (row === CONNECT_ROW) useUi.getState().setConnect(true)
+  else assign(row || null)
 }
 
 const PEOPLE_GROUP = 'People'
@@ -123,12 +138,12 @@ export function issueMenuConfig(kind: IssueMenuKind, key: string): MenuConfig | 
       return {
         ...common,
         title: 'Assignee',
-        items: peopleItems(live(), issue.project_id),
-        itemsNow: () => peopleItems(live(), issue.project_id),
+        items: assigneeItems(live(), issue.project_id),
+        itemsNow: () => assigneeItems(live(), issue.project_id),
         selected: () => [live().issues[key]?.assignee_id ?? NONE],
         placeholder: 'Assign to…',
         shortcut: 'A',
-        onPick: (v) => void updateIssue(key, { assignee_id: v || null }),
+        onPick: (v) => pickAssignee(v, (assignee_id) => void updateIssue(key, { assignee_id })),
       }
     case 'epic':
       return {
