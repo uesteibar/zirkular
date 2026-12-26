@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.inbox
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -893,69 +895,112 @@ private fun RangeControl(
     } ?: rawNumberString(hi)
     val sug = block.suggested
 
+    // The layout is settled by the widest value, not by the one being typed, so a field never moves under the finger.
+    val widestValue = listOf(rawNumberString(block.min), rawNumberString(block.max)).maxBy { it.length }
+    val suffix = block.unit?.takeUnless { it.isEmpty() || isPrefixUnit(it) }
+
     fun put(a: Double, z: Double) {
         val (nextLo, nextHi) = commitRange(a, z, block.min, block.max, step)
         onChange(nextLo, nextHi)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val room = maxWidth
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        fun widthOf(text: String, style: TextStyle) = with(density) { measurer.measure(text, style).size.width.toDp() }
+
+        // "From" is the longer label: both fields wrap their unit alike.
+        val beside = widthOf("From", Zk.type.caption) + widthOf(widestValue, Zk.type.heading) + RANGE_BOX_CHROME
+        val halfWidth = (room - widthOf("–", Zk.type.body) - 16.dp) / 2
+        val longestWord = suffix?.split(' ')?.maxOf { widthOf(it, Zk.type.secondary) }
+        val stacked = longestWord != null && beside + longestWord > halfWidth
+        val unitRoom = ((if (stacked) room else halfWidth) - beside).coerceAtLeast(RANGE_UNIT_MIN)
+
+        val from: @Composable (Modifier) -> Unit = { modifier ->
             RangeBoxField(
                 label = "From",
                 value = loText,
                 unit = block.unit,
+                unitRoom = unitRoom,
                 enabled = enabled,
                 onValueChange = { raw ->
                     loTyped = TypedText(raw, lo)
                     parseTypedNumber(raw)?.let { n -> put(n, hi) }
                 },
                 onFocusLost = { loTyped = null },
-                modifier = Modifier.weight(1f),
+                modifier = modifier,
             )
-            ZkText("–", style = Zk.type.body, color = c.t4)
+        }
+        val to: @Composable (Modifier) -> Unit = { modifier ->
             RangeBoxField(
                 label = "To",
                 value = hiText,
                 unit = block.unit,
+                unitRoom = unitRoom,
                 enabled = enabled,
                 onValueChange = { raw ->
                     hiTyped = TypedText(raw, hi)
                     parseTypedNumber(raw)?.let { n -> put(lo, n) }
                 },
                 onFocusLost = { hiTyped = null },
-                modifier = Modifier.weight(1f),
+                modifier = modifier,
             )
         }
 
-        DualSlider(
-            lo = lo,
-            hi = hi,
-            min = block.min,
-            max = block.max,
-            step = step,
-            suggested = sug,
-            enabled = enabled,
-            onRangeChange = { a, z -> put(a, z) },
-        )
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            ZkText(formatValue(block.min, block.unit), style = Zk.type.caption, color = c.t4)
-            if (sug != null) {
-                val atSug = lo == sug.first && hi == sug.second
-                ZkText(
-                    "Suggested ${formatValue(sug.first, block.unit)}–${formatValue(sug.second, block.unit)}${if (atSug) " ✓" else ""}",
-                    style = Zk.type.caption.copy(fontWeight = FontWeight.Medium),
-                    color = c.t2,
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (stacked) {
+                from(Modifier.fillMaxWidth())
+                to(Modifier.fillMaxWidth())
+            } else {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    from(Modifier.weight(1f))
+                    ZkText("–", style = Zk.type.body, color = c.t4)
+                    to(Modifier.weight(1f))
+                }
             }
-            ZkText(formatValue(block.max, block.unit), style = Zk.type.caption, color = c.t4)
-        }
-        if (sug != null && (lo != sug.first || hi != sug.second)) {
-            UnderlinedLink("Use suggested", enabled = enabled) { put(sug.first, sug.second) }
+
+            DualSlider(
+                lo = lo,
+                hi = hi,
+                min = block.min,
+                max = block.max,
+                step = step,
+                suggested = sug,
+                enabled = enabled,
+                onRangeChange = { a, z -> put(a, z) },
+            )
+
+            val least = formatValue(block.min, block.unit)
+            val most = formatValue(block.max, block.unit)
+            val advice = sug?.let { "Suggested ${formatValue(it.first, block.unit)}–${formatValue(it.second, block.unit)}" }
+            val advised = advice?.let { if (lo == sug.first && hi == sug.second) "$it ✓" else it }
+            val adviceStyle = Zk.type.caption.copy(fontWeight = FontWeight.Medium)
+            // Measured with the tick, so that reaching the suggestion does not move it.
+            val inOneLine = widthOf(least, Zk.type.caption) + widthOf(most, Zk.type.caption) +
+                (advice?.let { widthOf("$it ✓", adviceStyle) + 16.dp } ?: 0.dp) <= room
+            if (inOneLine) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    ZkText(least, style = Zk.type.caption, color = c.t4)
+                    if (advised != null) ZkText(advised, style = adviceStyle, color = c.t2)
+                    ZkText(most, style = Zk.type.caption, color = c.t4)
+                }
+            } else {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    ZkText(least, style = Zk.type.caption, color = c.t4, maxLines = 3)
+                    ZkText(most, style = Zk.type.caption, color = c.t4, maxLines = 3)
+                }
+                if (advised != null) {
+                    ZkText(advised, Modifier.fillMaxWidth(), style = adviceStyle, color = c.t2, maxLines = 6, align = TextAlign.Center)
+                }
+            }
+            if (sug != null && (lo != sug.first || hi != sug.second)) {
+                UnderlinedLink("Use suggested", enabled = enabled) { put(sug.first, sug.second) }
+            }
         }
     }
 }
@@ -965,6 +1010,7 @@ private fun RangeBoxField(
     label: String,
     value: String,
     unit: String?,
+    unitRoom: Dp,
     enabled: Boolean,
     onValueChange: (String) -> Unit,
     onFocusLost: () -> Unit,
@@ -974,11 +1020,11 @@ private fun RangeBoxField(
     val shape = RoundedCornerShape(14.dp)
     Row(
         modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(c.wash)
             .border(1.dp, c.line, shape)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -995,10 +1041,16 @@ private fun RangeBoxField(
             modifier = Modifier.weight(1f).onFocusChanged { if (!it.isFocused) onFocusLost() },
         )
         if (!unit.isNullOrEmpty() && !isPrefixUnit(unit)) {
-            ZkText(unit, style = Zk.type.secondary, color = c.t3)
+            // A long unit wraps in what the label and the number leave, so that the number is never cut.
+            ZkText(unit, Modifier.widthIn(max = unitRoom), style = Zk.type.secondary, color = c.t3, maxLines = 3, align = TextAlign.End)
         }
     }
 }
+
+/** What a range field holds besides its texts: the side padding, two gaps and the cursor. */
+private val RANGE_BOX_CHROME = 36.dp
+
+private val RANGE_UNIT_MIN = 40.dp
 
 @Composable
 private fun DualSlider(

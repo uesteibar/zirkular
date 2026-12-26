@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -166,10 +168,13 @@ fun RecommendedBadge(modifier: Modifier = Modifier) {
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        ZkText(
+        // One word, so a narrow column makes it smaller: it cannot wrap, and half a word says nothing.
+        val style = Zk.type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, color = c.onInk)
+        BasicText(
             "Recommended",
-            style = Zk.type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold),
-            color = c.onInk,
+            style = style,
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
         )
     }
 }

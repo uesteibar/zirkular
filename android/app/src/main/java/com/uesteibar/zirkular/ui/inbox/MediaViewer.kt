@@ -256,6 +256,7 @@ fun MediaViewerDialog(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                     style = Zk.type.caption,
                     color = VIEWER_MUTED,
+                    maxLines = 3,
                     align = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
@@ -456,9 +457,11 @@ private fun ViewerCompareStage(a: Pane, b: Pane, swipe: Boolean, credentials: Cr
         ) {
             ZkIcon(ZkIcons.MoveHorizontal, tint = Color(0xFF18181B), size = 18.dp)
         }
-        // Labels A / B
-        CompareOverlayTag("A", a.label, Modifier.align(Alignment.TopStart).padding(10.dp))
-        CompareOverlayTag("B", b.label, Modifier.align(Alignment.TopEnd).padding(10.dp))
+        // Labels A / B, half the width each so that long ones wrap instead of meeting.
+        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f), Alignment.TopStart) { CompareOverlayTag("A", a.label) }
+            Box(Modifier.weight(1f), Alignment.TopEnd) { CompareOverlayTag("B", b.label) }
+        }
     }
 }
 
@@ -468,9 +471,9 @@ private class LeftFractionShape(private val fraction: Float) : Shape {
 }
 
 @Composable
-private fun CompareOverlayTag(letter: String, label: String, modifier: Modifier) {
+private fun CompareOverlayTag(letter: String, label: String) {
     Row(
-        modifier
+        Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0xCC0C0C0D))
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -478,7 +481,7 @@ private fun CompareOverlayTag(letter: String, label: String, modifier: Modifier)
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         CompareBadge(letter, onDark = true)
-        ZkText(label, style = Zk.type.caption, color = Color.White)
+        ZkText(label, Modifier.weight(1f, fill = false), style = Zk.type.caption, color = Color.White, maxLines = 8)
     }
 }
 
@@ -499,9 +502,11 @@ fun CompareBadge(letter: String, onDark: Boolean = false) {
         else -> c.t1
     }
     val border = if (onDark) Color.White else c.ink
+    // The square grows with the letter's size, which follows the reader's font size.
+    val side = with(LocalDensity.current) { 18.sp.toDp() }.coerceAtLeast(18.dp)
     Box(
         Modifier
-            .size(18.dp)
+            .size(side)
             .clip(RoundedCornerShape(5.dp))
             .background(bg)
             .then(if (isB) Modifier.border(1.5.dp, border, RoundedCornerShape(5.dp)) else Modifier),
