@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 
 pub const MAX_REDIRECTS: usize = 3;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
-const USER_AGENT: &str = concat!("Zirkular/", env!("ZIRKULAR_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("Zirkular/", env!("ZIRKULAR_VERSION"));
 const SCHEMES: [&str; 2] = ["http", "https"];
 const FETCH_REFUSAL: &str = "this machine, link-local or multicast";
 const PUSH_REFUSAL: &str = "a push goes only to a public host";
@@ -140,7 +140,7 @@ async fn addresses(
 /// ring, not aws-lc: it builds without a C toolchain. Its missing
 /// post-quantum key exchange does not matter for fetching a public picture.
 #[allow(deprecated)]
-fn install_crypto() {
+pub(crate) fn install_crypto() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // Fails only when a provider is already installed, which is fine.
