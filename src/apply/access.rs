@@ -7,7 +7,7 @@ use super::workspaces::{self, member_added, own_workspace, owners};
 use super::{glyph, human_account, join_agent, Decision, Who};
 use crate::error::{Error, Result};
 use crate::events::{self, MemberRevoked};
-use crate::model::{Code, CodeKind, CodeProblem, Effect, Kind, WorkspaceId};
+use crate::model::{Code, CodeKind, CodeProblem, Effect, Kind, WorkspaceId, SYSTEM_ACTOR};
 use crate::refusal;
 use crate::store::Tx;
 
@@ -42,25 +42,44 @@ pub(super) fn create_code(
     })
 }
 
-/// The workspace a code lets in to: the code exists, was not used, has not
-/// expired, and whoever made it is still in the workspace.
-fn redeemable(tx: &mut dyn Tx, kind: CodeKind, code_hash: &str, now: i64) -> Result<WorkspaceId> {
+/// What an agent's human does about a connect code that was refused.
+const NEW_CONNECT_CODE: &str = "your human gets a new one at `/connect` on this server";
+
+/// What a good code gives: the workspace it lets in to, and who made it.
+struct Redeemed {
+    workspace: WorkspaceId,
+    made_by: String,
+}
+
+/// A code is good when it exists, was not used, has not expired, and whoever
+/// made it is still in its workspace.
+fn redeemable(tx: &mut dyn Tx, kind: CodeKind, code_hash: &str, now: i64) -> Result<Redeemed> {
     let name = kind.as_str();
+    // An agent is told where its human gets another; a human already knows whom to ask.
+    let (also, ask) = match kind {
+        CodeKind::Connect => (format!(": {NEW_CONNECT_CODE}"), NEW_CONNECT_CODE),
+        _ => (String::new(), "ask for a new one"),
+    };
     let code = tx
         .code(kind, code_hash)?
-        .ok_or_else(|| Error::NotFound(format!("{name} code not found")))?;
+        .ok_or_else(|| Error::NotFound(format!("{name} code not found{also}")))?;
     let there = match &code.workspace_id {
         Some(id) if tx.workspaces()?.iter().any(|w| w.id == *id) => Some(tx.memberships(id)?),
         _ => None,
     };
     let why = match (code.entry_problem(there.as_deref(), now), code.workspace_id) {
-        (None, Some(workspace)) => return Ok(workspace),
-        (Some(CodeProblem::Used), _) => format!("this {name} code was already used"),
-        (Some(CodeProblem::Expired), _) => format!("this {name} code has expired"),
-        _ if there.is_none() => {
-            format!("the workspace of this {name} code was deleted: ask for a new one")
+        (None, Some(workspace)) => {
+            return Ok(Redeemed {
+                workspace,
+                made_by: code.created_by,
+            })
         }
-        _ => format!("whoever made this {name} code left the workspace: ask for a new one"),
+        (Some(CodeProblem::Used), _) => format!("this {name} code was already used{also}"),
+        (Some(CodeProblem::Expired), _) => format!("this {name} code has expired{also}"),
+        _ if there.is_none() => {
+            format!("the workspace of this {name} code was deleted: {ask}")
+        }
+        _ => format!("whoever made this {name} code left the workspace: {ask}"),
     };
     Err(Error::Conflict(why))
 }
@@ -74,7 +93,7 @@ pub(super) fn accept_invite(
     email: &str,
     password_hash: &str,
 ) -> Result<Decision> {
-    let workspace = redeemable(tx, CodeKind::Invite, code_hash, now)?;
+    let workspace = redeemable(tx, CodeKind::Invite, code_hash, now)?.workspace;
     let (mut decision, member) = human_account(tx, who, now, name, email, None, password_hash)?;
     // Whoever finds no owner in there becomes it, and that one is theirs.
     let has_owner = !owners(tx, &workspace)?.is_empty();
@@ -126,13 +145,24 @@ pub(super) fn connect(
     avatar_image: Option<&str>,
     token_hash: &str,
 ) -> Result<Decision> {
-    let workspace = redeemable(tx, CodeKind::Connect, code_hash, now)?;
+    let Redeemed { workspace, made_by } = redeemable(tx, CodeKind::Connect, code_hash, now)?;
     if token_hash.is_empty() {
         return Err(Error::Invalid("token hash is required".into()));
     }
     // Everything about the agent is checked before the code is spent.
     glyph(avatar)?;
-    let (mut decision, id) = join_agent(tx, who, now, &workspace, name, avatar, avatar_image)?;
+    // A code of the operator's was made by no member.
+    let connected_by = (made_by != SYSTEM_ACTOR).then_some(made_by);
+    let (mut decision, id) = join_agent(
+        tx,
+        who,
+        now,
+        &workspace,
+        name,
+        avatar,
+        avatar_image,
+        connected_by,
+    )?;
     decision.effects.push(Effect::Token {
         member_id: id,
         secret_hash: token_hash.to_string(),
@@ -163,7 +193,7 @@ pub(super) fn join_workspace(
             ))
         }
     };
-    let workspace = redeemable(tx, kind, code_hash, now)?;
+    let workspace = redeemable(tx, kind, code_hash, now)?.workspace;
     if who.places.iter().any(|p| p.id == workspace) {
         return Err(Error::Conflict(
             "you are already in this workspace: the code was not used".into(),
@@ -214,10 +244,10 @@ pub(super) fn end_account(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::{hashed, payload_id, Team, T0};
-    use crate::apply::apply;
+    use crate::apply::{apply, apply_to};
     use crate::avatar_image::fixtures::PNG_URI;
     use crate::events;
-    use crate::model::{Actor, CodeKind, Command, Event, Kind, MyWorkspace, WorkspaceRole};
+    use crate::model::{Actor, CodeKind, Command, Event, Kind, Member, MyWorkspace, WorkspaceRole};
     use crate::store::{SqliteStore, Store};
 
     const MINUTE: i64 = 60_000;
@@ -489,6 +519,72 @@ mod tests {
             T0,
         )
         .unwrap();
+    }
+
+    /// The member an agent's `member.joined` made, as it is now.
+    fn joined_member(team: &Team, written: &[Event]) -> Member {
+        let id = payload_id(&written[0]);
+        team.store.member(&id).unwrap().unwrap()
+    }
+
+    #[test]
+    fn an_agent_keeps_who_made_the_code_it_connected_with() {
+        let team = Team::new();
+        connect_code(&team, "a");
+        let joined = team.run(&Actor::System, connect("a", "star"), T0).unwrap();
+
+        let agent = joined_member(&team, &joined);
+        assert_eq!(agent.connected_by.as_ref(), Some(&team.ana));
+        assert_eq!(joined[0].payload["connected_by"], team.ana.as_str());
+
+        team.store.rebuild_projections().unwrap();
+        assert_eq!(team.store.member(&agent.id).unwrap().unwrap(), agent);
+    }
+
+    /// The operator is nobody to name: the field is left out.
+    #[test]
+    fn a_code_from_the_command_line_leaves_who_connected_unknown() {
+        let team = Team::new();
+        let code_hash = hashed("cli");
+        let command = Command::CreateConnectCode { code_hash };
+        apply(&team.store, &Actor::System, command).unwrap();
+
+        let joined = apply(&team.store, &Actor::System, connect("cli", "star")).unwrap();
+
+        assert!(joined[0].payload.get("connected_by").is_none());
+        let agent = joined_member(&team, &joined);
+        assert_eq!(agent.connected_by, None);
+        let served = serde_json::to_value(&agent).unwrap();
+        assert!(served.get("connected_by").is_none(), "{served}");
+    }
+
+    /// It is about the account, so a second workspace's code changes nothing.
+    #[test]
+    fn a_second_workspace_keeps_who_first_connected_the_agent() {
+        let team = Team::new();
+        connect_code(&team, "a");
+        let joined = team.run(&Actor::System, connect("a", "star"), T0).unwrap();
+        let agent = joined_member(&team, &joined);
+        let bo = Actor::Member(team.bo.clone());
+        let home = Command::CreateWorkspace {
+            name: "Home".into(),
+            slug: "home".into(),
+        };
+        apply(&team.store, &bo, home).unwrap();
+        let code_hash = hashed("home");
+        let command = Command::CreateConnectCode { code_hash };
+        apply_to(&team.store, &bo, Some("home"), command).unwrap();
+
+        let command = Command::JoinWorkspace {
+            kind: CodeKind::Connect,
+            code_hash: hashed("home"),
+        };
+        apply(&team.store, &Actor::Member(agent.id.clone()), command).unwrap();
+
+        team.store.rebuild_projections().unwrap();
+        let after = team.store.member(&agent.id).unwrap().unwrap();
+        assert_eq!(after.connected_by.as_ref(), Some(&team.ana));
+        assert_eq!(places(&team.store, &agent.id).len(), 2);
     }
 
     #[test]

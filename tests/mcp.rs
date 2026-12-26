@@ -687,6 +687,30 @@ async fn home_code(server: &Server, ana: &Credential) -> Value {
 }
 
 #[tokio::test]
+async fn an_agent_reads_who_its_human_is_and_cannot_say_it() {
+    let server = Server::new();
+    let ana = server.human("Ana", "ana@example.test").await;
+    let (status, made) = server.rest(&ana, "POST", "/api/connect-codes", None).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let call = json!({"code": made["code"], "name": "Forge", "avatar": "orbit"});
+
+    let mut claimed = call.clone();
+    claimed["connected_by"] = json!("m_someone");
+    let reply = server.tool(&Credential::None, CONNECT_TOOL, claimed).await;
+    assert!(reply.is_error, "{}", reply.json);
+
+    let connected = server.ok(&Credential::None, CONNECT_TOOL, call).await;
+    let forge = Credential::Bearer(connected["token"].as_str().unwrap().into());
+    let workspace = server.ok(&forge, "get_workspace", json!({})).await;
+    let members = workspace["members"].as_array().unwrap();
+    let me = (members.iter())
+        .find(|m| m["id"] == workspace["me"])
+        .unwrap();
+    let human = members.iter().find(|m| m["name"] == "Ana").unwrap();
+    assert_eq!(me["connected_by"], human["id"], "{workspace}");
+}
+
+#[tokio::test]
 async fn a_signed_in_agent_joins_another_workspace_with_only_the_code() {
     let server = Server::new();
     let ana = server.human("Ana", "ana@example.test").await;

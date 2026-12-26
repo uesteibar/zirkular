@@ -590,6 +590,7 @@ fn human_account(
             .map(str::trim)
             .filter(|r| !r.is_empty())
             .map(str::to_string),
+        connected_by: None,
     };
     let decision = Decision {
         events: vec![who.event(now, events::MEMBER_JOINED, &member)?],
@@ -611,7 +612,9 @@ fn decide_join_agent(
 ) -> Result<Decision> {
     who.require_human()?;
     let workspace = who.place()?.id.clone();
-    join_agent(tx, who, now, &workspace, name, avatar, avatar_image).map(|(decision, _)| decision)
+    // No code, so nobody to name.
+    join_agent(tx, who, now, &workspace, name, avatar, avatar_image, None)
+        .map(|(decision, _)| decision)
 }
 
 /// A new agent joins a workspace; also returns its id. The caller has decided
@@ -624,6 +627,7 @@ fn join_agent(
     name: &str,
     avatar: &str,
     avatar_image: Option<&str>,
+    connected_by: Option<MemberId>,
 ) -> Result<(Decision, MemberId)> {
     let name = required(name, "name")?;
     let id = new_member_id();
@@ -636,6 +640,7 @@ fn join_agent(
         name,
         email: None,
         role: None,
+        connected_by,
     };
     let decision = Decision {
         events: vec![
@@ -693,6 +698,7 @@ fn decide_update_member(
         short: None,
         avatar: None,
         avatar_image: None,
+        connected_by: None,
     };
     let mut new_short = short.map(|s| required(s, "short")).transpose()?;
     if let Some(name) = name {

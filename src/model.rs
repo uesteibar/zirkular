@@ -122,6 +122,10 @@ pub struct Member {
     pub role: Option<String>,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
+    /// An agent's human: who made the connect code it first came in with.
+    /// Absent for a human, and when nobody knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connected_by: Option<MemberId>,
 }
 
 /// A project. Its `key` prefixes the keys of its issues and never changes.

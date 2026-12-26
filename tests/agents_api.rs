@@ -491,6 +491,77 @@ async fn removing_an_agent_from_the_workspace_leaves_it_nothing_there_but_keeps_
     );
 }
 
+/// The member with this id, in a list of members.
+fn found(members: &Value, id: &str) -> Value {
+    let all = members.as_array().unwrap();
+    all.iter().find(|m| m["id"] == id).unwrap().clone()
+}
+
+#[tokio::test]
+async fn who_connected_an_agent_is_served_wherever_members_are() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let (ana_id, forge_id) = (ana.id().await, forge.id().await);
+
+    for who in [&ana, &forge] {
+        let (_, members) = who.get("/api/members").await;
+        assert_eq!(found(&members, &forge_id)["connected_by"], ana_id);
+        assert!(found(&members, &ana_id).get("connected_by").is_none());
+        let (_, snapshot) = who.get("/api/snapshot").await;
+        assert_eq!(
+            found(&snapshot["members"], &forge_id)["connected_by"],
+            ana_id
+        );
+    }
+}
+
+#[tokio::test]
+async fn nobody_can_say_who_connected_an_agent() {
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let forge = ana.connect_agent("Forge").await;
+    let (ana_id, forge_id) = (ana.id().await, forge.id().await);
+    let path = format!("/api/members/{forge_id}");
+
+    for who in [&ana, &forge] {
+        let body = json!({"connected_by": forge_id});
+        let (status, _) = who.call("PATCH", &path, Some(body)).await;
+        assert!(status.is_client_error(), "{status}");
+    }
+    let (_, made) = ana.post("/api/connect-codes", json!({})).await;
+    let claim = json!({"code": made["code"], "name": "Scout", "avatar": "star",
+                       "connected_by": forge_id});
+    let (status, _) = app.post("/api/connect", claim).await;
+    assert!(status.is_client_error(), "{status}");
+
+    let (_, members) = ana.get("/api/members").await;
+    assert_eq!(found(&members, &forge_id)["connected_by"], ana_id);
+    assert_eq!(members.as_array().unwrap().len(), 2, "{members}");
+}
+
+#[tokio::test]
+async fn a_refused_connect_code_says_where_the_human_gets_a_new_one() {
+    const WHERE: &str = "your human gets a new one at `/connect` on this server";
+    let app = Client::new();
+    let ana = app.human("Ana Ruiz", "ana@example.com").await;
+    let (_, made) = ana.post("/api/connect-codes", json!({})).await;
+    let agent = json!({"code": made["code"], "name": "Forge", "avatar": "orbit"});
+    let nobody = app.with(Credential::None);
+    let (status, ok) = nobody.post("/api/connect", agent.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{ok}");
+
+    let unknown = json!({"code": "ZZZ-ZZZ", "name": "Scout", "avatar": "orbit"});
+    for body in [agent, unknown] {
+        let (_, refused) = nobody.post("/api/connect", body).await;
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains(WHERE), "{message}");
+    }
+    let join = json!({"name": "Cy Park", "email": "cy@example.com", "password": PASSWORD});
+    let (_, refused) = nobody.post("/api/invites/nope/accept", join).await;
+    assert_eq!(refused["error"]["message"], "invite code not found");
+}
+
 #[tokio::test]
 async fn members_edit_only_their_own_profile() {
     let app = Client::new();

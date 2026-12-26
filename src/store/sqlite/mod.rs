@@ -1,4 +1,5 @@
 mod agent_projects;
+mod connected_by;
 mod feed;
 mod inbox;
 mod links;
@@ -74,6 +75,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (34, include_str!("migrations/0034_due_time.sql")),
     (35, include_str!("migrations/0035_push_shown.sql")),
     (36, include_str!("migrations/0036_workspace_picture.sql")),
+    (37, include_str!("migrations/0037_connected_by.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -85,6 +87,10 @@ const AGENT_ACCESS: i64 = 13;
 /// becomes the first one.
 const WORKSPACES: i64 = 29;
 
+/// The migration that added who connected an agent: agents from before get it
+/// from their used connect code.
+const CONNECTED_BY: i64 = 37;
+
 /// The migration that made requests decisions: old rows are converted.
 const DECISIONS_VERSION: i64 = 15;
 
@@ -93,7 +99,7 @@ const DECISIONS_VERSION: i64 = 15;
 const MENTION_INDEX_VERSION: i64 = 9;
 
 const MEMBER_COLUMNS: &str =
-    "id, kind, name, short, avatar, email, role, created_at, revoked_at, avatar_image";
+    "id, kind, name, short, avatar, email, role, created_at, revoked_at, avatar_image, connected_by";
 const EVENT_COLUMNS: &str = "seq, at, actor, kind, issue_key, payload, issue_id, workspace_id";
 const DEVICE_COLUMNS: &str =
     "d.id, d.member_id, d.name, d.platform, d.created_at, d.last_used_at, d.revoked_at,
@@ -205,6 +211,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         if *version == WORKSPACES {
             workspaces::backfill(&tx, crate::now_ms())?;
         }
+        if *version == CONNECTED_BY {
+            connected_by::backfill(&tx, crate::now_ms())?;
+        }
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![version, crate::now_ms()],
@@ -227,6 +236,7 @@ fn member_from_row(r: &Row) -> rusqlite::Result<Member> {
         created_at: r.get(7)?,
         revoked_at: r.get(8)?,
         avatar_image: r.get(9)?,
+        connected_by: r.get(10)?,
     })
 }
 
