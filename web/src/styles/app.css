@@ -64,18 +64,6 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .side-sec{position:relative;white-space:nowrap;overflow:hidden;font-size:var(--fs-sm);line-height:20px;color:var(--t3);padding:16px 8px 5px;font-weight:500;display:flex;align-items:center}
 .side-foot{margin-top:auto;padding-top:10px}
 /* Get started, above the account row. The foot stays in view under a long list of projects. */
-.update-line.open{background:var(--hover)}
-.update-card:not(.pop-sheet){width:318px;padding:14px 14px 12px;transform-origin:bottom left}
-.update-title{margin:0 0 4px;font-size:14px;font-weight:600}
-.pop-sheet .update-title{display:none}
-.update-card p{margin:0 0 10px;font-size:13px;color:var(--t3)}
-.pop-sheet.update-card p{padding:0 4px}
-.update-card .codebox{padding:8px 8px 8px 12px;margin-bottom:10px;border:0;border-radius:8px;background:var(--hover)}
-.update-card .codebox .url{min-width:0;white-space:normal}
-.update-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 4px;font-size:13px}
-.update-foot a{display:inline-flex;align-items:center;gap:4px;color:var(--t2)}
-.update-foot button{margin-left:auto;padding:0;border:0;background:none;cursor:pointer;font:inherit;color:var(--t3)}
-.pop-sheet .update-foot a,.pop-sheet .update-foot button{min-height:40px}
 .side-foot:has(.gs-card){position:sticky;bottom:-8px;margin-bottom:-8px;padding-bottom:8px;background:var(--side);z-index:2}
 .gs-card{flex:none;background:#fff;border-radius:10px;box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(24,24,27,.06);padding:10px 6px 6px;margin:0 1px 8px;overflow:hidden}
 .gs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 6px 5px;white-space:nowrap}
@@ -96,6 +84,19 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 .app.rail .gs-card{display:none}
 .app.rail .gs-rail{display:flex;flex:none}
 .gs-dot{position:absolute;top:5px;left:21px;width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--side)}
+/* A newer release: the line above the account row, and its card. */
+.update-line.open{background:var(--hover)}
+.update-card:not(.pop-sheet){width:318px;padding:14px 14px 12px;transform-origin:bottom left}
+.update-title{margin:0 0 4px;font-size:14px;font-weight:600}
+.pop-sheet .update-title{display:none}
+.update-card p{margin:0 0 10px;font-size:13px;color:var(--t3)}
+.pop-sheet.update-card p{padding:0 4px}
+.update-card .codebox{padding:8px 8px 8px 12px;margin-bottom:10px;border:0;border-radius:8px;background:var(--hover)}
+.update-card .codebox .url{min-width:0;white-space:normal;font-size:var(--fs-sm);line-height:1.5}
+.update-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 4px;font-size:13px}
+.update-foot a{display:inline-flex;align-items:center;gap:4px;color:var(--t2);text-decoration:none}
+.update-foot button{margin-left:auto;padding:0;border:0;background:none;cursor:pointer;font:inherit;color:var(--t3)}
+.pop-sheet .update-foot a,.pop-sheet .update-foot button{min-height:40px}
 .build-line{font:11px/1 var(--mono);color:var(--t4);padding:10px 8px 2px;min-height:23px;user-select:text}
 .side-sec-link{color:inherit;text-decoration:none;border-radius:5px;margin:-2px -4px;padding:2px 4px}
 .side-sec-link:hover,.side-sec-link.on{color:var(--t1)}
