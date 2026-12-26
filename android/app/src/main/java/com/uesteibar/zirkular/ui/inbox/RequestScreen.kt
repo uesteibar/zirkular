@@ -294,7 +294,7 @@ private fun SingleRequestPage(
 
         writeScope.launch {
             when (val res = deferred.await()) {
-                is WriteResult.Ok -> uiState.answerTaken(request.id, activeDraft)
+                is WriteResult.Ok -> uiState.drafts.answerTaken(request.id, activeDraft)
                 is WriteResult.Refused -> {
                     sending = false
                     justSentOptionId = null
@@ -631,7 +631,7 @@ private fun BundleRequestPage(
 
         writeScope.launch {
             when (val res = deferred.await()) {
-                is WriteResult.Ok -> uiState.answerTaken(req.id, draft)
+                is WriteResult.Ok -> uiState.drafts.answerTaken(req.id, draft)
                 is WriteResult.Refused -> {
                     sessionSent.remove(req.id)
                     onAnswerFailed(req.id, res)

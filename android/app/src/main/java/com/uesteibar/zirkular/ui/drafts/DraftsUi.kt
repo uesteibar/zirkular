@@ -49,6 +49,13 @@ fun rememberCommentBox(owner: ReplicaKey, issueKey: String, kept: KeptDrafts, sc
     return box
 }
 
+/** The answers [owner] is writing, as the disk has them. */
+@Composable
+fun rememberAnswerDrafts(owner: ReplicaKey, kept: KeptDrafts): AnswerDrafts {
+    val store = rememberDraftStore()
+    return remember(owner, kept) { kept.answers(owner, store) }
+}
+
 /** The New issue form of one [opening] of the sheet, with [owner]'s draft in it. Every change is written. */
 @Composable
 fun rememberNewIssueForm(opening: Any, owner: ReplicaKey, scope: CoroutineScope, opened: () -> NewIssueOpening): NewIssueForm {

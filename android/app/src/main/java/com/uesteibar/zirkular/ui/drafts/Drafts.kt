@@ -2,16 +2,13 @@ package com.uesteibar.zirkular.ui.drafts
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import com.uesteibar.zirkular.replica.referencedFileIds
 import com.uesteibar.zirkular.replica.withoutFiles
 import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.WriteResult
-import com.uesteibar.zirkular.ui.inbox.DecisionDraft
 import androidx.compose.runtime.setValue
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.ui.editor.EditorState
@@ -225,10 +222,10 @@ class KeptDrafts {
     /** Comment bars with a send on its way, so that a page opened meanwhile shows the same one. */
     val sendingComments = mutableMapOf<Pair<ReplicaKey, String>, CommentBox>()
 
-    /** Answers being written, one map for each workspace. */
-    private val decisions = mutableMapOf<ReplicaKey?, SnapshotStateMap<String, DecisionDraft>>()
+    /** Answers being written, for each workspace. */
+    private val answers = mutableMapOf<ReplicaKey, AnswerDrafts>()
 
-    fun decisions(workspace: ReplicaKey?) = decisions.getOrPut(workspace) { mutableStateMapOf() }
+    fun answers(owner: ReplicaKey, store: DraftStore) = answers.getOrPut(owner) { AnswerDrafts(store, owner) }
 }
 
 /** What is said of a write that did not go. A refusal gives its reason; a lost line says the app is offline. */
@@ -274,11 +271,14 @@ fun goneNote(names: List<String>): String {
 fun DraftStore.onlyDraftFiles(attached: Map<String, IssueFile>): Map<String, Set<String>> {
     fun onNoIssue(id: String) = attached[id]?.issueKey.isNullOrEmpty()
     val written = boxes().flatMap { (owner, box, text) ->
-        val ids = if (box == NEW_ISSUE_BOX) {
-            decodedNewIssue(text)?.takeIf { it.creating == null }?.files()?.filter(::onNoIssue)
-        } else {
-            val bar = runCatching { draftJson.decodeFromString(SavedBar.serializer(), text) }.getOrNull()
-            bar?.let { (it.back + it.draft).flatMap(SavedComment::held).filter { id -> attached[id]?.commentId == null } }
+        val ids = when {
+            // An answer holds no files.
+            isAnswerBox(box) -> null
+            box == NEW_ISSUE_BOX -> decodedNewIssue(text)?.takeIf { it.creating == null }?.files()?.filter(::onNoIssue)
+            else -> {
+                val bar = runCatching { draftJson.decodeFromString(SavedBar.serializer(), text) }.getOrNull()
+                bar?.let { (it.back + it.draft).flatMap(SavedComment::held).filter { id -> attached[id]?.commentId == null } }
+            }
         }
         ids.orEmpty().map { owner to it }
     }

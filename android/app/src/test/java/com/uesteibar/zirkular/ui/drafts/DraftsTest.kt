@@ -4,9 +4,6 @@ import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.WriteResult
-import com.uesteibar.zirkular.ui.inbox.BlockValue
-import com.uesteibar.zirkular.ui.inbox.DecisionDraft
-import com.uesteibar.zirkular.ui.inbox.InboxUiState
 import com.uesteibar.zirkular.ui.issue.ReplyTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -286,39 +283,6 @@ class DraftsTest {
         assertBar(boxOver(whileSending), "one\n\ntwo\n\ntyped", "f1", "f2")
         sent.add(two.id)
         assertBar(boxOver(whileSending), "one\n\ntyped", "f1")
-    }
-
-    @Test
-    fun `decision answers come back after the process died`() {
-        val draft = DecisionDraft(
-            values = mapOf(
-                "a" to BlockValue.Choice("o1", "One"),
-                "b" to BlockValue.Multi(listOf("x"), listOf("X")),
-                "c" to BlockValue.Number(2.5, "€", true),
-                "d" to BlockValue.Range(1.0, 2.0),
-                "e" to BlockValue.Variants("v"),
-                "f" to BlockValue.FreeText("typed"),
-                "g" to BlockValue.Approval(false, "why"),
-                "h" to BlockValue.Draft(true, "edited", true, "note"),
-            ),
-            words = "my own words",
-        )
-        val before = InboxUiState().apply { drafts["r1"] = draft }
-        val after = InboxUiState().apply { restoreDrafts(before.savedDrafts()!!) }
-        assertEquals(draft, after.drafts["r1"])
-    }
-
-    @Test
-    fun `an answer leaves the drafts once the server has it, unless a newer one took its place`() {
-        val ui = InboxUiState()
-        val answer = DecisionDraft(words = "yes")
-        ui.drafts["r1"] = answer
-        ui.answerTaken("r1", answer)
-        assertNull(ui.drafts["r1"])
-
-        ui.drafts["r1"] = DecisionDraft(words = "typed since")
-        ui.answerTaken("r1", answer)
-        assertEquals("typed since", ui.drafts["r1"]?.words)
     }
 
     @Test

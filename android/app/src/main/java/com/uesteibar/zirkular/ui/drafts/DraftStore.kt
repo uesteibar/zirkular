@@ -39,9 +39,14 @@ class DraftStore(private val disk: DraftDisk) {
     /** Files of discarded drafts whose Undo is still on screen, which no entry names: file id to the box's key. */
     private val offered = mutableMapOf<String, String>()
 
+    fun slot(owner: ReplicaKey, box: String) = slots(owner)(box)
+
+    /** The slots of [owner]'s boxes, all taken now: after a sign-out none of them writes. */
     @Synchronized
-    fun slot(owner: ReplicaKey, box: String) =
-        DraftSlot(this, generation, Json.encodeToString(BoxKey.serializer(), BoxKey(owner, box)))
+    fun slots(owner: ReplicaKey): (box: String) -> DraftSlot {
+        val taken = generation
+        return { box -> DraftSlot(this, taken, Json.encodeToString(BoxKey.serializer(), BoxKey(owner, box))) }
+    }
 
     /** Sign-out and a 401: nothing stays on the phone. */
     @Synchronized
