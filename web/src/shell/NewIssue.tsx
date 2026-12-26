@@ -165,7 +165,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
     const d = now.current
     // Only now does a create go out: the Waiting prompt before it is none.
     endUndiscard()
-    kept.creating({ kind: d.repeat ? 'recurrence' : 'issue', project: d.project, title: typed })
+    const what = { kind: d.repeat ? ('recurrence' as const) : ('issue' as const), project: d.project, title: typed }
     const description = editorNow.current ? markdownOf(editorNow.current) : ''
     const waiting = pendingOf(scope)
     // A create the server refused may name a file that expired.
@@ -176,7 +176,8 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
     // The issue takes the pictures the text still shows and the files attached; the rest were taken back.
     if (d.repeat) {
       const fields = { title: typed, description, assignee: d.assignee, epic: d.epic, complexity: d.complexity, labels: d.labels }
-      const made = await createRecurrence(d.project, recurrenceOf(d.repeat, fields), undefined, kept.refused)
+      const body = recurrenceOf(d.repeat, fields)
+      const made = await createRecurrence(d.project, body, undefined, kept.refused, kept.creating(what, body))
       if (made) kept.made(waiting, [])
       if (left()) return !!made
       if (!made) {
@@ -189,7 +190,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
       return true
     }
     const { link } = sortPending(waiting, description)
-    const key = await createIssue({
+    const body = {
       project_id: d.project,
       title: typed,
       description,
@@ -201,13 +202,15 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
       labels: d.labels,
       ...(d.due ? dueWrite(d.due, false) : {}),
       ...(link.length ? { files: link } : {}),
-    }, undefined, async () => {
+    }
+    const sendKey = kept.creating(what, body)
+    const key = await createIssue(body, undefined, async () => {
       kept.refused()
       // After a switch the server asked would be the other workspace's.
       if (left() || !editorNow.current) return false
       // A file that is gone is why: the note says it, and the server's words are for agents.
       return kept.dropGone(editorNow.current, waiting.filter((f) => link.includes(f.id)))
-    })
+    }, sendKey)
     if (!key) {
       if (!left()) failed()
       return false

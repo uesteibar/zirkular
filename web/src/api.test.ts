@@ -168,3 +168,43 @@ describe('a request the server never answers', () => {
     expect(await failure(api.uploadFile('ZIR-1', new File(['x'], 'a.txt')))).toMatchObject({ message: OFFLINE_WRITE_REASON })
   })
 })
+
+describe('the key of a create', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const creates: [string, (key?: string) => Promise<unknown>][] = [
+    ['an issue', (key) => api.createIssue({ project_id: 'p1', title: 'New' }, key)],
+    ['a recurring issue', (key) => api.createRecurrence('p1', { text: 'every day', title: 'New' }, key)],
+    ['an epic', (key) => api.createEpic('p1', { name: 'New' }, key)],
+  ]
+
+  it.each(creates)('%s goes out with the key given, else with one of its own (law 40)', async (_, create) => {
+    const fetch = vi.fn().mockImplementation(async () => new Response('{}', { status: 201 }))
+    vi.stubGlobal('fetch', fetch)
+    await create('k1')
+    await create()
+    await create()
+    const [given, own, another] = fetch.mock.calls.map((c) => (c[1].headers as Record<string, string>)['Idempotency-Key'])
+    expect(given).toBe('k1')
+    expect(own).toEqual(expect.any(String))
+    expect(another).not.toBe(own)
+  })
+
+  it('an upload has one of its own for each call, so that only a resend of it writes nothing', async () => {
+    const keys: string[] = []
+    class Dead {
+      upload = {}
+      onerror = () => {}
+      open() {}
+      setRequestHeader(name: string, value: string) {
+        if (name === 'Idempotency-Key') keys.push(value)
+      }
+      send() {
+        queueMicrotask(() => this.onerror())
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', Dead)
+    const file = new File(['x'], 'a.txt')
+    await Promise.allSettled([api.uploadFile('ZIR-1', file), api.uploadFile('ZIR-1', file)])
+    expect(new Set(keys).size).toBe(2)
+  })
+})

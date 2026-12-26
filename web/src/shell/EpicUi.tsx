@@ -23,6 +23,7 @@ import {
   stopEditingEpic,
   useEpicUi,
 } from './epics'
+import { sendAs, type SentAs } from '../views/unsent'
 
 const RENAME = 'rename'
 const EDIT_DESCRIPTION = 'edit-description'
@@ -92,6 +93,8 @@ function NewEpic({ req }: { req: NonNullable<ReturnType<typeof useEpicUi.getStat
   const sheet = isMobile()
   const [busy, setBusy] = useState(false)
   const ready = !!name.trim() && !busy
+  /** What the create went out as, so that a second try of the same writes nothing (law 40). */
+  const sent = useRef<SentAs>(undefined)
 
   useLayoutEffect(() => {
     if (sheet || !req.anchor) return
@@ -112,7 +115,8 @@ function NewEpic({ req }: { req: NonNullable<ReturnType<typeof useEpicUi.getStat
     if (!ready || busy) return
     setBusy(true)
     const left = workspaceLeft()
-    const id = await createEpicFor(req.projectId, name, description, req.assignKey)
+    sent.current = sendAs(sent.current, JSON.stringify([req.projectId, name.trim(), description.trim()]))
+    const id = await createEpicFor(req.projectId, name, description, req.assignKey, sent.current.key)
     // Left meanwhile: the dialog went with its workspace, and one open now is the other's.
     if (left()) return
     if (!id) return setBusy(false)

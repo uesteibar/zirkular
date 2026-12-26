@@ -3,7 +3,7 @@
  * below it (ZIR-288).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, type Member } from '../api'
+import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
 import { moveNow } from '../shell/move'
 import { lastToast } from '../ui/toast.testkit'
@@ -184,5 +184,71 @@ describe('the other writes that answer with events', () => {
     await write()
     expect(useReplica.getState().held.map((e) => e.seq)).toEqual([9])
     expect(useReplica.getState().base.seq).toBe(2)
+  })
+})
+
+describe('a create sent again, answered with what the first one wrote (law 40)', () => {
+  const answered = <T,>(events: LogEvent[], rest: T) => ({ events, ...rest }) as never
+  const file = { id: 'f1', issue_key: 'ZIR-1', name: 'a.txt', size: 1, type: 'text/plain', sha256: 'x', by: 'ane', at: 3 }
+  const epic = { id: 'e1', project_id: 'p1', name: 'Sync' }
+
+  type Repeat = { write: () => Promise<unknown>; original: LogEvent; later: LogEvent; shows: () => unknown; once: unknown }
+  const repeats: [string, () => Repeat][] = [
+    ['an issue', () => {
+      const original = made(3, 2, 'Second')
+      answers([original])
+      return {
+        original,
+        later: retitled(4, 2, 'Renamed since'),
+        write: () => createIssue({ project_id: 'p1', title: 'Second' } as never),
+        shows: () => [title(2), creations(2)],
+        once: ['Renamed since', 1],
+      }
+    }],
+    ['a file', () => {
+      const original = event(3, 'file.added', 'ZIR-1', file)
+      vi.spyOn(api, 'uploadFile').mockResolvedValue(answered([original], { file }))
+      return {
+        original,
+        later: event(4, 'file.removed', 'ZIR-1', { id: 'f1', name: 'a.txt' }),
+        write: () => uploadFile('ZIR-1', new File(['a'], 'a.txt')),
+        shows: () => view().history['ZIR-1']!.filter((e) => e.kind === 'file.added').length + Object.keys(view().files).length,
+        once: 1,
+      }
+    }],
+    ['an epic', () => {
+      const original = event(3, 'epic.created', null, epic)
+      vi.spyOn(api, 'createEpic').mockResolvedValue(answered([original], { epic }))
+      return {
+        original,
+        later: event(4, 'epic.updated', null, { id: 'e1', name: { from: 'Sync', to: 'Renamed since' } }),
+        write: () => createEpic('p1', 'Sync'),
+        shows: () => [Object.keys(view().epics).length, view().epics['e1']?.name],
+        once: [1, 'Renamed since'],
+      }
+    }],
+  ]
+
+  it.each(repeats)('%s shows once and keeps what came after, when the stream was first', async (_, repeat) => {
+    const { write, original, later, shows, once } = repeat()
+    receiveEvents([original, later])
+    await write()
+    expect(shows()).toEqual(once)
+  })
+
+  it.each(repeats)('%s shows once and keeps what came after, when the answer was first', async (_, repeat) => {
+    const { write, original, later, shows, once } = repeat()
+    await write()
+    receiveEvents([original, later])
+    expect(shows()).toEqual(once)
+  })
+})
+
+describe('the labels of a create sent again', () => {
+  it('do not stop it when the first send made them', async () => {
+    vi.spyOn(api, 'createLabel').mockRejectedValue(new ApiError(409, 'conflict', 'label bug already exists'))
+    const send = answers([made(3, 2, 'Second')])
+    expect(await createIssue({ project_id: 'p1', title: 'Second', labels: ['bug'] } as never)).toBe('ZIR-2')
+    expect(send).toHaveBeenCalled()
   })
 })

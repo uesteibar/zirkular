@@ -1,3 +1,4 @@
+import { newId } from '../newId'
 import { api, ApiError, isUnreachable, OFFLINE_CLAUSE } from '../api'
 import { addComment } from '../replica/actions'
 import { holdFile, type PendingFile } from '../replica/fileActions'
@@ -16,7 +17,7 @@ import type { ReplyTarget } from './replyTarget'
 /** A file uploaded for a comment, and whether the text shows it (a picture pasted in) or a chip does. */
 export type Held = { file: IssueFile; inline: boolean }
 
-/** The key a comment went out with, and what it then said: a repeat of the same is answered with the first (law 40). */
+/** The key a write went out with, and what it then said: a repeat of the same is answered with the first (law 40). */
 export type SentAs = { key: string; of: string }
 
 export type CommentDraft = { body: string; files: Held[]; reply: ReplyTarget | null; send?: SentAs }
@@ -36,6 +37,8 @@ export type NewIssueDraft = {
   due: Due | null
   repeat: RepeatDraft | null
   files: PendingFile[]
+  /** What its create went out as. */
+  send?: SentAs
 }
 
 /** A create that went out from a draft, and what of its title there was already: what shows up later is what it made. */
@@ -100,9 +103,6 @@ function load<T>(key: string): T | undefined {
 }
 
 const sentIds = () => load<string[]>(SENT_KEY) ?? []
-
-/** Not `randomUUID`: a server reached by plain http on a LAN has none. */
-const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
 /** Where one box or dialog keeps its draft. Ask for it when the box opens: it stays with that member and workspace. */
 export type DraftSlot<T> = {
@@ -340,11 +340,8 @@ export function notSent(what: string, error: unknown, kept?: string): string {
 
 const contentOf = (d: CommentDraft) => JSON.stringify([d.body.trim(), d.files.map((h) => h.file.id).sort(), d.reply?.id ?? null])
 
-/** The same content as the send that did not go keeps its key; anything else is another comment. */
-function sendAs(d: CommentDraft): SentAs {
-  const of = contentOf(d)
-  return d.send?.of === of ? d.send : { key: newId(), of }
-}
+/** The same content as the send that did not go keeps its key; anything else is another write. */
+export const sendAs = (was: SentAs | undefined, of: string): SentAs => (was?.of === of ? was : { key: newId(), of })
 
 /** Send a comment. The box is already empty: on failure the draft is kept, and the box takes it back. */
 export function sendComment(issueKey: string, d: CommentDraft) {
@@ -352,7 +349,7 @@ export function sendComment(issueKey: string, d: CommentDraft) {
   const draft = commentDraft(issueKey)
   const made = currentWorkspace()
   const reply = d.reply ? { id: d.reply.id, author: d.reply.author } : undefined
-  const send = sendAs(d)
+  const send = sendAs(d.send, contentOf(d))
   void addComment(issueKey, d.body, d.files.map((h) => h.file.id), reply, send.key, (error) => {
     if (!stillMine()) return
     // Held again, so the issue's list does not show the files as its own.

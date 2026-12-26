@@ -102,7 +102,7 @@ describe('sub-issues', () => {
     const make = vi.spyOn(api, 'createIssue').mockResolvedValue({ events: [{ ...created(2), seq: 100 }], issue: { key: 'ZIR-2' } as Issue })
     const send = vi.spyOn(api, 'updateIssue').mockResolvedValue(written)
     expect(await addSubIssue('ZIR-1', 'Write it')).toBe('ZIR-2')
-    expect(make).toHaveBeenCalledWith({ project_id: 'p1', title: 'Write it', epic_id: 'e1', status: 'todo' })
+    expect(make).toHaveBeenCalledWith({ project_id: 'p1', title: 'Write it', epic_id: 'e1', status: 'todo' }, undefined)
     expect(send).toHaveBeenCalledWith('ZIR-2', { add_links: [{ relation: 'parent', key: 'ZIR-1' }] })
   })
 })

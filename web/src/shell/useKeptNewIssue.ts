@@ -6,7 +6,7 @@ import { useReplica } from '../replica/store'
 import { useSession } from '../session'
 import { showToast } from '../ui/toast'
 import { goneText } from '../views/GoneFiles'
-import { creatingNow, goneAmong, madeBy, newIssueDraft, offerUndiscard, worthKeeping, type Creating, type NewIssueDraft } from '../views/unsent'
+import { creatingNow, goneAmong, madeBy, newIssueDraft, offerUndiscard, sendAs, worthKeeping, type Creating, type NewIssueDraft } from '../views/unsent'
 import { workspaceLeft } from './workspace'
 
 /**
@@ -36,6 +36,8 @@ export function useKeptNewIssue(scope: string) {
   const arrived = useReplica((s) => (awaited.current && !changed.current ? madeBy(s.view, me, awaited.current) : undefined))
 
   const closed = useRef(false)
+  /** What the create went out as, so that a second try of the same writes nothing (law 40). */
+  const send = useRef(saved?.send)
 
   useEffect(() => {
     closed.current = false
@@ -59,7 +61,7 @@ export function useKeptNewIssue(scope: string) {
     opened.current ??= said
     if (said === opened.current && !changed.current) return
     changed.current = true
-    slot.write(shown)
+    slot.write({ ...shown, send: send.current })
   }
 
   /**
@@ -86,6 +88,7 @@ export function useKeptNewIssue(scope: string) {
   /** The issue was made from `files`, using `used` of them: the draft is gone, and the others are deleted. */
   const made = (files: PendingFile[], used: string[]) => {
     awaited.current = undefined
+    send.current = undefined
     slot.finish()
     // A dialog closed meanwhile let go of them.
     restorePending(scope, files)
@@ -98,6 +101,7 @@ export function useKeptNewIssue(scope: string) {
     opened.current = null
     changed.current = false
     awaited.current = undefined
+    send.current = undefined
     setGone([])
   }
 
@@ -120,10 +124,17 @@ export function useKeptNewIssue(scope: string) {
     startOver()
   }
 
-  /** A create goes out: noted on the draft, so a reload finds out whether it got there. */
-  const creating = (what: Omit<Creating, 'had'>) => {
+  /**
+   * A create of `body` goes out: noted on the draft, so a reload finds out whether it got there. Returns its key, the
+   * one it went out with before unless any of it has changed. Labels and files count as sets, as the server has them.
+   */
+  const creating = (what: Omit<Creating, 'had'>, body: object) => {
     awaited.current = undefined
     slot.creating(creatingNow(useReplica.getState().view, what))
+    const said = JSON.stringify([what.kind, what.project, body], (k, v) => ((k === 'labels' || k === 'files') && Array.isArray(v) ? [...v].sort() : v))
+    send.current = sendAs(send.current, said)
+    slot.sentAs(send.current)
+    return send.current.key
   }
   /** The server said no: whatever shows up later was not made by this. */
   const refused = () => slot.creating(undefined)

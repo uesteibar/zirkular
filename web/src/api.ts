@@ -1,3 +1,4 @@
+import { newId } from './newId'
 import { currentWorkspace, workspaceLeft } from './shell/workspace'
 import { hushToasts } from './ui/toast'
 import type { InboxMark, InboxRow } from './views/inbox/rows'
@@ -68,7 +69,9 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown; q
   }
 }
 
-const post = <T>(path: string, json?: unknown) => request<T>(path, { method: 'POST', json: json ?? {} })
+const post = <T>(path: string, json?: unknown, headers?: Record<string, string>) => request<T>(path, { method: 'POST', json: json ?? {}, headers })
+/** The header that makes a resend of one create write nothing (law 40). */
+const keyed = (key: string) => ({ [IDEMPOTENCY_KEY]: key })
 const patch = <T>(path: string, json: unknown) => request<T>(path, { method: 'PATCH', json })
 
 /**
@@ -90,7 +93,7 @@ type ProjectWritten = Written & { project?: Project }
 type EpicWritten = Written & { epic?: Epic }
 
 /** How far an upload is, from 0 to 1, as the browser reports the bytes it sent. */
-export type UploadOptions = { onProgress?: (fraction: number) => void; signal?: AbortSignal }
+export type UploadOptions = { onProgress?: (fraction: number) => void; signal?: AbortSignal; idempotencyKey?: string }
 
 const ABORTED = 'aborted'
 
@@ -101,11 +104,12 @@ export const isAborted = (e: unknown) => e instanceof ApiError && e.code === ABO
  * The raw bytes of one file, with progress. `fetch` cannot report how much of a body went out, so this is an XHR.
  * A `File` is sent as it is, never read into memory.
  */
-function upload<T>(path: string, file: File, { onProgress, signal }: UploadOptions): Promise<T> {
+function upload<T>(path: string, file: File, { onProgress, signal, idempotencyKey }: UploadOptions): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', path)
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    if (idempotencyKey) xhr.setRequestHeader(IDEMPOTENCY_KEY, idempotencyKey)
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total)
     xhr.onerror = () => reject(unreachable('POST'))
     xhr.onabort = () => reject(new ApiError(0, ABORTED, 'Upload cancelled'))
@@ -325,8 +329,9 @@ export const api = {
   deleteProject: (id: string) => request<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Undo a delete within ten minutes: the project comes back with its epics and issues. */
   restoreProject: (id: string) => post<Written>(`/api/projects/${encodeURIComponent(id)}/restore`),
-  createEpic: (projectId: string, body: { name: string; description?: string }) =>
-    post<Written & { epic: Epic }>(`/api/projects/${encodeURIComponent(projectId)}/epics`, body),
+  /** These creates and `uploadFile` always carry a key: one of their own, unless the caller keeps one for its text. */
+  createEpic: (projectId: string, body: { name: string; description?: string }, key = newId()) =>
+    post<Written & { epic: Epic }>(`/api/projects/${encodeURIComponent(projectId)}/epics`, body, keyed(key)),
   updateEpic: (id: string, body: { name?: string; description?: string; archived?: boolean }) => patch<EpicWritten>(`/api/epics/${encodeURIComponent(id)}`, body),
   /** 204: nothing comes back. Everyone learns of it from the log. */
   deleteEpic: (id: string) => request<void>(`/api/epics/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -336,8 +341,8 @@ export const api = {
     request<RecurrencePreview>('/api/recurrences/preview', { method: 'POST', json: body, signal }),
   recurrences: (projectId: string) => request<{ recurrences: RecurrenceRead[] }>(`/api/projects/${encodeURIComponent(projectId)}/recurrences`),
   recurrence: (id: string) => request<{ recurrence: RecurrenceRead; copies: RecurrenceCopy[] }>(`/api/recurrences/${encodeURIComponent(id)}`),
-  createRecurrence: (projectId: string, body: NewRecurrence) =>
-    post<Partial<Written> & { recurrence: RecurrenceRead }>(here(`/api/projects/${encodeURIComponent(projectId)}/recurrences`), body).then(withEvents),
+  createRecurrence: (projectId: string, body: NewRecurrence, key = newId()) =>
+    post<Partial<Written> & { recurrence: RecurrenceRead }>(here(`/api/projects/${encodeURIComponent(projectId)}/recurrences`), body, keyed(key)).then(withEvents),
   /** `keepalive` lets a typed title or description finish saving while the page is closing. */
   updateRecurrence: (id: string, body: RecurrencePatch, opts?: { keepalive?: boolean }) =>
     request<Partial<Written> & { recurrence: RecurrenceRead }>(`/api/recurrences/${encodeURIComponent(id)}`, { method: 'PATCH', json: body, keepalive: opts?.keepalive }).then(withEvents),
@@ -350,7 +355,7 @@ export const api = {
   /** `keepalive` lets the write finish while the page is closing. */
   updateIssue: (key: string, changes: IssuePatch, opts?: { keepalive?: boolean }) =>
     request<IssueWritten>(issuePath(key), { method: 'PATCH', json: changes, keepalive: opts?.keepalive }),
-  createIssue: (body: NewIssue) => post<Written & { issue: Issue }>(here('/api/issues'), body),
+  createIssue: (body: NewIssue, key = newId()) => post<Written & { issue: Issue }>(here('/api/issues'), body, keyed(key)),
   moveIssue: (key: string, body: MoveBody) => post<IssueWritten>(issuePath(key, '/move'), body),
   /** Writes nothing: what `moveToProject` would take and leave behind now. */
   movePreview: (key: string, project: string) => request<MoveOutcome>(issuePath(key, `/move?${new URLSearchParams({ project })}`)),
@@ -371,7 +376,7 @@ export const api = {
       headers: idempotencyKey ? { [IDEMPOTENCY_KEY]: idempotencyKey } : undefined,
     }),
   uploadFile: (key: string, file: File, opts: UploadOptions = {}) =>
-    upload<Written & { file: IssueFile }>(issuePath(key, `/files?name=${encodeURIComponent(file.name)}`), file, opts),
+    upload<Written & { file: IssueFile }>(issuePath(key, `/files?name=${encodeURIComponent(file.name)}`), file, { idempotencyKey: newId(), ...opts }),
   /** A file for an issue not made yet: only its uploader can read or delete it, and `createIssue` takes it with `files`. */
   uploadPendingFile: (file: File, opts: UploadOptions = {}) =>
     upload<Written & { file: IssueFile }>(here(`/api/files?name=${encodeURIComponent(file.name)}`), file, opts),
