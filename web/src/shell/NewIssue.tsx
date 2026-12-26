@@ -24,7 +24,7 @@ import { openRepeat } from '../ui/RepeatPicker'
 import { dueWrite, isoDay } from '../ui/dueDate'
 import { useNow } from '../ui/time'
 import { dayTitle } from '../views/daily/days'
-import { useUi } from '../ui/state'
+import { useUi, type IssuePick } from '../ui/state'
 import { recurrenceToast, showToast } from '../ui/toast'
 import { GoneFiles } from '../views/GoneFiles'
 import { endUndiscard, showsNewIssue } from '../views/unsent'
@@ -65,7 +65,7 @@ function useOrigin() {
 
 export function NewIssue() {
   const opener = useUi((s) => s.newIssue)
-  return opener ? <Dialog status={opener.status} project={opener.project} day={opener.due} repeatFirst={!!opener.repeat} /> : null
+  return opener ? <Dialog status={opener.status} project={opener.project} day={opener.due} pick={opener.pick} repeatFirst={!!opener.repeat} /> : null
 }
 
 /**
@@ -73,7 +73,7 @@ export function NewIssue() {
  * Set to repeat, the dialog has no due date of its own: each copy is due on its period's day.
  * `repeatFirst` opens the Repeat picker at once: a new recurring issue.
  */
-function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status; project?: string; day?: string; repeatFirst: boolean }) {
+function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: { status?: Status; project?: string; day?: string; pick?: IssuePick; repeatFirst: boolean }) {
   const found = useOrigin()
   // A project lane asks for its own project; the epic of the page it opened from belongs to another one.
   const origin = asked ? { project: asked, epic: null } : found
@@ -88,8 +88,8 @@ function Dialog({ status, project: asked, day, repeatFirst }: { status?: Status;
   const kept = useKeptNewIssue(scope)
   const { saved } = kept
   /** What a dialog with no draft behind it starts with. */
-  const fresh = (): Picks => ({ ...origin, status: status ?? DEFAULT_STATUS, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: day ? { day, time: null } : null, repeat: null })
-  const [draft, setDraft] = useState<Picks>(() => (saved ? keptPicks(saved, fresh(), { status, day }, view) : fresh()))
+  const fresh = (): Picks => ({ ...origin, status: status ?? DEFAULT_STATUS, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], due: day ? { day, time: null } : null, repeat: null, ...(askedPick ? { ...askedPick, epic: null } : {}) })
+  const [draft, setDraft] = useState<Picks>(() => (saved ? keptPicks(saved, fresh(), { status, day, pick: askedPick }, view) : fresh()))
   const [old, setOld] = useState(!!saved)
   const today = isoDay(new Date(useNow()))
   const [busy, setBusy] = useState(false)
