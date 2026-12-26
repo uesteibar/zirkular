@@ -88,7 +88,7 @@ const paths = (slug: () => string) => {
 export const path = paths(currentWorkspace)
 
 /** The pages outside every workspace. */
-export const outside = { signup: '/signup', invite: (code: string) => `/invite/${code}` } as const
+export const outside = { signup: '/signup', connect: '/connect', invite: (code: string) => `/invite/${code}` } as const
 
 /** The same pages in another workspace. */
 export const pathIn = (slug: string) => paths(() => slug)
@@ -97,14 +97,15 @@ const firstSegments = (pathname: string) => pathname.split('/').filter(Boolean)
 
 /**
  * Where a path from before workspaces, or no path at all, leads: the same page in the workspace used last, or in the
- * first one. Null when the path already names a workspace of mine, or nothing at all. A slug can be a page's name, so
+ * first one. `/connect` leads to the
+ * workspace used last. Null when the path already names a workspace of mine, or nothing at all. A slug can be a page's name, so
  * `/inbox` is the workspace called inbox when there is one, and `/inbox/ZIR-1` is still the old Inbox.
  */
 export function redirectTo(pathname: string, mine: readonly string[], last: string | null): string | null {
   const home = last && mine.includes(last) ? last : mine[0]
   if (!home) return null
   const [first, second] = firstSegments(pathname)
-  if (!first) return pathIn(home).decisions()
+  if (!first || isAt(outside.connect, pathname)) return pathIn(home).decisions()
   if (!PAGES.includes(first)) return null
   if (mine.includes(first) && (!second || PAGES.includes(second))) return null
   return `/${home}${pathname}`

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link, Navigate, useLocation, useParams } from 'react-router'
 import { useUploads } from '../replica/fileActions'
 import { startReplica, stopReplica } from '../replica/store'
@@ -10,7 +10,7 @@ import { useUi } from '../ui/state'
 import { useReply } from '../views/replyTarget'
 import { lastDeleted, restoreDeleted } from './deletedWorkspace'
 import { Frame } from './Frame'
-import { pathIn, redirectTo } from './routes'
+import { isAt, outside, pathIn, redirectTo } from './routes'
 import { EmptyPanels, Shell } from './Shell'
 import { useWaitingFeed } from './waiting'
 import { NewWorkspaceDialog } from './WorkspaceDialogs'
@@ -47,6 +47,18 @@ function OpenWorkspace() {
     void startReplica(me, id, sessionLost)
     return leave
   }, [id, me])
+
+  // `/connect` also shows the connect sheet, in the workspace it led to. It is asked for once and kept nowhere, so
+  // that neither a reload nor Back opens it again.
+  const connecting = !!to && isAt(outside.connect, pathname)
+  const connectAsked = useRef(false)
+  useEffect(() => {
+    if (connecting) connectAsked.current = true
+    else if (connectAsked.current && id && open === id) {
+      connectAsked.current = false
+      useUi.getState().setConnect(true)
+    }
+  }, [connecting, id, open])
 
   if (to) return <Navigate to={to + search + hash} replace />
   if (!target) return <NoWorkspace slug={slug} />

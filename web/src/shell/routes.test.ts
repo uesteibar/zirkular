@@ -37,6 +37,11 @@ describe('redirectTo', () => {
     expect(redirectTo(from, MINE, 'home')).toBe(to)
   })
 
+  it.each(['/connect', '/connect/'])('leads %s to the workspace used last, and nowhere when I am in none', (from) => {
+    expect(redirectTo(from, MINE, 'home')).toBe('/home/decisions')
+    expect(redirectTo(from, [], null)).toBeNull()
+  })
+
   it.each([null, 'left-long-ago'])('uses the first workspace when the last one is %s', (last) => {
     expect(redirectTo('/issue/ZIR-1', MINE, last)).toBe('/zirkular/issue/ZIR-1')
   })
