@@ -2,8 +2,8 @@ name: CI
 
 # Android, the desktop app, the push relay and the public site have their own workflows (android.yml,
 # desktop.yml, relay.yml, site.yml); nothing here checks android/, desktop/, relay/ or site/.
-# `just ship` runs no tests: it wants this workflow green on the commit it ships, or on the head of
-# the merged PR that has the same tree. deploy/ci-gate.sh knows the `paths-ignore` below, so keep the
+# `just ship` runs no tests and compiles nothing: it wants this workflow's run of `main` green, and
+# deploys the build that run published. deploy/ci-gate.sh knows the `paths-ignore` below, so keep the
 # two alike. A pull request runs once, for `pull_request`; a push runs for `main` only.
 # A run for `main` also publishes the server it built (docs/deploy.md, "Builds and releases"), once
 # every `verify` job passed: it is green only when its build can be downloaded.

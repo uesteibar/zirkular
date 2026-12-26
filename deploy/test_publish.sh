@@ -31,7 +31,6 @@ case "$1 $2" in
     while [ "$1" != --commit ]; do shift; done
     cat "$ZK_T/runs/$2" 2>/dev/null || true
     exit ;;
-  api\ *) exit ;; # no pull request has the commit
 esac
 [ "$1" = release ] || { echo "unexpected: gh $*" >&2; exit 1; }
 verb=$2; shift 2
