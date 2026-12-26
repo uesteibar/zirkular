@@ -30,6 +30,8 @@ import com.uesteibar.zirkular.ui.components.ZkSectionHeader
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcons
+import com.uesteibar.zirkular.ui.pickers.connectAgentRow
+import com.uesteibar.zirkular.ui.pickers.rememberConnectAgent
 import com.uesteibar.zirkular.ui.pickers.DueDatePickerCard
 import com.uesteibar.zirkular.ui.pickers.newLabelName
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -109,12 +111,14 @@ private fun AssigneeCard(visible: Boolean, draft: NewIssueDraft, r: Replica, pic
     var query by rememberSaveable(visible) { mutableStateOf("") }
     val people = assignablePeople(r, draft.project) ?: (activeMembers(r, HUMAN) + activeMembers(r, Member.KIND_AGENT))
     val match = people.filter { matches(it.name, query) }
+    val connect = rememberConnectAgent(onDismiss)
     ZkPickerCard(visible, "Assignee", onDismiss, query, { query = it }, searchPlaceholder = "Assign to…") {
         if (query.isBlank()) {
             item("none") { ZkPickerRow("No assignee", { pick(null); onDismiss() }, selected = draft.assignee == null, icon = ZkIcons.UserRound) }
         }
         group("People", match.filter { !it.isAgent }, draft, pick, onDismiss)
         group("Agents", match.filter { it.isAgent }, draft, pick, onDismiss)
+        connectAgentRow(query, connect)
     }
 }
 
