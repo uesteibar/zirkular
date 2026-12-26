@@ -503,6 +503,26 @@ describe('a discarded draft', () => {
     expect(api.removeFile).toHaveBeenCalledWith('a_1')
   })
 
+  // Two offers for the one slot: a create would end one, and the other would pour its draft into what is being sent.
+  it('is the only one offered after a second discard, and a create ends it', async () => {
+    vi.spyOn(api, 'createIssue').mockImplementation(silent)
+    await discardOld()
+    await typeTitle('A second thought')
+    await close()
+    await open('p2')
+    await click('Discard draft')
+    expect(useToast.getState().toasts.filter((t) => !t.leaving).map((t) => t.message)).toEqual(['Draft discarded'])
+    expect(api.removeFile).toHaveBeenCalledExactlyOnceWith('a_1')
+    await undo()
+    expect(titleIn().value).toBe('A second thought')
+    await close()
+    await open('p2')
+    await click('Discard draft')
+    await typeTitle('A third')
+    await click('Create issue')
+    expect(lastToast()).toBeNull()
+  })
+
   it('does not take away what was typed since', async () => {
     await discardOld()
     await typeTitle('A new thought')

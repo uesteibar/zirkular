@@ -202,6 +202,9 @@ export function showsNewIssue(takeIn: NonNullable<typeof dialog>): () => void {
 /** The discard that can still be undone: the files it keeps on the server, and what takes its toast away. */
 let offered: { files: PendingFile[]; withdraw?: () => void } | null = null
 
+/** There is one draft to bring back: a newer discard takes the place of the older offer, which ends. */
+const DISCARDED = 'discarded-draft'
+
 /** "Draft discarded", with Undo. Its files are deleted once the toast is gone without it. */
 export function offerUndiscard(old: NewIssueDraft) {
   const stillMine = sentBy()
@@ -219,7 +222,7 @@ export function offerUndiscard(old: NewIssueDraft) {
     const attached = useReplica.getState().view.files
     for (const f of offer.files) if (!attached[f.id]) api.removeFile(f.id).catch(() => {})
   }
-  const withdraw = showToast('Draft discarded', 'trash-2', undo, undefined, undefined, gone)
+  const withdraw = showToast('Draft discarded', 'trash-2', undo, undefined, DISCARDED, gone)
   // Set after: showing it ends the offer before.
   offered = offer
   offer.withdraw = withdraw
