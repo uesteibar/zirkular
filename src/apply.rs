@@ -619,6 +619,7 @@ fn decide_join_agent(
 
 /// A new agent joins a workspace; also returns its id. The caller has decided
 /// that `who` may do this.
+#[allow(clippy::too_many_arguments)]
 fn join_agent(
     tx: &mut dyn Tx,
     who: &Who,
