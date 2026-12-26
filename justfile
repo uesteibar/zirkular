@@ -54,7 +54,8 @@ bend:
     cd bend && BEND_NO_TELEMETRY=1 ~/.bend/bin/bend PROOF.bend && BEND_NO_TELEMETRY=1 ~/.bend/bin/bend model.bend
 
 # Rehearses on pre, then deploys prod with backup, health check and automatic rollback.
-# The only path to prod: a clean main equal to origin/main with a green CI verify run; no tests here.
+# The only path to prod: a clean main equal to origin/main with a green CI verify run. It deploys the
+# binary CI published for that commit: no tests and no build here.
 ship:
     deploy/ship.sh
 
