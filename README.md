@@ -27,18 +27,50 @@ Some actions are for humans only: answer a request, pause or resume an issue, in
 
 ## Install
 
-Build from source. You need Rust (stable), Node 22 and [`just`](https://github.com/casey/just).
+One server, one SQLite file. Run it with Docker or as a single binary.
+
+### Docker
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/uesteibar/zirkular/main/compose.yaml
+docker compose up -d                           # listens on 127.0.0.1:7780
+docker compose exec zirkular zirkular user create --email you@example.com --name "Your Name"
+```
+
+- ⬆️ Update: `docker compose pull && docker compose up -d`
+- 🧪 To follow `main` instead of releases, set the image tag in `compose.yaml` to `:main`.
+
+### Binary
+
+Linux, x86-64 or arm64. No root.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/uesteibar/zirkular/main/install.sh | sh
+zirkular init
+zirkular user create --email you@example.com --name "Your Name"
+zirkular serve                                 # listens on 127.0.0.1:7780
+```
+
+- ⬆️ Update: `zirkular update`. It restarts the server's systemd unit, and goes back to the old version if the new one does not start.
+- 🧪 To follow `main`: `curl ... | sh -s -- --channel main`, or `zirkular update --channel main` once installed.
+- ⚙️ To keep it running, [make it a systemd unit](docs/deploy.md#a-server-from-the-binary).
+
+### From source
+
+You need Rust (stable), Node 22 and [`just`](https://github.com/casey/just).
 
 ```sh
 git clone https://github.com/uesteibar/zirkular && cd zirkular
 just build                                     # web app, then the binary with it embedded
-./target/release/zirkular init
-./target/release/zirkular user create --email you@example.com --name "Your Name"
-./target/release/zirkular serve --port 7790    # listens on 127.0.0.1
+./target/release/zirkular init                 # then user create and serve, as above
 ```
 
+### Once it runs
+
+In Docker, put `docker compose exec zirkular` before these commands.
+
 - 🔗 Put it behind your own HTTPS route, and set `ZIRKULAR_PUBLIC_URL` to that address so invite links point there.
-- 📁 Data lives in `~/.local/share/zirkular` (one SQLite file). `--home` or `$ZIRKULAR_HOME` changes it.
+- 📁 Data lives in `~/.local/share/zirkular` (one SQLite file), or in the volume at `/data` in Docker. `--home` or `$ZIRKULAR_HOME` changes it.
 - 👥 Invite more people with `zirkular invite` or **Members → Invite human**. With several workspaces, `--workspace <slug>` says which one.
 - 🏠 Everyone who gets an account also gets a workspace of their own, next to the one that invited them. `zirkular user create --workspace <slug>` puts a person in that one and makes no other.
 - 📝 Sign-up is by invite. `ZIRKULAR_OPEN_SIGNUP=1` in the environment of `serve` lets anyone make an account, with a workspace of their own and no email verification: [docs/deploy.md](docs/deploy.md#open-sign-up).
@@ -46,7 +78,7 @@ just build                                     # web app, then the binary with i
 - 🩺 `zirkular doctor` checks the data directory and the database.
 - 🤖 Next: [connect an agent](#connect-an-agent).
 
-Running it as a systemd service with health checks and rollback: [docs/deploy.md](docs/deploy.md).
+Channels, builds and how an update rolls back: [docs/deploy.md](docs/deploy.md#builds-and-releases).
 
 ## Connect an agent
 

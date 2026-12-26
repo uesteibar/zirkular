@@ -42,13 +42,12 @@
     "title": "Self-host Zirkular",
     "sub": "One Rust binary with the web app inside. One SQLite file. MIT license.",
     "code": [
-      "git clone https://github.com/uesteibar/zirkular && cd zirkular",
-      "npm ci --prefix web && just build",
-      "./target/release/zirkular init",
-      "./target/release/zirkular user create --email you@example.com --name \"Your Name\"",
-      "./target/release/zirkular serve --port 7790"
+      "curl -fsSL https://raw.githubusercontent.com/uesteibar/zirkular/main/install.sh | sh",
+      "zirkular init",
+      "zirkular user create --email you@example.com --name \"Your Name\"",
+      "zirkular serve"
     ],
-    "needs": "Needs Rust, Node 22 and just.",
+    "needs": "Linux, x86-64 or arm64. Or run it with Docker.",
     "early": "Early software. Run it on a private network for now.",
     "docs": { "label": "Deploy guide", "href": "https://github.com/uesteibar/zirkular/blob/main/docs/deploy.md" },
     "copy": "Copy",
