@@ -21,6 +21,10 @@ import com.uesteibar.zirkular.replica.FileReplicaCache
 import com.uesteibar.zirkular.replica.OkHttpSyncStream
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.replicaKey
+import com.uesteibar.zirkular.ui.shell.GetStartedMark
+import com.uesteibar.zirkular.session.getStartedKey
+import com.uesteibar.zirkular.session.GetStartedStore
+import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.session.AesGcmBox
 import com.uesteibar.zirkular.session.KeystoreKey
@@ -160,6 +164,15 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { layoutStore.saveShowSubIssues(show) }
     }
 
+    private val getStartedStore: GetStartedStore by lazy { GetStartedStore(viewPrefs) }
+
+    val savedGetStarted = MutableStateFlow<Map<String, GetStartedMark>?>(null)
+
+    fun persistGetStarted(key: ReplicaKey, mark: GetStartedMark) {
+        savedGetStarted.value = savedGetStarted.value.orEmpty() + (getStartedKey(key) to mark)
+        scope.launch { getStartedStore.save(key, mark) }
+    }
+
     /** The Pulse page's data. */
     val pulse: PulseStore by lazy {
         PulseStore(
@@ -189,6 +202,7 @@ class ZirkularApp : Application(), CameraXConfig.Provider {
         scope.launch { savedLayouts.value = layoutStore.loadAll() }
         scope.launch { savedScopes.value = scopeStore.loadAll() }
         scope.launch { savedShowSubIssues.value = layoutStore.loadShowSubIssues() }
+        scope.launch { savedGetStarted.value = getStartedStore.loadAll() }
         push.initFirebase()
         scope.launch { sessions.start() }
         scope.launch { for (change in accountChanges) sessions.refresh() }

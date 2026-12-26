@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
@@ -98,6 +99,7 @@ private val CardShape = RoundedCornerShape(ZkDimens.cardRadius)
  * @param selectedKey the tab that is showing, or null when a menu page or search is.
  * @param menuIcon the icon of the menu page that is showing, if one is: the menu slot then
  *   shows it, selected, beside the up-down chevrons.
+ * @param getStarted the menu has steps to get started: the same one dot on the menu slot.
  * @param newElsewhere another workspace has something new: a dot on the menu slot says so, and
  *   the menu says where.
  */
@@ -113,6 +115,7 @@ fun ZkNavBar(
     searchSelected: Boolean = false,
     menuIcon: ImageVector? = null,
     newElsewhere: Boolean = false,
+    getStarted: Boolean = false,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
     Box(modifier.fillMaxSize()) {
@@ -127,7 +130,7 @@ fun ZkNavBar(
                 .padding(bottom = ZkDimens.pillLift),
             verticalAlignment = Alignment.Bottom,
         ) {
-            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, Modifier.weight(1f, fill = false), menuIcon = menuIcon, newElsewhere = newElsewhere, menu = menu)
+            ZkBottomPill(tabs, selectedKey, onSelect, menuOpen, onMenuOpenChange, Modifier.weight(1f, fill = false), menuIcon = menuIcon, newElsewhere = newElsewhere, getStarted = getStarted, menu = menu)
             Spacer(Modifier.width(ZkDimens.pillGap))
             ZkSearchButton(onSearch, selected = searchSelected)
         }
@@ -145,6 +148,7 @@ fun ZkBottomPill(
     modifier: Modifier = Modifier,
     menuIcon: ImageVector? = null,
     newElsewhere: Boolean = false,
+    getStarted: Boolean = false,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
     require(tabs.size == TABS) { "the pill holds $TABS tabs and the menu" }
@@ -174,7 +178,7 @@ fun ZkBottomPill(
             .zkFloating(CardShape, lift = p),
         content = {
             PillTabs(
-                tabs, selectedKey, menuIcon, newElsewhere, enabled = !menuOpen,
+                tabs, selectedKey, menuIcon, newElsewhere, getStarted, enabled = !menuOpen,
                 onSelect = onSelect, onMenu = { onMenuOpenChange(true) },
                 modifier = Modifier.graphicsLayer { alpha = (1f - p / 0.45f).coerceIn(0f, 1f) },
             )
@@ -213,6 +217,7 @@ private fun PillTabs(
     selectedKey: String?,
     menuIcon: ImageVector?,
     newElsewhere: Boolean,
+    getStarted: Boolean,
     enabled: Boolean,
     onSelect: (ZkPillTab) -> Unit,
     onMenu: () -> Unit,
@@ -283,7 +288,7 @@ private fun PillTabs(
                     }
                 }
             }
-            val menuLabel = if (newElsewhere) "Menu, new in another workspace" else "Menu"
+            val menuLabel = menuSlotLabel(newElsewhere, getStarted)
             Slot(slot, menuLabel, index == TABS, enabled, onMenu) {
                 if (menuIcon != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -293,7 +298,7 @@ private fun PillTabs(
                 } else {
                     ZkIcon(ZkIcons.ChevronsUpDown, tint = c.t2, size = 22.dp)
                 }
-                if (newElsewhere) {
+                if (newElsewhere || getStarted) {
                     Box(
                         Modifier
                             .align(Alignment.TopEnd)
@@ -307,6 +312,13 @@ private fun PillTabs(
             }
         }
     }
+}
+
+/** What a screen reader calls the menu button: all that its one dot stands for. */
+internal fun menuSlotLabel(newElsewhere: Boolean, getStarted: Boolean): String = buildString {
+    append("Menu")
+    if (newElsewhere) append(", new in another workspace")
+    if (getStarted) append(", steps to get started")
 }
 
 @Composable
@@ -395,6 +407,17 @@ fun ZkMenuRow(
     ZkIcon(icon, tint = if (selected) Zk.colors.t1 else Zk.colors.t2)
 })
 
+/** A step of a short list: a [done] one is ticked and grey, and takes no tap. */
+@Composable
+fun ZkMenuStepRow(icon: ImageVector, label: String, done: Boolean, onClick: () -> Unit) = MenuRow(
+    label,
+    onClick,
+    modifier = if (done) Modifier.semantics { stateDescription = "Done" } else Modifier,
+    enabled = !done,
+    color = if (done) Zk.colors.t3 else Zk.colors.t1,
+    leading = { ZkIcon(if (done) ZkIcons.Check else icon, tint = if (done) Zk.colors.t3 else Zk.colors.t2) },
+)
+
 /**
  * A row for one of several things to pick, with its picture in [leading]: a check when it is the current one,
  * or how much is new in it. Without [onClick] it only names the thing.
@@ -426,6 +449,8 @@ private fun MenuRow(
     highlighted: Boolean = false,
     selected: Boolean = false,
     suffix: String? = null,
+    enabled: Boolean = true,
+    color: Color = Zk.colors.t1,
     leading: @Composable () -> Unit,
     trailing: @Composable () -> Unit = {},
 ) {
@@ -436,7 +461,7 @@ private fun MenuRow(
             .padding(horizontal = MENU_ROW_INSET)
             .clip(CircleShape)
             .then(if (highlighted) Modifier.background(Zk.colors.sel) else Modifier)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
             .semantics { this.selected = selected }
             .padding(horizontal = MENU_INSET - MENU_ROW_INSET),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -444,7 +469,7 @@ private fun MenuRow(
     ) {
         leading()
         Row(Modifier.weight(1f)) {
-            ZkText(label, Modifier.weight(1f, fill = false))
+            ZkText(label, Modifier.weight(1f, fill = false), color = color)
             if (suffix != null) ZkText(" $suffix")
         }
         trailing()
