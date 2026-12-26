@@ -41,10 +41,10 @@ const unreachable = (method = 'GET', status = 0) => new ApiError(status, UNREACH
 
 const IDEMPOTENCY_KEY = 'Idempotency-Key'
 
-/** `bodiless`: a write an older server answers with a bare 200, which is as good as a 204. */
 /** A newer release than the server runs, and how to get it. */
 export type UpdateNotice = { current: string; newest: string; notes: string | null; command: string }
 
+/** `bodiless`: a write an older server answers with a bare 200, which is as good as a 204. */
 async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean; bodiless?: boolean }): Promise<T> {
   const { json, quiet401, bodiless, ...rest } = init ?? {}
   // `fetch` rejects with a TypeError when the network fails, and so does reading the body. A cancelled request is not one.
