@@ -1,0 +1,85 @@
+name: Server binaries
+
+# The two static binaries that the published image and downloads are made of, each built on its own
+# architecture. Called by ci.yml for a build of main and by server-release.yml for a release. It runs
+# third-party build code, so its token only reads.
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: main or release
+        required: true
+        type: string
+      version:
+        description: A release's number. A build of main is named after its commit.
+        type: string
+    outputs:
+      sha:
+        value: ${{ jobs.stamp.outputs.sha }}
+      number:
+        value: ${{ jobs.stamp.outputs.number }}
+      built_at:
+        value: ${{ jobs.stamp.outputs.built_at }}
+
+permissions:
+  contents: read
+
+jobs:
+  # What both binaries and the channel file say alike.
+  stamp:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.stamp.outputs.sha }}
+      number: ${{ steps.stamp.outputs.number }}
+      built_at: ${{ steps.stamp.outputs.built_at }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: stamp
+        run: |
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "number=$(git rev-list --count HEAD)"
+            echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >>"$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: stamp
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the static binary and run it
+        env:
+          ARCH: ${{ matrix.arch }}
+          SHA: ${{ needs.stamp.outputs.sha }}
+          NUMBER: ${{ needs.stamp.outputs.number }}
+          BUILT_AT: ${{ needs.stamp.outputs.built_at }}
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          docker buildx build --target binary --output type=local,dest=dist \
+            --build-arg ZIRKULAR_BUILD_SHA="$SHA" \
+            --build-arg ZIRKULAR_BUILD_CHANNEL="$CHANNEL" \
+            --build-arg ZIRKULAR_BUILD_VERSION="$VERSION" \
+            --build-arg ZIRKULAR_BUILD_NUMBER="$NUMBER" \
+            --build-arg ZIRKULAR_BUILD_TIME="$BUILT_AT" \
+            .
+          says=$("dist/$ARCH/zirkular" --version)
+          [ "$says" = "zirkular ${VERSION:-main-${SHA::8}}" ] || { echo "::error::the binary says: $says"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-binary-${{ matrix.arch }}
+          path: dist
+          if-no-files-found: error

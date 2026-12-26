@@ -1,5 +1,6 @@
 # Is CI green for what ship.sh is about to ship? CI runs `just verify` on GitHub; this host does not
 # run the tests again. Sourced by ship.sh, which has `refuse`. Anything but a clear yes refuses.
+# A run of main also publishes its build, so a commit whose publish failed reads as red here.
 # fd 8 is the ship lock: closed for every child, so killing a waiting ship frees it.
 
 CI_WORKFLOW=ci.yml
