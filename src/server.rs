@@ -777,9 +777,9 @@ pub const BUILD_SHA: &str = env!("ZIRKULAR_SHA");
 /// `1.2.3` for a release, `main-<sha>` for a build of main, `source-<sha>` for a local one.
 pub const VERSION: &str = env!("ZIRKULAR_VERSION");
 /// `release`, `main` or `source`.
-const CHANNEL: &str = env!("ZIRKULAR_CHANNEL");
+pub(crate) const CHANNEL: &str = env!("ZIRKULAR_CHANNEL");
 /// The commit count of the build; empty when the build could not know it.
-const NUMBER: &str = env!("ZIRKULAR_NUMBER");
+pub(crate) const NUMBER: &str = env!("ZIRKULAR_NUMBER");
 const BUILT_AT: &str = env!("ZIRKULAR_BUILT_AT");
 
 async fn version() -> Json<serde_json::Value> {
