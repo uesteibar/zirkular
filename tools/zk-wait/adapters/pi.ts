@@ -2,8 +2,8 @@
 //
 //   pi -e /path/to/zirkular/tools/zk-wait/adapters/pi.ts    (or link it into ~/.pi/agent/extensions/)
 //
-// In a session with a screen and $ZIRKULAR_URL set, it starts by itself and watches the claims made under
-// the Pi session id ($PI_SESSION_ID in the agent's tool calls). `/zk-wait SESSION [zk-wait options]`
+// In a session with a screen and $ZIRKULAR_URL set, it starts by itself and watches the claims made as
+// `pi:<session id>` ($PI_SESSION_ID in the agent's tool calls). `/zk-wait SESSION [zk-wait options]`
 // watches another claim session. zk-wait also needs $ZIRKULAR_TOKEN. Tested with Pi 1.11.0.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -17,6 +17,8 @@ const ZK_WAIT = join(dirname(realpathSync(fileURLToPath(import.meta.url))), ".."
 const DELIVER = "sh -c 'cat; printf \"\\036\"'";
 const SEPARATOR = "\x1e";
 const RESTART_MS = 1000;
+// The Zirkular skill tells an agent to claim as `<harness>:<id>`.
+const claimSession = (ctx: ExtensionContext) => `pi:${ctx.sessionManager.getSessionId()}`;
 // The claims are gone, or --timeout: watch again, for the next claim.
 const GOES_ON = new Set<number | null>([0, 2]);
 
@@ -60,14 +62,14 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => {
     // Without a screen (`pi -p`, zk-auto) nothing would be left to wake, and the child would keep Pi open.
-    if (ctx.hasUI && process.env.ZIRKULAR_URL) watch(ctx.sessionManager.getSessionId(), [], ctx);
+    if (ctx.hasUI && process.env.ZIRKULAR_URL) watch(claimSession(ctx), [], ctx);
   });
   pi.on("session_shutdown", () => stop());
   pi.registerCommand("zk-wait", {
     description: "Watch a Zirkular claim session: /zk-wait [SESSION] [zk-wait options]",
     handler: async (args, ctx) => {
       const words = args.trim().split(/\s+/).filter(Boolean);
-      const session = words[0] && !words[0].startsWith("-") ? words.shift()! : ctx.sessionManager.getSessionId();
+      const session = words[0] && !words[0].startsWith("-") ? words.shift()! : claimSession(ctx);
       watch(session, words, ctx);
     },
   });

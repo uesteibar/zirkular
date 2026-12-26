@@ -1361,6 +1361,10 @@ await handlers.session_shutdown({ reason: "quit" }, ctx);
 '''
 
 
+# The claim session of the fake Pi session, in the form the Zirkular skill asks for.
+PI_CLAIM = "pi:pi-1"
+
+
 class PiExtensionTests(unittest.TestCase):
     """adapters/pi.ts, run by Node against the fake server."""
 
@@ -1386,8 +1390,13 @@ class PiExtensionTests(unittest.TestCase):
         return proc, said
 
     def stop(self, proc, reader):
+        # End the session first, so the extension stops its zk-wait: killing Node would leave it running.
         if proc.poll() is None:
-            proc.kill()
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
         proc.wait()
         reader.join(timeout=5)
         for pipe in (proc.stdin, proc.stdout, proc.stderr):
@@ -1402,10 +1411,10 @@ class PiExtensionTests(unittest.TestCase):
         proc.stdin.close()
         self.assertEqual(proc.wait(timeout=WAKE_WAIT), 0)
 
-    def cursor(self, session="pi-1"):
+    def cursor(self, session=PI_CLAIM):
         return self.home / ".cache" / "zk-wait" / (session + ".cursor")
 
-    def read_to_the_end(self, server, session="pi-1"):
+    def read_to_the_end(self, server, session=PI_CLAIM):
         self.assertTrue(wait_until(lambda: cursor_value(self.cursor(session)) == server.seq), "it never read them")
 
     def sent(self, said, count):
@@ -1414,7 +1423,7 @@ class PiExtensionTests(unittest.TestCase):
 
     def test_it_watches_the_pi_session_from_the_start_and_stops_with_it(self):
         with FakeZirkular() as server:
-            server.claim("ZIR-1", "pi-1")
+            server.claim("ZIR-1", PI_CLAIM)
             proc, _ = self.start(server)
             self.read_to_the_end(server)
             self.quit(proc)
