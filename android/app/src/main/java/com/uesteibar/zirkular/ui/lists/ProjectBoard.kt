@@ -361,14 +361,18 @@ fun ProjectBoard(
     }
     val withProject = projectId == null && by != Grouping.Project
 
-    // Remembered column per project while the app runs.
-    val startColIndex = remember(scope, columns) {
-        columns.indexOf(initialColumnStatus).takeIf { it >= 0 } ?: 0
-    }
+    // Remembered column per project while the app runs. Decided as the board opens, so nothing that changes
+    // later moves it.
+    val startColIndex = remember(scope) { openingColumn(columns, issues.map { it.status }, initialColumnStatus) }
     val rowState = remember(scope) { LazyListState(firstVisibleItemIndex = startColIndex) }
     val stripState = rememberLazyListState()
     var activeColumn by remember(scope) { mutableIntStateOf(startColIndex) }
     var dragAnchorColumn by remember(scope) { mutableIntStateOf(startColIndex) }
+
+    // The column it opened on is where the person is: coming back finds it, whatever moved meanwhile.
+    LaunchedEffect(scope) {
+        if (issues.isNotEmpty()) columns.getOrNull(startColIndex)?.let(onColumnChanged)
+    }
 
     // Clamp activeColumn if Canceled was toggled off while viewing it.
     LaunchedEffect(columns.size) {

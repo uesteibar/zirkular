@@ -25,6 +25,13 @@ val BOARD_COLUMNS: List<String> = listOf(
     IssueStatus.Done.wire,
 )
 
+/**
+ * The column a board opens on: the [remembered] one if it is on the board, else the first with a status
+ * among [shown] (those of the issues shown), else the first.
+ */
+fun openingColumn(columns: List<String>, shown: List<String>, remembered: String?): Int =
+    columns.indexOf(remembered).takeIf { it >= 0 } ?: columns.indexOfFirst { it in shown }.coerceAtLeast(0)
+
 enum class Grouping(val wire: String, val label: String) {
     None("none", "None"),
     Epic("epic", "Epic"),

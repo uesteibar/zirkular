@@ -130,4 +130,14 @@ class BoardSnapTest {
         assertEquals("in_progress", state.boardColumnFor("p_1"))
         assertEquals("done", state.boardColumnFor("p_2"))
     }
+
+    @Test
+    fun `a board opens on the remembered column, else the first with an issue shown`() {
+        val statuses = listOf("done", "todo")
+        assertEquals(1, openingColumn(BOARD_COLUMNS, statuses, remembered = null))
+        assertEquals(0, openingColumn(BOARD_COLUMNS, statuses, remembered = "backlog"))
+        assertEquals(0, openingColumn(BOARD_COLUMNS, emptyList(), remembered = null))
+        // A remembered column that is not on the board now, like a hidden Canceled.
+        assertEquals(1, openingColumn(BOARD_COLUMNS, statuses, remembered = "canceled"))
+    }
 }
