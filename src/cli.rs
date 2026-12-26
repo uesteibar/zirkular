@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
+use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 use crate::access;
 use crate::apply::{apply, apply_to};
@@ -149,6 +150,12 @@ pub fn run(cli: Cli) -> Result<()> {
         std::env::var(HOME_ENV).ok(),
         std::env::var_os("HOME").map(PathBuf::from),
     )?;
+    // Before any store opens: it may have something to tell the operator. The
+    // commands other than `serve` keep stdout for their result.
+    log_to(match cli.command {
+        Cmd::Serve { .. } => BoxMakeWriter::new(std::io::stdout),
+        _ => BoxMakeWriter::new(std::io::stderr),
+    });
     match cli.command {
         Cmd::Version => unreachable!("handled before the home is resolved"),
         Cmd::Init => init(&home),
@@ -231,14 +238,17 @@ fn init(home: &Path) -> Result<()> {
     Ok(())
 }
 
-fn serve(home: &Path, bind: IpAddr, port: u16, create_missing: bool) -> Result<()> {
-    // First: opening the store may have something to tell the operator.
+fn log_to(writer: BoxMakeWriter) {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "zirkular=info,warn".into()),
         )
+        .with_writer(writer)
         .init();
+}
+
+fn serve(home: &Path, bind: IpAddr, port: u16, create_missing: bool) -> Result<()> {
     let store: Arc<dyn Store> = Arc::new(if create_missing && !db_path(home).exists() {
         let store = create(home)?;
         tracing::info!("created a new database in {}", home.display());
