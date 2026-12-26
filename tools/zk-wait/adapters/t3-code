@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""zk-wait adapter for T3 Code: send the digest to the thread.
+
+CMD THREAD_ID, the digest on stdin, exit 0 = delivered. $ZK_WAIT_T3_CODE names the t3 program.
+A busy thread gets it as its next turn. Tested with T3 Code 0.1.9.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+
+VARIABLE = "ZK_WAIT_T3_CODE"
+
+
+def main(thread):
+    program = shutil.which(os.environ.get(VARIABLE) or "t3",
+                           path=os.pathsep.join([os.environ.get("PATH", ""), os.path.expanduser("~/.local/bin")]))
+    if not program:
+        sys.exit(f"cannot find t3: put it on PATH or set {VARIABLE}")
+    sys.exit(subprocess.run([program, "thread", "send", thread, "-"], stdin=sys.stdin).returncode)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

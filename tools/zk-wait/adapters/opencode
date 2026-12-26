@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""zk-wait adapter for OpenCode: prompt the session on OpenCode's background server.
+
+CMD SESSION_ID, the digest on stdin, exit 0 = delivered. $ZK_WAIT_OPENCODE names the opencode program.
+A busy session takes the message at its next step. Tested with OpenCode 2.4.4.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+VARIABLE = "ZK_WAIT_OPENCODE"
+
+
+def main(session):
+    program = shutil.which(os.environ.get(VARIABLE) or "opencode",
+                           path=os.pathsep.join([os.environ.get("PATH", ""), os.path.expanduser("~/.opencode/bin")]))
+    if not program:
+        sys.exit(f"cannot find opencode: put it on PATH or set {VARIABLE}")
+    # Not `opencode run --session`: it waits for the whole turn, and it creates a session for an unknown id.
+    sent = subprocess.run([program, "api", "post", f"/api/session/{session}/prompt", "-d",
+                           json.dumps({"text": sys.stdin.read()})], capture_output=True, text=True, errors="replace")
+    if sent.returncode:
+        # The reason is the body on stdout; stderr has only the HTTP status.
+        sys.exit(" ".join((sent.stderr + sent.stdout).split()) or f"opencode api exited {sent.returncode}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

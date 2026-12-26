@@ -1202,5 +1202,258 @@ class DeliveryTests(DeliveryCase):
             self.assertEqual(server.request_log, [])
 
 
+# One program that plays codex, opencode and t3: it records each call and answers with what the real
+# one printed (codex-cli 0.174.0, OpenCode 2.4.4, T3 Code 0.1.9), by the mode in the file next to it.
+FAKE_CLI = r'''import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+stdin = sys.stdin.read() if args[-1:] == ["-"] else ""
+with open(os.path.join(here, "calls.jsonl"), "a") as out:
+    out.write(json.dumps({"args": args, "stdin": stdin}) + "\n")
+mode = open(os.path.join(here, "mode")).read()
+thread = "01a2b07d-ce8f-7da2-b3f4-c20c8e39749c"
+
+
+def fail(*lines):
+    sys.stderr.write("\n".join(lines) + "\n")
+    sys.exit(1)
+
+
+if args[:3] == ["app-server", "daemon", "version"]:
+    if mode == "no daemon":
+        fail("Error: failed to connect to /home/acme/.codex/app-server-control/app-server-control.sock", "",
+             "Caused by:", "    No such file or directory (os error 2)")
+    print(json.dumps({"status": "running", "backend": "pid", "managedCodexVersion": "0.174.0"}))
+elif args[:1] == ["queue"]:
+    if mode == "unknown session":
+        fail("Error: failed to queue session message: thread/queue/add failed: failed to read thread: "
+             "invalid thread-store request: no rollout found for thread id " + thread + " (code -32603)")
+    print("Queued message 01a2b07d-cf6d-7512-932a-c13fedc0fb60 for thread " + thread + ".")
+    if mode == "cannot resume":
+        sys.stderr.write("Warning: message was queued, but could not resume thread " + thread +
+                         ": start a local daemon or specify a server with --remote\n")
+elif args[:2] == ["api", "post"]:
+    if mode == "unknown session":
+        print(json.dumps({"_tag": "SessionNotFoundError", "sessionID": "ses_nope",
+                          "message": "Session not found: ses_nope"}))
+        fail("", "HTTP 404 Not Found")
+    print(json.dumps({"data": {"id": "msg_2b0806ffd0010HYccmjZXRDYRj", "sessionID": "ses_acme", "type": "user",
+                               "payload": {"text": "note"}, "delivery": "steer"}}))
+elif args[:2] == ["thread", "send"]:
+    if mode == "unknown session":
+        fail("Thread " + args[2] + " was not found.")
+    print("Sent.")
+else:
+    fail("unexpected arguments: " + " ".join(args))
+'''
+ADAPTERS = ZK_WAIT.with_name("adapters")
+DIGEST = 'ZIR-1 · Unai commented: "first"\nnext: act. zk-wait keeps watching, so do not start it again\n'
+CODEX_CHECK = ["app-server", "daemon", "version"]
+
+
+class BundledAdapterTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        cli = self.root / "cli"
+        cli.write_text("#!%s\n%s" % (sys.executable, FAKE_CLI))
+        cli.chmod(0o755)
+        self.env = {**os.environ, "ZK_WAIT_CODEX": str(cli), "ZK_WAIT_OPENCODE": str(cli),
+                    "ZK_WAIT_T3_CODE": str(cli)}
+
+    def deliver(self, harness, mode="ok", session="ses_acme", **env):
+        (self.root / "mode").write_text(mode)
+        calls = self.root / "calls.jsonl"
+        calls.unlink(missing_ok=True)
+        done = subprocess.run([sys.executable, str(ADAPTERS / harness), session], input=DIGEST,
+                              capture_output=True, text=True, env={**self.env, **env}, timeout=WAKE_WAIT)
+        made = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+        return done.returncode, done.stderr, made
+
+    def test_codex_queues_the_digest_and_resumes_the_thread(self):
+        code, err, made = self.deliver("codex")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([call["args"] for call in made], [
+            CODEX_CHECK, ["queue", "--thread", "ses_acme", "--message", DIGEST, "--resume"]])
+
+    def test_codex_queues_nothing_without_a_daemon(self):
+        code, err, made = self.deliver("codex", "no daemon")
+        self.assertNotEqual(code, 0)
+        self.assertIn("codex app-server daemon start", err)
+        self.assertEqual([call["args"] for call in made], [CODEX_CHECK])
+
+    def test_codex_fails_when_the_thread_cannot_be_resumed(self):
+        code, err, _ = self.deliver("codex", "cannot resume")
+        self.assertNotEqual(code, 0)
+        self.assertIn("could not resume", err)
+
+    def test_opencode_prompts_the_session_on_its_server(self):
+        code, err, made = self.deliver("opencode")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(made), 1)
+        self.assertEqual(made[0]["args"][:4], ["api", "post", "/api/session/ses_acme/prompt", "-d"])
+        self.assertEqual(json.loads(made[0]["args"][4]), {"text": DIGEST})
+
+    def test_t3_code_sends_the_digest_to_the_thread(self):
+        code, err, made = self.deliver("t3-code")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(made, [{"args": ["thread", "send", "ses_acme", "-"], "stdin": DIGEST}])
+
+    def test_a_session_the_harness_does_not_know_is_a_failure_that_says_so(self):
+        for harness, words in (("codex", "no rollout found"), ("opencode", "Session not found"),
+                               ("t3-code", "was not found")):
+            with self.subTest(harness=harness):
+                code, err, _ = self.deliver(harness, "unknown session")
+                self.assertNotEqual(code, 0)
+                self.assertIn(words, err.strip().splitlines()[-1])
+
+    def test_a_harness_that_is_not_installed_names_the_variable(self):
+        for harness, variable in (("codex", "ZK_WAIT_CODEX"), ("opencode", "ZK_WAIT_OPENCODE"),
+                                  ("t3-code", "ZK_WAIT_T3_CODE")):
+            with self.subTest(harness=harness):
+                code, err, _ = self.deliver(harness, **{variable: "/no/such/program"})
+                self.assertNotEqual(code, 0)
+                self.assertIn(variable, err.strip().splitlines()[-1])
+
+    def test_zk_wait_delivers_through_a_bundled_adapter(self):
+        (self.root / "mode").write_text("ok")
+        case = ZkWaitCase("run")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            proc = case.spawn(server, extra_args=["--harness", "t3-code", "--to", "chat-7"],
+                              env_override={"ZK_WAIT_T3_CODE": self.env["ZK_WAIT_T3_CODE"]})
+            self.assertTrue(wait_until(lambda: os.path.exists(case.cursor_path())))
+            server.unclaim("ZIR-1")
+            server.release("ZIR-1")
+            code, _, err = case.finish(proc)
+            self.assertEqual(code, 0, err)
+        sent = json.loads((self.root / "calls.jsonl").read_text())
+        self.assertEqual(sent["args"], ["thread", "send", "chat-7", "-"])
+        self.assertEqual(sent["stdin"].splitlines()[0], "ZIR-1 · claim released by Unai")
+
+
+# Stands in for Pi: loads the extension, starts a session, and runs the commands it reads on stdin.
+FAKE_PI = r'''import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+
+const say = (line) => console.log(JSON.stringify(line));
+const handlers = {}, commands = {};
+const { default: extension } = await import(pathToFileURL(process.argv[2]).href);
+extension({
+  on: (name, handler) => { handlers[name] = handler; },
+  registerCommand: (name, command) => { commands[name] = command; },
+  sendUserMessage: (text, options) => say({ sent: text.split("\n"), options }),
+});
+const ctx = {
+  hasUI: process.argv[3] === "tui",
+  sessionManager: { getSessionId: () => "pi-1" },
+  ui: { notify: (message, level) => say({ notify: message, level }) },
+};
+await handlers.session_start({ reason: "startup" }, ctx);
+say({ started: true });
+for await (const line of createInterface({ input: process.stdin })) {
+  if (line.startsWith("/zk-wait")) await commands["zk-wait"].handler(line.slice(9), ctx);
+}
+await handlers.session_shutdown({ reason: "quit" }, ctx);
+'''
+
+
+class PiExtensionTests(unittest.TestCase):
+    """adapters/pi.ts, run by Node against the fake server."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = pathlib.Path(tmp.name)
+        (self.home / "pi.mjs").write_text(FAKE_PI)
+
+    def start(self, server, mode="tui", url=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("ZIRKULAR_")}
+        env.update(HOME=str(self.home), ZIRKULAR_TOKEN=server.token, **({"ZIRKULAR_URL": server.base_url} if url else {}))
+        proc = subprocess.Popen(
+            ["node", "--experimental-strip-types", "--no-warnings", str(self.home / "pi.mjs"),
+             str(ADAPTERS / "pi.ts"), mode],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        said = []
+        reader = threading.Thread(target=lambda: said.extend(map(json.loads, proc.stdout)), daemon=True)
+        reader.start()
+        self.addCleanup(self.stop, proc, reader)
+        self.assertTrue(wait_until(lambda: {"started": True} in said or proc.poll() is not None))
+        self.assertIsNone(proc.poll(), "the extension did not load")
+        return proc, said
+
+    def stop(self, proc, reader):
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        reader.join(timeout=5)
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            pipe.close()
+
+    def command(self, proc, line):
+        proc.stdin.write(line + "\n")
+        proc.stdin.flush()
+
+    def quit(self, proc):
+        """Closing stdin shuts the session down: Node only exits if the extension left nothing running."""
+        proc.stdin.close()
+        self.assertEqual(proc.wait(timeout=WAKE_WAIT), 0)
+
+    def cursor(self, session="pi-1"):
+        return self.home / ".cache" / "zk-wait" / (session + ".cursor")
+
+    def read_to_the_end(self, server, session="pi-1"):
+        self.assertTrue(wait_until(lambda: cursor_value(self.cursor(session)) == server.seq), "it never read them")
+
+    def sent(self, said, count):
+        self.assertTrue(wait_until(lambda: len([line for line in said if "sent" in line]) >= count), said)
+        return [line for line in said if "sent" in line]
+
+    def test_it_watches_the_pi_session_from_the_start_and_stops_with_it(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "pi-1")
+            proc, _ = self.start(server)
+            self.read_to_the_end(server)
+            self.quit(proc)
+
+    def test_a_digest_becomes_a_message_of_the_live_session_and_it_watches_on(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "lark")
+            proc, said = self.start(server)
+            self.command(proc, "/zk-wait lark --interval 0.05")
+            self.read_to_the_end(server, "lark")
+            server.comment("ZIR-1", "u_unai", "first")
+            self.assertEqual(self.sent(said, 1)[0], {
+                "sent": ['ZIR-1 · Unai commented: "first"', KEEPS_WATCHING], "options": {"deliverAs": "steer"}})
+            server.unclaim("ZIR-1")
+            server.release("ZIR-1")
+            self.assertEqual(self.sent(said, 2)[1]["sent"], ["ZIR-1 · claim released by Unai", ENDED])
+            server.claim("ZIR-2", "lark")
+            self.assertTrue(wait_until(lambda: "ZIR-2" in (self.cursor("lark").with_suffix(".cursor.claims")
+                                                           .read_text())), "it did not start again")
+            self.read_to_the_end(server, "lark")
+            server.comment("ZIR-2", "u_unai", "next")
+            self.assertEqual(self.sent(said, 3)[2]["sent"][0], 'ZIR-2 · Unai commented: "next"')
+            self.quit(proc)
+
+    def test_without_a_screen_it_starts_nothing(self):
+        with FakeZirkular() as server:
+            proc, _ = self.start(server, mode="print")
+            self.quit(proc)
+            self.assertEqual(server.request_log, [])
+
+    def test_without_a_server_address_it_waits_for_the_command_and_says_what_is_missing(self):
+        with FakeZirkular() as server:
+            proc, said = self.start(server, url=False)
+            self.command(proc, "/zk-wait")
+            self.assertTrue(wait_until(lambda: any(line.get("level") == "error" for line in said)), said)
+            self.assertIn("ZIRKULAR_URL", [line for line in said if line.get("level") == "error"][0]["notify"])
+            self.quit(proc)
+            self.assertEqual(server.request_log, [])
+
+
 if __name__ == "__main__":
     unittest.main()
