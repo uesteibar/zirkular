@@ -4,8 +4,8 @@ The scripts in `deploy/` run Zirkular as systemd user units on one host, with tw
 
 ## Commands
 
-- `just ship` is the only way to prod: a clean `main` equal to `origin/main`, a green CI `verify` run for its tree, a rehearsal on pre, then prod with a database backup. It needs `gh`, signed in, and runs no tests on the host. See [The CI check](#the-ci-check).
-- One ship, rollback, `deploy-pre` or `pre-reset` runs at a time on the host, whatever checkout it starts from (a `flock` on `~/.local/share/zirkular-ship.lock`, or `$ZK_SHIP_LOCK` set in the environment, not in `deploy.env`). A `just ship` that finds the lock held (by a ship, a rollback, a `deploy-pre` or a `pre-reset`) waits, naming the holder's pid, sha and start time, then runs its guards: it refuses if `origin/main` moved, and does nothing if prod already runs `HEAD`. The other three do not wait: they refuse at once, change nothing and name the holder. A killed holder frees the lock, except while a deploy or a pre reset it had started is still running. The previews do not take this lock, and neither does `just build`, `deploy/deploy.sh` or `deploy/pre-reset.sh` run by hand.
+- `just ship` is the only way to prod: a clean `main` equal to `origin/main`, a green CI `verify` run for it, the binary that run published, a rehearsal on pre, then prod with a database backup. It needs `gh` (signed in) and `jq`, and runs no tests and no build on the host. See [The CI check](#the-ci-check), and [Without GitHub](#without-github) for the way out when GitHub is down.
+- One ship, rollback, `deploy-pre` or `pre-reset` runs at a time on the host, whatever checkout it starts from (a `flock` on `~/.local/share/zirkular-ship.lock`, or `$ZK_SHIP_LOCK` set in the environment, not in `deploy.env`). A `just ship` that finds the lock held (by a ship, a rollback, a `deploy-pre` or a `pre-reset`) waits, naming the holder's pid, sha and start time, then runs its guards: it refuses if `origin/main` moved, and does nothing if prod already runs the build of `HEAD`. The other three do not wait: they refuse at once, change nothing and name the holder. A killed holder frees the lock, except while a deploy or a pre reset it had started is still running. The previews do not take this lock, and neither does `just build`, `deploy/deploy.sh` or `deploy/pre-reset.sh` run by hand.
 - `just deploy-pre` builds the current checkout and deploys it to pre. It holds the lock from before the build until the deploy ends, so a rollback refuses also while it is only building. Pre is the release rehearsal inside `just ship`; use a preview for work in progress.
 - `just rollback [prod|pre]` swaps back to the previous binary, restarts and reports the SHA now running. It refuses, and changes nothing, when the previous binary is from before workspaces (schema 28 or older) and the database has two or more of them, deleted ones included: that binary would show everything in them to everyone. Fix forward then: repair it on `main` and ship again. It does not wait for the ship lock: while anything else holds it, it refuses at once and names the holder.
 - `just pre-reset` replaces the pre database and its files (`issue-files` and `attachments`) with a copy of prod. It drops sessions, signed-in phones (devices) and pre data, and keeps pre-only members and agent tokens. Every `just ship` runs it.
@@ -14,15 +14,31 @@ Every deploy keeps the old binary as `bin/zirkular.prev`, polls `/api/health` fo
 
 ## The CI check
 
-`just ship` asks GitHub (`gh run list`) for the CI runs of the commit it ships. CI runs the parts of `just verify` there, with `PROPTEST_CASES=256`: on a push to `main` and on a pull request.
+`just ship` compiles nothing: it deploys the binary CI published for the commit, the same bytes as everybody else's. So it first asks GitHub (`gh run list`) for the run `main`'s push made for that commit. CI runs the parts of `just verify` there, with `PROPTEST_CASES=256`, and then publishes the build ([Builds and releases](#builds-and-releases)).
 
-- It ships only when no run failed and at least one succeeded.
-- While the commit's own run is not done (or not listed yet), the pull request it came from can prove it, and then nothing is waited for. All of this must hold: the PR was merged into `main` from a branch of this repository, its head has the same git tree as the commit, `main` had nothing that head lacked, and CI passed that head by the rule above. The message names the PR. Any doubt, a red or unfinished PR run included, leaves the commit's own run to decide. A red run of the commit is refused whatever the PR says.
+- It ships only when no run failed and at least one succeeded. A pull request's run does not count, green or red: only the run of `main` publishes.
 - A run that is queued or in progress is waited for, at most 30 minutes (`ZK_CI_WAIT`, seconds). Right after a push it waits up to a minute for GitHub to list the run (`ZK_CI_APPEAR_WAIT`). The ship holds the lock meanwhile: to roll back, kill the waiting ship first.
-- It refuses when a run failed or was cancelled, when `gh` cannot answer, and when the checkout changed during the wait. To retry a flaky run, re-run it on GitHub, then `just ship` again.
-- A run of `main` also publishes the server it built ([Builds and releases](#builds-and-releases)), so a commit whose publish failed counts as red. Re-run the failed jobs on GitHub.
-- CI skips a commit that changes only `android/`, `desktop/`, `relay/` or `site/`. Such a commit ships on the newest earlier run of `main`, if nothing outside those folders differs since.
-- A rehearsal of the scripts with `ZK_SHIP_SKIP_GUARDS=1` skips this check with the other guards. Prod never skips it.
+- It refuses when a run failed or was cancelled, when `gh` cannot answer, and when the checkout changed during the wait. A commit whose publish failed counts as red. Re-run the failed jobs (`gh run rerun <run id> --failed`, the refusal gives the id), then `just ship` again.
+- CI skips a commit that changes only `android/`, `desktop/`, `relay/` or `site/`. Such a commit ships the build of the newest earlier commit that has a run, if nothing outside those folders differs since. When prod already runs that build, there is nothing to ship.
+
+### The download
+
+From the `server-builds` release it takes `<commit>.json` and the `linux-x86_64` binary that file names, into a folder of its own that is removed when the ship ends. It refuses, before pre or prod is touched, when the `sha256` of the download or the `unpacked_sha256` of the binary is not the one in the file, or when `zirkular version` does not print the commit's sha. Pre and prod get that one file. `server-builds` keeps the newest 20 builds of `main`: an older commit cannot be shipped.
+
+A rehearsal of the scripts (`ZK_SHIP_TARGET=test ZK_SHIP_SKIP_GUARDS=1 deploy/ship.sh`) asks GitHub nothing: it builds the checkout and deploys that. Prod never skips the guards.
+
+### Without GitHub
+
+There is no local fallback: when GitHub does not answer, `just ship` refuses. If prod cannot wait, deploy a build of your own by hand, on a clean `main` at the commit you want:
+
+```sh
+just build
+just pre-reset
+deploy/deploy.sh pre     # check pre before going on
+deploy/deploy.sh prod    # backup, health check and rollback as in a ship
+```
+
+This skips the guards and the CI check, and `deploy/deploy.sh` does not take the ship lock. It deploys `target/release/zirkular`, whatever built it last.
 
 ## Builds and releases
 
