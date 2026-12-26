@@ -32,7 +32,7 @@ const DEFAULT_ROLE: &str = "Member";
 #[derive(Parser)]
 #[command(
     name = "zirkular",
-    version,
+    version = crate::server::VERSION,
     about = "Shared projects and tickets for humans and agents"
 )]
 pub struct Cli {

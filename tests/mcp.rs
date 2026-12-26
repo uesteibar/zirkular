@@ -336,6 +336,8 @@ const INIT_PARAMS: fn() -> Value = || {
 async fn catalogue(server: &Server, path: &str, who: &Credential) -> (Vec<Value>, String) {
     let init = server.rpc_at(path, who, "initialize", INIT_PARAMS()).await;
     assert_eq!(init["serverInfo"]["name"], "zirkular");
+    let version = format!("source-{}", zirkular::server::BUILD_SHA);
+    assert_eq!(init["serverInfo"]["version"], version);
     assert!(init["capabilities"]["tools"].is_object());
     let instructions = init["instructions"].as_str().unwrap().to_string();
     let listed = server.rpc_at(path, who, "tools/list", json!({})).await;

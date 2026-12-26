@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 
 pub const MAX_REDIRECTS: usize = 3;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
-const USER_AGENT: &str = concat!("Zirkular/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("Zirkular/", env!("ZIRKULAR_VERSION"));
 const SCHEMES: [&str; 2] = ["http", "https"];
 const FETCH_REFUSAL: &str = "this machine, link-local or multicast";
 const PUSH_REFUSAL: &str = "a push goes only to a public host";

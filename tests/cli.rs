@@ -342,6 +342,17 @@ fn version_prints_the_build_sha_without_touching_any_data() {
     assert!(!home.exists());
 }
 
+#[test]
+fn the_version_flag_says_the_version_the_server_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = zirkular(&dir.path().join("home"), &["--version"], None);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        format!("zirkular source-{}", zirkular::server::BUILD_SHA)
+    );
+}
+
 /// After a rollback and with two workspaces, only the operator knows where
 /// what the older binary made belongs, so the server must tell them.
 #[test]

@@ -35,7 +35,8 @@ if [ "$guarded" = yes ]; then
     || refuse "HEAD ($(git rev-parse --short HEAD)) is not origin/main ($(git rev-parse --short origin/main)); push or pull first."
 fi
 
-head_sha=$(git rev-parse --short HEAD)
+# 8 digits: what a build says of itself (SHA_LEN in build_identity.rs).
+head_sha=$(git rev-parse --short=8 HEAD)
 if [ -z "$(git status --porcelain 8>&-)" ] && [ "$(running_health_sha)" = "$head_sha" ]; then
   echo "nothing to ship: $target already runs $head_sha (HEAD)."
   exit 0
