@@ -10,6 +10,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.undoPastKeyboard
 import com.uesteibar.zirkular.ui.theme.Zk
 
 /**
@@ -31,7 +32,7 @@ fun PlainTextArea(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = if (focusRequester != null) modifier.focusRequester(focusRequester) else modifier,
+        modifier = modifier.undoPastKeyboard().then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         enabled = enabled,
         textStyle = Zk.type.body.copy(color = c.t1),
         cursorBrush = SolidColor(c.t1),

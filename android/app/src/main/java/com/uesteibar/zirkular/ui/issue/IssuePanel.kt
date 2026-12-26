@@ -53,6 +53,7 @@ import com.uesteibar.zirkular.replica.parentOf
 import com.uesteibar.zirkular.replica.waitingOn
 import com.uesteibar.zirkular.ui.components.ZkChip
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.undoPastKeyboard
 import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
@@ -111,6 +112,7 @@ fun EditableTitle(editor: TitleEditor, onNext: () -> Unit, modifier: Modifier = 
         },
         modifier = modifier
             .fillMaxWidth()
+            .undoPastKeyboard()
             .onFocusChanged { editor.focusChanged(it.isFocused) }
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent

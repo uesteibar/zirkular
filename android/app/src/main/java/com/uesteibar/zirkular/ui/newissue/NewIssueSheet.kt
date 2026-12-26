@@ -2,6 +2,7 @@ package com.uesteibar.zirkular.ui.newissue
 
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.uesteibar.zirkular.ui.components.SavedWhileOpen
+import com.uesteibar.zirkular.ui.components.undoPastKeyboard
 import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -506,7 +507,7 @@ private fun TitleField(
     BasicTextField(
         value = value,
         onValueChange = { onChange(it.replace("\n", " ")) },
-        modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { onFocusChanged(it.isFocused) },
+        modifier = Modifier.fillMaxWidth().undoPastKeyboard().focusRequester(focus).onFocusChanged { onFocusChanged(it.isFocused) },
         textStyle = Zk.type.title.copy(color = c.t1),
         cursorBrush = SolidColor(c.t1),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),

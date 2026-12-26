@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.undoPastKeyboard
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -90,7 +91,7 @@ fun EntryRow(
                     problem = null
                     if (pasted && pasteSubmits(next)) submit(next)
                 },
-                modifier = Modifier.weight(1f).focusRequester(focus),
+                modifier = Modifier.weight(1f).undoPastKeyboard().focusRequester(focus),
                 singleLine = true,
                 textStyle = Zk.type.body.copy(color = c.t1),
                 cursorBrush = SolidColor(c.t1),

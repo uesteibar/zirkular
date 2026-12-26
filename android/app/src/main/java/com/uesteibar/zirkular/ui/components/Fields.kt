@@ -69,6 +69,7 @@ fun ZkTextField(
             },
             modifier = Modifier
                 .fillMaxWidth()
+                .undoPastKeyboard()
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
             enabled = enabled,
             singleLine = true,
@@ -120,6 +121,7 @@ fun ZkSearchField(
         onValueChange = onQueryChange,
         modifier = modifier
             .fillMaxWidth()
+            .undoPastKeyboard()
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         singleLine = true,
         textStyle = Zk.type.body.copy(color = c.t1),
