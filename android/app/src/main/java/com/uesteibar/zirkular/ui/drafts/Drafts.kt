@@ -15,8 +15,12 @@ import com.uesteibar.zirkular.ui.inbox.DecisionDraft
 import androidx.compose.runtime.setValue
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.ui.editor.EditorState
+import com.uesteibar.zirkular.ui.editor.PickedFile
 import com.uesteibar.zirkular.ui.issue.ReplyTarget
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.drop
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -55,7 +59,26 @@ data class SavedComment(
     val order: Int = 0,
     /** Failed comments that this one holds: sending it sends them too. */
     val also: List<String> = emptyList(),
-)
+    /** Those of [held] that the paperclip put on the comment: they go with it though the text does not name them. */
+    val attached: List<String> = emptyList(),
+) {
+    /** The files that go with it: the attached ones, and the pictures its text still shows. */
+    val owned: List<String>
+        get() {
+            val named = referencedFileIds(text)
+            return held.filter { it in named || it in attached }
+        }
+}
+
+/** A file the paperclip took that has not arrived yet. */
+class AttachingFile internal constructor() {
+    /** Null until the file has been read. */
+    var name by mutableStateOf<String?>(null)
+        internal set
+    internal lateinit var job: Job
+
+    fun cancel() = job.cancel()
+}
 
 /**
  * The bar as written: the comments on their way, oldest first, the one being written, and the failed sends it
@@ -80,6 +103,15 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
     val editor = EditorState("", scope)
     var held by mutableStateOf(emptySet<String>())
     var reply by mutableStateOf<ReplyTarget?>(null)
+
+    /** The ids of the files shown as chips, in the order they arrived. */
+    private var attached by mutableStateOf(emptyList<String>())
+    val attachedFiles: List<IssueFile> get() = attached.mapNotNull { editor.uploaded[it] }
+
+    val attaching = mutableStateListOf<AttachingFile>()
+
+    /** The server refuses a comment with no text, whatever its files. */
+    val canSend: Boolean get() = !editor.isEmpty && !editor.isUploading && attaching.isEmpty()
 
     /** Its page is gone for good. */
     var left = false
@@ -106,6 +138,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
         if (mine.isEmpty()) return
         note = goneNote(mine.map { editor.uploaded[it]?.name ?: it })
         held = held - mine
+        attached = attached - mine
         mine.forEach(editor.uploaded::remove)
         editor.load(withoutFiles(editor.markdown, mine))
         keep()
@@ -113,12 +146,48 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
 
     /** The box is being left: pictures put in and taken out of the text again are given up. Returns them. */
     fun takeLoose(): List<String> {
-        val loose = (held - referencedFileIds(editor.markdown)).toList()
+        val loose = (held - referencedFileIds(editor.markdown) - attached.toSet()).toList()
         if (loose.isEmpty()) return loose
         held = held - loose.toSet()
         loose.forEach(editor.uploaded::remove)
         keep()
         return loose
+    }
+
+    /**
+     * Puts a file on the comment: [read] gets it from the phone and [send] uploads it, in [scope], so that leaving
+     * the page stops it. A refusal goes to [onRefused].
+     */
+    fun attach(
+        scope: CoroutineScope,
+        read: suspend () -> PickedFile?,
+        send: suspend (PickedFile) -> WriteResult<IssueFile>,
+        onRefused: (String) -> Unit,
+    ) {
+        val file = AttachingFile()
+        file.job = scope.launch(start = CoroutineStart.LAZY) {
+            val picked = read() ?: return@launch
+            file.name = picked.name
+            when (val result = send(picked)) {
+                is WriteResult.Ok -> {
+                    editor.uploaded[result.value.id] = result.value
+                    held = held + result.value.id
+                    attached = attached + result.value.id
+                }
+                is WriteResult.Refused -> onRefused(result.message)
+            }
+        }
+        attaching += file
+        file.job.invokeOnCompletion { attaching.remove(file) }
+        file.job.start()
+    }
+
+    /** Takes a chip off the comment. The file is the caller's to delete. */
+    fun detach(id: String) {
+        attached = attached - id
+        held = held - id
+        editor.uploaded.remove(id)
+        keep()
     }
 
     init {
@@ -129,7 +198,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
     val hidden: Set<String> get() = held + going.flatMap { it.held }
 
     fun snapshot() =
-        SavedComment(id, editor.markdown, held.toList(), editor.uploaded.values.toList(), reply, also = carried)
+        SavedComment(id, editor.markdown, held.toList(), editor.uploaded.values.toList(), reply, also = carried, attached = attached)
 
     /** Takes what the bar holds to send it, and leaves the bar empty. [sent] gets the result back. */
     fun sending(): SavedComment {
@@ -141,6 +210,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
         editor.load("")
         editor.uploaded.clear()
         held = emptySet()
+        attached = emptyList()
         reply = null
         note = null
         keep()
@@ -172,6 +242,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
             editor.load(it.text)
             it.files.forEach { file -> editor.uploaded[file.id] = file }
             held = it.held.toSet()
+            attached = it.attached
             reply = it.reply
             carried = it.also
         }
@@ -183,6 +254,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
     private fun takeExtras(failed: SavedComment) {
         failed.files.forEach { editor.uploaded[it.id] = it }
         held = held + failed.held
+        attached = (failed.attached + attached).distinct()
         carried = carried + failed.also + failed.id
     }
 

@@ -2,6 +2,10 @@ package com.uesteibar.zirkular.ui.issue
 
 import kotlinx.serialization.Serializable
 import android.net.Uri
+import com.uesteibar.zirkular.ui.icons.ZkIcon
+import com.uesteibar.zirkular.ui.drafts.AttachingFile
+import com.uesteibar.zirkular.replica.formatSize
+import com.uesteibar.zirkular.replica.IssueFile
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +38,9 @@ import com.uesteibar.zirkular.ui.theme.Zk
 
 private const val COMMENT_PLACEHOLDER = "Add comment…"
 private val COMMENT_MAX_HEIGHT = 144.dp
+private val CHIPS_MAX_HEIGHT = 96.dp
+private const val UNREAD_NAME = "file"
+private const val UPLOADING = "Uploading…"
 
 /** Who a comment in the bar answers. */
 @Serializable
@@ -52,6 +59,10 @@ fun CommentBar(
     onPicture: (Uri) -> Unit,
     reply: ReplyTarget?,
     onClearReply: () -> Unit,
+    files: List<IssueFile>,
+    attaching: List<AttachingFile>,
+    onRemoveFile: (IssueFile) -> Unit,
+    canSend: Boolean,
     canWrite: Boolean,
     onAttach: () -> Unit,
     onSend: () -> Unit,
@@ -80,6 +91,15 @@ fun CommentBar(
                     }
                 }
             }
+            if (files.isNotEmpty() || attaching.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().heightIn(max = CHIPS_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
+                    files.forEach { FileChip(it.name, formatSize(it.size), "Remove ${it.name}") { onRemoveFile(it) } }
+                    attaching.forEach { file ->
+                        val name = file.name ?: UNREAD_NAME
+                        FileChip(name, UPLOADING, "Cancel upload of $name", file::cancel)
+                    }
+                }
+            }
             Box(Modifier.fillMaxWidth().heightIn(max = COMMENT_MAX_HEIGHT).verticalScroll(rememberScrollState())) {
                 RichEditor(editor, replica, credentials, links, placeholder = COMMENT_PLACEHOLDER, onPicture = onPicture)
             }
@@ -89,7 +109,25 @@ fun CommentBar(
             "Send comment",
             onSend,
             look = if (!editor.isEmpty) ZkButtonLook.Filled else ZkButtonLook.Floating,
-            enabled = canWrite && !editor.isEmpty && !editor.isUploading,
+            enabled = canWrite && canSend,
         )
+    }
+}
+
+/** One file of the comment being written, as the web's chip: what it is, how big, and a way to take it off. */
+@Composable
+private fun FileChip(name: String, detail: String, removeLabel: String, onRemove: () -> Unit) {
+    val c = Zk.colors
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ZkIcon(ZkIcons.FileText, tint = c.t3, size = 14.dp)
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ZkText(name, Modifier.weight(1f, fill = false), style = Zk.type.secondary)
+            ZkText(detail, style = Zk.type.caption, color = c.t3)
+        }
+        ZkIconButton(ZkIcons.X, removeLabel, onRemove, look = ZkButtonLook.Plain, size = 28.dp, iconSize = 14.dp)
     }
 }
