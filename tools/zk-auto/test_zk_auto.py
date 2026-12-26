@@ -1668,7 +1668,7 @@ class FallbackTests(ZkAutoCase):
         prompt = second["prompt"]
         self.assertTrue(prompt.startswith(f"{REPLACES} ZIR-1"), prompt[:200])
         self.assertIn(f"The claim on ZIR-1 is yours: session `hermes:{named('ZIR-1')}`", prompt)
-        for word in ("its comments and its requests", "worktrees", "open pull requests", "not yours", "AGENTS.md",
+        for word in ("its comments and its requests", "worktrees", "open pull requests", "start your own wait", "AGENTS.md",
                      "When you must wait on a person"):
             self.assertIn(word, prompt)
         self.assertLess(prompt.index("that was then"), prompt.index("nobody had claimed it"))
@@ -2633,10 +2633,16 @@ def describe(call):
 
     def test_when_the_harness_does_not_archive_there_is_no_second_session_and_the_profile_waits(self):
         self.hit('''
+def turn(call, sid):
+    return {"outcome": "usage_limit", "resets_at": time.time() + 5 * 86400}
+
+
 def archive(call):
     return {"archived": False}
 ''')
         self.assertEqual(len(self.calls("run")), 1)
+        limit = json.loads((self.state_dir / "limit.json").read_text())
+        self.assertLess(limit["until"], time.time() + 1000)  # the backoff, not the reset in five days
         self.assertEqual(len(self.sessions_in_store()), 1)
         self.assertEqual(json.loads((self.state_dir / "limit.json").read_text())["key"], named("ZIR-1"))
         self.assertTrue((self.state_dir / named("ZIR-1") / "retry.json").exists())

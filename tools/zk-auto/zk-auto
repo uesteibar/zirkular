@@ -195,7 +195,7 @@ REPLACEMENT_PROMPT = REPLACEMENT_HEAD + """: that one stopped on a usage limit o
 
 {claim}
 
-Before you do anything else, read the Zirkular skill (the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources), then {key}, its comments and its requests. Then look for work that the earlier session left: folders, worktrees, branches and open pull requests. Continue that work; do not start it again. Background work that the earlier session started is not yours: you get no notification when it ends, so look at its result yourself.
+Before you do anything else, read the Zirkular skill (the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources), then {key}, its comments and its requests. Then look for work that the earlier session left: folders, worktrees, branches and open pull requests. Continue that work; do not start it again. You get no notification for background work that the earlier session started. If it still runs, do not start it a second time: start your own wait for it.
 """
 CLAIM_HELD = "The claim on {key} is yours: session `{session}`, label `{label}`. Use that session id to renew or release it."
 CLAIM_NOT_HELD = ("You hold no claim on {key}. Claim it only if you take on work here: session `{session}`, "
@@ -1355,11 +1355,10 @@ def run_replacement(args, board, harness, issue, limited):
         return 1
     (run_dir / RETRY_PROMPT).write_text(prompt)  # before the archive: after it there is nothing to resume
     why = set_aside(args, harness, issue)
-    if why:  # a second session beside the first would take its title: wait, as for the default model
+    if why:  # a second session beside the first would take its title: wait, and try the archive again
         log(f"{issue.ref}: {why}; no second session, the profile waits")
-        entry = read_fallbacks(args).get(limited) or {}
-        resets_at = entry["until"] - LIMIT_MARGIN if entry.get("known") else None
-        hold_for_limit(args, board, issue, resets_at, entry.get("reason"), run_dir)
+        # The backoff, not the provider's reset: that can be days away, and the archive may work sooner.
+        hold_for_limit(args, board, issue, None, (read_fallbacks(args).get(limited) or {}).get("reason"), run_dir)
         return 1
     save_prompt(run_dir, prompt, "-fallback")
     tell_fallback(args, board, issue, limited)
