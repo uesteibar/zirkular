@@ -20,8 +20,41 @@ Every deploy keeps the old binary as `bin/zirkular.prev`, polls `/api/health` fo
 - While the commit's own run is not done (or not listed yet), the pull request it came from can prove it, and then nothing is waited for. All of this must hold: the PR was merged into `main` from a branch of this repository, its head has the same git tree as the commit, `main` had nothing that head lacked, and CI passed that head by the rule above. The message names the PR. Any doubt, a red or unfinished PR run included, leaves the commit's own run to decide. A red run of the commit is refused whatever the PR says.
 - A run that is queued or in progress is waited for, at most 30 minutes (`ZK_CI_WAIT`, seconds). Right after a push it waits up to a minute for GitHub to list the run (`ZK_CI_APPEAR_WAIT`). The ship holds the lock meanwhile: to roll back, kill the waiting ship first.
 - It refuses when a run failed or was cancelled, when `gh` cannot answer, and when the checkout changed during the wait. To retry a flaky run, re-run it on GitHub, then `just ship` again.
+- A run of `main` also publishes the server it built ([Builds and releases](#builds-and-releases)), so a commit whose publish failed counts as red. Re-run the failed jobs on GitHub.
 - CI skips a commit that changes only `android/`, `desktop/`, `relay/` or `site/`. Such a commit ships on the newest earlier run of `main`, if nothing outside those folders differs since.
 - A rehearsal of the scripts with `ZK_SHIP_SKIP_GUARDS=1` skips this check with the other guards. Prod never skips it.
+
+## Builds and releases
+
+CI publishes the server as a static Linux binary (x86-64 and arm64) and as a Docker image of both, `ghcr.io/uesteibar/zirkular`. The image holds the same binary as the download. `deploy/publish.sh` does the publishing.
+
+| Channel | Published | Image tags | Channel file |
+| --- | --- | --- | --- |
+| `main` | every commit on `main` that CI passed | `main`, `main-<sha>` | `main.json` |
+| `release` | every tag `server-v1.2.3` | `1.2.3`, `1.2`, `latest` | `release.json` |
+
+A channel file is at `https://github.com/uesteibar/zirkular/releases/download/server-builds/<channel>.json`:
+
+```json
+{ "channel": "main", "version": "main-0a83b0e9", "build": 812, "sha": "0a83b0e9", "commit": "<40 hex>",
+  "built_at": "2026-01-01T12:00:00Z", "image": "ghcr.io/uesteibar/zirkular@sha256:...",
+  "binaries": {
+    "linux-x86_64": { "url": "...", "sha256": "...", "size": 123, "unpacked_sha256": "..." },
+    "linux-aarch64": { "url": "...", "sha256": "...", "size": 123, "unpacked_sha256": "..." } } }
+```
+
+- `url` is the gzipped binary; `sha256` and `size` are of that file, `unpacked_sha256` of the binary inside. A release also has `notes`, the address of its GitHub Release. `build` is the number of commits, so a higher one is newer; `GET /api/version` of a running server answers the same `version`, `channel`, `sha` and `build`.
+- `server-builds` is one prerelease that stays. It holds both channel files and, for the newest 20 builds of `main`, `zirkular-main-<build>-<commit>-linux-<x86_64|aarch64>.gz` and `<commit>.json`, the channel file of exactly that commit.
+- A channel never goes back: a run that finishes after a newer one publishes its commit and leaves `main.json` and the image tag `main` where they are. So does an older version tagged later, with `release.json` and `latest`.
+- A channel file is replaced by removing and uploading it, so for a moment it can answer 404: a reader tries again.
+
+To release, tag a commit of `main` that CI passed, and push the tag: `git tag server-v1.2.3 <commit> && git push origin server-v1.2.3`. The workflow (`server-release.yml`) refuses a tag of another shape, a commit that is not on `main` and one without a green CI run (a commit that only changes what CI skips is judged by the one before it). It makes the GitHub Release `server-v1.2.3` with both binaries and `SHA256SUMS`. No release of the server is "Latest": that belongs to the Mac app, whose updater reads `releases/latest`.
+
+### Docker
+
+[`compose.yaml`](../compose.yaml) is the example to copy. The data is in the volume at `/data`, the server runs as user 65532, and the port is published on `127.0.0.1` only: put your own HTTPS route in front and set `ZIRKULAR_PUBLIC_URL` to its address. The image starts with `serve --init`, so an empty volume gets a new database; without `--init`, `serve` refuses a missing one. Make the first account with `docker compose exec zirkular zirkular user create --email you@acme.test --name "Your Name"` and type the password. The image sets `ZIRKULAR_CONTAINER=1`.
+
+A local build has no git history, so say which commit it is: `docker build -t zirkular --build-arg ZIRKULAR_BUILD_SHA="$(git rev-parse HEAD)" .`
 
 ## Local settings
 
@@ -45,6 +78,7 @@ People come in by invite. `ZIRKULAR_OPEN_SIGNUP=1` in the service's environment 
 - Files are not in the database. The files of issues are under `<home>/issue-files/<xx>/<sha256>` (`xx` is the first two hex characters), and the pictures and demos of requests are under `<home>/attachments`; the database only holds their names, sizes and types. A file the database no longer refers to is removed by the server after the 10-minute restore window, on start and then hourly. The size limit per file is `ZIRKULAR_MAX_ATTACHMENT_BYTES` (default 50 MB; set it in the unit's environment file, and mind that a reverse proxy in front must allow the same body size on `/api/issues/*/files` and `/api/attachments`).
 - Before a build migrates an existing database, it copies it to `<home>/backups/zirkular-schema<old>-<UTC time>.db` and logs the name. Only its owner can read it, the newest 5 are kept, and no other file in that folder is touched. When the copy cannot be made, the server does not start and nothing is migrated. A new database and an up to date one are not copied. Every command that opens the database does this, `init` in a deploy included.
 - To go back to the version that wrote a copy: stop the server, copy it over `<home>/zirkular.db`, remove `zirkular.db-wal` and `zirkular.db-shm`, and start the older binary or image (the newer one would migrate it again). What was written since the copy is lost. The copy holds the database only, so a file removed since then is missing afterwards.
+- In the Docker setup the home is `/data` in the volume (`zirkular_data` with the example), and the image has no shell. After `docker compose down`: `docker run --rm --user 65532:65532 -v zirkular_data:/data alpine sh -c 'cd /data && cp backups/<copy> zirkular.db && rm -f zirkular.db-wal zirkular.db-shm'`, then set the older image in `compose.yaml` and `docker compose up -d`.
 - Prod backups go to `~/.local/share/zirkular-backups` (the last 30). Each backup is `<time>.db` and, beside it, `<time>.issue-files/` and `<time>.attachments/` with the files of each folder, made with hard links (a file is never rewritten, and the sweep only unlinks the original, so the backup stays whole; it falls back to a copy across filesystems). Retention removes a database backup and its two folders together.
 - To restore a backup: stop the service, copy `<time>.db` to `<home>/zirkular.db` (remove `zirkular.db-wal` and `-shm`), replace `<home>/issue-files` with a copy of `<time>.issue-files` and `<home>/attachments` with a copy of `<time>.attachments`, start the service. Restoring only the database leaves file rows without bytes (the page shows a broken image), and restoring only the files is harmless but wasteful: the sweep removes what the database does not name.
 
