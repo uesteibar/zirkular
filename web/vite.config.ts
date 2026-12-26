@@ -19,5 +19,5 @@ export default defineConfig({
   define: { __BUILD_ID__: JSON.stringify(buildId()) },
   plugins: [react()],
   server: { proxy: { '/api': api } },
-  test: { environment: 'node' },
+  test: { environment: 'node', setupFiles: ['./src/testSetup.ts'] },
 })

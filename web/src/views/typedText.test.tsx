@@ -64,6 +64,10 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await unmount()
+  // A test that failed with fake timers on has not restored them; the frame must come from the real clock.
+  vi.useRealTimers()
+  // Tiptap's deferred focus runs in a frame: let it run here, not in the next test.
+  await new Promise((resolve) => requestAnimationFrame(resolve))
   vi.restoreAllMocks()
   history.pushState(null, '', '/')
 })
