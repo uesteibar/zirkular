@@ -14,6 +14,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
-import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.components.ZkActionSheet
 import com.uesteibar.zirkular.ui.components.ZkPopoverDivider
 import com.uesteibar.zirkular.ui.components.ZkPopoverItem
@@ -67,6 +70,10 @@ class IssueContextMenuState {
     var pickerProperty by mutableStateOf<Property?>(null)
         private set
 
+    /** Which opening of a picker this is: what is typed in one is saved under it alone. */
+    var opening by mutableIntStateOf(0)
+        private set
+
     /** The issue key whose row/card should stay highlighted while its context menu is open. */
     val highlightedKey: String?
         get() = menu?.key
@@ -84,16 +91,41 @@ class IssueContextMenuState {
         menu = null
         pickerKey = key
         pickerProperty = property
+        opening++
     }
 
     fun dismissPicker() {
         // Keep pickerKey mounted so WaitingNote / AskClose dialogs inside PropertyPickers survive StatusPicker dismissal.
         pickerProperty = null
     }
+
+    companion object {
+        /** The issue a note is for survives process death; the menu and the picker over it do not. */
+        val Saver = listSaver<IssueContextMenuState, Any>(
+            save = { state -> state.pickerKey?.let { listOf(it, state.opening) }.orEmpty() },
+            restore = { (key, opening) ->
+                IssueContextMenuState().apply {
+                    pickerKey = key as String
+                    this.opening = opening as Int
+                }
+            },
+        )
+    }
 }
 
 @Composable
-fun rememberIssueContextMenuState(): IssueContextMenuState = remember { IssueContextMenuState() }
+fun rememberIssueContextMenuState(): IssueContextMenuState =
+    rememberSaveable(saver = IssueContextMenuState.Saver) { IssueContextMenuState() }
+
+/**
+ * Composes the pickers of the issue the menu opened one on, as new for each opening, so that nothing saved by an
+ * earlier one is taken by a later one.
+ */
+@Composable
+fun PickerOpening(state: IssueContextMenuState, content: @Composable (issueKey: String) -> Unit) {
+    val issueKey = state.pickerKey ?: return
+    key(state.opening) { content(issueKey) }
+}
 
 /**
  * Mounted once in [com.uesteibar.zirkular.ui.shell.Shell]. Renders the anchored [ZkPopoverMenu]
@@ -221,20 +253,16 @@ fun IssueContextMenuHost(
         }
     }
 
-    val currentPickerKey = state.pickerKey
-    if (currentPickerKey != null) {
-        // Which issue these are for is not saved, so what is typed in them is not either.
-        SavedWhileOpen(open = false) {
-            PropertyPickers(
-                open = state.pickerProperty,
-                key = currentPickerKey,
-                replica = view,
-                me = me,
-                writeRefusedReason = writeRefusedReason,
-                actions = propertyActions,
-                onDismiss = { state.dismissPicker() },
-            )
-        }
+    PickerOpening(state) { issueKey ->
+        PropertyPickers(
+            open = state.pickerProperty,
+            key = issueKey,
+            replica = view,
+            me = me,
+            writeRefusedReason = writeRefusedReason,
+            actions = propertyActions,
+            onDismiss = { state.dismissPicker() },
+        )
     }
 }
 
