@@ -6,8 +6,10 @@ import importlib.util
 import json
 import os
 import pathlib
+import shlex
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -337,7 +339,9 @@ def cursor_value(path):
         return None
 
 
-class ZkWaitTests(unittest.TestCase):
+class ZkWaitCase(unittest.TestCase):
+    """A temporary folder, and zk-wait run against the fake."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -386,6 +390,9 @@ class ZkWaitTests(unittest.TestCase):
         out, err = proc.communicate(timeout=timeout)
         return proc.returncode, out, err
 
+
+
+class ZkWaitTests(ZkWaitCase):
     def test_executable(self):
         self.assertTrue(os.access(ZK_WAIT, os.X_OK))
 
@@ -1029,6 +1036,170 @@ class ZkWaitTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 2, proc.stderr)
             files = os.listdir(os.path.join(home, ".cache", "zk-wait"))
             self.assertIn("hermes:home%2FT-1.cursor", files)
+
+
+# A delivery command of one's own: keeps what it got, and fails while the file "refuse" exists.
+DELIVER = """import json, os, sys
+log, refuse, session = sys.argv[1], sys.argv[2], sys.argv[3]
+digest, refused = sys.stdin.read(), os.path.exists(refuse)
+with open(log, "a") as out:
+    out.write(json.dumps({"session": session, "digest": digest.splitlines(), "ok": not refused}) + "\\n")
+if refused:
+    sys.exit("the session is busy")
+"""
+KEEPS_WATCHING = "next: act. zk-wait keeps watching, so do not start it again"
+ENDED = "next: act. zk-wait has ended: the session holds no claim any more"
+
+
+class DeliveryCase(ZkWaitCase):
+    def setUp(self):
+        super().setUp()
+        root = pathlib.Path(self.tmp.name)
+        self.log, self.refuse = root / "delivered.jsonl", root / "refuse"
+        (root / "deliver.py").write_text(DELIVER)
+        self.command = shlex.join([sys.executable, str(root / "deliver.py"), str(self.log), str(self.refuse)])
+
+    def watch(self, server, **more):
+        more.setdefault("extra_args", ["--harness-cmd", self.command, "--to", "chat-7"])
+        proc = self.spawn(server, **more)
+        self.addCleanup(self.kill, proc)
+        return proc
+
+    def kill(self, proc):
+        if proc.poll() is None:
+            proc.kill()
+        proc.communicate()
+
+    def attempts(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def delivered(self, count):
+        """The first ``count`` digests that arrived."""
+        self.assertTrue(wait_until(lambda: len([a for a in self.attempts() if a["ok"]]) >= count), self.attempts())
+        return [a["digest"] for a in self.attempts() if a["ok"]]
+
+    def read_to_the_end(self, server):
+        self.assertTrue(wait_until(lambda: cursor_value(self.cursor_path()) == server.seq), "it never read the events")
+
+
+class DeliveryTests(DeliveryCase):
+    def test_a_digest_goes_to_the_session_and_it_keeps_watching(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            proc = self.watch(server)
+            self.read_to_the_end(server)
+            server.comment("ZIR-1", "u_unai", "first")
+            self.assertEqual(self.delivered(1), [['ZIR-1 · Unai commented: "first"', KEEPS_WATCHING]])
+            self.assertEqual(self.attempts()[0]["session"], "chat-7")
+            self.read_to_the_end(server)
+            server.comment("ZIR-1", "u_unai", "second")
+            self.assertEqual(self.delivered(2)[1], ['ZIR-1 · Unai commented: "second"', KEEPS_WATCHING])
+            self.assertIsNone(proc.poll())
+
+    def test_a_failed_delivery_keeps_the_cursor_and_loses_no_event(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            proc = self.watch(server)
+            self.read_to_the_end(server)
+            before = cursor_value(self.cursor_path())
+            self.refuse.touch()
+            server.comment("ZIR-1", "u_unai", "first")
+            self.assertTrue(wait_until(lambda: len(self.attempts()) >= 2), "it did not try again")
+            self.assertEqual(cursor_value(self.cursor_path()), before)
+            server.comment("ZIR-1", "u_unai", "second")
+            self.refuse.unlink()
+            self.assertEqual(self.delivered(1)[0], [
+                'ZIR-1 · Unai commented: "first"', 'ZIR-1 · Unai commented: "second"', KEEPS_WATCHING])
+            self.read_to_the_end(server)
+            self.kill(proc)
+
+    def test_a_failed_delivery_says_why_on_stderr(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            self.refuse.touch()
+            proc = self.watch(server, timeout=3)
+            self.assertTrue(wait_until(lambda: os.path.exists(self.cursor_path())))
+            server.comment("ZIR-1", "u_unai", "hello")
+            code, out, err = self.finish(proc)
+            self.assertEqual(code, 2, err)
+            self.assertIn("the session is busy", err)
+            self.assertEqual(out, "")
+
+    def test_a_release_is_delivered_and_ends_it(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            proc = self.watch(server)
+            self.read_to_the_end(server)
+            server.unclaim("ZIR-1")
+            server.release("ZIR-1")
+            code, _, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.delivered(1), [["ZIR-1 · claim released by Unai", ENDED]])
+
+    def test_the_sessions_own_release_ends_it_without_a_digest(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            proc = self.watch(server)
+            self.read_to_the_end(server)
+            server.unclaim("ZIR-1")
+            server.release("ZIR-1", actor=server.me_id)
+            code, _, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertIn("holds no claim", err)
+            self.assertEqual(self.attempts(), [])
+            # The next run must not believe that the session still holds one.
+            proc = self.watch(server, timeout=0.3)
+            self.assertEqual(self.finish(proc)[0], 2)
+
+    def test_one_of_two_claims_released_goes_on(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            server.claim("ZIR-2", "s1")
+            proc = self.watch(server)
+            self.read_to_the_end(server)
+            server.unclaim("ZIR-2")
+            server.release("ZIR-2")
+            self.assertEqual(self.delivered(1), [["ZIR-2 · claim released by Unai", KEEPS_WATCHING]])
+            self.assertIsNone(proc.poll())
+
+    def test_before_the_first_claim_it_waits(self):
+        with FakeZirkular() as server:
+            proc = self.watch(server)
+            self.read_to_the_end(server)
+            server.comment("ZIR-2", "u_unai", "not mine")
+            self.assert_read_all_without_waking(proc, server, self.cursor_path(), "it ended with no claim yet")
+            server.claim("ZIR-1", "s1")
+            server.comment("ZIR-1", "u_unai", "mine")
+            self.assertEqual(self.delivered(1)[0][0], 'ZIR-1 · Unai commented: "mine"')
+
+    def test_stdout_of_the_command_is_the_stdout_of_zk_wait(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            proc = self.watch(server, extra_args=["--harness-cmd", "sh -c cat", "--to", "chat-7"])
+            self.assertTrue(wait_until(lambda: os.path.exists(self.cursor_path())))
+            server.unclaim("ZIR-1")
+            server.release("ZIR-1")
+            code, out, err = self.finish(proc)
+            self.assertEqual((code, out.splitlines()), (0, ["ZIR-1 · claim released by Unai", ENDED]), err)
+
+    def test_options_that_do_not_fit_are_refused_with_the_way_out(self):
+        with FakeZirkular() as server:
+            for options, words in (
+                    (["--to", "chat-7"], "--harness"),
+                    (["--harness", "codex"], "--to"),
+                    (["--harness", "codex", "--harness-cmd", "true", "--to", "x"], "--harness-cmd"),
+                    (["--harness", "claude-code", "--to", "x"], "background"),
+                    (["--harness", "hermes", "--to", "x"], "background"),
+                    (["--harness", "pi", "--to", "x"], "adapters/pi.ts"),
+                    (["--harness", "codec", "--to", "x"], "codex, opencode, t3-code"),
+                    (["--harness-cmd", "/no/such/command", "--to", "x"], "/no/such/command")):
+                with self.subTest(options=options):
+                    code, out, err = self.finish(self.spawn(server, extra_args=options, timeout=1))
+                    self.assertEqual((code, out), (1, ""), err)
+                    self.assertIn(words, err)
+            self.assertEqual(server.request_log, [])
 
 
 if __name__ == "__main__":

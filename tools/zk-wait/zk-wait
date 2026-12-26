@@ -4,6 +4,13 @@
 Polls the member feed and exits 0 with a short digest when something needs the
 chat's attention.  Stdlib only.
 
+Where the end of a background command does not wake the chat, it delivers the
+digest to the session itself and keeps watching: `--harness NAME --to ID` uses
+adapters/NAME next to this file, and `--harness-cmd CMD --to ID` your own
+command.  It is called as `CMD ID` with the digest on stdin, and exit 0 means
+delivered.  A digest that did not arrive is tried again: no event is lost.
+It ends when the session holds no claim any more, or at --timeout.
+
 By default it wakes only for events on issues whose live claim has session X
 (the --session value), plus issue.released of such an issue.  Optional --issue
 KEY (repeatable) narrows it further to those keys, still only when claimed by X.
@@ -14,7 +21,10 @@ import argparse
 import http.client
 import json
 import os
+import shlex
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -30,6 +40,20 @@ EXIT_CLIENT = 4
 FEED_PAGE = 500
 MAX_DIGEST_LINES = 20
 HTTP_TIMEOUT_SECS = 30
+DELIVERY_MIN_SECS = 60  # a delivery that starts near --timeout still gets this long
+
+ADAPTERS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "adapters")
+HARNESSES = ("codex", "opencode", "t3-code")  # their sessions are written to
+WAKES_BY_ITSELF = "needs no --harness: run zk-wait in the background, and its end wakes the session"
+NO_ADAPTER = {
+    "hermes": "Hermes " + WAKES_BY_ITSELF,
+    "claude-code": "Claude Code " + WAKES_BY_ITSELF,
+    "pi": "Pi has an extension that runs zk-wait for you: load %s" % os.path.join(ADAPTERS, "pi.ts"),
+}
+
+NEXT_AGAIN = "next: act, then run zk-wait again"
+NEXT_WATCHING = "next: act. zk-wait keeps watching, so do not start it again"
+NEXT_ENDED = "next: act. zk-wait has ended: the session holds no claim any more"
 
 
 class NetworkError(Exception):
@@ -448,9 +472,50 @@ def poll_once(api, names, me, cursor, session, known, issue_filter=None):
 
 
 def print_digest(lines):
-    output = list(lines) + ["next: act, then run zk-wait again"]
+    output = list(lines) + [NEXT_AGAIN]
     sys.stdout.write("\n".join(output) + "\n")
     sys.stdout.flush()
+
+
+def delivery_command(harness, command, to):
+    """The argv that gets each digest, or None: print one and exit."""
+    if not (harness or command or to):
+        return None
+    if harness and command:
+        raise ValueError("give --harness or --harness-cmd, not both")
+    if harness in NO_ADAPTER:
+        raise ValueError(NO_ADAPTER[harness])
+    if harness and harness not in HARNESSES:
+        raise ValueError("unknown --harness %s: it can be %s. For another one, give your own command with "
+                         "--harness-cmd (CMD SESSION_ID, the digest on stdin)" % (harness, ", ".join(HARNESSES)))
+    if not to:
+        raise ValueError("--harness and --harness-cmd need --to SESSION_ID, the session that gets the digest")
+    if harness:
+        return [sys.executable, os.path.join(ADAPTERS, harness), to]
+    if not command:
+        raise ValueError("--to needs --harness NAME (%s) or --harness-cmd CMD" % ", ".join(HARNESSES))
+    argv = shlex.split(command)
+    if not argv or not shutil.which(argv[0]):
+        raise ValueError("cannot run the --harness-cmd %s" % command)
+    return argv + [to]
+
+
+def deliver(argv, lines, seconds):
+    """Give the digest to the session. Returns None, or why it did not arrive. The command's stdout is ours."""
+    # A file, not a pipe: a daemon the command leaves behind must not keep us waiting for its stderr.
+    with tempfile.TemporaryFile() as errors:
+        try:
+            code = subprocess.run(argv, input=("\n".join(lines) + "\n").encode("utf-8"), stderr=errors,
+                                  timeout=seconds).returncode
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return str(exc)
+        errors.seek(0)
+        said = errors.read().decode("utf-8", "replace").strip()
+    if said:
+        sys.stderr.write(said + "\n")
+    if code == 0:
+        return None
+    return said.splitlines()[-1] if said else "it exited %d" % code
 
 
 def wait_for(deadline, seconds):
@@ -504,6 +569,19 @@ def main(argv=None):
     parser.add_argument("--interval", type=float, default=20.0)
     parser.add_argument("--timeout", type=float, default=6 * 60 * 60)
     parser.add_argument("--cursor-file", default=None)
+    parser.add_argument(
+        "--harness",
+        default=None,
+        metavar="NAME",
+        help="Deliver each digest to a session of this harness and keep watching: %s." % ", ".join(HARNESSES),
+    )
+    parser.add_argument(
+        "--harness-cmd",
+        default=None,
+        metavar="CMD",
+        help="Deliver with your own command: CMD SESSION_ID, the digest on stdin, exit 0 = delivered.",
+    )
+    parser.add_argument("--to", default=None, metavar="SESSION_ID", help="The harness session that gets the digests.")
     args = parser.parse_args(argv)
 
     url = args.url or os.environ.get("ZIRKULAR_URL")
@@ -520,6 +598,12 @@ def main(argv=None):
         return EXIT_LOCAL
     if args.timeout < 0:
         sys.stderr.write("zk-wait: --timeout cannot be negative\n")
+        return EXIT_LOCAL
+
+    try:
+        command = delivery_command(args.harness, args.harness_cmd, args.to)
+    except ValueError as exc:
+        sys.stderr.write("zk-wait: %s\n" % exc)
         return EXIT_LOCAL
 
     cursor_path = args.cursor_file or os.path.expanduser(
@@ -542,7 +626,8 @@ def main(argv=None):
     initialized = False
     deadline = time.monotonic() + args.timeout
     backoff_base = min(1.0, max(0.05, args.interval))
-    backoff = backoff_base
+    backoff = delivery_backoff = backoff_base
+    held = False
 
     try:
         while True:
@@ -564,16 +649,34 @@ def main(argv=None):
                     api, names, me, cursor, args.session, known, issue_filter
                 )
                 backoff = backoff_base
+                # A digest means a claim: its event passed the gate of claimed issues.
+                held = held or bool(snapshot or lines)
+                ended = command is not None and held and not snapshot
+                if lines and command:
+                    why = deliver(command, lines + [NEXT_ENDED if ended else NEXT_WATCHING],
+                                  max(deadline - time.monotonic(), DELIVERY_MIN_SECS))
+                    if why:
+                        # Cursor and claims stay as they were: the next poll reads the same events again.
+                        sys.stderr.write("zk-wait: not delivered, trying again: %s\n" % why)
+                        sys.stderr.flush()
+                        if not wait_for(deadline, delivery_backoff):
+                            return timeout_exit(args.timeout)
+                        delivery_backoff = min(delivery_backoff * 2, 60.0)
+                        continue
+                    delivery_backoff = backoff_base
                 if snapshot != known:
                     save_claims(claims_path, snapshot)
                 known = snapshot
-                if lines:
+                if lines and not command:
                     print_digest(lines)
                     save_cursor(cursor_path, next_cursor)
                     return EXIT_OK
                 if next_cursor != cursor:
                     cursor = next_cursor
                     save_cursor(cursor_path, cursor)
+                if ended:
+                    sys.stderr.write("zk-wait: ended: the session holds no claim any more\n")
+                    return EXIT_OK
                 if not wait_for(deadline, args.interval):
                     return timeout_exit(args.timeout)
             except HttpError as exc:
