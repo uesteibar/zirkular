@@ -111,7 +111,7 @@ fun ConnectAgentSheet(
     var showAll by rememberSaveable(visible) { mutableStateOf(false) }
     var byHand by rememberSaveable(visible) { mutableStateOf(false) }
 
-    var knownMemberIds by rememberSaveable(visible) { mutableStateOf<ArrayList<String>?>(null) }
+    var knownMemberIds by rememberSaveable(visible) { mutableStateOf<List<String>?>(null) }
     // Until the replica is caught up, who was there is not known.
     LaunchedEffect(visible, replicaState.caughtUp) {
         if (visible && replicaState.caughtUp && knownMemberIds == null) knownMemberIds = ArrayList(replicaState.view.members.keys)

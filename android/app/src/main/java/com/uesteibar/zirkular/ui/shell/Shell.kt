@@ -966,7 +966,10 @@ fun Shell(
                 GetStartedMenu(
                     steps,
                     onOpen = ::openStep,
-                    onHide = { onPersistGetStarted(session.replicaKey, GetStartedMark.Hidden) },
+                    onHide = {
+                        menuOpen = false
+                        onPersistGetStarted(session.replicaKey, GetStartedMark.Hidden)
+                    },
                 )
             }
             WorkspaceMenu(
