@@ -1,5 +1,5 @@
 // The scratch server: this checkout's debug binary on demo data, or origin/main's on a copy of that data.
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import {
   cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync,
   writeFileSync,
@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 
 export const ROOT = resolve(import.meta.dirname, "../..");
 export const SCRATCH = join(ROOT, "target/scratch");
@@ -58,6 +59,12 @@ export function run(command: string, args: string[], cwd = ROOT) {
   return r.stdout;
 }
 
+/** For what takes long: other work goes on meanwhile. */
+export const runLong = (command: string, args: string[], cwd = ROOT) =>
+  promisify(execFile)(command, args, { cwd, maxBuffer: 1e8 }).catch((e) => {
+    throw new Error(`${command} ${args.join(" ")}: ${(e.stderr ?? "") + (e.stdout ?? "") || e.message}`);
+  });
+
 /** A process is ours when it is alive and still the command we started: the system reuses pids. */
 export const running = (pid: number, mark: string) =>
   spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes(mark);
@@ -106,21 +113,21 @@ function binaryIsStale(root: string, binary: string) {
 }
 
 /** Builds the web app and the debug binary of a checkout, when their sources changed. */
-function build(root: string) {
+async function build(root: string) {
   const web = join(root, "web");
   if (!existsSync(join(web, "node_modules/.bin/vite"))) {
     say("installing the web dependencies...");
-    run("npm", ["ci"], web);
+    await runLong("npm", ["ci"], web);
   }
   const sources = ["src", "public", "index.html", "vite.config.ts", "package-lock.json"].map((f) => join(web, f));
   if (newest(sources) > builtAt(join(web, "dist/index.html"))) {
     say("building the web app...");
-    run("npm", ["run", "build"], web);
+    await runLong("npm", ["run", "build"], web);
   }
   const binary = join(root, "target/debug/zirkular");
   if (binaryIsStale(root, binary)) {
     say("building the server...");
-    run("cargo", ["build"], root);
+    await runLong("cargo", ["build"], root);
   }
   return binary;
 }
@@ -215,7 +222,7 @@ async function startBefore(now: Env, dir: string): Promise<Env> {
   const old = readEnv(dir);
   if (old) await stop(old.pid, mark(old.home));
   const root = mainTree();
-  const binary = build(root);
+  const binary = await build(root);
   mkdirSync(dir, { recursive: true });
   const migrations = (of: string) => readdirSync(join(of, "src/store/sqlite/migrations")).join();
   if (migrations(root) !== migrations(ROOT)) {
@@ -239,7 +246,7 @@ async function startBefore(now: Env, dir: string): Promise<Env> {
  * `before` is origin/main beside it, on a copy of the same data. `dir` is a second, separate server.
  */
 export async function up({ fresh = false, before = false, dir = SCRATCH } = {}): Promise<Env> {
-  const binary = build(ROOT);
+  const binary = await build(ROOT);
   mkdirSync(dir, { recursive: true });
   let env = readEnv(dir);
   if (env && (fresh || !env.slug || env.built !== builtAt(binary))) await stop(env.pid, mark(env.home));

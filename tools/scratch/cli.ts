@@ -93,7 +93,7 @@ const commands: Record<string, { words: number; takes?: Option[]; does: (words: 
     },
   },
   shot: { words: 2, takes: ["phone", "desktop", "dark", "as", "wait", "click", "before"], does: ([place, name], on) => shot(place!, name!, on) },
-  "android up": { words: 0, does: async () => console.log(`${(await android.up(await up())).serial} is signed in`) },
+  "android up": { words: 0, does: async () => console.log(`${(await android.up(up())).serial} is signed in`) },
   "android ui": { words: 0, does: async () => { for (const n of await android.phone().ui()) console.log(`[${n.box}] ${n.type === "EditText" ? "(field) " : ""}${n.text}`); } },
   "android tap": { words: 1, does: ([label]) => android.phone().tap(label!) },
   "android text": { words: 1, does: ([words]) => android.phone().text(words!) },

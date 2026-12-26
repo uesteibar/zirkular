@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "no
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { builtAt, isFree, isKey, newest, rest, ROOT, run, running, say, SCRATCH, stop, TIMEZONE, type Env } from "./server.ts";
+import { builtAt, isFree, isKey, newest, rest, ROOT, run, runLong, running, say, SCRATCH, stop, TIMEZONE, type Env } from "./server.ts";
 
 const AVD = process.env.ZK_AVD ?? "zk_pixel";
 const PACKAGE = "com.uesteibar.zirkular.debug";
@@ -137,11 +137,11 @@ function driver(serial: string, slug: string) {
 }
 export type Phone = ReturnType<typeof driver>;
 
-function build() {
+async function build() {
   const sources = ["app/src/main", "app/src/debug", "app/build.gradle.kts", "build.gradle.kts", "gradle.properties", "gradle"].map((f) => join(ROOT, "android", f));
   if (newest(sources.filter(existsSync)) <= builtAt(APK)) return;
   say("building the Android app...");
-  run("./gradlew", ["assembleDebug", "-q"], join(ROOT, "android"));
+  await runLong("./gradlew", ["assembleDebug", "-q"], join(ROOT, "android"));
 }
 
 function checkSdk() {
@@ -178,12 +178,17 @@ async function stopEmulator() {
 }
 
 export const android = {
-  /** The app in our emulator, signed in to `env` (a line's too): starts, installs and pairs what is not yet. */
-  async up(env: Env, { as = Object.keys(env.people)[0]! } = {}): Promise<Phone> {
+  /**
+   * The app in our emulator, signed in to `server` (a line's `env` too): starts, installs and pairs what is not yet.
+   * Give it the promise of `up()`, and the server, the app and the emulator get ready at the same time.
+   */
+  async up(server: Env | Promise<Env>, { as }: { as?: string } = {}): Promise<Phone> {
     checkSdk();
-    build();
-    let state = readState();
-    if (!state || !running(state.pid, mark(state))) state = await boot();
+    const old = readState();
+    const isUp = old && running(old.pid, mark(old));
+    const [env, booted] = await Promise.all([server, isUp ? old : boot(), build()]);
+    let state = booted;
+    as ??= Object.keys(env.people)[0]!;
     const phone = driver(`emulator-${state.port}`, env.slug);
     if (state.installed !== builtAt(APK)) {
       await phone.adb("install", "-r", APK);
