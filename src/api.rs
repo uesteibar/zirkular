@@ -499,19 +499,16 @@ async fn create_epic(
     Auth(me): Auth,
     State(state): State<AppState>,
     Path(project_id): Path<String>,
+    headers: HeaderMap,
     body: Body<NewEpic>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let NewEpic { name, description } = json_body(body)?;
-    let events = state
-        .apply(
-            &me,
-            Command::CreateEpic {
-                project_id,
-                name,
-                description,
-            },
-        )
-        .await?;
+    let command = Command::CreateEpic {
+        project_id,
+        name,
+        description,
+    };
+    let events = state.apply(&me, keyed(&headers, command)).await?;
     let id = payload_id(&events)?;
     let store = state.store.clone();
     let epic = blocking(move || store.epic(&id)).await?;
@@ -770,6 +767,7 @@ struct NewIssue {
 async fn create_issue(
     Auth(me): Auth,
     State(state): State<AppState>,
+    headers: HeaderMap,
     body: Body<NewIssue>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let b = json_body(body)?;
@@ -799,7 +797,8 @@ async fn create_issue(
         parent: b.parent.as_deref().map(normalized_key),
         files: b.files,
     };
-    let events = state.apply(&me, Command::CreateIssue(draft)).await?;
+    let command = keyed(&headers, Command::CreateIssue(draft));
+    let events = state.apply(&me, command).await?;
     let id = issue_id(&events)?;
     let store = state.store.clone();
     let (issue, files) = blocking(move || {
@@ -1191,9 +1190,28 @@ async fn release_issue(
     Ok(changed(&places, "issue", places.of(&issue), &events))
 }
 
-/// The writer's key for one comment (law 40). A header and not a field of
-/// `NewComment`: a server from before it ignores it instead of refusing.
+/// The writer's key for one write (law 40). A header and not a field of the
+/// body: a server from before it ignores it instead of refusing.
 pub(crate) const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
+
+/// The key as sent. Bytes that are not ASCII are refused with the command's own
+/// words.
+fn sent_key(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(IDEMPOTENCY_KEY)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+}
+
+/// A create or an upload under the writer's key, when one came (law 40).
+pub(crate) fn keyed(headers: &HeaderMap, command: Command) -> Command {
+    match sent_key(headers) {
+        Some(key) => Command::Keyed {
+            key,
+            command: Box::new(command),
+        },
+        None => command,
+    }
+}
 
 async fn create_comment(
     Auth(me): Auth,
@@ -1209,10 +1227,7 @@ async fn create_comment(
     } = json_body(body)?;
     let key = normalized_key(&key);
     let written_text = body.clone();
-    // Bytes that are not ASCII are refused with the command's own words.
-    let idempotency_key = headers
-        .get(IDEMPOTENCY_KEY)
-        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+    let idempotency_key = sent_key(&headers);
     let events = state
         .apply(
             &me,

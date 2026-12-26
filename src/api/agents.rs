@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 
 use super::workspaces::{mine, remove};
 use super::{
-    changed, named_projects, normalized_key, not_found, payload_id, query, read_issue, written,
-    Body, Params,
+    changed, keyed, named_projects, normalized_key, not_found, payload_id, query, read_issue,
+    written, Body, Params,
 };
 use crate::access;
 use crate::decision::visual_hint;
@@ -381,6 +381,7 @@ async fn create_request(
     Auth(me): Auth,
     State(state): State<AppState>,
     Path(key): Path<String>,
+    headers: HeaderMap,
     body: Body<NewRequest>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let NewRequest {
@@ -390,18 +391,14 @@ async fn create_request(
         blocks,
     } = json_body(body)?;
     let hint = visual_hint(&title, &blocks);
-    let events = state
-        .apply(
-            &me,
-            Command::CreateRequest {
-                issue_key: normalized_key(&key),
-                to,
-                title,
-                app,
-                blocks,
-            },
-        )
-        .await?;
+    let command = Command::CreateRequest {
+        issue_key: normalized_key(&key),
+        to,
+        title,
+        app,
+        blocks,
+    };
+    let events = state.apply(&me, keyed(&headers, command)).await?;
     let request = read_request(&state, &payload_id(&events)?).await?;
     let places = state.places().await?;
     let (status, Json(mut body)) = written(&places, "request", places.of(&request), &events);

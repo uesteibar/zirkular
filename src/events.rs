@@ -79,6 +79,12 @@ pub const WORKSPACE_DELETED: &str = "workspace.deleted";
 /// The payload is the workspace and who is in it as it comes back.
 pub const WORKSPACE_RESTORED: &str = "workspace.restored";
 
+/// What a write sent with a key (law 40) adds to the event of what it made: the
+/// key, and a hash of what was sent. A comment has its key as a field and is
+/// compared as it is.
+pub const IDEMPOTENCY_KEY_FIELD: &str = "idempotency_key";
+pub const SENT_SHA256_FIELD: &str = "sent_sha256";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceCreated {
     pub id: WorkspaceId,

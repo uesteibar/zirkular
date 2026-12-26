@@ -13,6 +13,7 @@ pub(crate) mod fixtures;
 mod inbox;
 mod issue_files;
 mod notifications;
+mod once;
 pub(crate) use issue_files::file_name;
 mod links;
 mod personal;
@@ -280,6 +281,9 @@ fn decide(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Dec
 /// Whether a command says what it acts on by an issue key, which only means
 /// something inside one workspace.
 fn names_by_key(command: &Command) -> bool {
+    if let Command::Keyed { command, .. } = command {
+        return names_by_key(command);
+    }
     matches!(
         command,
         Command::UpdateIssue { .. }
@@ -300,6 +304,7 @@ fn names_by_key(command: &Command) -> bool {
 /// The command itself, against the store as the actor sees it.
 fn decide_command(tx: &mut dyn Tx, who: &Who, command: &Command, now: i64) -> Result<Decision> {
     match command {
+        Command::Keyed { key, command } => once::keyed(tx, who, now, key, command),
         Command::JoinHuman {
             name,
             email,

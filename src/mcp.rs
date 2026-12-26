@@ -273,6 +273,9 @@ struct CreateEpicArgs {
     /// What the epic is for, one or two lines.
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
+    /// Keeps an epic from being created twice. Make up one per epic (a UUID) and send it from the first call on. If the call gets no answer, call again with the same key and the same content: you get the first epic back. A new epic needs a new key.
+    #[serde(default, skip_serializing)]
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -350,6 +353,9 @@ struct CreateRecurrenceArgs {
     /// `true`: answer the preview (`rule`, `sentence`, `tz`, the `next` 5 times) and store nothing.
     #[serde(skip_serializing)]
     dry_run: Option<bool>,
+    /// Keeps a recurring issue from being created twice. Make up one per recurring issue (a UUID) and send it from the first call on. If the call gets no answer, call again with the same key and the same content: you get the first recurring issue back. A new recurring issue needs a new key.
+    #[serde(default, skip_serializing)]
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -504,6 +510,9 @@ struct CreateIssueArgs {
     /// An id that is not yours, is unknown or is already on an issue refuses the whole create.
     #[serde(skip_serializing_if = "Option::is_none")]
     files: Option<Vec<String>>,
+    /// Keeps an issue from being created twice. Make up one per issue (a UUID) and send it from the first call on. If the call gets no answer, call again with the same key and the same content: you get the first issue back. A new issue needs a new key.
+    #[serde(default, skip_serializing)]
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -744,6 +753,9 @@ struct IssueFileArgs {
     data: String,
     /// Optional: the id of a comment on this issue to put the file on. Needs `key`.
     comment: Option<String>,
+    /// Keeps a file from being uploaded twice. Make up one per file (a UUID) and send it from the first call on. If the call gets no answer, call again with the same key and the same content: you get the first file back. A new file needs a new key. Needs `key`: without it, this is ignored.
+    #[serde(default, skip_serializing)]
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -775,6 +787,9 @@ struct AskArgs {
     // Checked by the REST endpoint, so both teach the same way.
     #[schemars(with = "Vec<Block>")]
     blocks: Vec<Value>,
+    /// Keeps a question from being asked twice. Make up one per request (a UUID) and send it from the first call on. If the call gets no answer, call again with the same key and the same content: you get the first request back. A new request needs a new key.
+    #[serde(default, skip_serializing)]
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -941,7 +956,8 @@ impl Zirkular {
         let path = format!("/api/projects/{}/epics", segment(&args.project));
         let path = in_workspace(&path, &args.workspace);
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
-        self.rest(&ctx, Method::POST, path, Some(body)).await
+        self.create(&ctx, args.idempotency_key.as_deref(), path, body)
+            .await
     }
 
     #[tool(
@@ -1003,7 +1019,8 @@ impl Zirkular {
         let path = format!("/api/projects/{}/recurrences", segment(&args.project));
         let path = in_workspace(&path, &args.workspace);
         let body = serde_json::to_value(&args).unwrap_or(Value::Null);
-        self.rest(&ctx, Method::POST, path, Some(body)).await
+        self.create(&ctx, args.idempotency_key.as_deref(), path, body)
+            .await
     }
 
     #[tool(
@@ -1249,7 +1266,8 @@ impl Zirkular {
             }
         }
         let path = in_workspace("/api/issues", &args.workspace);
-        self.rest(&ctx, Method::POST, path, Some(body)).await
+        self.create(&ctx, args.idempotency_key.as_deref(), path, body)
+            .await
     }
 
     #[tool(
@@ -1370,22 +1388,10 @@ impl Zirkular {
         if let (Some(id), Some(fields)) = (args.reply_to, body.as_object_mut()) {
             fields.insert("reply_to".into(), json!(id));
         }
-        let mut headers = caller_headers(&ctx);
-        headers.remove(IDEMPOTENCY_KEY);
-        match idempotency_key(args.idempotency_key.as_deref()) {
-            Ok(Some(key)) => {
-                let value = HeaderValue::from_str(&key)
-                    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-                headers.insert(IDEMPOTENCY_KEY, value);
-            }
-            Ok(None) => {}
-            Err(e) => {
-                return Ok(CallToolResult::structured_error(json!({"error": {
-                    "code": e.code(),
-                    "message": e.message(),
-                }})))
-            }
-        }
+        let headers = match keyed_headers(&ctx, args.idempotency_key.as_deref()) {
+            Ok(headers) => headers,
+            Err(refused) => return Ok(refused),
+        };
         self.rest_as(headers, Method::POST, path, Some(body)).await
     }
 
@@ -1447,14 +1453,14 @@ impl Zirkular {
             &query,
         );
         let path = in_workspace(&path, &args.workspace);
+        // A file that waits for its issue shows nowhere, so it needs no key.
+        let kept = args.idempotency_key.as_deref().filter(|_| key.is_some());
+        let headers = match keyed_headers(&ctx, kept) {
+            Ok(headers) => headers,
+            Err(refused) => return Ok(refused),
+        };
         let (status, mut value) = self
-            .send_body(
-                &caller_headers(&ctx),
-                Method::POST,
-                &path,
-                Body::from(bytes),
-                None,
-            )
+            .send_body(&headers, Method::POST, &path, Body::from(bytes), None)
             .await?;
         shape::drop_events(&mut value);
         Ok(into_result(status, value))
@@ -1524,7 +1530,8 @@ impl Zirkular {
         if let Some(app) = args.app {
             body["app"] = app;
         }
-        self.rest(&ctx, Method::POST, path, Some(body)).await
+        self.create(&ctx, args.idempotency_key.as_deref(), path, body)
+            .await
     }
 
     #[tool(
@@ -1807,6 +1814,27 @@ fn not_available(name: &str, caller: Caller, filter: &Filter) -> CallToolResult 
 
 // ---- the bridge to REST ----
 
+/// The caller's headers with `key` as the one of this write (law 40) and no
+/// other, or the refusal of a key that cannot be one.
+fn keyed_headers(
+    ctx: &RequestContext<RoleServer>,
+    key: Option<&str>,
+) -> std::result::Result<HeaderMap, CallToolResult> {
+    let mut headers = caller_headers(ctx);
+    headers.remove(IDEMPOTENCY_KEY);
+    let refused = |e: crate::error::Error| {
+        CallToolResult::structured_error(
+            json!({"error": {"code": e.code(), "message": e.message()}}),
+        )
+    };
+    if let Some(key) = idempotency_key(key).map_err(refused)? {
+        let value = HeaderValue::from_str(&key)
+            .map_err(|e| refused(crate::error::Error::Internal(e.to_string())))?;
+        headers.insert(IDEMPOTENCY_KEY, value);
+    }
+    Ok(headers)
+}
+
 /// The caller's HTTP headers, which carry its credentials.
 fn caller_headers(ctx: &RequestContext<RoleServer>) -> HeaderMap {
     ctx.extensions
@@ -1825,6 +1853,21 @@ impl Zirkular {
         body: Option<Value>,
     ) -> Result<CallToolResult, ErrorData> {
         self.rest_as(caller_headers(ctx), method, path, body).await
+    }
+
+    /// A POST that makes something, under the caller's key for it when there is
+    /// one (law 40).
+    async fn create(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        key: Option<&str>,
+        path: String,
+        body: Value,
+    ) -> Result<CallToolResult, ErrorData> {
+        match keyed_headers(ctx, key) {
+            Ok(headers) => self.rest_as(headers, Method::POST, path, Some(body)).await,
+            Err(refused) => Ok(refused),
+        }
     }
 
     /// `rest`, with the headers to send already chosen.

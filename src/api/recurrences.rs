@@ -4,14 +4,16 @@
 //! project's visibility; agents and humans have the same powers (law 7).
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{changed, not_found, nullable, payload_id, query, visible_project, Body, Params};
+use super::{
+    changed, keyed, not_found, nullable, payload_id, query, visible_project, Body, Params,
+};
 use crate::apply::recurrences as copies;
 use crate::error::{Error, Result};
 use crate::model::{
@@ -196,6 +198,7 @@ async fn create_recurrence(
     Auth(me): Auth,
     State(state): State<AppState>,
     Path(project_id): Path<String>,
+    headers: HeaderMap,
     body: Body<NewRecurrence>,
 ) -> Result<Response> {
     let NewRecurrence {
@@ -223,7 +226,8 @@ async fn create_recurrence(
         complexity,
         from_issue,
     };
-    let events = state.apply(&me, Command::CreateRecurrence(draft)).await?;
+    let command = keyed(&headers, Command::CreateRecurrence(draft));
+    let events = state.apply(&me, command).await?;
     let made = read_view(&state, &me, payload_id(&events)?).await?;
     Ok(answer(
         &state.places().await?,

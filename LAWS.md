@@ -403,15 +403,18 @@ same and have no property test.
     long log. What was written before may still arrive. A stream that stays
     signed in misses nothing, and leaving a workspace does not end it.
 
-40. **Comment keys.** A comment may be sent with a key its writer makes up,
-    for when no answer comes back (the `Idempotency-Key` header; MCP
-    `idempotency_key`; blank means none). The same writer, issue, key and
-    content (text, files, `reply_to`) writes nothing and is answered with the
-    first comment and its `comment.created`; other content under that key is
-    refused (`unprocessable`) and writes nothing. Who may comment is checked
-    first. Another writer or another issue is independent, and a send without
-    a key always posts. The key is in the event, so it holds after a restart,
-    a replay (law 1) and a restore (law 17).
+40. **Send keys.** A comment, an issue, a recurring issue, an epic, a request
+    or a file of an issue may be sent with a key its writer makes up, for when
+    no answer comes back (the `Idempotency-Key` header; MCP `idempotency_key`;
+    blank means none). The same writer, place (the project, or the issue for a
+    comment, request or file), key and content as sent writes nothing and is
+    answered with what the first send made and its first event; other content
+    under that key is refused (`unprocessable`) and writes nothing, and so is a
+    repeat once the thing is deleted or has left the place. Who may write there
+    is checked first; what the first send changed is not checked again. Another
+    writer or another place is independent, and a send without a key always
+    writes. The key is in the event, so it holds after a restart, a replay
+    (law 1) and a restore (law 17).
 
 ## Reads that fold the log
 

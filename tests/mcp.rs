@@ -176,6 +176,18 @@ impl Server {
         key: &str,
         body: Value,
     ) -> (StatusCode, Value) {
+        let body = Body::from(body.to_string());
+        self.post_with_key(credential, path, key, body).await
+    }
+
+    /// The same, with the body as it goes on the wire: an upload's bytes.
+    async fn post_with_key(
+        &self,
+        credential: &Credential,
+        path: &str,
+        key: &str,
+        body: Body,
+    ) -> (StatusCode, Value) {
         let Credential::Bearer(token) = credential else {
             panic!("an agent's token")
         };
@@ -186,7 +198,7 @@ impl Server {
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .header(header::CONTENT_TYPE, "application/json")
             .header("Idempotency-Key", key.as_bytes())
-            .body(Body::from(body.to_string()))
+            .body(body)
             .unwrap();
         let res = router_with(self.state.clone())
             .oneshot(request)
@@ -2067,6 +2079,421 @@ async fn a_comment_sent_again_with_its_key_is_answered_with_the_first_over_mcp_a
         .send_with_key(&forge, &path, &"k".repeat(200), plain)
         .await;
     assert_eq!(status, StatusCode::CREATED);
+}
+
+/// One of the writes of law 40 beside a comment: the tool and its arguments, the
+/// same write over REST, and what its answer calls the thing it made.
+struct Keyed {
+    tool: &'static str,
+    args: Value,
+    path: String,
+    body: Value,
+    made: &'static str,
+    kind: &'static str,
+}
+
+/// The text that tells one of those writes from another with the same key.
+const RENAMED: [&str; 4] = ["title", "title", "name", "title"];
+
+fn keyed_writes(project: &str, issue: &str, asked: &str) -> [Keyed; 4] {
+    let blocks = json!([{"type": "choice", "id": "ok", "label": "Ship Acme?",
+        "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]}]);
+    [
+        Keyed {
+            tool: "create_issue",
+            args: json!({"project": project, "title": "Acme"}),
+            path: "/api/issues".into(),
+            body: json!({"project_id": project, "title": "Acme"}),
+            made: "issue",
+            kind: "issue.created",
+        },
+        Keyed {
+            tool: "create_recurrence",
+            args: json!({"project": project, "text": "every monday", "title": "Acme"}),
+            path: format!("/api/projects/{project}/recurrences"),
+            body: json!({"text": "every monday", "title": "Acme"}),
+            made: "recurrence",
+            kind: "recurrence.created",
+        },
+        Keyed {
+            tool: "create_epic",
+            args: json!({"project": project, "name": "Acme"}),
+            path: format!("/api/projects/{project}/epics"),
+            body: json!({"name": "Acme"}),
+            made: "epic",
+            kind: "epic.created",
+        },
+        Keyed {
+            tool: "ask_human",
+            args: json!({"key": issue, "to": asked, "title": "Acme", "blocks": blocks}),
+            path: format!("/api/issues/{issue}/requests"),
+            body: json!({"to": asked, "title": "Acme", "blocks": blocks}),
+            made: "request",
+            kind: "request.created",
+        },
+    ]
+}
+
+/// What the answer calls the thing: its key, or its id.
+fn made_by(answer: &Value, made: &str) -> Value {
+    let thing = &answer[made];
+    let id = thing.get("key").unwrap_or(&thing["id"]);
+    assert!(id.is_string(), "{made}: {answer}");
+    id.clone()
+}
+
+fn with(value: &Value, field: &str, to: Value) -> Value {
+    let mut value = value.clone();
+    value[field] = to;
+    value
+}
+
+async fn events(server: &Server) -> usize {
+    server.store.events_after(0, 1000).unwrap().len()
+}
+
+/// Ana, the agent Forge, and the project ZIR with one issue.
+async fn with_an_issue(server: &Server) -> (Credential, Credential, String, String) {
+    let ana = server.human("Ana", "ana@example.com").await;
+    let forge = server.agent("Forge");
+    let project = server.project(&forge, "ZIR").await;
+    let args = json!({"project": project, "title": "Here"});
+    let issue = server.ok(&forge, "create_issue", args).await["issue"]["key"].clone();
+    (ana, forge, project, issue.as_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn a_write_sent_again_with_its_key_is_answered_with_the_first_over_mcp_and_rest() {
+    let server = Server::new();
+    let (ana, forge, project, issue) = with_an_issue(&server).await;
+    let asked = my_id(&server, &ana).await;
+    let spark = server.agent("Spark");
+
+    for (write, renamed) in keyed_writes(&project, &issue, &asked)
+        .into_iter()
+        .zip(RENAMED)
+    {
+        let Keyed {
+            tool,
+            args,
+            path,
+            body,
+            made,
+            kind,
+        } = write;
+        let keyed = with(&args, "idempotency_key", json!("k-1"));
+        let first = server.ok(&forge, tool, keyed.clone()).await;
+        let id = made_by(&first, made);
+        let written = events(&server).await;
+
+        let again = server.ok(&forge, tool, keyed.clone()).await;
+        assert_eq!(made_by(&again, made), id, "{tool}");
+        let (status, by_rest) = server
+            .send_with_key(&forge, &path, "k-1", body.clone())
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{tool}: {by_rest}");
+        assert_eq!(made_by(&by_rest, made), id, "{tool}");
+        assert_eq!(by_rest["events"].as_array().unwrap().len(), 1, "{tool}");
+        assert_eq!(by_rest["events"][0]["kind"], kind);
+        assert_eq!(by_rest["events"][0]["payload"]["idempotency_key"], "k-1");
+
+        let other = with(&body, renamed, json!("Acme two"));
+        let (status, refused) = server.send_with_key(&forge, &path, "k-1", other).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{tool}: {refused}"
+        );
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains("new key"), "{tool}: {message}");
+        assert_eq!(events(&server).await, written, "{tool}");
+
+        // Another writer, another key and no key each write.
+        for (who, key) in [(&spark, "k-1"), (&forge, "k-2"), (&forge, " ")] {
+            let (status, new) = server.send_with_key(who, &path, key, body.clone()).await;
+            assert_eq!(status, StatusCode::CREATED, "{tool} {key}: {new}");
+            assert_ne!(made_by(&new, made), id, "{tool} {key}");
+        }
+        for bad in ["two words", &"k".repeat(201)] {
+            let args = with(&args, "idempotency_key", json!(bad));
+            let tool = server.tool(&forge, tool, args).await;
+            assert_eq!((tool.is_error, tool.code()), (true, "invalid"), "{bad}");
+        }
+    }
+
+    // The same key in another project, or on another issue, is its own.
+    let other = server.project(&forge, "OTH").await;
+    let args = json!({"project": other, "title": "Here"});
+    let there = server.ok(&forge, "create_issue", args).await["issue"]["key"].clone();
+    let there = there.as_str().unwrap();
+    for write in keyed_writes(&other, there, &asked) {
+        let args = with(&write.args, "idempotency_key", json!("k-1"));
+        let before = events(&server).await;
+        server.ok(&forge, write.tool, args).await;
+        assert!(events(&server).await > before, "{}", write.tool);
+    }
+
+    // An agent reads the key in the history, not the hash beside it.
+    let history = server.ok(&forge, "get_issue", json!({"key": issue})).await["history"].clone();
+    let asked = history.to_string();
+    assert!(asked.contains("idempotency_key"), "{asked}");
+    assert!(!asked.contains("sent_sha256"), "{asked}");
+}
+
+#[tokio::test]
+async fn a_file_uploaded_again_with_its_key_is_the_first_one() {
+    let server = Server::new();
+    let (_, forge, project, issue) = with_an_issue(&server).await;
+    let args = json!({"project": project, "title": "There"});
+    let there = server.ok(&forge, "create_issue", args).await["issue"]["key"].clone();
+    let there = there.as_str().unwrap();
+    let path = format!("/api/issues/{issue}/files?name=acme.txt");
+    let args =
+        json!({"key": issue, "name": "acme.txt", "data": "YWNtZQ==", "idempotency_key": "k-1"});
+
+    let first = server.ok(&forge, "upload_file", args.clone()).await["file"].clone();
+    let written = events(&server).await;
+    let again = server.ok(&forge, "upload_file", args.clone()).await["file"].clone();
+    assert_eq!(again, first);
+    let (status, by_rest) = server
+        .post_with_key(&forge, &path, "k-1", Body::from("acme"))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{by_rest}");
+    assert_eq!(by_rest["file"]["id"], first["id"]);
+    assert_eq!(by_rest["events"][0]["kind"], "file.added");
+    assert_eq!(by_rest["events"].as_array().unwrap().len(), 1);
+
+    let renamed = format!("/api/issues/{issue}/files?name=other.txt");
+    for (path, bytes) in [(&path, "acme two"), (&renamed, "acme")] {
+        let (status, refused) = server
+            .post_with_key(&forge, path, "k-1", Body::from(bytes))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains("new key"), "{message}");
+    }
+    assert_eq!(events(&server).await, written);
+
+    let elsewhere = format!("/api/issues/{there}/files?name=acme.txt");
+    let (status, other) = server
+        .post_with_key(&forge, &elsewhere, "k-1", Body::from("acme"))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{other}");
+    assert_ne!(other["file"]["id"], first["id"]);
+
+    // Without an issue the file only waits, so there is nothing to keep once.
+    let waiting = json!({"name": "acme.txt", "data": "YWNtZQ==", "idempotency_key": "k-1"});
+    let one = server.ok(&forge, "upload_file", waiting.clone()).await["file"]["id"].clone();
+    let two = server.ok(&forge, "upload_file", waiting).await["file"]["id"].clone();
+    assert_ne!(one, two);
+
+    // A removed file stays removed.
+    let id = first["id"].as_str().unwrap();
+    let removed = format!("/api/files/{id}");
+    server.rest(&forge, "DELETE", &removed, None).await;
+    let written = events(&server).await;
+    let gone = server.tool(&forge, "upload_file", args).await;
+    assert_eq!(
+        (gone.is_error, gone.code()),
+        (true, "unprocessable"),
+        "{}",
+        gone.json
+    );
+    assert!(gone.json.to_string().contains("deleted"), "{}", gone.json);
+    assert_eq!(events(&server).await, written);
+}
+
+#[tokio::test]
+async fn a_repeat_is_the_first_after_what_it_named_changed() {
+    let server = Server::new();
+    let (ana, forge, project, parent) = with_an_issue(&server).await;
+    let spark = server.agent("Spark");
+    let spark_id = my_id(&server, &spark).await;
+    server
+        .ok(&forge, "create_label", json!({"name": "acme"}))
+        .await;
+    let epic = server
+        .ok(
+            &forge,
+            "create_epic",
+            json!({"project": project, "name": "Acme"}),
+        )
+        .await["epic"]["id"]
+        .clone();
+    let waiting = json!({"name": "acme.txt", "data": "YWNtZQ=="});
+    let file = server.ok(&forge, "upload_file", waiting).await["file"]["id"].clone();
+    let issue = json!({"project": project, "title": "Acme", "labels": ["acme"], "epic_id": epic,
+        "assignee_id": spark_id, "parent": parent, "files": [file], "status": "waiting",
+        "note": "Ana", "idempotency_key": "k-1"});
+    let first = server.ok(&forge, "create_issue", issue.clone()).await;
+
+    let source = json!({"project": project, "title": "Acme report", "description": "Acme"});
+    let source = server.ok(&forge, "create_issue", source).await["issue"]["key"].clone();
+    let rule = json!({"project": project, "text": "every monday", "from_issue": source,
+        "assignee_id": spark_id, "epic_id": epic, "idempotency_key": "k-1"});
+    let repeats = server.ok(&forge, "create_recurrence", rule.clone()).await;
+
+    let (status, body) = server
+        .rest(
+            &ana,
+            "DELETE",
+            &format!("/api/epics/{}", epic.as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{body}");
+    let (status, body) = server
+        .rest(
+            &ana,
+            "POST",
+            &format!("/api/members/{spark_id}/revoke"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{body}");
+    server
+        .ok(
+            &forge,
+            "move_issue",
+            json!({"key": parent, "status": "done"}),
+        )
+        .await;
+    let written = events(&server).await;
+
+    let again = server.ok(&forge, "create_issue", issue).await;
+    assert_eq!(again["issue"]["key"], first["issue"]["key"]);
+    assert_eq!(again["attachments"], first["attachments"]);
+    let again = server.ok(&forge, "create_recurrence", rule).await;
+    assert_eq!(again["recurrence"]["id"], repeats["recurrence"]["id"]);
+    assert_eq!(events(&server).await, written);
+}
+
+#[tokio::test]
+async fn a_repeat_of_what_is_gone_says_so_and_writes_nothing() {
+    let server = Server::new();
+    let (ana, forge, project, issue) = with_an_issue(&server).await;
+    let asked = my_id(&server, &ana).await;
+    let other = server.project(&forge, "OTH").await;
+    let mut sent = vec![];
+    for write in keyed_writes(&project, &issue, &asked).into_iter().take(3) {
+        let args = with(&write.args, "idempotency_key", json!("k-1"));
+        let made = server.ok(&forge, write.tool, args.clone()).await;
+        let id = made_by(&made, write.made).as_str().unwrap().to_string();
+        sent.push((write.tool, args, id));
+    }
+    let moved = json!({"project": project, "title": "Moves", "idempotency_key": "k-2"});
+    let key = server.ok(&forge, "create_issue", moved.clone()).await["issue"]["key"].clone();
+
+    for (tool, _, id) in &sent {
+        let delete = match *tool {
+            "create_issue" => format!("/api/issues/{id}"),
+            "create_recurrence" => format!("/api/recurrences/{id}"),
+            _ => format!("/api/epics/{id}"),
+        };
+        let (status, body) = server.rest(&ana, "DELETE", &delete, None).await;
+        assert!(status.is_success(), "{tool}: {body}");
+    }
+    server
+        .ok(&forge, "move_issue", json!({"key": key, "project": other}))
+        .await;
+    let written = events(&server).await;
+
+    sent.push(("create_issue", moved, key.as_str().unwrap().to_string()));
+    for (tool, args, id) in sent {
+        let gone = server.tool(&forge, tool, args).await;
+        assert_eq!(
+            (gone.is_error, gone.code()),
+            (true, "unprocessable"),
+            "{tool}: {}",
+            gone.json
+        );
+        let message = gone.json["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(&id) && message.contains("new key"),
+            "{tool}: {message}"
+        );
+    }
+    assert_eq!(events(&server).await, written);
+}
+
+/// A moved issue keeps its files and its closed requests under its new key, as it
+/// keeps its comments. A pending request is withdrawn and stays behind, so the
+/// question can be asked there.
+#[tokio::test]
+async fn a_moved_issue_keeps_the_keys_of_its_files_and_closed_requests() {
+    let server = Server::new();
+    let (ana, forge, project, issue) = with_an_issue(&server).await;
+    let other = server.project(&forge, "OTH").await;
+    let asked = my_id(&server, &ana).await;
+    let [.., ask] = keyed_writes(&project, &issue, &asked);
+    let closed = with(&ask.args, "idempotency_key", json!("k-closed"));
+    let request = server.ok(&forge, "ask_human", closed.clone()).await["request"]["id"].clone();
+    let id = request.as_str().unwrap();
+    let (status, body) = server
+        .rest(
+            &ana,
+            "POST",
+            &format!("/api/requests/{id}/answer"),
+            Some(json!({"values": {"ok": {"type": "choice", "option": "yes"}}})),
+        )
+        .await;
+    assert!(status.is_success(), "{body}");
+    let pending = with(&ask.args, "idempotency_key", json!("k-pending"));
+    server.ok(&forge, "ask_human", pending.clone()).await;
+    let upload =
+        json!({"key": issue, "name": "acme.txt", "data": "YWNtZQ==", "idempotency_key": "k-1"});
+    let file = server.ok(&forge, "upload_file", upload.clone()).await["file"]["id"].clone();
+
+    let moved = server
+        .ok(
+            &forge,
+            "move_issue",
+            json!({"key": issue, "project": other}),
+        )
+        .await;
+    let new = moved["issue"]["key"].clone();
+    let written = events(&server).await;
+
+    let again = server
+        .ok(&forge, "ask_human", with(&closed, "key", new.clone()))
+        .await;
+    assert_eq!(again["request"]["id"], request);
+    let again = server
+        .ok(&forge, "upload_file", with(&upload, "key", new.clone()))
+        .await;
+    assert_eq!(again["file"]["id"], file);
+    for stale in [("upload_file", upload), ("ask_human", pending.clone())] {
+        let old = server.tool(&forge, stale.0, stale.1).await;
+        assert_eq!(
+            (old.is_error, old.code()),
+            (true, "not_found"),
+            "{}",
+            old.json
+        );
+    }
+    assert_eq!(events(&server).await, written);
+    server
+        .ok(&forge, "ask_human", with(&pending, "key", new))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_sends_at_once_make_one() {
+    let server = Server::new();
+    let (_, forge, project, issue) = with_an_issue(&server).await;
+    let path = format!("/api/issues/{issue}/files?name=acme.txt");
+    for round in 0..20 {
+        let key = format!("k-{round}");
+        let draft = json!({"project_id": project, "title": "Acme"});
+        let create = || server.send_with_key(&forge, "/api/issues", &key, draft.clone());
+        let upload = || server.post_with_key(&forge, &path, &key, Body::from("acme"));
+        let (one, two) = tokio::join!(create(), create());
+        assert_eq!(one.0, StatusCode::CREATED, "{}", one.1);
+        assert_eq!(one.1["issue"]["key"], two.1["issue"]["key"], "{}", two.1);
+        let (one, two) = tokio::join!(upload(), upload());
+        assert_eq!(one.0, StatusCode::CREATED, "{}", one.1);
+        assert_eq!(one.1["file"]["id"], two.1["file"]["id"], "{}", two.1);
+    }
 }
 
 #[tokio::test]
