@@ -17,7 +17,8 @@ use crate::releases::{self, Channel, Release, Source};
 
 pub mod host;
 
-const COMPOSE_UPDATE: &str = "docker compose pull && docker compose up -d";
+pub(crate) const UPDATE: &str = "zirkular update";
+pub(crate) const COMPOSE_UPDATE: &str = "docker compose pull && docker compose up -d";
 /// How long a restarted server has to answer healthy.
 const HEALTH_LIMIT: Duration = Duration::from_secs(30);
 /// How long it has when it is still not listening after that: it copies and

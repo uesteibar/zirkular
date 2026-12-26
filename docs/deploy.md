@@ -116,6 +116,13 @@ Nothing updates itself. `zirkular update` is run by hand, by the user who owns t
 - A system unit needs `sudo zirkular update`, with the binary's full path when `sudo` does not find it.
 - In the container image it changes nothing: use `docker compose pull && docker compose up -d`.
 
+**The line in the web app.** A server from the `release` channel says when a newer release is out: "Update to 0.3.0" above the account row (on a phone, in the More menu), with the command to run.
+
+- What it asks: one plain GET of `release.json` from GitHub, shortly after the start and then once a day, with `Zirkular/<its version>` as the user agent. Nothing else is sent, and a failed check is only logged at debug level.
+- Who sees it: the owners of the server's first (oldest) workspace. "Hide this version" hides it on that device until the next release.
+- `ZIRKULAR_UPDATE_CHECK=0` in the environment of `serve` turns it off: the server then never makes the call.
+- A server from main or built from source never asks.
+
 **Rollback.** The old binary goes back and the units restart again, with exit 1, when a unit stops or restarts itself, when its server answers but is not healthy after 30 s, or when it is still not listening after 10 minutes. The long limit is for a big database, which is copied and migrated before the server listens. An update that is interrupted (Ctrl-C, a lost SSH session) while it waits does not roll back.
 
 **After a failed update** the old version runs, and the message names the unit's log. A later `zirkular update` tries the newest build again. The new build may have migrated the database first: the old one ignores the newer schema and runs. To undo that migration too, stop the server and put back the copy made before it ([Data](#data)). After an interrupted update, `mv zirkular.prev zirkular` beside the binary and restart the unit.

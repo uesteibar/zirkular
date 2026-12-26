@@ -18,6 +18,7 @@ use crate::model::{Actor, Command, Kind, Member};
 use crate::releases::{Channel, Source};
 use crate::store::{SqliteStore, Store};
 use crate::update::{self, host::System, Install};
+use crate::update_notice::{self, Build, Updates};
 
 const HOME_ENV: &str = "ZIRKULAR_HOME";
 #[cfg(debug_assertions)]
@@ -227,6 +228,14 @@ pub(crate) fn served_at(args: &[String]) -> Option<(IpAddr, u16)> {
     }
 }
 
+fn channel_of_this_build() -> Option<Channel> {
+    <Channel as clap::ValueEnum>::from_str(crate::server::CHANNEL, false).ok()
+}
+
+fn in_container() -> bool {
+    std::env::var_os(CONTAINER_ENV).is_some_and(|v| !v.is_empty())
+}
+
 fn self_update(channel: Option<Channel>, check: bool, json: bool) -> Result<()> {
     let binary = std::env::current_exe()
         .and_then(std::fs::canonicalize)
@@ -235,9 +244,9 @@ fn self_update(channel: Option<Channel>, check: bool, json: bool) -> Result<()> 
         binary,
         version: crate::server::VERSION.into(),
         sha: crate::server::BUILD_SHA.into(),
-        channel: <Channel as clap::ValueEnum>::from_str(crate::server::CHANNEL, false).ok(),
+        channel: channel_of_this_build(),
         build: crate::server::NUMBER.parse().ok(),
-        container: std::env::var_os(CONTAINER_ENV).is_some_and(|v| !v.is_empty()),
+        container: in_container(),
     };
     let source = releases()?;
     let runtime = tokio::runtime::Runtime::new()
@@ -348,7 +357,16 @@ fn serve(home: &Path, bind: IpAddr, port: u16, create_missing: bool) -> Result<(
             .map_err(|e| Error::Internal(format!("cannot open the attachments folder: {e}")))?,
     );
     let push = crate::push::Push::new(crate::push::vapid_in(home)?);
+    let build = Build {
+        channel: channel_of_this_build(),
+        version: crate::server::VERSION.into(),
+        number: crate::server::NUMBER.parse().ok(),
+        container: in_container(),
+    };
+    let setting = std::env::var(update_notice::CHECK_ENV).ok();
+    let updates = Updates::new(build, releases()?, setting.as_deref());
     let state = crate::server::AppState::with_issue_files(store, files)
+        .with_updates(updates)
         .with_push(push)
         .with_fetch(fetch_policy())
         .with_open_signup(std::env::var(crate::api::OPEN_SIGNUP_ENV).is_ok_and(|v| v == "1"));
