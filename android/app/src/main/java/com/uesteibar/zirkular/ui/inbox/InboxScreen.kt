@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.InboxMark
 import com.uesteibar.zirkular.api.InboxRow
+import com.uesteibar.zirkular.replica.AgentRequest
 import com.uesteibar.zirkular.replica.ConnectionState
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaStore
@@ -114,6 +115,10 @@ fun InboxScreen(
     val rowProject = { row: InboxRow -> r.issues[row.issueKey]?.projectId }
     val pending = narrow(grouped.pending, entryProject, decPicked)
     val answered = narrow(grouped.answered, entryProject, decPicked).shown
+    // The numbers count requests, where the list has one row for a group.
+    val waiting = remember(r.requests, meId) { pendingRequests(r.requests.values.toList(), meId) }
+    val requestProject = { request: AgentRequest -> r.issues[request.issueKey]?.projectId }
+    val waitingHere = narrow(waiting, requestProject, decPicked)
     val splitAns = remember(answered, now) { splitAnswered(answered, now) }
     val visibleAnswered = remember(splitAns, uiState.answeredPages) {
         splitAns.recent + splitAns.older.take(ANSWERED_PAGE_SIZE * uiState.answeredPages)
@@ -132,19 +137,19 @@ fun InboxScreen(
         mayBeFilling = picked.isNotEmpty() && !replicaState.caughtUp,
         onShowAll = { uiState.setPicks(of, cleared(uiState.picks(of), r.projects)) },
     )
-    val decScope = pageScope(ScopePage.Decisions, decPicked, pending.hidden)
+    val decScope = pageScope(ScopePage.Decisions, decPicked, waitingHere.hidden)
     val menScope = pageScope(ScopePage.Mentions, menPicked, mentions.hidden)
     val scope = if (page == ScopePage.Decisions) decScope else menScope
     var pickerOpen by remember { mutableStateOf(false) }
     var openings by remember { mutableIntStateOf(0) }
     val picked = if (page == ScopePage.Decisions) decPicked else menPicked
     val offered = if (page == ScopePage.Decisions) {
-        offeredProjects(scopeOrder(r, meId), grouped.pending, entryProject)
+        offeredProjects(scopeOrder(r, meId), waiting, requestProject)
     } else {
         offeredProjects(scopeOrder(r, meId), mentionRows, rowProject)
     }
 
-    val decCount = remember(r.requests, meId) { pendingRequestCount(r.requests.values.toList(), meId) }
+    val decCount = waiting.size
     val menCount = mentionsState.unreadCount
     val tabs = listOf(
         if (decCount > 0) "Decisions  $decCount" else "Decisions",
@@ -305,6 +310,7 @@ fun InboxScreen(
                 uiState.segment == InboxSegment.Decisions -> {
                     decisionsListItems(
                         pending = pending.shown,
+                        pendingCount = waitingHere.shown.size,
                         scope = decScope,
                         answeredTotal = answered.size,
                         answeredOpen = uiState.answeredOpen,
@@ -368,7 +374,7 @@ fun InboxScreen(
             opening = openings,
             page = page,
             replica = r,
-            total = if (page == ScopePage.Decisions) grouped.pending.size else mentionRows.size,
+            total = if (page == ScopePage.Decisions) waiting.size else mentionRows.size,
             offered = offered,
             picked = picked,
             onToggle = { uiState.setPicks(page, toggled(uiState.picks(page), it)) },
@@ -403,6 +409,7 @@ private fun InboxPopoverAction(
 
 private fun LazyListScope.decisionsListItems(
     pending: List<InboxEntry>,
+    pendingCount: Int,
     scope: PageScope,
     answeredTotal: Int,
     answeredOpen: Boolean,
@@ -419,7 +426,7 @@ private fun LazyListScope.decisionsListItems(
 ) {
     if (pending.isNotEmpty()) {
         item(key = "header-pending") {
-            ZkSectionHeader("Needs you", count = pending.size)
+            ZkSectionHeader("Needs you", count = pendingCount)
         }
         items(pending, key = { "p:${it.id}" }) { entry ->
             DecisionEntryRow(

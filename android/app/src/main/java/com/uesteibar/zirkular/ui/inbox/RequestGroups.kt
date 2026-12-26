@@ -180,8 +180,10 @@ fun entryFor(
     }
 }
 
-/** What the Decisions tab & bottom pill badge count, as the Pulse does: requests waiting for me, each of a group on its own. */
-fun pendingRequestCount(all: List<AgentRequest>, me: String): Int = all.count { it.state == AgentRequest.PENDING && it.to == me }
+/** What every number of pending decisions counts, as the Pulse does: the requests that wait for me, each of a group on its own. */
+fun pendingRequests(all: List<AgentRequest>, me: String): List<AgentRequest> = all.filter { it.state == AgentRequest.PENDING && it.to == me }
+
+fun pendingRequestCount(all: List<AgentRequest>, me: String): Int = pendingRequests(all, me).size
 
 fun answeredCount(rs: List<AgentRequest>): Int = rs.count { it.state == AgentRequest.ANSWERED }
 

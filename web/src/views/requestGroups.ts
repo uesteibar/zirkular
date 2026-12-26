@@ -122,8 +122,10 @@ export function entryFor(id: string, entries: InboxEntry[], all: Record<string, 
   return r && r.to === me && r.state === 'withdrawn' ? { kind: 'one', id, request: r } : undefined
 }
 
-/** What the Inbox badge counts, as the Pulse does: requests waiting for me, each of a group on its own. */
-export const pendingRequestCount = (all: AgentRequest[], me: string) => all.filter((r) => r.state === 'pending' && r.to === me).length
+/** What every number of pending decisions counts, as the Pulse does: the requests that wait for `me`, each of a group on its own. */
+export const pendingRequests = (all: AgentRequest[], me: string) => all.filter((r) => r.state === 'pending' && r.to === me)
+
+export const pendingRequestCount = (all: AgentRequest[], me: string) => pendingRequests(all, me).length
 
 export const answeredCount = (rs: AgentRequest[]) => rs.filter((r) => r.state === 'answered').length
 

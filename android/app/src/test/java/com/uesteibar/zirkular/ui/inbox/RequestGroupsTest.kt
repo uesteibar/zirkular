@@ -248,14 +248,16 @@ class RequestGroupsTest {
     }
 
     @Test
-    fun pendingRequestCountCountsEveryRequestToMeThoseOfOneIssueEach() {
+    fun pendingRequestsAreWhatEveryNumberOfPendingDecisionsCounts() {
         val rs = listOf(
-            req("a", "ZIR-1"), req("b", "ZIR-1"),
-            req("c", "ZIR-2"),
-            req("d", "ZIR-3", to = "ane"),
-            answered("e", "ZIR-4", 1, 2),
+            req("a", "ZIR-1"), req("b", "ZIR-1"), answered("old", "ZIR-1", 1, 2),
+            req("c", "ZIR-2"), req("d", "ZIR-2", to = "ane"),
         )
+        val waiting = pendingRequests(rs, me)
+        val projectOf = { r: AgentRequest -> if (r.issueKey == "ZIR-1") "one" else "two" }
         assertEquals(3, pendingRequestCount(rs, me))
+        assertEquals(listOf(OfferedProject("one", 2), OfferedProject("two", 1)), offeredProjects(listOf("one", "two"), waiting, projectOf))
+        assertEquals(2, narrow(waiting, projectOf, setOf("two")).hidden)
     }
 
     @Test

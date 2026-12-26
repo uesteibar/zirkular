@@ -22,7 +22,7 @@ import { Receipt } from './Receipt'
 import { SegmentBar, useKeptScroll } from './inbox/SegmentBar'
 import { HiddenNote, ScopeSwitcher } from './scope/Scope'
 import { useNarrowed } from './scope/store'
-import { answeredCount, askers, entryFor, groupInbox, splitAnswered, type InboxEntry } from './requestGroups'
+import { answeredCount, askers, entryFor, groupInbox, pendingRequests, splitAnswered, type InboxEntry } from './requestGroups'
 
 const LEAVE_MS = 240
 const PAGE_SIZE = 25
@@ -52,6 +52,8 @@ const issueKeyOfEntry = (e: InboxEntry) => (e.kind === 'one' ? e.request.issue_k
 
 const viewerOpen = () => !!document.querySelector('.rq-viewer')
 
+const issueKeyOfRequest = (r: AgentRequest) => r.issue_key
+
 export function Decisions() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -62,6 +64,9 @@ export function Decisions() {
   // What the list shows and everything walks. A link still opens what the switcher hides.
   const scope = useNarrowed('decisions', every.pending, issueKeyOfEntry)
   const pending = scope.shown
+  // The numbers count requests, where the list has one row for a group.
+  const waiting = useMemo(() => pendingRequests(Object.values(requests), me), [requests, me])
+  const { hidden } = useNarrowed('decisions', waiting, issueKeyOfRequest)
   const answered = useNarrowed('decisions', every.answered, issueKeyOfEntry).shown
   const open = useUi((s) => s.answeredOpen)
   const toggleAnswered = useUi((s) => s.toggleAnswered)
@@ -236,9 +241,9 @@ export function Decisions() {
   const receiptShown = !!closed && !closing && onReceiptPage
   const view = closing ? (closing.entry.kind === 'group' ? (entryFor(closing.entry.id, [...every.pending, ...every.answered], requests, me) ?? closing.entry) : closing.entry) : receiptShown && !closed.to ? undefined : selected
   const asker = view ? (view.kind === 'one' ? view.request.from : view.requests[0]!.from) : null
-  const switcher = <ScopeSwitcher page="decisions" items={every.pending} issueKeyOf={issueKeyOfEntry} />
+  const switcher = <ScopeSwitcher page="decisions" items={waiting} issueKeyOf={issueKeyOfRequest} />
   /** Nothing shown, though the filter leaves some out. */
-  const elsewhere = !pending.length && scope.hidden > 0
+  const elsewhere = !pending.length && hidden > 0
   const crumbs =
     id && view ? (
       <>
@@ -300,7 +305,7 @@ export function Decisions() {
           <div>
             <Icon name="split" />
             <h2>{pending.length ? 'Pick a request' : elsewhere ? `Nothing needs you in ${scope.name}` : 'All clear'}</h2>
-            <p>{pending.length ? 'Use J and K to move through the list.' : elsewhere ? `${scope.hidden} in other projects.` : 'You answered everything.'}</p>
+            <p>{pending.length ? 'Use J and K to move through the list.' : elsewhere ? `${hidden} in other projects.` : 'You answered everything.'}</p>
           </div>
         </div>
       </div>
@@ -335,7 +340,7 @@ export function Decisions() {
                 </div>
               </div>
             )}
-            <HiddenNote page="decisions" hidden={scope.hidden} />
+            <HiddenNote page="decisions" hidden={hidden} />
             {answered.length > 0 && (
               <>
                 <button className="ib-sec" onClick={toggleAnswered} aria-expanded={open}>

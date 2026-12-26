@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRequest } from '../replica/types'
-import { answerNote, answerSummary, answeredCount, askers, bundlesOf, entryFor, groupId, groupInbox, groupIssueKey, pendingRequestCount, splitAnswered, waitingBanners } from './requestGroups'
+import { answerNote, answerSummary, answeredCount, askers, bundlesOf, entryFor, groupId, groupInbox, groupIssueKey, pendingRequestCount, pendingRequests, splitAnswered, waitingBanners } from './requestGroups'
+import { narrow, offeredProjects } from './scope/scope'
 
 const ME = 'me'
 const req = (id: string, issue: string, over: Partial<AgentRequest> = {}): AgentRequest => ({
@@ -173,10 +174,14 @@ describe('answerNote', () => {
   })
 })
 
-describe('pendingRequestCount', () => {
-  it('counts every pending request to me, those of one issue group each', () => {
-    const rs = [req('a', 'ZIR-1'), req('b', 'ZIR-1'), req('c', 'ZIR-2'), req('d', 'ZIR-3', { to: 'someone-else' }), answered('e', 'ZIR-4', 1, 2)]
+describe('pendingRequests', () => {
+  it('is what every number of pending decisions counts: each request to me, those of one group each', () => {
+    const rs = [req('a', 'ZIR-1'), req('b', 'ZIR-1'), answered('old', 'ZIR-1', 1, 2), req('c', 'ZIR-2'), req('d', 'ZIR-2', { to: 'someone-else' })]
+    const waiting = pendingRequests(rs, ME)
+    const projectOf = (r: AgentRequest) => (r.issue_key === 'ZIR-1' ? 'one' : 'two')
     expect(pendingRequestCount(rs, ME)).toBe(3)
+    expect(offeredProjects(['one', 'two'], waiting, projectOf)).toEqual([{ id: 'one', count: 2 }, { id: 'two', count: 1 }])
+    expect(narrow(waiting, projectOf, new Set(['two'])).hidden).toBe(2)
   })
 })
 
