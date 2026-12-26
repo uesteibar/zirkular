@@ -41,6 +41,7 @@ import com.uesteibar.zirkular.ui.components.ZkPickerCard
 import com.uesteibar.zirkular.ui.components.ZkPickerCheckRow
 import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.rememberSheetQuery
 import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -156,7 +157,7 @@ internal fun FilterPicker(
     val ofMembers = slot == PulseSlot.MEMBERS
     val held = remember(opening) { HeldRows() }
     val rows = held.with(if (ofMembers) answer.choices.members else answer.choices.projects)
-    var query by remember(opening) { mutableStateOf("") }
+    var query by rememberSheetQuery(visible)
     val wanted = query.trim()
     ZkPickerCard(
         visible = visible,

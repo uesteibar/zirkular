@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.shell
 
 import com.uesteibar.zirkular.ui.components.SavedWhileOpen
+import com.uesteibar.zirkular.ui.inbox.InboxSegment
 import com.uesteibar.zirkular.ui.newissue.NEW_ISSUE_ORIGIN_SAVER
 import com.uesteibar.zirkular.ui.drafts.notSent
 import com.uesteibar.zirkular.ui.drafts.ANSWER_STILL_HERE
@@ -212,7 +213,7 @@ fun Shell(
     val toastState = carry.toasts
     val recurrenceReads = remember(api, session.credentials) { RecurrenceReads(api, session.credentials) }
     val ctxMenuState = rememberIssueContextMenuState()
-    val projectMove = remember { ProjectMoveState() }
+    val projectMove = rememberSaveable(saver = ProjectMoveState.Saver) { ProjectMoveState() }
     val keyMoves = rememberKeyMoves()
     val persistedLayouts by savedLayouts.collectAsStateWithLifecycle()
     val persistedShowSubIssues by savedShowSubIssues.collectAsStateWithLifecycle()
@@ -237,6 +238,10 @@ fun Shell(
     // Answers being written come back after the process died.
     rememberSaveable(saver = Saver(save = { inboxUi.savedDrafts().orEmpty() }, restore = { saved ->
         inboxUi.apply { if (saved.isNotEmpty()) restoreDrafts(saved) }
+    })) { inboxUi }
+    // So does the page of the Inbox, so that its project list reopens over the one it was on.
+    rememberSaveable(saver = Saver(save = { inboxUi.segment.name }, restore = { saved ->
+        inboxUi.apply { segment = InboxSegment.valueOf(saved) }
     })) { inboxUi }
     LaunchedEffect(inboxUi) { snapshotFlow { inboxUi.segment }.collect { carry.segment = it } }
     val persistedScopes by savedScopes.collectAsStateWithLifecycle()

@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
@@ -26,6 +27,7 @@ import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.projectsPersonalFirst
 import com.uesteibar.zirkular.replica.subIssues
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
+import com.uesteibar.zirkular.ui.components.rememberSheetQuery
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
 import com.uesteibar.zirkular.ui.components.ZkPickerRow
@@ -61,6 +63,14 @@ class ProjectMoveState {
     fun close() {
         picking = null
         asking = null
+    }
+
+    companion object {
+        /** The picker comes back after the process died. The question after it has nothing typed to lose. */
+        val Saver = listSaver<ProjectMoveState, String>(
+            save = { listOfNotNull(it.picking) },
+            restore = { saved -> ProjectMoveState().apply { saved.firstOrNull()?.let(::pick) } },
+        )
     }
 }
 
@@ -161,7 +171,7 @@ private fun ProjectPicker(state: ProjectMoveState, view: Replica, me: String, on
     var last by remember { mutableStateOf("") }
     val picking = state.picking
     if (picking != null) last = picking
-    var query by remember(picking) { mutableStateOf("") }
+    var query by rememberSheetQuery(picking != null)
     val current = view.issues[last]?.projectId
     val projects = projectsPersonalFirst(view, me)
         .filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) || it.key.contains(query.trim(), ignoreCase = true) }
