@@ -409,6 +409,17 @@ class ReducerTest {
     }
 
     @Test
+    fun `knows who connected an agent, from its joining or from a later write`() {
+        var r = applyEvent(Replica.EMPTY, forgeJoined("""{"connected_by":"u1"}"""))
+        r = applyEvent(r, forgeJoined("""{"id":"a2","name":"Scout"}"""))
+        assertEquals("u1", r.members.getValue("a1").connectedBy)
+        assertNull(r.members.getValue("a2").connectedBy)
+        r = applyEvent(r, ev("member.updated", """{"id":"a2","connected_by":{"from":"","to":"u1"}}""", actor = "system"))
+        val later = r.members.getValue("a2")
+        assertEquals(listOf("u1", "Scout"), listOf(later.connectedBy, later.name))
+    }
+
+    @Test
     fun `renames a member and keeps the rest`() {
         var r = applyEvent(Replica.EMPTY, forgeJoined())
         r = applyEvent(r, ev("member.updated", """{"id":"a1","name":{"from":"Forge","to":"Forge 2"},"short":{"from":"Forge","to":"F2"}}"""))

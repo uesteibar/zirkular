@@ -49,7 +49,7 @@ class FileReplicaCache(
 
     companion object {
         /** Bump whenever the Android replica representation or reducer semantics change. */
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
         private const val FILE_NAME = "replica"
     }
 }
