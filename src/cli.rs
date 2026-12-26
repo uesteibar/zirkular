@@ -56,6 +56,10 @@ enum Cmd {
         port: u16,
         #[arg(long, default_value = "127.0.0.1")]
         bind: IpAddr,
+        /// Create the database when --home has none, instead of refusing. For a
+        /// first start with nobody to run `init`, as in a container.
+        #[arg(long)]
+        init: bool,
     },
     /// Check the data directory and the database.
     Doctor {
@@ -148,7 +152,7 @@ pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Cmd::Version => unreachable!("handled before the home is resolved"),
         Cmd::Init => init(&home),
-        Cmd::Serve { port, bind } => serve(&home, bind, port),
+        Cmd::Serve { port, bind, init } => serve(&home, bind, port, init),
         Cmd::Doctor { json } => doctor(&home, json),
         Cmd::Seed { json, .. } => seed(&home, json),
         Cmd::Invite {
@@ -214,15 +218,20 @@ fn open_existing(home: &Path) -> Result<SqliteStore> {
     SqliteStore::open(&db_path(home))
 }
 
-fn init(home: &Path) -> Result<()> {
+/// The database in `home`, made along with the folder when it is not there.
+fn create(home: &Path) -> Result<SqliteStore> {
     std::fs::create_dir_all(home)
         .map_err(|e| Error::Internal(format!("cannot create {}: {e}", home.display())))?;
-    SqliteStore::open(&db_path(home))?;
+    SqliteStore::open(&db_path(home))
+}
+
+fn init(home: &Path) -> Result<()> {
+    create(home)?;
     println!("initialized {}", home.display());
     Ok(())
 }
 
-fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
+fn serve(home: &Path, bind: IpAddr, port: u16, create_missing: bool) -> Result<()> {
     // First: opening the store may have something to tell the operator.
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -230,7 +239,13 @@ fn serve(home: &Path, bind: IpAddr, port: u16) -> Result<()> {
                 .unwrap_or_else(|_| "zirkular=info,warn".into()),
         )
         .init();
-    let store: Arc<dyn Store> = Arc::new(open_existing(home)?);
+    let store: Arc<dyn Store> = Arc::new(if create_missing && !db_path(home).exists() {
+        let store = create(home)?;
+        tracing::info!("created a new database in {}", home.display());
+        store
+    } else {
+        open_existing(home)?
+    });
     let max_bytes = crate::issue_files::max_bytes_from(
         std::env::var(crate::issue_files::MAX_BYTES_ENV)
             .ok()

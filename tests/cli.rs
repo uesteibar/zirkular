@@ -142,6 +142,48 @@ fn doctor_and_serve_on_an_uninitialized_home_exit_1() {
     );
 }
 
+/// Runs `serve` until it listens, then stops it. False when it exits instead.
+fn starts_serving(home: &std::path::Path, args: &[&str]) -> bool {
+    let mut server = Command::new(env!("CARGO_BIN_EXE_zirkular"))
+        .arg("--home")
+        .arg(home)
+        .args(["serve", "--port", "0"])
+        .args(args)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let listening = BufReader::new(server.stdout.take().unwrap())
+        .lines()
+        .any(|line| line.is_ok_and(|l| l.starts_with("listening on ")));
+    let _ = server.kill();
+    server.wait().unwrap();
+    listening
+}
+
+#[test]
+fn serve_with_init_creates_a_missing_database_and_keeps_an_existing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("not/there/yet");
+    assert!(!starts_serving(&home, &[]));
+    assert!(
+        !home.exists(),
+        "a typo in --home must not make an empty board"
+    );
+
+    assert!(starts_serving(&home, &["--init"]));
+    let created = zirkular(
+        &home,
+        &["user", "create", "--email", "a@acme.test", "--name", "Ana"],
+        Some("a long password\n"),
+    );
+    assert_eq!(created.status.code(), Some(0));
+
+    assert!(starts_serving(&home, &["--init"]));
+    let report: Value =
+        serde_json::from_slice(&zirkular(&home, &["doctor", "--json"], None).stdout).unwrap();
+    assert_eq!(report["members"], 1);
+}
+
 #[test]
 fn bad_usage_exits_2() {
     let dir = tempfile::tempdir().unwrap();
