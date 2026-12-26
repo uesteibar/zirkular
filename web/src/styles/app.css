@@ -61,6 +61,27 @@ kbd{font:500 11px/1 var(--mono);color:var(--t3);background:#fff;border:1px solid
 @keyframes bump{0%{transform:scale(1)}35%{transform:scale(.78)}100%{transform:scale(1)}}
 .side-sec{position:relative;white-space:nowrap;overflow:hidden;font-size:var(--fs-sm);line-height:20px;color:var(--t3);padding:16px 8px 5px;font-weight:500;display:flex;align-items:center}
 .side-foot{margin-top:auto;padding-top:10px}
+/* Get started, above the account row. The foot stays in view under a long list of projects. */
+.side-foot:has(.gs-card){position:sticky;bottom:-8px;margin-bottom:-8px;padding-bottom:8px;background:var(--side);z-index:2}
+.gs-card{flex:none;background:#fff;border-radius:10px;box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(24,24,27,.06);padding:10px 6px 6px;margin:0 1px 8px;overflow:hidden}
+.gs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 6px 5px;white-space:nowrap}
+.gs-head h2{margin:0;font-size:13px;font-weight:600}
+.gs-head .icon-btn{width:20px;height:20px;border:0;background:none;color:var(--t4)}
+.gs-head .icon-btn:hover{background:var(--hover);color:var(--t1)}
+.gs-step{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 6px;border:0;border-radius:7px;background:none;font:inherit;font-size:13px;color:var(--t2);text-align:left;white-space:nowrap;overflow:hidden;cursor:pointer}
+.gs-step:not(:disabled):hover{background:var(--hover);color:var(--t1)}
+.gs-step i{width:15px;height:15px;flex:none;display:grid;place-items:center;border-radius:50%;box-shadow:inset 0 0 0 1.5px #c4c4cb}
+.gs-step.next{color:var(--t1);font-weight:500}
+.gs-step.next i{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.gs-step.done{color:var(--t4);cursor:default}
+.gs-step.done i{background:var(--ink);box-shadow:none;color:#fff}
+.gs-step i .i{width:9px;height:9px;stroke-width:4}
+.gs-step i.pop{animation:gs-tick .32s var(--ease)}
+@keyframes gs-tick{from{opacity:0;transform:scale(.7)}}
+.gs-rail{display:none}
+.app.rail .gs-card{display:none}
+.app.rail .gs-rail{display:flex;flex:none}
+.gs-dot{position:absolute;top:5px;left:21px;width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--side)}
 .build-line{font:11px/1 var(--mono);color:var(--t4);padding:10px 8px 2px;min-height:23px;user-select:text}
 .side-sec-link{color:inherit;text-decoration:none;border-radius:5px;margin:-2px -4px;padding:2px 4px}
 .side-sec-link:hover,.side-sec-link.on{color:var(--t1)}
