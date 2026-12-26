@@ -296,7 +296,7 @@
   .rq-viewer-nav{display:none}
   /* the dots under the stage say where you are; the bar keeps its room for the title */
   .rq-viewer-count{display:none}
-  .rq-viewer-dots{bottom:10px}
+  .rq-viewer-dots{bottom:18px}
   .rq-viewer-dock{border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;margin-top:-12px;position:relative;box-shadow:0 -8px 24px -12px rgba(24,24,27,.16);max-height:62vh;animation:rq-sheet .18s var(--ease)}
   .rq-viewer:not(.dock-open) .rq-dock-scroll{display:none}
   .rq-dock-handle{display:grid;place-items:center;height:20px;border:0;background:none;width:100%;cursor:pointer;flex:none}
