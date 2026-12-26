@@ -38,6 +38,9 @@ const events: LogEvent[] = [
   { seq: 3, at: 2_000, actor: 'a1', kind: 'request.created', issue_key: 'ACM-1', payload: { id: 'r2', to: 'u1', title: 'When?', blocks: [{ type: 'free_text', id: 'when' }] } },
 ]
 
+const plan = { id: 'a_1', issue_key: 'ACM-1', name: 'plan.pdf', size: 4, type: 'application/pdf', sha256: 'x', by: 'u1', at: 3_000 }
+const added: LogEvent = { seq: 4, at: 3_000, actor: 'u1', kind: 'file.added', issue_key: 'ACM-1', payload: plan }
+
 let root: Root
 let host: HTMLElement
 const mount = (node: React.ReactNode) =>
@@ -106,8 +109,6 @@ describe('a comment that fails to send', () => {
 })
 
 describe('a comment left half written', () => {
-  const plan = { id: 'a_1', issue_key: 'ACM-1', name: 'plan.pdf', size: 4, type: 'application/pdf', sha256: 'x', by: 'u1', at: 3_000 }
-  const added: LogEvent = { seq: 4, at: 3_000, actor: 'u1', kind: 'file.added', issue_key: 'ACM-1', payload: plan }
   const reply = { issueKey: 'ACM-1', id: 'c1', author: 'a1', text: 'Which day?' }
   const attach = () => act(async () => void host.querySelector<HTMLButtonElement>('button[aria-label="Attach file"]')!.click())
   const chips = () => [...host.querySelectorAll('.composer-chip .name')].map((c) => c.textContent)
@@ -182,6 +183,63 @@ describe('a comment left half written', () => {
     expect(chips()).toEqual(files)
     expect(host.querySelector('.draft-gone')?.textContent).toBe(said)
     expect(commentDraft('ACM-1').read()?.files).toHaveLength(files.length)
+  })
+})
+
+describe('a comment with a file and no text', () => {
+  const attach = () => act(async () => void host.querySelector<HTMLButtonElement>('button[aria-label="Attach file"]')!.click())
+  const chips = () => [...host.querySelectorAll('.composer-chip .name')].map((c) => c.textContent)
+  const sendButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Send comment"]')!
+  const commandEnter = () => act(async () => void host.querySelector('.ProseMirror')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })))
+  const attachFile = async () => {
+    vi.spyOn(api, 'uploadFile').mockResolvedValue({ events: [added], file: plan })
+    vi.mocked(pickFiles).mockResolvedValueOnce([new File(['plan'], plan.name)])
+    await mount(<CommentBox issueKey="ACM-1" />)
+    await attach()
+  }
+
+  it('is off until there is text, and ⌘↵ sends nothing meanwhile', async () => {
+    const comment = vi.spyOn(api, 'comment').mockResolvedValue({ events: [] } as never)
+    await attachFile()
+    expect(sendButton().disabled).toBe(true)
+    await commandEnter()
+    expect(comment).not.toHaveBeenCalled()
+    expect(chips()).toEqual(['plan.pdf'])
+    await type('Friday works')
+    expect(sendButton().disabled).toBe(false)
+    await act(async () => void editor().commands.clearContent(true))
+    expect(sendButton().disabled).toBe(true)
+    expect(chips()).toEqual(['plan.pdf'])
+  })
+
+  it('comes back with its file, and Send is off until it is written', async () => {
+    vi.spyOn(api, 'fileGone').mockResolvedValue(false)
+    commentDraft('ACM-1').write({ body: '', files: [{ file: plan, inline: false }], reply: null })
+    await mount(<CommentBox issueKey="ACM-1" />)
+    expect(chips()).toEqual(['plan.pdf'])
+    expect(sendButton().disabled).toBe(true)
+  })
+
+  it.each([
+    ['spaces', () => type('   ')],
+    ['blank lines', () => act(async () => void editor().commands.enter())],
+  ])('is off with only %s written', async (_, write) => {
+    const comment = vi.spyOn(api, 'comment').mockResolvedValue({ events: [] } as never)
+    await attachFile()
+    await write()
+    expect(sendButton().disabled).toBe(true)
+    await commandEnter()
+    expect(comment).not.toHaveBeenCalled()
+    expect(chips()).toEqual(['plan.pdf'])
+  })
+
+  it('sends with its file once there is text', async () => {
+    const comment = vi.spyOn(api, 'comment').mockResolvedValue({ events: [] } as never)
+    await attachFile()
+    await type('Friday works')
+    await act(async () => sendButton().click())
+    expect(comment).toHaveBeenCalledWith('ACM-1', 'Friday works', ['a_1'])
+    expect(chips()).toEqual([])
   })
 })
 
