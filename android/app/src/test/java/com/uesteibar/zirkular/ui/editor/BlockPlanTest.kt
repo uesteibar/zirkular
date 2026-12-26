@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.editor
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.graphics.Color
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.Project
@@ -147,6 +149,38 @@ class BlockPlanTest {
     @Test
     fun `code blocks draw no chips`() {
         assertEquals(BlockPlan.EMPTY, planBlock(BlockKind.Code, "ZIR-4 @{m_1}", replica))
+    }
+
+    @Test
+    fun `a cell at rest draws what its field draws`() {
+        val look = InlineLook(Color.Red, Color.Blue)
+        for (raw in listOf("", "one", "**bold** @{m_1} and *it* `code` ZIR-4 ZIR-9 @{gone}", "[a **b** @{m_1}](https://example.com/a) https://example.com/b", "![x](file:f_1) y")) {
+            val field = TextFieldState(LEAD + raw)
+            field.edit { with(BlockOutput(BlockKind.Cell, look) { replica }) { transformOutput() } }
+            val plan = planBlock(BlockKind.Cell, raw, replica)
+            assertEquals(field.text.toString(), CELL_LEAD + plan.drawn(raw, look, replica).text)
+        }
+    }
+
+    @Test
+    fun `a cell at rest has the look of each form on its drawn letters`() {
+        val raw = "a **b** `c` ZIR-4"
+        val drawn = planBlock(BlockKind.Cell, raw, replica).drawn(raw, InlineLook(Color.Red, Color.Blue), replica)
+        assertEquals(listOf("b", "c", "ZIR-4"), drawn.spanStyles.map { drawn.text.substring(it.start, it.end) })
+    }
+
+    @Test
+    fun `a tap on a drawn letter is at that letter in the raw text`() {
+        val raw = "a **b** @{m_1} c"
+        val plan = planBlock(BlockKind.Cell, raw, replica)
+        val shown = drawn(raw, plan)
+        fun at(visual: Int) = plan.rawAt(visual)
+        assertEquals(0, at(0))
+        assertEquals("the end of the bold word", raw.indexOf("** @"), at(shown.indexOf("b") + 1))
+        assertEquals("the first half of a chip", raw.indexOf("@{"), at(shown.indexOf(ATOM_SLOT) + 1))
+        assertEquals("the second half of a chip", raw.indexOf(" c"), at(shown.indexOf("ana") + 2))
+        assertEquals(raw.indexOf("c"), at(shown.indexOf("c")))
+        assertEquals(raw.length, at(shown.length))
     }
 
     private fun drawn(raw: String, plan: BlockPlan): String {

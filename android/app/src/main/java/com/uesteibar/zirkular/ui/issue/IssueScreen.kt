@@ -532,6 +532,7 @@ fun IssueScreen(
                     active,
                     r,
                     onPicture = if (ctx.canWrite) ({ pictureFor = active; pictures.launch(PICTURE_TYPES) }) else null,
+                    toaster = toasts,
                     visible = active != null,
                 )
             }

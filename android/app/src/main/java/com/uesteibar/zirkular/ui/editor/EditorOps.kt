@@ -2,8 +2,8 @@ package com.uesteibar.zirkular.ui.editor
 
 import com.uesteibar.zirkular.replica.fileIdOfUrl
 
-/** What an edit leaves: the document, the block that has the caret, and where in its raw text. */
-data class Edit(val doc: EditorDoc, val focus: Int, val caret: Int)
+/** What an edit leaves: the document, the block that has the caret (in a table, its [cell]), and where in its raw text. */
+data class Edit(val doc: EditorDoc, val focus: Int, val caret: Int, val cell: Long? = null)
 
 private val PICTURE_ONLY = Regex("""^!\[[^\]\n]*\]\(([^)\s]+)\)$""")
 
@@ -100,7 +100,7 @@ object EditorOps {
                 val next = doc.blocks.filterIndexed { k, _ -> k != i - 1 }.resetGap(i - 1)
                 Edit(doc.copy(blocks = next), i - 1, 0)
             }
-            before.kind == BlockKind.Code -> null
+            before.kind == BlockKind.Code || before.kind == BlockKind.Table -> null
             else -> {
                 val joined = before.edited(text = before.text + b.text)
                 val next = replaced(doc, i - 1, listOf(joined)).filterIndexed { k, _ -> k != i }

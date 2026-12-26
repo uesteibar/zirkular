@@ -158,7 +158,7 @@ private fun item(input: List<String>, at: Int, text: String, budget: Budget): It
     val body = input.subList(at + 1, end + 1)
     if (body.isEmpty()) return Item(children, emptyList(), end)
     val depth = indentOf(body.first { it.isNotBlank() })
-    val nested = parseWithin(budget, body.joinToString("\n") { " ".repeat(maxOf(0, indentOf(it) - depth)) + it.replace(INDENT, "") })
+    val nested = parseWithin(budget, body.map { " ".repeat(maxOf(0, indentOf(it) - depth)) + it.replace(INDENT, "") })
     // A line of text right under the marker's line goes on with the item's own text.
     val first = nested.first()
     if (body.first().isBlank() || first !is Block.Paragraph) return Item(children, nested, end)
@@ -175,7 +175,7 @@ private val ROW_TOKEN = Regex("""`[^`]+`|\\\||\||[^`\\|]+|[\s\S]""")
 private val BLOCK_STARTS = listOf(BULLET, NUMBERED, RULE, HEADING, QUOTE)
 
 /** The cells of a table row, or null when no pipe splits the line. */
-private fun cellsOf(line: String): List<String>? {
+internal fun cellsOf(line: String): List<String>? {
     val cells = mutableListOf(StringBuilder())
     val tokens = ROW_TOKEN.findAll(line.trim()).map { it.value }.toList()
     for (token in tokens) {
@@ -195,15 +195,21 @@ private fun alignOf(cell: String): Align? = when {
     else -> null
 }
 
-private fun endsTable(line: String): Boolean =
+/** Whether [line], right under a table, is not one more row of it. */
+internal fun endsTable(line: String): Boolean =
     !line.contains('|') || line.trim().startsWith(FENCE) || BLOCK_STARTS.any { it.containsMatchIn(line) }
 
 /** A table as written: the cells of its header and body rows, and the last line it takes. */
-private class TableLines(val delimiter: List<String>, val head: List<String>, val rows: List<List<String>>, val end: Int)
+internal class TableLines(val delimiter: List<String>, val head: List<String>, val rows: List<List<String>>, val end: Int) {
+    /** A row with more cells than the header widens the table. */
+    val width: Int = maxOf(head.size, rows.maxOfOrNull { it.size } ?: 0)
+    val align: List<Align?> get() = List(width) { i -> delimiter.getOrNull(i)?.let(::alignOf) }
+}
 
 /** The table whose header is on line [at]. */
-private fun tableAt(input: List<String>, at: Int): TableLines? {
-    val head = cellsOf(input[at]) ?: return null
+internal fun tableAt(input: List<String>, at: Int): TableLines? {
+    // A line that is only a pipe has no cells, and a table with no columns would show nothing of it.
+    val head = cellsOf(input[at])?.ifEmpty { null } ?: return null
     val delimiter = input.getOrNull(at + 1)?.let(::cellsOf) ?: return null
     if (delimiter.size != head.size || !delimiter.all(DELIMITER_CELL::matches)) return null
     val rows = mutableListOf<List<String>>()
@@ -217,24 +223,29 @@ private fun tableAt(input: List<String>, at: Int): TableLines? {
 
 // A bigger table is left as text: padding its rows would build far more cells than were written. The tables
 // of one text share the cells, since a reader composes them all at once and runs out of memory.
-private const val MAX_COLUMNS = 50
-private const val MAX_CELLS = 5000
+internal const val MAX_COLUMNS = 50
+internal const val MAX_CELLS = 5000
 
 /** The cells the rest of a text may still spend on tables. */
 private class Budget(var cells: Int = MAX_CELLS)
 
 /**
- * A row with more cells than the header widens the table: GFM would drop them, and a reader here never
+ * The table, as wide as its longest row: GFM would drop the cells past the header, and a reader here never
  * hides text. Null when the table is over the limits or the budget, and all its lines are then text.
  */
 private fun tableBlock(t: TableLines, budget: Budget): Block.Table? {
-    val width = maxOf(t.head.size, t.rows.maxOfOrNull { it.size } ?: 0)
-    val size = width * (t.rows.size + 1L)
-    if (width > MAX_COLUMNS || size > budget.cells) return null
+    val size = t.width * (t.rows.size + 1L)
+    if (t.width > MAX_COLUMNS || size > budget.cells) return null
     budget.cells -= size.toInt()
-    fun filled(row: List<String>) = List(width) { parseInline(row.getOrElse(it) { "" }) }
-    return Block.Table(List(width) { i -> t.delimiter.getOrNull(i)?.let(::alignOf) }, filled(t.head), t.rows.map(::filled))
+    fun filled(row: List<String>) = List(t.width) { parseInline(row.getOrElse(it) { "" }) }
+    return Block.Table(t.align, filled(t.head), t.rows.map(::filled))
 }
+
+/** A table as written, from line [start]. One that is not [drawn] is over the limits or the budget: all its lines are text. */
+internal class FoundTable(val start: Int, val lines: TableLines, val drawn: Boolean)
+
+/** The tables of a text that are in no list item and no quote, as the reader finds them. */
+internal fun tablesIn(input: List<String>): List<FoundTable> = buildList { parseWithin(Budget(), input, ::add) }
 
 /** [src] with each table turned into the words of its cells, for a text shown as one line. */
 fun withoutTables(src: String): String {
@@ -257,11 +268,10 @@ fun withoutTables(src: String): String {
     return out.joinToString("\n")
 }
 
-fun parseMarkdown(src: String): List<Block> = parseWithin(Budget(), src)
+fun parseMarkdown(src: String): List<Block> = parseWithin(Budget(), src.replace(Regex("\r\n?"), "\n").split('\n'))
 
-private fun parseWithin(budget: Budget, src: String): List<Block> {
+private fun parseWithin(budget: Budget, input: List<String>, onTable: (FoundTable) -> Unit = {}): List<Block> {
     val blocks = mutableListOf<Block>()
-    val input = src.replace(Regex("\r\n?"), "\n").split('\n')
     var para = mutableListOf<String>()
     fun flush() {
         if (para.isNotEmpty()) blocks += Block.Paragraph(lines(para))
@@ -343,6 +353,7 @@ private fun parseWithin(budget: Budget, src: String): List<Block> {
             continue
         }
         val block = tableBlock(table, budget)
+        onTable(FoundTable(k, table, drawn = block != null))
         if (block == null) {
             // An over-sized table is taken whole, so no later line of it starts a smaller one.
             para += input.subList(k, table.end + 1)

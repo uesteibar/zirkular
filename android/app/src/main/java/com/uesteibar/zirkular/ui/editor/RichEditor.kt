@@ -46,6 +46,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -156,6 +157,7 @@ private fun Block(
                 field(Zk.type.mono.copy(color = c.t1), placeholder, Modifier)
             }
         }
+        block.table != null -> EditorTableView(state, block.table, style, r, links, followLinks, openUrls, onPicture)
         block.kind == BlockKind.Heading -> field(style.copy(fontWeight = FontWeight.SemiBold), placeholder, Modifier)
         block.kind == BlockKind.Bullet -> Row(Modifier.fillMaxWidth()) {
             BasicText("•", Modifier.width(LIST_INDENT), style = style.copy(color = c.t3))
@@ -181,12 +183,12 @@ private fun Block(
 }
 
 /** The layout of the drawn text, read by the tap gesture and observed by the mention atoms. */
-private class TextLayoutHolder {
+internal class TextLayoutHolder {
     var layout: TextLayoutResult? by mutableStateOf(null)
 }
 
 @Composable
-private fun BlockField(
+internal fun BlockField(
     editor: EditorState,
     block: EditorBlock,
     style: TextStyle,
@@ -219,22 +221,8 @@ private fun BlockField(
     }
     val tap = if (followLinks || openUrls) {
         Modifier.pointerInput(block.id, output, followLinks, openUrls) {
-            awaitEachGesture {
-                val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                val targets = tappable(output.targets, followLinks, openUrls, editing = editor.isFocused)
-                val target = chipAt(layout.layout, targets, down.position) ?: return@awaitEachGesture
-                // A chip takes the whole touch. A link or a code leaves the press to the field, so that a long press
-                // still places the caret and selects, and only a tap is taken from it, as it ends.
-                val link = target.kind == ChipTargetKind.Url || target.kind == ChipTargetKind.Code
-                if (!link) down.consume()
-                val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                if (up != null) {
-                    val moved = (up.position - down.position).getDistance() > viewConfiguration.touchSlop
-                    val held = up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
-                    val tapped = !moved && !held
-                    if (tapped || !link) up.consume()
-                    if (tapped) followChip(target, replica.value, currentLinks.value, copyCode)
-                }
+            awaitTargetTap(layout, { tappable(output.targets, followLinks, openUrls, editing = editor.isFocused) }) {
+                followChip(it, replica.value, currentLinks.value, copyCode)
             }
         }
     } else {
@@ -284,6 +272,26 @@ private fun BlockField(
     )
 }
 
+/** Gives [onTarget] each tap on one of the [targets] of the drawn text, and leaves every other touch to what is under it. */
+internal suspend fun PointerInputScope.awaitTargetTap(layout: TextLayoutHolder, targets: () -> List<ChipTarget>, onTarget: (ChipTarget) -> Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+        val target = chipAt(layout.layout, targets(), down.position) ?: return@awaitEachGesture
+        // A chip takes the whole touch. A link or a code leaves the press to the field, so that a long press
+        // still places the caret and selects, and only a tap is taken from it, as it ends.
+        val link = target.kind == ChipTargetKind.Url || target.kind == ChipTargetKind.Code
+        if (!link) down.consume()
+        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+        if (up != null) {
+            val moved = (up.position - down.position).getDistance() > viewConfiguration.touchSlop
+            val held = up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+            val tapped = !moved && !held
+            if (tapped || !link) up.consume()
+            if (tapped) onTarget(target)
+        }
+    }
+}
+
 private val MEMBER_ATOM_SIZE = 16.dp
 private val PROJECT_ATOM_SIZE = 14.dp
 
@@ -309,7 +317,7 @@ private sealed interface MentionAtom {
  * layout while typing or syncing just skips an atom for a frame.
  */
 @Composable
-private fun MentionAtoms(plan: BlockPlan, replica: Replica, layout: TextLayoutResult?, base: Int) {
+internal fun MentionAtoms(plan: BlockPlan, replica: Replica, layout: TextLayoutResult?, base: Int) {
     if (layout == null) return
     val density = LocalDensity.current
     for (target in plan.targets) {
@@ -374,7 +382,7 @@ private fun chipAt(layout: TextLayoutResult?, targets: List<ChipTarget>, at: Off
 }
 
 /** Follows a link, copies a code, or follows a chip only if the replica still knows it: an unknown key or id is not a link. */
-private fun followChip(target: ChipTarget, replica: Replica, links: MarkdownLinks, copyCode: (String) -> Unit) {
+internal fun followChip(target: ChipTarget, replica: Replica, links: MarkdownLinks, copyCode: (String) -> Unit) {
     when (target.kind) {
         ChipTargetKind.Issue -> if (replica.issues.containsKey(target.value)) links.onIssue(target.value)
         ChipTargetKind.Member -> if (replica.members[target.value] != null) links.onMember(target.value)

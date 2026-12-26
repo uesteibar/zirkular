@@ -296,7 +296,7 @@ private fun RecurringBody(
             Copies(detail?.copies, today, onOpenIssue)
             PillClearance()
         }
-        EditorBar(description, r, onPicture = null, modifier = Modifier.align(Alignment.BottomCenter))
+        EditorBar(description, r, onPicture = null, toaster = toaster, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
     SavedWhileOpen(repeat != null) {

@@ -404,7 +404,7 @@ fun NewIssueSheet(
                     Spacer(Modifier.height(8.dp))
                 }
                 val showEditorBar = editor.isFocused || pickerFocus.held is NewIssueFocus.Description
-                EditorBar(editor, r, onPicture = { picker.launch(PICTURE_TYPES) }.takeIf { draft.repeat == null }, visible = showEditorBar)
+                EditorBar(editor, r, onPicture = { picker.launch(PICTURE_TYPES) }.takeIf { draft.repeat == null }, toaster = toasts.asToaster(), visible = showEditorBar)
             }
         },
     ) {

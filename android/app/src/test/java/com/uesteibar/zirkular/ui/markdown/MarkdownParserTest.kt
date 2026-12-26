@@ -332,7 +332,7 @@ class MarkdownParserTest {
 
     @Test
     fun `leaves text with pipes and no delimiter row, or one of another size, as text`() {
-        for (src in listOf("a | b\nc | d", "| a | b |\n|---|", "| a |\n|---|---|", "| a | b |\n| x | --- |", "a\n---|---")) {
+        for (src in listOf("a | b\nc | d", "| a | b |\n|---|", "| a |\n|---|---|", "| a | b |\n| x | --- |", "a\n---|---", "|\n|")) {
             assertFalse(src, parseMarkdown(src).any { it is Block.Table })
         }
     }

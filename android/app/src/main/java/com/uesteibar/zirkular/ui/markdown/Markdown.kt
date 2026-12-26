@@ -38,7 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -60,7 +59,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withAnnotation
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.replica.IssueFile
@@ -73,6 +71,7 @@ import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.members.copyToClipboard
 import com.uesteibar.zirkular.ui.theme.Zk
+import com.uesteibar.zirkular.ui.theme.ZkColors
 
 /**
  * Where a tap in a text goes. The reader only reports it; the screen decides the route. [onCode] gets the exact
@@ -127,10 +126,6 @@ fun copiedCode(block: Block.Pre): String = block.text.trimEnd('\n')
 private const val MENTION_PREFIX = "@"
 private val BLOCK_GAP = 10.dp
 private val LIST_INDENT = 22.dp
-private val CELL_GAP = 16.dp
-private val CELL_PAD = 5.dp
-private val CELL_MIN = 24.dp
-private val CELL_MAX = 240.dp
 
 /**
  * Reads [source] as Markdown, the web reader's subset, at the width it is given. Names and titles come
@@ -200,64 +195,47 @@ private fun BlockView(block: Block, style: TextStyle, r: Replica, creds: Credent
     }
 }
 
-/**
- * A table takes its own width and scrolls sideways when that is wider than the text. A column is as wide as
- * its longest cell, between [CELL_MIN] and [CELL_MAX], so none is squeezed to a few letters a line.
- */
 @Composable
 private fun Table(table: Block.Table, style: TextStyle, r: Replica, creds: Credentials?, links: MarkdownLinks) {
-    val c = Zk.colors
     val rows = listOf(table.head) + table.rows
     val columns = table.align.size
-    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        Layout(
-            content = {
-                rows.forEachIndexed { y, row ->
-                    val rowStyle = if (y == 0) style.copy(fontWeight = FontWeight.Medium, color = c.t1) else style
-                    row.forEachIndexed { x, cell ->
-                        val align = when (table.align[x]) {
-                            Align.Center -> TextAlign.Center
-                            Align.Right -> TextAlign.End
-                            Align.Left, null -> TextAlign.Start
-                        }
-                        // One node per cell, also for an empty one, so the layout can count them.
-                        Box(Modifier.padding(end = if (x == columns - 1) 0.dp else CELL_GAP, top = CELL_PAD, bottom = CELL_PAD)) {
-                            Inlines(cell, rowStyle.copy(textAlign = align), r, creds, links)
-                        }
-                    }
-                }
-                // A hairline under every row but the last, the header's a step darker.
-                repeat(rows.size - 1) { y -> Box(Modifier.height(1.dp).background(if (y == 0) c.line2 else c.line)) }
-            },
-        ) { measurables, _ ->
-            val cells = measurables.take(rows.size * columns)
-            val rules = measurables.drop(cells.size)
-            val widths = List(columns) { x ->
-                val gap = if (x == columns - 1) 0 else CELL_GAP.roundToPx()
-                val widest = rows.indices.maxOf { y -> cells[y * columns + x].maxIntrinsicWidth(Constraints.Infinity) }
-                widest.coerceIn(CELL_MIN.roundToPx() + gap, CELL_MAX.roundToPx() + gap)
-            }
-            val placed = cells.mapIndexed { i, cell -> cell.measure(Constraints.fixedWidth(widths[i % columns])) }.chunked(columns)
-            val width = widths.sum()
-            val lines = rules.map { it.measure(Constraints.fixedWidth(width)) }
-            val heights = placed.map { row -> row.maxOf { it.height } }
-            layout(width, heights.sum() + lines.sumOf { it.height }) {
-                var y = 0
-                placed.forEachIndexed { i, row ->
-                    var x = 0
-                    row.forEachIndexed { column, cell ->
-                        cell.place(x, y)
-                        x += widths[column]
-                    }
-                    y += heights[i]
-                    lines.getOrNull(i)?.let {
-                        it.place(0, y)
-                        y += it.height
-                    }
-                }
-            }
+    val c = Zk.colors
+    val head = table.align.map { cellStyle(style, header = true, it) }
+    val body = table.align.map { cellStyle(style, header = false, it) }
+    val texts = if (drawnWhole(rows.size, columns)) null else remember(table, style, r.members, r.projects, r.issues, c.isDark) {
+        rows.flatMapIndexed { y, row -> row.mapIndexed { x, cell -> cellText(cell, if (y == 0) head[x] else body[x], r, links, c) } }
+    }
+    TableLayout(rows.size, columns, texts) { at ->
+        val x = at % columns
+        val y = at / columns
+        // One node per cell, also for an empty one, so the layout can count them.
+        Box(Modifier.padding(cellPadding(x, columns))) {
+            Inlines(rows[y][x], if (y == 0) head[x] else body[x], r, creds, links)
         }
     }
+}
+
+/** What [Inlines] draws for a cell's [nodes], or null when there is a picture in them. */
+private fun cellText(nodes: List<Inline>, style: TextStyle, r: Replica, links: MarkdownLinks, c: ZkColors): CellText? {
+    val runs = splitAtFiles(nodes)
+    if (runs.any { it is Run.Media }) return null
+    val text = annotate(runs.filterIsInstance<Run.Text>().flatMap { it.nodes }, r, links, c)
+    // Measuring a text leaves out the style its links have when drawn, and a chip's makes the words wider.
+    val styled = AnnotatedString.Builder(text.text).apply {
+        text.spanStyles.forEach { addStyle(it.item, it.start, it.end) }
+        text.getLinkAnnotations(0, text.length).forEach { link -> link.item.styles?.style?.let { addStyle(it, link.start, link.end) } }
+    }
+    return CellText(styled.toAnnotatedString(), style)
+}
+
+@Composable
+internal fun cellStyle(style: TextStyle, header: Boolean, align: Align?): TextStyle {
+    val textAlign = when (align) {
+        Align.Center -> TextAlign.Center
+        Align.Right -> TextAlign.End
+        Align.Left, null -> TextAlign.Start
+    }
+    return if (header) style.copy(fontWeight = FontWeight.Medium, color = Zk.colors.t1, textAlign = textAlign) else style.copy(textAlign = textAlign)
 }
 
 /** What sits under a list item, one level in. */
@@ -456,32 +434,34 @@ private fun splitAtFiles(nodes: List<Inline>): List<Run> {
 @Composable
 private fun annotated(nodes: List<Inline>, r: Replica, links: MarkdownLinks): AnnotatedString {
     val c = Zk.colors
+    return remember(nodes, r.members, r.projects, r.issues, c.isDark) { annotate(nodes, r, links, c) }
+}
+
+private fun annotate(nodes: List<Inline>, r: Replica, links: MarkdownLinks, c: ZkColors): AnnotatedString {
     val linkStyle = TextLinkStyles(SpanStyle(color = c.t1, textDecoration = TextDecoration.Underline))
     val chip = SpanStyle(fontWeight = FontWeight.Medium, background = c.wash)
     // Its wash is drawn by [CodeTapText], behind the selection.
     val code = SpanStyle(fontFamily = FontFamily.Monospace)
-    return remember(nodes, r.members, r.projects, r.issues, c.isDark) {
-        buildAnnotatedString {
-            // A code inside a link's label keeps its wash, but the tap is the link's.
-            fun emit(list: List<Inline>, inLink: Boolean = false) {
-                for (n in list) when (n) {
-                    is Inline.Text -> append(n.text)
-                    Inline.Br -> append('\n')
-                    is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { emit(n.children, inLink) }
-                    is Inline.Em -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { emit(n.children, inLink) }
-                    is Inline.Code -> withStyle(code) { withAnnotation(if (inLink) LINKED_CODE_TAG else CODE_TAG, n.text) { append(n.text) } }
-                    is Inline.Link -> withLink(LinkAnnotation.Clickable("url", linkStyle) { links.onUrl(n.href) }) { emit(n.children, inLink = true) }
-                    is Inline.Mention -> mention(n.id, r, links, chip)
-                    is Inline.IssueRef -> {
-                        val known = r.issues[n.key]
-                        if (known == null) append(n.key)
-                        else withLink(LinkAnnotation.Clickable("issue", TextLinkStyles(chip)) { links.onIssue(n.key) }) { append(" ${n.key} ") }
-                    }
-                    is Inline.File -> Unit
+    return buildAnnotatedString {
+        // A code inside a link's label keeps its wash, but the tap is the link's.
+        fun emit(list: List<Inline>, inLink: Boolean = false) {
+            for (n in list) when (n) {
+                is Inline.Text -> append(n.text)
+                Inline.Br -> append('\n')
+                is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { emit(n.children, inLink) }
+                is Inline.Em -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { emit(n.children, inLink) }
+                is Inline.Code -> withStyle(code) { withAnnotation(if (inLink) LINKED_CODE_TAG else CODE_TAG, n.text) { append(n.text) } }
+                is Inline.Link -> withLink(LinkAnnotation.Clickable("url", linkStyle) { links.onUrl(n.href) }) { emit(n.children, inLink = true) }
+                is Inline.Mention -> mention(n.id, r, links, chip)
+                is Inline.IssueRef -> {
+                    val known = r.issues[n.key]
+                    if (known == null) append(n.key)
+                    else withLink(LinkAnnotation.Clickable("issue", TextLinkStyles(chip)) { links.onIssue(n.key) }) { append(" ${n.key} ") }
                 }
+                is Inline.File -> Unit
             }
-            emit(nodes)
         }
+        emit(nodes)
     }
 }
 

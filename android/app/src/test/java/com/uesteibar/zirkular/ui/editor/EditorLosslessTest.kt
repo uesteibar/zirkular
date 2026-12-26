@@ -5,7 +5,6 @@ import org.junit.Test
 
 /** Markdown the editor does not draw, or that looks as if it might be rewritten: each stays as typed. */
 private val AS_TYPED = listOf(
-    "| a | b |\n|---|---|\n| 1 | 2 |",
     "a ~~gone~~ b",
     "##### five",
     "- # heading",

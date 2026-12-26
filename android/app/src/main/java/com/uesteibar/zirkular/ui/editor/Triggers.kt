@@ -18,12 +18,12 @@ fun triggerAt(before: String): Trigger? {
     return null
 }
 
-/** The trigger at [caret] of a block's raw text; none inside code or with atoms standing in the word. */
+/** The trigger at [caret] of a block's raw text; none inside code or with atoms standing in the word. A cell has no block commands. */
 fun triggerIn(block: EditorBlock, caret: Int): Trigger? {
     if (block.kind == BlockKind.Code || block.kind == BlockKind.Rule) return null
     val upto = block.text.substring(0, caret.coerceIn(0, block.text.length))
     val spans = scanInline(upto).filter { it.isAtom }
     val flat = StringBuilder(upto)
     spans.sortedByDescending { it.start }.forEach { flat.replace(it.start, it.end, ATOM_STAND_IN.toString()) }
-    return triggerAt(flat.toString())
+    return triggerAt(flat.toString())?.takeUnless { block.kind == BlockKind.Cell && it.kind == TriggerKind.Slash }
 }
