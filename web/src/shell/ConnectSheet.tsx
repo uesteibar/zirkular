@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { api } from '../api'
 import { useReplica } from '../replica/store'
+import type { Member } from '../replica/types'
+import { useSession } from '../session'
 import { copyText } from '../ui/clipboard'
 import { useCountdown } from '../ui/countdown'
 import { connectPrompt } from './connectPrompt'
@@ -9,10 +11,14 @@ import { Chevron, Icon } from '../ui/icons'
 import { Av } from '../ui/people'
 import { useUi } from '../ui/state'
 import { showToast } from '../ui/toast'
+import { firstIssuePicks, joinedOffer, STEP } from './getStarted'
 import { path } from './routes'
-import { useWorkspace } from './workspaces'
+import { openStep, personIn } from './useGetStarted'
+import { useWorkspace, useWorkspaces } from './workspaces'
 
 type Code = { code: string; expires_at: number }
+
+const TITLE = 'Connect an agent'
 
 function Copy({ text, disabled }: { text: string; disabled?: boolean }) {
   return (
@@ -27,10 +33,38 @@ function Copy({ text, disabled }: { text: string; disabled?: boolean }) {
   )
 }
 
-/** The agent that appears after the sheet opened. */
+/** The agent that appears after the sheet opened. Until the replica is caught up, who was there is not known. */
 function useNewAgent() {
-  const known = useRef(new Set(Object.keys(useReplica.getState().view.members)))
-  return useReplica((s) => Object.values(s.view.members).find((m) => m.kind === 'agent' && !m.revoked_at && !known.current.has(m.id)))
+  const members = useReplica((s) => s.view.members)
+  const caughtUp = useReplica((s) => s.caughtUp)
+  const [known, setKnown] = useState<Set<string> | null>(null)
+  if (!known && caughtUp) setKnown(new Set(Object.keys(members)))
+  return known ? Object.values(members).find((m) => m.kind === 'agent' && !m.revoked_at && !known.has(m.id)) : undefined
+}
+
+/**
+ * The next step of Get started once `agent` is in, when one is open. None over a New issue dialog: its draft is what
+ * the person was doing, and they go back to it.
+ */
+function useOffer(agent: Member | undefined) {
+  const me = useSession((s) => s.member!.id)
+  const workspace = useWorkspace()
+  const view = useReplica((s) => s.view)
+  const writing = useUi((s) => !!s.newIssue)
+  return agent && !writing ? joinedOffer(view, personIn(workspace, me), agent) : null
+}
+
+const OFFERS = {
+  [STEP.project]: { button: 'New project', text: 'It does not see your personal project. Create one to share with it.' },
+  [STEP.issue]: { button: 'New issue', text: 'Give it an issue to start with.' },
+}
+
+/** Close the sheet and start on the step it offered. */
+function takeOffer(offer: keyof typeof OFFERS, agent: Member) {
+  useUi.getState().setConnect(false)
+  const picks = offer === STEP.issue ? firstIssuePicks(useReplica.getState().view, [agent]) : null
+  if (picks) useUi.getState().openIssueFor(picks)
+  else openStep(offer)
 }
 
 const COPIED_MS = 1400
@@ -68,7 +102,12 @@ export function ConnectSheet() {
   const [hand, setHand] = useState(false)
   const [whole, setWhole] = useState(false)
   const joined = useNewAgent()
+  const offer = useOffer(joined)
   const workspace = useWorkspace()?.name ?? ''
+  // With one workspace there is no doubt which one the agent joins.
+  const several = useWorkspaces((s) => s.list.length > 1)
+  const title = several ? `${TITLE} to ${workspace}` : TITLE
+  const sheet = useRef<HTMLDivElement>(null)
   const timer = useCountdown(code?.expires_at ?? null)
   const address = window.location.origin
   const expired = !!timer?.expired
@@ -94,9 +133,15 @@ export function ConnectSheet() {
   }, [])
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    sheet.current?.focus()
+    // The sheet can lie over a dialog, which stays: Escape reaches nothing else.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopImmediatePropagation()
+      close()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
   const c = code?.code ?? '········'
@@ -114,16 +159,29 @@ export function ConnectSheet() {
       <div className="connected">
         <Av member={joined} size="s72" />
         <h3>
-          {joined.name} is connected to {workspace}
+          {joined.name} is connected{offer ? '' : ` to ${workspace}`}
         </h3>
-        <p>It reads its feed from now on.</p>
+        <p>{offer ? OFFERS[offer].text : 'It reads its feed from now on.'}</p>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-          <Link className="btn" to={path.member(joined.id)} onClick={close}>
-            Open profile
-          </Link>
-          <button className="btn primary" onClick={close}>
-            Done
-          </button>
+          {offer ? (
+            <>
+              <button className="btn" onClick={close}>
+                Done
+              </button>
+              <button className="btn primary" onClick={() => takeOffer(offer, joined)}>
+                {OFFERS[offer].button}
+              </button>
+            </>
+          ) : (
+            <>
+              <Link className="btn" to={path.member(joined.id)} onClick={close}>
+                Open profile
+              </Link>
+              <button className="btn primary" onClick={close}>
+                Done
+              </button>
+            </>
+          )}
         </div>
       </div>
     )
@@ -191,10 +249,10 @@ export function ConnectSheet() {
 
   return (
     <>
-      <div className="scrim" onClick={close} />
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="Connect an agent">
+      <div className="scrim cn-scrim" onClick={close} />
+      <div ref={sheet} className="sheet cn-sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
         <div className="sheet-h">
-          <h2>Connect an agent</h2>
+          <h2>{title}</h2>
           <button className="icon-btn" style={{ marginLeft: 'auto' }} onClick={close} aria-label="Close">
             <Icon name="x" />
           </button>

@@ -20,7 +20,7 @@ function setMark(key: string, mark: string) {
 
 type Workspace = ReturnType<typeof workspaceNow>
 
-const personIn = (workspace: Workspace, me: string): Person => ({ me, owner: workspace?.role === OWNER })
+export const personIn = (workspace: Workspace, me: string): Person => ({ me, owner: workspace?.role === OWNER })
 
 /** The steps to show, or null when there is nothing to show. */
 function shown(r: Replica, person: Person, mark: string, caughtUp: boolean): Step[] | null {
