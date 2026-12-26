@@ -77,8 +77,34 @@ describe('a link to a request', () => {
 
   it('treats an unknown id as before once caught up', () => {
     load([], true)
-    expect(at('/decisions/r9')).toContain('All clear')
+    expect(at('/decisions/r9')).toContain('Nothing to answer yet')
     load(['r1'], true)
     expect(at('/decisions/r9')).toContain('Pick a request')
+  })
+})
+
+describe('an inbox with nothing open', () => {
+  beforeEach(() => useSession.setState({ member: { id: 'u1' } as Member }))
+
+  const answered: LogEvent = { seq: 3, at: 2_500, actor: 'u1', kind: 'request.answered', issue_key: 'ZIR-1', payload: { id: 'r1', answer: { pick: 'a' } } }
+  const inbox = (events: LogEvent[]) => {
+    const base = applyEvents(EMPTY_REPLICA, [created, ...events])
+    useReplica.setState({ base, view: base, overlays: [], phase: 'ready', live: true, caughtUp: true })
+    return at('/decisions')
+  }
+
+  it('explains what will land here to someone who never had a request', () => {
+    const toSomeoneElse = { ...asked(2, 'r1'), payload: { ...(asked(2, 'r1').payload as object), to: 'u2' } }
+    for (const html of [inbox([]), inbox([toSomeoneElse])]) {
+      expect(html).toContain('Nothing to answer yet')
+      expect(html).toContain('When an agent needs you, it asks here.')
+      expect(html).not.toContain('All clear')
+    }
+  })
+
+  it('says all clear to someone who answered everything', () => {
+    const html = inbox([asked(2, 'r1'), answered])
+    expect(html).toContain('All clear')
+    expect(html).toContain('You answered everything.')
   })
 })
