@@ -709,7 +709,7 @@ class T3CodeTests(AdapterCase):
         self.assertEqual(call["argv"], ["thread", "send", "--wait", "--fresh", self.THREAD, "-"])
 
     def test_a_thread_that_is_gone_fails_the_turn(self):
-        self.replay("thread", "show", self.THREAD, fixture="nothread", exit=1)
+        self.replay("thread", "show", self.THREAD, fixture="nothread-show", exit=1)
         records, outcome, log = self.turn(self.THREAD)
         self.assertEqual((records, outcome["outcome"]), ([], "failed"), log)
         self.assertIn("no longer exists", outcome["reason"])

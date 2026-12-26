@@ -21,10 +21,15 @@ NOTE = ("\nThis session is a T3 Code thread. After you move the issue to Done, s
 THREAD_LINE = re.compile(r"Thread (\S+)\s*")  # what `t3 thread start` prints once the thread exists
 STOPPED = re.compile(r"stopped with status \S+: (.+)")
 SETTLE = re.compile(r"^\s+settle\s", re.M)  # in `t3 thread --help`
-NOT_FOUND = "was not found"
+# How `send` and `settle` say that a thread is gone, and how `show` says it.
+NOT_FOUND = ("was not found", "is no longer available")
 QUIET = ("idle", "completed", "failed", "cancelled", "interrupted", "rolled_back")
 # The id of the effort option is the provider's own; these two are the ones the CLI documents.
 EFFORT_OPTIONS = (("claude", "effort"), ("codex", "reasoningEffort"))
+
+
+def gone(said):
+    return any(words in said for words in NOT_FOUND)
 
 
 class T3Code(_cli.Adapter):
@@ -89,7 +94,7 @@ class T3Code(_cli.Adapter):
             return {"archived": False}
         sid = call["session"]["id"]
         code, _, err = _cli.capture(self.cli(), ["thread", "settle", sid])
-        if code != 0 and NOT_FOUND not in err:
+        if code != 0 and not gone(err):
             _cli.say(f"could not settle T3 Code thread {sid}: {err.strip()}")
             return {"archived": False}
         self.index.add(sid, call["title"], None)
@@ -124,7 +129,7 @@ class T3Code(_cli.Adapter):
             try:
                 link = self.show(thread).get("link")
             except _cli.AdapterError as error:
-                if NOT_FOUND in str(error):
+                if gone(str(error)):
                     return {"outcome": _cli.FAILED,
                             "reason": f"T3 Code session {thread} no longer exists: {error}"}
                 _cli.say(f"no link for thread {thread}: {error}")
