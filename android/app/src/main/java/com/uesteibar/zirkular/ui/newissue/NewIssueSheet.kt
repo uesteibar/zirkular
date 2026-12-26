@@ -131,8 +131,8 @@ val NEW_ISSUE_ORIGIN_SAVER = Saver<NewIssueOrigin?, Any>(
     restore = { saved ->
         val values = saved as List<*>
         val (project, epic, mine, due, repeat) = values
-        val assignee = values[5] as String?
-        val picks = assignee?.let { IssuePicks(assignee = it, project = values[6] as String) }
+        // The state an older version of the app saved has no picks.
+        val picks = (values.getOrNull(5) as String?)?.let { IssuePicks(assignee = it, project = values[6] as String) }
         NewIssueOrigin(project as String?, epic as String?, mine as Boolean, due as String?, repeat as Boolean, picks)
     },
 )
