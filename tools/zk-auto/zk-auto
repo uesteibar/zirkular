@@ -63,9 +63,10 @@ agent) ends the wait and the series; so does a turn that ends or asks. A turn th
 mention holds no claim: it says so each time and starts no wait. State: failed.json in the issue folder.
 
 Done: if the harness can archive, each pass archives the session of every issue in Done once it is quiet (no
-zk-auto turn, no notifying background process, no wake pending). Polled, because
-the feed leaves out this agent's own moves and the session usually moves its issue
-to Done itself.
+zk-auto turn, no notifying background process, no wake pending). Pending events hold the archive back
+only when something can deliver them: a mention, or this agent's claim on the issue. Others are dropped
+when the session is archived. Polled, because the feed leaves out this agent's own moves and the session
+usually moves its issue to Done itself.
 
 Router: `--router CMD` picks the model and effort of each NEW session. It is run once, when the
 session starts (never on a wake), with the issue as JSON on stdin (key, title, description,
@@ -716,8 +717,10 @@ def key_pattern(args):
 def archive_done(args, board, harness, sessions, live, dry=False):
     """Archive the session of every Done issue once it is quiet: no zk-auto turn, no notifying
     background process (the session may still be cleaning up after it moved the issue), no question
-    open inside the harness, no wake waiting to be delivered. Polled, not read from the feed: the feed
-    leaves out this agent's own events, and the session usually moves its issue to Done itself."""
+    open inside the harness, no wake waiting to be delivered. Pending events can still be delivered when
+    one is a mention or the issue carries this agent's zk-auto claim; otherwise they are dropped with the
+    archive. Polled, not read from the feed: the feed leaves out this agent's own events, and the session
+    usually moves its issue to Done itself."""
     if not harness.can_archive:
         if not getattr(args, "_told_no_archive", False):
             log(f"{harness.name} cannot archive sessions: those of Done issues stay")
@@ -726,19 +729,28 @@ def archive_done(args, board, harness, sessions, live, dry=False):
     if not sessions:
         return
     first = first_workspace(args, board, save=False)
+    me_id = board.me()["id"]
     for i in sorted(board.issues({"status": "done"}, args.project), key=lambda i: (i["workspace"], i["number"])):
         ref = issue_ref(i["workspace"], i["key"])
         for name in (ref, i["key"] if i["workspace"] == first else None):
             session = name and sessions.get(args.title_prefix + name)
             if not session:
                 continue
+            pending = args.state_dir / name / "pending.json"
+            events = read_json(pending, [])
+            deliverable = pending.exists() and (
+                own_claim(args, i["key"], i.get("claim") or {}, me_id)
+                or any(isinstance(e, dict) and e.get("mention") for e in events))
             wait = ("its zk-auto turn runs" if ref in live else "it watches background work" if session.background
                     else f"asking inside {harness.name}" if session.asking
-                    else "a wake is pending" if (args.state_dir / name / "pending.json").exists() else None)
+                    else "a wake is pending" if deliverable else None)
             if dry:
                 print(f"  {'archive waits (' + wait + ')' if wait else 'would archive':<40} {ref}  done")
             elif wait is None and harness.archive(session):
                 log(f"{session.title}: issue is Done; archived session ({session.id})")
+                pending.unlink(missing_ok=True)  # a reopened issue must not get them
+                if events:
+                    log(f"{ref}: issue is Done; dropped {len(events)} event(s) nothing can deliver")
 
 
 def reap():
@@ -1767,7 +1779,7 @@ def one_pass(args, board, harness, dry=False):
             started += start(args, board, issues[ref], queue[ref], names)
     for ref in to_answer:
         started += answer_mention(args, board, issues[ref], mentions[ref])
-    archive_done(args, board, harness, sessions, live)
+    archive_done(args, board, harness, sessions, live | {*again, *woken, *to_answer})  # just started
     queued = [] if hold else sorted([f"wake {k}" for k in queued_wakes] + [f"retry {k}" for k in queued_again]
                                     + [ref for ref in waiting[free:] if not asking(ref)])
     if queued and queued != getattr(args, "_queued", None):
