@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.replica.AGENT
 import com.uesteibar.zirkular.replica.HUMAN
 import com.uesteibar.zirkular.replica.IssueLink
 import com.uesteibar.zirkular.replica.LinkKind
+import com.uesteibar.zirkular.replica.RelationKind
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.newIssue
 import com.uesteibar.zirkular.replica.newMember
@@ -117,5 +118,26 @@ class PickerOptionsTest {
         assertEquals("Fresh", newLabelName(listOf("a", "b"), "  Fresh "))
         assertNull(newLabelName(listOf("Fresh"), "fresh"))
         assertNull(newLabelName(listOf("a"), "   "))
+    }
+
+    @Test
+    fun `relation candidates are the other issues of the project, newest first, with why one cannot be linked`() {
+        val a = newIssue("ZIR-1").copy(title = "Sign in")
+        val b = newIssue("ZIR-22").copy(title = "Fix login", updatedAt = 1)
+        val c = newIssue("ZIR-3").copy(title = "Billing", updatedAt = 2)
+        val d = newIssue("OPS-1", projectId = "other").copy(title = "Login server", updatedAt = 3)
+        val r = replica(a, b, c, d, links = listOf(IssueLink(LinkKind.BLOCKS, "ZIR-1", "ZIR-3")))
+        val options = relationOptions(r, RelationKind.BlockedBy, "ZIR-1", query = "")
+        assertEquals(listOf("ZIR-3", "ZIR-22"), options.map { it.issue.key })
+        assertEquals(listOf("Already linked", null), options.map { it.problem?.note })
+        assertEquals(listOf("ZIR-22"), relationOptions(r, RelationKind.Related, "ZIR-1", query = "LOGIN").map { it.issue.key })
+        assertEquals(listOf("ZIR-22"), relationOptions(r, RelationKind.Related, "ZIR-1", query = "zir-22").map { it.issue.key })
+    }
+
+    @Test
+    fun `a candidate that would close a ring of blockers says so`() {
+        val r = replica(newIssue("ZIR-1"), newIssue("ZIR-2"), links = listOf(IssueLink(LinkKind.BLOCKS, "ZIR-1", "ZIR-3"), IssueLink(LinkKind.BLOCKS, "ZIR-3", "ZIR-2")))
+        assertEquals("Would loop", relationOptions(r, RelationKind.BlockedBy, "ZIR-1", query = "").single().problem?.note)
+        assertNull(relationOptions(r, RelationKind.Blocks, "ZIR-1", query = "").single().problem)
     }
 }

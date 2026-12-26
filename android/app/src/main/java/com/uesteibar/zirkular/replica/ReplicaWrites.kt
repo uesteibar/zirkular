@@ -135,7 +135,8 @@ class ReplicaWrites private constructor(
         return ReplicaWrites(store, api, held, pin, localIds, askHeldAfterMs, heldAnswers, deleted)
     }
 
-    private fun actorId(): String = store.activeSession()?.member?.id.orEmpty()
+    /** Who is writing here. */
+    internal fun actorId(): String = store.activeSession()?.member?.id.orEmpty()
 
     /** What is known of the workspace these writes go to: nothing while another one is on screen. */
     fun view(): Replica = if (store.shows(at)) store.state.value.view else Replica.EMPTY
@@ -265,7 +266,12 @@ class ReplicaWrites private constructor(
             emptyList()
         }
         if (issue != null) {
-            val delta = issueDelta(issue, patch)
+            // The server cancels a new duplicate along with the link, so the screen does too.
+            val canceling = patch.status == null &&
+                patch.addLinks.orEmpty().any { it.relation == LinkRelation.DUPLICATE_OF } &&
+                duplicateCancels(view(), issue, actor)
+            val moved = if (canceling) IssueStatus.Canceled.wire else patch.status
+            val delta = issueDelta(issue, patch.copy(status = moved))
             var shown = view()
             for (sub in closing) {
                 local += localEvent(actor, Kind.ISSUE_UPDATED, sub.key, issueDelta(sub, IssuePatch(status = patch.status)), now)
@@ -273,7 +279,7 @@ class ReplicaWrites private constructor(
                 shown = applyEvents(shown, local.takeLast(2))
             }
             if (delta.isNotEmpty()) local += localEvent(actor, Kind.ISSUE_UPDATED, key, delta, now)
-            patch.status?.takeIf { it != issue.status }?.let { local += rankedEvent(key, topRank(shown, issue.projectId, it), now) }
+            moved?.takeIf { it != issue.status }?.let { local += rankedEvent(key, topRank(shown, issue.projectId, it), now) }
             patch.addLinks?.forEach { arg ->
                 local += linkEvent(actor, Kind.ISSUE_LINKED, toIssueLink(key, arg), now)
             }

@@ -58,6 +58,9 @@ import com.uesteibar.zirkular.ui.markdown.Markdown
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.replica.replicaKey
 import com.uesteibar.zirkular.replica.IssueFile
+import com.uesteibar.zirkular.replica.RelationKind
+import com.uesteibar.zirkular.ui.pickers.ADD_RELATION
+import com.uesteibar.zirkular.ui.pickers.RelationPickers
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.mentionsOf
@@ -219,18 +222,33 @@ fun IssueScreen(
     var repeatOpen by rememberSaveable(key, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf<RepeatOpen?>(null) }
     var pickerFocus by remember(key) { mutableStateOf(PickerFocusState<IssueSavedFocus>()) }
     var menu by remember { mutableStateOf(false) }
+    // A new relation: first its kind, then the other issue.
+    var choosingRelation by rememberSaveable(key) { mutableStateOf(false) }
+    var relation by rememberSaveable(key) { mutableStateOf<RelationKind?>(null) }
+    val pickerOpen = open != null || choosingRelation || relation != null
 
     fun currentSavedFocus(): IssueSavedFocus? =
         descriptionEditor.captureCaret()?.let { IssueSavedFocus.Description(it) }
             ?: commentEditor.captureCaret()?.let { IssueSavedFocus.Comment(it) }
 
+    fun holdFocus(searches: Boolean) {
+        pickerFocus = onPickerOpened(pickerFocus, currentSavedFocus(), searches)
+    }
+
     fun openPicker(property: Property) {
-        pickerFocus = onPickerOpened(pickerFocus, currentSavedFocus(), property.hasSearchField)
+        holdFocus(property.hasSearchField)
         open = property
+    }
+
+    fun chooseRelation() {
+        holdFocus(searches = false)
+        choosingRelation = true
     }
 
     fun closePicker() {
         open = null
+        choosingRelation = false
+        relation = null
         val result = onPickerClosed(pickerFocus, currentSavedFocus())
         pickerFocus = result.state
         when (val target = result.restore) {
@@ -240,13 +258,13 @@ fun IssueScreen(
         }
     }
 
-    LaunchedEffect(open, descriptionEditor.isFocused, commentEditor.isFocused) {
+    LaunchedEffect(pickerOpen, descriptionEditor.isFocused, commentEditor.isFocused) {
         pickerFocus = onFocusSettled(
             pickerFocus,
-            pickerOpen = open != null,
+            pickerOpen = pickerOpen,
             hasLiveFocus = descriptionEditor.isFocused || commentEditor.isFocused,
         )
-        if (open == null && pickerFocus.held != null) {
+        if (!pickerOpen && pickerFocus.held != null) {
             delay(FOCUS_HOLD_FALLBACK_MS)
             pickerFocus = pickerFocus.copy(held = null)
         }
@@ -254,7 +272,7 @@ fun IssueScreen(
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var wasImeVisible by remember(key) { mutableStateOf(false) }
     LaunchedEffect(imeVisible) {
-        if (wasImeVisible && !imeVisible && open == null && (descriptionEditor.isFocused || titleEditor.isFocused || commentEditor.isFocused)) {
+        if (wasImeVisible && !imeVisible && !pickerOpen && (descriptionEditor.isFocused || titleEditor.isFocused || commentEditor.isFocused)) {
             focusManager.clearFocus()
         }
         wasImeVisible = imeVisible
@@ -335,6 +353,10 @@ fun IssueScreen(
                                         }
                                     },
                                 )
+                                ZkPopoverItem(ADD_RELATION, icon = ZkIcons.Plus, onClick = {
+                                    menu = false
+                                    chooseRelation()
+                                })
                                 ZkPopoverItem("Attach file", icon = ZkIcons.Paperclip, onClick = {
                                     menu = false
                                     picker.launch("*/*")
@@ -394,6 +416,7 @@ fun IssueScreen(
                             editor = titleEditor.takeIf { ctx.canWrite || titleField.focused || titleField.unsaved != null },
                             onNext = { descriptionEditor.focusEnd() },
                             title = titleField.shown,
+                            above = { BlockedLine(key, ctx) },
                         ) {
                             AlsoEdited(titleField, r.members) { ZkText(it, style = Zk.type.heading) }
                         }
@@ -409,7 +432,7 @@ fun IssueScreen(
                             pendingSubs = pendingSubs + title
                             actions.addSubIssue(issue, title) { pendingSubs = pendingSubs - title }
                         })
-                        Relations(issue, ctx)
+                        Relations(issue, ctx, onAdd = ::chooseRelation, onRemove = pickerActions::unlink)
                         Attachments(issue, ctx, onDownload = ::download, onRemove = { actions.removeFile(it.id, it.name) })
                         PullRequests(issue, ctx, linking, { linking = it }, onLink = { actions.linkPullRequest(key, it) }, onUnlink = { actions.unlinkPullRequest(key, it) })
                         ActivityView(
@@ -506,6 +529,20 @@ fun IssueScreen(
             me = me,
             writeRefusedReason = state.writeRefusedReason,
             actions = pickerActions,
+            onDismiss = ::closePicker,
+        )
+        RelationPickers(
+            choosingKind = choosingRelation && !leaving,
+            kind = relation.takeIf { !leaving },
+            key = key,
+            replica = r,
+            writeRefusedReason = state.writeRefusedReason,
+            onKind = {
+                holdFocus(searches = true)
+                choosingRelation = false
+                relation = it
+            },
+            onPick = { kind, other -> pickerActions.addRelation(key, kind, other) },
             onDismiss = ::closePicker,
         )
         ZkConfirmSheet(

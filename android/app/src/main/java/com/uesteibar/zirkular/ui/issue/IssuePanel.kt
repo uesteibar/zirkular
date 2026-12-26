@@ -79,9 +79,11 @@ fun IssueTitle(
     onNext: () -> Unit = {},
     modifier: Modifier = Modifier,
     title: String = issue.title,
+    above: @Composable () -> Unit = {},
     below: @Composable () -> Unit = {},
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = ZkDimens.page).padding(top = 4.dp, bottom = 12.dp)) {
+        above()
         ZkText(issue.key, style = Zk.type.heading.copy(fontWeight = FontWeight.Normal), color = Zk.colors.t3)
         Spacer(Modifier.padding(top = 2.dp))
         if (editor == null) {

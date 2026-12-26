@@ -1,11 +1,14 @@
 package com.uesteibar.zirkular.ui.pickers
 
 import com.uesteibar.zirkular.api.IssuePatch
+import com.uesteibar.zirkular.api.LinkArg
 import com.uesteibar.zirkular.replica.COMPLEXITY_LABEL
 import com.uesteibar.zirkular.replica.CardPlace
 import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.Issue
+import com.uesteibar.zirkular.replica.IssueLink
 import com.uesteibar.zirkular.replica.LinkKind
+import com.uesteibar.zirkular.replica.RelationKind
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.STATUS_LABEL
 import com.uesteibar.zirkular.replica.SetTo
@@ -14,8 +17,13 @@ import com.uesteibar.zirkular.replica.dueLabel
 import com.uesteibar.zirkular.replica.dueOf
 import com.uesteibar.zirkular.replica.dueRestore
 import com.uesteibar.zirkular.replica.dueWrite
+import com.uesteibar.zirkular.replica.duplicateCancels
+import com.uesteibar.zirkular.replica.duplicateLine
 import com.uesteibar.zirkular.replica.linkProblem
+import com.uesteibar.zirkular.replica.lockOwner
+import com.uesteibar.zirkular.replica.unlinkedLine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 
@@ -146,6 +154,46 @@ class PropertyActions(
         } else if (current != null) {
             send({ writes.removeLink(key, LinkKind.PARENT, current) }) {
                 toasts.show("$key removed from $current") { send({ writes.addLink(key, LinkKind.PARENT, current) }) }
+            }
+        }
+    }
+
+    /** Adds the relation [kind] between [key], the issue on screen, and [other]. */
+    fun addRelation(key: String, kind: RelationKind, other: String) {
+        if (kind == RelationKind.Duplicate) return markDuplicate(key, other)
+        val link = kind.link(key, other)
+        linkProblem(writes.view(), link.kind, link.from, link.to)?.let { return toasts.show(it.line) }
+        send({ writes.addLink(link.from, link.kind, link.to) })
+    }
+
+    /** Takes the link away at once; Undo puts it back. */
+    fun unlink(link: IssueLink) {
+        send({ writes.removeLink(link.from, link.kind, link.to) }) {
+            toasts.show(unlinkedLine(link)) { send({ writes.addLink(link.from, link.kind, link.to) }) }
+        }
+    }
+
+    /**
+     * "Duplicate of": the link, and the duplicate goes to Canceled when it may. Undo puts it back where it stood,
+     * then takes the link away; a refused move keeps the link.
+     */
+    private fun markDuplicate(dup: String, canonical: String) {
+        val r = writes.view()
+        linkProblem(r, LinkKind.DUPLICATE_OF, dup, canonical)?.let { return toasts.show(it.line) }
+        val issue = r.issues[dup] ?: return
+        val me = writes.actorId()
+        val cancels = duplicateCancels(r, issue, me)
+        val owner = lockOwner(r, issue, me)?.short
+        val (_, place) = writes.standing(dup).single()
+        send({ writes.addLink(dup, LinkKind.DUPLICATE_OF, canonical) }) {
+            toasts.show(duplicateLine(dup, canonical, cancels, owner)) {
+                val unlink = IssuePatch(removeLinks = listOf(LinkArg(LinkKind.DUPLICATE_OF, canonical)))
+                if (cancels) {
+                    val back = scope.async { writes.undoStatus(dup, place) }
+                    send({ writes.updateIssue(dup, unlink, after = { back.await() }) })
+                } else {
+                    send({ writes.updateIssue(dup, unlink) })
+                }
             }
         }
     }

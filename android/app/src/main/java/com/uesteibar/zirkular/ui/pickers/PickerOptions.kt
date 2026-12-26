@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.replica.ClosePlan
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.LinkKind
 import com.uesteibar.zirkular.replica.LinkProblem
+import com.uesteibar.zirkular.replica.RelationKind
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.STATUS_FLOW
 import com.uesteibar.zirkular.replica.STATUS_LABEL
@@ -75,6 +76,23 @@ fun parentOptions(r: Replica, key: String, query: String): List<ParentOption> {
         .map { issue ->
             val isCurrent = issue.key == current
             ParentOption(issue, isCurrent, if (isCurrent) null else linkProblem(r, LinkKind.PARENT, key, issue.key))
+        }
+}
+
+/** One issue that could be the other end of a relation; [problem] says why it cannot. */
+data class RelationOption(val issue: Issue, val problem: LinkProblem?)
+
+/** The other issues of the same project, the most recently changed first, narrowed by [query] on key or title. */
+fun relationOptions(r: Replica, kind: RelationKind, key: String, query: String): List<RelationOption> {
+    val project = r.issues[key]?.projectId
+    val needle = query.trim().lowercase()
+    return r.issues.values
+        .filter { it.key != key && it.projectId == project }
+        .filter { needle.isEmpty() || it.key.lowercase().contains(needle) || it.title.lowercase().contains(needle) }
+        .sortedByDescending { it.updatedAt }
+        .map { issue ->
+            val link = kind.link(key, issue.key)
+            RelationOption(issue, linkProblem(r, link.kind, link.from, link.to))
         }
 }
 

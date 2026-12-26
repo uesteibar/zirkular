@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -21,11 +22,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.replica.Issue
 import com.uesteibar.zirkular.replica.IssueFile
+import com.uesteibar.zirkular.replica.IssueLink
+import com.uesteibar.zirkular.replica.LinkKind
+import com.uesteibar.zirkular.replica.RelationKind
+import com.uesteibar.zirkular.replica.openBlockers
+import com.uesteibar.zirkular.replica.storedLink
 import com.uesteibar.zirkular.replica.MediaKind
 import com.uesteibar.zirkular.replica.formatSize
 import com.uesteibar.zirkular.replica.normalizePullRequest
@@ -52,9 +59,11 @@ import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.RichEditor
 import com.uesteibar.zirkular.ui.markdown.Markdown
+import com.uesteibar.zirkular.ui.pickers.ADD_RELATION
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 
+private const val DUPLICATED_BY = "Duplicated by"
 private const val ADD_DESCRIPTION = "Add description…"
 private const val ADD_SUB_ISSUES = "Add sub-issues"
 private const val ADD_SUB_ISSUE_PLACEHOLDER = "Sub-issue title"
@@ -90,10 +99,10 @@ fun DescriptionSection(ctx: IssueContext, field: TextField, editor: EditorState,
 }
 
 @Composable
-private fun IssueLine(key: String, ctx: IssueContext, modifier: Modifier = Modifier) {
+private fun IssueLine(key: String, ctx: IssueContext, modifier: Modifier = Modifier, end: Dp = ZkDimens.page) {
     val issue = ctx.r.issues[key]
     Row(
-        modifier.fillMaxWidth().heightIn(min = ZkDimens.row).clickable(role = Role.Button) { ctx.nav.issue(key) }.padding(horizontal = ZkDimens.page, vertical = 6.dp),
+        modifier.fillMaxWidth().heightIn(min = ZkDimens.row).clickable(role = Role.Button) { ctx.nav.issue(key) }.padding(start = ZkDimens.page, top = 6.dp, end = end, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -133,21 +142,63 @@ fun SubIssues(issue: Issue, ctx: IssueContext, adding: Boolean, pending: List<St
     }
 }
 
-/** Blocks, blocked by, related and duplicates: each group under its own small header. */
+/**
+ * Blocked by, blocks, related and duplicates, under one header with a "+": each group under its quiet label, each row
+ * with a way to remove it. Without relations there is nothing.
+ */
 @Composable
-fun Relations(issue: Issue, ctx: IssueContext) {
-    val rel = relationsOf(ctx.r, issue.key)
-    listOf(
-        "Blocked by" to rel.blockedBy,
-        "Blocks" to rel.blocks,
-        "Related" to rel.related,
-        "Duplicate of" to rel.duplicateOf,
-        "Duplicated by" to rel.duplicatedBy,
-    ).forEach { (title, keys) ->
-        val shown = keys.filter { it in ctx.r.issues }
-        if (shown.isEmpty()) return@forEach
-        ZkSectionHeader(title)
-        shown.forEach { IssueLine(it, ctx) }
+fun Relations(issue: Issue, ctx: IssueContext, onAdd: () -> Unit, onRemove: (IssueLink) -> Unit) {
+    val key = issue.key
+    val rel = relationsOf(ctx.r, key)
+    val groups: List<Triple<String, List<String>, (String) -> IssueLink>> = listOf(
+        Triple(RelationKind.BlockedBy.label, rel.blockedBy, { other: String -> RelationKind.BlockedBy.link(key, other) }),
+        Triple(RelationKind.Blocks.label, rel.blocks, { other: String -> RelationKind.Blocks.link(key, other) }),
+        Triple(RelationKind.Related.label, rel.related, { other: String -> storedLink(ctx.r, RelationKind.Related.link(key, other)) }),
+        Triple(RelationKind.Duplicate.label, rel.duplicateOf, { other: String -> RelationKind.Duplicate.link(key, other) }),
+        Triple(DUPLICATED_BY, rel.duplicatedBy, { other: String -> IssueLink(LinkKind.DUPLICATE_OF, from = other, to = key) }),
+    ).map { (label, keys, link) -> Triple(label, keys.filter { it in ctx.r.issues }, link) }.filter { it.second.isNotEmpty() }
+    if (groups.isEmpty()) return
+    ZkSectionHeader(
+        "Relations",
+        trailing = if (ctx.canWrite) {
+            { ZkIconButton(ZkIcons.Plus, ADD_RELATION, onAdd, look = ZkButtonLook.Plain, size = 44.dp, iconSize = 18.dp) }
+        } else {
+            null
+        },
+    )
+    groups.forEach { (label, keys, link) ->
+        ZkText(label, Modifier.padding(horizontal = ZkDimens.page, vertical = 2.dp), style = Zk.type.caption, color = Zk.colors.t4)
+        keys.forEach { other ->
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IssueLine(other, ctx, Modifier.weight(1f), end = 8.dp)
+                if (ctx.canWrite) {
+                    ZkIconButton(ZkIcons.X, "Remove $other", { onRemove(link(other)) }, look = ZkButtonLook.Plain, size = 44.dp, iconSize = 18.dp)
+                }
+            }
+        }
+    }
+}
+
+/** The blockers that still hold the issue back, each one a way there. */
+@Composable
+fun BlockedLine(key: String, ctx: IssueContext) {
+    val blockers = openBlockers(ctx.r, key)
+    if (blockers.isEmpty()) return
+    FlowRow(
+        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        ZkIcon(ZkIcons.Ban, tint = Zk.colors.t4, size = 14.dp)
+        ZkText("Blocked by", style = Zk.type.secondary, color = Zk.colors.t3)
+        blockers.forEach { blocker ->
+            Box(
+                Modifier.heightIn(min = 32.dp).clickable(role = Role.Button) { ctx.nav.issue(blocker) }.padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                ZkText(blocker, style = Zk.type.secondary, color = Zk.colors.t2)
+            }
+        }
     }
 }
 

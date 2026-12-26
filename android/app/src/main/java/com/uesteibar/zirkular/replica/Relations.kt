@@ -63,6 +63,46 @@ fun relationsOf(r: Replica, key: String): Relations {
 fun openBlockers(r: Replica, key: String): List<String> =
     relationsOf(r, key).blockedBy.filter { blocker -> r.issues[blocker]?.let { !isFinished(it.status) } ?: false }
 
+/**
+ * The relations a person can add: [label] names the group, [menu] the choice. [link] is what a choice means: who is
+ * `from` and who is `to`, seen from the issue [me] on screen.
+ */
+enum class RelationKind(val label: String, val menu: String) {
+    BlockedBy("Blocked by", "Blocked by…"),
+    Blocks("Blocks", "Blocks…"),
+    Related("Related to", "Related to…"),
+    Duplicate("Duplicate of", "Duplicate of…");
+
+    fun link(me: String, other: String): IssueLink = when (this) {
+        BlockedBy -> IssueLink(LinkKind.BLOCKS, from = other, to = me)
+        Blocks -> IssueLink(LinkKind.BLOCKS, from = me, to = other)
+        Related -> IssueLink(LinkKind.RELATES, from = me, to = other)
+        Duplicate -> IssueLink(LinkKind.DUPLICATE_OF, from = me, to = other)
+    }
+}
+
+/** [link] as it is stored: a related link may have been written from either side. */
+fun storedLink(r: Replica, link: IssueLink): IssueLink =
+    r.links.firstOrNull { it.kind == link.kind && ((it.from == link.from && it.to == link.to) || (it.from == link.to && it.to == link.from)) } ?: link
+
+/** What was removed, read from the issue that is updated. */
+fun unlinkedLine(l: IssueLink): String = when (l.kind) {
+    LinkKind.PARENT -> "${l.from} removed from ${l.to}"
+    LinkKind.BLOCKS -> "${l.from} no longer blocks ${l.to}"
+    LinkKind.DUPLICATE_OF -> "${l.from} is no longer a duplicate of ${l.to}"
+    else -> "${l.from} no longer related to ${l.to}"
+}
+
+/** Marking [issue] a duplicate cancels it, unless it is finished or an agent's to move, as the server has it. */
+fun duplicateCancels(r: Replica, issue: Issue, me: String): Boolean = !isFinished(issue.status) && lockOwner(r, issue, me) == null
+
+/** What a "Duplicate of" did: [owner] is the agent that keeps the issue open. */
+fun duplicateLine(dup: String, canonical: String, canceled: Boolean, owner: String?): String = when {
+    canceled -> "$dup is a duplicate of $canonical and was canceled"
+    owner != null -> "$dup is assigned to $owner, so it stays open. Linked as a duplicate of $canonical."
+    else -> "$dup linked as a duplicate of $canonical"
+}
+
 /** Why a link is refused: one calm line, and the two words a picker row shows. */
 data class LinkProblem(val line: String, val note: String)
 
