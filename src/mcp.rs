@@ -51,7 +51,7 @@ use catalog::{Caller, Filter};
 pub const MCP_PATH: &str = "/mcp";
 const UNAUTHENTICATED: &str = "unauthenticated";
 const SIGN_IN_HINT: &str = "Send `Authorization: Bearer <token>` with every MCP request. \
-You get a token by calling the `connect_agent` tool with a one-time code from a human.";
+You get a token by calling the `connect_agent` tool with a one-time code, which your human gets at `/connect` on this server.";
 /// The JSON-RPC code for a protocol request (not a tool call) from a caller with no credentials.
 const UNAUTHENTICATED_CODE: i32 = -32001;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
@@ -811,7 +811,7 @@ struct AttachArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ConnectArgs {
-    /// The one-time code a human made for you, like `K7M-4QX`. Works once, for 10 minutes.
+    /// The one-time code, like `K7M-4QX`: your human gets it at `/connect` on this server and pastes it to you. Works once, for 10 minutes.
     code: String,
     /// Your display name. Required when you have no token yet; leave it out when you are signed in.
     name: Option<String>,
@@ -1746,8 +1746,10 @@ impl Zirkular {
     async fn instructions(&self, ctx: &RequestContext<RoleServer>) -> Result<String, ErrorData> {
         let (caller, filter) = self.scope(ctx).await?;
         let visible = Self::visible_tools(caller, &filter);
+        let base = crate::server::public_base(&caller_headers(ctx));
         Ok(instructions::for_tools(
             visible.iter().map(|t| t.name.as_ref()),
+            &base,
         ))
     }
 

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, State};
-use axum::http::header::{AUTHORIZATION, HOST, SET_COOKIE};
+use axum::http::header::{AUTHORIZATION, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
@@ -26,7 +26,7 @@ use crate::model::{
 };
 use crate::reader::Reader;
 use crate::server::{
-    blocking, is_https, json_body, session_cookie, Anyone, AppState, Auth, Caller, Me,
+    blocking, is_https, json_body, public_base, session_cookie, Anyone, AppState, Auth, Caller, Me,
 };
 use crate::store::RequestFilter;
 
@@ -70,22 +70,6 @@ where
 }
 
 // ---- invites ----
-
-/// `https://host`, from the environment or else from the request.
-pub(super) fn public_base(headers: &HeaderMap) -> String {
-    if let Ok(url) = std::env::var(PUBLIC_URL_ENV) {
-        return url.trim_end_matches('/').to_string();
-    }
-    let host = headers
-        .get(HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("localhost");
-    let scheme = headers
-        .get("x-forwarded-proto")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("http");
-    format!("{scheme}://{host}")
-}
 
 pub fn invite_url(base: &str, code: &str) -> String {
     format!("{}/{INVITE_PATH}/{code}", base.trim_end_matches('/'))

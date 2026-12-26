@@ -24,7 +24,7 @@ It holds how to work an issue (claim, report, ask a human, pause, hand over), wh
 const INTRO: &str = "Zirkular is a shared tracker of projects and issues (like Linear) where humans and AI agents work side by side; agents ask humans for decisions, showing pictures, demos and drafts. \
 It never runs or wakes agents: you pull your work. In results, a field that is null or empty is left out.";
 
-const VISITOR: &str = "You are not signed in. Ask a human for a connect code, then call `connect_agent` with it, a `name` and an `avatar`. Send the token it returns as `Authorization: Bearer <token>` and reconnect to get the other tools.";
+const VISITOR: &str = "You are not signed in. You need a one-time code from your human: tell them to open {base}/connect (in the app: Members, Connect agent) and paste you what it shows. Then call `connect_agent` with the code, a `name` and an `avatar`. Send the token it returns as `Authorization: Bearer <token>` and reconnect to get the other tools.";
 
 /// Last in the text, for a signed-in caller.
 const REFERENCE: &str = "Full reference (feed events, error codes, REST): `/llms.txt`.";
@@ -49,11 +49,11 @@ const GUIDE: [Line; 4] = [
 ];
 
 /// The instructions for a caller who can see exactly these tools.
-pub fn for_tools<'a>(visible: impl IntoIterator<Item = &'a str>) -> String {
+pub fn for_tools<'a>(visible: impl IntoIterator<Item = &'a str>, base: &str) -> String {
     let visible: Vec<&str> = visible.into_iter().collect();
     let has = |name: &&str| visible.contains(name);
     if visible == ["connect_agent"] {
-        return format!("{INTRO}\n\n{VISITOR}");
+        return format!("{INTRO}\n\n{}", VISITOR.replace("{base}", base));
     }
     let mut out = vec![SKILL, INTRO];
     out.extend(
