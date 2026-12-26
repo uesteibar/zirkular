@@ -16,7 +16,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     outputs:
       version: ${{ steps.tag.outputs.version }}
     steps:

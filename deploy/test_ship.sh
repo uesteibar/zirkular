@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Isolated test for the ship lock (deploy/ship.sh, rollback.sh, pre.sh, lib.sh): fake HOME, a temp
-# repo with a bare origin holding copies of the real scripts and justfile, and stubs for everything
-# that would touch the host. Guards are on. Never touches this host, its services or the real lock.
+# Isolated test for deploy/ship.sh, ci-gate.sh and the ship lock (rollback.sh, pre.sh, lib.sh): fake
+# HOME, a temp repo with a bare origin holding copies of the real scripts and justfile, and stubs for
+# everything that would touch the host or GitHub. Guards are on. Never touches this host, its
+# services or the real lock.
 #   deploy/test_ship.sh [case...]     (default: every case)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,6 +17,9 @@ real_git="$(command -v git)"
 real_just="$(command -v just)" || { echo "test_ship.sh needs just" >&2; exit 1; }
 tmp="$(mktemp -d)"
 export HOME="$tmp/home" ZK_T="$tmp" REAL_GIT="$real_git"
+REAL_SQLITE="$(command -v sqlite3)"
+export REAL_SQLITE
+export TMPDIR="$tmp/tmpdir" # a ship's download folder lands here
 export PATH="$tmp/stubs:$PATH"
 lock="$HOME/.local/share/zirkular-ship.lock"
 target_port=7792
@@ -62,7 +66,8 @@ gone() { ! kill -0 "$1" 2>/dev/null; }
 lock_free() { flock -n "$lock" true; }
 
 # ---- stubs ----------------------------------------------------------------------------------
-mkdir -p "$(dirname "$lock")" "$tmp/stubs"
+builds="$tmp/builds" # the assets of the server-builds release
+mkdir -p "$(dirname "$lock")" "$tmp/stubs" "$TMPDIR"
 printf '[user]\n\tname = Test\n\temail = test@example.test\n[init]\n\tdefaultBranch = main\n' >"$HOME/.gitconfig"
 
 stub() { # stub <path>, body on stdin
@@ -136,29 +141,38 @@ case "$*" in
 esac
 EOF
 
-# GitHub: the `verify` runs of a commit are the lines of $ZK_T/ci/<sha>, else of $ZK_T/ci/default,
-# each "<status> <conclusion> <url>". With $ZK_T/gh-fails it cannot answer, and neither for a commit
-# whose line is "unanswered". The pull requests of a commit are $ZK_T/pulls/<sha>, as the API gives
-# them; with $ZK_T/gh-api-fails that one question gets no answer.
+# GitHub. The `verify` runs that main's pushes made for a commit are the lines of $ZK_T/ci/<sha>,
+# else of $ZK_T/ci/default, each "<status> <conclusion> <url>". With $ZK_T/gh-fails it cannot say,
+# and neither for a commit whose line is "unanswered". The assets of the server-builds release are
+# the files of $ZK_T/builds; $ZK_T/gh-view-fails and gh-download-fails break those two questions.
 stub "$tmp/stubs/gh" <<'EOF'
 #!/usr/bin/env bash
 . stub-lib
-if [[ "$1 $2" == "api repos/{owner}/{repo}/commits/"*/pulls && "$3" == --jq ]]; then
-  linger
-  [ ! -e "$ZK_T/gh-api-fails" ] || { echo "gh: HTTP 502" >&2; exit 1; }
-  sha=${2%/pulls}
-  pulls="$ZK_T/pulls/${sha##*/}"
-  [ -f "$pulls" ] || pulls="$ZK_T/pulls/none"
-  exec jq -r "$4" "$pulls"
-fi
-[[ "$*" == "run list --workflow ci.yml --commit "* ]] || { echo "gh stub: unexpected: $*" >&2; exit 2; }
-echo "$6" >>"$ZK_T/gh.calls"
 linger
-[ ! -e "$ZK_T/gh-fails" ] || { echo "gh: HTTP 502" >&2; exit 1; }
-runs="$ZK_T/ci/$6"
-[ -f "$runs" ] || runs="$ZK_T/ci/default"
-[ "$(cat "$runs")" != unanswered ] || { echo "gh: HTTP 502" >&2; exit 1; }
-cat "$runs"
+down() { echo "gh: HTTP 502" >&2; exit 1; }
+case "$*" in
+  "run list --workflow ci.yml --branch main --event push --commit "*)
+    sha=${10}
+    echo "$sha" >>"$ZK_T/gh.calls"
+    [ ! -e "$ZK_T/gh-fails" ] || down
+    runs="$ZK_T/ci/$sha"
+    [ -f "$runs" ] || runs="$ZK_T/ci/default"
+    [ "$(cat "$runs")" != unanswered ] || down
+    cat "$runs"
+    ;;
+  "release view server-builds --json assets --jq .assets[].name")
+    echo view >>"$ZK_T/gh.calls"
+    [ ! -e "$ZK_T/gh-view-fails" ] || down
+    ls "$ZK_T/builds"
+    ;;
+  "release download server-builds -p "*" -O "*)
+    echo "download $5" >>"$ZK_T/gh.calls"
+    [ ! -e "$ZK_T/gh-download-fails" ] || down
+    cp "$ZK_T/builds/$5" "$7" || exit 1
+    case "$5" in *.gz) event download; hold "download.${SHIP_ID:-0}" ;; esac
+    ;;
+  *) echo "gh stub: unexpected: $*" >&2; exit 2 ;;
+esac
 EOF
 
 # Daemons git itself may start (fsmonitor, background maintenance) on status and fetch.
@@ -190,8 +204,15 @@ stub "$tmp/a/deploy/deploy.sh" <<'EOF'
 . stub-lib
 [ -z "${ZK_SKIP_DEPLOY_ENV:-}" ] || event deploy-env-skipped
 event "deploy-$1"
+# Like the real one, it reads the binary it was given as it starts.
+if [ $# -gt 1 ]; then
+  echo "$2" >>"$ZK_T/binaries"
+  sha256sum "$2" | cut -d' ' -f1 >>"$ZK_T/installed"
+  sha=$("$2" version 8>&-)
+else
+  sha=$(git rev-parse --short=8 HEAD)
+fi
 hold "deploy-$1.${SHIP_ID:-0}"
-sha=$(git rev-parse --short=8 HEAD)
 if [ "$1" = test ] && [ ! -e "$ZK_T/no-health" ]; then echo "$sha" >"$ZK_T/running.7792"; fi
 event "deployed-$1"
 echo "DEPLOY_RESULT env=$1 sha=$sha backup=none"
@@ -209,17 +230,18 @@ git clone -q "$tmp/origin.git" "$tmp/b"
 
 # ---- helpers --------------------------------------------------------------------------------
 reset() {
-  rm -f "$tmp"/out.* "$tmp"/gate.* "$tmp"/at.* "$tmp"/open.* "$tmp"/running.* "$tmp/no-health" "$tmp/linger"
-  rm -rf "$tmp/ci" "$tmp/gh.calls" "$tmp/gh-fails" "$tmp/gh-api-fails" "$tmp/pulls"
-  mkdir "$tmp/ci" "$tmp/pulls"
-  echo '[]' >"$tmp/pulls/none"
+  rm -f "${tmp:?}"/out.* "${tmp:?}"/gate.* "${tmp:?}"/at.* "${tmp:?}"/open.* "${tmp:?}"/running.* "${tmp:?}/no-health" "${tmp:?}/linger"
+  rm -rf "${tmp:?}/ci" "${tmp:?}/gh.calls" "${tmp:?}/gh-fails" "${tmp:?}/gh-view-fails" "${tmp:?}/gh-download-fails"
+  rm -rf "${builds:?}" "${tmp:?}/binaries" "${tmp:?}/installed"
+  mkdir "$tmp/ci" "$builds"
   ci default "completed success https://ci/green"
   export ZK_CI_POLL=0.05 ZK_CI_APPEAR_WAIT=0
   unset ZK_CI_WAIT
-  rm -f "$HOME/.config/zirkular/deploy.env"
+  rm -f "${HOME:?}/.config/zirkular/deploy.env"
   : >"$tmp/events"
   git -C "$tmp/a" pull -q origin main
   git -C "$tmp/b" pull -q origin main
+  publish_build "$(full_sha a)"
   wait_for "the lock of the previous case to be free" lock_free
 }
 ci() { # ci <sha|default> [run...]: the verify runs GitHub has for it, none without a run
@@ -229,6 +251,26 @@ ci() { # ci <sha|default> [run...]: the verify runs GitHub has for it, none with
   mv "$tmp/ci/$sha.new" "$tmp/ci/$sha"
 }
 full_sha() { git -C "$tmp/$1" rev-parse HEAD; }
+asset_of() { echo "zirkular-main-1-$1-linux-x86_64.gz"; } # asset_of <full sha>
+file_sha() { sha256sum "$1" | cut -d' ' -f1; }
+# publish_build <full sha> [what its binary says it is]: what CI puts on server-builds for a commit of
+# main. The "binary" is a script, and $tmp/published.<sha> keeps it as it was before the gzip.
+publish_build() {
+  local sha=$1 says=${2:-${1:0:8}} name
+  name=$(asset_of "$sha")
+  printf '#!/usr/bin/env bash\n# build of %s\n. stub-lib\n[ "$1" != version ] || { linger; echo "%s"; }\n' \
+    "$sha" "$says" >"$tmp/published.$sha"
+  gzip -n -c "$tmp/published.$sha" >"$builds/$name"
+  build_json "$sha"
+}
+build_json() { # build_json <full sha>: <sha>.json, of the files as they are now
+  local sha=$1 name
+  name=$(asset_of "$sha")
+  jq -n --arg commit "$sha" --arg url "https://github.com/acme/zirkular/releases/download/server-builds/$name" \
+    --arg sha256 "$(file_sha "$builds/$name")" --arg unpacked "$(file_sha "$tmp/published.$sha")" \
+    '{commit: $commit, binaries: {"linux-x86_64": {url: $url, sha256: $sha256, unpacked_sha256: $unpacked}}}' \
+    >"$builds/$sha.json"
+}
 commit_to_main() { # commit_to_main <path...>: one commit that changes them, pushed, pulled into a
   local path
   for path in "$@"; do
@@ -278,21 +320,21 @@ events_of() { awk -v id="$1" '$NF == id { printf "%s%s", sep, $1; sep = " " }' "
 case_second_ship_waits() {
   reset
   echo 0000000 >"$tmp/running.$target_port" # the target runs another sha: ship as usual
-  gate build.1
+  gate download.1
   ship 1 a
-  at_gate build.1
+  at_gate download.1
   ship 2 a
   waiting 2
   assert_has "$tmp/out.2" "pid ${pid_of[1]}," "the wait names the holder's pid"
   assert_has "$tmp/out.2" "sha $(sha_of a)," "and its sha"
   grep -qE 'held by ship \(.*started [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\)' "$tmp/out.2" \
     || fail "and when it started"
-  assert_eq "$(count build)" 1 "the second ship does not build while the first runs"
-  open_gate build.1
+  assert_eq "$(count download)" 1 "the second ship does not download while the first runs"
+  open_gate download.1
   succeeded 1
   succeeded 2
   assert_has "$tmp/out.2" "test already runs $(built_sha_of a)" "the second ship says there is nothing to do"
-  assert_eq "$(count build)" 1 "one build"
+  assert_eq "$(count download)" 1 "one download"
   assert_eq "$(count pre-reset)" 1 "one rehearsal reset"
   assert_eq "$(count deploy-pre)" 1 "one rehearsal deploy"
   assert_eq "$(count deploy-test)" 1 "one deploy"
@@ -300,14 +342,14 @@ case_second_ship_waits() {
 
 case_origin_moves_while_waiting() {
   reset
-  gate build.1
+  gate download.1
   ship 1 a
-  at_gate build.1
+  at_gate download.1
   ship 2 a
   waiting 2
   git -C "$tmp/b" commit -q --allow-empty -m moved
   git -C "$tmp/b" push -q origin HEAD:main
-  open_gate build.1
+  open_gate download.1
   succeeded 1
   ended 2
   assert_eq "$status" 1 "the second ship refuses"
@@ -323,7 +365,7 @@ case_checkouts_serialize() {
   at_gate deploy-test.1
   ship 2 b
   waiting 2
-  assert_eq "$(count build)" 1 "the other checkout has not started"
+  assert_eq "$(count download)" 1 "the other checkout has not started"
   open_gate deploy-test.1
   succeeded 1
   succeeded 2
@@ -335,38 +377,41 @@ case_dirty_tree_is_not_called_shipped() {
   built_sha_of a >"$tmp/running.$target_port"
   touch "$tmp/a/untracked"
   ci default "completed failure https://ci/red"
+  touch "$tmp/gh-fails" "$tmp/gh-view-fails" "$tmp/gh-download-fails" # GitHub is down
   SHIP_ID=1 ZK_SHIP_TARGET=test ZK_SHIP_SKIP_GUARDS=1 "$tmp/a/deploy/ship.sh" >"$tmp/out.1" 2>&1 \
     || fail "a rehearsal of a dirty tree runs"
-  [ ! -e "$tmp/gh.calls" ] || fail "a rehearsal without guards does not ask CI"
-  rm "$tmp/a/untracked"
+  [ ! -e "$tmp/gh.calls" ] || fail "a rehearsal without guards does not ask GitHub"
+  assert_eq "$(count build)" 1 "it builds the checkout"
+  [ ! -e "$tmp/binaries" ] || fail "and deploys that build, not a downloaded one"
+  rm "${tmp:?}/a/untracked"
   assert_eq "$(count deploy-test)" 1 "a dirty tree deploys although HEAD's sha is running"
 }
 
 case_killed_ship_releases_the_lock() {
   reset
-  touch "$tmp/linger" # the CI check and the build leave children behind
-  gate build.1
+  touch "$tmp/linger" # the CI check and the download leave children behind
+  gate download.1
   ship 1 a
-  at_gate build.1
-  rm "$tmp/linger"
+  at_gate download.1
+  rm "${tmp:?}/linger"
   local child
   child=$(tail -n1 "$tmp/lingering")
   kill "${pid_of[1]}"
   ended 1
-  kill -0 "$child" || fail "the child of the build should still be alive"
+  kill -0 "$child" || fail "the child of the download should still be alive"
   ship 2 a
   succeeded 2
   assert_lacks "$tmp/out.2" "waiting for the ship lock" "the next ship does not wait"
-  open_gate build.1
-  wait_for "the orphaned build to exit" gone "$(cat "$tmp/at.build.1")"
+  open_gate download.1
+  wait_for "the orphaned download to exit" gone "$(cat "$tmp/at.download.1")"
 }
 
 case_nothing_left_behind_keeps_the_lock() {
   reset
-  touch "$tmp/linger" # git, gh, build and prune each leave a child behind
+  touch "$tmp/linger" # git, gh, the downloaded binary and prune each leave a child behind
   ship 1 a
   succeeded 1
-  rm "$tmp/linger"
+  rm "${tmp:?}/linger"
   lock_free || fail "a child that outlived the ship keeps the lock: $(fuser -v "$lock" 2>&1 || true)"
 }
 
@@ -387,7 +432,7 @@ case_route_command_does_not_keep_the_lock() {
     ZK_ROUTE_CMD='. stub-lib; linger; ( sleep 120 >/dev/null 2>&1 </dev/null & echo $! >>"$ZK_T/lingering" )' \
       "$repo/deploy/deploy.sh" pre
   ) >"$tmp/out.1" 2>&1 || fail "deploy.sh pre against the stubs"
-  rm "$tmp/linger"
+  rm "${tmp:?}/linger"
   lock_free || fail "what the route command started keeps the lock: $(fuser -v "$lock" 2>&1 || true)"
 }
 
@@ -400,7 +445,7 @@ case_orphaned_deploy_keeps_the_lock() {
   ended 1
   ship 2 a
   waiting 2
-  assert_eq "$(count build)" 1 "nothing starts while the orphaned deploy runs"
+  assert_eq "$(count download)" 1 "nothing starts while the orphaned deploy runs"
   open_gate deploy-test.1
   succeeded 2
 }
@@ -417,16 +462,16 @@ installed() { # installed <current sha> <previous sha>
 case_rollback_refuses_while_shipping() {
   reset
   installed new1 old1
-  gate build.1
+  gate download.1
   ship 1 a
-  at_gate build.1
+  at_gate download.1
   roll
   assert_eq "$code" 1 "rollback refuses at once"
   assert_has "$tmp/out.rollback" "rollback refused" "and says so"
   assert_has "$tmp/out.rollback" "ship (pid ${pid_of[1]}, sha $(sha_of a)," "naming the holder"
   assert_has "$tmp/out.rollback" "kill ${pid_of[1]}" "and how to stop it"
   assert_eq "$("$HOME/.local/share/zirkular-test/bin/zirkular" version)" new1 "nothing changed"
-  open_gate build.1
+  open_gate download.1
   succeeded 1
   roll
   assert_eq "$code" 0 "rollback works afterwards"
@@ -452,9 +497,9 @@ case_ship_waits_for_a_rollback() {
 
 case_pre_recipes_refuse_while_shipping() {
   reset
-  gate build.1
+  gate download.1
   ship 1 a
-  at_gate build.1
+  at_gate download.1
   local name id=2
   for name in deploy-pre pre-reset; do
     recipe "$id" "$name"
@@ -468,7 +513,7 @@ case_pre_recipes_refuse_while_shipping() {
     assert_eq "$(events_of "$id")" "" "$name builds, deploys and resets nothing"
     id=$((id + 1))
   done
-  open_gate build.1
+  open_gate download.1
   succeeded 1
   recipe 4 deploy-pre
   succeeded 4
@@ -516,7 +561,7 @@ case_build_child_does_not_keep_the_lock() {
   touch "$tmp/linger" # the build leaves a child behind
   recipe 1 deploy-pre
   succeeded 1
-  rm "$tmp/linger"
+  rm "${tmp:?}/linger"
   lock_free || fail "a child of the build keeps the lock: $(fuser -v "$lock" 2>&1 || true)"
 }
 
@@ -560,9 +605,15 @@ refused() { # refused <what the message says>: one ship that must build and depl
   assert_eq "$status" 1 "exit status of the refused ship"
   assert_has "$tmp/out.1" "ship refused: " "it says it refused"
   assert_has "$tmp/out.1" "$1" "and why"
-  assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
+  untouched
   lock_free || fail "a refused ship keeps the lock"
+  nothing_left
 }
+# A download is all a refused ship may have done: nothing built, reset or deployed.
+untouched() {
+  assert_eq "$(events_of 1 | tr ' ' '\n' | grep -vx download || true)" "" "nothing built, reset or deployed"
+}
+nothing_left() { assert_eq "$(ls -A "$TMPDIR")" "" "the download folder is removed"; }
 
 shipped() {
   ship 1 a
@@ -576,7 +627,8 @@ case_ci_green_ships_without_running_the_tests() {
   reset
   shipped
   assert_eq "$(count verify)" 0 "no tests on this host"
-  assert_eq "$(cat "$tmp/gh.calls")" "$(full_sha a)" "CI asked about the commit that ships"
+  assert_eq "$(count build)" 0 "and no compiling"
+  assert_eq "$(head -n1 "$tmp/gh.calls")" "$(full_sha a)" "CI asked about the commit that ships"
   assert_has "$tmp/out.1" "https://ci/green" "and the run is named"
 }
 
@@ -586,6 +638,7 @@ case_ci_red_refuses() {
     reset
     ci default "completed $conclusion https://ci/red"
     refused "https://ci/red ($conclusion)"
+    assert_has "$tmp/out.1" "gh run rerun red --failed" "and how to re-run it"
   done
 }
 
@@ -603,10 +656,10 @@ case_ci_unanswered_refuses() {
 
 case_ci_needs_every_run_of_the_commit() {
   reset
-  ci default "completed success https://ci/push" "completed failure https://ci/pr"
-  refused "https://ci/pr (failure)"
+  ci default "completed success https://ci/push" "completed failure https://ci/other"
+  refused "https://ci/other (failure)"
   reset
-  ci default "completed skipped https://ci/pr" "completed success https://ci/push"
+  ci default "completed skipped https://ci/other" "completed success https://ci/push"
   shipped
 }
 
@@ -617,7 +670,7 @@ case_ci_check_cannot_be_skipped_for_prod() {
   SHIP_ID=1 ZK_SHIP_TARGET=prod ZK_SHIP_SKIP_GUARDS=1 "$tmp/a/deploy/ship.sh" >"$tmp/out.1" 2>&1 \
     && fail "a red prod ship succeeded"
   assert_has "$tmp/out.1" "https://ci/red (failure)" "refused by CI"
-  assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
+  untouched
 }
 
 case_ci_waits_for_a_running_run() {
@@ -643,7 +696,7 @@ case_ci_run_that_fails_while_waited_for_refuses() {
   ci default "completed failure https://ci/run"
   ended 1
   assert_eq "$status" 1 "exit status"
-  assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
+  untouched
 }
 
 case_ci_wait_is_bounded() {
@@ -681,6 +734,7 @@ case_ci_takes_an_ancestor_for_ignored_folders() {
   ci "$green" "completed success https://ci/ancestor"
   shipped
   assert_has "$tmp/out.1" "https://ci/ancestor" "the ancestor's run"
+  assert_eq "$(cat "$tmp/running.$target_port")" "${green:0:8}" "and the ancestor's build"
 }
 
 case_ci_does_not_take_an_ancestor_when_other_files_differ() {
@@ -713,7 +767,7 @@ case_ci_killed_wait_releases_the_lock() {
   touch "$tmp/linger"
   ship 1 a
   waiting_for_ci
-  rm "$tmp/linger"
+  rm "${tmp:?}/linger"
   kill "${pid_of[1]}"
   ended 1
   lock_free || fail "what the CI check started keeps the lock: $(fuser -v "$lock" 2>&1 || true)"
@@ -731,136 +785,130 @@ case_ci_refuses_a_checkout_that_moved_during_the_wait() {
   git -C "$tmp/a" reset -q --hard origin/main
   assert_eq "$status" 1 "exit status"
   assert_has "$tmp/out.1" "changed while waiting" "and why"
-  assert_eq "$(events_of 1)" "" "nothing built, reset or deployed"
+  untouched
 }
 
-# ---- the pull request that proves a commit -----------------------------------------------------
+# ---- the build CI published ----------------------------------------------------------------------
 
-# A PR's head, on origin only as pull/7/head: its branch is gone, and the checkout that ships never
-# had it. Sets pr_head.
-open_pr() {
-  echo "$RANDOM$RANDOM" >>"$tmp/b/feature.rs"
-  git -C "$tmp/b" add -- feature.rs
-  git -C "$tmp/b" commit -qm feature
-  pr_head=$(full_sha b)
-  git -C "$tmp/b" push -qf origin "$pr_head:refs/pull/7/head"
-  git -C "$tmp/b" reset -q --hard HEAD^
-}
-# The rebase merge of that PR: a new commit on main, whose own CI run is not done. Sets merged.
-merge_pr() {
-  git -C "$tmp/b" cherry-pick -x "$pr_head" >/dev/null
-  git -C "$tmp/b" push -q origin HEAD:main
-  git -C "$tmp/a" pull -q origin main
-  merged=$(full_sha a)
-  ci "$merged" "in_progress - https://ci/main"
-}
-pulls_of_merged() { # pulls_of_merged [repo of the head] [base] [merged_at]
-  local at=${3:-'"2026-01-01T00:00:00Z"'}
-  printf '[{"number":7,"merged_at":%s,"head":{"sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"%s","repo":{"full_name":"acme/zirkular"}}}]\n' \
-    "$at" "$pr_head" "${1:-acme/zirkular}" "${2:-main}" >"$tmp/pulls/$merged"
-}
-green_pr() { # a merged PR with a green run, while main's own run is not done
+# The same file, the published one, goes to pre and to prod; it never lands in target/, and nothing
+# of the download stays behind.
+case_ships_the_published_build() {
   reset
-  open_pr
-  merge_pr
-  pulls_of_merged
-  ci "$pr_head" "completed success https://ci/pr"
+  shipped
+  local published
+  published=$(file_sha "$tmp/published.$(full_sha a)")
+  assert_eq "$(cat "$tmp/installed")" "$published"$'\n'"$published" "pre and prod get the published bytes"
+  assert_eq "$(uniq "$tmp/binaries" | wc -l)" 1 "one file for both"
+  assert_eq "$(count download)" 1 "downloaded once"
+  [ ! -e "$tmp/a/target" ] || fail "the download is not written under target/"
+  nothing_left
 }
-waits_for_main() { # waits_for_main <why>: the ship waits for the commit's own run, then ships on it
+
+# The file is what ends the wait: main's run publishes it before it turns green.
+case_waits_for_mains_run_to_publish() {
+  reset
+  rm "${builds:?}"/*
+  ci default "in_progress - https://ci/main"
   ship 1 a
-  wait_for "ship 1 to wait for main's run ($1)" grep -q "waiting for CI" "$tmp/out.1"
-  assert_eq "$(events_of 1)" "" "nothing starts before main's run is done ($1)"
-  ci "$merged" "completed success https://ci/main"
+  waiting_for_ci
+  assert_eq "$(events_of 1)" "" "nothing starts before the build is there"
+  publish_build "$(full_sha a)"
+  ci default "completed success https://ci/main"
   succeeded 1
-  assert_has "$tmp/out.1" "passed on ${merged:0:8}: https://ci/main" "shipped on main's run ($1)"
+  assert_eq "$(count deploy-test)" 1 "then it deploys"
 }
 
-case_ci_same_tree_pr_ships_without_waiting() {
-  local own
-  for own in "in_progress - https://ci/main" "queued - https://ci/main" ""; do
-    green_pr
-    ci "$merged" ${own:+"$own"}
-    shipped
-    assert_has "$tmp/out.1" "PR #7" "naming the PR that proved it"
-    assert_has "$tmp/out.1" "https://ci/pr" "and its run"
-    assert_lacks "$tmp/out.1" "waiting for CI" "without waiting for main's run ($own)"
+case_wrong_build_refuses() {
+  local sha gz
+  reset
+  sha=$(full_sha a) gz=$(asset_of "$(full_sha a)")
+  echo more >>"$builds/$gz"
+  refused "sha256 of $gz"
+
+  reset
+  echo '# changed' >>"$tmp/published.$sha" # <sha>.json now names other bytes than the gzip holds
+  build_json "$sha"
+  refused "unpacked_sha256"
+
+  reset
+  echo "not a gzip" >"$builds/$gz"
+  build_json "$sha"
+  refused "cannot unpack $gz"
+
+  reset
+  publish_build "$sha" 0badc0de
+  refused "says it is '0badc0de', not ${sha:0:8}"
+
+  reset
+  printf '#!/usr/bin/env bash\nexit 3\n' >"$tmp/published.$sha"
+  gzip -n -c "$tmp/published.$sha" >"$builds/$gz"
+  build_json "$sha"
+  refused "does not run here"
+
+  reset
+  echo '{"binaries": {}}' >"$builds/$sha.json"
+  refused "names no linux-x86_64 binary"
+}
+
+case_build_that_is_gone_refuses() {
+  local sha
+  reset
+  sha=$(full_sha a)
+  rm "${builds:?}/$sha.json"
+  refused "newest 20 builds"
+  reset
+  rm "${builds:?}/$(asset_of "$sha")"
+  refused "cannot download $(asset_of "$sha")"
+}
+
+# No local build instead: it refuses, and says where the way out is written.
+case_github_down_refuses() {
+  local broken
+  for broken in gh-fails gh-view-fails gh-download-fails; do
+    reset
+    touch "$tmp/$broken"
+    refused "GitHub"
+    assert_has "$tmp/out.1" "docs/deploy.md" "and how to deploy without it ($broken)"
   done
 }
 
-case_ci_pr_of_another_tree_waits() {
+# An Android-only HEAD has the build of its ancestor: nothing to ship when the target runs that.
+case_nothing_to_ship_after_an_ignored_commit() {
   reset
-  open_pr
-  commit_to_main other.rs # the PR head lacks it
-  merge_pr
-  pulls_of_merged
-  ci "$pr_head" "completed success https://ci/pr"
-  waits_for_main "main has a commit the PR head lacks"
+  local built
+  built=$(full_sha a)
+  echo "${built:0:8}" >"$tmp/running.$target_port"
+  commit_to_main android/app.kt
+  ci default
+  ci "$built" "completed success https://ci/ancestor"
+  ship 1 a
+  succeeded 1
+  assert_has "$tmp/out.1" "nothing to ship: test already runs ${built:0:8}" "and says so"
+  assert_eq "$(events_of 1)" "" "nothing downloaded, reset or deployed"
+}
 
+# The real deploy.sh, on a copy, with a binary as its argument. It reads it as it starts, so a ship
+# that is killed, and removes its download, leaves a deploy that still works.
+case_deploy_installs_the_binary_it_is_given() {
   reset
-  open_pr
-  merge_pr
-  git -C "$tmp/b" checkout -q --detach "$pr_head" # the PR head has a commit that did not land
-  echo more >>"$tmp/b/feature.rs"
-  git -C "$tmp/b" commit -qam more
-  pr_head=$(full_sha b)
-  git -C "$tmp/b" push -qf origin "$pr_head:refs/pull/7/head"
-  git -C "$tmp/b" checkout -q main
-  pulls_of_merged
-  ci "$pr_head" "completed success https://ci/pr"
-  waits_for_main "the PR head has more than what landed"
-}
-
-# The PR's run tested its head merged with a main that had a commit the head lacks. That the commit
-# was taken back before the merge makes the trees equal, not what ran.
-case_ci_pr_behind_main_waits() {
-  reset
-  open_pr
-  commit_to_main other.rs
-  git -C "$tmp/b" revert --no-edit HEAD >/dev/null
-  git -C "$tmp/b" push -q origin HEAD:main
-  merge_pr
-  assert_eq "$(git -C "$tmp/b" rev-parse "HEAD^{tree}")" "$(git -C "$tmp/b" rev-parse "$pr_head^{tree}")" \
-    "the trees are equal"
-  pulls_of_merged
-  ci "$pr_head" "completed success https://ci/pr"
-  waits_for_main "main had commits the PR head lacked"
-}
-
-case_ci_pr_without_a_green_run_waits() {
-  local run
-  for run in "completed failure https://ci/pr" "in_progress - https://ci/pr" \
-    "completed skipped https://ci/pr" "" unanswered; do
-    green_pr
-    ci "$pr_head" ${run:+"$run"}
-    waits_for_main "the PR's run is: ${run:-none}"
-  done
-}
-
-case_ci_pr_that_is_no_proof_waits() {
-  green_pr
-  pulls_of_merged someone/zirkular
-  waits_for_main "a PR from a fork"
-  green_pr
-  pulls_of_merged acme/zirkular topic
-  waits_for_main "a PR into another branch"
-  green_pr
-  pulls_of_merged acme/zirkular main null
-  waits_for_main "a PR that is not merged"
-  green_pr
-  echo '[]' >"$tmp/pulls/$merged"
-  waits_for_main "no PR"
-  green_pr
-  git -C "$tmp/b" push -q origin :refs/pull/7/head
-  waits_for_main "the head cannot be fetched"
-  green_pr
-  touch "$tmp/gh-api-fails"
-  waits_for_main "GitHub does not say which PR"
-}
-
-case_ci_green_pr_does_not_outweigh_a_red_main_run() {
-  green_pr
-  ci "$merged" "completed failure https://ci/red"
-  refused "https://ci/red (failure)"
+  local repo="$tmp/given" dir="$tmp/given-download" home="$HOME/.local/share/zirkular-test"
+  mkdir -p "$repo/deploy" "$dir" "$home" "$tmp/vanishing"
+  cp "$root/deploy/deploy.sh" "$root/deploy/lib.sh" "$repo/deploy/"
+  printf '#!/usr/bin/env bash\n[ "$1" != version ] || echo g1ven\n' | stub "$dir/zirkular"
+  cp "$dir/zirkular" "$tmp/given-bytes"
+  : >"$home/zirkular.db"
+  # The database backup runs between the start and the install: the download goes away there.
+  stub "$tmp/vanishing/sqlite3" <<STUB
+#!/usr/bin/env bash
+dir="$dir"
+rm -rf "\${dir:?}"
+file=\${2#*\'}
+: >"\${file%\'}"
+STUB
+  echo g1ven >"$tmp/running.$target_port"
+  PATH="$tmp/vanishing:$PATH" "$repo/deploy/deploy.sh" test "$dir/zirkular" \
+    >"$tmp/out.1" 2>&1 || fail "deploy.sh test <binary>"
+  cmp -s "$home/bin/zirkular" "$tmp/given-bytes" || fail "installed the binary it was given"
 }
 
 cases=("$@")
@@ -898,12 +946,13 @@ cases=("$@")
   ci_does_not_look_past_a_red_ancestor
   ci_killed_wait_releases_the_lock
   ci_refuses_a_checkout_that_moved_during_the_wait
-  ci_same_tree_pr_ships_without_waiting
-  ci_pr_of_another_tree_waits
-  ci_pr_behind_main_waits
-  ci_pr_without_a_green_run_waits
-  ci_pr_that_is_no_proof_waits
-  ci_green_pr_does_not_outweigh_a_red_main_run
+  ships_the_published_build
+  waits_for_mains_run_to_publish
+  wrong_build_refuses
+  build_that_is_gone_refuses
+  github_down_refuses
+  nothing_to_ship_after_an_ignored_commit
+  deploy_installs_the_binary_it_is_given
 )
 for c in "${cases[@]}"; do "case_$c"; done
 echo "ship tests: ok"
