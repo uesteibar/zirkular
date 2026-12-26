@@ -53,8 +53,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
         events::MEMBER_JOINED => {
             let p: MemberJoined = serde_json::from_value(event.payload.clone())?;
             conn.execute(
-                "INSERT INTO members (id, kind, name, short, avatar, email, role, created_at, avatar_image)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO members (id, kind, name, short, avatar, email, role, created_at, avatar_image, connected_by)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     p.id,
                     p.kind.as_str(),
@@ -64,7 +64,8 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                     p.email,
                     p.role,
                     event.at,
-                    p.avatar_image
+                    p.avatar_image,
+                    p.connected_by
                 ],
             )?;
         }
@@ -74,6 +75,7 @@ pub fn project(conn: &Connection, event: &Event) -> Result<()> {
                 ("name", &p.name),
                 ("short", &p.short),
                 ("avatar", &p.avatar),
+                ("connected_by", &p.connected_by),
             ] {
                 if let Some(Change { to, .. }) = change {
                     // `column` comes from the fixed list above, never from input.

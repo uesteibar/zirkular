@@ -39,6 +39,7 @@ impl World {
             role: None,
             created_at: 0,
             revoked_at: None,
+            connected_by: None,
         };
         let project = |id: &str, key: &str, name: &str| Project {
             id: id.to_string(),

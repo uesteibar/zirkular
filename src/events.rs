@@ -147,6 +147,10 @@ pub struct MemberJoined {
     pub avatar_image: Option<String>,
     pub email: Option<String>,
     pub role: Option<String>,
+    /// Who made the agent's connect code. Absent for a code of the operator's,
+    /// and in events from before it was written down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_by: Option<MemberId>,
 }
 
 /// A changed field, as in the plan's `issue.updated`.
@@ -175,6 +179,10 @@ pub struct MemberUpdated {
     /// An empty `to` means the image was cleared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_image: Option<ImageChange>,
+    /// Written once, by the system, for agents from before `member.joined` said
+    /// it. No command changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_by: Option<Change>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
