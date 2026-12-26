@@ -1,0 +1,13 @@
+# Only what the image is built from. CI's plan job reads this list too: a change
+# outside it cannot change the image.
+*
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!build_identity.rs
+!src
+!skills
+!docs/llms.txt
+!web
+web/node_modules
+web/dist

@@ -1,0 +1,25 @@
+# The Zirkular server. Copy this file, run `docker compose up -d`, and make the
+# first account:
+#
+#   docker compose exec zirkular zirkular user create --email you@acme.test --name "Your Name"
+#
+# Then sign in at http://127.0.0.1:7780. More: docs/deploy.md, "Builds and releases".
+name: zirkular
+
+services:
+  zirkular:
+    # :latest is the newest release; :main is every build of main.
+    image: ghcr.io/uesteibar/zirkular:latest
+    restart: unless-stopped
+    ports:
+      # This machine only. Put a proxy or a tunnel with HTTPS in front to share it.
+      - "127.0.0.1:7780:7780"
+    volumes:
+      - data:/data
+    # environment:
+    #   # Where people and agents reach it, for the links it makes.
+    #   ZIRKULAR_PUBLIC_URL: https://zirkular.acme.test
+
+volumes:
+  # A named volume: it outlives the container.
+  data:
