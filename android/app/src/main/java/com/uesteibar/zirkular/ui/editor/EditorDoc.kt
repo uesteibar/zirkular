@@ -1,11 +1,19 @@
 package com.uesteibar.zirkular.ui.editor
 
+import com.uesteibar.zirkular.ui.markdown.endsTable
+import com.uesteibar.zirkular.ui.markdown.tableAt
+import com.uesteibar.zirkular.ui.markdown.tablesIn
 import java.util.concurrent.atomic.AtomicLong
 
-/** The kinds of block the editor knows: the Markdown the reader draws (`ui/markdown`). */
-enum class BlockKind { Paragraph, Heading, Bullet, Numbered, Task, Quote, Code, Rule }
+/**
+ * The kinds of block the editor knows: the Markdown the reader draws (`ui/markdown`). A [Cell] is never in the
+ * document's own list: it is in a [Table]'s rows.
+ */
+enum class BlockKind { Paragraph, Heading, Bullet, Numbered, Task, Quote, Code, Rule, Table, Cell }
 
 private val blockIds = AtomicLong(0)
+
+internal fun nextBlockId(): Long = blockIds.incrementAndGet()
 
 /**
  * One block of the document. A list item and a quote line are one block each, as in any editor.
@@ -28,10 +36,14 @@ data class EditorBlock(
     val number: Int? = null,
     val source: String? = null,
     val gap: String? = null,
-    val id: Long = blockIds.incrementAndGet(),
+    /** The rows of a [BlockKind.Table], whose own [text] is empty. */
+    val table: EditorTable? = null,
+    val id: Long = nextBlockId(),
 ) {
     /** The same block with other text; the original source no longer says what it holds. */
     fun withText(text: String): EditorBlock = if (text == this.text) this else copy(text = text, source = null)
+
+    internal fun withTable(table: EditorTable): EditorBlock = if (table === this.table) this else copy(table = table, source = null)
 
     fun edited(
         kind: BlockKind = this.kind,
@@ -49,6 +61,9 @@ data class EditorBlock(
     /** An empty paragraph the writer left: it has nothing to say in Markdown. */
     internal val isBlankParagraph: Boolean get() = source == null && kind == BlockKind.Paragraph && text.isBlank()
 
+    /** Whether the block itself is a field: a table's cells are, and it is not. */
+    internal val typeable: Boolean get() = kind != BlockKind.Rule && kind != BlockKind.Table && picture() == null
+
     /** The block written afresh: [position] is its number in its list, [marked] keeps an item with no text an item. */
     internal fun canonical(position: Int, marked: Boolean): String = when (kind) {
         BlockKind.Paragraph -> text
@@ -63,6 +78,8 @@ data class EditorBlock(
             "$indent$FENCE${lang ?: ""}\n$body\n$indent$FENCE"
         }
         BlockKind.Rule -> RULE_TEXT
+        BlockKind.Table -> table!!.toMarkdown()
+        BlockKind.Cell -> error("a cell is written by its table")
     }
 
     /** Wrapped lines start in the column after [marker], or they leave the list. */
@@ -96,14 +113,28 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
     fun toMarkdown(): String {
         val out = StringBuilder()
         var before: EditorBlock? = null
+        var above = ""
         val written = blocks.filterNot { it.isBlankParagraph }
         val depths = depthsOf(written)
         written.forEachIndexed { i, b ->
-            out.append(b.gap ?: before?.let { usualGap(it, b) }.orEmpty())
-            out.append(b.source ?: b.canonical(if (b.kind == BlockKind.Numbered) numberOf(written, i, depths) else 1, needsMark(written, i, depths)))
+            val text = b.source ?: b.canonical(if (b.kind == BlockKind.Numbered) numberOf(written, i, depths) else 1, needsMark(written, i, depths))
+            val gap = b.gap ?: before?.let { usualGap(it, b) }.orEmpty()
+            out.append(if (before != null && joins(before, above, gap, b, text)) BLOCK_GAP else gap)
+            out.append(text)
             before = b
+            above = text
         }
         return out.append(trail).toString()
+    }
+
+    /** Whether [text], one line under [above], would be read as a row of it, or the two as one table. */
+    private fun joins(before: EditorBlock, above: String, gap: String, block: EditorBlock, text: String): Boolean {
+        if (gap.count { it == '\n' } > 1) return false
+        val first = text.lineSequence().first()
+        if (before.kind == BlockKind.Table) return !endsTable(first)
+        // As written, the line above may belong to a list item: then it is no header, and nothing is added.
+        val asWritten = before.source != null && block.source != null
+        return !asWritten && before.kind == BlockKind.Paragraph && block.kind == BlockKind.Table && tableAt(listOf(above.lines().last(), first), 0) != null
     }
 
     companion object {
@@ -118,6 +149,7 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
             }
             val flat = lines.map { it.removeSuffix("\r") }
             val found = mutableListOf<Found>()
+            val tables = tablesIn(flat).associateBy { it.start }
 
             var para = -1
             fun flush(end: Int) {
@@ -128,6 +160,18 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
             var k = 0
             while (k < flat.size) {
                 val line = flat[k]
+                val table = tables[k]
+                if (table != null) {
+                    val end = table.lines.end
+                    if (table.drawn) {
+                        flush(k - 1)
+                        found += Found(k, end, EditorBlock(BlockKind.Table, "", table = EditorTable.of(table.lines, lines.subList(k, end + 1))))
+                    } else if (para < 0) {
+                        para = k
+                    }
+                    k = end + 1
+                    continue
+                }
                 if (line.trim().startsWith(FENCE)) {
                     flush(k - 1)
                     val lang = line.trim().removePrefix(FENCE).trim().split(SPACES).first().ifEmpty { null }

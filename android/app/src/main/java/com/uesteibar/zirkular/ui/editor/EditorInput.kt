@@ -6,15 +6,19 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import com.uesteibar.zirkular.replica.Replica
 
 private const val NEWLINE = '\n'
+private const val CARRIAGE_RETURN = '\r'
 private const val PICTURE_LABEL = "Picture"
 
 /**
@@ -31,7 +35,7 @@ internal class BlockInput(
             val now = changes.getRange(0)
             val was = changes.getOriginalRange(0)
             val inserted = if (now.length == 1) asCharSequence()[now.start] else null
-            if (inserted == NEWLINE && was.length == 0) {
+            if (inserted == NEWLINE && (was.length == 0 || kind == BlockKind.Cell)) {
                 val at = now.start - LEAD.length
                 revertAllChanges()
                 editor.requestEnter(id, at)
@@ -44,6 +48,7 @@ internal class BlockInput(
                 return
             }
         }
+        if (kind == BlockKind.Cell && asCharSequence().any { it == NEWLINE || it == CARRIAGE_RETURN } && !keepLine()) return
         if (kind != BlockKind.Paragraph && kind != BlockKind.Code) {
             // A pasted line break would end the item in Markdown: keep it on one line.
             for (i in 0 until length) if (asCharSequence()[i] == NEWLINE) replace(i, i + 1, " ")
@@ -51,12 +56,30 @@ internal class BlockInput(
         if (length == 0 || asCharSequence()[0] != FIELD_LEAD) replace(0, 0, LEAD)
         if (selection.min < LEAD.length) selection = TextRange(maxOf(selection.start, LEAD.length), maxOf(selection.end, LEAD.length))
     }
+
+    /** Puts what was pasted on the cell's one line. False when nothing is left of it: the change is undone, and the selected words stay. */
+    private fun TextFieldBuffer.keepLine(): Boolean {
+        val pasted = changes.getRange(0)
+        val line = cellLine(asCharSequence().substring(pasted.start, pasted.end))
+        if (line.isEmpty()) {
+            revertAllChanges()
+            return false
+        }
+        replace(pasted.start, pasted.end, line)
+        selection = TextRange(pasted.start + line.length)
+        return true
+    }
 }
 
 /** Colours the inline forms need, taken from the theme by the caller. */
-internal data class InlineLook(val chipBackground: Color, val codeBackground: Color)
+internal data class InlineLook(val chipBackground: Color, val codeBackground: Color) {
+    val chip: SpanStyle get() = SpanStyle(fontWeight = FontWeight.Medium, background = chipBackground)
+}
 
-internal data class BlockEdit(val start: Int, val end: Int, val label: String? = null, val chip: Boolean = false)
+internal data class BlockEdit(val start: Int, val end: Int, val label: String? = null, val chip: Boolean = false) {
+    /** How many characters shorter the edit makes the text. */
+    val hides: Int get() = (end - start) - (label?.length ?: 0)
+}
 
 /**
  * The blank that leads a mention's drawn label, where the editor draws the member's avatar or the
@@ -78,6 +101,48 @@ internal data class BlockPlan(
     val edits: List<BlockEdit>,
     val targets: List<ChipTarget>,
 ) {
+    /** Where the raw place [p] is in the drawn text. */
+    fun visualAt(p: Int): Int = p - edits.filter { it.end <= p }.sumOf { it.hides }
+
+    /** Where in the raw text the caret goes for a tap at [visual] in the drawn text: never inside what is drawn as a chip. */
+    fun rawAt(visual: Int): Int {
+        var hidden = 0
+        for (e in edits.sortedBy { it.start }) {
+            val from = e.start - hidden
+            if (visual <= from) break
+            val label = e.label?.length ?: 0
+            if (visual < from + label) return if ((visual - from) * 2 < label) e.start else e.end
+            hidden += e.hides
+        }
+        return visual + hidden
+    }
+
+    /** How the inline forms look, at their places in the raw text. A replaced mention is not here: its label is not in that text. */
+    fun looks(look: InlineLook, replica: Replica): List<AnnotatedString.Range<SpanStyle>> = spans.mapNotNull { s ->
+        val style = when (s.kind) {
+            SpanKind.Strong -> SpanStyle(fontWeight = FontWeight.SemiBold)
+            SpanKind.Em -> SpanStyle(fontStyle = FontStyle.Italic)
+            SpanKind.Code -> SpanStyle(fontFamily = FontFamily.Monospace, background = look.codeBackground)
+            SpanKind.Link, SpanKind.Url -> SpanStyle(textDecoration = TextDecoration.Underline)
+            SpanKind.Issue -> if (replica.issues.containsKey(s.value)) look.chip else null
+            SpanKind.Mention, SpanKind.File -> null
+        }
+        val (from, to) = if (s.kind in MARKED) s.start + s.open to s.end - s.close else s.start to s.end
+        if (style == null || to <= from) null else AnnotatedString.Range(style, from, to)
+    }
+
+    /** What a field draws for [raw] ([BlockOutput]), for a text that is not a field. */
+    fun drawn(raw: String, look: InlineLook, replica: Replica): AnnotatedString = buildAnnotatedString {
+        var at = 0
+        for (e in edits.sortedBy { it.start }) {
+            append(raw.substring(at, e.start))
+            if (e.label != null) withStyle(look.chip) { append(e.label) }
+            at = e.end
+        }
+        append(raw.substring(at))
+        looks(look, replica).forEach { addStyle(it.item, visualAt(it.start), visualAt(it.end)) }
+    }
+
     companion object {
         val EMPTY = BlockPlan(emptyList(), emptyList(), emptyList())
     }
@@ -128,15 +193,7 @@ internal fun planBlock(kind: BlockKind, raw: String, replica: Replica): BlockPla
             edits += BlockEdit(s.end - s.close, s.end)
         }
     }
-    val ordered = edits.sortedBy { it.end }
-    fun visual(p: Int): Int {
-        var delta = 0
-        for (e in ordered) {
-            if (e.end > p) break
-            delta += (e.end - e.start) - (e.label?.length ?: 0)
-        }
-        return p - delta
-    }
+    val visual = BlockPlan(spans, edits, emptyList())::visualAt
     val chips = pending.map { t ->
         val start = visual(t.start)
         ChipTarget(t.kind, t.value, start, start + t.length)
@@ -179,9 +236,6 @@ internal class BlockOutput(
     private val look: InlineLook,
     private val replicaOf: () -> Replica,
 ) : OutputTransformation {
-    private val chip = SpanStyle(fontWeight = FontWeight.Medium, background = look.chipBackground)
-    private val code = SpanStyle(fontFamily = FontFamily.Monospace, background = look.codeBackground)
-
     /** Chips, links and codes in the drawn field text, including the invisible lead. A plain field read by the tap gesture. */
     var targets: List<ChipTarget> = emptyList()
 
@@ -193,19 +247,7 @@ internal class BlockOutput(
         val base = if (text.startsWith(LEAD)) LEAD.length else 0
         val plan = planBlock(kind, text.substring(base), replica)
         targets = plan.targets.map { it.copy(start = it.start + base, end = it.end + base) }
-        for (s in plan.spans) {
-            val from = base + s.start
-            val to = base + s.end
-            when (s.kind) {
-                SpanKind.Strong -> style(SpanStyle(fontWeight = FontWeight.SemiBold), from + s.open, to - s.close)
-                SpanKind.Em -> style(SpanStyle(fontStyle = FontStyle.Italic), from + s.open, to - s.close)
-                SpanKind.Code -> style(code, from + s.open, to - s.close)
-                SpanKind.Link -> style(SpanStyle(textDecoration = TextDecoration.Underline), from + s.open, to - s.close)
-                SpanKind.Url -> style(SpanStyle(textDecoration = TextDecoration.Underline), from, to)
-                SpanKind.Issue -> if (replica.issues.containsKey(s.value)) style(chip, from, to)
-                SpanKind.Mention, SpanKind.File -> Unit
-            }
-        }
+        plan.looks(look, replica).forEach { addStyle(it.item, base + it.start, base + it.end) }
         // Back to front, so that the places still to come are the places they were.
         for (e in plan.edits.sortedByDescending { it.start }) {
             val from = base + e.start
@@ -214,12 +256,9 @@ internal class BlockOutput(
                 replace(from, to, "")
             } else {
                 replace(from, to, e.label)
-                addStyle(chip, from, from + e.label.length)
+                addStyle(look.chip, from, from + e.label.length)
             }
         }
-    }
-
-    private fun TextFieldBuffer.style(style: SpanStyle, from: Int, to: Int) {
-        if (to > from) addStyle(style, from, to)
+        if (kind == BlockKind.Cell && base > 0) replace(0, base, CELL_LEAD)
     }
 }

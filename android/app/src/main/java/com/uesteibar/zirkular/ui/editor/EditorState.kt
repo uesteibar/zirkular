@@ -20,6 +20,9 @@ import kotlinx.coroutines.launch
 const val FIELD_LEAD = '\u200B'
 internal const val LEAD = FIELD_LEAD.toString()
 
+/** What a cell draws for [LEAD]: a line may break after [LEAD], which would leave an empty line above a long link. */
+internal const val CELL_LEAD = "\u2060"
+
 /** What the caret is typing right now: the `@` or `/` word, and the block it is in. */
 data class ActiveTrigger(val blockId: Long, val trigger: Trigger, val caret: Int)
 
@@ -68,6 +71,21 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
 
     private fun indexOf(id: Long?): Int = doc.blocks.indexOfFirst { it.id == id }
 
+    /** The table's cell that has the caret, if one has. */
+    private val focusedCell: CellAt? get() = focusedId?.let(doc::cellAt)
+
+    /**
+     * [focusedCell], with what its field holds in the document. A cell's field leaves the screen with the caret, and
+     * letters typed in the same moment would go with it before the screen reports them.
+     */
+    private fun heardCell(): CellAt? {
+        if (isInTable) focusedId?.let(::fieldChanged)
+        return focusedCell
+    }
+
+    /** Whether the caret is in a table's cell. */
+    val isInTable: Boolean get() = focusedCell != null
+
     private fun raw(id: Long): String? = fields[id]?.text?.toString()?.removePrefix(LEAD)
 
     private fun caretOf(id: Long): Int {
@@ -91,19 +109,32 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         if (markdown == lastMarkdown || markdown == doc.toMarkdown()) return
         lastMarkdown = markdown
         val had = focusedId
-        val old = indexOf(had)
+        val inCell = focusedCell
+        val old = inCell?.block ?: indexOf(had)
         val typed = !isEmpty
         val caret = had?.let(::caretOf)
-        val behind = doc.blocks.size - old
-        val next = shown(EditorDoc.parse(markdown))
-        // The block that takes the caret keeps the old one's id, and with it its field on screen.
+        val parsed = shown(EditorDoc.parse(markdown))
+        // How far each block of the old text is from its place in the new one.
+        val moved = when {
+            fromEnd -> parsed.blocks.size - doc.blocks.size
+            inCell != null -> parsed.sameTableAs(doc, inCell.block) - inCell.block
+            else -> 0
+        }
+        val next = parsed.withTableIdsOf(doc, moved)
         val at = when {
-            !fromEnd -> old
-            typed -> (next.blocks.size - behind).coerceAtLeast(0)
+            !fromEnd -> old + moved
+            typed -> (old + moved).coerceAtLeast(0)
             else -> next.blocks.lastIndex
         }
-        val keep = if (had == null || old < 0) null else next.blocks.getOrNull(at)?.takeIf { it.typeable } ?: next.blocks.last()
-        doc = if (keep == null) next else next.copy(blocks = next.blocks.map { if (it === keep) it.copy(id = had!!) else it })
+        val landed = next.blocks.getOrNull(at)
+        val rows = landed?.table?.rows
+        val keep = when {
+            had == null || old < 0 -> null
+            inCell != null && rows != null -> rows[minOf(inCell.row, rows.lastIndex)].cells.let { it[minOf(inCell.column, it.lastIndex)] }
+            else -> landed?.takeIf { it.typeable } ?: next.blocks.last()
+        }
+        // The block or cell that takes the caret keeps the old one's id, and with it its field on screen.
+        doc = if (keep == null) next else next.withId(keep.id, had!!)
         syncFields()
         trigger = null
         if (keep == null) return
@@ -111,14 +142,13 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         focusRequest = FocusRequest(had!!, to, ++nonce)
     }
 
-    private val EditorBlock.typeable: Boolean get() = kind != BlockKind.Rule && picture() == null
-
     fun focusChanged(id: Long, focused: Boolean) {
         if (focused) {
             focusedId = id
             return
         }
         if (focusedId == id) {
+            heardCell()
             focusedId = null
             trigger = null
             onBlur()
@@ -127,13 +157,13 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
 
     /** The field of [id] changed, in text or in selection. */
     fun fieldChanged(id: Long) {
-        val i = indexOf(id)
         val text = raw(id) ?: return
-        if (i < 0) return
+        val was = doc.typed(id) ?: return
         val caret = caretOf(id)
-        if (text != doc.blocks[i].text) {
-            doc = doc.copy(blocks = doc.blocks.mapIndexed { k, b -> if (k == i) b.withText(text) else b })
-            val typed = EditorOps.shortcut(doc, i, caret)
+        if (text != was.text) {
+            doc = doc.withText(id, text)
+            val i = indexOf(id)
+            val typed = if (i >= 0) EditorOps.shortcut(doc, i, caret) else null
             if (typed != null) {
                 apply(typed)
                 return
@@ -142,7 +172,7 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         }
         val state = fields[id] ?: return
         trigger = if (focusedId == id && state.selection.collapsed) {
-            triggerIn(doc.blocks[i], caret)?.let { ActiveTrigger(id, it, caret) }
+            triggerIn(was.withText(text), caret)?.let { ActiveTrigger(id, it, caret) }
         } else {
             null
         }
@@ -150,16 +180,57 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
 
     fun requestEnter(id: Long, caret: Int) {
         scope.launch {
+            heardCell()
+            val cell = doc.cellAt(id)
             val i = indexOf(id)
+            if (cell != null) TableOps.below(doc, cell)?.let { apply(it) }
             if (i >= 0) apply(EditorOps.enter(doc, i, caret))
         }
     }
 
     fun requestBackspace(id: Long) {
         scope.launch {
+            val cell = doc.cellAt(id)
             val i = indexOf(id)
+            if (cell != null) TableOps.backspaceAtStart(doc, cell)?.let { apply(it) }
             if (i >= 0) EditorOps.backspaceAtStart(doc, i)?.let { apply(it) }
         }
+    }
+
+    /** The caret goes to the next cell; from the last one, into a new row. */
+    fun nextCell() = fromCell(TableOps::next)
+
+    fun previousCell() = fromCell(TableOps::previous)
+
+    /** The caret goes to the text after the table. */
+    fun leaveTable() = fromCell(TableOps::leave)
+
+    private fun fromCell(edit: (EditorDoc, CellAt) -> Edit?) {
+        val at = heardCell() ?: return
+        edit(doc, at)?.let { apply(it) }
+    }
+
+    /** Whether [action] can be done where the caret is: never outside a table. */
+    fun can(action: TableAction): Boolean = focusedCell?.let { TableOps.can(doc, it, action) } ?: false
+
+    /** Does [action] where the caret is. When that took text away, returns what puts it back. */
+    fun act(action: TableAction): (() -> Unit)? {
+        val at = heardCell() ?: return null
+        val edit = TableOps.act(doc, at, action) ?: return null
+        val table = doc.blocks[at.block]
+        val cut = TableCut(action, table.table!!, edit.doc.blocks[at.block].table!!, at)
+        apply(edit)
+        return if (cut.tookText) ({ undo(table.id, cut) }) else null
+    }
+
+    private fun undo(table: Long, cut: TableCut) {
+        heardCell()
+        val i = indexOf(table)
+        if (i < 0) return
+        val writing = isFocused
+        apply(TableOps.undo(doc, i, cut))
+        // Nobody asked for the keyboard back.
+        if (!writing) focusRequest = null
     }
 
     fun toggle(kind: BlockKind, level: Int = 1) {
@@ -183,43 +254,38 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
 
     fun mention(token: String) {
         val active = trigger ?: return
-        val i = indexOf(active.blockId)
-        if (i < 0) return
-        val (text, caret) = EditorOps.mention(doc.blocks[i].text, active.caret, active.trigger, token)
-        setText(i, text, caret)
+        val block = doc.typed(active.blockId) ?: return
+        val (text, caret) = EditorOps.mention(block.text, active.caret, active.trigger, token)
+        setText(block, text, caret)
     }
 
     /** Types an `@` where the caret is, which opens the finder. */
     fun typeAt() {
         val id = focusedId ?: return
-        val i = indexOf(id)
-        if (i < 0 || doc.blocks[i].kind == BlockKind.Code) return
-        val text = doc.blocks[i].text
+        val block = doc.typed(id)?.takeIf { it.kind != BlockKind.Code } ?: return
+        val text = block.text
         val at = caretOf(id)
         val spaced = at > 0 && !text[at - 1].isWhitespace()
         val insert = if (spaced) " @" else "@"
-        setText(i, text.substring(0, at) + insert + text.substring(at), at + insert.length)
+        setText(block, text.substring(0, at) + insert + text.substring(at), at + insert.length)
     }
 
     /** Bold, italic or code around the selection of the focused block. */
     fun mark(marker: String) {
         val id = focusedId ?: return
-        val i = indexOf(id)
         val state = fields[id] ?: return
-        if (i < 0 || doc.blocks[i].kind == BlockKind.Code) return
-        val text = doc.blocks[i].text
+        val block = doc.typed(id)?.takeIf { it.kind != BlockKind.Code } ?: return
         val (next, from, to) = EditorOps.toggleMarker(
-            text,
+            block.text,
             state.selection.start - LEAD.length,
             state.selection.end - LEAD.length,
             marker,
         )
-        setText(i, next, from, to)
+        setText(block, next, from, to)
     }
 
-    private fun setText(i: Int, text: String, caret: Int, caretEnd: Int = caret) {
-        val b = doc.blocks[i]
-        doc = doc.copy(blocks = doc.blocks.mapIndexed { k, x -> if (k == i) x.withText(text) else x })
+    private fun setText(b: EditorBlock, text: String, caret: Int, caretEnd: Int = caret) {
+        doc = doc.withText(b.id, text)
         syncFields()
         fields[b.id]?.edit { selection = TextRange(LEAD.length + caret, LEAD.length + caretEnd) }
         focusRequest = FocusRequest(b.id, caret, ++nonce)
@@ -230,9 +296,14 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         doc = shown(edit.doc)
         syncFields()
         val target = doc.blocks[edit.focus.coerceIn(0, doc.blocks.lastIndex)]
-        focusRequest = FocusRequest(target.id, edit.caret, ++nonce)
+        focusRequest = FocusRequest(edit.cell ?: target.id, edit.caret, ++nonce)
         trigger = null
         commit()
+    }
+
+    /** Puts the caret at [caret] in the raw text of a cell that is not a field yet. */
+    fun placeCaret(id: Long, caret: Int) {
+        focusRequest = FocusRequest(id, caret, ++nonce)
     }
 
     /** Puts the caret at the end of the text, as a tap below it does. */
@@ -249,7 +320,7 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
 
     /** Returns focus to a previously captured block and caret (or the end if that block is gone). */
     fun restoreCaret(saved: SavedCaret) {
-        if (indexOf(saved.blockId) >= 0) {
+        if (doc.typed(saved.blockId) != null) {
             focusRequest = FocusRequest(saved.blockId, saved.caret, ++nonce)
         } else {
             focusEnd()
@@ -262,9 +333,9 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
 
     /** The fields hold what the blocks hold; fields of blocks that are gone are dropped. */
     private fun syncFields() {
-        val ids = doc.blocks.map { it.id }.toSet()
-        fields.keys.retainAll(ids)
-        doc.blocks.forEach { b ->
+        val all = doc.blocks.flatMap { b -> b.table?.cells ?: listOf(b) }
+        fields.keys.retainAll(all.map { it.id }.toSet())
+        all.forEach { b ->
             val state = fields[b.id] ?: return@forEach
             if (state.text.toString().removePrefix(LEAD) != b.text) {
                 state.edit {
@@ -285,7 +356,8 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
     /** A picture is being uploaded: a stand-in shows after the block that has the caret. */
     fun beginUpload(name: String): Long {
         val token = ++tokens
-        val at = focusedId ?: doc.blocks.lastOrNull()?.id
+        // A cell holds no picture block: it goes under the table.
+        val at = focusedCell?.let { doc.blocks[it.block].id } ?: focusedId ?: doc.blocks.lastOrNull()?.id
         uploads += Upload(token, name, at)
         return token
     }
@@ -310,10 +382,10 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
     }
 
     companion object {
-        /** A document with somewhere to type: after a picture, a divider or code there is always an empty line. */
+        /** A document with somewhere to type: after a picture, a divider, code or a table there is always an empty line. */
         internal fun shown(doc: EditorDoc): EditorDoc {
             val last = doc.blocks.lastOrNull()
-            val needsLine = last == null || last.kind == BlockKind.Rule || last.kind == BlockKind.Code || last.picture() != null
+            val needsLine = last == null || last.kind == BlockKind.Code || !last.typeable
             return if (needsLine) doc.copy(blocks = doc.blocks + EditorBlock(BlockKind.Paragraph, "")) else doc
         }
     }
