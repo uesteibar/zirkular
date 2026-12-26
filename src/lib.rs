@@ -26,6 +26,7 @@ pub mod reader;
 pub mod recur;
 mod refusal;
 pub mod relations;
+pub mod releases;
 pub mod seed;
 pub mod store;
 pub mod sync;
