@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeIssue } from '../views/removeIssue'
-import { dismissButtons, dismissToast, holdToasts, resetToasts, showToast, showUndo, useToast } from './toast'
+import { dismissButtons, dismissKey, dismissToast, holdToasts, pressToast, resetToasts, showToast, showUndo, useToast } from './toast'
 
 vi.mock('../replica/actions', () => ({ deleteIssue: () => ({ undo: async () => true, sent: Promise.resolve(true) }) }))
 vi.mock('../replica/store', () => ({ useReplica: { getState: () => ({ view: { issues: { 'ACME-1': { project_id: 'p' } } } }) } }))
@@ -147,5 +147,64 @@ describe('leaving a workspace', () => {
     offer('c')
     dismissButtons()
     expect(onScreen()).toEqual(['b'])
+  })
+})
+
+describe('what runs when a message goes with its button not pressed', () => {
+  const gone = vi.fn()
+  const undo = vi.fn()
+  const offerGone = (message: string, key?: string) => showToast(message, 'check', undo, undefined, key, gone)
+  const last = () => useToast.getState().toasts.at(-1)!
+  beforeEach(() => {
+    gone.mockClear()
+    undo.mockClear()
+  })
+
+  const leaves: [string, (withdraw: () => void) => void][] = [
+    ['its time is over', () => vi.advanceTimersByTime(5000)],
+    ['newer offers take its room', () => ['b', 'c', 'd'].forEach(offer)],
+    ['one with the same key renews it', () => void showToast('newer', 'check', () => {}, undefined, 'draft')],
+    ['it is dismissed', () => dismissToast(useToast.getState().toasts[0]!.id)],
+    ['its key is dismissed', () => dismissKey('draft')],
+    ['the workspace is left', () => dismissButtons()],
+    ['it is withdrawn', (withdraw) => withdraw()],
+  ]
+
+  it.each(leaves)('runs once when %s', (_, leave) => {
+    const withdraw = offerGone('a', 'draft')
+    expect(gone).not.toHaveBeenCalled()
+    leave(withdraw)
+    expect(gone).toHaveBeenCalledTimes(1)
+    withdraw()
+    vi.runAllTimers()
+    expect(gone).toHaveBeenCalledTimes(1)
+  })
+
+  it('runs once when the same plain words renew it', () => {
+    showToast('Saved', 'check', undefined, undefined, undefined, gone)
+    showToast('Saved')
+    vi.runAllTimers()
+    expect(gone).toHaveBeenCalledTimes(1)
+  })
+
+  it('never runs after the button was pressed', () => {
+    const withdraw = offerGone('a')
+    const toast = last()
+    pressToast(toast)
+    pressToast(toast)
+    withdraw()
+    vi.runAllTimers()
+    expect(undo).toHaveBeenCalledTimes(1)
+    expect(gone).not.toHaveBeenCalled()
+  })
+
+  it('does not run while the stack is held, and does after', () => {
+    offerGone('a')
+    holdToasts('pointer', true)
+    vi.advanceTimersByTime(60_000)
+    expect(gone).not.toHaveBeenCalled()
+    holdToasts('pointer', false)
+    vi.advanceTimersByTime(5000)
+    expect(gone).toHaveBeenCalledTimes(1)
   })
 })
