@@ -7,6 +7,7 @@ mod issue_files;
 mod pulse;
 mod push;
 mod recurrences;
+mod update;
 mod workspaces;
 
 pub use agents::{invite_url, refuse_misplaced_hold, HOLD_PARAM, OPEN_SIGNUP_ENV, PUBLIC_URL_ENV};
@@ -83,6 +84,7 @@ pub fn routes() -> Router<AppState> {
         .merge(pulse::routes())
         .merge(push::routes())
         .merge(recurrences::routes())
+        .merge(update::routes())
         .merge(workspaces::routes())
 }
 

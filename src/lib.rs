@@ -41,5 +41,6 @@ pub fn now_ms() -> i64 {
 }
 pub mod server;
 pub mod update;
+pub mod update_notice;
 pub mod web;
 pub mod workspace;

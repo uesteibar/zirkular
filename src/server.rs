@@ -28,6 +28,7 @@ use crate::placed::Places;
 use crate::push::notify::Outgoing;
 use crate::reader::{Named, Reader};
 use crate::store::Store;
+use crate::update_notice::Updates;
 
 pub const SESSION_COOKIE: &str = "zk_session";
 
@@ -45,6 +46,8 @@ pub struct AppState {
     pub push: crate::push::Push,
     /// Whether anyone may make themselves an account.
     pub open_signup: bool,
+    /// The look for a newer release. `None` for a server that never asks.
+    pub updates: Option<Arc<Updates>>,
 }
 
 impl AppState {
@@ -58,6 +61,7 @@ impl AppState {
             issue_files: None,
             push: crate::push::Push::new(crate::push::crypto::Vapid::generate()),
             open_signup: false,
+            updates: None,
         }
     }
 
@@ -65,6 +69,20 @@ impl AppState {
         AppState {
             open_signup,
             ..self
+        }
+    }
+
+    pub fn with_updates(self, updates: Option<Updates>) -> AppState {
+        AppState {
+            updates: updates.map(Arc::new),
+            ..self
+        }
+    }
+
+    /// Ask once for the newest release.
+    pub async fn check_for_updates(&self) {
+        if let Some(updates) = &self.updates {
+            updates.check().await;
         }
     }
 
@@ -314,6 +332,7 @@ pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> std::i
     tokio::spawn(settle_text_forever(state.clone()));
     tokio::spawn(sweep_attachments_forever(state.clone()));
     tokio::spawn(send_pushes_forever(state.clone()));
+    tokio::spawn(check_for_updates_forever(state.clone()));
     axum::serve(listener, router_with(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
@@ -418,6 +437,20 @@ async fn settle_text_forever(state: AppState) {
         if let Err(e) = state.settle_text().await {
             tracing::warn!("settling text edits failed: {e}");
         }
+    }
+}
+
+/// How long after the start the newest release is first asked for, and how
+/// often after that.
+const FIRST_UPDATE_CHECK: std::time::Duration = std::time::Duration::from_secs(10);
+const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+async fn check_for_updates_forever(state: AppState) {
+    tokio::time::sleep(FIRST_UPDATE_CHECK).await;
+    let mut tick = tokio::time::interval(UPDATE_CHECK_EVERY);
+    loop {
+        tick.tick().await;
+        state.check_for_updates().await;
     }
 }
 
