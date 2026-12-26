@@ -16,6 +16,7 @@ import com.uesteibar.zirkular.replica.newMember
 import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
 import com.uesteibar.zirkular.ui.newissue.PendingFile
 import com.uesteibar.zirkular.ui.repeat.RepeatDraft
+import com.uesteibar.zirkular.ui.shell.IssuePicks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -110,6 +111,22 @@ class NewIssueDraftsTest {
         again.title = "Acme poster"
         again.keep()
         assertEquals(Due("2026-04-02"), open().draft.due)
+    }
+
+    @Test
+    fun `an opening for an agent in a project wins over the draft's picks, whose words stay`() {
+        typed()
+        val before = disk.entries.toMap()
+        val asked = IssuePicks(assignee = "ada", project = "zed")
+        val again = NewIssueForm(
+            scope, sent, slot(),
+            NewIssueOpening(NewIssueDraft("zed", assignee = "ada"), null, "ada", REPLICA, REPLICA, asked),
+        )
+        assertEquals(picks.copy(project = "zed", epic = null, assignee = "ada"), again.draft)
+        assertEquals(TITLE, again.title)
+        assertEquals(SHOT_TEXT, again.editor.markdown)
+        again.keep()
+        assertEquals("looking at it writes nothing", before, disk.entries)
     }
 
     @Test

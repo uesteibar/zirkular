@@ -98,6 +98,7 @@ import com.uesteibar.zirkular.ui.pickers.PickerFocusState
 import com.uesteibar.zirkular.ui.pickers.onFocusSettled
 import com.uesteibar.zirkular.ui.pickers.onPickerClosed
 import com.uesteibar.zirkular.ui.pickers.onPickerOpened
+import com.uesteibar.zirkular.ui.shell.IssuePicks
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkDimens
 import com.uesteibar.zirkular.model.IssueStatus
@@ -118,14 +119,21 @@ class NewIssueOrigin(
     val dueDate: String? = null,
     /** Opens the Repeat sheet at once: a new recurring issue. */
     val repeatFirst: Boolean = false,
+    /** Set by "Give it an issue": also over a kept draft. */
+    val picks: IssuePicks? = null,
 )
 
 /** Keeps the sheet open across process death; what was typed in it is [NewIssueForm]'s. */
 val NEW_ISSUE_ORIGIN_SAVER = Saver<NewIssueOrigin?, Any>(
-    save = { o -> o?.let { arrayListOf(it.project, it.epic, it.onMyIssues, it.dueDate, it.repeatFirst) } },
+    save = { o ->
+        o?.let { arrayListOf(it.project, it.epic, it.onMyIssues, it.dueDate, it.repeatFirst, it.picks?.assignee, it.picks?.project) }
+    },
     restore = { saved ->
-        val (project, epic, mine, due, repeat) = saved as List<*>
-        NewIssueOrigin(project as String?, epic as String?, mine as Boolean, due as String?, repeat as Boolean)
+        val values = saved as List<*>
+        val (project, epic, mine, due, repeat) = values
+        val assignee = values[5] as String?
+        val picks = assignee?.let { IssuePicks(assignee = it, project = values[6] as String) }
+        NewIssueOrigin(project as String?, epic as String?, mine as Boolean, due as String?, repeat as Boolean, picks)
     },
 )
 
@@ -182,8 +190,8 @@ fun NewIssueSheet(
     val scope = rememberCoroutineScope()
     val kept = rememberNewIssueForm(form, owner, writeScope) {
         val now = replica.state.value
-        val start = startDraft(now.view, me, form.project, form.onMyIssues, form.epic, form.dueDate)
-        NewIssueOpening(start, form.dueDate, me, now.view, now.base)
+        val start = startDraft(now.view, me, form.project, form.onMyIssues, form.epic, form.dueDate).withPicks(now.view, form.picks)
+        NewIssueOpening(start, form.dueDate, me, now.view, now.base, form.picks)
     }
     var draft by kept::draft
     var title by kept::title
