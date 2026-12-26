@@ -1,5 +1,5 @@
-/** What sits at the foot of a phone's screen and a message must not cover: the comment box, a bar of actions, the banner to the app. */
-export const IN_THE_WAY = '.composer-box, .rq-d-actions, .ans-row, .open-app'
+/** What can reach the foot of a phone's screen and a message must not cover: the comment box, a bar of actions, a dialog's buttons, the banner to the app. */
+export const IN_THE_WAY = '.composer-box, .rq-d-actions, .ans-row, .modal-f, .open-app'
 export const PHONE_QUERY = '(max-width: 760px)'
 const GAP = 8
 
