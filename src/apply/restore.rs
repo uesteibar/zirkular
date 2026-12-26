@@ -503,6 +503,7 @@ mod tests {
         )
         .unwrap();
         let comment = Command::CreateComment {
+            idempotency_key: None,
             attachments: vec![],
             reply_to: None,
             issue_key: key.clone(),
@@ -562,6 +563,7 @@ mod tests {
         let key = team.issue.clone();
         let post = |reply_to: Option<String>| {
             let command = Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to,
                 issue_key: key.clone(),
@@ -591,6 +593,7 @@ mod tests {
         let human = team.human();
         let named = second_issue(&team);
         let comment = Command::CreateComment {
+            idempotency_key: None,
             attachments: vec![],
             reply_to: None,
             issue_key: team.issue.clone(),

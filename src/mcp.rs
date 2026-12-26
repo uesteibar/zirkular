@@ -8,7 +8,7 @@
 
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE};
-use axum::http::{request::Parts, HeaderMap, Method, Request, StatusCode};
+use axum::http::{request::Parts, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::response::IntoResponse;
 use axum::Router;
 use base64::engine::general_purpose::STANDARD;
@@ -35,6 +35,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use tower::ServiceExt;
 
+use crate::api::IDEMPOTENCY_KEY;
+use crate::apply::idempotency_key;
 use crate::decision::{App, Block, BlockValue};
 use crate::issue_files;
 use crate::model::{Kind, PROJECT_ICONS};
@@ -722,6 +724,8 @@ struct CommentArgs {
     attachments: Option<Vec<String>>,
     /// Id of the earlier comment this one answers (`comments[].id` from `get_issue`, or `payload.id` of its `comment.created` in the feed). Always set it when you answer a comment that mentions you or replies to you.
     reply_to: Option<String>,
+    /// Keeps a comment from being posted twice. Make up one per comment (a UUID) and send it from the first call on. If the call gets no answer, call again with the same key and the same content: you get the first comment back. A new comment needs a new key.
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1366,7 +1370,23 @@ impl Zirkular {
         if let (Some(id), Some(fields)) = (args.reply_to, body.as_object_mut()) {
             fields.insert("reply_to".into(), json!(id));
         }
-        self.rest(&ctx, Method::POST, path, Some(body)).await
+        let mut headers = caller_headers(&ctx);
+        headers.remove(IDEMPOTENCY_KEY);
+        match idempotency_key(args.idempotency_key.as_deref()) {
+            Ok(Some(key)) => {
+                let value = HeaderValue::from_str(&key)
+                    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+                headers.insert(IDEMPOTENCY_KEY, value);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                return Ok(CallToolResult::structured_error(json!({"error": {
+                    "code": e.code(),
+                    "message": e.message(),
+                }})))
+            }
+        }
+        self.rest_as(headers, Method::POST, path, Some(body)).await
     }
 
     #[tool(
@@ -1804,7 +1824,17 @@ impl Zirkular {
         path: String,
         body: Option<Value>,
     ) -> Result<CallToolResult, ErrorData> {
-        let headers = caller_headers(ctx);
+        self.rest_as(caller_headers(ctx), method, path, body).await
+    }
+
+    /// `rest`, with the headers to send already chosen.
+    async fn rest_as(
+        &self,
+        headers: HeaderMap,
+        method: Method,
+        path: String,
+        body: Option<Value>,
+    ) -> Result<CallToolResult, ErrorData> {
         let (status, mut value) = self.send(&headers, method, &path, body).await?;
         shape::drop_events(&mut value);
         Ok(into_result(status, value))
@@ -1855,7 +1885,7 @@ impl Zirkular {
         content_type: Option<&str>,
     ) -> Result<(StatusCode, Value), ErrorData> {
         let mut req = Request::builder().method(method).uri(path);
-        for name in [AUTHORIZATION, COOKIE] {
+        for name in [AUTHORIZATION, COOKIE, IDEMPOTENCY_KEY] {
             for value in caller.get_all(&name) {
                 req = req.header(&name, value);
             }

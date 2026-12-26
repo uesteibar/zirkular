@@ -606,6 +606,7 @@ mod tests {
         run(
             &bo,
             Command::CreateComment {
+                idempotency_key: None,
                 issue_key: team.issue.clone(),
                 body: format!("@{{{}}} see TST-2", team.ana),
                 attachments: vec![],

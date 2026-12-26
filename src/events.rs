@@ -504,6 +504,10 @@ pub struct CommentCreated {
     /// Who wrote that comment: a reply counts as a mention of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to_author: Option<MemberId>,
+    /// The writer's key for this comment: a send that repeats it is answered
+    /// with this event again (law 40).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
 }
 
 /// A person stopped editing a title or a description. It closes one run of

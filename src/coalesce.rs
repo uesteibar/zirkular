@@ -349,6 +349,7 @@ mod tests {
                 &self.store,
                 by,
                 Command::CreateComment {
+                    idempotency_key: None,
                     attachments: vec![],
                     reply_to: None,
                     issue_key: self.key.clone(),

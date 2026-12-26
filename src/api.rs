@@ -15,7 +15,7 @@ pub use attachments::{DEMO_CSP, DEMO_PATH};
 use std::collections::HashSet;
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -1191,10 +1191,15 @@ async fn release_issue(
     Ok(changed(&places, "issue", places.of(&issue), &events))
 }
 
+/// The writer's key for one comment (law 40). A header and not a field of
+/// `NewComment`: a server from before it ignores it instead of refusing.
+pub(crate) const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
+
 async fn create_comment(
     Auth(me): Auth,
     State(state): State<AppState>,
     Path(key): Path<String>,
+    headers: HeaderMap,
     body: Body<NewComment>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let NewComment {
@@ -1204,10 +1209,15 @@ async fn create_comment(
     } = json_body(body)?;
     let key = normalized_key(&key);
     let written_text = body.clone();
+    // Bytes that are not ASCII are refused with the command's own words.
+    let idempotency_key = headers
+        .get(IDEMPOTENCY_KEY)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
     let events = state
         .apply(
             &me,
             Command::CreateComment {
+                idempotency_key,
                 attachments,
                 reply_to,
                 issue_key: key.clone(),

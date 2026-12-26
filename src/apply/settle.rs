@@ -291,6 +291,7 @@ mod tests {
         t.run(
             &Actor::Member(t.scout.clone()),
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: t.issue.clone(),

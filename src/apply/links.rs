@@ -733,6 +733,7 @@ mod tests {
         t.run(
             &t.human(),
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: c.clone(),

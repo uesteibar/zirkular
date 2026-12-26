@@ -1547,6 +1547,9 @@ pub enum Command {
         attachments: Vec<String>,
         /// Id of an earlier comment of the same issue that this one answers.
         reply_to: Option<String>,
+        /// Made up by the writer for one comment: sent again on the same issue,
+        /// it writes nothing (law 40). Blank means none.
+        idempotency_key: Option<String>,
     },
     /// Attach a file whose bytes are already stored under `sha256`.
     AddAttachment {

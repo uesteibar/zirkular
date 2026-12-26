@@ -11,7 +11,7 @@ use crate::events::{
     ProjectDeleted, ProjectUpdated,
 };
 use crate::model::{
-    sorted_labels, Complexity, Epic, EpicId, Issue, IssueDraft, IssueId, IssuePatch, Kind,
+    sorted_labels, Complexity, Epic, EpicId, Event, Issue, IssueDraft, IssueId, IssuePatch, Kind,
     LaneEntry, MemberId, NewEvent, Project, Status, PROJECT_ICONS,
 };
 use crate::push::quiet;
@@ -21,11 +21,13 @@ use crate::{pull_request, rank};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
+use std::collections::BTreeSet;
 
 const MAX_NAME_CHARS: usize = 120;
 const MAX_TITLE_CHARS: usize = 300;
 const MAX_EPIC_DESCRIPTION_CHARS: usize = 1_000;
 const MAX_TEXT_CHARS: usize = 100_000;
+const MAX_IDEMPOTENCY_KEY: usize = 200;
 const MENTION_OPEN: &str = "@{";
 const NOTE_REQUIRED: &str =
     "Moving to waiting needs a `note`: what you are waiting for, and from whom \
@@ -570,9 +572,13 @@ pub(super) fn create_issue(
     events.extend(file_events);
     events.extend(parent_link);
     if let Some(note) = note {
-        events.push(comment_event(tx, who, now, &id, note, vec![], None)?);
+        events.push(comment_event(tx, who, now, &id, note, vec![], None, None)?);
     }
-    Ok(Decision { events, effects })
+    Ok(Decision {
+        repeat: None,
+        events,
+        effects,
+    })
 }
 
 /// An issue assigned to an agent changes status only by that agent. Everyone
@@ -625,7 +631,7 @@ fn note_event(
 ) -> Result<Option<NewEvent>> {
     let into_waiting = to == Some(Status::Waiting) && issue.status != Status::Waiting;
     match note_text(note, into_waiting)? {
-        Some(body) => comment_event(tx, who, now, &issue.id(), body, vec![], None).map(Some),
+        Some(body) => comment_event(tx, who, now, &issue.id(), body, vec![], None, None).map(Some),
         None if !into_waiting => Ok(None),
         None if took_out_of_waiting(tx, who, now, &issue.id())? => Ok(None),
         None => Err(Error::Invalid(NOTE_REQUIRED.into())),
@@ -920,6 +926,7 @@ pub(super) fn delete_issue(tx: &mut dyn Tx, who: &Who, now: i64, key: &str) -> R
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn create_comment(
     tx: &mut dyn Tx,
     who: &Who,
@@ -928,9 +935,18 @@ pub(super) fn create_comment(
     body: &str,
     attachment_ids: &[String],
     reply_to: Option<&str>,
+    key: Option<&str>,
 ) -> Result<Decision> {
     let issue = find_issue(tx, who, issue_key)?;
     let body = text_field(&required(body, "body")?, "body")?;
+    let key = idempotency_key(key)?;
+    // Before the files and the reply are checked: on a repeat the files are on
+    // the first comment already.
+    if let Some(key) = &key {
+        if let Some(first) = sent_with(tx, who, &issue.id(), key)? {
+            return repeated(first, &body, attachment_ids, reply_to);
+        }
+    }
     let attachments = super::issue_files::for_comment(tx, &issue, attachment_ids)?;
     let reply = reply_target(tx, &issue, reply_to)?;
     Ok(Decision {
@@ -942,7 +958,58 @@ pub(super) fn create_comment(
             body,
             attachments,
             reply,
+            key,
         )?],
+        ..Decision::default()
+    })
+}
+
+/// The writer's key for a comment: none when blank.
+pub(crate) fn idempotency_key(key: Option<&str>) -> Result<Option<String>> {
+    let Some(key) = key.map(str::trim).filter(|k| !k.is_empty()) else {
+        return Ok(None);
+    };
+    if key.len() > MAX_IDEMPOTENCY_KEY || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(Error::Invalid(format!(
+            "the idempotency key takes 1 to {MAX_IDEMPOTENCY_KEY} ASCII characters without \
+             spaces, such as a UUID. Make up one per comment, or leave it out."
+        )));
+    }
+    Ok(Some(key.to_string()))
+}
+
+/// The `comment.created` of the comment `who` posted on the issue with `key`.
+fn sent_with(tx: &mut dyn Tx, who: &Who, issue: &IssueId, key: &str) -> Result<Option<Event>> {
+    Ok(tx.events_of_issue(issue)?.into_iter().find(|e| {
+        e.kind == events::COMMENT_CREATED
+            && e.actor == who.id
+            && e.payload["idempotency_key"] == key
+    }))
+}
+
+/// A send whose key `first` has: the same content is answered with `first`,
+/// other content is refused.
+fn repeated(
+    first: Event,
+    body: &str,
+    attachment_ids: &[String],
+    reply_to: Option<&str>,
+) -> Result<Decision> {
+    let sent: CommentCreated = serde_json::from_value(first.payload.clone())?;
+    let files = |ids: &[String]| ids.iter().cloned().collect::<BTreeSet<_>>();
+    let reply_to = reply_to.map(str::trim).filter(|id| !id.is_empty());
+    if sent.body != body
+        || files(&sent.attachments) != files(attachment_ids)
+        || sent.reply_to.as_deref() != reply_to
+    {
+        return Err(Error::Unprocessable(format!(
+            "this idempotency key already posted comment {} with other content, so nothing was \
+             written. Send a new comment with a new key.",
+            sent.id
+        )));
+    }
+    Ok(Decision {
+        repeat: Some(first),
         ..Decision::default()
     })
 }
@@ -969,6 +1036,7 @@ fn reply_target(
 }
 
 /// A comment on an issue, with the members its text mentions.
+#[allow(clippy::too_many_arguments)]
 fn comment_event(
     tx: &mut dyn Tx,
     who: &Who,
@@ -977,6 +1045,7 @@ fn comment_event(
     body: String,
     attachments: Vec<String>,
     reply: Option<(String, MemberId)>,
+    idempotency_key: Option<String>,
 ) -> Result<NewEvent> {
     let mut mentions: Vec<MemberId> = vec![];
     for id in mentioned_ids(&body) {
@@ -992,6 +1061,7 @@ fn comment_event(
         attachments,
         reply_to,
         reply_to_author,
+        idempotency_key,
     };
     who.event_on(now, events::COMMENT_CREATED, Some(issue), &payload)
 }
@@ -3103,6 +3173,7 @@ mod tests {
         w.do_as(
             by,
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: reply_to.map(String::from),
                 issue_key: key.into(),
@@ -3144,6 +3215,7 @@ mod tests {
 
         let refusal = |id: &str| {
             let command = Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: Some(id.into()),
                 issue_key: a.clone(),
@@ -3187,6 +3259,7 @@ mod tests {
             .do_as(
                 &w.agent,
                 Command::CreateComment {
+                    idempotency_key: None,
                     attachments: vec![],
                     reply_to: None,
                     issue_key: key.clone(),
@@ -3218,6 +3291,7 @@ mod tests {
         let w = World::new();
         let key = w.create("T", Status::Todo);
         let blank = Command::CreateComment {
+            idempotency_key: None,
             attachments: vec![],
             reply_to: None,
             issue_key: key,
@@ -3225,6 +3299,7 @@ mod tests {
         };
         assert_eq!(w.do_as(&w.agent, blank).unwrap_err(), "invalid");
         let orphan = Command::CreateComment {
+            idempotency_key: None,
             attachments: vec![],
             reply_to: None,
             issue_key: "ZIR-9".into(),

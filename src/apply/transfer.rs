@@ -630,6 +630,7 @@ mod tests {
 
     fn comment(team: &Team, by: &str) {
         let command = Command::CreateComment {
+            idempotency_key: None,
             issue_key: team.issue.clone(),
             body: "Seen".into(),
             reply_to: None,

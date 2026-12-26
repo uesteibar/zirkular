@@ -469,6 +469,7 @@ mod tests {
             .run(
                 &Actor::Member(by.into()),
                 Command::CreateComment {
+                    idempotency_key: None,
                     attachments: vec![],
                     reply_to: reply_to.map(str::to_string),
                     issue_key: team.issue.clone(),
@@ -809,6 +810,7 @@ mod tests {
         team.run(
             &bo,
             Command::CreateComment {
+                idempotency_key: None,
                 attachments: vec![],
                 reply_to: None,
                 issue_key: key,
@@ -978,6 +980,7 @@ mod tests {
         let made = run(&team.agent(), made);
         let issue = made[0].issue.clone().unwrap();
         let comment = Command::CreateComment {
+            idempotency_key: None,
             issue_key: issue.key().into(),
             body: mention(&team.ana),
             reply_to: None,

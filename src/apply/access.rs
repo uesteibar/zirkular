@@ -200,6 +200,7 @@ pub(super) fn join_workspace(
         ));
     }
     Ok(Decision {
+        repeat: None,
         events: vec![member_added(tx, who, now, &workspace, &who.id, member)?],
         effects: vec![Effect::UseCode {
             code_hash: code_hash.to_string(),
@@ -234,6 +235,7 @@ pub(super) fn end_account(tx: &mut dyn Tx, who: &Who, now: i64, id: &str) -> Res
     let ended = MemberRevoked { id: id.into() };
     events.push(who.event(now, events::MEMBER_REVOKED, &ended)?);
     Ok(Decision {
+        repeat: None,
         events,
         effects: vec![Effect::EndAccess {
             member_id: target.id,
@@ -679,6 +681,7 @@ mod tests {
             team.refused(
                 &team.agent(),
                 Command::CreateComment {
+                    idempotency_key: None,
                     attachments: vec![],
                     reply_to: None,
                     issue_key: team.issue.clone(),
