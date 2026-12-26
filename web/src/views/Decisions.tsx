@@ -61,6 +61,7 @@ export function Decisions() {
   const requests = useReplica((s) => s.view.requests)
   const caughtUp = useReplica((s) => s.caughtUp)
   const every = useMemo(() => groupInbox(Object.values(requests), me), [requests, me])
+  const everAsked = useMemo(() => Object.values(requests).some((r) => r.to === me), [requests, me])
   // What the list shows and everything walks. A link still opens what the switcher hides.
   const scope = useNarrowed('decisions', every.pending, issueKeyOfEntry)
   const pending = scope.shown
@@ -244,6 +245,9 @@ export function Decisions() {
   const switcher = <ScopeSwitcher page="decisions" items={waiting} issueKeyOf={issueKeyOfRequest} />
   /** Nothing shown, though the filter leaves some out. */
   const elsewhere = !pending.length && hidden > 0
+  const cleared = everAsked
+    ? { title: 'All clear', text: 'You answered everything.' }
+    : { title: 'Nothing to answer yet', text: 'When an agent needs you, it asks here.' }
   const crumbs =
     id && view ? (
       <>
@@ -304,8 +308,8 @@ export function Decisions() {
         <div className="empty">
           <div>
             <Icon name="split" />
-            <h2>{pending.length ? 'Pick a request' : elsewhere ? `Nothing needs you in ${scope.name}` : 'All clear'}</h2>
-            <p>{pending.length ? 'Use J and K to move through the list.' : elsewhere ? `${hidden} in other projects.` : 'You answered everything.'}</p>
+            <h2>{pending.length ? 'Pick a request' : elsewhere ? `Nothing needs you in ${scope.name}` : cleared.title}</h2>
+            <p>{pending.length ? 'Use J and K to move through the list.' : elsewhere ? `${hidden} in other projects.` : cleared.text}</p>
           </div>
         </div>
       </div>
