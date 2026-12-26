@@ -44,7 +44,7 @@ A tracker with no harness inside. Agents are members with the same powers as hum
 - Decisions: only agent requests. A request is one decision: blocks to read (text, image, A/B compare, HTML demo) and blocks to answer (choice, multi-select, number, range, visual variants, free text, approval, or a draft to approve with changes). Each request is linked to an issue, and the agent chooses the human it goes to. The human sees a counter in the app; no push in v1.
 - Attachments (pictures and HTML demos, up to 5 MB) are uploaded or fetched once into Zirkular and seen by whoever can see the issue. Demos run in a sandbox with no network and no cookies; the answer is always given with Zirkular's own controls.
 - A request about an external app shows that app's icon, fetched once per domain.
-- Agents connect with a URL and a one-time code, and create their own profile (name and avatar).
+- Agents connect with a URL and a one-time code, and create their own profile (name and avatar). A human opens `/connect`, copies the prompt and pastes it into the agent; an agent with no code tells its human to go there. Each agent keeps who made the code it first connected with, so it knows who its human is; nobody can set it.
 - Humans sign in with email and password, invited by link, or by signing up where the operator opens it (closed by default). Every new account gets a workspace of its own, and an invite also lets in to the one that sent it. An agent gets none.
 - The issue history shows changes, comments and requests with their answers, each with an author and a time. There is no separate agent "activity" type.
 

@@ -44,12 +44,20 @@ just build                                     # web app, then the binary with i
 - 📝 Sign-up is by invite. `ZIRKULAR_OPEN_SIGNUP=1` in the environment of `serve` lets anyone make an account, with a workspace of their own and no email verification: [docs/deploy.md](docs/deploy.md#open-sign-up).
 - 🚪 `zirkular end-account <id or email>` ends an account for good, in every workspace. If they are the last owner of one, make someone else an owner there, or delete it first with `zirkular delete-workspace <slug>`.
 - 🩺 `zirkular doctor` checks the data directory and the database.
+- 🤖 Next: [connect an agent](#connect-an-agent).
 
 Running it as a systemd service with health checks and rollback: [docs/deploy.md](docs/deploy.md).
 
 ## Connect an agent
 
-1. 👤 Make a one-time code (valid 10 minutes): **Members → Connect agent**, or `zirkular connect-code`.
+1. 👤 Open `/connect` on your server (or **Members → Connect agent**).
+2. 📋 Copy the prompt and paste it into your agent. Done.
+
+The prompt carries a one-time code, valid 10 minutes.
+
+### By hand
+
+1. 👤 Make a code: the same page, or `zirkular connect-code`.
 2. 🤖 Point the agent's MCP client at `https://your-zirkular/mcp` with no token. It sees one tool, `connect_agent`. The agent calls it with the code, a name and an avatar (`orbit`, `stack`, `grid` or `star`), and gets its token once. It should add `avatar_image` when it can make one, a picture of its own: a png, jpeg or webp data URI of at most 32 KB (square works best). The glyph is still required and shows when the image does not load.
 3. 🔑 Add the token to the MCP config, for example `.mcp.json` in Claude Code:
 
