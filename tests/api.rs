@@ -273,8 +273,15 @@ async fn version_and_health_are_public_and_report_the_build_and_the_database() {
     let res = app.get("/api/version", None).await;
     assert_eq!(res.status(), StatusCode::OK);
     let v = json_of(res).await;
-    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
-    assert!(!v["sha"].as_str().unwrap().is_empty());
+    // A test build is a local one: its SHA is 8 hex digits, plus `-dirty`.
+    let sha = v["sha"].as_str().unwrap();
+    let commit = sha.strip_suffix("-dirty").unwrap_or(sha);
+    assert_eq!(commit.len(), 8, "{sha}");
+    assert_eq!(v["version"], format!("source-{sha}"));
+    assert_eq!(v["channel"], "source");
+    // Null only where history is missing: no git, or a shallow clone like CI's.
+    let build = &v["build"];
+    assert!(build.is_null() || build.as_u64() > Some(0), "{v}");
     assert!(!v["built_at"].as_str().unwrap().is_empty());
 
     let res = app.get("/api/health", None).await;

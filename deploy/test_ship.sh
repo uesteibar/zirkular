@@ -191,7 +191,7 @@ stub "$tmp/a/deploy/deploy.sh" <<'EOF'
 [ -z "${ZK_SKIP_DEPLOY_ENV:-}" ] || event deploy-env-skipped
 event "deploy-$1"
 hold "deploy-$1.${SHIP_ID:-0}"
-sha=$(git rev-parse --short HEAD)
+sha=$(git rev-parse --short=8 HEAD)
 if [ "$1" = test ] && [ ! -e "$ZK_T/no-health" ]; then echo "$sha" >"$ZK_T/running.7792"; fi
 event "deployed-$1"
 echo "DEPLOY_RESULT env=$1 sha=$sha backup=none"
@@ -266,6 +266,7 @@ succeeded() { ended "$1"; assert_eq "$status" 0 "exit status of run $1"; }
 waiting() { wait_for "ship $1 to say it waits for the lock" grep -q "waiting for the ship lock" "$tmp/out.$1"; }
 count() { grep -c "^$1 " "$tmp/events" || true; }
 sha_of() { git -C "$tmp/$1" rev-parse --short HEAD; }
+built_sha_of() { git -C "$tmp/$1" rev-parse --short=8 HEAD; } # as a binary says it
 holder_pid() { # holder_pid <recipe>: the pid the lock names for it
   grep -s "^$1 (pid " "$lock.info" | sed 's/.*(pid \([0-9]*\),.*/\1/' | grep . \
     || fail "$1 did not take the ship lock"
@@ -290,7 +291,7 @@ case_second_ship_waits() {
   open_gate build.1
   succeeded 1
   succeeded 2
-  assert_has "$tmp/out.2" "test already runs $(sha_of a)" "the second ship says there is nothing to do"
+  assert_has "$tmp/out.2" "test already runs $(built_sha_of a)" "the second ship says there is nothing to do"
   assert_eq "$(count build)" 1 "one build"
   assert_eq "$(count pre-reset)" 1 "one rehearsal reset"
   assert_eq "$(count deploy-pre)" 1 "one rehearsal deploy"
@@ -331,7 +332,7 @@ case_checkouts_serialize() {
 
 case_dirty_tree_is_not_called_shipped() {
   reset
-  sha_of a >"$tmp/running.$target_port"
+  built_sha_of a >"$tmp/running.$target_port"
   touch "$tmp/a/untracked"
   ci default "completed failure https://ci/red"
   SHIP_ID=1 ZK_SHIP_TARGET=test ZK_SHIP_SKIP_GUARDS=1 "$tmp/a/deploy/ship.sh" >"$tmp/out.1" 2>&1 \

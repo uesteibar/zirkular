@@ -1733,7 +1733,7 @@ impl ServerHandler for Zirkular {
             .enable_skills()
             .build();
         ServerConfig::new(capabilities)
-            .with_server_info(Implementation::new("zirkular", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("zirkular", crate::server::VERSION))
     }
 }
 

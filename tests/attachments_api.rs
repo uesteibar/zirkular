@@ -625,6 +625,8 @@ async fn a_url_is_fetched_without_credentials_and_within_limits() {
     for headers in seen.lock().unwrap().iter() {
         assert!(headers.get(header::COOKIE).is_none());
         assert!(headers.get(header::AUTHORIZATION).is_none());
+        let version = format!("Zirkular/source-{}", zirkular::server::BUILD_SHA);
+        assert_eq!(headers[header::USER_AGENT], version);
     }
 
     for (path, lesson) in [
