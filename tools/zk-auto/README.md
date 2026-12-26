@@ -59,6 +59,7 @@ A comment by someone else that mentions the agent, or replies to one of its comm
 
 By default every new session uses `--model` or the profile's own model. `--router CMD` lets a command of yours choose, for each new session, from the issue itself, for example from its `complexity` (`trivial`, `mid`, `deep`, or none).
 zk-auto runs `CMD` once, when a session starts, and never when it wakes a session that already exists: a session keeps the model it started with. A reopened issue gets a new session and is routed again.
+A model that is at its usage limit is the exception: the turn goes to a new session on the default model (see [Usage limit](#usage-limit)).
 `CMD` gets the issue as JSON on stdin: `key`, `title`, `description`, `project_key`, `project_name`, `labels`, `status`, `complexity` (`null` when unset).
 It prints a JSON object on stdout with any of `model`, `provider`, `reasoning` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), which go to the harness adapter. A key it leaves out falls back to `--model` or the profile's default.
 It has 10 seconds. If it times out, exits non-zero or prints something that is not that JSON, zk-auto logs why, starts the session with the defaults anyway, and the issue is not held back.
@@ -167,6 +168,7 @@ If the harness cannot run a project, answer `failed` with the reason.
 
 Input: `{"session": {"id": "abc", "title": "zirkular/ZIR-1", "started": 1766400000, "cwd": "/path"}, "title": "zirkular/ZIR-1"}`.
 Archive exactly that session, and answer `{"archived": true}`, or `false` if it was not possible now.
+zk-auto calls it for the session of a Done issue, and for a session that a new one replaces after a [usage limit](#usage-limit).
 
 ### `where`
 
@@ -265,6 +267,26 @@ if __name__ == "__main__":
 
 A model usage limit does not fail a turn.
 The adapter says so with the outcome `usage_limit`. A `failed` turn keeps the rule above: release the claim and comment.
+
+What zk-auto does next depends on the model of the session. A model is **routed** when `--router` or `--model` chose a model or a provider. A route with only `reasoning` does not choose a model.
+
+### On a routed model: fall back to the default
+
+- zk-auto runs the turn again at once, in a new session on the harness's default model, with no model, provider or reasoning. The profile is not held.
+- The limit counts against the provider of the route, else against its model. While this fallback lasts, a start or a wake that would use it goes to the default model, without a try on the limited model. Other providers run as before.
+- A session keeps its model, and a harness can refuse a new one on a resume. So zk-auto does not resume a session on the limited model: it archives it and starts a new one. The claim, the worktree and the comments stay.
+- The new session has no memory. Its prompt says that it replaces a session that stopped on a usage limit, whether it holds the claim, and that it must read the issue and look for existing work first. Then comes the prompt of the turn that stopped. With a claim it also has the facts and rules of the start prompt.
+- When `can_archive` is `false`, the newest session of a title wins. When it is `true` and `archive` answers `false` or fails, zk-auto starts no second session: the profile waits, as for the default model.
+- zk-auto comments once on each issue for each wait: ``Usage limit of `acme` reached (resets 14:00). zk-auto goes on with the default model, in a new session.`` With no reset time, the part in brackets is left out.
+- A fallback lasts until the reset time plus one minute, else 15, 30, 60, then 120 min. A new hit after it ended is the next step of that list. A turn on that model that starts after the last hit and ends well removes the entry.
+- A turn that only answers a mention runs again, also on a finished issue. A work turn does not run again when its issue is Done, Canceled or in Backlog, or no longer holds this session's claim. A paused issue runs it after it is resumed.
+- If the default model is at its limit too, the profile waits (below). While the profile waits, a turn on a routed model that hits its limit is saved and runs after the wait.
+- The turn is saved (`retry.json`) before the old session is archived, until the new session has a name. If zk-auto stops in between, the next pass runs it.
+- `fallback.json` in the state dir holds the fallbacks. `route.json` in the issue folder names the routed model of its session.
+- The log has a line when a fallback starts, when it is extended, when the model works again, and for each issue that goes to the default. `zk-auto status` shows `fallback: acme is at its usage limit until HH:MM (attempt N, hit on SLUG/KEY)`, and `default model: ...` under each retry, waiting issue, wake or mention that would not get its model.
+
+### On the default model: the profile waits
+
 - The issue keeps its claim. zk-auto comments once: `Usage limit reached (resets HH:MM). zk-auto keeps the claim and runs this turn again then.` With no reset time known: `... and tries again in 15 min.` A retry that hits the limit again posts nothing.
 - zk-auto adds one minute to a reset time it was given, so the first retry does not meet a provider whose reset lags. The comment shows the provider's time. With no reset time the wait is 15 min, then 30, 60, then 120 min each time.
 - The whole profile waits. Until the wait ends zk-auto starts nothing, wakes nothing and answers no mention, because those turns would hit the same limit. It still reads the feed (events pile up in each issue's `pending.json`), archives Done sessions and renews the claim of a waiting issue once it has less than half of its 24 h left (each renewal is an event on the issue), so a limit that lasts days never lets the claim lapse.
@@ -274,7 +296,7 @@ The adapter says so with the outcome `usage_limit`. A `failed` turn keeps the ru
 - `limit.json` in the state dir holds the wait (`until`, `reason`, `attempt`, `key`, who was told). It survives a watcher restart. It goes away once the retried turns ended without a new limit.
 - The log has one line when a wait starts, when it is extended and when it ends. `zk-auto status` shows `usage limit: waits until HH:MM (attempt N, hit on SLUG/KEY)` and the retries it would run, and changes nothing.
 
-State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `first-workspace`, `limit.json` during a usage limit, and in a folder `SLUG/KEY/` per issue `prompt.md`, `pending.json`, `retry.json`, `retry-prompt.md`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
+State is in `<home>/cache/zk-auto/`, where the adapter names the home: `feed.cursor`, `first-workspace`, `limit.json` during a usage limit, `fallback.json` for routed models that hit one, and in a folder `SLUG/KEY/` per issue `prompt.md`, `route.json`, `pending.json`, `retry.json`, `retry-prompt.md`, `zk-auto.log`, `harness.log` (what the adapter and the harness printed).
 To try another board without touching the profile: `--url`, `--token-var NAME`, `--state-dir DIR`, `--title-prefix PREFIX`.
 Other options: `--status` (repeatable), `--interval` (120 s), `--label`, `--model`, `--router`, `--harness-cmd`.
 Exit codes: 0 ok, 1 local or usage error, 3 token rejected, 4 other API error. The token is never printed or logged.
