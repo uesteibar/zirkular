@@ -504,7 +504,7 @@ fun IssueScreen(
                                 val out = commentBox.sending()
                                 val unused = out.held - out.owned.toSet()
                                 kept.sendingComments[commentOwner to key] = commentBox
-                                actions.comment(key, out.text.trim(), reply?.commentId, reply?.authorId, out.owned) { refused ->
+                                actions.comment(key, out.text.trim(), reply?.commentId, reply?.authorId, out.owned, out.send?.key) { refused ->
                                     if (refused == null) {
                                         actions.discardFiles(unused)
                                     } else if (commentBox.left) {

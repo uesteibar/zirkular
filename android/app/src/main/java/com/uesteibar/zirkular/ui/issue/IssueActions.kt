@@ -40,10 +40,11 @@ class IssueActions(
         replyTo: String?,
         replyToAuthor: String?,
         attachments: List<String> = emptyList(),
+        sendKey: String? = null,
         onResult: (WriteResult.Refused?) -> Unit,
     ) {
         scope.launch {
-            val r = writes.addComment(key, body, attachments, replyTo = replyTo, replyToAuthor = replyToAuthor)
+            val r = writes.addComment(key, body, attachments, replyTo = replyTo, replyToAuthor = replyToAuthor, sendKey = sendKey)
             onResult(r as? WriteResult.Refused)
         }
     }

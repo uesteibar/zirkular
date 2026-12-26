@@ -47,6 +47,10 @@ class SentDrafts(private val read: () -> String, private val write: (String) -> 
 
 internal fun newDraftId(): String = UUID.randomUUID().toString()
 
+/** The key a comment went out with, and what it then said: a repeat of the same is answered with the first (law 40). */
+@Serializable
+data class SentAs(val key: String, val of: List<String>)
+
 /** A comment being written or on its way: what is written to disk. */
 @Serializable
 data class SavedComment(
@@ -61,6 +65,8 @@ data class SavedComment(
     val also: List<String> = emptyList(),
     /** Those of [held] that the paperclip put on the comment: they go with it though the text does not name them. */
     val attached: List<String> = emptyList(),
+    /** What it went out as; on a draft, what a send that did not go went out as. */
+    val send: SentAs? = null,
 ) {
     /** The files that go with it: the attached ones, and the pictures its text still shows. */
     val owned: List<String>
@@ -68,6 +74,12 @@ data class SavedComment(
             val named = referencedFileIds(text)
             return held.filter { it in named || it in attached }
         }
+
+    /** The same content as the send that did not go keeps its key; anything else is another comment. */
+    internal fun sendAs(): SentAs {
+        val of = listOf(text.trim(), reply?.commentId.orEmpty()) + owned.sorted()
+        return send?.takeIf { it.of == of } ?: SentAs(newDraftId(), of)
+    }
 }
 
 /** A file the paperclip took that has not arrived yet. */
@@ -126,6 +138,9 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
 
     /** The ids of the failed comments that the bar holds. */
     private var carried = emptyList<String>()
+
+    /** What the failed comment that the bar holds went out as, until the bar is emptied. */
+    private var sentAs: SentAs? = null
 
     val sending: Boolean get() = going.isNotEmpty()
     /** What was taken off the draft since it was last sent. */
@@ -198,11 +213,13 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
     val hidden: Set<String> get() = held + going.flatMap { it.held }
 
     fun snapshot() =
-        SavedComment(id, editor.markdown, held.toList(), editor.uploaded.values.toList(), reply, also = carried, attached = attached)
+        SavedComment(id, editor.markdown, held.toList(), editor.uploaded.values.toList(), reply, also = carried, attached = attached, send = sentAs)
 
     /** Takes what the bar holds to send it, and leaves the bar empty. [sent] gets the result back. */
     fun sending(): SavedComment {
-        val out = snapshot().copy(order = ++sends)
+        val bar = snapshot()
+        val out = bar.copy(order = ++sends, send = bar.sendAs())
+        sentAs = null
         going += out
         back.clear()
         carried = emptyList()
@@ -225,6 +242,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
 
     /** What must not be lost; null when there is nothing. */
     private fun written(): String? {
+        if (editor.markdown.isBlank() && attached.isEmpty() && reply == null) sentAs = null
         val draft = snapshot()
         val nothing = going.isEmpty() && draft.text.isBlank() && draft.held.isEmpty() && draft.reply == null
         if (nothing) return null
@@ -245,6 +263,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
             attached = it.attached
             reply = it.reply
             carried = it.also
+            sentAs = it.send
         }
         back += was.back.filter { it.id !in receipts }
         sends = (was.going + was.back).maxOfOrNull { it.order } ?: 0
@@ -256,6 +275,7 @@ class CommentBox(scope: CoroutineScope, private val receipts: SentDrafts, privat
         held = held + failed.held
         attached = (failed.attached + attached).distinct()
         carried = carried + failed.also + failed.id
+        sentAs = sentAs ?: failed.send
     }
 
     /** A failed send goes back after those sent before it, and before everything else. */

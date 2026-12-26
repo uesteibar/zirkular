@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.CONNECTING_WRITE_REASON
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.WriteResult
+import com.uesteibar.zirkular.ui.editor.PickedFile
 import com.uesteibar.zirkular.ui.inbox.BlockValue
 import com.uesteibar.zirkular.ui.inbox.DecisionDraft
 import com.uesteibar.zirkular.ui.inbox.InboxUiState
@@ -11,6 +12,8 @@ import com.uesteibar.zirkular.ui.issue.ReplyTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -119,6 +122,74 @@ class DraftsTest {
     private fun CommentBox.send(text: String): SavedComment {
         editor.load(text)
         return sending()
+    }
+
+    /** Sends what the bar holds and loses it: it comes back. Returns the key it went out with. */
+    private fun CommentBox.lose(): String {
+        val out = sending()
+        sent(out, ok = false)
+        return out.send!!.key
+    }
+
+    @Test
+    fun `a failed comment is sent again with its key, also after a restart`() {
+        val first = filled().lose()
+        assertEquals(first, box().lose())
+    }
+
+    @Test
+    fun `changed text, files or reply make a failed comment a new one`() {
+        val box = filled()
+        var key = box.lose()
+        listOf(
+            { box.editor.load("Another thought") },
+            { box.attach(scope, { PickedFile(FILE.name, FILE.type, ByteArray(3)) }, { WriteResult.Ok(FILE, emptyList()) }, {}) },
+            { box.detach(FILE.id) },
+            { box.reply = null },
+        ).forEach { change ->
+            change()
+            val next = box.lose()
+            assertNotEquals(key, next)
+            key = next
+        }
+    }
+
+    @Test
+    fun `a bar that was emptied forgets the key`() {
+        val box = box()
+        box.editor.load(TEXT)
+        val first = box.lose()
+        box.editor.load("")
+        box.keep()
+        box.editor.load(TEXT)
+        assertNotEquals(first, box.lose())
+    }
+
+    @Test
+    fun `the same words after a comment that went are another comment`() {
+        val box = box()
+        box.editor.load("ok")
+        val first = box.lose()
+        val out = box.sending()
+        assertEquals(first, out.send?.key)
+        box.sent(out, ok = true)
+        box.editor.load("ok")
+        assertNotEquals(first, box.sending().send?.key)
+    }
+
+    @Test
+    fun `a comment on its way when the app died comes back with its key`() {
+        val first = filled().sending().send!!.key
+        assertEquals(first, box().sending().send?.key)
+    }
+
+    @Test
+    fun `a draft stored before comments had keys still loads`() {
+        DraftStore(disk).slot(ReplicaKey("https://zk.test", "ada", "acme"), "ACME-1")
+            .write("""{"going":[],"draft":{"id":"old","text":"ok"}}""")
+        val box = box()
+        assertEquals("ok", box.editor.markdown)
+        assertNotNull(box.sending().send)
     }
 
     @Test

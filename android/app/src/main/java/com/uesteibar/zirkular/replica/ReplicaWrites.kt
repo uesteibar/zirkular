@@ -381,13 +381,17 @@ class ReplicaWrites private constructor(
         }
     }
 
-    /** Adds a comment optimistically (`Comment.local == true` until confirmed by the stream). */
+    /**
+     * Adds a comment optimistically (`Comment.local == true` until confirmed by the stream). [sendKey]: the same one
+     * with the same content posts one comment, however often it is sent.
+     */
     suspend fun addComment(
         key: String,
         body: String,
         attachments: List<String> = emptyList(),
         replyTo: String? = null,
         replyToAuthor: String? = null,
+        sendKey: String? = null,
     ): WriteResult<Unit> {
         val localId = "local-${localIds.incrementAndGet()}"
         val payload = buildJsonObject {
@@ -400,7 +404,7 @@ class ReplicaWrites private constructor(
         }
         val local = listOf(localEvent(actorId(), Kind.COMMENT_CREATED, key, payload, store.now()))
         return commit(local) { creds ->
-            val written = api.comment(creds, key, body, attachments, replyTo)
+            val written = api.comment(creds, key, body, attachments, replyTo, sendKey)
             WrittenOutcome(Unit, written.events)
         }
     }

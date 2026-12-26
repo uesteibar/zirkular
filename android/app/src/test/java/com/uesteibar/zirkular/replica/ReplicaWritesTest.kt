@@ -265,6 +265,53 @@ class ReplicaWritesTest {
         assertEquals("c_1", confirmedComments[0].id)
     }
 
+    private val posted = LogEvent(
+        seq = 11,
+        at = 2000,
+        actor = ada.id,
+        kind = Kind.COMMENT_CREATED,
+        issueKey = "ZIR-1",
+        payload = buildJsonObject { put("id", "c_1"); put("body", "Ship it") },
+    )
+
+    /** A send that repeats one the server took is answered with that comment's event again. */
+    private fun answerWithPosted() = server.enqueue(
+        MockResponse.Builder().code(201).body("""{"events":[${ZkJson.encodeToString(LogEvent.serializer(), posted)}]}""").build(),
+    )
+
+    @Test
+    fun `a repeated send shows once when the stream brought the comment first`() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+        events.send(StreamItem.Events(listOf(posted)))
+        runCurrent()
+        answerWithPosted()
+
+        ReplicaWrites(store, ZirkularApi(OkHttpClient())).addComment("ZIR-1", "Ship it", sendKey = "k1")
+        runCurrent()
+
+        assertEquals(listOf("c_1"), store.state.value.view.comments["ZIR-1"]?.map { it.id })
+    }
+
+    @Test
+    fun `a repeated send shows once when the stream brings the comment after the answer`() = runTest {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+        answerWithPosted()
+
+        ReplicaWrites(store, ZirkularApi(OkHttpClient())).addComment("ZIR-1", "Ship it", sendKey = "k1")
+        runCurrent()
+        assertEquals(1, store.state.value.view.comments["ZIR-1"]?.size)
+        events.send(StreamItem.Events(listOf(posted)))
+        runCurrent()
+
+        assertEquals(listOf("c_1"), store.state.value.view.comments["ZIR-1"]?.map { it.id })
+    }
+
     @Test
     fun issueUpdateAfterAnotherShowsAtOnceAndIsSentOnlyOnceThatOneLands() = runTest {
         val events = Channel<StreamItem>(Channel.UNLIMITED)
