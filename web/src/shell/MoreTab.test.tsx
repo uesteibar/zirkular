@@ -11,6 +11,7 @@ import { useUi } from '../ui/state'
 import { useAppWindow } from './appWindow'
 import { MoreTab, openMore } from './MoreTab'
 import { useWaiting } from './waiting'
+import { useUpdate } from './useUpdate'
 import { useWorkspaces } from './workspaces'
 
 const workspace = (id: string, slug: string): Workspace => ({ id, slug, name: slug, role: 'owner', owners: [] })
@@ -37,6 +38,8 @@ afterEach(() => {
   closeMenu()
   useMenu.setState({ lastClosed: null })
   useWaiting.setState({ rows: [] })
+  useUpdate.setState({ notice: null, open: null })
+  Object.assign(useUpdate.getInitialState(), { notice: null })
   useAppWindow.setState({ os: null })
   useReplica.setState({ base: EMPTY_REPLICA, view: EMPTY_REPLICA, caughtUp: false })
   Object.assign(useReplica.getInitialState(), { base: EMPTY_REPLICA, view: EMPTY_REPLICA, caughtUp: false })
@@ -69,6 +72,42 @@ describe('the More tab of a phone', () => {
   it('has one dot for both, and its name says both', () => {
     newPerson()
     expect(tab([row('lab', 3)])).toEqual({ dot: true, name: 'More, Get started, new in another workspace' })
+  })
+})
+
+const release = { current: '0.2.0', newest: '0.3.0', notes: null, command: 'zirkular update' }
+
+describe('a newer release on a phone', () => {
+  const tab = () => {
+    Object.assign(useUpdate.getInitialState(), { notice: release })
+    Object.assign(useWaiting.getInitialState(), { rows: [] })
+    const html = renderToStaticMarkup(<MoreTab on={false} />)
+    return { dot: html.includes('ws-dot'), name: /aria-label="([^"]*)"/.exec(html)?.[1] }
+  }
+  const labels = () => {
+    useUpdate.setState({ notice: release })
+    useWorkspaces.setState({ list: [home], open: home.id })
+    openMore(anchor)
+    return filterItems(useMenu.getState().menu!, '').flatMap((x) => [...(x.divided ? ['—'] : []), x.label])
+  }
+
+  it('puts the dot on the More tab, whose name says new version', () => {
+    expect(tab()).toEqual({ dot: true, name: 'More, new version' })
+  })
+
+  it('is first in the menu, and opens the card', () => {
+    expect(labels().slice(0, 2)).toEqual(['Update to 0.3.0', '—'])
+    useMenu.getState().menu!.onPick('update')
+    expect(useUpdate.getState().open).toBe(anchor)
+  })
+
+  it('comes after Get started when both show', () => {
+    newPerson()
+    const all = labels()
+    const at = all.indexOf('Update to 0.3.0')
+    expect(all[at - 1]).toBe('—')
+    expect(at).toBeGreaterThan(1)
+    expect(all[at + 1]).toBe('—')
   })
 })
 

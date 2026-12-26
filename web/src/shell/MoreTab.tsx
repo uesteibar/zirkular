@@ -6,6 +6,7 @@ import { GET_STARTED, pickStepItem, stepItems } from './GetStarted'
 import { goTo } from './navigator'
 import { path } from './routes'
 import { getStartedNow, useGetStarted } from './useGetStarted'
+import { openUpdate, updateLabel, updateNow, useShownUpdate } from './useUpdate'
 import { useElsewhere, useWaiting } from './waiting'
 import { createWorkspaceItem, membersItem, pickWorkspaceItem, settingsItem, workspaceRows } from './WorkspaceSwitcher'
 import { useWorkspaces, workspaceNow } from './workspaces'
@@ -13,6 +14,8 @@ import { useWorkspaces, workspaceNow } from './workspaces'
 const TITLE = 'More'
 /** What the tab's name adds for what its dot stands for. */
 const NEWS = 'new in another workspace'
+const RELEASE = 'new version'
+const UPDATE = 'update'
 const PROFILE = 'profile'
 const CHANGE_SERVER = 'change-server'
 
@@ -25,9 +28,14 @@ function items(): MenuItem[] {
     ...(here ? [settingsItem(`${here.name} settings`)] : []),
     createWorkspaceItem(),
   ]
-  if (steps) places[0] = { ...places[0], divided: true }
+  const release = updateNow()
+  const update: MenuItem[] = release
+    ? [{ id: UPDATE, label: updateLabel(release), lead: <Icon name="circle-arrow-up" size="sm" />, divided: !!steps }]
+    : []
+  if (steps || release) places[0] = { ...places[0], divided: true }
   return [
     ...(steps ? stepItems(steps) : []),
+    ...update,
     ...places,
     { ...membersItem(), divided: true },
     { id: PROFILE, label: 'Profile', lead: <Icon name="user-round" size="sm" /> },
@@ -49,7 +57,8 @@ export function openMore(anchor: Element) {
     startOnSelected: true,
     onPick: (id) => {
       if (pickStepItem(id)) return
-      if (id === PROFILE) goTo(path.member(useSession.getState().member!.id))
+      if (id === UPDATE) openUpdate(anchor)
+      else if (id === PROFILE) goTo(path.member(useSession.getState().member!.id))
       else if (id === CHANGE_SERVER) changeServer()
       else pickWorkspaceItem(id)
     },
@@ -57,17 +66,18 @@ export function openMore(anchor: Element) {
 }
 
 /**
- * The last tab of a phone. Closed, its dot says that another workspace has something new or that a step of Get started is
- * open; its menu says which.
+ * The last tab of a phone. Closed, its dot says that another workspace has something new, that a step of Get started is
+ * open or that a newer release is out; its menu says which.
  */
 export function MoreTab({ on }: { on: boolean }) {
   const news = useElsewhere().length > 0
   const starting = !!useGetStarted()
-  const name = [TITLE, ...(starting ? [GET_STARTED] : []), ...(news ? [NEWS] : [])].join(', ')
+  const release = !!useShownUpdate()
+  const name = [TITLE, ...(starting ? [GET_STARTED] : []), ...(release ? [RELEASE] : []), ...(news ? [NEWS] : [])].join(', ')
   return (
     <button className={'tab' + (on ? ' on' : '')} aria-haspopup="menu" aria-label={name} onClick={(e) => openMore(e.currentTarget)}>
       <Icon name="ellipsis" />
-      {(news || starting) && <i className="ws-dot" />}
+      {(news || starting || release) && <i className="ws-dot" />}
       <span>{TITLE}</span>
     </button>
   )
