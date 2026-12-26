@@ -45,12 +45,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -73,8 +69,10 @@ import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.replica.Project
 import com.uesteibar.zirkular.replica.Replica
+import com.uesteibar.zirkular.ui.components.UndoKey
 import com.uesteibar.zirkular.ui.components.ZkProjectIcon
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.undoKey
 import com.uesteibar.zirkular.ui.files.FileMedia
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.markdown.Checkbox
@@ -123,14 +121,19 @@ fun RichEditor(
 }
 
 /**
- * Undo and redo of a pasted table, heard before the keyboard: it would put the old words into the field that has the
- * caret now. When the paste is not next in line, the key goes on to it.
+ * While a field of the editor has the caret its undo keys are the editor's, with something to undo or not: the
+ * keyboard would answer them from its own memory, which holds the words of other fields.
  */
-private fun undoKey(editor: EditorState, event: KeyEvent): Boolean = when {
-    event.type != KeyEventType.KeyDown || !event.isCtrlPressed -> false
-    event.key == Key.Y || (event.key == Key.Z && event.isShiftPressed) -> editor.redoPaste()
-    event.key == Key.Z -> editor.undoPaste()
-    else -> false
+private fun undoKey(editor: EditorState, event: KeyEvent): Boolean {
+    val asked = event.undoKey ?: return false
+    if (editor.focusedId == null) return false
+    if (event.type == KeyEventType.KeyDown) {
+        when (asked) {
+            UndoKey.Undo -> editor.undo()
+            UndoKey.Redo -> editor.redo()
+        }
+    }
+    return true
 }
 
 @Composable

@@ -1,6 +1,9 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.uesteibar.zirkular.ui.editor
 
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.UndoState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -188,7 +191,12 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
             val cell = doc.cellAt(id)
             val i = indexOf(id)
             if (cell != null) TableOps.below(doc, cell)?.let { apply(it) }
-            if (i >= 0) apply(EditorOps.enter(doc, i, caret))
+            if (i >= 0) {
+                val edit = EditorOps.enter(doc, i, caret)
+                // A new line in a block of code is typing in that one field.
+                val line = doc.blocks[i].kind == BlockKind.Code && edit.doc.blocks.size == doc.blocks.size
+                apply(edit, typed = if (line) id to TextRange(edit.caret) else null)
+            }
         }
     }
 
@@ -222,6 +230,23 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
 
     /** Puts back what [undoPaste] took out, if nothing was done to the text since. */
     fun redoPaste(): Boolean = paste?.takeIf { it.undone }?.let { swap(it, it.before, it.after) } ?: false
+
+    /** Ctrl+Z: the pasted table first, else what was done in the field with the caret. */
+    fun undo() {
+        if (!undoPaste()) inField { it.undo() }
+    }
+
+    /** Ctrl+Shift+Z and Ctrl+Y. Undone typing comes back before an undone paste: it was undone after it. */
+    fun redo() {
+        val typing = fields[focusedId]?.undoState?.canRedo == true
+        if (typing || !redoPaste()) inField { it.redo() }
+    }
+
+    private fun inField(change: (UndoState) -> Unit) {
+        val id = focusedId ?: return
+        change(fields[id]?.undoState ?: return)
+        fieldChanged(id)
+    }
 
     private fun swap(of: Paste, from: Edit, to: Edit): Boolean {
         focusedId?.let(::fieldChanged)
@@ -320,15 +345,15 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
 
     private fun setText(b: EditorBlock, text: String, caret: Int, caretEnd: Int = caret) {
         doc = doc.withText(b.id, text)
-        syncFields()
+        syncFields(typed = b.id to TextRange(caret, caretEnd))
         fields[b.id]?.edit { selection = TextRange(LEAD.length + caret, LEAD.length + caretEnd) }
         focusRequest = FocusRequest(b.id, caret, ++nonce)
         commit()
     }
 
-    private fun apply(edit: Edit) {
+    private fun apply(edit: Edit, typed: Pair<Long, TextRange>? = null) {
         doc = shown(edit.doc)
-        syncFields()
+        syncFields(typed)
         val target = doc.blocks[edit.focus.coerceIn(0, doc.blocks.lastIndex)]
         focusRequest = FocusRequest(edit.cell ?: target.id, edit.caret, ++nonce)
         trigger = null
@@ -365,17 +390,25 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
         if (focusRequest == request) focusRequest = null
     }
 
-    /** The fields hold what the blocks hold; fields of blocks that are gone are dropped. */
-    private fun syncFields() {
+    /**
+     * The fields hold what the blocks hold; fields of blocks that are gone are dropped. A field the document rewrote
+     * forgets what was done in it, or undoing that would bring back words which may be in another block by now.
+     * [typed] names the field whose new text is its own typing, and where that leaves its caret: that can be undone.
+     */
+    private fun syncFields(typed: Pair<Long, TextRange>? = null) {
         val all = doc.blocks.flatMap { b -> b.table?.cells ?: listOf(b) }
         fields.keys.retainAll(all.map { it.id }.toSet())
         all.forEach { b ->
             val state = fields[b.id] ?: return@forEach
             if (state.text.toString().removePrefix(LEAD) != b.text) {
+                val own = typed?.takeIf { it.first == b.id }?.second
                 state.edit {
                     replace(0, length, LEAD + b.text)
-                    selection = TextRange(LEAD.length + b.text.length)
+                    // Redo puts the caret where this edit leaves it.
+                    selection = own?.let { TextRange(LEAD.length + it.start, LEAD.length + it.end) }
+                        ?: TextRange(LEAD.length + b.text.length)
                 }
+                if (own == null) state.undoState.clearHistory()
             }
         }
     }
