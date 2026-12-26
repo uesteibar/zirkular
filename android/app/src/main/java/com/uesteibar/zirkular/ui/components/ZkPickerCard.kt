@@ -44,12 +44,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -135,29 +140,90 @@ fun ZkPickerCard(
                     .zkFloating(RoundedCornerShape(ZkDimens.cardRadius), lift = 1f, color = c.sheet)
                     .clickable(remember { MutableInteractionSource() }, null) {},
             ) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ZkText(title, Modifier.weight(1f), style = Zk.type.heading)
-                    ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
-                }
-                if (searchable) {
-                    ZkSearchField(
-                        query,
-                        onQueryChange,
-                        Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                        searchPlaceholder,
-                        focus,
-                        keyboardOptions = keyboardOptions,
-                        onSubmit = onSubmit,
-                    )
-                } else {
-                    Spacer(Modifier.height(8.dp))
-                }
-                LazyColumn(
-                    Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = 8.dp).then(listModifier),
-                    state = listState,
-                    content = content,
+                val beside = searchable && isRoomShort() && LocalConfiguration.current.screenWidthDp >= SIDE_BY_SIDE_WIDTH
+                PickerParts(
+                    beside,
+                    title = {
+                        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ZkText(title, Modifier.weight(1f), style = Zk.type.heading)
+                            ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled)
+                        }
+                    },
+                    close = { ZkIconButton(ZkIcons.X, "Close", onDismiss, look = ZkButtonLook.Filled) },
+                    search = {
+                        if (searchable) {
+                            ZkSearchField(
+                                query,
+                                onQueryChange,
+                                Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                searchPlaceholder,
+                                focus,
+                                keyboardOptions = keyboardOptions,
+                                onSubmit = onSubmit,
+                            )
+                        } else {
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    },
+                    list = {
+                        LazyColumn(
+                            Modifier.fillMaxWidth().padding(bottom = if (beside) 0.dp else 8.dp).then(listModifier),
+                            state = listState,
+                            content = content,
+                        )
+                    },
+                    footer = { Column { footer?.invoke(this) } },
                 )
-                footer?.invoke(this)
+            }
+        }
+    }
+}
+
+/** Narrower than this, the field and the choices do not fit next to each other. */
+private const val SIDE_BY_SIDE_WIDTH = 480
+
+/** The share of a card that the search field takes when the choices are next to it. */
+private const val SIDE_FRACTION = 0.4f
+
+/**
+ * The parts of a picker, one under the other. With [beside], the search field and close button go to the left of
+ * the choices and the title is left out, so rows still show in what little height there is. The parts are only
+ * placed differently: the field stays the same one, and its keyboard stays up.
+ */
+@Composable
+private fun PickerParts(
+    beside: Boolean,
+    title: @Composable () -> Unit,
+    close: @Composable () -> Unit,
+    search: @Composable () -> Unit,
+    list: @Composable () -> Unit,
+    footer: @Composable () -> Unit,
+) {
+    Layout(listOf(title, close, search, list, footer)) { (titles, closes, searches, lists, footers), constraints ->
+        val width = constraints.maxWidth
+        var room = constraints.maxHeight
+        fun Measurable.within(across: Int, down: Int = room) = measure(Constraints(maxWidth = across, maxHeight = down))
+        if (beside) {
+            val side = (width * SIDE_FRACTION).toInt()
+            val x = closes.first().within(side)
+            val field = searches.first().within(side - x.width)
+            val under = footers.first().within(side, room - field.height)
+            val rows = lists.first().within(width - side)
+            layout(width, constraints.constrainHeight(maxOf(field.height + under.height, rows.height))) {
+                field.place(0, 0)
+                x.place(side - x.width, (field.height - x.height) / 2)
+                under.place(0, field.height)
+                rows.place(side, 0)
+            }
+        } else {
+            val parts = listOf(titles, searches, footers).map { part -> part.first().within(width).also { room -= it.height } }
+            val (head, field, under) = parts
+            val rows = lists.first().within(width)
+            layout(width, constraints.constrainHeight(parts.sumOf { it.height } + rows.height)) {
+                head.place(0, 0)
+                field.place(0, head.height)
+                rows.place(0, head.height + field.height)
+                under.place(0, head.height + field.height + rows.height)
             }
         }
     }

@@ -1,6 +1,5 @@
 package com.uesteibar.zirkular.ui.projects
 
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
@@ -24,14 +23,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import com.uesteibar.zirkular.ui.components.ZkSheetHeader
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkTextField
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.components.isRoomShort
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -127,20 +130,23 @@ fun NewProjectSheet(
                 action = { ZkSendButton(onClick = ::submit, enabled = ready, label = "Create project") },
             )
         },
-        footer = {
-            ZkButton(
-                label = "Create project",
-                onClick = ::submit,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = ready,
-                busy = busy,
-            )
+        // It repeats the header's button, so a short screen does without it.
+        footer = if (isRoomShort()) null else {
+            {
+                ZkButton(
+                    label = "Create project",
+                    onClick = ::submit,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = ready,
+                    busy = busy,
+                )
+            }
         },
     ) {
         LaunchedEffect(visible) {
             if (visible) runCatching { nameFocus.requestFocus() }.getOrNull()
         }
-        ZkSheetBody {
+        ZkSheetBody(Modifier.verticalScroll(rememberScrollState())) {
             ZkWriteDisabledNote(writeRefusedReason, Modifier.padding(bottom = 12.dp))
             ZkTextField(
                 value = name,
@@ -241,20 +247,23 @@ fun NewEpicSheet(
                 action = { ZkSendButton(onClick = ::submit, enabled = ready, label = "Create epic") },
             )
         },
-        footer = {
-            ZkButton(
-                label = "Create epic",
-                onClick = ::submit,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = ready,
-                busy = busy,
-            )
+        // It repeats the header's button, so a short screen does without it.
+        footer = if (isRoomShort()) null else {
+            {
+                ZkButton(
+                    label = "Create epic",
+                    onClick = ::submit,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = ready,
+                    busy = busy,
+                )
+            }
         },
     ) {
         LaunchedEffect(visible, projectId) {
             if (visible && projectId != null) runCatching { nameFocus.requestFocus() }.getOrNull()
         }
-        ZkSheetBody {
+        ZkSheetBody(Modifier.verticalScroll(rememberScrollState())) {
             if (project != null) {
                 ZkText(
                     text = "in ${project.name}",
