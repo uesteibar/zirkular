@@ -29,25 +29,18 @@ Show each screen that changed, on each app that changed.
 - **Web:** desktop (1440 px wide), and phone (390 px wide) when the phone layout changes too.
 - **Demo data only.** The repository is public: no real boards, names, tokens or addresses.
 
-Put the files in `target/pr/`, which git ignores.
-
-Web, with the demo team as data:
+The scratch kit makes them on demo data, in `target/pr/`, which git ignores:
 
 ```sh
-cargo build
-export ZIRKULAR_HOME="$PWD/target/pr/home"
-target/debug/zirkular init && target/debug/zirkular seed --demo   # prints the logins
-just dev                                                          # prints the URL
+just scratch shot ZIR-15 issue --before   # both widths, of your branch and of origin/main
+just scratch android up                   # an emulator with the app, signed in
+just scratch android link ZIR-15 && just scratch android shot issue
+just scratch down
 ```
 
-Open the URL in any browser you can drive, headless is fine, and sign in with a login the seed printed.
-The seed sets no due dates; add what your screen needs through the app or the REST API. For "before",
-`git worktree add --detach target/pr/main origin/main` gives you `main` to run beside your branch; remove it
-when you are done.
-
-Android: `just android-build`, `just android-emulator`, install the APK, then `just android-shot <name>`
-(saved in `android/captures/`). To record: `adb -s emulator-5580 shell screenrecord /sdcard/pr.mp4`,
-then `adb pull`. See `android/README.md` for how the app connects to a server.
+`just scratch` alone lists the rest: `--click`, `--as`, `--dark`, `android tap`. The seed sets no due dates;
+add what your screen needs through the app or the REST API. For a recording or a longer flow, write a script on
+the same parts: [tools/scratch/README.md](../../../tools/scratch/README.md).
 
 Look at every file before you attach it: it shows the change, and nothing private.
 
