@@ -169,7 +169,7 @@ fun Relations(issue: Issue, ctx: IssueContext, onAdd: () -> Unit, onRemove: (Iss
     groups.forEach { (label, keys, link) ->
         ZkText(label, Modifier.padding(horizontal = ZkDimens.page, vertical = 2.dp), style = Zk.type.caption, color = Zk.colors.t4)
         keys.forEach { other ->
-            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 IssueLine(other, ctx, Modifier.weight(1f), end = 8.dp)
                 if (ctx.canWrite) {
                     ZkIconButton(ZkIcons.X, "Remove $other", { onRemove(link(other)) }, look = ZkButtonLook.Plain, size = 44.dp, iconSize = 18.dp)
