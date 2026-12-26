@@ -41,8 +41,13 @@ and wakes, mention answers and a start wait until it no longer does.
 
 Usage limit: when the adapter says a turn stopped on the model provider's rate or usage limit
 (outcome `usage_limit`), zk-auto does not fail the turn.
-The issue keeps its claim, zk-auto comments once, saves the prompt of the turn, and the whole profile
-waits: no start, wake or mention answer until the limit resets (the time the harness gives plus a minute,
+On a routed model (--router or --model) zk-auto runs the turn again at once, in a new session on the
+harness's default model. Until the limit of that provider (else model) ends, new sessions and the turns
+of sessions on it use the default too; a session on it is archived and replaced, because it keeps its
+model. The issue gets one comment. State: fallback.json in the state dir holds these fallbacks,
+route.json in the issue folder says which routed model a session runs on.
+On the default model, the issue keeps its claim, zk-auto comments once, saves the prompt of the turn,
+and the whole profile waits: no start, wake or mention answer until the limit resets (the time the harness gives plus a minute,
 else 15, 30, 60, then every 120 minutes). Events still pile up in each issue's pending.json, claims are
 renewed once they are half way to expiring, and Done sessions are still archived. Then the turn runs
 again, first, with the events that came in.
@@ -60,7 +65,8 @@ Router: `--router CMD` picks the model and effort of each NEW session. It is run
 session starts (never on a wake), with the issue as JSON on stdin (key, title, description,
 project_key, project_name, labels, status, complexity) and must print a JSON object on stdout with any
 of model, provider, reasoning. A missing key means the --model option or the profile's default. A slow
-(10 s), failing or unreadable router is logged and the session starts with the defaults. `status`
+(10 s), failing or unreadable router is logged and the session starts with the defaults. A model at
+its usage limit is left out (see Usage limit). `status`
 runs it too, so it must have no side effects. The default of --router is $ZK_AUTO_ROUTER; `install
 --router` writes it for that profile only, as a systemd drop-in.
 
@@ -117,11 +123,14 @@ ENDED, ASKING, USAGE_LIMIT, FAILED = OUTCOMES = ("ended", "asking", "usage_limit
 HARNESS_LOG = "harness.log"  # in an issue folder: what the adapter printed during its turns
 SERVICE_CMD_TIMEOUT = 60
 ROUTER_TIMEOUT = 10
+ROUTE_FIELDS = ("model", "provider", "reasoning")
 ROUTER_REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 LIMIT_FILE, LIMIT_LOCK = "limit.json", "limit.lock"  # in the state dir: the wait of the whole profile
 RETRY_FILE, RETRY_PROMPT = "retry.json", "retry-prompt.md"  # in an issue folder: the turn that hit the limit
 LIMIT_BACKOFF = (15 * 60, 30 * 60, 60 * 60, 120 * 60)  # seconds, when the harness gives no reset time; the last repeats
 LIMIT_MARGIN = 60  # seconds added to a reset time the harness gave: the provider may lag by a few
+ROUTE_FILE = "route.json"  # in an issue folder: the model or provider its newest session started with
+FALLBACK_FILE, FALLBACK_LOCK = "fallback.json", "fallback.lock"  # in the state dir: routed models at their limit
 RETRY_DROP_STATUSES = ("done", "canceled", "backlog")
 FIRST_WORKSPACE_FILE = "first-workspace"  # in the state dir: whose old `KEY` names are (first_workspace)
 WORKSPACE_SLUG = r"[a-z0-9-]+"
@@ -178,6 +187,26 @@ RETRY_NEWS = """
 zk-auto runs this turn again: it stopped on a usage limit. Since then, on {key}:
 
 {digest}
+"""
+
+# The prompt of a session that takes over from one on a model at its usage limit: it has no memory.
+REPLACEMENT_HEAD = "zk-auto started this session in place of an earlier one on Zirkular issue {key}"
+REPLACEMENT_PROMPT = REPLACEMENT_HEAD + """: that one stopped on a usage limit of its model, `{limited}`. This session runs on the default model and has no memory of the earlier one.
+
+{claim}
+
+Before you do anything else, read the Zirkular skill (the MCP resource `skill://zirkular/SKILL.md`, or `{board}/skill.md` if you cannot read resources), then {key}, its comments and its requests. Then look for work that the earlier session left: folders, worktrees, branches and open pull requests. Continue that work; do not start it again. Background work that the earlier session started is not yours: you get no notification when it ends, so look at its result yourself.
+"""
+CLAIM_HELD = "The claim on {key} is yours: session `{session}`, label `{label}`. Use that session id to renew or release it."
+CLAIM_NOT_HELD = ("You hold no claim on {key}. Claim it only if you take on work here: session `{session}`, "
+                  "label `{label}`, TTL 24 h.")
+START_FACTS = """
+These are the instructions zk-auto gives when work on an issue starts. Where they say that the issue was not claimed before, that was then.
+
+"""
+STOPPED_TURN = """
+The turn that stopped, as the earlier session got it:
+
 """
 
 # Event kinds that wake an idle session (same set as zk-wait, filtered per issue).
@@ -720,12 +749,17 @@ def render_news(args, board, template, issue, lines):
         session=issue.session, label=args.label))
 
 
+def save_prompt(run_dir, prompt, tag=""):
+    """prompt.md, what the turn is sent, and a copy that stays."""
+    (run_dir / "prompt.md").write_text(prompt)
+    (run_dir / f"prompt-{time.strftime('%Y%m%d-%H%M%S')}{tag}.md").write_text(prompt)
+
+
 def spawn(args, issue, prompt):
     """Write the turn's prompt, then run the harness for ``issue`` in a detached ``_run``."""
     run_dir = args.state_dir / issue.name
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "prompt.md").write_text(prompt)
-    (run_dir / f"prompt-{time.strftime('%Y%m%d-%H%M%S')}.md").write_text(prompt)
+    save_prompt(run_dir, prompt)
     with open(run_dir / "zk-auto.log", "ab") as out:
         child = subprocess.Popen(
             [sys.executable, os.path.abspath(__file__), *passthrough(args), "--session-name", issue.name,
@@ -775,7 +809,7 @@ def route_issue(args, issue, project_name):
     if not isinstance(answer, dict):
         return {}, "router did not print a JSON object"
     route = {}
-    for name in ("model", "provider", "reasoning"):
+    for name in ROUTE_FIELDS:
         value = answer.get(name)
         if value is None:
             continue
@@ -928,7 +962,7 @@ def passthrough(args):
            "--state-dir", str(args.state_dir), "--token-var", args.token_var]
     for flag, value in (("--url", args.url), ("--model", args.model), ("--project", args.project),
                         ("--title-prefix", args.title_prefix), ("--router", args.router),
-                        ("--harness-cmd", args.harness_cmd)):
+                        ("--harness-cmd", args.harness_cmd), ("--prompt-file", args.prompt_file)):
         if value:
             out += [flag, value]
     return out
@@ -964,27 +998,33 @@ def read_limit(args):
     return limit if isinstance(limit, dict) and isinstance(limit.get("until"), (int, float)) else None
 
 
+def next_wait(old, resets_at, now):
+    """The (end, attempt) of a wait after a hit of the usage limit at ``now``, ``old`` being the wait
+    recorded before it, or None.
+
+    A hit during a wait keeps its attempt number (a second turn that was already running); a hit after
+    it ended, from a retry, is the next attempt. The end is the reset time the harness gave, else a
+    backoff; a hit never shortens a wait."""
+    waiting = bool(old and old["until"] > now)
+    attempt = 1 if not old else int(old.get("attempt") or 1) + (0 if waiting else 1)
+    if resets_at and resets_at > now:
+        until = resets_at + LIMIT_MARGIN
+    elif waiting:
+        until = old["until"]
+    else:
+        until = now + LIMIT_BACKOFF[min(attempt, len(LIMIT_BACKOFF)) - 1]
+    return (max(until, old["until"]) if waiting else until), attempt
+
+
 def extend_limit(args, key, resets_at, reason, now):
     """Record that the turn of ``key`` hit the usage limit. Returns (limit, first, known): ``first``
     is True when ``key`` has not been told about this wait yet, ``known`` when the end is a reset
-    time the harness gave and not a backoff.
-
-    A hit during a wait keeps its attempt number (a second turn that was already running); a hit after
-    it ended, from a retry, is the next attempt. Two turns may hit at once: the file is locked."""
+    time the harness gave and not a backoff. Two turns may hit at once: the file is locked."""
     with open(args.state_dir / LIMIT_LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = read_limit(args)
-        waiting = bool(old and old["until"] > now)
-        attempt = 1 if not old else int(old.get("attempt") or 1) + (0 if waiting else 1)
+        until, attempt = next_wait(old, resets_at, now)
         known = bool(resets_at and resets_at > now)
-        if known:
-            until = resets_at + LIMIT_MARGIN
-        elif waiting:
-            until = old["until"]
-        else:
-            until = now + LIMIT_BACKOFF[min(attempt, len(LIMIT_BACKOFF)) - 1]
-        if waiting:
-            until = max(until, old["until"])
         told = list((old or {}).get("notified") or [])
         first = key not in told
         limit = {"until": until, "reason": reason, "attempt": attempt, "key": key, "notified": told + [key] * first}
@@ -996,18 +1036,120 @@ def extend_limit(args, key, resets_at, reason, now):
     return limit, first, known
 
 
-def hold_for_limit(args, board, issue, resets_at, reason, run_dir):
-    """A turn that hit the usage limit keeps its claim (if it holds one). Save its prompt to run
-    again, extend the wait of the profile, and say so once on the issue."""
-    now = time.time()
-    claimed = False
+def route_key(choice):
+    """What a usage limit of the model in ``choice`` is counted against: the provider, else the model.
+    None for the harness default (an effort alone does not choose a model)."""
+    return choice.get("provider") or choice.get("model")
+
+
+def read_fallbacks(args):
+    """fallback.json: {provider or model: its wait} for the routed models that hit a usage limit. A
+    wait that has ended stays until a turn on that model ends well: its next hit waits longer."""
+    found = read_json(args.state_dir / FALLBACK_FILE, {})
+    if not isinstance(found, dict):
+        return {}
+    return {key: entry for key, entry in found.items() if isinstance(entry, dict) and is_number(entry.get("until"))}
+
+
+def active_fallback(args, key, now):
+    """The wait of the routed model ``key`` while it lasts, else None."""
+    entry = read_fallbacks(args).get(key) if key else None
+    return entry if entry and entry["until"] > now else None
+
+
+def change_fallbacks(args, edit):
+    """Save what ``edit`` makes of fallback.json, under a lock: turns end at the same time."""
+    with open(args.state_dir / FALLBACK_LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        entries = read_fallbacks(args)
+        edit(entries)
+        write_json(args.state_dir / FALLBACK_FILE, entries)
+
+
+def record_fallback(args, ref, key, resets_at, reason, now):
+    """Record that the turn of ``ref`` hit the usage limit of the routed model ``key``."""
+    def edit(entries):
+        old = entries.get(key)
+        waiting = bool(old and old["until"] > now)
+        until, attempt = next_wait(old, resets_at, now)
+        known = (bool(resets_at and resets_at > now and until == resets_at + LIMIT_MARGIN)
+                 or bool(waiting and until == old["until"] and old.get("known")))
+        entries[key] = {"until": until, "known": known, "attempt": attempt, "reason": reason, "issue": ref,
+                        "hit": now, "told": list(old.get("told") or []) if waiting else []}
+        if not waiting:
+            log(f"{ref}: usage limit of {key} reached{f' ({reason})' if reason else ''}; new sessions use the "
+                f"default model until {clock(until, now)} (attempt {attempt})")
+        elif until != old["until"]:
+            log(f"{ref}: usage limit of {key} reached again; the fallback now ends {clock(until, now)} "
+                f"(attempt {attempt})")
+
+    change_fallbacks(args, edit)
+
+
+def clear_fallback(args, key, began):
+    """A turn on ``key`` that started at ``began`` ended well. It says nothing when it started before
+    the last hit."""
+    def edit(entries):
+        if key in entries and began >= entries[key].get("hit", 0):
+            del entries[key]
+            log(f"{key} works again: the fallback is over")
+
+    if key in read_fallbacks(args):
+        change_fallbacks(args, edit)
+
+
+def tell_fallback(args, board, issue, key):
+    """Say that ``issue`` goes to the default model: in the log each time, on the issue once per wait."""
+    now, told = time.time(), []
+    entry = read_fallbacks(args).get(key)
+    if not entry:  # a turn on this model just ended well: there is nothing left to say
+        return
+
+    def edit(entries):
+        names = entries.get(key, {}).setdefault("told", [])
+        if issue.ref not in names:
+            names.append(issue.ref)
+            told.append(issue.ref)
+
+    log(f"{issue.ref}: usage limit of {key} until {clock(entry['until'], now)}: a new session on the default model")
+    change_fallbacks(args, edit)
+    if not told:
+        return
+    when = f" (resets {clock(entry['until'] - LIMIT_MARGIN, now)})" if entry.get("known") else ""
     try:
-        claim = get_issue(board, issue).get("claim") or {}
-        claimed = bool(own_claim(args, issue.key, claim, board.me()["id"])) and not claim.get("stale")
+        board.call("POST", issue_path(issue, "/comments"), {"body": (
+            f"Usage limit of `{key}` reached{when}. zk-auto goes on with the default model, in a new session.")})
     except ApiError as e:
-        log(f"{issue.ref}: could not read the issue after the usage limit: {e}")
+        log(f"{issue.ref}: could not comment on the usage limit: {e}")
+
+
+def holds_claim(args, board, issue, claim):
+    """True when ``claim`` is this session's own and still live."""
+    return bool(own_claim(args, issue.key, claim, board.me()["id"])) and not claim.get("stale")
+
+
+def holds_claim_now(args, board, issue):
+    """``holds_claim`` of the claim the issue carries now; False when it cannot be read."""
+    try:
+        return holds_claim(args, board, issue, get_issue(board, issue).get("claim") or {})
+    except ApiError as e:
+        log(f"{issue.ref}: could not read the claim: {e}")
+        return False
+
+
+def save_turn(args, board, issue, run_dir):
+    """Keep the turn in prompt.md to run again (retry.json). Returns whether this session holds the claim."""
+    claimed = holds_claim_now(args, board, issue)
     shutil.copyfile(run_dir / "prompt.md", run_dir / RETRY_PROMPT)
     write_json(run_dir / RETRY_FILE, {"prompt": RETRY_PROMPT, "claimed": claimed, "workspace": issue.workspace})
+    return claimed
+
+
+def hold_for_limit(args, board, issue, resets_at, reason, run_dir):
+    """A turn that hit the usage limit of the default model keeps its claim (if it holds one). Save its
+    prompt to run again, extend the wait of the profile, and say so once on the issue."""
+    now = time.time()
+    claimed = save_turn(args, board, issue, run_dir)
     limit, first, known = extend_limit(args, issue.ref, resets_at, excerpt(reason, 120), now)
     if not first:
         return
@@ -1094,8 +1236,9 @@ def run_again(args, board, issue, lines):
     return True
 
 
-def turn_request(args, board, issue, resume, prompt):
-    """What the adapter gets for one turn. The model, provider and effort are for a new session only."""
+def turn_request(args, board, issue, resume, prompt, default_model=False):
+    """What the adapter gets for one turn. The model, provider and effort are for a new session only;
+    with ``default_model`` it gets none."""
     key = issue.key
     project = {"key": project_key(key), "name": project_key(key)}
     try:
@@ -1106,7 +1249,7 @@ def turn_request(args, board, issue, resume, prompt):
         log(f"{issue.ref}: could not read the project's name: {e}")
     request = {"key": key, "title": title(args, issue), "session": resume.id if resume else None,
                "project": project, "prompt": prompt}
-    if resume:
+    if resume or default_model:
         return request
     route, route_note = {}, None
     if args.router:
@@ -1120,6 +1263,143 @@ def turn_request(args, board, issue, resume, prompt):
     return {**request, **{name: value for name, value in choice.items() if value}}
 
 
+def replacement_prompt(args, board, issue, turn, limited):
+    """The prompt of the new session that runs ``turn`` in place of one on the model ``limited``. It
+    has no memory, so the prompt must stand alone."""
+    note = WORKSPACE_NOTE.format(key=issue.key, workspace=issue.workspace)
+    turn = turn.removeprefix(note)
+    if turn.startswith(REPLACEMENT_HEAD.format(key=issue.key)):  # saved by an earlier try
+        return with_workspace(board, issue, turn)
+    info = get_issue(board, issue)
+    claim = info.get("claim") or {}
+    held = holds_claim(args, board, issue, claim)
+    issue = issue._replace(session=claim["session"] if held
+                           else f"{args.claim_prefix}:{args.title_prefix}{issue.ref}")
+    claim_line = (CLAIM_HELD if held else CLAIM_NOT_HELD).format(key=issue.key, session=issue.session,
+                                                                 label=args.label)
+    text = REPLACEMENT_PROMPT.format(key=issue.key, limited=limited, claim=claim_line, board=board.url)
+    start = None
+    if held:  # the facts and rules the earlier session got when it started
+        place = (issue.workspace, project_key(issue.key))
+        start = render_prompt(args, board, issue, info, board.project_names().get(place, place[1]))
+        start = start.removeprefix(note)
+        text += START_FACTS
+    if start and not turn.startswith(start):
+        text += start + STOPPED_TURN
+    elif not start:
+        text += STOPPED_TURN
+    return with_workspace(board, issue, text + turn)
+
+
+def set_aside(args, harness, issue):
+    """Archive the session that holds the issue's title, so that the new one can take it. Returns why
+    that failed, or None. A harness that cannot archive needs nothing: the newest of a title wins."""
+    if not harness.can_archive:
+        return None
+    name = title(args, issue)
+    try:
+        session = harness.sessions(titles=[name]).get(name)
+        if session and not harness.archive(session):
+            return f"the harness did not archive the session {session.id}"
+    except HarnessError as e:
+        return f"cannot archive the session: {e}"
+    return None
+
+
+def run_turn(args, board, harness, issue, request, started=None):
+    """One turn of the harness. Returns its last record. ``started`` is called once a session is named."""
+    seen = {}
+
+    def on_session(sid, url):
+        if sid not in seen:
+            log(f"{issue.ref}: session {sid}")
+            if started:
+                started()
+        seen[sid] = url
+        link_claim(args, board, issue, sid, url)
+
+    code, record = harness.run(request, args.state_dir / issue.name / HARNESS_LOG, on_session)
+    log(f"{issue.ref}: the {harness.name} adapter exited {code}, outcome {record['outcome']}")
+    for sid, url in seen.items():
+        link_claim(args, board, issue, sid, url)  # a claim the session made itself has no link yet
+    return record
+
+
+def reset_time(record):
+    return record.get("resets_at") if is_number(record.get("resets_at")) else None
+
+
+def finish_turn(args, board, issue, record):
+    """Act on how the turn ended: hold on a usage limit, free the issue on a failure."""
+    run_dir = args.state_dir / issue.name
+    outcome = record["outcome"]
+    if outcome == USAGE_LIMIT:
+        hold_for_limit(args, board, issue, reset_time(record), record.get("reason"), run_dir)
+    elif outcome == FAILED:
+        why = excerpt(record.get("reason") or "the harness gave no reason", 200)
+        release_failed_claim(args, board, issue, why, run_dir / HARNESS_LOG)
+    return 0 if outcome in (ENDED, ASKING) else 1
+
+
+def run_replacement(args, board, harness, issue, limited):
+    """Run the turn of prompt.md in a new session on the default model, in place of the session on
+    ``limited``. The turn is saved (retry.json) until the new session is there, so that whatever stops
+    this run, a later pass runs it."""
+    run_dir = args.state_dir / issue.name
+    save_turn(args, board, issue, run_dir)
+    try:
+        prompt = replacement_prompt(args, board, issue, (run_dir / "prompt.md").read_text(), limited)
+        request = turn_request(args, board, issue, None, prompt, default_model=True)
+    except (ApiError, OSError) as e:
+        log(f"{issue.ref}: cannot prepare the new session; a later pass tries again: {e}")
+        return 1
+    (run_dir / RETRY_PROMPT).write_text(prompt)  # before the archive: after it there is nothing to resume
+    why = set_aside(args, harness, issue)
+    if why:  # a second session beside the first would take its title: wait, as for the default model
+        log(f"{issue.ref}: {why}; no second session, the profile waits")
+        entry = read_fallbacks(args).get(limited) or {}
+        resets_at = entry["until"] - LIMIT_MARGIN if entry.get("known") else None
+        hold_for_limit(args, board, issue, resets_at, entry.get("reason"), run_dir)
+        return 1
+    save_prompt(run_dir, prompt, "-fallback")
+    tell_fallback(args, board, issue, limited)
+
+    def started():
+        for name in (ROUTE_FILE, RETRY_FILE):
+            (run_dir / name).unlink(missing_ok=True)
+
+    log(f"{issue.ref}: new session on {harness.name}")
+    record = run_turn(args, board, harness, issue, request, started)
+    (run_dir / RETRY_FILE).unlink(missing_ok=True)
+    return finish_turn(args, board, issue, record)
+
+
+def fall_back(args, board, harness, issue, limited, record, worked):
+    """A turn hit the usage limit of the routed model ``limited``: run it again at once on the default.
+    ``worked``: it started with the claim on the issue."""
+    run_dir = args.state_dir / issue.name
+    record_fallback(args, issue.ref, limited, reset_time(record), excerpt(record.get("reason"), 120), time.time())
+    claimed = save_turn(args, board, issue, run_dir)
+    try:
+        state, why, claim = retry_state(args, board, issue, read_json(run_dir / RETRY_FILE, {}))
+    except ApiError as e:
+        log(f"{issue.ref}: cannot read the issue; a later pass runs the turn again: {e}")
+        return 1
+    # Work that lost its claim (Done ends it) is over. A question on a finished issue still gets an answer.
+    lost = worked and not holds_claim(args, board, issue, claim)
+    if lost or (claimed and state == "drop"):
+        (run_dir / RETRY_FILE).unlink(missing_ok=True)
+        log(f"{issue.ref}: not running the turn again after the usage limit: "
+            f"{why or 'this session no longer holds the claim'}")
+        return 1
+    limit = read_limit(args)
+    if state == "paused" or (limit and limit["until"] > time.time()):
+        log(f"{issue.ref}: the turn runs again once " + ("the issue is resumed" if state == "paused"
+                                                        else "the profile's wait is over"))
+        return 1
+    return run_replacement(args, board, harness, issue, limited)
+
+
 def run_one(args, board, harness):
     """Detached child: run the harness for one issue; on failure, free the issue and say why."""
     workspace, key = split_ref(args.ref)
@@ -1128,32 +1408,36 @@ def run_one(args, board, harness):
     run_dir = args.state_dir / issue.name
     try:
         resume = harness.sessions(titles=[title(args, issue)]).get(title(args, issue))
-        request = turn_request(args, board, issue, resume, (run_dir / "prompt.md").read_text())
+        # a session keeps the model it started with
+        routed = route_key(read_json(run_dir / ROUTE_FILE, {})) if resume else None
+        replace = bool(active_fallback(args, routed, time.time()))
+        request = None if replace else turn_request(args, board, issue, resume,
+                                                    (run_dir / "prompt.md").read_text())
     except (HarnessError, ApiError) as e:
         log(f"{issue.ref}: cannot prepare the session: {e}")
         release_failed_claim(args, board, issue, f"cannot prepare it: {e}"[:200], run_dir / "zk-auto.log")
         return 1
+    if replace:
+        log(f"{issue.ref}: session {resume.id} is on {routed}, which is at its usage limit: not resumed")
+        return run_replacement(args, board, harness, issue, routed)
+    if not resume:
+        routed = route_key(request)
+        if active_fallback(args, routed, time.time()):
+            request = {name: value for name, value in request.items() if name not in ROUTE_FIELDS}
+            tell_fallback(args, board, issue, routed)
+            routed = None
+        if routed:
+            write_json(run_dir / ROUTE_FILE, {n: request[n] for n in ("model", "provider") if n in request})
+        else:
+            (run_dir / ROUTE_FILE).unlink(missing_ok=True)
     log(f"{issue.ref}: {'resuming session ' + resume.id if resume else 'new session'} on {harness.name}")
-    seen = {}
-
-    def on_session(sid, url):
-        if sid not in seen:
-            log(f"{issue.ref}: session {sid}")
-        seen[sid] = url
-        link_claim(args, board, issue, sid, url)
-
-    code, record = harness.run(request, run_dir / HARNESS_LOG, on_session)
-    outcome = record["outcome"]
-    log(f"{issue.ref}: the {harness.name} adapter exited {code}, outcome {outcome}")
-    for sid, url in seen.items():
-        link_claim(args, board, issue, sid, url)  # a claim the session made itself has no link yet
-    if outcome == USAGE_LIMIT:
-        resets_at = record.get("resets_at") if is_number(record.get("resets_at")) else None
-        hold_for_limit(args, board, issue, resets_at, record.get("reason"), run_dir)
-    elif outcome == FAILED:
-        why = excerpt(record.get("reason") or "the harness gave no reason", 200)
-        release_failed_claim(args, board, issue, why, run_dir / HARNESS_LOG)
-    return 0 if outcome in (ENDED, ASKING) else 1
+    began, worked = time.time(), bool(routed) and holds_claim_now(args, board, issue)
+    record = run_turn(args, board, harness, issue, request)
+    if routed and record["outcome"] == USAGE_LIMIT:
+        return fall_back(args, board, harness, issue, routed, record, worked)
+    if routed and record["outcome"] in (ENDED, ASKING):
+        clear_fallback(args, routed, began)
+    return finish_turn(args, board, issue, record)
 
 
 def link_claim(args, board, issue, sid, url):
@@ -1212,6 +1496,15 @@ def one_pass(args, board, harness, dry=False):
     watch = {k for k in claimed if session_of(k) and session_of(k).background}
     busy = (live & set(claimed)) | watch            # a turn that only answers a mention takes no slot
 
+    def instead(ref, choice=None):
+        """`status` line when a turn of ``ref`` would not get the model it asks for, else None.
+        ``choice`` is the route of a session still to start."""
+        session = session_of(ref)
+        key = route_key(read_json(args.state_dir / issues[ref].name / ROUTE_FILE, {}) if session else choice or {})
+        if not active_fallback(args, key, now):
+            return None
+        return f"-> {'new session on the ' if session else ''}default model: {key} is at its usage limit"
+
     def asking(ref):
         """Its session waits on a person inside the harness, which may take any message as the answer."""
         session = session_of(ref)
@@ -1263,6 +1556,10 @@ def one_pass(args, board, harness, dry=False):
         if hold:
             print(f"usage limit: waits until {clock(limit['until'], now)} "
                   f"(attempt {limit.get('attempt')}, hit on {limit.get('key')})")
+        for key, entry in sorted(read_fallbacks(args).items()):
+            if entry["until"] > now:
+                print(f"fallback: {key} is at its usage limit until {clock(entry['until'], now)} "
+                      f"(attempt {entry.get('attempt')}, hit on {entry.get('issue')})")
         for ref, (retry, state) in sorted(retries.items()):
             what = "its turn" + (" (holds the claim)" if retry.get("claimed") else " (answers a mention)")
             print(f"  retry {ref}: " + ("waits: the issue is paused" if state == "paused"
@@ -1270,6 +1567,8 @@ def one_pass(args, board, harness, dry=False):
                                        else f"would run {what} again" if ref in again
                                        else "queued (limit)" if ref in queued_again
                                        else f"waits: {asks}" if asking(ref) else "waits: its zk-auto turn runs"))
+            if instead(ref):
+                print(f"    {instead(ref)}")
         for ref, why in sorted(dropped.items()):
             print(f"  would drop retry {ref}: {why}")
         for ref in sorted(claimed):
@@ -1284,10 +1583,17 @@ def one_pass(args, board, harness, dry=False):
             verdict = f"waits: {asks}" if asking(ref) else "would start" if n < free else "held (usage limit)" if hold else "queued (limit)"
             print(f"  {verdict:<40} {ref}  {i['status']:<12} {i['title'][:60]}")
             print(f"  {'':<40} {describe_target(harness, place, names)}")
+            route = {}
             if args.router:
-                print(f"  {'':<40} {route_text(i, *route_issue(args, i, names.get(place, place[1])))}")
+                route, why = route_issue(args, i, names.get(place, place[1]))
+                print(f"  {'':<40} {route_text(i, route, why)}")
+            note = instead(ref, {"model": args.model, **route})
+            if note:
+                print(f"  {'':<40} {note}")
         for ref in to_wake:
             print(f"  {'would wake' if ref in woken else 'held wake (usage limit)' if hold else 'queued wake'} {ref}:")
+            if instead(ref):
+                print(f"    {instead(ref)}")
             for line in pending[ref]:
                 print(f"    {line}")
         for ref in sorted(mentions):
@@ -1300,6 +1606,8 @@ def one_pass(args, board, harness, dry=False):
                     else "its zk-auto turn runs" if ref in live else asks if asking(ref)
                     else "the issue starts first" if ref in starting
                     else f"{harness.name} runs one session at a time"))
+            if instead(ref):
+                print(f"    {instead(ref)}")
         archive_done(args, board, harness, sessions, live, dry=True)
         if not claimed and not waiting and not mentions and not retries:
             print("  nothing waits for this agent")

@@ -133,12 +133,21 @@ elif argv[:1] == ["chat"]:
            prompt=open(option("--query-file")).read(), model=option("-m"), provider=option("--provider"), reasoning=option("--reasoning"),
            source=option("--source"))
     con = db()
+    con.execute("CREATE TABLE IF NOT EXISTS pins (id TEXT PRIMARY KEY, model TEXT)")  # as the gateway keeps them
+    model = option("-m")
     if title is None:
         sid = f"sess-{time.time_ns()}"
         con.execute("INSERT INTO sessions (id, title, started_at, cwd) VALUES (?, NULL, ?, ?)",
                     (sid, int(time.time()), os.getcwd()))
+        con.execute("INSERT INTO pins VALUES (?, ?)", (sid, model))
         con.commit()
         print(f"Session: {sid}")
+    else:
+        pin = con.execute("SELECT model FROM pins WHERE id = ?", (resumed,)).fetchone()
+        model = pin[0] if pin else None
+    if (model or "default") in os.environ.get("FAKE_HERMES_LIMITED", "").split():
+        print(os.environ["FAKE_HERMES_LIMIT_RESULT"])
+        sys.exit(1)
     print(os.environ.get("FAKE_HERMES_CHAT_RESULT", '{"type": "result"}'))
     sys.exit(int(os.environ.get("FAKE_HERMES_CHAT_EXIT", "0")))
 elif argv[:2] == ["sessions", "rename"]:
@@ -1578,6 +1587,262 @@ class UsageLimitTests(ZkAutoCase):
         self.assertEqual(waits, [15, 30, 60, 120, 120])
 
 
+def limited(*models, reset="Limit resets at 19:10 (in 1h 01m).\n\n"):
+    """The environment in which every chat on one of ``models`` ("default": no model) hits a usage limit."""
+    return {"FAKE_HERMES_LIMITED": " ".join(models), "FAKE_HERMES_LIMIT_RESULT": json.dumps(limit_record(reset))}
+
+
+REPLACES = "zk-auto started this session in place of an earlier one on Zirkular issue"
+
+
+class FallbackTests(ZkAutoCase):
+    """A usage limit on a routed model: the turn goes on in a new session on the default model, and the
+    profile does not wait."""
+
+    settle, limit, end_wait, retry_file, comments, log_text = (
+        UsageLimitTests.settle, UsageLimitTests.limit, UsageLimitTests.end_wait, UsageLimitTests.retry_file,
+        UsageLimitTests.comments, UsageLimitTests.log_text)
+
+    ROUTES = {"deep": {"model": "big", "provider": "acme", "reasoning": "high"},
+              "mid": {"model": "medium", "provider": "globex"},
+              "trivial": {"reasoning": "low"}}
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+        router = self.root / "router"
+        router.write_text(f"#!{sys.executable}\nimport json, sys\n"
+                          f"print(json.dumps({self.ROUTES!r}.get(json.load(sys.stdin)['complexity'], {{}})))\n")
+        router.chmod(0o755)
+        self.routed = ("--router", str(router), "--max-running", "9")
+
+    def run_pass(self, *extra, env=None):
+        return self.settle(self.once(*(extra or self.routed), env=env))
+
+    def issue(self, key, complexity="deep", env=None, **more):
+        self.board.add_issue(key, complexity=complexity, **more)
+        return self.run_pass(env=env)
+
+    def fallbacks(self):
+        return json.loads((self.state_dir / "fallback.json").read_text())
+
+    def end_fallback(self, key="acme"):
+        entries = self.fallbacks()
+        entries[key]["until"] = time.time() - 1
+        (self.state_dir / "fallback.json").write_text(json.dumps(entries))
+
+    def flags(self, chat):
+        return chat["model"], chat["provider"], chat["reasoning"]
+
+    def session_ids(self):
+        return [sid for (sid,) in self.session_rows("SELECT id FROM sessions ORDER BY rowid")]
+
+    def title(self, sid):
+        return self.session_rows(f"SELECT title FROM sessions WHERE id = '{sid}'")[0][0]
+
+    def sessions_of(self, key):
+        return [sid for sid in self.session_ids() if self.title(sid).startswith(named(key))]
+
+    def test_a_limit_on_a_routed_model_goes_on_in_a_new_session_on_the_default_without_a_wait(self):
+        started = time.time()
+        self.issue("ZIR-1", env=limited("big"))
+        first, second = self.chats()
+        self.assertEqual((self.flags(first), self.flags(second)), (("big", "acme", "high"), (None, None, None)))
+        self.assertFalse(second["resume"])
+        old, new = self.session_ids()
+        self.assertEqual((self.archived(old), self.archived(new)), (True, False))
+        self.assertEqual(self.title(new), named("ZIR-1"))
+        self.assertFalse((self.state_dir / "limit.json").exists())
+        self.assertFalse(self.retry_file().exists())
+        claim = self.board.issues["ZIR-1"]["claim"]
+        self.assertEqual((claim["session"], claim["url"]),
+                         (f"hermes:{named('ZIR-1')}", f"hermes://open/{new}?profile={PROFILE}"))
+        self.assertEqual(self.board.calls("DELETE", "/claim"), [])
+        comments = self.comments()
+        self.assertEqual(len(comments), 1, comments)
+        self.assertRegex(comments[0], r"^Usage limit of `acme` reached \(resets (?:\d{4}-\d\d-\d\d )?\d\d:\d\d\)\. "
+                                      r"zk-auto goes on with the default model, in a new session\.$")
+        entry = self.fallbacks()["acme"]
+        self.assertEqual((entry["attempt"], entry["issue"], entry["known"]), (1, named("ZIR-1"), True))
+        self.assertAlmostEqual(entry["until"], started + 3660, delta=120)
+        prompt = second["prompt"]
+        self.assertTrue(prompt.startswith(f"{REPLACES} ZIR-1"), prompt[:200])
+        self.assertIn(f"The claim on ZIR-1 is yours: session `hermes:{named('ZIR-1')}`", prompt)
+        for word in ("its comments and its requests", "worktrees", "open pull requests", "not yours", "AGENTS.md",
+                     "When you must wait on a person"):
+            self.assertIn(word, prompt)
+        self.assertLess(prompt.index("that was then"), prompt.index("nobody had claimed it"))
+        self.assertEqual(prompt.count("nobody had claimed it, so zk-auto started"), 1)
+        self.assertEqual((self.state_dir / named("ZIR-1") / "prompt.md").read_text(), prompt)
+        self.assertFalse((self.state_dir / named("ZIR-1") / "route.json").exists())
+        self.assertIn("usage limit of acme", self.log_text())
+
+    def test_a_second_issue_of_that_provider_goes_straight_to_the_default_and_is_told_once(self):
+        self.issue("ZIR-1", env=limited("big"))
+        self.issue("ZIR-2", env=limited("big"))
+        self.assertEqual(len(self.chats()), 3)
+        chat = self.chats()[2]
+        self.assertEqual(self.flags(chat), (None, None, None))
+        self.assertTrue(chat["prompt"].startswith("Zirkular issue ZIR-2 is assigned to you"), chat["prompt"][:80])
+        self.assertEqual(len(self.comments("ZIR-2")), 1)
+        self.assertIn("default model", self.comments("ZIR-2")[0])
+        self.assertIn("default model", self.log_text("ZIR-2"))
+        self.board.add_event("ZIR-2", "comment.created", body="Go on")
+        self.run_pass(env=limited("big"))
+        self.assertTrue(self.chats()[3]["resume"])  # it runs on the default: nothing to replace
+        self.assertEqual(len(self.comments("ZIR-2")), 1)
+
+    def test_a_wake_of_a_session_pinned_to_the_limited_provider_goes_to_a_new_session_without_trying_it(self):
+        template = self.root / "prompt-template.md"
+        template.write_text("House rules: tidy up. Issue {key}, session {session}.\n")
+        extra = (*self.routed, "--prompt-file", str(template))
+        self.board.add_issue("ZIR-1", complexity="deep")
+        self.run_pass(*extra)
+        self.board.add_issue("ZIR-2", complexity="deep")
+        self.run_pass(*extra, env=limited("big"))
+        old = self.sessions_of("ZIR-1")[0]
+        self.board.add_event("ZIR-1", "comment.created", body="Use the second quote")
+        self.run_pass(*extra, env=limited("big"))
+        chats = self.chats()
+        self.assertEqual(len(chats), 4)  # no attempt on the pinned session
+        self.assertEqual((chats[3]["resume"], self.flags(chats[3])), (False, (None, None, None)))
+        self.assertTrue(self.archived(old))
+        prompt = chats[3]["prompt"]
+        self.assertTrue(prompt.startswith(f"{REPLACES} ZIR-1"), prompt[:200])
+        self.assertIn("House rules: tidy up. Issue ZIR-1", prompt)
+        self.assertIn('- Alex commented: "Use the second quote"', prompt)
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
+
+    def test_a_resumed_session_that_hits_the_limit_during_its_turn_is_replaced(self):
+        self.issue("ZIR-1")
+        self.board.add_event("ZIR-1", "comment.created", body="Go on")
+        self.run_pass(env=limited("big"))
+        chats = self.chats()
+        self.assertEqual([c["resume"] for c in chats], [False, True, False])
+        self.assertEqual(self.flags(chats[2]), (None, None, None))
+        self.assertIn('- Alex commented: "Go on"', chats[2]["prompt"])
+        old, new = self.session_ids()
+        self.assertEqual((self.archived(old), self.archived(new)), (True, False))
+        self.assertEqual(len(self.comments()), 1)
+
+    def test_a_question_on_a_finished_issue_is_still_answered_on_the_default(self):
+        self.board.add_issue("ZIR-4", status="done", complexity="deep")
+        self.run_pass()
+        self.board.add_event("ZIR-4", "comment.created", id="c_1", body="@m_agent why?", mentions=[ME])
+        self.run_pass(env=limited("big"))
+        self.assertEqual([c["model"] for c in self.wait_chats(2)], ["big", None])
+
+    def test_a_session_of_another_provider_resumes_as_before(self):
+        self.issue("ZIR-1", "mid")
+        self.issue("ZIR-2", env=limited("big"))
+        self.board.add_event("ZIR-1", "comment.created", body="Go on")
+        self.run_pass(env=limited("big"))
+        chat = self.chats()[-1]
+        self.assertEqual((chat["resume"], chat["session"]), (True, self.sessions_of("ZIR-1")[0]))
+        self.assertEqual(self.comments("ZIR-1"), [])
+
+    def test_the_model_option_alone_is_a_routed_model(self):
+        self.board.add_issue("ZIR-1")
+        self.run_pass("--model", "house-model", env=limited("house-model"))
+        self.assertEqual([c["model"] for c in self.chats()], ["house-model", None])
+        self.assertEqual(list(self.fallbacks()), ["house-model"])
+        self.assertFalse((self.state_dir / "limit.json").exists())
+
+    def test_a_route_with_only_an_effort_is_not_a_routed_model_so_the_profile_waits(self):
+        self.issue("ZIR-1", "trivial", env=limited("default"))
+        self.assertEqual(len(self.chats()), 1)
+        self.assertEqual(self.limit()["key"], named("ZIR-1"))
+        self.assertFalse((self.state_dir / "fallback.json").exists())
+
+    def test_when_the_default_is_limited_too_the_profile_waits_and_the_retry_resumes_the_new_session(self):
+        self.issue("ZIR-1", env=limited("big", "default"))
+        self.assertEqual(len(self.chats()), 2)  # one second attempt, no third
+        self.assertEqual(self.limit()["key"], named("ZIR-1"))
+        comments = self.comments()
+        self.assertEqual(len(comments), 2, comments)
+        self.assertTrue(comments[0].startswith("Usage limit of `acme` reached"))
+        self.assertIn("runs this turn again then", comments[1])
+        self.assertTrue(self.retry_file().exists())
+        self.end_wait()
+        self.run_pass()
+        chat = self.chats()[2]
+        self.assertEqual((chat["resume"], chat["session"]), (True, self.session_ids()[-1]))
+        self.assertEqual(chat["prompt"], self.chats()[1]["prompt"])  # nothing happened in between
+
+    def test_after_a_fallback_ends_the_route_is_used_again_and_a_second_hit_waits_longer(self):
+        self.issue("ZIR-1", env=limited("big", reset=""))
+        self.assertEqual(self.comments()[0],
+                         "Usage limit of `acme` reached. zk-auto goes on with the default model, in a new session.")
+        self.assertAlmostEqual(self.fallbacks()["acme"]["until"], time.time() + 900, delta=120)
+        self.end_fallback()
+        self.issue("ZIR-2", env=limited("big", reset=""))
+        self.assertEqual(self.chats()[2]["model"], "big")
+        entry = self.fallbacks()["acme"]
+        self.assertEqual((entry["attempt"], entry["issue"]), (2, named("ZIR-2")))
+        self.assertAlmostEqual(entry["until"], time.time() + 1800, delta=120)
+        self.end_fallback()
+        self.issue("ZIR-3")
+        self.assertEqual(self.chats()[-1]["model"], "big")
+        self.assertEqual(self.fallbacks(), {})
+        self.assertIn("acme works again", self.log_text("ZIR-3"))
+
+    def test_a_routed_turn_that_began_before_the_hit_does_not_end_the_fallback(self):
+        zk = mod_for_unit_tests()
+        args = type("A", (), {"state_dir": self.state_dir})()
+        self.state_dir.mkdir(parents=True)
+        now = 1_000_000.0
+        with contextlib.redirect_stdout(io.StringIO()):
+            zk.record_fallback(args, "zirkular/ZIR-1", "acme", now + 600, "429", now)
+            zk.clear_fallback(args, "acme", now - 30)
+            self.assertIn("acme", zk.read_fallbacks(args))
+            zk.record_fallback(args, "zirkular/ZIR-2", "acme", None, "429", now + 60)  # keeps the real reset
+            entry = zk.read_fallbacks(args)["acme"]
+            self.assertEqual((entry["attempt"], entry["until"], entry["known"]), (1, now + 660, True))
+            zk.clear_fallback(args, "acme", now + 700)
+        self.assertEqual(zk.read_fallbacks(args), {})
+
+    def test_a_mention_turn_without_a_claim_is_not_told_it_holds_one(self):
+        self.board.add_issue("ZIR-4", status="in_progress", complexity="deep")
+        self.run_pass()  # the first pass only records the end of the feed
+        self.board.add_event("ZIR-4", "comment.created", id="c_1", body="@m_agent can you check?", mentions=[ME])
+        self.run_pass(env=limited("big"))
+        prompt = self.wait_chats(2)[1]["prompt"]
+        self.assertTrue(prompt.startswith(f"{REPLACES} ZIR-4"), prompt[:200])
+        self.assertIn("You hold no claim on ZIR-4", prompt)
+        self.assertNotIn("is yours", prompt)
+        self.assertNotIn("zk-auto already claimed", prompt)
+        self.assertIn("comment c_1", prompt)
+        self.assertEqual(self.board.calls("POST", "/claim"), [])
+        self.assertEqual(len(self.comments("ZIR-4")), 1)
+
+    def test_the_replacement_prompt_names_the_workspace_once(self):
+        self.board.workspaces = [FIRST, "home"]
+        self.board.projects = [{"key": "T", "name": "Zirkular", "workspace": slug} for slug in (FIRST, "home")]
+        self.issue("home/T-1", env=limited("big"))
+        prompt = self.chats()[1]["prompt"]
+        self.assertTrue(prompt.startswith("T-1 in workspace home"), prompt[:80])
+        self.assertEqual(prompt.count("T-1 in workspace home"), 1)
+
+    def test_status_shows_the_fallback_and_the_target_each_issue_would_really_get(self):
+        self.issue("ZIR-1")
+        self.issue("ZIR-2", env=limited("big"))
+        self.board.add_issue("ZIR-3", complexity="deep")
+        self.board.add_event("ZIR-1", "comment.created", body="More")
+        mutating = lambda: [r for r in self.board.requests if r["method"] != "GET"]
+        files = lambda: {str(p): p.read_text() for p in self.state_dir.rglob("*") if p.is_file()}
+        before, state = len(mutating()), files()
+        run = self.zk("status", "--profile", PROFILE, *self.routed)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertRegex(run.stdout, r"fallback: acme is at its usage limit until (?:\d{4}-\d\d-\d\d )?\d\d:\d\d "
+                                     r"\(attempt 1, hit on zirkular/ZIR-2\)")
+        self.assertRegex(run.stdout, r"ZIR-3: complexity=deep → .*\n +-> default model: acme is at its usage limit")
+        self.assertRegex(run.stdout,
+                         r"would wake zirkular/ZIR-1:\n +-> new session on the default model: acme is at its usage limit")
+        self.assertEqual((len(mutating()), files()), (before, state))
+        self.end_fallback()
+        self.assertNotIn("usage limit", self.zk("status", "--profile", PROFILE, *self.routed).stdout)
+
+
 class UsageLimitDetectionTests(unittest.TestCase):
     NOW = datetime.datetime(2026, 12, 21, 18, 9).timestamp()
 
@@ -2328,6 +2593,128 @@ def describe(call):
                 (home / ".env").write_text(f"ZIRKULAR_TOKEN={TOKEN}\n")
                 self.once(env=env)
                 self.assertTrue((home / "cache" / "zk-auto" / "feed.cursor").exists())
+
+
+class FallbackAdapterTests(AdapterCase):
+    """The fallback on an adapter that is not Hermes. A new session with a model hits the limit."""
+
+    LIMITED = """
+def turn(call, sid):
+    return {"outcome": "usage_limit" if call.get("model") else "ended"}
+"""
+
+    def sessions_in_store(self):
+        return json.loads(self.store.read_text())
+
+    def hit(self, code="", key="ZIR-1", wait=True):
+        self.adapter(self.LIMITED + code)
+        self.board.add_issue(key)
+        run = self.once("--model", "big")
+        if wait:
+            self.turn_over(named(key))
+        return run
+
+    def log_of(self, key="ZIR-1"):
+        return (self.state_dir / named(key) / "zk-auto.log").read_text()
+
+    def test_a_harness_that_cannot_archive_gets_a_newer_session_of_the_same_title(self):
+        self.hit('''
+def describe(call):
+    return {"name": "Toy", "claim_prefix": "toy", "parallel_safe": True, "can_archive": False}
+''')
+        self.assertEqual([(c["session"], c.get("model")) for c in self.calls("run")], [(None, "big"), (None, None)])
+        self.assertEqual(self.calls("archive"), [])
+        old, new = self.sessions_in_store()
+        self.assertEqual((old["title"], new["title"]), (named("ZIR-1"), named("ZIR-1")))
+        self.board.add_event("ZIR-1", "comment.created", body="Go on")
+        self.once("--model", "big")
+        self.turn_over(named("ZIR-1"), 3)
+        self.assertEqual(self.calls("run")[2]["session"], new["id"])
+
+    def test_when_the_harness_does_not_archive_there_is_no_second_session_and_the_profile_waits(self):
+        self.hit('''
+def archive(call):
+    return {"archived": False}
+''')
+        self.assertEqual(len(self.calls("run")), 1)
+        self.assertEqual(len(self.sessions_in_store()), 1)
+        self.assertEqual(json.loads((self.state_dir / "limit.json").read_text())["key"], named("ZIR-1"))
+        self.assertTrue((self.state_dir / named("ZIR-1") / "retry.json").exists())
+        self.assertEqual(self.comments("ZIR-1"),
+                         ["Usage limit reached. zk-auto keeps the claim and tries again in 15 min."])
+        self.assertIn("did not archive", self.log_of())
+
+    def test_a_run_that_dies_between_the_archive_and_the_new_session_loses_no_turn(self):
+        once = self.root / "died"
+        self.hit('''
+def run(call):
+    import os
+    if not call.get("model") and not Path(%r).exists():
+        Path(%r).touch()
+        os.kill(os.getppid(), 9)
+        sys.exit(1)
+    sid = call["session"] or f"toy-{time.time_ns()}"
+    change(lambda rows: rows + [{"id": sid, "title": call["title"], "started": time.time()}])
+    print(json.dumps({"session": sid}), flush=True)
+    return turn(call, sid)
+''' % (str(once), str(once)), wait=False)
+        self.assertTrue(wait_for(lambda: once.exists() and all(map(ended, self.spawned))), self.log_of())
+        self.assertEqual(self.sessions_in_store(), [])  # the old one is archived, the new one never came
+        self.once("--model", "big")
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))))
+        again = self.calls("run")[-1]
+        self.assertEqual((again["session"], again.get("model")), (None, None))
+        self.assertTrue(again["prompt"].startswith(REPLACES), again["prompt"][:200])
+        self.assertEqual(again["prompt"].count(REPLACES), 1)
+        self.assertEqual([s["title"] for s in self.sessions_in_store()], [named("ZIR-1")])
+        self.assertFalse((self.state_dir / named("ZIR-1") / "retry.json").exists())
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
+
+    def gated(self):
+        """Start ZIR-1 on a limited turn that ends only once the test touches the returned file."""
+        go = self.root / "go"
+        self.hit('''
+def turn(call, sid):
+    while not Path(%r).exists():
+        time.sleep(0.05)
+    return {"outcome": "usage_limit" if call.get("model") else "ended"}
+''' % str(go), wait=False)
+        self.assertTrue(wait_for(lambda: self.calls("run")))
+        return go
+
+    def test_an_issue_that_left_the_work_during_the_turn_is_not_run_again(self):
+        go = self.gated()
+        self.board.issues["ZIR-1"].update(status="done", claim=None)  # the server ends a claim with Done
+        go.touch()
+        self.turn_over(named("ZIR-1"))
+        self.assertEqual(len(self.calls("run")), 1)
+        self.assertFalse((self.state_dir / named("ZIR-1") / "retry.json").exists())
+        self.assertFalse((self.state_dir / "limit.json").exists())
+        self.assertEqual(self.comments("ZIR-1"), [])
+
+    def test_a_paused_issue_goes_on_on_the_default_once_it_is_resumed(self):
+        go = self.gated()
+        self.board.issues["ZIR-1"]["paused_at"] = 1
+        go.touch()
+        self.turn_over(named("ZIR-1"))
+        self.once("--model", "big")
+        self.assertEqual(len(self.calls("run")), 1)
+        self.board.issues["ZIR-1"]["paused_at"] = None
+        self.once("--model", "big")
+        self.turn_over(named("ZIR-1"), 2)
+        self.assertEqual([(c["session"], c.get("model")) for c in self.calls("run")[1:]], [(None, None)])
+        self.assertEqual(len(self.comments("ZIR-1")), 1)
+
+    def test_while_the_profile_waits_the_turn_is_saved_and_not_run_on_the_default(self):
+        go = self.gated()
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        limit = {"until": time.time() + 600, "reason": "429", "attempt": 1, "key": "zirkular/ZIR-9", "notified": []}
+        (self.state_dir / "limit.json").write_text(json.dumps(limit))
+        go.touch()
+        self.turn_over(named("ZIR-1"))
+        self.assertEqual(len(self.calls("run")), 1)
+        self.assertTrue((self.state_dir / named("ZIR-1") / "retry.json").exists())
+        self.assertEqual(json.loads((self.state_dir / "limit.json").read_text()), limit)
 
 
 class AdapterInstallTests(AdapterCase):
