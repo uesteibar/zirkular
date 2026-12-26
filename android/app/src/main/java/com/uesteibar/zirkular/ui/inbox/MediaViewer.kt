@@ -53,6 +53,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -123,16 +126,14 @@ fun MediaViewerDialog(
                 .navigationBarsPadding(),
         ) {
             // Top bar
-            Row(
+            OwnLineWhenTight(
+                own = 1,
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ViewerRoundButton(ZkIcons.X, "Close", onClose)
                 Row(
-                    Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -141,8 +142,10 @@ fun MediaViewerDialog(
                     }
                     ZkText(
                         item.label,
+                        Modifier.weight(1f, fill = false),
                         style = Zk.type.label.copy(fontWeight = FontWeight.SemiBold),
                         color = VIEWER_FG,
+                        maxLines = Int.MAX_VALUE,
                     )
                     if (items.size > 1) {
                         ZkText("${index + 1}/${items.size}", style = Zk.type.caption, color = VIEWER_MUTED)
@@ -210,38 +213,40 @@ fun MediaViewerDialog(
             val optId = item.optionId
             if (optId != null && onPickOption != null) {
                 val isChosen = optId == chosenOptionId
-                Row(
+                OwnLineWhenTight(
+                    own = 0,
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 12.dp)
-                        .clip(CircleShape)
+                        // A pill at one line; taller, the corners stay clear of the text.
+                        .clip(RoundedCornerShape(28.dp))
                         .background(VIEWER_BTN)
                         .padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ZkText(
                         item.label,
-                        Modifier.weight(1f),
                         style = Zk.type.label.copy(fontWeight = FontWeight.SemiBold),
                         color = VIEWER_FG,
+                        maxLines = Int.MAX_VALUE,
                     )
                     Box(
                         Modifier
-                            .height(44.dp)
-                            .clip(CircleShape)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(22.dp))
                             .background(if (isChosen) Color(0xFF2C2C30) else VIEWER_FG)
                             .clickable(role = Role.Button) {
                                 onPickOption(optId)
                                 onClose()
                             }
-                            .padding(horizontal = 18.dp),
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         ZkText(
                             if (isChosen) "Selected" else "Pick ${item.label}",
                             style = Zk.type.label.copy(fontWeight = FontWeight.SemiBold),
                             color = if (isChosen) VIEWER_FG else VIEWER_BG,
+                            maxLines = Int.MAX_VALUE,
+                            align = TextAlign.Center,
                         )
                     }
                 }
@@ -257,8 +262,50 @@ fun MediaViewerDialog(
                     style = Zk.type.caption,
                     color = VIEWER_MUTED,
                     maxLines = 3,
-                    align = androidx.compose.ui.text.style.TextAlign.Center,
+                    align = TextAlign.Center,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * The children in one line, the one at [own] filling what the others leave. When its text would not fit
+ * there on one line, it takes a line of its own at the full width: above the others if it is the first
+ * child, under them if not. The others then keep the first at the start and the rest at the end.
+ */
+@Composable
+private fun OwnLineWhenTight(own: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val gap = 10.dp.roundToPx()
+        val width = constraints.maxWidth
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val others = measurables.filterIndexed { i, _ -> i != own }.map { it.measure(loose) }
+        val room = (width - others.sumOf { it.width + gap }).coerceAtLeast(0)
+        val fits = measurables[own].maxIntrinsicWidth(constraints.maxHeight) <= room
+        val wide = if (fits) room else width
+        val mine = measurables[own].measure(loose.copy(minWidth = wide, maxWidth = wide))
+        val line = others.maxOfOrNull { it.height } ?: 0
+        val height = if (fits) maxOf(line, mine.height) else mine.height + gap + line
+        layout(width, height) {
+            if (fits) {
+                var x = 0
+                val all = others.toMutableList<Placeable>().apply { add(own, mine) }
+                all.forEach {
+                    it.placeRelative(x, Alignment.CenterVertically.align(it.height, height))
+                    x += it.width + gap
+                }
+            } else {
+                val mineFirst = own == 0
+                val top = if (mineFirst) mine.height + gap else 0
+                var end = width
+                others.drop(if (mineFirst) 0 else 1).asReversed().forEach {
+                    end -= it.width
+                    it.placeRelative(end, top + (line - it.height) / 2)
+                    end -= gap
+                }
+                if (!mineFirst) others.firstOrNull()?.let { it.placeRelative(0, (line - it.height) / 2) }
+                mine.placeRelative(0, if (mineFirst) 0 else line + gap)
             }
         }
     }
@@ -368,20 +415,27 @@ private fun ViewerCompareStage(a: Pane, b: Pane, swipe: Boolean, credentials: Cr
     val picA = rememberPicture(credentials, attachmentHref(a.attachment))
     val picB = rememberPicture(credentials, attachmentHref(b.attachment))
     if (!swipe) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(Triple("A", a, picA), Triple("B", b, picB)).forEach { (badge, pane, pic) ->
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val sides = listOf(Triple("A", a, picA), Triple("B", b, picB))
+        val gap = Arrangement.spacedBy(10.dp)
+        // The labels and the pictures are rows of their own: a label that wraps does not move one picture down.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
+                sides.forEach { (badge, pane, _) ->
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         CompareBadge(badge, onDark = true)
-                        ZkText(pane.label, style = Zk.type.secondary, color = VIEWER_FG)
+                        ZkText(pane.label, style = Zk.type.secondary, color = VIEWER_FG, maxLines = Int.MAX_VALUE)
                     }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
+                sides.forEach { (_, pane, pic) ->
                     Box(
                         Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(VIEWER_BTN),
                         contentAlignment = Alignment.Center,

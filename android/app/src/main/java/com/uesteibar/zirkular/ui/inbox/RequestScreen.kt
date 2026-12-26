@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -54,7 +55,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -320,6 +323,9 @@ private fun SingleRequestPage(
     val focusManager = LocalFocusManager.current
     OnKeyboardClosed(request.id) { if (writing) focusManager.clearFocus() }
 
+    // The action bar floats over the page's end, and grows when its summary wraps.
+    var barHeight by remember(request.id) { mutableIntStateOf(0) }
+
     Box(Modifier.fillMaxSize().background(c.bg).imePadding()) {
         Column(Modifier.fillMaxSize()) {
             // Top bar with anchored popover menu
@@ -478,7 +484,7 @@ private fun SingleRequestPage(
                     }
                 }
 
-                Spacer(Modifier.height(110.dp))
+                Spacer(Modifier.height(maxOf(110.dp, with(LocalDensity.current) { barHeight.toDp() })))
             }
         }
 
@@ -496,6 +502,7 @@ private fun SingleRequestPage(
                 sending = sending,
                 onSend = { deliver(draft) },
                 onDecide = { yes -> deliver(draft, approved = yes) },
+                modifier = Modifier.onSizeChanged { barHeight = it.height },
             )
         }
     }
