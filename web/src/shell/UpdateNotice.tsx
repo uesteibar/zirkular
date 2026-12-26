@@ -38,9 +38,13 @@ export function UpdateCardHost() {
   useEffect(() => closeUpdate, [])
   if (!notice || !anchor) return null
   const title = `Zirkular ${notice.newest} is out`
+  const close = () => {
+    closeUpdate()
+    if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true })
+  }
   const copy = () => void copyText(notice.command).then((ok) => showToast(ok ? 'Copied' : 'Copy failed', ok ? 'copy' : 'x'))
   return (
-    <Panel anchor={at} title={title} onClose={closeUpdate} className="update-card" above>
+    <Panel anchor={at} title={title} onClose={close} className="update-card" above>
       {/* A phone's sheet has its own heading. */}
       <h2 className="update-title">{title}</h2>
       <p>This server runs {notice.current}. To update, run this on it:</p>
