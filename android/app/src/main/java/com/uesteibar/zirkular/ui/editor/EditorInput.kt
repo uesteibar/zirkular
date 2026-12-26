@@ -22,8 +22,8 @@ private const val CARRIAGE_RETURN = '\r'
 private const val PICTURE_LABEL = "Picture"
 
 /**
- * What the keyboard may do to one block's field. Enter and Backspace at the start are not text edits
- * here: they change the document, so they are undone in the field and handed to the [editor].
+ * What the keyboard may do to one block's field. Enter, Backspace at the start and a pasted table are not
+ * text edits here: they change the document, so they are undone in the field and handed to the [editor].
  */
 internal class BlockInput(
     private val id: Long,
@@ -40,6 +40,14 @@ internal class BlockInput(
                 revertAllChanges()
                 editor.requestEnter(id, at)
                 return
+            }
+            val pasted = asCharSequence().substring(now.start, now.end)
+            if (kind != BlockKind.Cell && kind != BlockKind.Code && NEWLINE in pasted) {
+                val at = TextRange((was.min - LEAD.length).coerceAtLeast(0), (was.max - LEAD.length).coerceAtLeast(0))
+                if (editor.requestPaste(id, originalText.toString().removePrefix(LEAD), at, pasted)) {
+                    revertAllChanges()
+                    return
+                }
             }
             val atStart = was.start == 0 && was.end == LEAD.length && now.length == 0 && originalSelection.collapsed
             if (atStart) {

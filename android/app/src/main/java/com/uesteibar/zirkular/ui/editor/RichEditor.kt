@@ -45,6 +45,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -102,7 +110,7 @@ fun RichEditor(
     style: TextStyle = Zk.type.body,
 ) {
     val blocks = state.doc.blocks
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BLOCK_GAP)) {
+    Column(modifier.fillMaxWidth().onPreInterceptKeyBeforeSoftKeyboard { undoKey(state, it) }, verticalArrangement = Arrangement.spacedBy(BLOCK_GAP)) {
         val depths = depthsOf(blocks)
         blocks.forEachIndexed { i, block ->
             val hint = if (blocks.size == 1) placeholder else null
@@ -112,6 +120,17 @@ fun RichEditor(
             state.uploads.filter { it.afterBlockId == block.id }.forEach { UploadStandIn(it.name) }
         }
     }
+}
+
+/**
+ * Undo and redo of a pasted table, heard before the keyboard: it would put the old words into the field that has the
+ * caret now. When the paste is not next in line, the key goes on to it.
+ */
+private fun undoKey(editor: EditorState, event: KeyEvent): Boolean = when {
+    event.type != KeyEventType.KeyDown || !event.isCtrlPressed -> false
+    event.key == Key.Y || (event.key == Key.Z && event.isShiftPressed) -> editor.redoPaste()
+    event.key == Key.Z -> editor.undoPaste()
+    else -> false
 }
 
 @Composable

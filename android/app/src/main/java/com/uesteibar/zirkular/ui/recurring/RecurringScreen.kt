@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.recurring
 
+import com.uesteibar.zirkular.ui.components.OnKeyboardClosed
 import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -12,12 +13,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -249,12 +246,9 @@ private fun RecurringBody(
     val newLabels = remember(id) { mutableStateListOf<String>() }
     // Closing the keyboard leaves the field, as on the issue page.
     val focusManager = LocalFocusManager.current
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var wasImeVisible by remember(id) { mutableStateOf(false) }
-    LaunchedEffect(imeVisible) {
+    OnKeyboardClosed(id) {
         val sheetOpen = property != null || zones || repeat != null
-        if (wasImeVisible && !imeVisible && !sheetOpen && (title.isFocused || description.isFocused)) focusManager.clearFocus()
-        wasImeVisible = imeVisible
+        if (!sheetOpen && (title.isFocused || description.isFocused)) focusManager.clearFocus()
     }
 
     Box(Modifier.fillMaxSize()) {

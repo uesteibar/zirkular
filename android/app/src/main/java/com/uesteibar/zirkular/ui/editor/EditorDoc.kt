@@ -127,6 +127,11 @@ data class EditorDoc(val blocks: List<EditorBlock> = emptyList(), val trail: Str
         return out.append(trail).toString()
     }
 
+    /** The document with nothing kept as it was written: the same for two that say the same. */
+    internal fun afresh(): String = copy(
+        blocks = blocks.map { b -> b.copy(source = null, gap = null, table = b.table?.run { withColumns(align) { it.cells } }) },
+    ).toMarkdown()
+
     /** Whether [text], one line under [above], would be read as a row of it, or the two as one table. */
     private fun joins(before: EditorBlock, above: String, gap: String, block: EditorBlock, text: String): Boolean {
         if (gap.count { it == '\n' } > 1) return false

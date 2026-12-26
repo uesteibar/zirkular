@@ -21,12 +21,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,7 +55,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -74,6 +71,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.settledRequest
+import com.uesteibar.zirkular.ui.components.OnKeyboardClosed
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkIconButton
@@ -320,12 +318,7 @@ private fun SingleRequestPage(
     // comes back when the keyboard closes (which also ends the writing) or the focus leaves.
     var writing by remember(request.id) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var wasImeVisible by remember(request.id) { mutableStateOf(false) }
-    LaunchedEffect(imeVisible) {
-        if (wasImeVisible && !imeVisible && writing) focusManager.clearFocus()
-        wasImeVisible = imeVisible
-    }
+    OnKeyboardClosed(request.id) { if (writing) focusManager.clearFocus() }
 
     Box(Modifier.fillMaxSize().background(c.bg).imePadding()) {
         Column(Modifier.fillMaxSize()) {
