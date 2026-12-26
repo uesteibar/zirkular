@@ -101,6 +101,8 @@ data class ZkToastData(
     val icon: ImageVector? = null,
     /** Names what the message is about: a newer one with the same key takes its place. */
     val key: String? = null,
+    /** The wall clock time at which it goes, held or not, and from which its action does nothing. */
+    val until: Long? = null,
     val phase: ZkToastPhase = ZkToastPhase.Shown,
 ) {
     val durationMs: Long get() = if (actionLabel != null) TOAST_ACTION_MS else TOAST_PLAIN_MS
@@ -111,11 +113,12 @@ data class ZkToastData(
  * full time whatever comes after it.
  */
 @Stable
-class ZkToastState(private val clock: CoroutineScope) {
+class ZkToastState(private val clock: CoroutineScope, internal val now: () -> Long = System::currentTimeMillis) {
     /** The bars the stack stays above, see [toastsStayAbove]. */
     internal val floors = ZkToastFloors()
     private var nextId = 0L
     private val timers = mutableMapOf<Long, Job>()
+    private val deadlines = mutableMapOf<Long, Job>()
     private val holds = mutableSetOf<ZkToastHold>()
     private val announced = mutableSetOf<Long>()
     private val unpressed = mutableMapOf<Long, () -> Unit>()
@@ -136,27 +139,37 @@ class ZkToastState(private val clock: CoroutineScope) {
         icon: ImageVector? = null,
         key: String? = null,
         onGone: (() -> Unit)? = null,
+        until: Long? = null,
     ): () -> Unit {
         // The same thing said again, or a newer word on the same thing, takes the place of the one on screen.
         val same = shown.firstOrNull {
             if (key != null) it.key == key else actionLabel == null && it.actionLabel == null && it.message == message
         }
-        val toast = ZkToastData(same?.id ?: ++nextId, message, actionLabel, onAction, icon, key)
+        val toast = ZkToastData(same?.id ?: ++nextId, message, actionLabel, onAction, icon, key, until)
         toasts = if (same != null) toasts.map { if (it.id == same.id) toast else it } else toasts + toast
         // Renewed: the one before it is gone, and never pressed.
         if (same != null) end(same.id)
         if (onGone != null) unpressed[toast.id] = onGone
         startClock(toast)
+        deadlines.remove(toast.id)?.cancel()
+        if (until != null) {
+            deadlines[toast.id] = clock.launch {
+                delay(until - now())
+                dismiss(toast.id)
+            }
+        }
         if (same == null) makeRoom(toast.id)
         return { dismiss(toast.id) }
     }
 
-    fun showUndo(message: String, key: String? = null, onUndo: () -> Unit): () -> Unit =
-        show(message, actionLabel = "Undo", onAction = onUndo, key = key)
+    fun showUndo(message: String, key: String? = null, until: Long? = null, onUndo: () -> Unit): () -> Unit =
+        show(message, actionLabel = "Undo", onAction = onUndo, key = key, until = until)
 
     /** Takes the action of the one with [id]: it goes, and is not gone without it. */
     fun press(id: Long) {
         val toast = shown.firstOrNull { it.id == id } ?: return
+        // A timer stands still while the phone sleeps, so the press asks the clock too.
+        if (toast.until != null && now() >= toast.until) return dismiss(id)
         unpressed.remove(id)
         dismiss(id)
         toast.onAction?.invoke()
@@ -165,6 +178,7 @@ class ZkToastState(private val clock: CoroutineScope) {
     fun dismiss(id: Long) {
         if (toasts.none { it.id == id && it.phase == ZkToastPhase.Shown }) return
         timers.remove(id)?.cancel()
+        deadlines.remove(id)?.cancel()
         move(id, ZkToastPhase.Leaving)
         end(id)
         clock.launch {

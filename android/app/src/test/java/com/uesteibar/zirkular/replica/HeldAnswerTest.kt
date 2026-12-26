@@ -7,8 +7,6 @@ import com.uesteibar.zirkular.api.ZirkularApi
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.api.Workspace
 import com.uesteibar.zirkular.session.StoredSession
-import com.uesteibar.zirkular.ui.inbox.InboxReceiptData
-import com.uesteibar.zirkular.ui.inbox.offersUndo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -30,7 +28,6 @@ import mockwebserver3.RecordedRequest
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -290,17 +287,7 @@ class HeldAnswerTest {
         },
     )
 
-    @Test
-    fun theReceiptOffersUndoOnlyInsideItsWindow() {
-        val receipt = InboxReceiptData(id = 1, title = "Yes", onUndo = {}, undoUntil = 6000)
-        assertTrue(offersUndoAt(receipt, 5999))
-        assertFalse(offersUndoAt(receipt, 6000))
-        assertTrue(offersUndoAt(receipt.copy(undoUntil = null), Long.MAX_VALUE))
-        assertFalse(offersUndoAt(receipt.copy(onUndo = null), 0))
-    }
 }
 
 /** The test's clock runs on while a real answer is out, so the server would be asked at once. */
 private const val NOT_ASKED = NEVER_ASK_HELD
-
-private fun offersUndoAt(data: InboxReceiptData, now: Long) = offersUndo(data, now)

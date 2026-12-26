@@ -1,50 +1,33 @@
 package com.uesteibar.zirkular.ui.inbox
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -60,9 +43,6 @@ import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
-import com.uesteibar.zirkular.ui.theme.ZkDimens
-import com.uesteibar.zirkular.ui.theme.zkFloating
-import kotlinx.coroutines.delay
 import java.net.URLEncoder
 import kotlin.math.roundToLong
 
@@ -245,125 +225,6 @@ fun RequestInfoChip(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         content()
-    }
-}
-
-/**
- * Floating two-line receipt above the bottom pill after answering or archiving (`06-receipt-after-send-dark.png`).
- * Disappears after [InboxReceiptData.durationMs] unless Undo is tapped first.
- */
-@Composable
-fun InboxReceiptHost(
-    receipt: InboxReceiptData?,
-    onDismiss: (Long) -> Unit,
-    modifier: Modifier = Modifier,
-    bottomPadding: Dp = ZkDimens.pill + ZkDimens.pillLift + 16.dp,
-) {
-    var shown by remember { mutableStateOf(receipt) }
-    if (receipt != null) shown = receipt
-
-    LaunchedEffect(receipt?.id) {
-        val current = receipt ?: return@LaunchedEffect
-        delay(current.durationMs)
-        onDismiss(current.id)
-    }
-
-    Box(
-        modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 12.dp)
-            .padding(bottom = bottomPadding),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        AnimatedVisibility(
-            visible = receipt != null,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
-        ) {
-            shown?.let { data ->
-                ReceiptCard(
-                    data = data,
-                    onUndo = {
-                        onDismiss(data.id)
-                        data.onUndo?.invoke()
-                    },
-                )
-            }
-        }
-    }
-}
-
-/** Whether a receipt still offers Undo at [now]: always, unless its window ([InboxReceiptData.undoUntil]) closed. */
-internal fun offersUndo(data: InboxReceiptData, now: Long): Boolean =
-    data.onUndo != null && (data.undoUntil == null || now < data.undoUntil)
-
-@Composable
-private fun ReceiptCard(data: InboxReceiptData, onUndo: () -> Unit) {
-    val c = Zk.colors
-    // Undo goes away when its window closes, even while the receipt is still up.
-    var undoable by remember(data.id) { mutableStateOf(offersUndo(data, System.currentTimeMillis())) }
-    LaunchedEffect(data.id) {
-        val until = data.undoUntil ?: return@LaunchedEffect
-        val left = until - System.currentTimeMillis()
-        if (left > 0) delay(left)
-        undoable = false
-    }
-    val shape = RoundedCornerShape(22.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .zkFloating(shape, lift = 0.8f)
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(c.ink),
-            contentAlignment = Alignment.Center,
-        ) {
-            ZkIcon(ZkIcons.Check, tint = c.onInk, size = 16.dp)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            ZkText(
-                data.title,
-                style = Zk.type.label.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                color = c.t1,
-            )
-            if (!data.subtitle.isNullOrEmpty()) {
-                ZkText(
-                    data.subtitle,
-                    style = Zk.type.caption,
-                    color = c.t3,
-                )
-            }
-        }
-        if (data.onUndo != null) {
-            // Past the window the button keeps its room, so the row does not jump under a thumb that was
-            // aiming at Undo: the space stays, the offer goes.
-            Box(
-                Modifier
-                    .heightIn(min = 40.dp)
-                    .alpha(if (undoable) 1f else 0f)
-                    .then(if (undoable) Modifier else Modifier.clearAndSetSemantics {})
-                    .clip(CircleShape)
-                    .background(c.hover)
-                    .clickable(enabled = undoable, role = Role.Button, onClick = onUndo)
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                ZkText(
-                    "Undo",
-                    style = Zk.type.label.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                    color = c.t1,
-                )
-            }
-        }
     }
 }
 

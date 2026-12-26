@@ -95,6 +95,7 @@ import com.uesteibar.zirkular.ui.inbox.InboxScreen
 import com.uesteibar.zirkular.ui.inbox.InboxUiState
 import com.uesteibar.zirkular.ui.inbox.MarkOutcome
 import com.uesteibar.zirkular.ui.inbox.MentionsStore
+import com.uesteibar.zirkular.ui.inbox.MentionsToasts
 import com.uesteibar.zirkular.ui.inbox.RequestScreen
 import com.uesteibar.zirkular.ui.inbox.ScopePage
 import com.uesteibar.zirkular.ui.inbox.archiveMark
@@ -287,6 +288,9 @@ fun Shell(
     val mentionsStore = remember(api, replica, scope) {
         MentionsStore(ApiMentionsBackend(api), replica, scope)
     }
+    // Its Undo writes to whichever workspace is open, so it goes with this shell, though the toasts stay.
+    val mentionsToasts = remember(mentionsStore) { MentionsToasts(toastState) }
+    DisposableEffect(mentionsToasts) { onDispose { mentionsToasts.close() } }
     DisposableEffect(session.member.id, mentionsStore) {
         mentionsStore.start(session.member.id)
         onDispose { mentionsStore.stop() }
@@ -493,36 +497,28 @@ fun Shell(
                                     nav.popBackStack()
                                     scope.launch {
                                         when (val res = mentionsStore.mark(listOf(unreadMark(mentionRow)))) {
-                                            MarkOutcome.Ok -> inboxUi.showReceipt(
-                                                title = "Marked as unread",
-                                                onUndo = {
-                                                    scope.launch {
-                                                        val u = mentionsStore.mark(listOf(previousMark(mentionRow)), had = had)
-                                                        if (u is MarkOutcome.Failed) showToast(u.message)
-                                                    }
-                                                },
-                                            )
+                                            MarkOutcome.Ok -> mentionsToasts.offer("Marked as unread") {
+                                                scope.launch {
+                                                    val u = mentionsStore.mark(listOf(previousMark(mentionRow)), had = had)
+                                                    if (u is MarkOutcome.Failed) showToast(u.message)
+                                                }
+                                            }
                                             is MarkOutcome.Failed -> showToast(res.message)
                                         }
                                     }
                                 },
                                 ZkAction(ZkIcons.Archive, "Archive") {
                                     val had = mentionsStore.state.value.rows
-                                    val title = replicaState.view.issues[key]?.title
                                     inboxUi.activeMentionRow = null
                                     nav.popBackStack()
                                     scope.launch {
                                         when (val res = mentionsStore.mark(listOf(archiveMark(mentionRow)))) {
-                                            MarkOutcome.Ok -> inboxUi.showReceipt(
-                                                title = "Archived",
-                                                subtitle = if (title != null) "$key $title" else key,
-                                                onUndo = {
-                                                    scope.launch {
-                                                        val u = mentionsStore.mark(listOf(previousMark(mentionRow)), had = had)
-                                                        if (u is MarkOutcome.Failed) showToast(u.message)
-                                                    }
-                                                },
-                                            )
+                                            MarkOutcome.Ok -> mentionsToasts.offer("Archived") {
+                                                scope.launch {
+                                                    val u = mentionsStore.mark(listOf(previousMark(mentionRow)), had = had)
+                                                    if (u is MarkOutcome.Failed) showToast(u.message)
+                                                }
+                                            }
                                             is MarkOutcome.Failed -> showToast(res.message)
                                         }
                                     }
@@ -571,6 +567,7 @@ fun Shell(
                                     meId = session.member.id,
                                     replica = replica,
                                     mentionsStore = mentionsStore,
+                                    mentionsToasts = mentionsToasts,
                                     uiState = inboxUi,
                                     writeScope = scope,
                                     onOpenRequest = { reqId -> nav.navigate("request/${Uri.encode(reqId)}") },
@@ -911,6 +908,7 @@ fun Shell(
                             uiState = inboxUi,
                             ticketCache = ticketCache,
                             writeScope = scope,
+                            toasts = toastState,
                             onBack = { nav.popBackStack() },
                             onOpenIssue = { key ->
                                 inboxUi.activeMentionRow = null

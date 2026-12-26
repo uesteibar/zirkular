@@ -88,6 +88,7 @@ fun InboxScreen(
     meId: String,
     replica: ReplicaStore,
     mentionsStore: MentionsStore,
+    mentionsToasts: MentionsToasts,
     uiState: InboxUiState,
     writeScope: CoroutineScope,
     onOpenRequest: (String) -> Unit,
@@ -161,7 +162,6 @@ fun InboxScreen(
 
     fun applyMentionMarks(
         title: String,
-        subtitle: String?,
         changed: List<InboxRow>,
         marks: List<InboxMark>,
     ) {
@@ -170,16 +170,12 @@ fun InboxScreen(
         writeScope.launch {
             when (val res = mentionsStore.mark(marks)) {
                 MarkOutcome.Ok -> {
-                    uiState.showReceipt(
-                        title = title,
-                        subtitle = subtitle,
-                        onUndo = {
-                            writeScope.launch {
-                                val undoRes = mentionsStore.mark(changed.map(::previousMark), had = had)
-                                if (undoRes is MarkOutcome.Failed) onToast(undoRes.message)
-                            }
-                        },
-                    )
+                    mentionsToasts.offer(title) {
+                        writeScope.launch {
+                            val undoRes = mentionsStore.mark(changed.map(::previousMark), had = had)
+                            if (undoRes is MarkOutcome.Failed) onToast(undoRes.message)
+                        }
+                    }
                 }
                 is MarkOutcome.Failed -> onToast(res.message)
             }
@@ -195,19 +191,16 @@ fun InboxScreen(
         when (action) {
             BulkAction.ReadAll -> applyMentionMarks(
                 title = "Marked $n as read$left",
-                subtitle = null,
                 changed = targets,
                 marks = targets.map(::readMark),
             )
             BulkAction.ArchiveRead -> applyMentionMarks(
                 title = "Archived $n read$left",
-                subtitle = null,
                 changed = targets,
                 marks = targets.map(::archiveMark),
             )
             BulkAction.ArchiveAll -> applyMentionMarks(
                 title = "Archived $n$left",
-                subtitle = null,
                 changed = targets,
                 marks = targets.map(::archiveMark),
             )
@@ -351,16 +344,13 @@ fun InboxScreen(
                             val mark = if (row.unread) readMark(row) else unreadMark(row)
                             applyMentionMarks(
                                 title = if (row.unread) "Marked as read" else "Marked as unread",
-                                subtitle = null,
                                 changed = listOf(row),
                                 marks = listOf(mark),
                             )
                         },
                         onArchive = { row ->
-                            val title = r.issues[row.issueKey]?.title
                             applyMentionMarks(
                                 title = "Archived",
-                                subtitle = if (title != null) "${row.issueKey} $title" else row.issueKey,
                                 changed = listOf(row),
                                 marks = listOf(archiveMark(row)),
                             )
@@ -383,12 +373,6 @@ fun InboxScreen(
             onDismiss = { pickerOpen = false },
         )
 
-        // Receipt host sits right above the floating bottom pill
-        InboxReceiptHost(
-            receipt = uiState.receipt,
-            onDismiss = { uiState.dismissReceipt(it) },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
     }
 }
 
