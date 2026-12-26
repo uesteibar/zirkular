@@ -262,6 +262,16 @@ describe('applyEvent', () => {
     expect(r.members.a1).toMatchObject({ name: 'Forge', kind: 'agent', created_at: e.at, revoked_at: null })
   })
 
+  it('knows who connected an agent, from its joining or from a later write', () => {
+    const joined = { kind: 'agent', short: 'Forge', avatar: 'stack', email: null, role: null }
+    let r = applyEvent(EMPTY_REPLICA, ev('member.joined', { ...joined, id: 'a1', name: 'Forge', connected_by: 'u1' }))
+    r = applyEvent(r, ev('member.joined', { ...joined, id: 'a2', name: 'Scout' }))
+    expect(r.members.a1!.connected_by).toBe('u1')
+    expect(r.members.a2!.connected_by).toBeUndefined()
+    r = applyEvent(r, ev('member.updated', { id: 'a2', connected_by: { from: '', to: 'u1' } }, { actor: 'system' }))
+    expect(r.members.a2).toMatchObject({ connected_by: 'u1', name: 'Scout' })
+  })
+
   it('renames a member and keeps the rest', () => {
     let r = applyEvent(EMPTY_REPLICA, ev('member.joined', { id: 'a1', kind: 'agent', name: 'Forge', short: 'Forge', avatar: 'stack', email: null, role: null }))
     r = applyEvent(r, ev('member.updated', { id: 'a1', name: { from: 'Forge', to: 'Forge 2' }, short: { from: 'Forge', to: 'F2' } }))
