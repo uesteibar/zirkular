@@ -16,6 +16,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -138,6 +139,24 @@ class HeldAnswerTest {
         runCurrent()
         assertEquals(AgentRequest.PENDING, store.state.value.view.requests["r_1"]?.state)
         assertTrue(store.state.value.overlays.isEmpty())
+    }
+
+    @Test
+    fun aHeldAnswerThatIsNeverAskedAfterSendsNoReadHoweverFarTheClockRuns() = runTest {
+        val http = FakeHttp()
+        // A read would stay out: only the answer is answered.
+        http.onRequest = { if (it.method == "POST") it.answer("$pendingJson,\"held_until\":16000}") }
+        val store = makeStore(backgroundScope)
+        store.start(session)
+        runCurrent()
+        val writes = ReplicaWrites(store, ZirkularApi(http), askHeldAfterMs = NOT_ASKED)
+
+        assertTrue(writes.answerRequest("r_1", draft, hold = true) is WriteResult.Ok)
+        // Where the clock of `runTest` goes while a real answer is out.
+        advanceTimeBy(NOT_ASKED)
+        runCurrent()
+        assertEquals(listOf("POST"), http.sent.map { it.method })
+        assertTrue(writes.heldAnswers.containsKey("r_1"))
     }
 
     @Test
@@ -282,6 +301,6 @@ class HeldAnswerTest {
 }
 
 /** The test's clock runs on while a real answer is out, so the server would be asked at once. */
-private const val NOT_ASKED = Long.MAX_VALUE
+private const val NOT_ASKED = NEVER_ASK_HELD
 
 private fun offersUndoAt(data: InboxReceiptData, now: Long) = offersUndo(data, now)

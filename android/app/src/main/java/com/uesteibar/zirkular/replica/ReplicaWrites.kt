@@ -56,6 +56,9 @@ const val UNDO_WINDOW_MS = 5_000L
 /** A held answer is in the log by then, with time to spare. */
 const val ASK_HELD_AFTER_MS = UNDO_WINDOW_MS + 5_000L
 
+/** An `askHeldAfterMs` that never asks. For tests: any timeout, however long, passes on the clock of `runTest`. */
+internal const val NEVER_ASK_HELD = Long.MAX_VALUE
+
 /** How often the server must say `pending` before a held answer counts as taken back: a busy server may be late with it once. */
 private const val PENDING_READS = 2
 
@@ -558,6 +561,10 @@ class ReplicaWrites private constructor(
     private suspend fun askHeld(id: String, issueKey: String, creds: Credentials?, answer: HeldAnswer) {
         fun over(s: ReplicaState) = s.overlays.none { it.delivered === answer.delivered }
         if (creds == null) return
+        if (askHeldAfterMs == NEVER_ASK_HELD) {
+            store.state.first(::over)
+            return
+        }
         var pending = 0
         while (true) {
             if (withTimeoutOrNull(askHeldAfterMs) { store.state.first(::over) } != null) return
