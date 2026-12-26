@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000001","cwd":"/home/acme/project"}
+{"type":"rate_limit_event","session_id":"00000000-0000-4000-8000-000000000001","rate_limit_info":{"status":"rejected","resetsAt":1798258460,"rateLimitType":"five_hour"}}
+{"type":"assistant","session_id":"00000000-0000-4000-8000-000000000001","error":"rate_limit","api_error_status":429,"message":{"role":"assistant","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 5:14am (Etc/UTC)"}]}}
+{"type":"result","subtype":"success","session_id":"00000000-0000-4000-8000-000000000001","is_error":true,"api_error_status":429,"result":"You've hit your 5-hour limit · resets 5:14am (Etc/UTC)","terminal_reason":"api_error","num_turns":1,"permission_denials":[]}

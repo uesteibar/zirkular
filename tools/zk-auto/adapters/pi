@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""The Pi adapter of zk-auto: each session is a `pi -p` session in the folder of its project.
+See adapters/README.md for the setup. Tested with Pi 1.11.0.
+"""
+import sys
+
+sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a checkout
+import _cli
+
+THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+GONE = "No session found matching"
+
+
+class Pi(_cli.Adapter):
+    name = claim_prefix = cli_name = "pi"
+    label, variable = "Pi", "ZK_AUTO_PI"
+    background_wakes = False  # `pi -p` ends with its turn, and Pi has no background shell
+
+    def args(self, turn, model_args, config_args):
+        sid = turn.request.get("session")
+        target = ["--session", sid] if sid else ["--name", turn.request["title"]]
+        # No --approve: trust in the project folder is the owner's choice, through "args".
+        return ["-p", "--mode", "json", *config_args, *model_args, *target]
+
+    def model_args(self, request):
+        args = []
+        for key, flag in (("provider", "--provider"), ("model", "--model")):
+            if request.get(key):
+                args += [flag, request[key]]
+        thinking = request.get("reasoning")
+        if thinking in THINKING:
+            args += ["--thinking", thinking]
+        elif thinking:
+            _cli.say(f"Pi has no thinking level {thinking} ({', '.join(THINKING)}): it uses its own")
+        return args
+
+    def read(self, turn, record):
+        kind = record.get("type")
+        if kind == "session":
+            turn.started(record.get("id"))
+        elif kind == "message_end":
+            self.message(turn, record.get("message") or {})
+        elif kind == "agent_settled":
+            turn.done = True
+
+    def message(self, turn, message):
+        """`pi -p` exits 0 on an error of the model: only the last answer says how the turn went."""
+        if message.get("role") != "assistant":
+            return
+        turn.error = turn.usage = None
+        if message.get("stopReason") in ("error", "aborted"):
+            turn.failed_with(str(message.get("errorMessage") or message.get("stopReason")))
+
+    def read_stderr(self, turn, line):
+        if turn.resumed and GONE in line:
+            turn.gone = line.strip()
+
+
+if __name__ == "__main__":
+    _cli.main(Pi)

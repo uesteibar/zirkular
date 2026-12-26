@@ -1,0 +1,1 @@
+{"data": {"id": "ses_acme00000000000000000001", "outcome": "succeeded", "time": {"created": 1798254978991, "updated": 1798255209091, "busy": 1798254979011, "idle": 1798254982007, "archived": 1798255209091}, "title": "ZIR-TITLE-3", "location": {"directory": "/home/acme/project"}}}

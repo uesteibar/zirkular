@@ -1,0 +1,6 @@
+{"type":"step_start","sessionID":"ses_acme00000000000000000001","part":{"type":"step-start"}}
+{"type":"tool_use","sessionID":"ses_acme00000000000000000001","part":{"type":"tool","tool":"execute","state":{"status":"completed","output":"Error: This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action.\n    at <program>:1:14","metadata":{"metadata":{"toolCalls":[{"tool":"zirkular.get_workspace","status":"error"}]}}}}}
+{"type":"step_finish","sessionID":"ses_acme00000000000000000001","part":{"type":"step-finish","reason":"tool-calls"}}
+{"type":"step_start","sessionID":"ses_acme00000000000000000001","part":{"type":"step-start"}}
+{"type":"text","sessionID":"ses_acme00000000000000000001","part":{"type":"text","text":"REFUSED"}}
+{"type":"step_finish","sessionID":"ses_acme00000000000000000001","part":{"type":"step-finish","reason":"stop"}}

@@ -1,0 +1,10 @@
+{"type":"session","version":3,"id":"00000000-0000-4000-8000-000000000001","cwd":"/home/acme/project"}
+{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"message\":\"Acme usage limit reached (monthly, resets in 5d 10h)\"}","content":[]}}
+{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"errorMessage":"429: {\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"message\":\"Acme usage limit reached (monthly, resets in 5d 10h)\"}"}
+{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"message\":\"Acme usage limit reached (monthly, resets in 5d 10h)\"}","content":[]}}
+{"type":"auto_retry_start","attempt":2,"maxAttempts":3,"errorMessage":"429: {\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"message\":\"Acme usage limit reached (monthly, resets in 5d 10h)\"}"}
+{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"message\":\"Acme usage limit reached (monthly, resets in 5d 10h)\"}","content":[]}}
+{"type":"auto_retry_start","attempt":3,"maxAttempts":3,"errorMessage":"429: {\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"message\":\"Acme usage limit reached (monthly, resets in 5d 10h)\"}"}
+{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"message\":\"Acme usage limit reached (monthly, resets in 5d 10h)\"}","content":[]}}
+{"type":"auto_retry_end","attempt":3,"success":false,"finalError":"429: {\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"message\":\"Acme usage limit reached (monthly, resets in 5d 10h)\"}"}
+{"type":"agent_settled","aborted":false}

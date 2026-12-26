@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""The OpenCode adapter of zk-auto: each session is an `opencode run` session in the folder of its
+project. See adapters/README.md for the setup. Tested with OpenCode 2.4.4.
+"""
+import json
+import re
+import sys
+import time
+
+sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a checkout
+import _cli
+
+REFUSED = re.compile(r"permission requested: (\S+) .*auto-rejecting")
+NOT_FOUND = ("SessionNotFoundError", "HTTP 404")
+
+
+class OpenCode(_cli.Adapter):
+    name = claim_prefix = cli_name = "opencode"
+    label, variable = "OpenCode", "ZK_AUTO_OPENCODE"
+    folders = ("~/.opencode/bin",)
+    permission_help = ('Allow the Zirkular tools: add {"action": "zirkular*", "resource": "*", "effect": "allow"} '
+                       'to "permissions" in opencode.json')
+
+    def args(self, turn, model_args, config_args):
+        sid = turn.request.get("session")
+        target = ["--session", sid] if sid else ["--title", turn.request["title"]]
+        return ["run", "--format", "json", *config_args, *model_args, *target]
+
+    def model_args(self, request):
+        """One flag: ``provider/model#variant``."""
+        model, provider = request.get("model"), request.get("provider")
+        reasoning = request.get("reasoning")
+        if model and provider and not model.startswith(f"{provider}/"):
+            model = f"{provider}/{model}"
+        if model and "/" in model:
+            if reasoning and "#" not in model:
+                model = f"{model}#{reasoning}"
+            return ["--model", model]
+        if model or provider or reasoning:
+            _cli.say("OpenCode takes a model as provider/model (with #variant for the reasoning): "
+                     f"it uses its own, not model {model}, provider {provider}, reasoning {reasoning}")
+        return []
+
+    def before_resume(self, turn, sid):
+        """`run --session` with an unknown id creates a session under that id, so ask first."""
+        code, out, err = _cli.capture(turn.cli, ["api", "get", f"/api/session/{sid}"], cwd=turn.cwd)
+        if code == 0:
+            return
+        if any(words in out + err for words in NOT_FOUND):
+            turn.gone = "OpenCode does not have it"
+            return
+        lines = (err or out).strip().splitlines()
+        raise _cli.AdapterError(f"cannot ask OpenCode for session {sid}: {lines[-1] if lines else code}")
+
+    def read(self, turn, record):
+        turn.started(record.get("sessionID"))
+        kind = record.get("type")
+        if kind == "step_finish" and (record.get("part") or {}).get("reason") != "tool-calls":
+            turn.done = True
+        elif kind == "error":
+            self.error(turn, record.get("error") or {})
+
+    def error(self, turn, error):
+        message = str(error.get("message") or error.get("type"))
+        if error.get("status") == 429 or str(error.get("type")).endswith("-limit"):
+            wait = error.get("retryAfterMs")
+            turn.limit(message, time.time() + wait / 1000 if wait else None)
+        else:
+            turn.failed_with(message)
+
+    def read_stderr(self, turn, line):
+        refused = REFUSED.search(line)
+        if refused:
+            tool = refused.group(1)
+            turn.refused(tool, tool.startswith(f"{_cli.SERVER}_"))
+
+    def archive_session(self, cli, sid):
+        code, out, err = _cli.capture(cli, ["api", "patch", f"/api/session/{sid}", "--data",
+                                            json.dumps({"archived": True})])
+        if code == 0:
+            return True
+        _cli.say(f"could not archive OpenCode session {sid}: {(err or out).strip()}")
+        return any(words in out + err for words in NOT_FOUND)
+
+
+if __name__ == "__main__":
+    _cli.main(OpenCode)

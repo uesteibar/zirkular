@@ -1,0 +1,6 @@
+{"type":"step_start","sessionID":"ses_acme00000000000000000001","part":{"type":"step-start"}}
+{"type":"tool_use","sessionID":"ses_acme00000000000000000001","part":{"type":"tool","tool":"execute","state":{"status":"completed","output":"{\"labels\":[],\"me\":\"m_acme\",\"members\":[{\"email\":\"ada@acme.example\",\"id\":\"m_acme\",\"kind\":\"human\",\"name\":\"Ada Acme\",\"role\":\"Member\"},{\"id\":\"m_a92b9","metadata":{"metadata":{"toolCalls":[{"tool":"zirkular.get_workspace","status":"completed"}]}}}}}
+{"type":"step_finish","sessionID":"ses_acme00000000000000000001","part":{"type":"step-finish","reason":"tool-calls"}}
+{"type":"step_start","sessionID":"ses_acme00000000000000000001","part":{"type":"step-start"}}
+{"type":"text","sessionID":"ses_acme00000000000000000001","part":{"type":"text","text":"ACME"}}
+{"type":"step_finish","sessionID":"ses_acme00000000000000000001","part":{"type":"step-finish","reason":"stop"}}

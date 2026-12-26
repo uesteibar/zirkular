@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000001","cwd":"/home/acme/project"}
+{"type":"assistant","session_id":"00000000-0000-4000-8000-000000000001","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__zirkular__get_workspace"}]}}
+{"type":"rate_limit_event","session_id":"00000000-0000-4000-8000-000000000001","rate_limit_info":{"status":"allowed","resetsAt":1798271400,"rateLimitType":"five_hour"}}
+{"type":"assistant","session_id":"00000000-0000-4000-8000-000000000001","message":{"role":"assistant","content":[{"type":"text","text":"ACME"}]}}
+{"type":"result","subtype":"success","session_id":"00000000-0000-4000-8000-000000000001","is_error":false,"api_error_status":null,"result":"ACME","terminal_reason":"completed","num_turns":2,"permission_denials":[]}

@@ -1,0 +1,1 @@
+{"type":"result","subtype":"error_during_execution","session_id":"00000000-0000-4000-8000-000000000000","is_error":true,"errors":["No conversation found with session ID: 00000000-0000-4000-8000-000000000000"],"num_turns":0,"permission_denials":[]}

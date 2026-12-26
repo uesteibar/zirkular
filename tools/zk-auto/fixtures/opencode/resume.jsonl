@@ -1,0 +1,3 @@
+{"type":"step_start","sessionID":"ses_acme00000000000000000001","part":{"type":"step-start"}}
+{"type":"text","sessionID":"ses_acme00000000000000000001","part":{"type":"text","text":"RESUMED"}}
+{"type":"step_finish","sessionID":"ses_acme00000000000000000001","part":{"type":"step-finish","reason":"stop"}}

@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""The T3 Code adapter of zk-auto: one thread per issue, through the `t3` CLI of a running T3 Code.
+See adapters/README.md for the setup. Tested with T3 Code 0.1.9 and 0.1.18.
+
+By Marcio Barrios (https://github.com/uesteibar/zirkular/pull/71), ported to the adapter contract.
+
+T3 Code keeps the list of its threads, so this adapter has no index of its own sessions: only of the
+threads it settled.
+"""
+import json
+import re
+import sys
+from datetime import datetime
+
+sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a checkout
+import _cli
+
+# A release without `thread settle` cannot archive: the agent settles its own thread, if it can.
+NOTE = ("\nThis session is a T3 Code thread. After you move the issue to Done, settle this thread with "
+        "`t3_thread_organize` if you have that tool.\n")
+THREAD_LINE = re.compile(r"Thread (\S+)\s*")  # what `t3 thread start` prints once the thread exists
+STOPPED = re.compile(r"stopped with status \S+: (.+)")
+SETTLE = re.compile(r"^\s+settle\s", re.M)  # in `t3 thread --help`
+NOT_FOUND = "was not found"
+QUIET = ("idle", "completed", "failed", "cancelled", "interrupted", "rolled_back")
+# The id of the effort option is the provider's own; these two are the ones the CLI documents.
+EFFORT_OPTIONS = (("claude", "effort"), ("codex", "reasoningEffort"))
+
+
+class T3Code(_cli.Adapter):
+    name, claim_prefix, cli_name = "t3-code", "t3", "t3"
+    label, variable = "T3 Code", "ZK_AUTO_T3_CODE"
+    folders = ("~/.t3/bin",)
+
+    def config(self):
+        return _cli.load_config(self.profile, extra=("provider",), old="t3.json")
+
+    def output(self, *args):
+        code, out, err = _cli.capture(self.cli(), args)
+        if code != 0:
+            lines = err.strip().splitlines()
+            raise _cli.AdapterError(f"`t3 {' '.join(args)}` failed: {lines[-1] if lines else code}")
+        return out
+
+    def json(self, *args):
+        try:
+            return json.loads(self.output(*args, "--json"))
+        except ValueError:
+            raise _cli.AdapterError(f"`t3 {' '.join(args)}` printed no JSON")
+
+    def show(self, thread):
+        return self.json("thread", "show", "--messages", "0", thread)["thread"]
+
+    def can_settle(self):
+        return SETTLE.search(self.output("thread", "--help")) is not None
+
+    # ---- the verbs
+
+    def describe(self, call):
+        answer = super().describe(call)
+        return {**answer, "can_archive": self.can_settle()}
+
+    def sessions(self, call):
+        settled = self.index.read()
+        folders = dict.fromkeys(self.config()["projects"].values())
+        return {"sessions": [
+            self.row(thread, folder)
+            for folder in folders
+            for thread in self.json("thread", "list", "--project", folder)
+            if _cli.wanted(thread["title"], call)
+            # One that was settled here is archived, until somebody brings it back.
+            and not (thread["threadId"] in settled and thread.get("settled"))]}
+
+    def row(self, thread, folder):
+        busy = thread["status"] not in QUIET
+        if "waitingForInput" in thread:
+            asking = bool(thread["waitingForInput"])
+        else:  # an older release lists no questions: ask for each busy thread
+            asking = busy and bool(self.show(thread["threadId"]).get("pendingRequestCount"))
+        tasks = thread.get("pendingBackgroundTasks") or []
+        # It works without a zk-auto turn: a person wrote there, or background tasks run.
+        background = not asking and (busy or any(task.get("awaited") is not False for task in tasks))
+        started = datetime.fromisoformat(thread["createdAt"].replace("Z", "+00:00")).timestamp()
+        return {"id": thread["threadId"], "title": thread["title"], "cwd": folder, "started": started,
+                "background": background, "asking": asking}
+
+    def archive(self, call):
+        if not self.can_settle():
+            return {"archived": False}
+        sid = call["session"]["id"]
+        code, _, err = _cli.capture(self.cli(), ["thread", "settle", sid])
+        if code != 0 and NOT_FOUND not in err:
+            _cli.say(f"could not settle T3 Code thread {sid}: {err.strip()}")
+            return {"archived": False}
+        self.index.add(sid, call["title"], None)
+        return {"archived": True}
+
+    # ---- a turn
+
+    def model_args(self, request):
+        """The CLI takes a model only with its provider, and an effort only with both."""
+        model, effort = request.get("model"), request.get("reasoning")
+        provider = request.get("provider") or self.config().get("provider")
+        if not (model and provider):
+            if model or effort:
+                _cli.say('T3 Code needs a model and a provider together (set "provider" in harness.json): '
+                         "it uses the default of the project")
+            return []
+        args = ["--provider", provider, "--model", model]
+        if effort:
+            option = next((option for name, option in EFFORT_OPTIONS if name in provider.lower()), None)
+            if option and "--option" in self.output("thread", "start", "--help"):
+                args += ["--option", f"{option}={effort}"]
+            else:
+                _cli.say(f"T3 Code effort {effort} is not used: this `t3`, or provider {provider}, takes none")
+        return args
+
+    def turn(self, request):
+        config, cli = self.config(), self.cli()
+        thread = request.get("session")
+        key = request["project"]["key"]
+        turn = _cli.Turn(self, request)
+        if thread:
+            try:
+                link = self.show(thread).get("link")
+            except _cli.AdapterError as error:
+                if NOT_FOUND in str(error):
+                    return {"outcome": _cli.FAILED,
+                            "reason": f"T3 Code session {thread} no longer exists: {error}"}
+                _cli.say(f"no link for thread {thread}: {error}")
+                link = None
+            self.announce(turn, thread, link)
+            args, folder = ["thread", "send", "--wait", *config["args"], thread, "-"], None
+        else:
+            folder = config["projects"].get(key)
+            if not folder:
+                raise _cli.AdapterError(f"project {key} has no folder: add it to \"projects\" in {config['path']}")
+            args = ["thread", "start", "--wait", "--title", request["title"], *config["args"],
+                    *self.model_args(request), folder, "-"]
+        note = "" if self.can_settle() else NOTE
+        stopped = []
+
+        def line(text):
+            started = None if turn.sid else THREAD_LINE.fullmatch(text)
+            if started:
+                try:
+                    link = self.show(started.group(1)).get("link")
+                except _cli.AdapterError as error:
+                    _cli.say(f"no link for thread {started.group(1)}: {error}")
+                    link = None
+                self.announce(turn, started.group(1), link)
+            failure = STOPPED.search(text)
+            if failure:
+                stopped.append(failure.group(1))
+            if text.strip():
+                turn.last_stderr = text.strip()
+
+        code = _cli.stream(cli, args, request["prompt"] + note, folder, line, line)
+        return self.outcome(turn, code, stopped)
+
+    def announce(self, turn, thread, link):
+        turn.sid = thread
+        print(json.dumps({"session": thread, **({"url": link} if link else {})}), flush=True)
+
+    def outcome(self, turn, code, stopped):
+        """`--wait` also exits non-zero when the thread asks something, or when the connection drops
+        while the thread goes on: then it still has the issue. A quiet thread failed, also after
+        "completed": that may be an older turn, and this message never arrived."""
+        if code == 0:
+            return {"outcome": _cli.ENDED}
+        if stopped and _cli.is_limit(stopped[-1]):
+            turn.limit(stopped[-1])
+            return turn.usage
+        failed = {"outcome": _cli.FAILED,
+                  "reason": stopped[-1] if stopped else turn.last_stderr or f"t3 exited {code}"}
+        if not turn.sid:
+            return failed
+        try:
+            now = self.show(turn.sid)
+        except _cli.AdapterError as error:
+            _cli.say(str(error))
+            return failed
+        if now.get("waitingForInput") or now.get("pendingRequestCount"):
+            return {"outcome": _cli.ASKING}
+        return failed if now["status"] in QUIET else {"outcome": _cli.ENDED}
+
+
+if __name__ == "__main__":
+    _cli.main(T3Code)

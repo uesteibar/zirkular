@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""The Claude Code adapter of zk-auto: each session is a `claude -p` conversation in the folder of
+its project. See adapters/README.md for the setup. Tested with Claude Code 2.1.358.
+"""
+import sys
+
+sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a checkout
+import _cli
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# `claude -p` stops a background command after 10 minutes, and waits no longer for a subagent.
+# A build or a test run can take more. Both stay the owner's when the environment sets them.
+TWO_HOURS = str(2 * 60 * 60 * 1000)
+BACKGROUND_ENV = {"BASH_DEFAULT_TIMEOUT_MS": TWO_HOURS, "BASH_MAX_TIMEOUT_MS": TWO_HOURS,
+                  "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": TWO_HOURS}
+GONE = "No conversation found"
+LIMIT_NAMES = {"five_hour": "5-hour limit", "seven_day": "weekly limit"}
+
+
+class ClaudeCode(_cli.Adapter):
+    name = claim_prefix = "claude-code"
+    label, cli_name, variable = "Claude Code", "claude", "ZK_AUTO_CLAUDE_CODE"
+    folders = ("~/.claude/local",)
+    permission_help = ('Allow the Zirkular tools: add "--allowedTools=mcp__zirkular" to "args" in harness.json, '
+                       'or "mcp__zirkular" to permissions.allow in a settings file Claude Code reads')
+
+    def env(self):
+        return BACKGROUND_ENV
+
+    def args(self, turn, model_args, config_args):
+        sid = turn.request.get("session")
+        target = ["--resume", sid] if sid else ["--name", turn.request["title"]]
+        return ["-p", "--output-format", "stream-json", "--verbose", *config_args, *model_args, *target]
+
+    def model_args(self, request):
+        args = ["--model", request["model"]] if request.get("model") else []
+        if request.get("provider"):
+            _cli.say(f"Claude Code takes no provider from a flag: provider {request['provider']} is not used")
+        effort = request.get("reasoning")
+        if effort in EFFORTS:
+            args += ["--effort", effort]
+        elif effort:
+            _cli.say(f"Claude Code has no effort {effort} ({', '.join(EFFORTS)}): it uses its own")
+        return args
+
+    def read(self, turn, record):
+        kind, subtype = record.get("type"), record.get("subtype")
+        if kind == "system" and subtype == "init":
+            turn.started(record.get("session_id"))
+        elif kind == "system" and subtype == "permission_denied":
+            self.denial(turn, record)
+        elif kind == "rate_limit_event":
+            info = record.get("rate_limit_info") or {}
+            if info.get("status") == "rejected":
+                what = LIMIT_NAMES.get(info.get("rateLimitType"), "usage limit")
+                turn.limit(f"Claude Code hit its {what}", info.get("resetsAt"))
+        elif kind == "result":  # one per turn; a turn that background work opened adds one
+            for denial in record.get("permission_denials") or []:
+                self.denial(turn, denial)
+            self.result(turn, record)
+
+    def denial(self, turn, denial):
+        tool = str(denial.get("tool_name"))
+        parts = tool.split("__")  # mcp__<server>__<tool>
+        turn.refused(tool, len(parts) > 2 and parts[0] == "mcp" and _cli.SERVER in parts[1])
+
+    def result(self, turn, record):
+        text = " ".join(record.get("errors") or []) or str(record.get("result") or record.get("subtype"))
+        if GONE in text:
+            turn.gone = text
+        elif record.get("api_error_status") == 429:
+            turn.limit(text)
+        elif record.get("is_error"):
+            turn.failed_with(text)
+        else:
+            turn.done, turn.error = True, None
+
+
+if __name__ == "__main__":
+    _cli.main(ClaudeCode)

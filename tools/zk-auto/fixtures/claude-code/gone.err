@@ -1,0 +1,2 @@
+Ignoring 1 permissions.allow entry from .claude/settings.json: this workspace has not been trusted. Run Claude Code interactively here once and accept the trust dialog, or set projects["/home/acme/project"].hasTrustDialogAccepted: true in /home/acme/project
+No conversation found with session ID: 00000000-0000-4000-8000-000000000000

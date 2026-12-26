@@ -1,0 +1,806 @@
+#!/usr/bin/env python3
+"""Tests of the adapters in adapters/. Each one runs against a fake of its CLI that prints what the
+real CLI printed (fixtures/, scrubbed), so a test needs no harness, account or model.
+
+Run: python3 tools/zk-auto/test_adapters.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ADAPTERS = HERE / "adapters"
+FIXTURES = HERE / "fixtures"
+UUID = "00000000-0000-4000-8000-000000000001"
+
+# A fake CLI: it answers from the rules of replay.json and records what it got. The rule with the
+# most words of the command line wins, then the newest.
+FAKE_CLI = """#!{python}
+import json, os, sys
+from pathlib import Path
+here = Path({here!r})
+argv = sys.argv[1:]
+rules = [r for r in json.loads((here / "replay.json").read_text()) if all(w in argv for w in r["match"])]
+def log(entry):
+    with open(here / "calls.jsonl", "a") as f:
+        f.write(json.dumps(entry) + "\\n")
+if argv[:1] == ["app-server"] and rules:
+    if rules[-1]["exit"]:
+        sys.exit(rules[-1]["exit"])
+    for line in sys.stdin:
+        message = json.loads(line)
+        log({{"argv": argv, "rpc": message}})
+        if "id" in message:
+            print(json.dumps({{"id": message["id"], "result": {{}}}}), flush=True)
+    sys.exit()
+stdin = "" if sys.stdin.isatty() else sys.stdin.read()
+log({{"argv": argv, "cwd": os.getcwd(), "stdin": stdin,
+     "env": {{k: v for k, v in os.environ.items() if k.startswith(("BASH_", "CLAUDE_"))}}}})
+if not rules:
+    sys.exit("fake CLI: no rule for " + " ".join(argv))
+rule = max(enumerate(rules), key=lambda r: (len(r[1]["match"]), r[0]))[1]
+out, err = rule["stdout"], rule["stderr"]
+if rule["unique"]:  # each process gets its own session id
+    out = out.replace(rule["unique"], rule["unique"] + "-" + str(os.getpid()))
+sys.stdout.write(out)
+sys.stderr.write(err)
+sys.exit(rule["exit"])
+"""
+
+
+class AdapterCase(unittest.TestCase):
+    """One profile "acme" whose project ACME is a folder, and a fake CLI first on PATH."""
+
+    NAME = CLI = None
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.user_home, self.bin, self.folder = self.root / "home", self.root / "bin", self.root / "acme-app"
+        self.profile_dir = self.user_home / ".config" / "zk-auto" / "acme"
+        for folder in (self.bin, self.folder, self.profile_dir):
+            folder.mkdir(parents=True)
+        self.env = {"HOME": str(self.user_home), "PATH": str(self.bin), "PYTHONDONTWRITEBYTECODE": "1"}
+        self.rules = []
+        fake = self.bin / self.CLI
+        fake.write_text(FAKE_CLI.format(python=sys.executable, here=str(self.root)))
+        fake.chmod(0o755)
+        self.save_rules()
+        self.config()
+
+    # ---- the fake CLI
+
+    def save_rules(self):
+        (self.root / "replay.json").write_text(json.dumps(self.rules))
+
+    def replay(self, *match, fixture=None, stdout="", stderr="", exit=0, unique=None):
+        """Answer command lines that contain ``match``. A ``fixture`` is a recording of this CLI:
+        ``NAME.jsonl`` or ``NAME.out`` for stdout, and ``NAME.err`` for stderr."""
+        if fixture:
+            folder = FIXTURES / self.NAME
+            read = lambda *names: "".join((folder / n).read_text() for n in names if (folder / n).exists())
+            stdout = read(f"{fixture}.jsonl", f"{fixture}.out", f"{fixture}.json") + stdout
+            stderr = read(f"{fixture}.err") + stderr
+        self.rules.append({"match": list(match), "stdout": stdout, "stderr": stderr, "exit": exit, "unique": unique})
+        self.save_rules()
+
+    def calls(self, *match):
+        path = self.root / "calls.jsonl"
+        calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [c for c in calls if all(w in c["argv"] for w in match)]
+
+    # ---- the adapter
+
+    def config(self, config=None, **more):
+        config = {"projects": {"ACME": str(self.folder)}, **more} if config is None else config
+        text = config if isinstance(config, str) else json.dumps(config)
+        (self.profile_dir / "harness.json").write_text(text)
+
+    def start_adapter(self, verb, **call):
+        process = subprocess.Popen(
+            [sys.executable, str(ADAPTERS / self.NAME), verb], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, env=self.env, cwd=self.root, text=True)
+        process.stdin.write(json.dumps({"contract": 1, "profile": "acme", **call}))
+        process.stdin.close()
+        process.stdin = None
+        return process
+
+    def adapter(self, verb, **call):
+        process = self.start_adapter(verb, **call)
+        out, err = process.communicate(timeout=60)
+        return subprocess.CompletedProcess(process.args, process.returncode, out, err)
+
+    def answer(self, verb, **call):
+        done = self.adapter(verb, **call)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def refusal(self, verb="describe", **call):
+        """The one line with which the adapter says why it cannot answer."""
+        done = self.adapter(verb, **call)
+        self.assertEqual((done.returncode, done.stdout), (1, ""), done.stderr)
+        self.assertEqual(len(done.stderr.strip().splitlines()), 1, done.stderr)
+        return done.stderr.strip()
+
+    def request(self, session=None, key="ACME", **more):
+        return {"key": f"{key}-1", "title": f"{key}-1", "session": session, "project": {"key": key, "name": "Acme"},
+                "prompt": "Order the tiles", **more}
+
+    def turn(self, session=None, **more):
+        """Run one turn. Returns the session records, the outcome and the log."""
+        done = self.adapter("run", **self.request(session, **more))
+        records = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertTrue(records, done.stderr)
+        return records[:-1], records[-1], done.stderr
+
+    def rows(self, **ask):
+        ask = ask or {"prefix": "", "key_re": r"[A-Z]+-\d+"}
+        return self.answer("sessions", **ask)["sessions"]
+
+
+class CliAdapterTests:
+    """What the four adapters with their own session index share. A subclass names its CLI and its recordings."""
+
+    SID = UUID
+    RUN = ()  # words of the command line of a turn
+    RESUME = ()  # what a resumed turn has and a new one has not
+    BACKGROUND_WAKES = True
+    CLAIM_PREFIX = None
+
+    def arrange(self, fixture="ok", **more):
+        self.replay(*self.RUN, fixture=fixture, **more)
+
+    def arrange_resume(self):
+        self.arrange("resume")
+
+    def arrange_gone(self):
+        self.arrange("gone", exit=1)
+
+    def turn_calls(self):
+        return self.calls(*self.RUN)
+
+    def started(self):
+        """A session that exists, from a first turn."""
+        self.arrange()
+        records, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+        return records[0]["session"]
+
+    def test_describe(self):
+        self.assertEqual(self.answer("describe"), {
+            "name": self.LABEL, "claim_prefix": self.CLAIM_PREFIX, "parallel_safe": False, "can_archive": True,
+            "projects": ["ACME"], "background_wakes": self.BACKGROUND_WAKES})
+
+    def test_parallel_turns_are_the_owners_choice(self):
+        self.config(parallel=True)
+        self.assertTrue(self.answer("describe")["parallel_safe"])
+
+    def test_a_start_gives_the_prompt_on_stdin_and_names_the_session(self):
+        before = time.time()
+        self.arrange()
+        records, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+        self.assertEqual(records, [{"session": self.SID}])
+        [call] = self.turn_calls()
+        self.assertEqual((call["stdin"], call["cwd"]), ("Order the tiles", str(self.folder)))
+        self.assertNotIn("Order the tiles", call["argv"])
+        for word in self.RESUME:
+            self.assertNotIn(word, call["argv"])
+        [row] = self.rows()
+        self.assertEqual({k: v for k, v in row.items() if k != "started"}, {
+            "id": self.SID, "title": "ACME-1", "cwd": str(self.folder), "background": False, "asking": False})
+        self.assertTrue(before - 1 <= row["started"] <= time.time())
+        self.assertIn(self.SID, log, "the raw stream of the CLI goes to the log")
+
+    def test_sessions_match_exact_titles_or_a_shape(self):
+        self.started()
+        self.assertEqual(len(self.rows(titles=["ACME-1"])), 1)
+        self.assertEqual(self.rows(titles=["ACME-2"]), [])
+        self.assertEqual(self.rows(prefix="test/", key_re=r"[A-Z]+-\d+"), [])
+
+    def test_a_resume_goes_on_in_the_folder_of_the_session(self):
+        session = self.started()
+        other = self.root / "moved"
+        other.mkdir()
+        self.config({"projects": {"ACME": str(other)}})
+        self.arrange_resume()
+        records, outcome, log = self.turn(session)
+        self.assertEqual((records, outcome), ([{"session": session}], {"outcome": "ended"}), log)
+        call = self.turn_calls()[-1]
+        self.assertIn(session, call["argv"])
+        for word in self.RESUME:
+            self.assertIn(word, call["argv"])
+        self.assertEqual((call["cwd"], call["stdin"]), (str(self.folder), "Order the tiles"))
+        self.assertEqual([r["title"] for r in self.rows()], ["ACME-1"])
+
+    def test_the_extra_arguments_go_on_new_and_resumed_turns(self):
+        self.config(args=["--add-dir", "/srv/acme"])
+        session = self.started()
+        self.arrange_resume()
+        self.turn(session)
+        for call in self.turn_calls():
+            at = call["argv"].index("--add-dir")
+            self.assertEqual(call["argv"][at + 1], "/srv/acme")
+
+    def test_the_extra_arguments_come_before_the_model_of_the_issue(self):
+        """A CLI takes the last of two flags: the issue's model wins over a default in "args"."""
+        self.config(args=["--add-dir", "/srv/acme"])
+        self.arrange()
+        self.turn(model="acme/big")
+        argv = self.turn_calls()[0]["argv"]
+        self.assertLess(argv.index("--add-dir"), argv.index("-m" if "-m" in argv else "--model"))
+
+    def test_a_session_that_is_gone_fails_the_turn_and_leaves_the_list(self):
+        session = self.started()
+        self.arrange_gone()
+        records, outcome, log = self.turn(session)
+        self.assertEqual((records, outcome["outcome"]), ([], "failed"), log)
+        self.assertIn(session, outcome["reason"])
+        self.assertIn("no longer exists", outcome["reason"])
+        self.assertEqual(self.rows(), [])
+
+    def test_a_project_without_a_folder_fails_without_running_the_cli(self):
+        records, outcome, _ = self.turn(key="BLD")
+        self.assertEqual((records, outcome["outcome"]), ([], "failed"))
+        self.assertIn("BLD", outcome["reason"])
+        self.assertIn("harness.json", outcome["reason"])
+        self.assertEqual(self.turn_calls(), [])
+
+    def test_where_names_the_folder(self):
+        self.assertIn(str(self.folder), self.answer("where", project={"key": "ACME", "name": "Acme"})["text"])
+        self.assertIn("BLD", self.answer("where", project={"key": "BLD", "name": "Building"})["text"])
+
+    def test_a_cli_that_dies_without_a_word_fails_the_turn(self):
+        self.replay(*self.RUN, stderr="cannot reach the model server\n", exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "failed", log)
+        self.assertIn("cannot reach the model server", outcome["reason"])
+
+    def test_the_cli_is_found_where_it_installs_itself_or_where_a_variable_says(self):
+        elsewhere = self.root / "opt" / f"my-{self.CLI}"
+        elsewhere.parent.mkdir()
+        (self.bin / self.CLI).rename(elsewhere)
+        self.assertIn(self.VARIABLE, self.refusal())
+        self.env[self.VARIABLE] = str(elsewhere)
+        self.assertEqual(self.answer("describe")["claim_prefix"], self.CLAIM_PREFIX)
+        del self.env[self.VARIABLE]
+        usual = self.user_home / ".local" / "bin" / self.CLI
+        usual.parent.mkdir(parents=True)
+        elsewhere.rename(usual)
+        self.assertEqual(self.answer("describe")["claim_prefix"], self.CLAIM_PREFIX)
+
+    def test_a_missing_cli_is_one_clear_line(self):
+        (self.bin / self.CLI).unlink()
+        line = self.refusal()
+        self.assertIn(f"`{self.CLI}`", line)
+        self.assertIn(self.VARIABLE, line)
+
+    def test_a_bad_config_is_one_line_that_says_what_to_change(self):
+        projects = {"ACME": str(self.folder)}
+        for config, words in (
+                ("{", "harness.json"),
+                ([], '"projects"'),
+                ({"projects": {}}, '"projects"'),
+                ({"projects": {"ACME": 1}}, "ACME"),
+                ({"projects": {"ACME": "acme-app"}}, "full path"),
+                ({"projects": {"ACME": str(self.root / "nowhere")}}, "nowhere"),
+                ({"projects": projects, "args": "--search"}, '"args"'),
+                ({"projects": projects, "parallel": "yes"}, '"parallel"'),
+                ({"projects": projects, "arg": []}, '"arg"'),
+        ):
+            with self.subTest(config=config):
+                self.config(config)
+                self.assertIn(words, self.refusal())
+        (self.profile_dir / "harness.json").unlink()
+        line = self.refusal()
+        self.assertIn(str(self.profile_dir / "harness.json"), line)
+        self.assertIn('{"projects":', line)
+
+    def test_two_turns_can_start_together(self):
+        self.config(parallel=True)
+        self.arrange(unique=self.SID)
+        running = [self.start_adapter("run", **{**self.request(), "title": f"ACME-{n}"}) for n in range(1, 9)]
+        for process in running:
+            out, err = process.communicate(timeout=60)
+            self.assertEqual(json.loads(out.splitlines()[-1]), {"outcome": "ended"}, err)
+        self.assertEqual(sorted(r["title"] for r in self.rows()), [f"ACME-{n}" for n in range(1, 9)])
+
+    def test_an_unknown_verb_or_contract_is_not_supported(self):
+        for verb, more in (("explode", {}), ("describe", {"contract": 2})):
+            done = self.adapter(verb, **more)
+            self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+
+
+class ClaudeCodeTests(CliAdapterTests, AdapterCase):
+    NAME, CLI, LABEL, CLAIM_PREFIX = "claude-code", "claude", "Claude Code", "claude-code"
+    VARIABLE, RUN, RESUME = "ZK_AUTO_CLAUDE_CODE", ("-p",), ("--resume",)
+
+    def test_a_new_session_has_the_title_and_streams_json(self):
+        self.started()
+        [call] = self.turn_calls()
+        argv = call["argv"]
+        self.assertEqual(argv[argv.index("--name") + 1], "ACME-1")
+        self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
+
+    def test_model_and_effort_are_claudes_flags_and_the_rest_is_said(self):
+        self.arrange()
+        _, _, log = self.turn(model="haiku", provider="acme", reasoning="high")
+        argv = self.turn_calls()[0]["argv"]
+        self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--effort") + 1]), ("haiku", "high"))
+        self.assertNotIn("acme", argv)
+        self.assertIn("provider acme", log)
+        _, _, log = self.turn(reasoning="ludicrous")
+        self.assertNotIn("ludicrous", self.turn_calls()[1]["argv"])
+        self.assertIn("ludicrous", log)
+
+    def test_a_refused_zirkular_tool_fails_the_turn_and_says_what_to_change(self):
+        self.arrange("refused")
+        records, outcome, log = self.turn()
+        self.assertEqual((records, outcome["outcome"]), ([{"session": UUID}], "failed"), log)
+        self.assertIn("mcp__zirkular__get_workspace", outcome["reason"])
+        self.assertIn("--allowedTools=mcp__zirkular", outcome["reason"])
+
+    def test_another_refused_tool_is_only_said(self):
+        refused = (FIXTURES / self.NAME / "refused.jsonl").read_text()
+        self.replay("-p", stdout=refused.replace("mcp__zirkular__get_workspace", "Write"))
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+        self.assertIn("zk-auto: Claude Code refused Write", log)
+
+    def test_a_model_it_cannot_use_fails_with_its_words(self):
+        self.arrange("badmodel", exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "failed", log)
+        self.assertIn("issue with the selected model", outcome["reason"])
+
+    def test_a_usage_limit_waits_until_its_reset(self):
+        self.arrange("limit", exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual((outcome["outcome"], outcome["resets_at"]), ("usage_limit", 1798258460), log)
+        self.assertIn("5-hour limit", outcome["reason"])
+
+    def test_a_usage_limit_without_a_reset_time(self):
+        lines = (FIXTURES / self.NAME / "limit.jsonl").read_text().splitlines(True)
+        self.replay("-p", stdout="".join(x for x in lines if "rate_limit_event" not in x).split(" · resets")[0]
+                    + '"}]}}\n' + lines[-1].replace("resets 5:14am (Etc/UTC)", "").replace("· ", ""), exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "usage_limit", log)
+        self.assertNotIn("resets_at", outcome)
+
+    def test_background_work_may_run_for_two_hours_unless_the_owner_says_otherwise(self):
+        self.started()
+        self.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
+        self.turn()
+        first, second = [c["env"] for c in self.turn_calls()]
+        self.assertEqual(first["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"], "7200000")
+        self.assertEqual(second["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"], "0")
+
+    def test_archive_forgets_the_session(self):
+        session = self.started()
+        self.assertEqual(self.answer("archive", session={"id": session, "title": "ACME-1"}, title="ACME-1"),
+                         {"archived": True})
+        self.assertEqual(self.rows(), [])
+
+
+class CodexTests(CliAdapterTests, AdapterCase):
+    NAME, CLI, LABEL, CLAIM_PREFIX = "codex", "codex", "Codex", "codex"
+    VARIABLE, RUN, RESUME = "ZK_AUTO_CODEX", ("exec",), ("resume",)
+    BACKGROUND_WAKES = False
+
+    def setUp(self):
+        super().setUp()
+        self.replay("app-server")
+
+    def names(self):
+        return [c["rpc"]["params"] for c in self.calls("app-server") if c["rpc"]["method"] == "thread/name/set"]
+
+    def test_a_new_session_gets_the_title_through_the_app_server(self):
+        session = self.started()
+        self.assertEqual(self.names(), [{"threadId": session, "name": "ACME-1"}])
+        argv = self.turn_calls()[0]["argv"]
+        self.assertEqual((argv[argv.index("-C") + 1], argv[-1]), (str(self.folder), "-"))
+        self.arrange_resume()
+        self.turn(session)
+        self.assertEqual(len(self.names()), 1, "a resumed session has its name")
+
+    def test_a_title_that_cannot_be_set_does_not_fail_the_turn(self):
+        self.replay("app-server", exit=1)
+        self.arrange()
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertIn("title", log)
+
+    def test_model_provider_and_effort_are_config_of_codex(self):
+        self.arrange()
+        self.turn(model="gpt-acme", provider="acme", reasoning="high")
+        argv = self.turn_calls()[0]["argv"]
+        self.assertEqual(argv[argv.index("-m") + 1], "gpt-acme")
+        self.assertIn('model_provider="acme"', argv)
+        self.assertIn('model_reasoning_effort="high"', argv)
+
+    def test_a_refused_zirkular_tool_fails_the_turn_and_says_what_to_change(self):
+        self.arrange("refused")
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "failed", log)
+        self.assertIn("delete_issue", outcome["reason"])
+        self.assertIn('default_tools_approval_mode = "approve"', outcome["reason"])
+
+    def test_a_refused_tool_of_another_server_is_only_said(self):
+        refused = (FIXTURES / self.NAME / "refused.jsonl").read_text()
+        self.replay("exec", stdout=refused.replace('"zirkular"', '"acme-crm"'))
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+        self.assertIn("zk-auto: Codex refused acme-crm delete_issue", log)
+
+    def test_a_usage_limit_without_a_reset_time(self):
+        self.arrange("limit", exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "usage_limit", log)
+        self.assertNotIn("resets_at", outcome)
+        self.assertIn("usage limit", outcome["reason"])
+
+    def test_a_usage_limit_that_resets_later_today_or_tomorrow(self):
+        self.arrange("limit-reset", exit=1)
+        _, outcome, log = self.turn()
+        at = datetime.fromtimestamp(outcome["resets_at"])
+        self.assertEqual((outcome["outcome"], at.hour, at.minute), ("usage_limit", 5, 15), log)
+        self.assertTrue(time.time() - 120 < outcome["resets_at"] <= time.time() + 24 * 3600)
+
+    def test_a_usage_limit_that_names_the_day(self):
+        text = (FIXTURES / self.NAME / "limit-reset.jsonl").read_text()
+        self.replay("exec", stdout=text.replace("5:15 AM", "Jan 1st, 2099 3:33 PM"), exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["resets_at"], datetime(2099, 1, 1, 15, 33).timestamp(), log)
+
+    def test_archive_runs_codex_archive(self):
+        session = self.started()
+        self.replay("archive", stdout=f"Archived session {session}.\n")
+        self.assertEqual(self.answer("archive", session={"id": session}, title="ACME-1"), {"archived": True})
+        self.assertEqual(self.calls("archive")[0]["argv"], ["archive", session])
+        self.assertEqual(self.rows(), [])
+
+    def test_a_session_codex_cannot_archive_any_more_is_forgotten(self):
+        session = self.started()
+        self.replay("archive", stderr="Error: failed to archive session\n", exit=1)
+        self.assertEqual(self.answer("archive", session={"id": session}, title="ACME-1"), {"archived": True})
+        self.assertEqual(self.rows(), [])
+
+    def test_an_archive_that_could_not_run_is_tried_again(self):
+        session = self.started()
+        self.replay("archive", stderr="Error: permission denied\n", exit=1)
+        self.assertEqual(self.answer("archive", session={"id": session}, title="ACME-1"), {"archived": False})
+        self.assertEqual(len(self.rows()), 1)
+
+
+class OpenCodeTests(CliAdapterTests, AdapterCase):
+    NAME, CLI, LABEL, CLAIM_PREFIX = "opencode", "opencode", "OpenCode", "opencode"
+    VARIABLE, RUN, RESUME, SID = "ZK_AUTO_OPENCODE", ("run",), ("--session",), "ses_acme00000000000000000001"
+
+    def setUp(self):
+        super().setUp()
+        self.replay("api", "get", fixture="session")
+
+    def arrange_resume(self):
+        self.arrange("resume")
+
+    def arrange_gone(self):
+        self.replay("api", "get", f"/api/session/{self.SID}", fixture="nosession", exit=1)
+
+    def test_a_new_session_has_the_title_and_streams_json(self):
+        self.started()
+        argv = self.turn_calls()[0]["argv"]
+        self.assertEqual((argv[argv.index("--title") + 1], argv[argv.index("--format") + 1]), ("ACME-1", "json"))
+
+    def test_a_resume_asks_first_because_run_would_create_an_unknown_session(self):
+        session = self.started()
+        self.arrange_gone()
+        self.turn(session)
+        self.assertEqual(len(self.turn_calls()), 1, "no turn on a session that is not there")
+
+    def test_a_server_that_cannot_say_fails_the_turn_and_keeps_the_session(self):
+        session = self.started()
+        self.replay("api", "get", f"/api/session/{self.SID}", stderr="connection refused\n", exit=1)
+        _, outcome, log = self.turn(session)
+        self.assertEqual(outcome["outcome"], "failed", log)
+        self.assertIn("connection refused", outcome["reason"])
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_model_and_variant_are_one_flag(self):
+        self.arrange()
+        self.turn(model="big", provider="acme", reasoning="high")
+        self.turn(model="acme/big")
+        first, second = [c["argv"] for c in self.turn_calls()]
+        self.assertEqual(first[first.index("--model") + 1], "acme/big#high")
+        self.assertEqual(second[second.index("--model") + 1], "acme/big")
+        _, _, log = self.turn(model="big", reasoning="high")
+        self.assertNotIn("--model", self.turn_calls()[2]["argv"])
+        self.assertIn("provider/model", log)
+
+    def test_a_refused_zirkular_tool_fails_the_turn_and_says_what_to_change(self):
+        self.arrange("refused")
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "failed", log)
+        self.assertIn("zirkular_get_workspace", outcome["reason"])
+        self.assertIn('"action": "zirkular*"', outcome["reason"])
+
+    def test_another_refused_permission_is_only_said(self):
+        err = (FIXTURES / self.NAME / "refused.err").read_text().replace("zirkular_get_workspace", "external_directory")
+        self.arrange("ok", stderr=err)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+        self.assertIn("zk-auto: OpenCode refused external_directory", log)
+
+    def test_a_model_it_cannot_use_fails_with_its_words(self):
+        self.arrange("badmodel", exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "failed", log)
+        self.assertIn("Model unavailable", outcome["reason"])
+
+    def test_a_usage_limit_waits_until_its_reset(self):
+        before = time.time()
+        self.arrange("limit", exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "usage_limit", log)
+        self.assertTrue(before + 3967 - 2 <= outcome["resets_at"] <= time.time() + 3967 + 2)
+
+    def test_a_usage_limit_without_a_reset_time(self):
+        text = (FIXTURES / self.NAME / "limit.jsonl").read_text()
+        self.replay("run", stdout=text.replace(',"retryAfterMs":3967000', ""), exit=1)
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "usage_limit", log)
+        self.assertNotIn("resets_at", outcome)
+
+    def test_archive_goes_through_the_api(self):
+        session = self.started()
+        self.replay("api", "patch")
+        self.assertEqual(self.answer("archive", session={"id": session}, title="ACME-1"), {"archived": True})
+        argv = self.calls("api", "patch")[0]["argv"]
+        self.assertEqual(argv[:4], ["api", "patch", f"/api/session/{session}", "--data"])
+        self.assertEqual(json.loads(argv[4]), {"archived": True})
+        self.assertEqual(self.rows(), [])
+
+    def test_an_archive_that_could_not_run_is_tried_again(self):
+        session = self.started()
+        self.replay("api", "patch", stderr="connection refused\n", exit=1)
+        self.assertEqual(self.answer("archive", session={"id": session}, title="ACME-1"), {"archived": False})
+        self.assertEqual(len(self.rows()), 1)
+
+
+class PiTests(CliAdapterTests, AdapterCase):
+    NAME, CLI, LABEL, CLAIM_PREFIX = "pi", "pi", "Pi", "pi"
+    VARIABLE, RUN, RESUME = "ZK_AUTO_PI", ("-p",), ("--session",)
+    BACKGROUND_WAKES = False
+
+    def test_a_new_session_has_the_title_and_streams_json(self):
+        self.started()
+        argv = self.turn_calls()[0]["argv"]
+        self.assertEqual((argv[argv.index("--name") + 1], argv[argv.index("--mode") + 1]), ("ACME-1", "json"))
+
+    def test_model_provider_and_thinking_are_pis_flags(self):
+        self.arrange()
+        self.turn(model="big", provider="acme", reasoning="high")
+        argv = self.turn_calls()[0]["argv"]
+        self.assertEqual([argv[argv.index(f) + 1] for f in ("--model", "--provider", "--thinking")],
+                         ["big", "acme", "high"])
+        _, _, log = self.turn(reasoning="ludicrous")
+        self.assertNotIn("--thinking", self.turn_calls()[1]["argv"])
+        self.assertIn("ludicrous", log)
+
+    def test_the_adapter_does_not_trust_the_folder_by_itself(self):
+        self.started()
+        self.assertNotIn("--approve", self.turn_calls()[0]["argv"])
+
+    def test_a_model_it_cannot_use_exits_0_and_still_fails(self):
+        self.arrange("badmodel")
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "failed", log)
+        self.assertIn("issue with the selected model", outcome["reason"])
+
+    def test_a_usage_limit_exits_0_and_waits_until_its_reset(self):
+        before = time.time()
+        self.arrange("limit")
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "usage_limit", log)
+        wait = (5 * 24 + 10) * 3600
+        self.assertTrue(before + wait - 2 <= outcome["resets_at"] <= time.time() + wait + 2)
+        self.assertIn("Acme usage limit reached", outcome["reason"])
+
+    def test_a_usage_limit_without_a_reset_time(self):
+        text = (FIXTURES / self.NAME / "limit.jsonl").read_text()
+        self.replay("-p", stdout=text.replace(", resets in 5d 10h", ""))
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome["outcome"], "usage_limit", log)
+        self.assertNotIn("resets_at", outcome)
+
+    def test_an_error_that_a_retry_overcame_does_not_fail_the_turn(self):
+        limit = (FIXTURES / self.NAME / "limit.jsonl").read_text().splitlines(True)
+        good = (FIXTURES / self.NAME / "ok.jsonl").read_text().splitlines(True)
+        self.replay("-p", stdout="".join(good[:1] + limit[1:3] + good[1:]))
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+
+    def test_archive_forgets_the_session(self):
+        session = self.started()
+        self.assertEqual(self.answer("archive", session={"id": session}, title="ACME-1"), {"archived": True})
+        self.assertEqual(self.rows(), [])
+
+
+class T3CodeTests(AdapterCase):
+    """T3 Code keeps its own threads, so this adapter has no index: it asks `t3`."""
+
+    NAME, CLI = "t3-code", "t3"
+    THREAD = f"mcp:{UUID}"
+
+    def setUp(self):
+        super().setUp()
+        self.release("0.1.18")
+
+    def release(self, version):
+        self.replay("thread", "--help", fixture=f"help-{version}")
+        self.replay("thread", "start", "--help", fixture=f"starthelp-{version}")
+        self.replay("thread", "list", fixture=f"list-{version}")
+        self.replay("thread", "show", fixture="show")
+
+    def thread(self, **changes):
+        """The recorded thread of `t3 thread show` with ``changes``."""
+        data = json.loads((FIXTURES / self.NAME / "show.json").read_text())
+        data["thread"].update(changes)
+        self.replay("thread", "show", stdout=json.dumps(data))
+
+    def listed(self, version="0.1.18", **changes):
+        row = json.loads((FIXTURES / self.NAME / f"list-{version}.json").read_text())[0]
+        self.replay("thread", "list", stdout=json.dumps([{**row, **changes}]))
+
+    def test_describe(self):
+        self.assertEqual(self.answer("describe"), {
+            "name": "T3 Code", "claim_prefix": "t3", "parallel_safe": False, "can_archive": True,
+            "projects": ["ACME"], "background_wakes": True})
+
+    def test_a_release_that_cannot_settle_cannot_archive(self):
+        self.release("0.1.9")
+        self.assertFalse(self.answer("describe")["can_archive"])
+
+    def test_a_start_names_the_thread_and_links_it(self):
+        self.replay("thread", "start", fixture="start")
+        records, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+        [record] = records
+        self.assertEqual(record["session"], self.THREAD)
+        self.assertTrue(record["url"].startswith("https://app.t3.codes/threads/"))
+        [call] = self.calls("thread", "start", "--wait")
+        self.assertEqual(call["argv"][-2:], [str(self.folder), "-"])
+        self.assertEqual(call["argv"][call["argv"].index("--title") + 1], "ACME-1")
+        self.assertTrue(call["stdin"].startswith("Order the tiles"))
+        self.assertNotIn("Order the tiles", call["argv"])
+
+    def test_a_resume_sends_to_the_thread(self):
+        self.config(args=["--fresh"])
+        self.replay("thread", "send", fixture="start")
+        records, outcome, log = self.turn(self.THREAD)
+        self.assertEqual((records[0]["session"], outcome), (self.THREAD, {"outcome": "ended"}), log)
+        [call] = self.calls("thread", "send")
+        self.assertEqual(call["argv"], ["thread", "send", "--wait", "--fresh", self.THREAD, "-"])
+
+    def test_a_thread_that_is_gone_fails_the_turn(self):
+        self.replay("thread", "show", self.THREAD, fixture="nothread", exit=1)
+        records, outcome, log = self.turn(self.THREAD)
+        self.assertEqual((records, outcome["outcome"]), ([], "failed"), log)
+        self.assertIn("no longer exists", outcome["reason"])
+        self.assertEqual(self.calls("thread", "send"), [])
+
+    def test_a_model_goes_with_its_provider_and_the_effort_where_t3_has_options(self):
+        self.replay("thread", "start", fixture="start")
+        self.config(provider="codex")
+        self.turn(model="gpt-acme", reasoning="low")
+        self.turn(model="big", provider="claudeAgent", reasoning="high")
+        first, second = [c["argv"] for c in self.calls("thread", "start", "--wait")]
+        self.assertEqual([first[first.index(f) + 1] for f in ("--provider", "--model", "--option")],
+                         ["codex", "gpt-acme", "reasoningEffort=low"])
+        self.assertEqual(second[second.index("--option") + 1], "effort=high")
+        self.release("0.1.9")
+        _, _, log = self.turn(model="gpt-acme", reasoning="low")
+        self.assertNotIn("--option", self.calls("thread", "start", "--wait")[2]["argv"])
+        self.assertIn("effort low", log)
+
+    def test_a_model_without_a_provider_is_said_and_left(self):
+        self.replay("thread", "start", fixture="start")
+        _, _, log = self.turn(model="gpt-acme")
+        self.assertNotIn("--model", self.calls("thread", "start", "--wait")[0]["argv"])
+        self.assertIn("provider", log)
+
+    def test_a_failure_fails_with_the_words_of_t3(self):
+        self.thread(status="failed")
+        self.replay("thread", "start", fixture="badmodel", exit=1)
+        records, outcome, log = self.turn()
+        self.assertEqual((records, outcome["outcome"]), ([], "failed"), log)
+        self.assertIn("not advertised by provider codex", outcome["reason"])
+
+    def test_a_usage_limit_waits_until_its_reset(self):
+        self.replay("thread", "send", fixture="limit", exit=1)
+        _, outcome, log = self.turn(self.THREAD)
+        at = datetime.fromtimestamp(outcome["resets_at"])
+        self.assertEqual((outcome["outcome"], at.hour, at.minute), ("usage_limit", 5, 28), log)
+
+    def test_a_usage_limit_without_a_reset_time(self):
+        err = (FIXTURES / self.NAME / "limit.err").read_text()
+        self.replay("thread", "send", stderr=err.replace("try again at 5:28 AM", "try again later"), exit=1)
+        _, outcome, log = self.turn(self.THREAD)
+        self.assertEqual(outcome["outcome"], "usage_limit", log)
+        self.assertNotIn("resets_at", outcome)
+
+    def test_a_thread_that_waits_for_an_approval_or_an_answer_asks(self):
+        """T3 refuses no tool in a headless turn: it asks in its app."""
+        self.thread(status="running", pendingRequestCount=1)
+        self.replay("thread", "send", stderr="the thread waits for a person\n", exit=1)
+        _, outcome, log = self.turn(self.THREAD)
+        self.assertEqual(outcome, {"outcome": "asking"}, log)
+
+    def test_a_lost_connection_to_a_busy_thread_ends_the_turn(self):
+        self.thread(status="running")
+        self.replay("thread", "send", stderr="connection lost\n", exit=1)
+        _, outcome, log = self.turn(self.THREAD)
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+
+    def test_sessions_come_from_t3(self):
+        self.listed(status="running", title="ACME-1")
+        [row] = self.rows()
+        self.assertEqual((row["id"], row["title"], row["cwd"], row["background"], row["asking"]),
+                         (self.THREAD, "ACME-1", str(self.folder), True, False))
+        self.assertEqual(self.rows(titles=["ACME-2"]), [])
+        self.listed(status="completed", waitingForInput=True)
+        self.assertEqual([(r["background"], r["asking"]) for r in self.rows()], [(False, True)])
+        self.listed(status="completed", pendingBackgroundTasks=[{"awaited": True}])
+        self.assertEqual([r["background"] for r in self.rows()], [True])
+
+    def test_a_release_that_does_not_list_questions_is_asked_per_busy_thread(self):
+        self.release("0.1.9")
+        self.listed("0.1.9", status="running")
+        self.thread(status="running", pendingRequestCount=1)
+        self.assertEqual([(r["background"], r["asking"]) for r in self.rows()], [(False, True)])
+
+    def test_archive_settles_the_thread_and_leaves_it_out(self):
+        self.replay("thread", "settle", stdout="Settled.\n")
+        self.assertEqual(self.answer("archive", session={"id": self.THREAD}, title="ACME-1"), {"archived": True})
+        self.assertEqual(self.calls("thread", "settle")[0]["argv"], ["thread", "settle", self.THREAD])
+        self.listed(settled=True)
+        self.assertEqual(self.rows(), [])
+
+    def test_a_thread_that_t3_settled_by_itself_stays(self):
+        self.listed(settled=True)
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_where_names_the_folder(self):
+        self.assertIn(str(self.folder), self.answer("where", project={"key": "ACME", "name": "Acme"})["text"])
+
+    def test_an_unmapped_project_fails_without_a_thread(self):
+        _, outcome, _ = self.turn(key="BLD")
+        self.assertEqual(outcome["outcome"], "failed")
+        self.assertIn("BLD", outcome["reason"])
+        self.assertEqual(self.calls("thread", "start", "--wait"), [])
+
+    def test_a_missing_cli_or_a_bad_config_is_one_clear_line(self):
+        self.config({"projects": {}})
+        self.assertIn('"projects"', self.refusal())
+        self.config(provider=1)
+        self.assertIn('"provider"', self.refusal())
+        self.config()
+        (self.bin / "t3").unlink()
+        self.assertIn("ZK_AUTO_T3_CODE", self.refusal())
+
+    def test_the_old_config_file_is_not_read(self):
+        (self.profile_dir / "harness.json").rename(self.profile_dir / "t3.json")
+        line = self.refusal()
+        self.assertIn("rename", line)
+        self.assertIn("harness.json", line)
+
+
+if __name__ == "__main__":
+    unittest.main()

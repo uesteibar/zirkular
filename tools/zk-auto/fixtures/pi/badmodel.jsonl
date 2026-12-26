@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"00000000-0000-4000-8000-000000000001","cwd":"/home/acme/project"}
+{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"Claude Code transport: There's an issue with the selected model (no-such-model[1m]). It may not exist or you may not have access to it. (request id req_acme)","content":[]}}
+{"type":"agent_settled","aborted":false}

@@ -40,6 +40,7 @@ for ((shard = 1; shard <= LAW_SHARDS; shard++)); do part "laws-$shard" "law_shar
 part web 'cd web && npm run typecheck && npm test'
 part zk-wait 'PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-wait/test_zk_wait.py'
 part zk-auto 'PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-auto/test_zk_auto.py'
+part zk-auto-adapters 'PYTHONDONTWRITEBYTECODE=1 python3 tools/zk-auto/test_adapters.py'
 part pre-reset deploy/test_pre_reset.sh
 part preview deploy/test_preview.sh
 part backup deploy/test_backup.sh

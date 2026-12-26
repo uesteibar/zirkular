@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""The Codex adapter of zk-auto: each session is a `codex exec` thread in the folder of its
+project. See adapters/README.md for the setup. Tested with Codex CLI 0.174.0.
+"""
+import json
+import subprocess
+import sys
+import threading
+
+sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a checkout
+import _cli
+
+GONE = ("no rollout found", "is archived")  # what `exec resume` says of a thread it cannot resume
+ARCHIVE_REFUSED = "failed to archive session"  # an unknown thread, or one that is archived already
+NAME_SECONDS = 20
+
+
+class Codex(_cli.Adapter):
+    name = claim_prefix = cli_name = "codex"
+    label, variable = "Codex", "ZK_AUTO_CODEX"
+    background_wakes = False  # `codex exec` ends with its turn
+    permission_help = ('Allow the Zirkular tools: set default_tools_approval_mode = "approve" under '
+                       "[mcp_servers.zirkular] in the config.toml of Codex")
+
+    def args(self, turn, model_args, config_args):
+        sid = turn.request.get("session")
+        flags = ["--json", "--skip-git-repo-check"]
+        # `resume` has no -C, and only the flags before it reach the thread.
+        target = ["resume", *flags, sid] if sid else [*flags, "-C", turn.cwd]
+        return ["exec", *config_args, *model_args, *target, "-"]
+
+    def model_args(self, request):
+        args = ["-m", request["model"]] if request.get("model") else []
+        for key, config in (("provider", "model_provider"), ("reasoning", "model_reasoning_effort")):
+            if request.get(key):
+                args += ["-c", f"{config}={json.dumps(request[key])}"]
+        return args
+
+    def read(self, turn, record):
+        kind = record.get("type")
+        item = record.get("item") or {}
+        if kind == "thread.started":
+            turn.started(record.get("thread_id"))
+        elif kind == "item.completed" and item.get("type") == "mcp_tool_call":
+            self.tool_call(turn, item)
+        elif kind == "error":  # also a retry: a turn that completes after it has not failed
+            turn.failed_with(str(record.get("message")))
+        elif kind == "turn.failed":
+            turn.failed_with(str((record.get("error") or {}).get("message")))
+        elif kind == "turn.completed":
+            turn.done, turn.error = True, None
+
+    def tool_call(self, turn, item):
+        error = str((item.get("error") or {}).get("message"))
+        if item.get("status") != "failed" or "approval" not in error:
+            return
+        server, tool = str(item.get("server")), str(item.get("tool"))
+        zirkular = _cli.SERVER in server
+        turn.refused(tool if zirkular else f"{server} {tool}", zirkular)
+
+    def read_stderr(self, turn, line):
+        if turn.resumed and any(words in line for words in GONE):
+            turn.gone = line.strip()
+
+    def after_turn(self, turn):
+        if turn.sid and not turn.resumed:
+            self.set_title(turn)
+
+    def set_title(self, turn):
+        """`exec` has no flag for the name of a thread; `app-server` has a method. A title is not
+        worth a failed turn: without it the adapter still knows the session by its index."""
+        messages = (
+            {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "zk-auto", "version": "1"}}},
+            {"method": "initialized"},
+            {"id": 2, "method": "thread/name/set",
+             "params": {"threadId": turn.sid, "name": turn.request["title"]}},
+        )
+        process = None
+        try:
+            process = subprocess.Popen([turn.cli, "app-server"], cwd=turn.cwd, env=_cli.child_env(turn.cli),
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, text=True)
+            watchdog = threading.Timer(NAME_SECONDS, process.kill)
+            watchdog.daemon = True
+            watchdog.start()
+            for message in messages:
+                process.stdin.write(json.dumps(message) + "\n")
+                process.stdin.flush()
+                if "id" in message and not self.reply(process, message["id"]):
+                    raise OSError("`codex app-server` did not answer")
+            watchdog.cancel()
+        except (OSError, ValueError) as error:
+            _cli.say(f"could not set the title of the Codex thread: {error}")
+        finally:
+            if process:
+                process.kill()
+                process.wait()
+
+    def reply(self, process, request_id):
+        """Read until the answer to ``request_id``; notifications come between."""
+        for line in process.stdout:
+            answer = json.loads(line)
+            if answer.get("id") == request_id:
+                return "result" in answer
+        return False
+
+    def archive_session(self, cli, sid):
+        code, _, err = _cli.capture(cli, ["archive", sid])
+        if code == 0:
+            return True
+        _cli.say(f"codex archive {sid}: {err.strip()}")
+        return ARCHIVE_REFUSED in err
+
+
+if __name__ == "__main__":
+    _cli.main(Codex)
