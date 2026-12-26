@@ -286,15 +286,18 @@ export async function createLabelAndAdd(key: string, name: string) {
 
 let localComment = 0
 
-/** `attachments`: ids of files already uploaded to this issue, which the comment takes along. `reply`: the comment it answers, and its author. */
-export async function addComment(key: string, body: string, attachments: string[] = [], reply?: { id: string; author: string }, failed?: (error: unknown) => void) {
+/**
+ * `attachments`: ids of files already uploaded to this issue, which the comment takes along. `reply`: the comment it answers,
+ * and its author. `sendKey`: the same one with the same content posts one comment, however often it is sent.
+ */
+export async function addComment(key: string, body: string, attachments: string[] = [], reply?: { id: string; author: string }, sendKey?: string, failed?: (error: unknown) => void) {
   const id = `local-${++localComment}`
   const answers = reply ? { reply_to: reply.id, reply_to_author: reply.author } : {}
   let error: unknown
   const ok = await commit(
     [localEvent(me(), KIND.commentCreated, key, { id, body, mentions: [], attachments, local: true, ...answers })],
     () =>
-      (reply ? api.comment(key, body, attachments, reply.id) : api.comment(key, body, attachments)).catch((e: unknown) => {
+      api.comment(key, body, attachments, reply?.id, sendKey).catch((e: unknown) => {
         error = e
         throw e
       }),

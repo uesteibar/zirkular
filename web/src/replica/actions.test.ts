@@ -732,7 +732,7 @@ describe('addComment', () => {
   it('a reply is sent with the id it answers and shows at once as an answer to that comment and its author', async () => {
     const send = vi.spyOn(api, 'comment').mockResolvedValue({} as never)
     void addComment('ZIR-1', 'Left aligned', [], { id: 'c_1', author: 'a1' })
-    expect(send).toHaveBeenCalledWith('ZIR-1', 'Left aligned', [], 'c_1')
+    expect(send).toHaveBeenCalledWith('ZIR-1', 'Left aligned', [], 'c_1', undefined)
     const shown = useReplica.getState().view.history['ZIR-1']!.filter((e) => e.kind === 'comment.created')
     expect(shown.map((e) => [e.payload.reply_to, e.payload.reply_to_author])).toEqual([['c_1', 'a1']])
     await vi.advanceTimersByTimeAsync(0)
@@ -741,9 +741,35 @@ describe('addComment', () => {
   it('a comment that answers nothing carries no reply fields', () => {
     const send = vi.spyOn(api, 'comment').mockResolvedValue({} as never)
     void addComment('ZIR-1', 'Just a note')
-    expect(send).toHaveBeenCalledWith('ZIR-1', 'Just a note', [])
+    expect(send).toHaveBeenCalledWith('ZIR-1', 'Just a note', [], undefined, undefined)
     const [shown] = useReplica.getState().view.history['ZIR-1']!.filter((e) => e.kind === 'comment.created')
     expect(shown!.payload).not.toHaveProperty('reply_to')
+  })
+})
+
+describe('a repeated send, answered with the comment the server has already (law 40)', () => {
+  const posted: LogEvent = { seq: 2, at: 2_000, actor: 'u1', kind: 'comment.created', issue_key: 'ZIR-1', payload: { id: 'c_1', body: 'Once', mentions: [], idempotency_key: 'k1' } }
+  const comments = () => (useReplica.getState().view.history['ZIR-1'] ?? []).filter((e) => e.kind === 'comment.created')
+
+  beforeEach(() => {
+    const base = applyEvents(EMPTY_REPLICA, [created])
+    useReplica.setState({ base: { ...base, seq: 1 }, view: base, held: [], overlays: [], phase: 'ready' })
+    useSession.setState({ member: { id: 'u1' } as Member })
+    vi.spyOn(api, 'comment').mockResolvedValue({ events: [posted] })
+  })
+
+  it('shows once when the stream brought it first', async () => {
+    receiveEvents([posted])
+    await addComment('ZIR-1', 'Once', [], undefined, 'k1')
+    expect(comments().map((c) => c.payload.id)).toEqual(['c_1'])
+  })
+
+  it('shows once when the stream brings it after the answer', async () => {
+    await addComment('ZIR-1', 'Once', [], undefined, 'k1')
+    // My own copy stands until the log brings the comment.
+    expect(comments()).toHaveLength(1)
+    receiveEvents([posted])
+    expect(comments().map((c) => c.payload.id)).toEqual(['c_1'])
   })
 })
 

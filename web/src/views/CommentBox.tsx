@@ -139,6 +139,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
     // A picture still in the text goes with the comment; one taken out of the text is not wanted any more.
     const kept = held.filter((h) => !h.inline || body.includes(fileHref(h.file)))
     const dropped = held.filter((h) => !kept.includes(h))
+    const before = draft.read()?.send
     draft.finish()
     quietReply.current = null
     replyNow.current = null
@@ -147,7 +148,7 @@ export default function CommentBox({ issueKey }: { issueKey: string }) {
     editor.commands.clearContent(true)
     bodyNow.current = ''
     setEmpty(true)
-    sendComment(issueKey, { body, files: kept, reply })
+    sendComment(issueKey, { body, files: kept, reply, send: before })
     useReply.getState().cancel()
     releaseFiles(kept.map((h) => h.file.id))
     discardHeld(dropped.map((h) => h.file.id))

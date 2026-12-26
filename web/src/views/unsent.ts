@@ -16,7 +16,10 @@ import type { ReplyTarget } from './replyTarget'
 /** A file uploaded for a comment, and whether the text shows it (a picture pasted in) or a chip does. */
 export type Held = { file: IssueFile; inline: boolean }
 
-export type CommentDraft = { body: string; files: Held[]; reply: ReplyTarget | null }
+/** The key a comment went out with, and what it then said: a repeat of the same is answered with the first (law 40). */
+export type SentAs = { key: string; of: string }
+
+export type CommentDraft = { body: string; files: Held[]; reply: ReplyTarget | null; send?: SentAs }
 
 export type NewIssueDraft = {
   title: string
@@ -109,6 +112,8 @@ export type DraftSlot<T> = {
   write: (content: T) => void
   /** Note on the stored draft that it is being created; nothing takes the note off. It holds while the words stay. */
   creating: (what: Creating | undefined) => void
+  /** Note on the stored draft what a send of it went out as. It goes with the draft. */
+  sentAs: (send: SentAs | undefined) => void
   /** Sent, created or discarded: gone, and no page writes it back. What is typed next is a new draft. */
   finish: () => void
   /** Whether what this box shows was sent, here or in another page. */
@@ -131,7 +136,8 @@ function slot<T>(what: string, worth: (content: T) => boolean, words: (content: 
       const was = stored()
       if (worth(content)) {
         const creating = was?.id === id && words(was) === words(content) ? was.creating : undefined
-        setItem(key, JSON.stringify({ ...content, id, creating }))
+        const send = (content as { send?: SentAs }).send ?? (was as { send?: SentAs } | undefined)?.send
+        setItem(key, JSON.stringify({ ...content, id, creating, send }))
       }
       // Another page may have started a draft of its own since: that one stays.
       else if (was?.id === id) removeItem(key)
@@ -139,6 +145,10 @@ function slot<T>(what: string, worth: (content: T) => boolean, words: (content: 
     creating(what) {
       const was = stored()
       if (stillMine() && !sent() && was?.id === id) setItem(key, JSON.stringify({ ...was, creating: what }))
+    },
+    sentAs(send) {
+      const was = stored()
+      if (stillMine() && !sent() && was && send) setItem(key, JSON.stringify({ ...was, send }))
     },
     finish() {
       if (!stillMine()) return
@@ -253,6 +263,7 @@ export function together(failed: CommentDraft, since: CommentDraft | undefined):
     body: there ? since.body : [failed.body, since.body].filter(Boolean).join('\n\n'),
     files: [...failed.files.filter((h) => !have.has(h.file.id)), ...since.files],
     reply: since.reply ?? failed.reply,
+    send: since.send ?? failed.send,
   }
 }
 
@@ -268,8 +279,10 @@ export function showsDrafts(key: string, takeIn: (failed: CommentDraft) => void)
 
 export function keepUnsent(draft: DraftSlot<CommentDraft>, failed: CommentDraft) {
   const box = boxes.get(draft.key)
-  if (box) box(failed)
-  else draft.write(together(failed, draft.read()))
+  if (box) {
+    box(failed)
+    draft.sentAs(failed.send)
+  } else draft.write(together(failed, draft.read()))
 }
 
 /** Counts the sign-ins this page has seen: what failed for one is never shown to the next. */
@@ -325,18 +338,27 @@ export function notSent(what: string, error: unknown, kept?: string): string {
   return kept ? `${said}. ${kept}` : said
 }
 
+const contentOf = (d: CommentDraft) => JSON.stringify([d.body.trim(), d.files.map((h) => h.file.id).sort(), d.reply?.id ?? null])
+
+/** The same content as the send that did not go keeps its key; anything else is another comment. */
+function sendAs(d: CommentDraft): SentAs {
+  const of = contentOf(d)
+  return d.send?.of === of ? d.send : { key: newId(), of }
+}
+
 /** Send a comment. The box is already empty: on failure the draft is kept, and the box takes it back. */
 export function sendComment(issueKey: string, d: CommentDraft) {
   const stillMine = sentBy()
   const draft = commentDraft(issueKey)
   const made = currentWorkspace()
   const reply = d.reply ? { id: d.reply.id, author: d.reply.author } : undefined
-  void addComment(issueKey, d.body, d.files.map((h) => h.file.id), reply, (error) => {
+  const send = sendAs(d)
+  void addComment(issueKey, d.body, d.files.map((h) => h.file.id), reply, send.key, (error) => {
     if (!stillMine()) return
     // Held again, so the issue's list does not show the files as its own.
     for (const h of d.files) holdFile(h.file.id)
     const shown = boxes.has(draft.key)
-    keepUnsent(draft, d)
+    keepUnsent(draft, { ...d, send })
     if (shown) return showToast(notSent('your comment', error, 'Your text is still here'), 'x')
     const other = currentWorkspace() === made ? '' : ` in ${useWorkspaces.getState().list.find((w) => w.slug === made)?.name ?? made}`
     showWayBack(notSent(`your comment on ${issueKey}${other}`, error, 'Your text is kept'), () => goTo(pathIn(made).issue(issueKey)), 'Open', `unsent-comment:${draft.key}`)

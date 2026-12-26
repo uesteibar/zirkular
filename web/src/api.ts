@@ -38,6 +38,8 @@ export const isUnreachable = (e: unknown) => e instanceof ApiError && e.code ===
 
 const unreachable = (method = 'GET', status = 0) => new ApiError(status, UNREACHABLE, method === 'GET' ? SERVER_UNREACHABLE : OFFLINE_WRITE_REASON)
 
+const IDEMPOTENCY_KEY = 'Idempotency-Key'
+
 /** `bodiless`: a write an older server answers with a bare 200, which is as good as a 204. */
 async function request<T>(path: string, init?: RequestInit & { json?: unknown; quiet401?: boolean; bodiless?: boolean }): Promise<T> {
   const { json, quiet401, bodiless, ...rest } = init ?? {}
@@ -49,7 +51,7 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown; q
   try {
     const res = await fetch(path, {
       ...rest,
-      headers: json === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers: { ...(json === undefined ? {} : { 'Content-Type': 'application/json' }), ...rest.headers },
       body: json === undefined ? rest.body : JSON.stringify(json),
     }).catch(lost)
     if (!res.ok) {
@@ -357,12 +359,16 @@ export const api = {
   /** Everyone edits only their own profile. `avatar_image`: a `data:` URI sets the picture, `null` removes it. */
   updateMember: (id: string, body: { avatar_image: string | null }) => patch<Written & { member?: Member }>(`/api/members/${encodeURIComponent(id)}`, body),
   createLabel: (name: string) => post<Written>(here('/api/labels'), { name }),
-  /** `attachments`: ids of files already uploaded to this issue, which the comment takes. `replyTo`: the comment it answers. */
-  comment: (key: string, body: string, attachments?: string[], replyTo?: string) =>
-    post<Written>(issuePath(key, '/comments'), {
-      body,
-      ...(attachments?.length ? { attachments } : {}),
-      ...(replyTo ? { reply_to: replyTo } : {}),
+  /** `attachments`: ids of files already uploaded to this issue, which the comment takes. `replyTo`: the comment it answers. `idempotencyKey`: law 40. */
+  comment: (key: string, body: string, attachments?: string[], replyTo?: string, idempotencyKey?: string) =>
+    request<Written>(issuePath(key, '/comments'), {
+      method: 'POST',
+      json: {
+        body,
+        ...(attachments?.length ? { attachments } : {}),
+        ...(replyTo ? { reply_to: replyTo } : {}),
+      },
+      headers: idempotencyKey ? { [IDEMPOTENCY_KEY]: idempotencyKey } : undefined,
     }),
   uploadFile: (key: string, file: File, opts: UploadOptions = {}) =>
     upload<Written & { file: IssueFile }>(issuePath(key, `/files?name=${encodeURIComponent(file.name)}`), file, opts),
