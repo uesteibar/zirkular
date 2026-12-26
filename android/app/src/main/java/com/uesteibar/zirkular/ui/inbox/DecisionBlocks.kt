@@ -466,10 +466,10 @@ fun AnswerControlsColumn(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = enabled, role = Role.Button) { wordsOpen = true }
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -478,6 +478,7 @@ fun AnswerControlsColumn(
                         if (decision != null) "Add a note" else "Answer in your own words instead",
                         style = Zk.type.label.copy(fontSize = 14.sp),
                         color = c.t3,
+                        maxLines = Int.MAX_VALUE,
                     )
                 }
             } else {
@@ -1551,6 +1552,11 @@ private fun UnderlinedLink(label: String, enabled: Boolean, onClick: () -> Unit)
     )
 }
 
+private const val SUMMARY_MAX_LINES = 3
+
+/** A pill at the bar's one-line height; a taller bar keeps these corners, so its text stays inside. */
+private val ACTION_BAR_SHAPE = RoundedCornerShape(30.dp)
+
 /** Floating bottom action bar on single request screens (`02`, `03`, `04`). */
 @Composable
 fun RequestFloatingActionBar(
@@ -1566,7 +1572,7 @@ fun RequestFloatingActionBar(
     if (decision == null && sendsOnPick(request) && draft.words.isBlank()) return
 
     val c = Zk.colors
-    val shape = CircleShape
+    val shape = ACTION_BAR_SHAPE
     Row(
         modifier
             .fillMaxWidth()
@@ -1607,7 +1613,7 @@ fun InlineRequestActionBar(
         modifier
             .fillMaxWidth()
             .padding(top = 10.dp)
-            .clip(CircleShape)
+            .clip(ACTION_BAR_SHAPE)
             .background(c.wash)
             .padding(
                 start = if (decision != null) 6.dp else 14.dp,
@@ -1695,6 +1701,7 @@ private fun androidx.compose.foundation.layout.RowScope.ActionBarInner(
                     fontWeight = if (summary.ready) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = if (summary.ready) c.t1 else c.t4,
+                maxLines = SUMMARY_MAX_LINES,
             )
         }
         val canSend = canWrite && summary.ready && !sending
