@@ -1,5 +1,6 @@
 package com.uesteibar.zirkular.ui.repeat
 
+import com.uesteibar.zirkular.ui.components.rememberSheetQuery
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -138,7 +139,7 @@ fun RepeatSheet(
     val scope = rememberCoroutineScope()
     val previewer = remember(opening) { RepeatPreviewer(scope, preview) }
     val read by previewer.state.collectAsState()
-    var zones by remember(opening) { mutableStateOf(false) }
+    var zones by rememberSaveable(opening) { mutableStateOf(false) }
     var typed by rememberSaveable(opening) { mutableStateOf<String?>(null) }
     var typedZone by rememberSaveable(opening) { mutableStateOf<String?>(null) }
     val field = remember { FocusRequester() }
@@ -255,7 +256,7 @@ fun RepeatSheet(
 /** The searchable list of time zones; picking one closes it. */
 @Composable
 fun ZonePickerCard(visible: Boolean, current: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    var query by remember(visible) { mutableStateOf("") }
+    var query by rememberSheetQuery(visible)
     val matching = remember(query) { zonesMatching(query) }
     ZkPickerCard(
         visible = visible,

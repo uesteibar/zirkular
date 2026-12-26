@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -241,18 +242,21 @@ private fun Pickers(
         PulseSlot.PROJECTS to known(state.picks.projects, replica.projects.keys),
     )
     for ((slot, ids) in picked) {
-        FilterPicker(
-            visible = openSlot == slot,
-            opening = openings,
-            slot = slot,
-            picked = ids,
-            answer = answer,
-            replica = replica,
-            meId = meId,
-            onToggle = { pulse.toggle(slot, it) },
-            onAll = { pulse.clear(slot) },
-            onDismiss = onDismiss,
-        )
+        // Each list saves its own search.
+        key(slot) {
+            FilterPicker(
+                visible = openSlot == slot,
+                opening = openings,
+                slot = slot,
+                picked = ids,
+                answer = answer,
+                replica = replica,
+                meId = meId,
+                onToggle = { pulse.toggle(slot, it) },
+                onAll = { pulse.clear(slot) },
+                onDismiss = onDismiss,
+            )
+        }
     }
 }
 

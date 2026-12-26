@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,7 +141,7 @@ fun InboxScreen(
     val decScope = pageScope(ScopePage.Decisions, decPicked, waitingHere.hidden)
     val menScope = pageScope(ScopePage.Mentions, menPicked, mentions.hidden)
     val scope = if (page == ScopePage.Decisions) decScope else menScope
-    var pickerOpen by remember { mutableStateOf(false) }
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
     var openings by remember { mutableIntStateOf(0) }
     val picked = if (page == ScopePage.Decisions) decPicked else menPicked
     val offered = if (page == ScopePage.Decisions) {

@@ -32,6 +32,7 @@ import com.uesteibar.zirkular.replica.projectsPersonalFirst
 import com.uesteibar.zirkular.ui.components.ZkPickerCard
 import com.uesteibar.zirkular.ui.components.ZkPickerCheckRow
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.rememberSheetQuery
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.pulse.PulseTile
@@ -127,7 +128,7 @@ fun ScopePickerCard(
 ) {
     val held = remember(opening) { HeldProjects() }
     val rows = held.with(offered)
-    var query by remember(opening) { mutableStateOf("") }
+    var query by rememberSheetQuery(visible)
     val wanted = query.trim()
     ZkPickerCard(
         visible = visible,

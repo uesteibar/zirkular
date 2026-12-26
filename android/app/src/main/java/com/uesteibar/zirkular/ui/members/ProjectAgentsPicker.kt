@@ -53,6 +53,7 @@ import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkSearchField
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkToastHost
+import com.uesteibar.zirkular.ui.components.rememberSheetQuery
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
@@ -82,7 +83,7 @@ fun ProjectAgentsPicker(
     val state by replica.state.collectAsStateWithLifecycle()
     val localScope = rememberCoroutineScope()
     val scope = writeScope ?: localScope
-    var query by remember(visible, projectId) { mutableStateOf("") }
+    var query by rememberSheetQuery(visible)
 
     val view = state.view
     val project = view.projects[projectId]

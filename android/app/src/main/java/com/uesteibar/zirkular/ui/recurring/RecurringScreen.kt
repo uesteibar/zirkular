@@ -244,7 +244,7 @@ private fun RecurringBody(
     val descriptionField = rememberTextField(drafts, draftKey(TextPart.Description), rec.template.description, null, onFailure)
     val description = rememberDescriptionEditor(descriptionField)
     var property by remember(id) { mutableStateOf<DraftProperty?>(null) }
-    var zones by remember(id) { mutableStateOf(false) }
+    var zones by rememberSaveable(id) { mutableStateOf(false) }
     var repeat by rememberSaveable(id, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf<RepeatOpen?>(null) }
     val newLabels = remember(id) { mutableStateListOf<String>() }
     // Closing the keyboard leaves the field, as on the issue page.
