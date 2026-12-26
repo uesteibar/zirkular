@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EMPTY_REPLICA, type Issue, type Member, type Replica } from '../../replica/types'
-import { effectiveGrouping, laneDefs, NO_LANE } from './lanes'
+import { BOARD_COLUMNS, effectiveGrouping, laneDefs, NO_LANE, openingColumn } from './lanes'
 
 const member = (id: string, kind: Member['kind'], created_at: number): Member =>
   ({ id, name: id.toUpperCase(), short: id, kind, created_at, revoked_at: null }) as unknown as Member
@@ -95,5 +95,16 @@ describe('effectiveGrouping', () => {
     expect(effectiveGrouping('epic', true)).toBe('none')
     expect(effectiveGrouping('assignee', true)).toBe('assignee')
     expect(effectiveGrouping('epic', false)).toBe('epic')
+  })
+})
+
+describe('openingColumn', () => {
+  it('is the first column, in board order, that has an issue among those shown', () => {
+    expect(openingColumn(BOARD_COLUMNS, [issue('a', { status: 'done' }), issue('b', { status: 'todo' })])).toBe(1)
+    expect(openingColumn(BOARD_COLUMNS, [issue('a', { status: 'done' })])).toBe(BOARD_COLUMNS.indexOf('done'))
+  })
+  it('is the first column when no column has one', () => {
+    expect(openingColumn(BOARD_COLUMNS, [])).toBe(0)
+    expect(openingColumn(BOARD_COLUMNS, [issue('a', { status: 'canceled' })])).toBe(0)
   })
 })

@@ -1,5 +1,5 @@
 import { ClaimDot } from '../Claim'
-import { Fragment } from 'react'
+import { Fragment, useLayoutEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { useSession } from '../../session'
 import { byRank, doneRecent, pendingOnIssue, STATUS_LABEL } from '../../replica/select'
@@ -10,13 +10,13 @@ import { requestNewIssue } from '../../shell/Topbar'
 import { Icon, StatusIcon } from '../../ui/icons'
 import { AvById, useMember } from '../../ui/people'
 import { ProjectIcon } from '../../ui/ProjectIcon'
-import { useUi } from '../../ui/state'
+import { isMobile, useUi } from '../../ui/state'
 import { useNow } from '../../ui/time'
 import { DueChip } from '../DueChip'
 import { MenuButton, PausedMark, WaitingMark } from '../IssueRow'
 import { ParentCrumb, RelationMarks, useHasMarks } from '../issue/RelationMarks'
 import { LaneHeader } from './LaneHeader'
-import { BOARD_COLUMNS, canceledKey, doneKey, laneDefs, laneKey, type Grouping, type Lane } from './lanes'
+import { BOARD_COLUMNS, canceledKey, doneKey, laneDefs, laneKey, openingColumn, type Grouping, type Lane } from './lanes'
 
 /** Done sits narrow until opened. */
 const CANCELED: Status = 'canceled'
@@ -44,8 +44,19 @@ export function Board({ projectId, scope, issues, by, hideEpic }: Props) {
   const minWidth = `calc(${open} * var(--colmin) + ${doneOpen ? 0 : 1} * var(--donew) + ${columns.length - 1} * var(--colgap) + 2 * var(--pad))`
   const canceled = issues.filter((i) => i.status === 'canceled').length
 
+  // A phone shows one column: open on the first that has something. Only as the board opens, so nothing
+  // that changes later moves it.
+  const board = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = board.current
+    if (!el || !isMobile()) return
+    const at = openingColumn(columns, issues)
+    const head = el.querySelectorAll<HTMLElement>('.kh')[at]
+    el.scrollLeft = at && head ? head.offsetLeft - parseFloat(getComputedStyle(head).scrollMarginLeft) : 0
+  }, [scope])
+
   return (
-    <div className="board" id="board">
+    <div className="board" id="board" ref={board}>
       <div className={'bgrid' + (by === 'none' ? ' single' : '')} style={{ gridTemplateColumns: template, minWidth }}>
         {columns.map((s) => {
           const n = issues.filter((i) => i.status === s).length

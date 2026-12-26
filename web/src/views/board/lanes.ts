@@ -5,6 +5,10 @@ import type { Issue, Replica, Status } from '../../replica/types'
 
 export const BOARD_COLUMNS: Status[] = ['backlog', 'todo', 'in_progress', 'waiting', 'in_review', 'done']
 
+/** The column a board opens on where only one fits: the first with an issue among those shown, else the first. */
+export const openingColumn = (columns: readonly Status[], issues: readonly Pick<Issue, 'status'>[]) =>
+  Math.max(0, columns.findIndex((s) => issues.some((i) => i.status === s)))
+
 export const GROUPINGS = ['none', 'epic', 'assignee'] as const
 /** The rows of the all-projects page: a project's own page has no use for `project`, and that page no use for `epic`. */
 export const ALL_GROUPINGS = ['project', 'none', 'assignee'] as const
