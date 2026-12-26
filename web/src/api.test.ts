@@ -30,6 +30,18 @@ describe('api.answer', () => {
   })
 })
 
+describe('api.comment', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('sends its key in the Idempotency-Key header, beside the content type, and not in the body', async () => {
+    const fetch = sent()
+    await api.comment('ZIR-1', 'Once', [], undefined, 'k1')
+    const [, init] = fetch.mock.calls[0]!
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'Idempotency-Key': 'k1' })
+    expect(JSON.parse(init.body)).toEqual({ body: 'Once' })
+  })
+})
+
 describe('recurrences', () => {
   afterEach(() => vi.unstubAllGlobals())
   const answer = (body: string, status = 200) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status })))

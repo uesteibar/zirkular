@@ -86,7 +86,7 @@ describe('files held for a comment that is not sent yet', () => {
   it('sends their ids with the comment', async () => {
     const send = vi.spyOn(api, 'comment').mockResolvedValue({ events: [] })
     await addComment('ZIR-1', 'see', ['a_1'])
-    expect(send).toHaveBeenCalledWith('ZIR-1', 'see', ['a_1'])
+    expect(send).toHaveBeenCalledWith('ZIR-1', 'see', ['a_1'], undefined, undefined)
   })
 
   it('are removed when the composer goes without sending them', async () => {

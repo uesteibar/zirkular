@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import type { PendingFile } from '../replica/fileActions'
 import { useReplica } from '../replica/store'
 import type { IssueFile } from '../replica/types'
 import { useSession } from '../session'
-import { commentDraft, deleteDraftFiles, forgetUnsent, keepUnsent, newIssueDraft, showsDrafts, type CommentDraft, type DraftSlot, type NewIssueDraft } from './unsent'
+import { commentDraft, deleteDraftFiles, forgetUnsent, keepUnsent, newIssueDraft, sendComment, showsDrafts, type CommentDraft, type DraftSlot, type NewIssueDraft } from './unsent'
 
 let workspace = 'w_one'
 vi.mock('../replica/store', async (original) => ({ ...(await original<object>()), replicaWorkspace: () => workspace }))
@@ -167,6 +167,85 @@ describe('a comment that did not go', () => {
     gone()
     expect(got).toEqual([failed])
     expect(disk.size).toBe(0)
+  })
+})
+
+describe('the key a comment is sent with', () => {
+  const lost = () => vi.spyOn(api, 'comment').mockRejectedValue(new ApiError(0, 'unreachable', 'gone'))
+  const reply = { issueKey: 'ACM-1', id: 'c1', author: 'u2', text: 'Why?' }
+  const attached = [{ file: file('a_1'), inline: false }]
+
+  /** As the box sends: what the kept draft was sent as goes along, and the draft is done. Returns the key that went out. */
+  async function send(content: CommentDraft) {
+    const calls = vi.mocked(api.comment).mock.calls
+    const before = calls.length
+    const draft = commentDraft('ACM-1')
+    const again = draft.read()?.send
+    draft.finish()
+    sendComment('ACM-1', { ...content, send: again })
+    await vi.waitFor(() => expect(calls.length).toBe(before + 1))
+    await new Promise((done) => setTimeout(done))
+    return calls[before]![4]
+  }
+  const kept = () => commentDraft('ACM-1').read()!
+
+  it('stays with the draft that comes back, through a reload, and goes out again with the same content', async () => {
+    lost()
+    const content = comment({ files: attached, reply })
+    const first = await send(content)
+    expect(first).toBeTruthy()
+    expect(kept().body).toBe(content.body)
+    // Another box of the same issue, as a page loaded later has, writes what it shows before it is sent.
+    commentDraft('ACM-1').write(content)
+    expect(await send(kept())).toBe(first)
+    expect(await send(kept())).toBe(first)
+  })
+
+  it.each([
+    ['text', { body: 'Another thought' }],
+    ['files', { files: [] }],
+    ['reply', { reply: null }],
+  ])('is new once the %s changed', async (_, changed) => {
+    lost()
+    const content = comment({ files: attached, reply })
+    const first = await send(content)
+    commentDraft('ACM-1').write({ ...content, ...changed })
+    const second = await send({ ...content, ...changed })
+    expect(second).toBeTruthy()
+    expect(second).not.toBe(first)
+  })
+
+  it('is kept by the box on screen, which takes the comment back', async () => {
+    lost()
+    const box = commentDraft('ACM-1')
+    const off = showsDrafts(box.key, (failed) => box.write({ body: failed.body, files: failed.files, reply: failed.reply }))
+    const first = await send(comment())
+    off()
+    expect(await send(kept())).toBe(first)
+  })
+
+  it('is forgotten with a box that was emptied', async () => {
+    lost()
+    const first = await send(comment())
+    commentDraft('ACM-1').write(comment({ body: '' }))
+    commentDraft('ACM-1').write(comment())
+    expect(await send(kept())).not.toBe(first)
+  })
+
+  it('is forgotten once the comment went: the same words later are another comment', async () => {
+    const sent = lost()
+    const first = await send(comment())
+    sent.mockResolvedValue({ events: [] })
+    expect(await send(kept())).toBe(first)
+    expect(commentDraft('ACM-1').read()).toBeUndefined()
+    expect(await send(comment())).not.toBe(first)
+  })
+
+  it('is made for a draft that was stored without one', async () => {
+    lost()
+    disk.set(commentDraft('ACM-1').key, JSON.stringify({ ...comment(), id: 'stored' }))
+    expect(kept().body).toBe('Half a thought')
+    expect(await send(kept())).toBeTruthy()
   })
 })
 

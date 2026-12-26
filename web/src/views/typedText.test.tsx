@@ -238,7 +238,7 @@ describe('a comment with a file and no text', () => {
     await attachFile()
     await type('Friday works')
     await act(async () => sendButton().click())
-    expect(comment).toHaveBeenCalledWith('ACM-1', 'Friday works', ['a_1'])
+    expect(comment).toHaveBeenCalledWith('ACM-1', 'Friday works', ['a_1'], undefined, expect.any(String))
     expect(chips()).toEqual([])
   })
 })
