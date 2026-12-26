@@ -14,7 +14,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{normalized_key, not_found, payload_id, query, visible_issue, written, Params};
+use super::{keyed, normalized_key, not_found, payload_id, query, visible_issue, written, Params};
 use crate::error::{Error, Result};
 use crate::issue_files::{self, Range};
 use crate::model::{Command, IssueFile, PendingFile};
@@ -162,7 +162,7 @@ async fn upload(
     let _placing = files.lock.lock().await;
     let placing = files.clone();
     blocking(move || placing.place(staged)).await?;
-    let events = state.apply(&me, command).await?;
+    let events = state.apply(&me, keyed(&headers, command)).await?;
     let id = payload_id(&events)?;
     let record = read_file(&state, &id).await?;
     Ok(written(

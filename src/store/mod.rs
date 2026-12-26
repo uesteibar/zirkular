@@ -67,6 +67,9 @@ pub trait Tx {
     fn issue_slice(&mut self, id: &IssueId) -> Result<Option<IssueSlice>>;
     /// What happened to an issue, oldest first, as `Store::issue_history`.
     fn events_of_issue(&mut self, id: &IssueId) -> Result<Vec<Event>>;
+    /// The `kind` events `actor` wrote under the idempotency `key` (law 40),
+    /// oldest first: one per project or issue the key was used in.
+    fn events_keyed(&mut self, kind: &str, actor: &str, key: &str) -> Result<Vec<Event>>;
     /// The requests of a project still to be answered, oldest first.
     fn pending_requests(&mut self, project_id: &str) -> Result<Vec<Request>>;
     /// The recurrences of a project that are not deleted.

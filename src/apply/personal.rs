@@ -757,6 +757,9 @@ impl Tx for Masked<'_> {
         }
         self.tx.issue_slice(id)
     }
+    fn events_keyed(&mut self, kind: &str, actor: &str, key: &str) -> Result<Vec<Event>> {
+        self.tx.events_keyed(kind, actor, key)
+    }
     fn events_of_issue(&mut self, id: &IssueId) -> Result<Vec<Event>> {
         if self.hidden.issue(id) {
             return Ok(vec![]);

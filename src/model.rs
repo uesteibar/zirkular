@@ -1275,6 +1275,12 @@ impl Actor {
 /// Every write to the system is a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// A create of an issue, a recurring issue, an epic or a request, or an
+    /// upload to an issue, under its writer's key for it (law 40).
+    Keyed {
+        key: String,
+        command: Box<Command>,
+    },
     /// Add a human. The password is hashed by the caller, so it never enters the log.
     JoinHuman {
         name: String,

@@ -18,8 +18,9 @@ pub const HISTORY_KEPT: usize = 50;
 const DIFF_DEADLINE: Duration = Duration::from_millis(200);
 
 /// Fields the UI or the store needs and an agent does not: an ordering key, a
-/// number the key already holds, a glyph or a picture, a counter, a timestamp next to `paused_by`.
-const INTERNAL_KEYS: [&str; 8] = [
+/// number the key already holds, a glyph or a picture, a counter, a timestamp next to `paused_by`,
+/// the hash a keyed write is compared by.
+const INTERNAL_KEYS: [&str; 9] = [
     "rank",
     "number",
     "next_number",
@@ -28,6 +29,7 @@ const INTERNAL_KEYS: [&str; 8] = [
     "avatar_image",
     "paused_at",
     "created_at",
+    events::SENT_SHA256_FIELD,
 ];
 /// Where an issue sits in a result. An issue says whether it is paused, always:
 /// an agent must check that before it acts, and must not have to infer it from

@@ -972,7 +972,7 @@ pub(crate) fn idempotency_key(key: Option<&str>) -> Result<Option<String>> {
     if key.len() > MAX_IDEMPOTENCY_KEY || !key.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(Error::Invalid(format!(
             "the idempotency key takes 1 to {MAX_IDEMPOTENCY_KEY} ASCII characters without \
-             spaces, such as a UUID. Make up one per comment, or leave it out."
+             spaces, such as a UUID. Make up one per thing you write, or leave it out."
         )));
     }
     Ok(Some(key.to_string()))

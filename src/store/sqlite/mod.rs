@@ -458,6 +458,15 @@ impl Tx for SqliteTx<'_> {
         feed::history(&self.0, id)
     }
 
+    fn events_keyed(&mut self, kind: &str, actor: &str, key: &str) -> Result<Vec<Event>> {
+        let mut stmt = self.0.prepare(&format!(
+            "SELECT {EVENT_COLUMNS} FROM events WHERE kind = ?1 AND actor = ?2
+             AND json_extract(payload, '$.idempotency_key') = ?3 ORDER BY seq"
+        ))?;
+        let rows = stmt.query_map([kind, actor, key], event_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     fn pending_requests(&mut self, project_id: &str) -> Result<Vec<Request>> {
         let mut pending = read::requests(
             &self.0,

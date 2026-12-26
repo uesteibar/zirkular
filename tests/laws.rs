@@ -37,8 +37,8 @@ use zirkular::events;
 use zirkular::model::{
     Actor, AgentAccess, AnswerDraft, Block, BlockValue, Code, CodeKind, Command, Event, InboxMark,
     InboxRow, Issue, IssueDraft, IssueId, IssuePatch, Kind, LinkRef, Member, Membership,
-    NotificationsPatch, PendingAction, Project, QuietPatch, Relation, Request, RequestState,
-    Resolution, Status, Workspace, WorkspaceRole, DEFAULT_CLAIM_TTL_SECS, GLYPHS,
+    NotificationsPatch, PendingAction, Project, QuietPatch, RecurrenceDraft, Relation, Request,
+    RequestState, Resolution, Status, Workspace, WorkspaceRole, DEFAULT_CLAIM_TTL_SECS, GLYPHS,
     MAX_CLAIM_TTL_SECS, MAX_SESSION_CHARS, MIN_CLAIM_TTL_SECS, PROJECT_ICONS,
 };
 use zirkular::push::notify;
@@ -5585,7 +5585,7 @@ fn law_34_a_transfer_past_a_personal_project_with_an_issue_is_refused() {
     replays(&town);
 }
 
-// ---- Law 40: a comment sent with a key is posted once ----
+// ---- Law 40: a send with a key writes once ----
 
 #[derive(Debug, Clone, Copy)]
 struct Send {
@@ -5703,6 +5703,215 @@ proptest! {
                     if let Some(k) = key {
                         let content = (send.text.trim().to_string(), send.reply, written[0].clone());
                         taken.insert((send.writer, send.issue, k), content);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Thing {
+    Issue,
+    Recurrence,
+    Epic,
+    Request,
+    File,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Make {
+    thing: Thing,
+    writer: usize,
+    /// One of two projects, or the issue each has for requests and files.
+    place: usize,
+    /// `None` and the blank one are a send without a key.
+    key: Option<&'static str>,
+    name: &'static str,
+}
+
+#[derive(Debug, Clone)]
+enum MakeOp {
+    Make(Make),
+    /// Delete the n-th thing made, wrapping around. A request stays.
+    Delete(usize),
+    Replay,
+}
+
+fn make_op() -> impl Strategy<Value = MakeOp> {
+    use Thing::*;
+    let make = (
+        prop::sample::select(vec![Issue, Recurrence, Epic, Request, File]),
+        0..3usize,
+        0..2usize,
+        prop::sample::select(vec![None, Some(" "), Some("k-1"), Some("k-2")]),
+        prop::sample::select(vec!["Acme", "Acme two"]),
+    )
+        .prop_map(|(thing, writer, place, key, name)| {
+            MakeOp::Make(Make {
+                thing,
+                writer,
+                place,
+                key,
+                name,
+            })
+        });
+    prop_oneof![8 => make, 2 => (0..6usize).prop_map(MakeOp::Delete), 1 => Just(MakeOp::Replay)]
+}
+
+/// What a first send left behind.
+struct Made {
+    name: &'static str,
+    event: Event,
+    /// What deletes it, when something can.
+    delete: Option<Command>,
+    gone: bool,
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Law 40. A writer's send with a key they used in that place writes
+    /// nothing: the same content gets the first event again, other content is
+    /// refused, and so is a repeat of what has been deleted.
+    #[test]
+    fn law_40_a_thing_sent_with_a_key_is_made_once(
+        ops in prop::collection::vec(make_op(), 1..30),
+    ) {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let apply = |actor: &Actor, command: Command| {
+            store.transact(&mut |tx| apply_to_in(tx, actor, None, &command, CLOCK_START))
+        };
+        for (name, kind) in [("Ada", Kind::Human), ("Bot", Kind::Agent), ("Bix", Kind::Agent)] {
+            apply(&Actor::System, join(name, kind)).unwrap();
+        }
+        for key in ["ZIR", "OTH"] {
+            apply(&Actor::System, Command::CreateProject {
+                key: key.into(),
+                name: key.into(),
+            }).unwrap();
+        }
+        let world = store.snapshot().unwrap();
+        let ids: Vec<String> = ["Ada", "Bot", "Bix"]
+            .into_iter()
+            .map(|name| world.members.iter().find(|m| m.name == name).unwrap().id.clone())
+            .collect();
+        let writers: Vec<Actor> = ids.iter().cloned().map(Actor::Member).collect();
+        let places: Vec<(String, String)> = ["ZIR", "OTH"]
+            .into_iter()
+            .map(|key| {
+                let project = world.projects.iter().find(|p| p.key == key).unwrap().id.clone();
+                let draft = IssueDraft { project_id: project.clone(), title: "Host".into(), ..IssueDraft::default() };
+                let made = apply(&writers[0], Command::CreateIssue(draft)).unwrap();
+                (project, made[0].issue_key.clone().unwrap())
+            })
+            .collect();
+        let command = |thing: Thing, place: usize, name: &str| {
+            let (project, host) = places[place].clone();
+            match thing {
+                Thing::Issue => Command::CreateIssue(IssueDraft {
+                    project_id: project,
+                    title: name.into(),
+                    ..IssueDraft::default()
+                }),
+                Thing::Recurrence => Command::CreateRecurrence(RecurrenceDraft {
+                    project_id: project,
+                    text: "every monday".into(),
+                    title: Some(name.into()),
+                    ..RecurrenceDraft::default()
+                }),
+                Thing::Epic => Command::CreateEpic { project_id: project, name: name.into(), description: None },
+                Thing::Request => Command::CreateRequest {
+                    issue_key: host,
+                    to: ids[0].clone(),
+                    title: name.into(),
+                    app: None,
+                    blocks: serde_json::from_value(json!([{
+                        "type": "choice",
+                        "id": "ok",
+                        "label": "Ship Acme?",
+                        "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}],
+                    }])).unwrap(),
+                },
+                Thing::File => Command::AddAttachment {
+                    issue_key: host,
+                    comment_id: None,
+                    name: name.into(),
+                    size: 1,
+                    content_type: "text/plain".into(),
+                    sha256: "0".repeat(64),
+                },
+            }
+        };
+
+        // What each writer's key stands for, per kind of thing and place.
+        let mut taken: BTreeMap<(Thing, usize, usize, &str), usize> = BTreeMap::new();
+        let mut made: Vec<Made> = vec![];
+        for op in ops {
+            match op {
+                MakeOp::Replay => {
+                    let live = state(&store);
+                    store.rebuild_projections().unwrap();
+                    prop_assert_eq!(state(&store), live);
+                }
+                MakeOp::Delete(n) => {
+                    if made.is_empty() {
+                        continue;
+                    }
+                    let n = n % made.len();
+                    let thing = &mut made[n];
+                    if let (false, Some(delete)) = (thing.gone, thing.delete.clone()) {
+                        apply(&writers[0], delete).unwrap();
+                        thing.gone = true;
+                    }
+                }
+                MakeOp::Make(mut send) => {
+                    // Only agents ask.
+                    if send.thing == Thing::Request {
+                        send.writer = send.writer.max(1);
+                    }
+                    let inner = command(send.thing, send.place, send.name);
+                    let command = match send.key {
+                        Some(key) => Command::Keyed { key: key.into(), command: Box::new(inner) },
+                        None => inner,
+                    };
+                    let key = send.key.filter(|k| !k.trim().is_empty());
+                    let before = state(&store);
+                    let result = apply(&writers[send.writer], command);
+                    let place = (send.thing, send.writer, send.place);
+                    let used = key.and_then(|k| taken.get(&(place.0, place.1, place.2, k)));
+                    match used.map(|n| &made[*n]) {
+                        Some(first) if first.name == send.name && !first.gone => {
+                            let again = result.unwrap();
+                            prop_assert_eq!(
+                                (again.len(), again[0].seq, &again[0].payload),
+                                (1, first.event.seq, &first.event.payload)
+                            );
+                            prop_assert_eq!(state(&store), before);
+                        }
+                        Some(first) => {
+                            let refused = result.unwrap_err();
+                            prop_assert_eq!(refused.status(), 422);
+                            prop_assert!(refused.message().contains("new key"), "{}", refused.message());
+                            prop_assert_eq!(refused.message().contains("deleted"), first.name == send.name);
+                            prop_assert_eq!(state(&store), before);
+                        }
+                        None => {
+                            let written = result.unwrap();
+                            let event = written[0].clone();
+                            let id = event.payload["id"].as_str().unwrap_or_default().to_string();
+                            let delete = match send.thing {
+                                Thing::Issue => event.issue_key.clone().map(|key| Command::DeleteIssue { key }),
+                                Thing::Recurrence => Some(Command::DeleteRecurrence { id }),
+                                Thing::Epic => Some(Command::DeleteEpic { id }),
+                                Thing::Request => None,
+                                Thing::File => Some(Command::RemoveAttachment { id }),
+                            };
+                            if let Some(k) = key {
+                                taken.insert((place.0, place.1, place.2, k), made.len());
+                            }
+                            made.push(Made { name: send.name, event, delete, gone: false });
+                        }
                     }
                 }
             }
