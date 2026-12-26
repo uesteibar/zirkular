@@ -4,6 +4,7 @@ name: Site
 # too: the drift check fails when the site's mock app writes a class the app no longer defines.
 on:
   push:
+    branches: [main]
     paths:
       - "site/**"
       - "web/src/styles/**"

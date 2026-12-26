@@ -3,7 +3,7 @@ name: Android
 # Path filters do not apply to tag pushes, so an android-v* tag always runs.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["android-v*"]
     paths:
       - "android/**"

@@ -3,6 +3,7 @@ name: Relay
 # The push relay (relay/) is a Cloudflare Worker with its own toolchain; `just verify` does not need it.
 on:
   push:
+    branches: [main]
     paths:
       - "relay/**"
       - "deploy/relay-*.sh"
