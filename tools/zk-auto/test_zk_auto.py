@@ -25,6 +25,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ZK_AUTO = pathlib.Path(__file__).resolve().with_name("zk-auto")
 README = ZK_AUTO.with_name("README.md")
+# How each of the two start prompts about background work begins.
+BACKGROUND_WAKES = "The harness session owns background work."
+BACKGROUND_DOES_NOT_WAKE = "This harness does not wake the session for background work."
+FAKE_PI = """#!__PYTHON__
+import json, sys
+sys.stdin.read()
+print(json.dumps({"type": "session", "id": "00000000-0000-4000-8000-000000000001"}), flush=True)
+print(json.dumps({"type": "agent_settled"}))
+"""
 HERMES_ADAPTER = ZK_AUTO.parent / "adapters" / "hermes"
 PROFILE = "agent-a"
 TOKEN = "zkt_test_secret_token"
@@ -2772,6 +2781,108 @@ class AdapterInstallTests(AdapterCase):
         (self.bin / "systemctl").unlink()
         self.assertIn(f"watch --profile {PROFILE} --harness-cmd {self.cmd}",
                       self.install("--harness-cmd", str(self.cmd)).stdout)
+
+
+class NamedHarnessTests(ZkAutoCase):
+    """`--harness NAME`: one of the bundled adapters, here Pi with a fake `pi`."""
+
+    NAMES = ("hermes", "t3-code", "pi", "claude-code", "codex", "opencode")
+
+    def setUp(self):
+        super().setUp()
+        (self.bin / "hermes").unlink()
+        home = self.fake_user_home / ".config" / "zk-auto" / PROFILE
+        home.mkdir(parents=True)
+        (home / "harness.json").write_text(json.dumps({"projects": {"ZIR": str(self.folder)}}))
+        self.state_dir = home / "cache" / "zk-auto"
+        (self.bin / "pi").write_text(FAKE_PI.replace("__PYTHON__", sys.executable))
+        (self.bin / "pi").chmod(0o755)
+        self.dropin = (self.fake_user_home / ".config/systemd/user" / f"zk-auto@{PROFILE}.service.d" / "harness.conf")
+
+    def refused(self, *args, env=None):
+        run = self.zk(*args, "--profile", PROFILE, env=env)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        return run.stderr
+
+    def test_a_name_runs_the_bundled_adapter_also_in_the_detached_run(self):
+        self.board.add_issue("ZIR-1", title="Order the tiles")
+        self.once("--harness", "pi")
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))))
+        self.assertIn(", outcome ended", (self.state_dir / named("ZIR-1") / "zk-auto.log").read_text())
+        self.assertEqual(self.first_claims()[0]["body"]["session"], f"pi:{named('ZIR-1')}")
+
+    def test_the_variable_names_it_and_a_flag_beats_the_other_variable(self):
+        self.board.add_issue("ZIR-1")
+        for flags, env in (((), {"ZK_AUTO_HARNESS": "pi"}),
+                           (("--harness", "pi"), {"ZK_AUTO_HARNESS_CMD": "/no/such/adapter"})):
+            run = self.zk("status", "--profile", PROFILE, *flags, env=env)
+            self.assertIn(f"Pi in {self.folder}", run.stdout, run.stderr)
+
+    def test_an_unknown_name_lists_the_bundled_ones_and_the_way_to_another(self):
+        for command in (("status", "--harness", "claud"), ("install", "--harness", "claud")):
+            said = self.refused(*command)
+            for name in self.NAMES:
+                self.assertIn(name, said)
+            self.assertIn("--harness-cmd", said)
+            self.assertIn("A template", said)
+        self.assertFalse(self.dropin.exists())
+
+    def test_a_name_and_a_command_are_one_too_many(self):
+        both = ("--harness", "pi", "--harness-cmd", "/bin/true")
+        self.assertIn("--harness-cmd", self.refused("status", *both))
+        self.assertIn("--harness-cmd", self.refused("install", *both))
+        env = {"ZK_AUTO_HARNESS": "pi", "ZK_AUTO_HARNESS_CMD": "/bin/true"}
+        self.assertIn("ZK_AUTO_HARNESS_CMD", self.refused("status", env=env))
+
+    def test_install_writes_the_name_in_the_drop_in_and_uninstall_removes_it(self):
+        run = self.zk("install", "--profile", PROFILE, "--harness", "pi")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.dropin.read_text(), '[Service]\nEnvironment="ZK_AUTO_HARNESS=pi"\n')
+        self.assertEqual(self.zk("uninstall", "--profile", PROFILE).returncode, 0)
+        self.assertFalse(self.dropin.parent.exists())
+
+    def test_installing_without_it_goes_back_to_the_default_and_ignores_the_shell_variable(self):
+        (self.bin / "hermes").write_text(FAKE_HERMES.replace("__PYTHON__", sys.executable))
+        (self.bin / "hermes").chmod(0o755)
+        (self.root / "home").mkdir(exist_ok=True)
+        self.assertEqual(self.zk("install", "--profile", PROFILE, "--harness", "pi").returncode, 0)
+        run = self.zk("install", "--profile", PROFILE, env={"ZK_AUTO_HARNESS": "pi"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(self.dropin.exists())
+
+    def test_without_systemctl_the_foreground_command_carries_the_name(self):
+        (self.bin / "systemctl").unlink()
+        run = self.zk("install", "--profile", PROFILE, "--harness", "pi")
+        self.assertIn(f"watch --profile {PROFILE} --harness pi", run.stdout, run.stderr)
+
+
+class BackgroundWorkTests(AdapterCase):
+    """What the start prompt says about background work follows what the harness can do."""
+
+    def start_prompt(self, wakes=None):
+        code = "" if wakes is None else (
+            "_describe = describe\n\n\ndef describe(call):\n"
+            f"    return {{**_describe(call), 'background_wakes': {wakes}}}\n")
+        self.adapter(code)
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.turn_over(named("ZIR-1"))
+        return self.calls("run")[0]["prompt"]
+
+    def test_a_harness_that_wakes_on_background_work_is_told_to_use_it(self):
+        self.assertIn(BACKGROUND_WAKES, self.start_prompt())
+
+    def test_a_harness_that_does_not_is_told_to_finish_inside_the_turn(self):
+        prompt = self.start_prompt(wakes=False)
+        self.assertIn(BACKGROUND_DOES_NOT_WAKE, prompt)
+        self.assertNotIn(BACKGROUND_WAKES, prompt)
+
+    def test_it_must_be_true_or_false(self):
+        self.adapter("_describe = describe\n\n\ndef describe(call):\n"
+                     "    return {**_describe(call), 'background_wakes': 'no'}\n")
+        run = self.zk("once", "--profile", PROFILE)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("background_wakes", run.stderr)
 
 
 if __name__ == "__main__":

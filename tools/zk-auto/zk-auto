@@ -14,9 +14,10 @@ folder are WORKSPACE/KEY. Those made before workspaces are named KEY alone and
 belong to the agent's first workspace; they keep that name.
 
 Harness: zk-auto knows none. It talks to an adapter, an executable called as `CMD <verb>` with JSON
-on stdin and stdout: describe, sessions, run, archive, where (README.md, "Harness adapters"). The
-default is adapters/hermes, next to this file; `--harness-cmd CMD` or $ZK_AUTO_HARNESS_CMD names
-another one, and `install --harness-cmd` writes it for that profile only. How a session maps to a
+on stdin and stdout: describe, sessions, run, archive, where (README.md, "Harness adapters").
+`--harness NAME` or $ZK_AUTO_HARNESS picks one of those in adapters/, next to this file: hermes (the
+default), t3-code, pi, claude-code, codex, opencode. For any other harness, `--harness-cmd CMD` or
+$ZK_AUTO_HARNESS_CMD runs your own adapter. `install` with either writes it for that profile only. How a session maps to a
 project or a folder is the adapter's business. Nothing here assumes code: a project may be a freelance
 admin or a building's administration.
 
@@ -114,8 +115,11 @@ ROUTER_ENV = "ZK_AUTO_ROUTER"
 ROUTER_DROPIN = "router.conf"
 CONTRACT = 1  # the version of the adapter contract, sent on every call
 HARNESS_ENV = "ZK_AUTO_HARNESS_CMD"
+HARNESS_NAME_ENV = "ZK_AUTO_HARNESS"
 HARNESS_DROPIN = "harness.conf"
-DEFAULT_ADAPTER = Path(__file__).resolve().parent / "adapters" / "hermes"
+HARNESSES = ("hermes", "t3-code", "pi", "claude-code", "codex", "opencode")  # the adapters we support
+ADAPTERS = Path(__file__).resolve().parent / "adapters"
+DEFAULT_HARNESS = HARNESSES[0]
 HERMES_ENV = "ZK_AUTO_HERMES"  # what the old --hermes option sets, for the default adapter
 VERB_TIMEOUT = {"describe": 60, "sessions": 60, "where": 60, "archive": 120}  # seconds; `run` has none
 EXIT_UNSUPPORTED = 2  # an adapter that does not know the verb or the contract version
@@ -135,6 +139,14 @@ RETRY_DROP_STATUSES = ("done", "canceled", "backlog")
 FIRST_WORKSPACE_FILE = "first-workspace"  # in the state dir: whose old `KEY` names are (first_workspace)
 WORKSPACE_SLUG = r"[a-z0-9-]+"
 
+# What the start prompt says about background work, by the adapter's `background_wakes`.
+BACKGROUND_PROMPT = {
+    True: "The harness session owns background work. Start long work in the background so that it notifies you "
+          "when it ends, then end your turn: each notification opens a new turn here.",
+    False: "This harness does not wake the session for background work. Finish long work inside this turn: run "
+           "it in the foreground and wait for it. Do not end the turn while it runs.",
+}
+
 DEFAULT_PROMPT = """\
 Zirkular issue {key} is assigned to you and nobody had claimed it, so zk-auto started this session.
 
@@ -147,7 +159,7 @@ Zirkular issue {key} is assigned to you and nobody had claimed it, so zk-auto st
 First, before anything else, read the Zirkular skill and follow it: the MCP resource `skill://zirkular/SKILL.md` of the zirkular server, or `{board}/skill.md` if you cannot read resources. It holds the rules for status, asking a person and handing over, which this prompt does not repeat. Use the claim above instead of making a new one.
 Follow the project's own rules where it has any (for example an AGENTS.md in the folder you run in).
 If you cannot work on it now, say why in a comment on {key} that mentions the person who gave you the work (`@{{member_id}}`), then release the claim.
-The harness session owns background work. Start long work in the background so that it notifies you when it ends, then end your turn: each notification opens a new turn here.
+{background}
 When you must wait on a person (a request, an approval), keep the claim and end your turn: zk-auto resumes this session when they answer, comment, pause or move {key}. Do not start a watcher only to wait for them.
 """
 
@@ -524,11 +536,19 @@ class Harness:
     """The agent harness, behind its adapter: `CMD <verb>`, JSON on stdin, JSON on stdout.
     README.md, "Harness adapters", is the contract."""
 
-    def __init__(self, profile, command=None):
+    def __init__(self, profile, command=None, name=None):
+        if command and name:
+            raise HarnessError(f"--harness and --harness-cmd (${HARNESS_NAME_ENV} and ${HARNESS_ENV}) both name "
+                               "the harness: give one")
+        if name and name not in HARNESSES:
+            raise HarnessError(f"unknown harness {name!r}. The supported ones are {', '.join(HARNESSES)}. For another "
+                               f"one, write an adapter ({ADAPTERS.parent / 'README.md'}, \"A template\") and give it "
+                               "with --harness-cmd")
         self.profile = profile
-        self.command = command or str(DEFAULT_ADAPTER)
-        # The bundled adapter runs on this same Python: a service's PATH may have no python3.
-        self.argv = command_words("--harness-cmd", command) if command else [sys.executable, str(DEFAULT_ADAPTER)]
+        bundled = ADAPTERS / (name or DEFAULT_HARNESS)
+        self.command = command or str(bundled)
+        # A bundled adapter runs on this same Python: a service's PATH may have no python3.
+        self.argv = command_words("--harness-cmd", command) if command else [sys.executable, str(bundled)]
 
     def _request(self, **fields):
         return json.dumps({"contract": CONTRACT, "profile": self.profile, **fields})
@@ -574,6 +594,8 @@ class Harness:
             self._check("describe", isinstance(answer.get(name), (str, type(None))), f"{name} must be a path")
         for name in ("parallel_safe", "can_archive"):
             self._check("describe", isinstance(answer.get(name), bool), f"{name} must be true or false")
+        background_wakes = answer.get("background_wakes", True)
+        self._check("describe", isinstance(background_wakes, bool), "background_wakes must be true or false")
         projects = answer.get("projects")
         self._check("describe", projects is None or (isinstance(projects, list) and all(isinstance(p, str) for p in projects)),
                     "projects must be a list of Zirkular project keys, or left out")
@@ -581,6 +603,7 @@ class Harness:
         self.projects = None if projects is None else set(projects)
         self.name, self.claim_prefix = answer["name"], answer["claim_prefix"]
         self.parallel_safe, self.can_archive = answer["parallel_safe"], answer["can_archive"]
+        self.background_wakes = background_wakes
         self.home = Path(answer.get("home") or config_dir() / "zk-auto" / self.profile).expanduser()
         self.env_file = Path(answer.get("env_file") or self.home / ".env").expanduser()
 
@@ -739,7 +762,8 @@ def render_prompt(args, board, issue, info, project_name):
     template = Path(args.prompt_file).read_text() if args.prompt_file else DEFAULT_PROMPT
     return with_workspace(board, issue, template.format(
         key=issue.key, workspace=issue.workspace, title=info["title"], project=project_name,
-        link=issue_link(board.url, issue), board=board.url, session=issue.session, label=args.label))
+        link=issue_link(board.url, issue), board=board.url, session=issue.session, label=args.label,
+        background=BACKGROUND_PROMPT[args.background_wakes]))
 
 
 def render_news(args, board, template, issue, lines):
@@ -962,7 +986,8 @@ def passthrough(args):
            "--state-dir", str(args.state_dir), "--token-var", args.token_var]
     for flag, value in (("--url", args.url), ("--model", args.model), ("--project", args.project),
                         ("--title-prefix", args.title_prefix), ("--router", args.router),
-                        ("--harness-cmd", args.harness_cmd), ("--prompt-file", args.prompt_file)):
+                        ("--harness", args.harness), ("--harness-cmd", args.harness_cmd),
+                        ("--prompt-file", args.prompt_file)):
         if value:
             out += [flag, value]
     return out
@@ -1755,7 +1780,7 @@ WantedBy=default.target
 
 def foreground_hint(args):
     extra = "".join(f" {flag} {shlex.quote(command)}" for flag, command in (
-        ("--harness-cmd", args.harness_cmd), ("--router", args.router)) if command)
+        ("--harness", args.harness), ("--harness-cmd", args.harness_cmd), ("--router", args.router)) if command)
     return f"{os.path.abspath(__file__)} watch --profile {args.profile}{extra}"
 
 
@@ -1813,7 +1838,7 @@ def install(args):
             raise HarnessError(f"install sets up the profile's own board and token; drop {flag}")
     args.harness_cmd = installed_command("--harness-cmd", args.harness_cmd)
     args.router = installed_command("--router", args.router)
-    harness = Harness(args.profile, args.harness_cmd)
+    harness = Harness(args.profile, args.harness_cmd, args.harness)
     harness.describe()
     url, token = read_setting(URL_VAR, harness.env_file), read_setting(TOKEN_VAR, harness.env_file)
     if not url:
@@ -1836,8 +1861,8 @@ def install(args):
     unit_dir.mkdir(parents=True, exist_ok=True)
     (unit_dir / SERVICE_TEMPLATE).write_text(service_unit())
     print(f"wrote {unit_dir / SERVICE_TEMPLATE}")
-    set_dropin(args.profile, HARNESS_DROPIN, HARNESS_ENV, args.harness_cmd, "harness adapter",
-               "it runs on the default one")
+    variable, value = (HARNESS_NAME_ENV, args.harness) if args.harness else (HARNESS_ENV, args.harness_cmd)
+    set_dropin(args.profile, HARNESS_DROPIN, variable, value, "harness adapter", "it runs on the default one")
     set_dropin(args.profile, ROUTER_DROPIN, ROUTER_ENV, args.router, "router",
                "new sessions use the profile's model")
     unit = f"zk-auto@{args.profile}.service"
@@ -1902,9 +1927,11 @@ def parse(argv):
                                            "install: a drop-in for this profile only)")
         add("--prompt-file", default=None, help="prompt template with {key} {workspace} {title} {project} {link} "
                                                 "{board} {session} {label}")
-        add("--harness-cmd", default=None, help=f"adapter of the agent harness: CMD <verb>, JSON in and out (default: "
-                                                f"${HARNESS_ENV}, else the bundled one, {DEFAULT_ADAPTER.name}; "
-                                                "install: a drop-in for this profile only)")
+        add("--harness", default=None, help=f"the agent harness, one of {', '.join(HARNESSES)} (default: "
+                                            f"${HARNESS_NAME_ENV}, else {DEFAULT_HARNESS}; install: a drop-in for "
+                                            "this profile only). For another harness, use --harness-cmd")
+        add("--harness-cmd", default=None, help=f"your own adapter of a harness: CMD <verb>, JSON in and out (default: "
+                                                f"${HARNESS_ENV}; install: a drop-in for this profile only)")
         add("--hermes", default=None, help=argparse.SUPPRESS)  # old name of $ZK_AUTO_HERMES, for one release
         add("--state-dir", type=Path, default=None, help="prompts, logs, cursor (default <profile home>/cache/zk-auto)")
         add("--title-prefix", default="", help="prefix of session titles; use one for a test board")
@@ -1920,7 +1947,9 @@ def parse(argv):
     args.status = args.status or ["todo"]
     if args.command not in ("install", "uninstall"):  # install takes the flags alone: a shell variable must not leak into a unit
         args.router = args.router or os.environ.get(ROUTER_ENV) or None
-        args.harness_cmd = args.harness_cmd or os.environ.get(HARNESS_ENV) or None
+        if not (args.harness or args.harness_cmd):  # a flag beats both variables
+            args.harness = os.environ.get(HARNESS_NAME_ENV) or None
+            args.harness_cmd = os.environ.get(HARNESS_ENV) or None
     return args
 
 
@@ -1936,9 +1965,9 @@ def main(argv=None):
             return install(args)
         if args.command == "uninstall":
             return uninstall(args)
-        harness = Harness(args.profile, args.harness_cmd)
+        harness = Harness(args.profile, args.harness_cmd, args.harness)
         harness.describe()
-        args.claim_prefix = harness.claim_prefix
+        args.claim_prefix, args.background_wakes = harness.claim_prefix, harness.background_wakes
         if not harness.parallel_safe and args.max_running > 1 and args.command != "_run":
             log(f"{harness.name} runs one session at a time: --max-running {args.max_running} becomes 1")
             args.max_running = 1
