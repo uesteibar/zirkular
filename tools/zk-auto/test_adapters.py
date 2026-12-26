@@ -237,6 +237,19 @@ class CliAdapterTests:
         argv = self.turn_calls()[0]["argv"]
         self.assertLess(argv.index("--add-dir"), argv.index("-m" if "-m" in argv else "--model"))
 
+    def test_a_resumed_turn_keeps_the_model_of_the_start(self):
+        """zk-auto sends the model with a new session only, and a CLI may resume on its default one."""
+        self.config(args=["--add-dir", "/srv/acme"])
+        self.arrange()
+        records, _, log = self.turn(model="acme/big")
+        self.arrange_resume()
+        self.turn(records[0]["session"])
+        started, resumed = (call["argv"] for call in self.turn_calls())
+        flag = "-m" if "-m" in started else "--model"
+        self.assertIn(flag, resumed, log)
+        self.assertEqual(resumed[resumed.index(flag) + 1], started[started.index(flag) + 1])
+        self.assertLess(resumed.index("--add-dir"), resumed.index(flag))
+
     def test_a_session_that_is_gone_fails_the_turn_and_leaves_the_list(self):
         session = self.started()
         self.arrange_gone()

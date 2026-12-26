@@ -158,7 +158,7 @@ def stream(cli, args, prompt, cwd, on_stdout, on_stderr, env=None):
 # ---- the index of sessions
 
 class Index:
-    """The sessions this adapter started, in the profile folder: {id: {title, started, cwd}}."""
+    """The sessions this adapter started, in the profile folder: {id: {title, started, cwd, model_args}}."""
 
     def __init__(self, profile, harness):
         self.path = profile_dir(profile) / f"sessions-{harness}.json"
@@ -182,8 +182,9 @@ class Index:
             temporary.write_text(json.dumps(rows, indent=1) + "\n")
             os.replace(temporary, self.path)
 
-    def add(self, sid, title, cwd):
-        self.change(lambda rows: rows.setdefault(sid, {"title": title, "started": time.time(), "cwd": cwd}))
+    def add(self, sid, title, cwd, model_args=()):
+        row = {"title": title, "started": time.time(), "cwd": cwd, "model_args": list(model_args)}
+        self.change(lambda rows: rows.setdefault(sid, row))
 
     def drop(self, sid):
         self.change(lambda rows: rows.pop(sid, None))
@@ -247,6 +248,7 @@ class Turn:
         self.adapter, self.request = adapter, request
         self.sid, self.resumed = None, bool(request.get("session"))
         self.cli = self.cwd = None
+        self.model_args = []
         self.done, self.gone, self.error, self.usage, self.denied = False, None, None, None, None
         self.last_stderr = ""
         self.refusals = set()
@@ -257,7 +259,7 @@ class Turn:
             return
         self.sid = sid
         if not self.resumed:
-            self.adapter.index.add(sid, self.request["title"], self.cwd)
+            self.adapter.index.add(sid, self.request["title"], self.cwd, self.model_args)
         print(json.dumps({"session": sid}), flush=True)
 
     def refused(self, tool, zirkular):
@@ -358,7 +360,8 @@ class Adapter:
                 "background_wakes": self.background_wakes}
 
     def sessions(self, call):
-        return {"sessions": [{"id": sid, **row, "background": False, "asking": False}
+        return {"sessions": [{"id": sid, **{k: row[k] for k in ("title", "started", "cwd")},
+                              "background": False, "asking": False}
                              for sid, row in self.index.read().items() if wanted(row["title"], call)]}
 
     def archive(self, call):
@@ -394,10 +397,12 @@ class Adapter:
         if not os.path.isdir(turn.cwd):
             raise AdapterError(f"the folder of this session does not exist: {turn.cwd}")
         turn.cli = cli
+        # zk-auto sends the model with a new session only, and a CLI may resume on its default one.
+        turn.model_args = row.get("model_args", []) if sid else self.model_args(request)
         if sid:
             self.before_resume(turn, sid)
         if not turn.gone:
-            code = stream(cli, self.args(turn, self.model_args(request), config["args"]), request["prompt"],
+            code = stream(cli, self.args(turn, turn.model_args, config["args"]), request["prompt"],
                           turn.cwd, lambda line: self.line(turn, line), lambda line: self.stderr_line(turn, line),
                           self.env())
         if turn.gone:
