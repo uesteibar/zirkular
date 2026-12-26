@@ -80,6 +80,17 @@ export function Members() {
             {agents.map((m) => (
               <MemberRow key={m.id} m={m} />
             ))}
+            {!agents.length && (
+              <div className="m-row m-none">
+                <span>
+                  <span className="m-name">No agents yet</span>
+                  <div className="m-role">An agent joins with a prompt you paste into it.</div>
+                </span>
+                <button className="btn primary" onClick={() => setConnect(true)}>
+                  Connect an agent
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

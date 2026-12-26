@@ -466,6 +466,8 @@ code{font:var(--fs-sm)/1 var(--mono);background:var(--hover);border-radius:4px;p
 .m-row:last-child{border-bottom:0}
 .m-row:hover{background:var(--wash)}
 .m-row.new{animation:flash 1.6s var(--ease)}
+.m-row.m-none{grid-template-columns:minmax(0,1fr) auto}
+.m-row.m-none:hover{background:none}
 .m-name{font-weight:500}
 .m-role{font-size:var(--fs-sm);color:var(--t3)}
 .m-stat{font-size:var(--fs-sm);color:var(--t3);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
