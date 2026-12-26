@@ -148,6 +148,7 @@ private fun reduce(s: Replica, e: LogEvent): Replica {
             p.obj("short")?.let { next = next.copy(short = it.text(TO) ?: next.short) }
             p.obj("avatar")?.let { next = next.copy(avatar = it.text(TO) ?: next.avatar) }
             p.obj("avatar_image")?.let { next = next.copy(avatarImage = it.text(TO).orNullIfEmpty()) }
+            p.obj("connected_by")?.let { next = next.copy(connectedBy = it.text(TO).orNullIfEmpty()) }
             s.copy(members = s.members + (m.id to next))
         }
         Kind.MEMBER_REVOKED -> {

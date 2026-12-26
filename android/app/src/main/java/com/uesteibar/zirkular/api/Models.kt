@@ -21,6 +21,8 @@ data class Member(
     @SerialName("avatar_image") val avatarImage: String? = null,
     val email: String? = null,
     val role: String? = null,
+    /** Agents only: the member who made its connect code. Null when nobody knows. */
+    @SerialName("connected_by") val connectedBy: String? = null,
     @SerialName("created_at") val createdAt: Long = 0,
     @SerialName("revoked_at") val revokedAt: Long? = null,
 ) {
