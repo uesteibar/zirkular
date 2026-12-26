@@ -332,8 +332,10 @@ fun NewIssueSheet(
         val text = editor.markdown.trim()
         val repeat = draft.repeat
         if (repeat != null) {
+            val request = draft.toRecurrence(title, text)
+            val sendKey = kept.keyFor(draft.project, request)
             writeScope.launch {
-                when (val result = writes.createRecurrence(draft.project, draft.toRecurrence(title, text))) {
+                when (val result = writes.createRecurrence(draft.project, request, sendKey)) {
                     is WriteResult.Ok -> {
                         kept.created()
                         // A recurring issue takes no files.
@@ -351,8 +353,10 @@ fun NewIssueSheet(
             return
         }
         val sorted = sortPending(pending.toList(), text)
+        val request = draft.toRequest(title, text, sorted.link, ZoneId.systemDefault(), note)
+        val sendKey = kept.keyFor(request)
         writeScope.launch {
-            when (val result = writes.createIssue(draft.toRequest(title, text, sorted.link, ZoneId.systemDefault(), note))) {
+            when (val result = writes.createIssue(request, sendKey)) {
                 is WriteResult.Ok -> {
                     kept.created()
                     release()

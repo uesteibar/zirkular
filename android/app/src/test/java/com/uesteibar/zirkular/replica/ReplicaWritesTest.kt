@@ -1,41 +1,45 @@
 package com.uesteibar.zirkular.replica
 
-import com.uesteibar.zirkular.ui.pickers.PropertyActions
-import com.uesteibar.zirkular.ui.pickers.Toaster
-import mockwebserver3.Dispatcher
-import mockwebserver3.RecordedRequest
-import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.job
-import kotlinx.coroutines.joinAll
 import com.uesteibar.zirkular.api.ApiException
 import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.api.IssuePatch
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.NewIssue
 import com.uesteibar.zirkular.api.ZirkularApi
+import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.model.IssueStatus
 import com.uesteibar.zirkular.session.StoredSession
+import com.uesteibar.zirkular.ui.pickers.PropertyActions
+import com.uesteibar.zirkular.ui.pickers.Toaster
+import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import com.uesteibar.zirkular.api.ZkJson
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -44,10 +48,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.time.Instant
-import java.time.ZoneId
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReplicaWritesTest {
@@ -278,6 +278,85 @@ class ReplicaWritesTest {
     private fun answerWithPosted() = server.enqueue(
         MockResponse.Builder().code(201).body("""{"events":[${ZkJson.encodeToString(LogEvent.serializer(), posted)}]}""").build(),
     )
+
+    /** A create that was taken the first time, and what another did to its thing since. */
+    private class Repeat(
+        val original: LogEvent,
+        val later: LogEvent,
+        val answer: String,
+        val write: suspend (ReplicaWrites) -> Unit,
+        val shows: (Replica) -> Any?,
+        val once: Any,
+    )
+
+    private fun repeated(kind: String, key: String?, seq: Long, payload: String) =
+        LogEvent(seq = seq, at = seq * 100, actor = ada.id, kind = kind, issueKey = key, payload = ZkJson.parseToJsonElement(payload).jsonObject)
+
+    private fun answered(name: String, thing: String, event: LogEvent) =
+        """{"$name":$thing,"events":[${ZkJson.encodeToString(LogEvent.serializer(), event)}]}"""
+
+    private fun repeats(): List<Repeat> {
+        // The third of the project: another took the second, so the phone's guess is never the key it has.
+        val created = repeated(Kind.ISSUE_CREATED, "ZIR-3", 11, """{"project_id":"p_1","number":3,"title":"Second","status":"todo","labels":[],"rank":"V"}""")
+        val made = issue.copy(key = "ZIR-3", number = 3, title = "Second")
+        val file = IssueFile("f_1", "ZIR-1", null, "a.txt", 1, "text/plain", "x", ada.id, 1)
+        val fileJson = ZkJson.encodeToString(IssueFile.serializer(), file)
+        val added = repeated(Kind.FILE_ADDED, "ZIR-1", 11, fileJson)
+        val epic = Epic("e_1", "p_1", "Sync", createdAt = 1100)
+        val epicAdded = repeated(Kind.EPIC_CREATED, null, 11, """{"id":"e_1","project_id":"p_1","name":"Sync","description":""}""")
+        return listOf(
+            Repeat(
+                created,
+                repeated(Kind.ISSUE_UPDATED, "ZIR-3", 12, """{"title":{"from":"Second","to":"Renamed since"}}"""),
+                answered("issue", ZkJson.encodeToString(Issue.serializer(), made), created),
+                { it.createIssue(NewIssue(projectId = "p_1", title = "Second")) },
+                { r -> r.issues.values.filter { it.key != "ZIR-1" }.map { it.key to it.title } },
+                listOf("ZIR-3" to "Renamed since"),
+            ),
+            Repeat(
+                added,
+                repeated(Kind.FILE_REMOVED, "ZIR-1", 12, fileJson),
+                answered("file", fileJson, added),
+                { it.uploadFile("ZIR-1", "a.txt", "text/plain", byteArrayOf(1)) },
+                { r -> r.files.size + r.history["ZIR-1"].orEmpty().count { it.kind == Kind.FILE_ADDED } },
+                1,
+            ),
+            Repeat(
+                epicAdded,
+                repeated(Kind.EPIC_UPDATED, null, 12, """{"id":"e_1","name":{"from":"Sync","to":"Renamed since"}}"""),
+                answered("epic", ZkJson.encodeToString(Epic.serializer(), epic), epicAdded),
+                { it.createEpic("p_1", "Sync") },
+                { r -> r.epics.values.map { it.name } },
+                listOf("Renamed since"),
+            ),
+        )
+    }
+
+    private suspend fun TestScope.repeatShowsOnce(repeat: Repeat, streamFirst: Boolean) {
+        val events = Channel<StreamItem>(Channel.UNLIMITED)
+        val store = makeStore(backgroundScope, baseReplica(), events)
+        store.start(session)
+        runCurrent()
+        val stream = StreamItem.Events(listOf(repeat.original, repeat.later))
+        if (streamFirst) events.trySend(stream)
+        runCurrent()
+        server.enqueue(MockResponse.Builder().code(201).body(repeat.answer).build())
+        repeat.write(ReplicaWrites(store, ZirkularApi(OkHttpClient())))
+        runCurrent()
+        if (!streamFirst) events.trySend(stream)
+        runCurrent()
+        assertEquals(repeat.once, repeat.shows(store.state.value.view))
+    }
+
+    @Test
+    fun `a repeated create shows once and keeps what came after, when the stream was first`() = runTest {
+        repeats().forEach { repeatShowsOnce(it, streamFirst = true) }
+    }
+
+    @Test
+    fun `a repeated create shows once and keeps what came after, when the answer was first`() = runTest {
+        repeats().forEach { repeatShowsOnce(it, streamFirst = false) }
+    }
 
     @Test
     fun `a repeated send shows once when the stream brought the comment first`() = runTest {

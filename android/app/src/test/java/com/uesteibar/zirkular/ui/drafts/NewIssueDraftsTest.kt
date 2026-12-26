@@ -20,8 +20,10 @@ import com.uesteibar.zirkular.ui.shell.IssuePicks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.ZoneOffset
 
 private val OWNER = ReplicaKey("https://zk.test", "ada", "acme")
 private val SHOT = IssueFile("a_1f", "", null, "shot.png", 3, "image/png", "sha", "ada", 1)
@@ -400,5 +402,61 @@ class NewIssueDraftsTest {
         offer.end()
         assertEquals(emptyList<List<String>>(), deleted)
         assertEquals(emptyMap<String, String>(), disk.entries)
+    }
+
+    /** What Create on [form] sends it with. */
+    private fun keyOf(form: NewIssueForm): String {
+        form.sending(REPLICA, REPLICA)
+        val files = form.pending.map { it.id }
+        return form.keyFor(form.draft.toRequest(form.title, form.editor.markdown, files, ZoneOffset.UTC))
+    }
+
+    @Test
+    fun `a create tried again is sent with the same key, also from a sheet opened again`() {
+        val form = typed()
+        val first = keyOf(form)
+        assertEquals(first, keyOf(form))
+        assertEquals(first, keyOf(open()))
+    }
+
+    @Test
+    fun `a change to anything the create says makes a new key, not the order of its labels`() {
+        val form = typed()
+        form.draft = picks.copy(labels = listOf("web", "bug"))
+        val first = keyOf(form)
+        form.draft = picks.copy(labels = listOf("bug", "web"))
+        assertEquals(first, keyOf(form))
+        form.draft = form.draft.copy(complexity = "low")
+        assertNotEquals(first, keyOf(form))
+    }
+
+    @Test
+    fun `a key is forgotten once the issue is made or the draft discarded`() {
+        val made = typed()
+        val first = keyOf(made)
+        made.created()
+        val second = keyOf(typed())
+        assertNotEquals(first, second)
+        val discarded = open()
+        discarded.discard()
+        assertNotEquals(second, keyOf(typed()))
+    }
+
+    @Test
+    fun `a recurring issue keeps its key too`() {
+        val form = typed()
+        form.draft = picks.copy(repeat = RepeatDraft("daily", "UTC", RecurrencePreview("FREQ=DAILY", "rrule", "Every day", "UTC", listOf(1L))))
+        fun key(of: NewIssueForm): String {
+            of.sending(REPLICA, REPLICA)
+            return of.keyFor(of.draft.project, of.draft.toRecurrence(of.title, of.editor.markdown))
+        }
+        val first = key(form)
+        assertEquals(first, key(open()))
+    }
+
+    @Test
+    fun `a draft written before creates had keys still opens`() {
+        slot().write("""{"id":"d1","draft":{"project":"dock"},"title":"$TITLE","text":"","files":[],"pending":[],"extraLabels":[]}""")
+        assertEquals(TITLE, open().title)
     }
 }

@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import com.uesteibar.zirkular.api.NewIssue
+import com.uesteibar.zirkular.api.NewRecurrence
+import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaKey
@@ -38,6 +41,8 @@ data class SavedNewIssue(
     val pending: List<PendingFile>,
     val extraLabels: List<String>,
     val creating: Creating? = null,
+    /** What its create went out as. */
+    val send: SentAs? = null,
     /** The sheet showing it opened with a draft. */
     val old: Boolean = false,
     /** Only in the saved instance state: closing the sheet drops it. */
@@ -152,6 +157,7 @@ class NewIssueForm(
     var id = newDraftId()
         private set
     private var creating: Creating? = null
+    private var send: SentAs? = null
     private var notedWords: List<Any>? = null
 
     /** The create note this sheet found: the issue it names may still arrive. */
@@ -195,6 +201,7 @@ class NewIssueForm(
         extraLabels.clear()
         extraLabels.addAll(was.extraLabels)
         creating = was.creating
+        send = was.send
         found = was.creating
         notedWords = was.words()
     }
@@ -212,7 +219,7 @@ class NewIssueForm(
 
     private fun snapshot() = SavedNewIssue(
         id, draft, title, editor.markdown, editor.uploaded.values.toList(), pending.toList(), extraLabels.toList(),
-        creating, old,
+        creating, send, old,
     )
 
     /** What a change is judged by. A repeat rule's preview is the server's, read again on each opening. */
@@ -272,6 +279,23 @@ class NewIssueForm(
         val now = snapshot()
         notedWords = now.words()
         slot.write(now.encoded())
+    }
+
+    /** The key a create of [request] goes out with: the one before unless any of it has changed. Labels and files count as sets. */
+    fun keyFor(request: NewIssue): String {
+        val said = request.copy(labels = request.labels?.sorted(), files = request.files?.sorted())
+        return keyOf(ZkJson.encodeToString(NewIssue.serializer(), said))
+    }
+
+    fun keyFor(project: String, request: NewRecurrence): String =
+        keyOf(project, ZkJson.encodeToString(NewRecurrence.serializer(), request.copy(labels = request.labels?.sorted())))
+
+    /** On disk before the request goes out, so that a killed app sends it again with the same key. */
+    private fun keyOf(vararg said: String): String {
+        val sent = sendAs(send, said.toList())
+        send = sent
+        slot.write(snapshot().encoded())
+        return sent.key
     }
 
     /** The create was not made. Only the server's own "no", which has a code, says that for sure. */

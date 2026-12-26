@@ -43,4 +43,38 @@ class CommentResendTest {
         val keys = List(2) { server.takeRequest().headers["Idempotency-Key"] }
         assertEquals(listOf(KEY, KEY), keys)
     }
+
+    private val issue = NewIssue(projectId = "p1", title = "Acme")
+
+    @Test
+    fun `an issue create sent again by the http client carries the same key`() = runTest {
+        ok()
+        runCatching { api.createIssue(creds, issue, "warms-the-pool") }
+        server.takeRequest()
+        server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
+        ok()
+
+        runCatching { api.createIssue(creds, issue, KEY) }
+
+        assertEquals(3, server.requestCount)
+        val keys = List(2) { server.takeRequest().headers["Idempotency-Key"] }
+        assertEquals(listOf(KEY, KEY), keys)
+    }
+
+    @Test
+    fun `every create and upload goes out with a key of its own when its caller keeps none`() = runTest {
+        val creates: List<suspend () -> Any> = listOf(
+            { api.createIssue(creds, issue) },
+            { api.createRecurrence(creds, "p1", NewRecurrence(text = "every day", tz = "UTC", title = "Acme")) },
+            { api.createEpic(creds, "p1", "Acme") },
+            { api.uploadFile(creds, "ZIR-1", "a.txt", "text/plain", byteArrayOf(1)) },
+        )
+        val keys = (creates + creates).map { create ->
+            ok()
+            // The answer is not what is looked at here, only what went out.
+            runCatching { create() }
+            server.takeRequest().headers["Idempotency-Key"]
+        }
+        assertEquals(keys.size, keys.filterNotNull().distinct().size)
+    }
 }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +67,8 @@ import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkTextField
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.components.isRoomShort
+import com.uesteibar.zirkular.ui.drafts.SentAs
+import com.uesteibar.zirkular.ui.drafts.sendAs
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -195,6 +198,11 @@ fun NewProjectSheet(
     }
 }
 
+private val SentAsSaver = listSaver<SentAs?, String>(
+    save = { sent -> sent?.let { listOf(it.key) + it.of }.orEmpty() },
+    restore = { saved -> saved.firstOrNull()?.let { SentAs(it, saved.drop(1)) } },
+)
+
 /**
  * Full-height sheet for creating an epic inside a project (`web/src/shell/EpicUi.tsx`).
  */
@@ -210,6 +218,8 @@ fun NewEpicSheet(
     val projectId = project?.id
     var name by rememberSaveable(visible, projectId) { mutableStateOf("") }
     var description by rememberSaveable(visible, projectId) { mutableStateOf("") }
+    // Kept as long as the typed text is: a second try of the same writes nothing (law 40).
+    var sent by rememberSaveable(visible, projectId, stateSaver = SentAsSaver) { mutableStateOf<SentAs?>(null) }
     var busy by remember(visible, projectId) { mutableStateOf(false) }
     var error by remember(visible, projectId) { mutableStateOf<String?>(null) }
     val nameFocus = remember { FocusRequester() }
@@ -222,10 +232,13 @@ fun NewEpicSheet(
         if (!ready) return
         busy = true
         error = null
+        val sending = sendAs(sent, listOf(pid, name.trim(), description.trim()))
+        sent = sending
         actions.createEpic(
             projectId = pid,
             name = name,
             description = description,
+            sendKey = sending.key,
             onCreated = { epic ->
                 busy = false
                 onDismiss()
