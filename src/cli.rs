@@ -403,8 +403,24 @@ fn user_create(home: &Path, args: &UserCreate) -> Result<()> {
             member.email.unwrap_or_default(),
             member.id
         );
+        println!(
+            "{}",
+            connect_hint(std::env::var(crate::api::PUBLIC_URL_ENV).ok())
+        );
     }
     Ok(())
+}
+
+/// Where the new person goes to bring their agent in. The command line knows no
+/// address but the public one.
+fn connect_hint(public_url: Option<String>) -> String {
+    match public_url {
+        Some(url) => format!(
+            "connect an agent: open {}/connect",
+            url.trim_end_matches('/')
+        ),
+        None => "connect an agent: open /connect in the web app".into(),
+    }
 }
 
 /// The member with this id or email.
