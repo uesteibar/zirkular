@@ -33,8 +33,9 @@ one in `sessions-<harness>.json`, next to `harness.json`.
 ### Permissions
 
 An adapter never turns a permission check off. You decide what a session can do, with the settings of
-the harness or with `args`. If the harness refuses a Zirkular tool, the turn fails and the comment on the
-issue says what to change. A refusal of another tool is one line in `harness.log`.
+the harness or with `args`. Every refused tool is one line in `harness.log`.
+If the harness refuses a Zirkular tool, and the session could not comment, ask, or change the issue in that turn,
+the turn fails and the comment on the issue says what to change.
 
 The adapters see a Zirkular tool by the server name `zirkular`: keep that name.
 

@@ -17,7 +17,20 @@ GONE = "No conversation found"
 LIMIT_NAMES = {"five_hour": "5-hour limit", "seven_day": "weekly limit"}
 
 
+def zirkular_tool(name):
+    """The bare name of a tool of the Zirkular server (`mcp__<server>__<tool>`), else None."""
+    parts = str(name).split("__", 2)
+    return parts[2] if len(parts) == 3 and parts[0] == "mcp" and _cli.SERVER in parts[1] else None
+
+
+class Turn(_cli.Turn):
+    def __init__(self, adapter, request):
+        super().__init__(adapter, request)
+        self.calls = {}  # tool_use id: the Zirkular tool it called
+
+
 class ClaudeCode(_cli.Adapter):
+    turn_class = Turn
     name = claim_prefix = "claude-code"
     label, cli_name, variable = "Claude Code", "claude", "ZK_AUTO_CLAUDE_CODE"
     folders = ("~/.claude/local",)
@@ -49,6 +62,8 @@ class ClaudeCode(_cli.Adapter):
             turn.started(record.get("session_id"))
         elif kind == "system" and subtype == "permission_denied":
             self.denial(turn, record)
+        elif kind in ("assistant", "user"):
+            self.tools(turn, (record.get("message") or {}).get("content"))
         elif kind == "rate_limit_event":
             info = record.get("rate_limit_info") or {}
             if info.get("status") == "rejected":
@@ -59,10 +74,17 @@ class ClaudeCode(_cli.Adapter):
                 self.denial(turn, denial)
             self.result(turn, record)
 
+    def tools(self, turn, content):
+        """A call is in an assistant message, and its result in the user message after it."""
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_use" and zirkular_tool(block.get("name")):
+                turn.calls[block.get("id")] = zirkular_tool(block["name"])
+            elif block.get("type") == "tool_result" and not block.get("is_error"):
+                turn.used(turn.calls.get(block.get("tool_use_id")))
+
     def denial(self, turn, denial):
         tool = str(denial.get("tool_name"))
-        parts = tool.split("__")  # mcp__<server>__<tool>
-        turn.refused(tool, len(parts) > 2 and parts[0] == "mcp" and _cli.SERVER in parts[1])
+        turn.refused(tool, zirkular_tool(tool) is not None)
 
     def result(self, turn, record):
         text = " ".join(record.get("errors") or []) or str(record.get("result") or record.get("subtype"))
@@ -73,7 +95,7 @@ class ClaudeCode(_cli.Adapter):
         elif record.get("is_error"):
             turn.failed_with(text)
         else:
-            turn.done, turn.error = True, None
+            turn.finished()
 
 
 if __name__ == "__main__":

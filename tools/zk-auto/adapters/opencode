@@ -11,6 +11,7 @@ sys.dont_write_bytecode = True  # no __pycache__ next to the adapters of a check
 import _cli
 
 REFUSED = re.compile(r"permission requested: (\S+) .*auto-rejecting")
+ZIRKULAR_TOOL = re.compile(_cli.SERVER + r"[._](\w+)")  # `zirkular.add_comment`, or `zirkular_add_comment`
 NOT_FOUND = ("SessionNotFoundError", "HTTP 404")
 
 
@@ -55,10 +56,21 @@ class OpenCode(_cli.Adapter):
     def read(self, turn, record):
         turn.started(record.get("sessionID"))
         kind = record.get("type")
-        if kind == "step_finish" and (record.get("part") or {}).get("reason") != "tool-calls":
-            turn.done = True
+        if kind == "tool_use":
+            self.tools(turn, record.get("part") or {})
+        elif kind == "step_finish" and (record.get("part") or {}).get("reason") != "tool-calls":
+            turn.finished()
         elif kind == "error":
             self.error(turn, record.get("error") or {})
+
+    def tools(self, turn, part):
+        """An MCP tool runs inside `execute`, whose metadata lists the calls, or as a tool of its own."""
+        state = part.get("state") or {}
+        nested = ((state.get("metadata") or {}).get("metadata") or {}).get("toolCalls") or []
+        for call in [{"tool": part.get("tool"), "status": state.get("status")}, *nested]:
+            tool = ZIRKULAR_TOOL.fullmatch(str(call.get("tool")))
+            if tool and call.get("status") == "completed":
+                turn.used(tool.group(1))
 
     def error(self, turn, error):
         message = str(error.get("message") or error.get("type"))

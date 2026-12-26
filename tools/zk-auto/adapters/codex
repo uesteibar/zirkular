@@ -51,14 +51,16 @@ class Codex(_cli.Adapter):
         elif kind == "turn.failed":
             turn.failed_with(str((record.get("error") or {}).get("message")))
         elif kind == "turn.completed":
-            turn.done, turn.error = True, None
+            turn.finished()
 
     def tool_call(self, turn, item):
         error = str((item.get("error") or {}).get("message"))
-        if item.get("status") != "failed" or "approval" not in error:
-            return
         server, tool = str(item.get("server")), str(item.get("tool"))
         zirkular = _cli.SERVER in server
+        if item.get("status") == "completed" and zirkular:
+            turn.used(tool)
+        if item.get("status") != "failed" or "approval" not in error:
+            return
         turn.refused(tool if zirkular else f"{server} {tool}", zirkular)
 
     def read_stderr(self, turn, line):

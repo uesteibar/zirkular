@@ -19,6 +19,7 @@ from pathlib import Path
 CONTRACT = 1
 CONFIG = "harness.json"
 SERVER = "zirkular"  # the name the README gives the MCP server: a refusal of its tools fails the turn
+SPEAKING_TOOLS = ("add_comment", "ask_human", "move_issue", "update_issue")  # what a person sees on the issue
 ENDED, ASKING, LIMIT, FAILED = "ended", "asking", "usage_limit", "failed"
 USUAL_FOLDERS = ("~/.local/bin", "~/.local/share/mise/shims", "~/.npm-global/bin", "~/.bun/bin")
 DRAIN_SECONDS = 10  # a background process of the harness can keep its pipes open after it
@@ -252,6 +253,7 @@ class Turn:
         self.done, self.gone, self.error, self.usage, self.denied = False, None, None, None, None
         self.last_stderr = ""
         self.refusals = set()
+        self.spoke = False
 
     def started(self, sid):
         """The harness said which session this is: remember it and tell zk-auto at once."""
@@ -263,15 +265,21 @@ class Turn:
         print(json.dumps({"session": sid}), flush=True)
 
     def refused(self, tool, zirkular):
-        """The harness refused a tool. Only a Zirkular one fails the turn: without it the session
-        cannot say anything on the issue."""
+        """The harness refused a tool. Only a Zirkular one can fail the turn (see ``outcome``)."""
         if tool in self.refusals:
             return
         self.refusals.add(tool)
+        say(f"{self.adapter.label} refused {tool}")
         if zirkular:
             self.denied = self.denied or tool
-        else:
-            say(f"{self.adapter.label} refused {tool}")
+
+    def used(self, tool):
+        """A Zirkular tool worked; ``tool`` is its bare name."""
+        self.spoke = self.spoke or tool in SPEAKING_TOOLS
+
+    def finished(self):
+        """The harness ended the turn well: what went wrong before, it got over (a retry, paid overage)."""
+        self.done, self.error, self.usage = True, None, None
 
     def limit(self, reason, resets_at=None):
         previous = (self.usage or {}).get("resets_at")
@@ -289,7 +297,8 @@ class Turn:
     def outcome(self, code):
         if self.usage:
             return self.usage
-        if self.denied:
+        # A session that could still speak on the issue lost one tool, maybe on purpose: that is no failure.
+        if self.denied and not self.spoke:
             reason = f"{self.adapter.label} refused {self.denied}. {self.adapter.permission_help}"
         elif self.error:
             reason = self.error
@@ -430,9 +439,11 @@ def main(build):
     verbs = ("describe", "sessions", "run", "archive", "where")
     verb = sys.argv[1] if len(sys.argv) > 1 else ""
     if verb not in verbs:
+        say(f"this adapter has no verb {verb!r}; it has {', '.join(verbs)}")
         sys.exit(2)
     call = json.load(sys.stdin)
     if call.get("contract") != CONTRACT:
+        say(f"contract {call.get('contract')} is unknown; this adapter speaks {CONTRACT}")
         sys.exit(2)
     try:
         answer = getattr(build(call["profile"]), verb)(call)

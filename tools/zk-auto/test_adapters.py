@@ -316,6 +316,33 @@ class CliAdapterTests:
         self.assertIn(str(self.profile_dir / "harness.json"), line)
         self.assertIn('{"projects":', line)
 
+    def recording(self, name):
+        return (FIXTURES / self.NAME / f"{name}.jsonl").read_text().splitlines(True)
+
+    def spoken(self, tool):
+        """What the CLI prints when the Zirkular tool ``tool`` worked. None: it refuses no tool."""
+
+    def test_a_refused_tool_does_not_fail_a_turn_that_spoke_on_the_issue(self):
+        if not self.spoken("add_comment"):
+            self.skipTest("it refuses no tool")
+        refused, stderr = self.recording("refused"), FIXTURES / self.NAME / "refused.err"
+        errors = stderr.read_text() if stderr.exists() else ""
+        for tool, ends in (("add_comment", "ended"), ("get_issue", "failed")):  # a read leaves the person with nothing
+            with self.subTest(tool=tool):
+                self.rules.clear()
+                self.replay(*self.RUN, stdout="".join(refused[:1] + self.spoken(tool) + refused[1:]), stderr=errors)
+                _, outcome, log = self.turn()
+                self.assertEqual(outcome["outcome"], ends, log)
+                self.assertIn("refused", log)
+
+    def test_a_usage_limit_that_the_turn_got_over_does_not_run_it_again(self):
+        good = self.recording("ok")
+        limit = [line for line in self.recording("limit") if any(w in line for w in self.LIMIT_LINES)]
+        self.assertTrue(limit)
+        self.replay(*self.RUN, stdout="".join(good[:1] + limit + good[1:]))
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+
     def test_two_turns_can_start_together(self):
         self.config(parallel=True)
         self.arrange(unique=self.SID)
@@ -329,11 +356,19 @@ class CliAdapterTests:
         for verb, more in (("explode", {}), ("describe", {"contract": 2})):
             done = self.adapter(verb, **more)
             self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+            self.assertEqual(len(done.stderr.strip().splitlines()), 1, "it says why in one line")
 
 
 class ClaudeCodeTests(CliAdapterTests, AdapterCase):
     NAME, CLI, LABEL, CLAIM_PREFIX = "claude-code", "claude", "Claude Code", "claude-code"
     VARIABLE, RUN, RESUME = "ZK_AUTO_CLAUDE_CODE", ("-p",), ("--resume",)
+    LIMIT_LINES = ('"rejected"',)
+
+    def spoken(self, tool):
+        call = {"type": "tool_use", "id": "toolu_1", "name": f"mcp__zirkular__{tool}"}
+        result = {"type": "tool_result", "tool_use_id": "toolu_1", "content": "{}"}
+        return [json.dumps({"type": role, "message": {"role": role, "content": [block]}}) + "\n"
+                for role, block in (("assistant", call), ("user", result))]
 
     def test_a_new_session_has_the_title_and_streams_json(self):
         self.started()
@@ -405,6 +440,12 @@ class ClaudeCodeTests(CliAdapterTests, AdapterCase):
 class CodexTests(CliAdapterTests, AdapterCase):
     NAME, CLI, LABEL, CLAIM_PREFIX = "codex", "codex", "Codex", "codex"
     VARIABLE, RUN, RESUME = "ZK_AUTO_CODEX", ("exec",), ("resume",)
+    LIMIT_LINES = ('"type":"error","message":"You',)  # `turn.failed` ends the turn: this one can be a retry
+
+    def spoken(self, tool):
+        item = {"type": "mcp_tool_call", "server": "zirkular", "tool": tool, "error": None, "status": "completed"}
+        return [json.dumps({"type": "item.completed", "item": item}) + "\n"]
+
     BACKGROUND_WAKES = False
 
     def setUp(self):
@@ -502,6 +543,13 @@ class CodexTests(CliAdapterTests, AdapterCase):
 class OpenCodeTests(CliAdapterTests, AdapterCase):
     NAME, CLI, LABEL, CLAIM_PREFIX = "opencode", "opencode", "OpenCode", "opencode"
     VARIABLE, RUN, RESUME, SID = "ZK_AUTO_OPENCODE", ("run",), ("--session",), "ses_acme00000000000000000001"
+    LIMIT_LINES = ('"type":"error"',)
+
+    def spoken(self, tool):
+        """As in ok.jsonl, where the `execute` tool made the call."""
+        [call] = [line for line in self.recording("ok") if "zirkular.get_workspace" in line]
+        return [call.replace("zirkular.get_workspace", f"zirkular.{tool}")]
+
 
     def setUp(self):
         super().setUp()
@@ -596,6 +644,7 @@ class OpenCodeTests(CliAdapterTests, AdapterCase):
 class PiTests(CliAdapterTests, AdapterCase):
     NAME, CLI, LABEL, CLAIM_PREFIX = "pi", "pi", "Pi", "pi"
     VARIABLE, RUN, RESUME = "ZK_AUTO_PI", ("-p",), ("--session",)
+    LIMIT_LINES = ('"stopReason":"error"',)
     BACKGROUND_WAKES = False
 
     def test_a_new_session_has_the_title_and_streams_json(self):
@@ -638,13 +687,6 @@ class PiTests(CliAdapterTests, AdapterCase):
         _, outcome, log = self.turn()
         self.assertEqual(outcome["outcome"], "usage_limit", log)
         self.assertNotIn("resets_at", outcome)
-
-    def test_an_error_that_a_retry_overcame_does_not_fail_the_turn(self):
-        limit = (FIXTURES / self.NAME / "limit.jsonl").read_text().splitlines(True)
-        good = (FIXTURES / self.NAME / "ok.jsonl").read_text().splitlines(True)
-        self.replay("-p", stdout="".join(good[:1] + limit[1:3] + good[1:]))
-        _, outcome, log = self.turn()
-        self.assertEqual(outcome, {"outcome": "ended"}, log)
 
     def test_archive_forgets_the_session(self):
         session = self.started()
