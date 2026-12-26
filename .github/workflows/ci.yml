@@ -35,7 +35,7 @@ jobs:
             cache: test
           - parts: laws-2
             cache: test
-          - parts: web zk-wait zk-auto zk-auto-adapters preview backup rollback ship publish verify warm-worktree
+          - parts: web zk-wait zk-auto zk-auto-adapters preview backup rollback ship publish install verify warm-worktree
     steps:
       - uses: actions/checkout@v4
         with:
