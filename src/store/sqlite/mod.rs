@@ -3,6 +3,7 @@ mod connected_by;
 mod feed;
 mod inbox;
 mod links;
+mod migration_copy;
 mod project;
 mod pulse;
 mod push;
@@ -121,7 +122,12 @@ pub struct SqliteStore {
 impl SqliteStore {
     pub fn open(path: &Path) -> Result<Self> {
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
-        Self::init(Connection::open(path)?, Files::disk(dir.join(FILES_DIR)))
+        // Held until the migrations are done.
+        let _lock = migration_copy::lock(path)?;
+        let conn = Connection::open(path)?;
+        configure(&conn)?;
+        migration_copy::before_migrating(&conn, dir)?;
+        Self::init(conn, Files::disk(dir.join(FILES_DIR)))
     }
 
     pub fn open_in_memory() -> Result<Self> {
