@@ -30,7 +30,7 @@ jobs:
             cache: test
           - parts: laws-2
             cache: test
-          - parts: web zk-wait zk-auto pre-reset preview backup rollback ship verify
+          - parts: web zk-wait zk-auto pre-reset preview backup rollback ship verify warm-worktree
     steps:
       - uses: actions/checkout@v4
       - if: matrix.cache

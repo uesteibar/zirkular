@@ -46,6 +46,7 @@ part backup deploy/test_backup.sh
 part rollback deploy/test_rollback.sh
 part ship deploy/test_ship.sh
 part verify deploy/test_verify.sh
+part warm-worktree tools/test_warm_worktree.sh
 
 # A part that no job of CI names would never run there, and nothing would say so.
 in_ci=" $(sed -n 's/^ *- parts: *//p' "$CI_YML" | tr '\n' ' ') "

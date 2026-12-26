@@ -38,10 +38,11 @@ check: web-deps
 verify:
     deploy/verify.sh
 
-# A git worktree under worktrees/<name> on a new branch, with web dependencies.
+# A git worktree under worktrees/<name> on a new branch, with web dependencies. Where the filesystem
+# clones for free, it starts with the main checkout's dependency builds, so only the crate is built.
 worktree name:
     git worktree add -b {{name}} worktrees/{{name}}
-    cd worktrees/{{name}}/web && npm ci
+    tools/warm-worktree.sh worktrees/{{name}}
 
 # Release binary with the web app embedded.
 build: web-deps

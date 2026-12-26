@@ -20,7 +20,7 @@ stub() { # stub <path>, body on stdin
   chmod +x "$1"
 }
 
-mkdir -p "$tmp/stubs" "$repo/deploy" "$repo/web" "$repo/tests" "$repo/.github/workflows"
+mkdir -p "$tmp/stubs" "$repo/deploy" "$repo/tools" "$repo/web" "$repo/tests" "$repo/.github/workflows"
 cp "$root/deploy/verify.sh" "$repo/deploy/"
 # The tests of the copy's cargo: two files and the laws.
 touch "$repo/tests/api.rs" "$repo/tests/sync.rs" "$repo/tests/laws.rs"
@@ -43,8 +43,8 @@ for tool in npm node python3; do
 echo "$tool \$*" >>"\$ZK_T/ran"
 EOF
 done
-for script in "$root"/deploy/test_*.sh; do
-  stub "$repo/deploy/${script##*/}" <<EOF
+for script in "$root"/deploy/test_*.sh "$root"/tools/test_*.sh; do
+  stub "$repo/${script#"$root"/}" <<EOF
 #!/usr/bin/env bash
 echo "script ${script##*/}" >>"\$ZK_T/ran"
 EOF
