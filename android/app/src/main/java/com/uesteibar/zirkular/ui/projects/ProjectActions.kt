@@ -187,12 +187,13 @@ class ProjectActions(
         projectId: String,
         name: String,
         description: String,
+        sendKey: String,
         onCreated: (Epic) -> Unit,
         onRefused: (String) -> Unit,
     ) {
         scope.launch {
             val desc = description.trim().ifEmpty { null }
-            when (val res = writes.createEpic(projectId, name.trim(), desc)) {
+            when (val res = writes.createEpic(projectId, name.trim(), desc, sendKey)) {
                 is WriteResult.Ok -> onCreated(res.value)
                 is WriteResult.Refused -> onRefused(res.message)
             }

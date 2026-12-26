@@ -4,6 +4,7 @@ import com.uesteibar.zirkular.connect.PLATFORM
 import com.uesteibar.zirkular.replica.MoveBody
 import com.uesteibar.zirkular.replica.OFFLINE_WRITE_REASON
 import com.uesteibar.zirkular.replica.Snapshot
+import java.util.UUID
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
@@ -111,8 +112,11 @@ class ZirkularApi(
 
     // ---- Issues ----
 
-    suspend fun createIssue(credentials: Credentials, body: NewIssue): CreatedIssue =
-        postSignedIn(credentials, "/api/issues", body, NewIssue.serializer(), CreatedIssue.serializer())
+    // The creates and uploadFile always carry a key, so a resend writes nothing (law 40): one of their own,
+    // unless the caller keeps one for its text.
+
+    suspend fun createIssue(credentials: Credentials, body: NewIssue, idempotencyKey: String? = null): CreatedIssue =
+        postSignedIn(credentials, "/api/issues", body, NewIssue.serializer(), CreatedIssue.serializer(), idempotencyKey ?: newKey())
 
     suspend fun updateIssue(credentials: Credentials, key: String, patch: IssuePatch): Written =
         patchJsonSignedIn(credentials, "/api/issues/${pathPart(key)}", patch.toJsonObject(), Written.serializer())
@@ -233,7 +237,7 @@ class ZirkularApi(
         name: String,
         contentType: String,
         bytes: ByteArray,
-    ): UploadedFile = uploadRaw(credentials, "/api/issues/${pathPart(key)}/files?name=${queryPart(name)}", contentType, bytes)
+    ): UploadedFile = uploadRaw(credentials, "/api/issues/${pathPart(key)}/files?name=${queryPart(name)}", contentType, bytes, newKey())
 
     suspend fun uploadPendingFile(
         credentials: Credentials,
@@ -270,14 +274,20 @@ class ZirkularApi(
 
     // ---- Epics ----
 
-    suspend fun createEpic(credentials: Credentials, projectId: String, name: String, description: String? = null): CreatedEpic =
-        postSignedIn(
-            credentials,
-            "/api/projects/${pathPart(projectId)}/epics",
-            CreateEpicBody(name, description),
-            CreateEpicBody.serializer(),
-            CreatedEpic.serializer(),
-        )
+    suspend fun createEpic(
+        credentials: Credentials,
+        projectId: String,
+        name: String,
+        description: String? = null,
+        idempotencyKey: String? = null,
+    ): CreatedEpic = postSignedIn(
+        credentials,
+        "/api/projects/${pathPart(projectId)}/epics",
+        CreateEpicBody(name, description),
+        CreateEpicBody.serializer(),
+        CreatedEpic.serializer(),
+        idempotencyKey ?: newKey(),
+    )
 
     suspend fun updateEpic(credentials: Credentials, id: String, body: EpicPatch): Written =
         patchSignedIn(credentials, "/api/epics/${pathPart(id)}", body, EpicPatch.serializer(), Written.serializer())
@@ -308,13 +318,14 @@ class ZirkularApi(
             signedIn(credentials, Request.Builder().url("${credentials.server}/api/recurrences/${pathPart(id)}").get()),
         )
 
-    suspend fun createRecurrence(credentials: Credentials, projectId: String, body: NewRecurrence): RecurrenceWritten =
+    suspend fun createRecurrence(credentials: Credentials, projectId: String, body: NewRecurrence, idempotencyKey: String? = null): RecurrenceWritten =
         postSignedIn(
             credentials,
             "/api/projects/${pathPart(projectId)}/recurrences",
             body,
             NewRecurrence.serializer(),
             RecurrenceWritten.serializer(),
+            idempotencyKey ?: newKey(),
         )
 
     suspend fun updateRecurrence(credentials: Credentials, id: String, patch: RecurrencePatch): RecurrenceWritten =
@@ -510,11 +521,11 @@ class ZirkularApi(
         body: Req,
         reqSerializer: KSerializer<Req>,
         resSerializer: KSerializer<Res>,
+        idempotencyKey: String? = null,
     ): Res {
-        val text = signedIn(
-            credentials,
-            Request.Builder().url("${credentials.server}$path").post(json(ZkJson.encodeToString(reqSerializer, body))),
-        )
+        val request = Request.Builder().url("${credentials.server}$path").post(json(ZkJson.encodeToString(reqSerializer, body)))
+        idempotencyKey?.let { request.header(IDEMPOTENCY_KEY, it) }
+        val text = signedIn(credentials, request)
         return ZkJson.decodeFromString(resSerializer, text)
     }
 
@@ -559,19 +570,20 @@ class ZirkularApi(
         path: String,
         contentType: String,
         bytes: ByteArray,
-    ): UploadedFile = ZkJson.decodeFromString(UploadedFile.serializer(), uploadRawText(credentials, path, contentType, bytes))
+        idempotencyKey: String? = null,
+    ): UploadedFile = ZkJson.decodeFromString(UploadedFile.serializer(), uploadRawText(credentials, path, contentType, bytes, idempotencyKey))
 
     private suspend fun uploadRawText(
         credentials: Credentials,
         path: String,
         contentType: String,
         bytes: ByteArray,
+        idempotencyKey: String? = null,
     ): String {
         val mediaType = contentType.ifBlank { OCTET_STREAM }.toMediaTypeOrNull() ?: OCTET_STREAM.toMediaType()
-        return signedIn(
-            credentials,
-            Request.Builder().url("${credentials.server}$path").post(bytes.toRequestBody(mediaType)),
-        )
+        val request = Request.Builder().url("${credentials.server}$path").post(bytes.toRequestBody(mediaType))
+        idempotencyKey?.let { request.header(IDEMPOTENCY_KEY, it) }
+        return signedIn(credentials, request)
     }
 
     private fun pathPart(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
@@ -585,6 +597,8 @@ class ZirkularApi(
 
     private fun <T> post(url: String, body: T, serializer: KSerializer<T>): Request =
         Request.Builder().url(url).post(json(ZkJson.encodeToString(serializer, body))).build()
+
+    private fun newKey() = UUID.randomUUID().toString()
 
     /** The one door for signed-in calls: it adds the token, and the workspace the credentials name. */
     private suspend fun signedIn(credentials: Credentials, builder: Request.Builder): String {

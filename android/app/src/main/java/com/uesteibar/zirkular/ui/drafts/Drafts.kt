@@ -47,9 +47,12 @@ class SentDrafts(private val read: () -> String, private val write: (String) -> 
 
 internal fun newDraftId(): String = UUID.randomUUID().toString()
 
-/** The key a comment went out with, and what it then said: a repeat of the same is answered with the first (law 40). */
+/** The key a write went out with, and what it then said: a repeat of the same is answered with the first (law 40). */
 @Serializable
 data class SentAs(val key: String, val of: List<String>)
+
+/** The same content as the send before keeps its key; anything else is another write. */
+internal fun sendAs(was: SentAs?, of: List<String>): SentAs = was?.takeIf { it.of == of } ?: SentAs(newDraftId(), of)
 
 /** A comment being written or on its way: what is written to disk. */
 @Serializable
@@ -75,11 +78,7 @@ data class SavedComment(
             return held.filter { it in named || it in attached }
         }
 
-    /** The same content as the send that did not go keeps its key; anything else is another comment. */
-    internal fun sendAs(): SentAs {
-        val of = listOf(text.trim(), reply?.commentId.orEmpty()) + owned.sorted()
-        return send?.takeIf { it.of == of } ?: SentAs(newDraftId(), of)
-    }
+    internal fun sendAs(): SentAs = sendAs(send, listOf(text.trim(), reply?.commentId.orEmpty()) + owned.sorted())
 }
 
 /** A file the paperclip took that has not arrived yet. */

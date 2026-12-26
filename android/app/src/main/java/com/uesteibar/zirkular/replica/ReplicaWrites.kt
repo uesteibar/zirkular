@@ -206,7 +206,7 @@ class ReplicaWrites private constructor(
     private suspend fun awaitBase(predicate: (Replica) -> Boolean) = store.awaitBase(at, predicate)
 
     /** Creates an issue, staging a provisional local issue in [ReplicaState.view] until the log confirms it. */
-    suspend fun createIssue(input: NewIssue): WriteResult<Issue> {
+    suspend fun createIssue(input: NewIssue, sendKey: String? = null): WriteResult<Issue> {
         val replica = view()
         val project = replica.projects[input.projectId]
         val status = input.status ?: IssueStatus.Todo.wire
@@ -238,7 +238,7 @@ class ReplicaWrites private constructor(
         // From now, not from when the request goes out: it may wait for its turn.
         val refusedFiles = api.nameFiles(input.files.orEmpty())
         val result = commit(local) { creds ->
-            val created = api.createIssue(creds, input)
+            val created = api.createIssue(creds, input, sendKey)
             // Its real key comes with them: from now on it is that issue, whatever this device guessed.
             WrittenOutcome(created.issue, created.events, showsEvents = true)
         }
@@ -677,9 +677,9 @@ class ReplicaWrites private constructor(
         WrittenOutcome(restored.file, restored.events)
     }
 
-    suspend fun createEpic(projectId: String, name: String, description: String? = null): WriteResult<Epic> =
+    suspend fun createEpic(projectId: String, name: String, description: String? = null, sendKey: String? = null): WriteResult<Epic> =
         commit(emptyList()) { creds ->
-            val created = api.createEpic(creds, projectId, name, description)
+            val created = api.createEpic(creds, projectId, name, description, sendKey)
             WrittenOutcome(created.epic, created.events, showsEvents = true)
         }
 
@@ -914,10 +914,10 @@ class ReplicaWrites private constructor(
      * Makes a recurrence, or with `from_issue` makes that issue its first copy. Answers once the replica holds
      * it, so a screen that opens on it finds it.
      */
-    suspend fun createRecurrence(projectId: String, body: NewRecurrence): WriteResult<RecurrenceRead> =
+    suspend fun createRecurrence(projectId: String, body: NewRecurrence, sendKey: String? = null): WriteResult<RecurrenceRead> =
         commit(emptyList()) { creds ->
             ensureLabels(creds, body.labels.orEmpty())
-            val answer = api.createRecurrence(creds, projectId, body)
+            val answer = api.createRecurrence(creds, projectId, body, sendKey)
             if (answer.events.isEmpty()) awaitBase { answer.recurrence.id in it.recurrences }
             WrittenOutcome(answer.recurrence, answer.events, showsEvents = true)
         }
