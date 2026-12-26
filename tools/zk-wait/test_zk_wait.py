@@ -1211,7 +1211,7 @@ stdin = sys.stdin.read() if args[-1:] == ["-"] else ""
 with open(os.path.join(here, "calls.jsonl"), "a") as out:
     out.write(json.dumps({"args": args, "stdin": stdin}) + "\n")
 mode = open(os.path.join(here, "mode")).read()
-thread = "01a2b07d-ce8f-7da2-b3f4-c20c8e39749c"
+thread = "00000000-0000-7000-8000-00000000ac3e"
 
 
 def fail(*lines):
@@ -1228,7 +1228,7 @@ elif args[:1] == ["queue"]:
     if mode == "unknown session":
         fail("Error: failed to queue session message: thread/queue/add failed: failed to read thread: "
              "invalid thread-store request: no rollout found for thread id " + thread + " (code -32603)")
-    print("Queued message 01a2b07d-cf6d-7512-932a-c13fedc0fb60 for thread " + thread + ".")
+    print("Queued message 00000000-0000-7000-8000-00000000ac3f for thread " + thread + ".")
     if mode == "cannot resume":
         sys.stderr.write("Warning: message was queued, but could not resume thread " + thread +
                          ": start a local daemon or specify a server with --remote\n")
@@ -1237,7 +1237,7 @@ elif args[:2] == ["api", "post"]:
         print(json.dumps({"_tag": "SessionNotFoundError", "sessionID": "ses_nope",
                           "message": "Session not found: ses_nope"}))
         fail("", "HTTP 404 Not Found")
-    print(json.dumps({"data": {"id": "msg_2b0806ffd0010HYccmjZXRDYRj", "sessionID": "ses_acme", "type": "user",
+    print(json.dumps({"data": {"id": "msg_acme", "sessionID": "ses_acme", "type": "user",
                                "payload": {"text": "note"}, "delivery": "steer"}}))
 elif args[:2] == ["thread", "send"]:
     if mode == "unknown session":
