@@ -99,6 +99,7 @@ function ProjectItem({ project: p }: { project: Project }) {
   const view = useReplica((s) => s.view)
   const menu = useRowMenu(p.id)
   const open = projectIssues(view, p.id).filter((i) => i.status !== 'done' && i.status !== 'canceled').length
+  const epics = projectEpics(view, p.id).length
   return (
     <Link className="m-row proj" to={path.project(p.id)} {...menu}>
       <span className="proj-icon"><ProjectIcon id={p.id} /></span>
@@ -106,7 +107,7 @@ function ProjectItem({ project: p }: { project: Project }) {
         <span className="m-name">
           {p.name}
         </span>
-        <div className="m-role">{projectEpics(view, p.id).length} epics</div>
+        <div className="m-role">{epics} {epics === 1 ? 'epic' : 'epics'}</div>
       </span>
       <span className="m-stat">{open} open</span>
       <button
