@@ -257,6 +257,7 @@ private fun AssigneePicker(visible: Boolean, issue: Issue, r: Replica, refused: 
     val match = people.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
     val humans = match.filter { !it.isAgent }
     val agents = match.filter { it.isAgent }
+    val connect = rememberConnectAgent(onDismiss)
     ZkPickerCard(visible, "Assignee", onDismiss, query, { query = it }, searchPlaceholder = "Assign to…") {
         pickerNotes(refused)
         if (query.isBlank()) {
@@ -266,6 +267,7 @@ private fun AssigneePicker(visible: Boolean, issue: Issue, r: Replica, refused: 
         }
         memberGroup("People", humans, issue, pick, onDismiss)
         memberGroup("Agents", agents, issue, pick, onDismiss)
+        connectAgentRow(query, connect)
     }
 }
 

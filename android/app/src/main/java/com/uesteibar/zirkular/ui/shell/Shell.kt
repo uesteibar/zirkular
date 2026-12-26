@@ -116,6 +116,7 @@ import com.uesteibar.zirkular.ui.newissue.NewIssueSheet
 import com.uesteibar.zirkular.ui.lists.ProjectScreen
 import com.uesteibar.zirkular.ui.members.ConnectAgentSheet
 import com.uesteibar.zirkular.ui.members.ConnectNext
+import com.uesteibar.zirkular.ui.pickers.ConnectAgentBox
 import com.uesteibar.zirkular.ui.members.InviteHumanSheet
 import com.uesteibar.zirkular.ui.members.MemberScreen
 import com.uesteibar.zirkular.ui.members.MembersScreen
@@ -449,7 +450,7 @@ fun Shell(
 
 
 
-    Box(Modifier.fillMaxSize().background(Zk.colors.bg)) {
+    ConnectAgentBox(onConnect = { connectAgentOpen = true }, Modifier.fillMaxSize().background(Zk.colors.bg)) {
         Column(Modifier.fillMaxSize()) {
             if (saysOffline) {
                 ZkOfflineBanner(
