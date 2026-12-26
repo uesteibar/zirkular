@@ -76,6 +76,9 @@ import com.uesteibar.zirkular.ui.move.ProjectMoveState
 import com.uesteibar.zirkular.ui.move.ProjectMoveHost
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
+import com.uesteibar.zirkular.replica.ReplicaKey
+import com.uesteibar.zirkular.ui.projects.NewProjectSheet
+import com.uesteibar.zirkular.ui.projects.ProjectActions
 import com.uesteibar.zirkular.ui.components.ZkMenuDivider
 import com.uesteibar.zirkular.ui.push.PushCard
 import com.uesteibar.zirkular.ui.components.ZkMenuHeader
@@ -177,6 +180,9 @@ fun Shell(
     onPersistLayout: (String, ProjectLayout) -> Unit = { _, _ -> },
     savedShowSubIssues: StateFlow<Boolean> = remember { MutableStateFlow(true) },
     onPersistShowSubIssues: (Boolean) -> Unit = {},
+    /** The marks of Get started; null until read from the phone. */
+    savedGetStarted: StateFlow<Map<String, GetStartedMark>?> = remember { MutableStateFlow(null) },
+    onPersistGetStarted: (ReplicaKey, GetStartedMark) -> Unit = { _, _ -> },
     openLink: AppLink? = null,
     onLinkOpened: () -> Unit = {},
     notices: Flow<String> = emptyFlow(),
@@ -312,6 +318,23 @@ fun Shell(
             Place.InviteHuman -> inviteHumanOpen = true
             Place.Search -> nav.navigate(Place.Search.route) { launchSingleTop = true }
             else -> nav.goTo(to)
+        }
+    }
+
+    val person = Person(session.member.id, owner = session.workspace?.isOwned == true)
+    val marks by savedGetStarted.collectAsStateWithLifecycle()
+    val getStarted = rememberGetStarted(replicaState, session.replicaKey, person, marks, onPersistGetStarted)
+    val projectActions = remember(writes, toastState, scope) { ProjectActions(writes, toastState, scope) }
+    var newProjectOpen by rememberSaveable { mutableStateOf(false) }
+    fun openStep(step: Step) {
+        menuOpen = false
+        when (step) {
+            Step.Connect -> connectAgentOpen = true
+            Step.Project -> newProjectOpen = true
+            Step.Issue -> {
+                val view = replicaState.view
+                newIssue = NewIssueOrigin(picks = firstIssuePicks(view, myAgents(view, person)))
+            }
         }
     }
 
@@ -923,6 +946,7 @@ fun Shell(
             searchSelected = place == Place.Search,
             menuIcon = if (inSettings) ZkIcons.Settings else place.icon.takeIf { place.slot == Place.Slot.Menu },
             newElsewhere = others.isNotEmpty(),
+            getStarted = getStarted != null,
         ) {
             val member = replicaState.view.members[session.member.id] ?: session.member
             ZkMenuHeader(
@@ -930,6 +954,13 @@ fun Shell(
                 subtitle = session.workspace?.name,
                 leading = { ZkAvatar(member, size = 32.dp) },
             )
+            getStarted?.let { steps ->
+                GetStartedMenu(
+                    steps,
+                    onOpen = ::openStep,
+                    onHide = { onPersistGetStarted(session.replicaKey, GetStartedMark.Hidden) },
+                )
+            }
             WorkspaceMenu(
                 workspaces = session.workspaces,
                 open = session.workspace,
@@ -953,7 +984,7 @@ fun Shell(
             )
             ZkMenuDivider()
             MenuRow(Place.Members, place, ::go)
-            MenuRow(Place.ConnectAgent, place, ::go)
+            if (showsConnectRow(getStarted)) MenuRow(Place.ConnectAgent, place, ::go)
             MenuRow(Place.InviteHuman, place, ::go)
             MenuRow(Place.Profile, place, ::go)
             ZkMenuRow(ZkIcons.LogOut, "Sign out", onClick = {
@@ -996,6 +1027,13 @@ fun Shell(
                 if (route == MEMBER_ROUTE) nav.popBackStack()
             },
             onDismiss = { removing = null },
+        )
+        NewProjectSheet(
+            visible = newProjectOpen,
+            writeRefusedReason = replicaState.writeRefusedReason,
+            actions = projectActions,
+            onCreated = { created -> open("project/${Uri.encode(created.id)}") },
+            onDismiss = { newProjectOpen = false },
         )
         SavedWhileOpen(newIssue != null) {
             NewIssueSheet(
