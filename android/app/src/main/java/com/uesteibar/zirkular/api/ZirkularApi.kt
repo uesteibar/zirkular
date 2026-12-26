@@ -162,17 +162,18 @@ class ZirkularApi(
         body: String,
         attachments: List<String> = emptyList(),
         replyTo: String? = null,
-    ): Written = postSignedIn(
-        credentials,
-        "/api/issues/${pathPart(key)}/comments",
-        CommentBody(
+        idempotencyKey: String? = null,
+    ): Written {
+        val comment = CommentBody(
             body = body,
             attachments = attachments.takeIf { it.isNotEmpty() },
             replyTo = replyTo,
-        ),
-        CommentBody.serializer(),
-        Written.serializer(),
-    )
+        )
+        val request = post("${credentials.server}/api/issues/${pathPart(key)}/comments", comment, CommentBody.serializer()).newBuilder()
+        idempotencyKey?.let { request.header(IDEMPOTENCY_KEY, it) }
+        return ZkJson.decodeFromString(Written.serializer(), signedIn(credentials, request))
+    }
+
 
     // ---- Requests ----
 
@@ -614,6 +615,7 @@ class ZirkularApi(
         val JSON = "application/json; charset=utf-8".toMediaType()
         const val OCTET_STREAM = "application/octet-stream"
         const val WORKSPACE_PARAM = "workspace"
+        const val IDEMPOTENCY_KEY = "Idempotency-Key"
         const val WORKSPACES = "/api/workspaces"
         const val SIGNUP = "/api/signup"
     }
