@@ -1,0 +1,68 @@
+name: Server release
+
+# A tag server-v1.2.3 on a commit of main that CI passed publishes release 1.2.3 of the server: a
+# GitHub Release with the binaries, the Docker image and release.json (docs/deploy.md). It is never
+# "Latest", which is the Mac app's.
+on:
+  push:
+    tags: ["server-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: deploy/publish.sh check-tag "$GITHUB_REF_NAME" "$GITHUB_SHA" >>"$GITHUB_OUTPUT"
+
+  binaries:
+    needs: check
+    uses: ./.github/workflows/server-binaries.yml
+    with:
+      channel: release
+      version: ${{ needs.check.outputs.version }}
+
+  publish:
+    needs: [check, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    # One publish at a time, and none is dropped while it waits.
+    concurrency:
+      group: server-publish
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-binary-*
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          SHA: ${{ needs.binaries.outputs.sha }}
+          NUMBER: ${{ needs.binaries.outputs.number }}
+          BUILT_AT: ${{ needs.binaries.outputs.built_at }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use # the default builder cannot push two platforms
+          deploy/publish.sh release dist

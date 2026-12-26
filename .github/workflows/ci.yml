@@ -5,12 +5,17 @@ name: CI
 # `just ship` runs no tests: it wants this workflow green on the commit it ships, or on the head of
 # the merged PR that has the same tree. deploy/ci-gate.sh knows the `paths-ignore` below, so keep the
 # two alike. A pull request runs once, for `pull_request`; a push runs for `main` only.
+# A run for `main` also publishes the server it built (docs/deploy.md, "Builds and releases"), once
+# every `verify` job passed: it is green only when its build can be downloaded.
 on:
   push:
     branches: [main]
     paths-ignore: ["android/**", "desktop/**", "relay/**", "site/**"]
   pull_request:
     paths-ignore: ["android/**", "desktop/**", "relay/**", "site/**"]
+
+permissions:
+  contents: read
 
 jobs:
   # Each job runs some parts of deploy/verify.sh, which lists them all and fails while one is left out
@@ -30,9 +35,11 @@ jobs:
             cache: test
           - parts: laws-2
             cache: test
-          - parts: web zk-wait zk-auto zk-auto-adapters preview backup rollback ship verify warm-worktree
+          - parts: web zk-wait zk-auto zk-auto-adapters preview backup rollback ship publish verify warm-worktree
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - if: matrix.cache
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -52,3 +59,40 @@ jobs:
       - run: deploy/verify.sh ${{ matrix.parts }}
         env:
           PROPTEST_CASES: 256
+
+  binaries:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/server-binaries.yml
+    with:
+      channel: main
+
+  publish:
+    needs: [verify, binaries]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    # One publish at a time, and none is dropped while it waits.
+    concurrency:
+      group: server-publish
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-binary-*
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.binaries.outputs.sha }}
+          NUMBER: ${{ needs.binaries.outputs.number }}
+          BUILT_AT: ${{ needs.binaries.outputs.built_at }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use # the default builder cannot push two platforms
+          deploy/publish.sh main dist

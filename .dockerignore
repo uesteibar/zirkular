@@ -1,5 +1,4 @@
-# Only what the image is built from. CI's plan job reads this list too: a change
-# outside it cannot change the image.
+# Only what the image is built from: a change outside this list cannot change the image.
 *
 !Cargo.toml
 !Cargo.lock
