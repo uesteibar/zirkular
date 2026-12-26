@@ -3,11 +3,11 @@
  * escapes and no entities: the reader has neither. `keepSource.ts` puts the stored spelling back where nothing changed.
  */
 import type { JSONContent } from '@tiptap/core'
-import { EMPTY_ITEM, FENCE, NEST_INDENT, trimUrl } from '../ui/markdown'
-import { FILE_NODE, ISSUE_NODE, MENTION_NODE } from './nodeNames'
+import { type Align, EMPTY_ITEM, FENCE, NEST_INDENT, trimUrl } from '../ui/markdown'
+import { FILE_NODE, ISSUE_NODE, MENTION_NODE, TABLE_NODE } from './nodeNames'
 
-/** A line of the written text, and which top-level block it belongs to. */
-export type Line = { text: string; block: number }
+/** A line of the written text, and which top-level block it belongs to. `delimiter`: it is the one under a table's header. */
+export type Line = { text: string; block: number; delimiter?: boolean }
 
 /**
  * `last`: nothing is written after this in the whole text, so a trailing space would be trimmed away.
@@ -32,6 +32,11 @@ const BARE_ADDRESS = /^https?:\/\/[^\s<>"'`]+$/i
 const AFTER_ADDRESS = /^(?:$|[\s<>"'`]|[.,;:!?)]+(?:\s|$))/
 /** Enough indentation for the reader to take a line under a list into its last item. */
 const JOINS_THE_ITEM = /^(?:\t|[ \t]{2,})[ \t]*/
+const PIPE = '|'
+const DELIMITERS: Record<NonNullable<Align>, string> = { left: ':--', center: ':-:', right: '--:' }
+const PLAIN_DELIMITER = '---'
+/** The line of a table its delimiter is on. */
+const DELIMITER_LINE = 1
 const EDGE_SPACES = /^(\s*)([\s\S]*?)(\s*)$/
 
 const same = (a: Mark, b: Mark) => a.type === b.type && a.attrs?.href === b.attrs?.href
@@ -152,6 +157,15 @@ function listItem(node: JSONContent, marker: string, column: number, place: Plac
   return [marker + (needsMark ? EMPTY_ITEM : head.trimStart()), ...more.map(pad), ...nested.map(pad)]
 }
 
+/** The header, its delimiter and a line for each row. A pipe in a cell is escaped in code too, where it would also part two cells. */
+function table(node: JSONContent): string[] {
+  const line = (cells: string[]) => `${PIPE} ${cells.join(` ${PIPE} `)} ${PIPE}`
+  const [head = [], ...rows] = (node.content ?? []).map((row) => row.content ?? [])
+  const words = (row: JSONContent[]) => row.map((cell) => segment(cell.content ?? []).trim().replaceAll(PIPE, `\\${PIPE}`))
+  const delimiter = head.map((cell) => DELIMITERS[cell.attrs?.align as NonNullable<Align>] ?? PLAIN_DELIMITER)
+  return [line(words(head)), line(delimiter), ...rows.map((row) => line(words(row)))]
+}
+
 function block(node: JSONContent, place: Place): string[] {
   const content = node.content ?? []
   const items = (markerOf: (item: JSONContent, k: number) => [marker: string, column: number]) =>
@@ -190,6 +204,8 @@ function block(node: JSONContent, place: Place): string[] {
         const marker = `${(node.attrs?.start ?? 1) + k}. `
         return [marker, marker.length]
       })
+    case TABLE_NODE:
+      return table(node)
     default:
       return content.length ? textLines(content) : []
   }
@@ -218,8 +234,9 @@ function siblings(nodes: JSONContent[], place: Place, apart: (prev: JSONContent 
 
 export function writeLines(doc: JSONContent): Line[] {
   const nodes = (doc.content ?? []).filter(writes)
-  return nodes.flatMap((_, k) => {
-    const lines = among(nodes, k, { last: true, final: true }).map((text) => ({ text, block: k }))
+  return nodes.flatMap((node, k) => {
+    const delimiter = node.type === TABLE_NODE ? DELIMITER_LINE : -1
+    const lines: Line[] = among(nodes, k, { last: true, final: true }).map((text, n) => (n === delimiter ? { text, block: k, delimiter: true } : { text, block: k }))
     return k ? [{ text: '', block: k }, ...lines] : lines
   })
 }

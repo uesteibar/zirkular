@@ -9,6 +9,8 @@ import StarterKit from '@tiptap/starter-kit'
 import { DESCRIPTION_PLACEHOLDER } from './placeholder'
 import { checklistMarker, typedLink, type TypedLink } from './links'
 import { FILE_NODE, FILE_UPLOAD_NODE, ISSUE_NODE, MENTION_NODE } from './nodeNames'
+import { inCell, TableEditing } from './tableEditing'
+import { tableNodes } from './tableNodes'
 
 export { FILE_NODE, FILE_UPLOAD_NODE, ISSUE_NODE, MENTION_NODE }
 
@@ -178,9 +180,30 @@ export const TypedLinks = Extension.create({
   },
 })
 
+const DIVIDER = 'horizontalRule'
+
+/** Typing `---` puts the divider beside the paragraph it was typed in, which would part the table a cell is in. */
+const Blocks = StarterKit.extend({
+  addExtensions() {
+    const outOfCells = (rule: InputRule) =>
+      new InputRule({ find: rule.find, undoable: rule.undoable, handler: (props) => (inCell(props.state.selection.$from) ? null : rule.handler(props)) })
+    return (this.parent?.() ?? []).map((x) =>
+      x.name === DIVIDER
+        ? (x as Node).extend({
+            addInputRules() {
+              return (this.parent?.() ?? []).map(outOfCells)
+            },
+          })
+        : x,
+    )
+  },
+})
+
 /** What the app's Markdown subset can say, and nothing more: no strike or underline. */
 export const descriptionExtensions = ({ knownIssue = () => true, placeholder = DESCRIPTION_PLACEHOLDER }: DescriptionOptions = {}) => [
-  StarterKit.configure({
+  Blocks.configure({
+    // The one of `tableNodes` holds tables too.
+    document: false,
     heading: { levels: HEADING_LEVELS },
     strike: false,
     underline: false,
@@ -199,6 +222,8 @@ export const descriptionExtensions = ({ knownIssue = () => true, placeholder = D
   issueMentionNode(knownIssue),
   IssueFileNode,
   FileUploadNode,
+  ...tableNodes,
+  TableEditing.configure({ knownIssue }),
   TypedLinks,
   CodeLanguageLabel,
   Placeholder.configure({ placeholder }),

@@ -3,6 +3,7 @@
  * spelling only for the lines that changed.
  */
 import type { JSONContent } from '@tiptap/core'
+import { CELL_NODE, HEADER_CELL_NODE } from './nodeNames'
 import { readMarkdown, type ReadOptions } from './readMarkdown'
 import { type Line, writeLines, writeMarkdown } from './writeMarkdown'
 
@@ -10,7 +11,7 @@ import { type Line, writeLines, writeMarkdown } from './writeMarkdown'
  * A non-blank line and the empty lines before it. `depth` counts the lines it is nested under: the column the editor
  * writes it at also follows the width of the markers above, which changes when a list reaches ten.
  */
-type Entry = { text: string; block: number; gap: string[]; depth: number }
+type Entry = Line & { gap: string[]; depth: number }
 /** The same line as stored, with what stood between it and the line before. */
 type Piece = { text: string; gap: string; lead: string }
 type Unit = { key: string; lines: number[] }
@@ -27,8 +28,19 @@ const MARKER = /^(\s*)(?:([-*])|\d+([.)]))(?=\s)/
 const BOX = /\[[ xX]\]/
 
 /** What the text says about a node; the editor's other attributes are its own. */
-const SAID = ['level', 'start', 'language', 'open', 'checked', 'id', 'key', 'src', 'alt']
+const SAID = ['level', 'start', 'language', 'open', 'checked', 'id', 'key', 'src', 'alt', 'align']
 const ITEMS = new Set(['listItem', 'taskItem'])
+const CELLS = new Set([HEADER_CELL_NODE, CELL_NODE])
+
+/** What a table's row says of a cell: nothing of the spaces at its edges. */
+function trimmed(content: JSONContent[]): JSONContent[] {
+  const edge = (node: JSONContent | undefined, trim: (text: string) => string) =>
+    node?.type === 'text' && !node.marks?.length ? { ...node, text: trim(node.text!) } : node
+  const out = content.slice()
+  if (out.length) out[0] = edge(out[0], (text) => text.trimStart())!
+  if (out.length) out[out.length - 1] = edge(out[out.length - 1], (text) => text.trimEnd())!
+  return out.filter((node) => node.text !== '')
+}
 
 /**
  * A document as far as its text can say it, to compare the one on screen with one that was read: no default
@@ -44,7 +56,8 @@ function shape(node: JSONContent, loose: boolean): unknown[] {
     if (text) children.push([text, marks])
     text = ''
   }
-  node.content?.forEach((child, k) => {
+  const content = CELLS.has(node.type!) ? trimmed(node.content ?? []) : node.content
+  content?.forEach((child, k) => {
     if (child.type === 'paragraph' && !child.content?.length && !(k === 0 && ITEMS.has(node.type!))) return
     const own = JSON.stringify((child.marks ?? []).map((m) => [m.type, m.attrs?.href]).sort())
     if (child.type === 'text') {
@@ -149,7 +162,8 @@ function respell(there: string, before: string, now: string, moved: string, firs
   const [old, was, is] = [there, before, now].map((line) => PREFIX.exec(line)![0]) as [string, string, string]
   // Another kind of line altogether has nothing of its old spelling to keep.
   if (kind(was) !== kind(is)) return moved
-  let marker = old
+  // A table's row has no marker, whatever its first stored cell starts with.
+  let marker = kind(was) ? old : INDENT.exec(old)![0]
   const box = BOX.exec(is)?.[0]
   if (box && BOX.exec(was)?.[0] !== box) marker = marker.replace(BOX, box)
   const number = NUMBER.exec(is)?.[0]
@@ -192,7 +206,7 @@ function entries(lines: Line[]): Entry[] {
     else {
       const column = indent(line.text)
       while (above.length && above[above.length - 1]! >= column) above.pop()
-      out.push({ text: line.text, block: line.block, gap, depth: above.push(column) - 1 })
+      out.push({ ...line, gap, depth: above.push(column) - 1 })
       gap = []
     }
   }
@@ -361,10 +375,11 @@ function restore(written: Piece[], merged: Piece[], tail: string, fits: (markdow
 
 type Grouping = (list: Entry[]) => Unit[]
 const byLine: Grouping = (list) => list.map((_, k) => ({ key: keyOf(list, k), lines: [k] }))
-const byBlock: Grouping = (list) => {
+/** Lines that `goesOn` says belong to the one above are compared with it. */
+const joining = (goesOn: (entry: Entry, above: Entry) => boolean): Grouping => (list) => {
   const units: Unit[] = []
   list.forEach((entry, k) => {
-    if (k && list[k - 1]!.block === entry.block) {
+    if (k && goesOn(entry, list[k - 1]!)) {
       const unit = units[units.length - 1]!
       unit.key += `\n${entry.gap.length}\n${keyOf(list, k)}`
       unit.lines.push(k)
@@ -373,8 +388,12 @@ const byBlock: Grouping = (list) => {
   return units
 }
 
+/** A header that is written wider than it was stored needs a delimiter as wide. */
+const byTableHead = joining((entry) => !!entry.delimiter)
+const byBlock = joining((entry, above) => entry.block === above.block)
+
 /** Closest to the stored spelling first. */
-const GROUPINGS: Grouping[] = [byLine, byBlock]
+const GROUPINGS: Grouping[] = [byLine, byTableHead, byBlock]
 
 /** `source` is the stored text the document was read from. */
 export function keepSource(source: string, doc: JSONContent, options: ReadOptions = {}): string {

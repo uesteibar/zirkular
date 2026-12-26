@@ -200,30 +200,31 @@ const endsTable = (line: string) => !line.includes('|') || line.trim().startsWit
 
 // A bigger table is left as text: padding its rows would build far more cells than were written. The tables
 // of one text share the cells, since a reader builds them all at once.
-const MAX_COLUMNS = 50
-const MAX_CELLS = 5000
+export const MAX_COLUMNS = 50
+export const MAX_CELLS = 5000
 /** The cells the rest of a text may still spend on tables. */
-type Budget = { cells: number }
+export type Budget = { cells: number }
+/** The Markdown of each cell, the header's row first. Every row has a cell for each column. */
+export type TableLines = { align: Align[]; rows: string[][] }
 
 /**
  * The table whose header is on line `at`, and the last line it takes. A row with more cells than the header
- * widens the table: GFM would drop them, and a reader here never hides text. The block is null when the table
- * is over the limits or the budget, and all its lines are then text.
+ * widens the table: GFM would drop them, and a reader here never hides text. The lines are null when the table
+ * is over the limits or the budget, and all of them are then text.
  */
-function table(input: string[], at: number, budget: Budget): { block: Block | null; end: number } | null {
+export function tableAt(input: string[], at: number, budget: Budget): { lines: TableLines | null; end: number } | null {
   const head = cellsOf(input[at]!)
   const delimiter = head && cellsOf(input[at + 1] ?? '')
-  if (!head || !delimiter || delimiter.length !== head.length || !delimiter.every((c) => DELIMITER_CELL.test(c))) return null
-  const rows: string[][] = []
+  if (!head?.length || !delimiter || delimiter.length !== head.length || !delimiter.every((c) => DELIMITER_CELL.test(c))) return null
+  const rows = [head]
   let end = at + 1
   while (end + 1 < input.length && !endsTable(input[end + 1]!)) rows.push(cellsOf(input[++end]!) ?? [input[end]!.trim()])
-  const width = rows.reduce((widest, r) => Math.max(widest, r.length), head.length)
-  const size = width * (rows.length + 1)
-  if (width > MAX_COLUMNS || size > budget.cells) return { block: null, end }
+  const width = rows.reduce((widest, r) => Math.max(widest, r.length), 0)
+  const size = width * rows.length
+  if (width > MAX_COLUMNS || size > budget.cells) return { lines: null, end }
   budget.cells -= size
-  const filled = (row: string[]) => Array.from({ length: width }, (_, i) => parseInline(row[i] ?? ''))
-  const align = Array.from({ length: width }, (_, i) => alignOf(delimiter[i] ?? ''))
-  return { block: { t: 'table', align, head: filled(head), rows: rows.map(filled) }, end }
+  const columns = Array.from({ length: width }, (_, i) => i)
+  return { lines: { align: columns.map((i) => alignOf(delimiter[i] ?? '')), rows: rows.map((row) => columns.map((i) => row[i] ?? '')) }, end }
 }
 
 export function parseMarkdown(src: string, budget: Budget = { cells: MAX_CELLS }): Block[] {
@@ -296,10 +297,11 @@ export function parseMarkdown(src: string, budget: Budget = { cells: MAX_CELLS }
       blocks.push({ t: 'quote', children: lines(body) })
       continue
     }
-    const read = table(input, k, budget)
-    if (read?.block) {
+    const read = tableAt(input, k, budget)
+    if (read?.lines) {
       flush()
-      blocks.push(read.block)
+      const [head, ...rows] = read.lines.rows.map((row) => row.map((cell) => parseInline(cell)))
+      blocks.push({ t: 'table', align: read.lines.align, head: head!, rows })
       k = read.end
       continue
     }

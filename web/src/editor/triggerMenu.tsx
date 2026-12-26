@@ -4,6 +4,7 @@ import { ISSUE_ID_PREFIX, MENTION_MAX_ITEMS, mentionItems } from '../shell/issue
 import { Icon } from '../ui/icons'
 import { closeMenu, menuSig, openMenu, setMenuQuery, type MenuItem } from '../ui/menu'
 import { ISSUE_NODE, MENTION_NODE } from './extensions'
+import { inCell } from './tableEditing'
 import { triggerAt, type Trigger } from './triggers'
 
 /** Stands for an atom (a mention) in the text before the caret, so offsets stay the same. */
@@ -26,7 +27,9 @@ function triggerBeforeCaret(editor: Editor): Trigger | null {
   const { selection } = editor.state
   const { $from } = selection
   if (!selection.empty || $from.parent.type.spec.code) return null
-  return triggerAt($from.parent.textBetween(0, $from.parentOffset, undefined, ATOM))
+  const at = triggerAt($from.parent.textBetween(0, $from.parentOffset, undefined, ATOM))
+  // What the `/` menu makes are blocks, and a cell holds none.
+  return at?.kind === 'slash' && inCell($from) ? null : at
 }
 
 function pickMention(editor: Editor, id: string) {
