@@ -76,6 +76,37 @@ object EditorOps {
         }
     }
 
+    /**
+     * [text] pasted over [from] until [to] in block [i], when there is a table in it: each of its blocks is one here, as on
+     * the web, and the words around the caret go on before and after them. Null when there is none, or when the readers
+     * would show it as text in this document.
+     */
+    fun paste(doc: EditorDoc, i: Int, from: Int, to: Int, text: String): Edit? {
+        // With its first line indented, it would belong to a list item above it.
+        val pasted = EditorDoc.parse(text.trimIndent().trimStart()).blocks
+        if (pasted.none { it.kind == BlockKind.Table }) return null
+        val b = doc.blocks[i]
+        val before = b.text.substring(0, safeCaret(b.text, from)).trimEnd('\n')
+        val after = b.text.substring(safeCaret(b.text, to)).trimStart('\n')
+        val head = if (before.isBlank()) null else b.edited(text = before)
+        val last = pasted.last()
+        val tail = when {
+            after.isBlank() -> if (last.typeable || last.kind == BlockKind.Table) null else blank()
+            head == null -> b.edited(text = after)
+            else -> EditorBlock(b.kind, after, level = b.level, indent = b.indent)
+        }
+        // Code without its end would take the blocks after it: it is written afresh, with one.
+        val inside = pasted.dropLast(1) + if (last.kind == BlockKind.Code) last.copy(source = null) else last
+        val first = if (head == null) i else i + 1
+        val end = first + inside.size
+        val with = listOfNotNull(head) + inside + listOfNotNull(tail)
+        val next = doc.copy(blocks = replaced(doc, i, with).resetGap(first, end, i + with.size))
+        fun EditorDoc.tables() = blocks.mapNotNull { b -> b.table?.cells?.map { cellLine(it.text) } }
+        if (EditorDoc.parse(next.toMarkdown()).tables() != next.tables()) return null
+        val cell = last.table?.cells?.last()
+        return if (tail != null) Edit(next, end, 0) else Edit(next, end - 1, (cell ?: last).text.length, cell?.id)
+    }
+
     private fun codeEnter(doc: EditorDoc, i: Int, b: EditorBlock, at: Int): Edit {
         val leavesCode = at == b.text.length && (b.text.endsWith("\n") || b.text.isEmpty())
         if (!leavesCode) {

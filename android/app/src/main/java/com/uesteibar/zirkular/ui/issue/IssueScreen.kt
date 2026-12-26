@@ -1,6 +1,7 @@
 package com.uesteibar.zirkular.ui.issue
 
 import androidx.compose.runtime.DisposableEffect
+import com.uesteibar.zirkular.ui.components.OnKeyboardClosed
 import com.uesteibar.zirkular.ui.components.SavedWhileOpen
 import com.uesteibar.zirkular.ui.repeat.REPEAT_OPEN_SAVER
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -269,13 +270,8 @@ fun IssueScreen(
             pickerFocus = pickerFocus.copy(held = null)
         }
     }
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var wasImeVisible by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(imeVisible) {
-        if (wasImeVisible && !imeVisible && !pickerOpen && (descriptionEditor.isFocused || titleEditor.isFocused || commentEditor.isFocused)) {
-            focusManager.clearFocus()
-        }
-        wasImeVisible = imeVisible
+    OnKeyboardClosed(key) {
+        if (!pickerOpen && (descriptionEditor.isFocused || titleEditor.isFocused || commentEditor.isFocused)) focusManager.clearFocus()
     }
     var addingSub by rememberSaveable(key) { mutableStateOf(false) }
     var pendingSubs by remember(key) { mutableStateOf(emptyList<String>()) }

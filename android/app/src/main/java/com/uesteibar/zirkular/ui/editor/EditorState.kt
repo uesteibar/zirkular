@@ -35,6 +35,9 @@ data class SavedCaret(val blockId: Long, val caret: Int)
 /** A picture on its way up: shown where it will land, and never part of the Markdown. */
 data class Upload(val token: Long, val name: String, val afterBlockId: Long?)
 
+/** The last table that was pasted, for undo and redo: a paste makes blocks, which no field's own undo takes back. */
+private class Paste(val before: Edit, val after: Edit, var undone: Boolean = false)
+
 /**
  * The text being edited: the blocks, the field of each, who has the caret and what is being typed.
  * [onChange] gets the Markdown whenever the writer changed it (never when it was only loaded).
@@ -59,6 +62,7 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
     private val fields = HashMap<Long, TextFieldState>()
     private var nonce = 0L
     private var tokens = 0L
+    private var paste: Paste? = null
     private var lastMarkdown = doc.toMarkdown()
 
     val isFocused: Boolean get() = focusedId != null
@@ -195,6 +199,36 @@ class EditorState(initial: String, private val scope: CoroutineScope) {
             if (cell != null) TableOps.backspaceAtStart(doc, cell)?.let { apply(it) }
             if (i >= 0) EditorOps.backspaceAtStart(doc, i)?.let { apply(it) }
         }
+    }
+
+    /**
+     * [text] is pasted over [at] of block [id], which says [said]. False when it is no table here: then it is typed as
+     * any other text.
+     */
+    internal fun requestPaste(id: Long, said: String, at: TextRange, text: String): Boolean {
+        val i = indexOf(id)
+        if (i < 0) return false
+        val before = doc.withText(id, said)
+        val edit = EditorOps.paste(before, i, at.min, at.max, text) ?: return false
+        scope.launch {
+            apply(edit)
+            paste = Paste(Edit(before, i, at.max), edit)
+        }
+        return true
+    }
+
+    /** Takes the pasted table out again, if the paste is the last thing that was done to the text. */
+    fun undoPaste(): Boolean = paste?.takeUnless { it.undone }?.let { swap(it, it.after, it.before) } ?: false
+
+    /** Puts back what [undoPaste] took out, if nothing was done to the text since. */
+    fun redoPaste(): Boolean = paste?.takeIf { it.undone }?.let { swap(it, it.before, it.after) } ?: false
+
+    private fun swap(of: Paste, from: Edit, to: Edit): Boolean {
+        focusedId?.let(::fieldChanged)
+        if (doc.afresh() != from.doc.afresh()) return false
+        apply(to)
+        of.undone = !of.undone
+        return true
     }
 
     /** The caret goes to the next cell; from the last one, into a new row. */
