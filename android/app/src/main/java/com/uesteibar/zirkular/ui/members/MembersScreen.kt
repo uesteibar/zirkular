@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.activeMembers
 import com.uesteibar.zirkular.ui.components.ZkAction
+import com.uesteibar.zirkular.ui.components.ZkButton
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
 import com.uesteibar.zirkular.ui.components.ZkLargeTitleScaffold
@@ -91,12 +93,7 @@ fun MembersScreen(
                 }
                 if (agents.isEmpty()) {
                     item(key = "empty-agents") {
-                        ZkText(
-                            text = "No agents connected yet.",
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                            style = Zk.type.secondary,
-                            color = Zk.colors.t3,
-                        )
+                        NoAgents(onConnectAgent)
                     }
                 } else {
                     items(agents, key = { it.id }) { member ->
@@ -137,6 +134,26 @@ fun MembersScreen(
                 }
             }
         }
+    }
+}
+
+/** The Agents group of a workspace that has none, with the way to the first one. */
+@Composable
+private fun NoAgents(onConnectAgent: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            ZkText("No agents yet")
+            ZkText(
+                "An agent joins with a prompt you paste into it.",
+                style = Zk.type.secondary,
+                color = Zk.colors.t3,
+                maxLines = 3,
+            )
+        }
+        ZkButton("Connect an agent", onConnectAgent)
     }
 }
 
