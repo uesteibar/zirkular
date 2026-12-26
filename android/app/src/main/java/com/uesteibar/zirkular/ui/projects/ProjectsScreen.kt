@@ -91,6 +91,7 @@ fun ProjectsScreen(
     val view = state.view
     val me = view.members[meId]
     val writeRefused = state.writeRefusedReason
+    val pageNote = state.pageWriteNote
 
     val topActions = listOf(
         ZkAction(ZkIcons.Plus, "New project") { newProjectOpen = true },
@@ -108,10 +109,10 @@ fun ProjectsScreen(
                 actions = topActions,
                 contentPadding = pillContentPadding(extraBottom = 12.dp),
             ) {
-                if (writeRefused != null) {
+                if (pageNote != null) {
                     item(key = "offline-note") {
                         ZkWriteDisabledNote(
-                            reason = writeRefused,
+                            reason = pageNote,
                             modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp),
                         )
                     }
@@ -218,7 +219,7 @@ fun ProjectsScreen(
                         }
                     }
                     else -> {
-                        ZkWriteDisabledNote(writeRefused, Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp))
+                        ZkWriteDisabledNote(pageNote, Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp))
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             ZkEmptyState(
                                 icon = ZkIcons.Box,

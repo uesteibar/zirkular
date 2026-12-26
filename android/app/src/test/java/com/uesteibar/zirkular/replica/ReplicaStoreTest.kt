@@ -107,6 +107,15 @@ class ReplicaStoreTest {
     }
 
     @Test
+    fun pageNoteLeavesOfflineToTheBarAndStillSaysConnecting() {
+        assertEquals(null, ReplicaState(connection = ConnectionState.Offline).pageWriteNote)
+        assertEquals(CONNECTING_WRITE_REASON, ReplicaState(connection = ConnectionState.Connecting).pageWriteNote)
+        assertEquals(null, ReplicaState(connection = ConnectionState.Live).pageWriteNote)
+        // No bar over a live stream, so a refusal there is still said in the page.
+        assertEquals(OFFLINE_WRITE_REASON, ReplicaState(connection = ConnectionState.Live, simulatedOffline = true).pageWriteNote)
+    }
+
+    @Test
     fun coldStartFetchesSnapshotThenFollowsStreamAndSavesAfterDebounce() = runTest {
         val cache = MemoryCache()
         val backend = FakeBackend(snapshotFn = { Snapshot(seq = 10, labels = listOf("bug")) })

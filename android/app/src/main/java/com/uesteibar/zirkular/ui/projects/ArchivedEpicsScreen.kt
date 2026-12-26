@@ -108,7 +108,7 @@ fun ArchivedEpicsScreen(
             else -> {
                 val epics = remember(view, projectId) { archivedEpics(view, projectId) }
                 ProjectArchivedHeader(project = project, onClickProject = { onOpenProject(project.id) })
-                ZkWriteDisabledNote(writeRefused, Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp))
+                ZkWriteDisabledNote(state.pageWriteNote, Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp))
                 if (epics.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         ZkEmptyState(

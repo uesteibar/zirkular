@@ -421,7 +421,7 @@ private fun SingleRequestPage(
                     }
                 }
 
-                ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(top = 12.dp))
+                ZkWriteDisabledNote(state.pageWriteNote, Modifier.padding(top = 12.dp))
                 Spacer(Modifier.height(18.dp))
 
                 // View blocks
@@ -778,7 +778,7 @@ private fun BundleRequestPage(
                 }
             }
 
-            ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(top = 12.dp))
+            ZkWriteDisabledNote(state.pageWriteNote, Modifier.padding(top = 12.dp))
             Spacer(Modifier.height(14.dp))
 
             // Group bar: X of Y answered + Accept N recommended

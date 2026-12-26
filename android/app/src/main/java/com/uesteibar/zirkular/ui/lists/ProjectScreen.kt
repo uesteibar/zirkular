@@ -477,19 +477,19 @@ fun ProjectScreen(
                             Modifier.fillParentMaxHeight()
                         }
                         Column(sized.fillMaxWidth().nestedScroll(collapseTitleFirst)) {
-                            if (state.writeRefusedReason != null) {
+                            if (state.pageWriteNote != null) {
                                 Box(Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp)) {
-                                    ZkWriteDisabledNote(state.writeRefusedReason)
+                                    ZkWriteDisabledNote(state.pageWriteNote)
                                 }
                             }
                             board(Modifier.weight(1f))
                         }
                     }
                 } else if (layout == ProjectLayout.Daily && dailyContent != null) {
-                    if (state.writeRefusedReason != null) {
+                    if (state.pageWriteNote != null) {
                         item(key = "daily:offline-note", contentType = "note") {
                             Box(Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp)) {
-                                ZkWriteDisabledNote(state.writeRefusedReason)
+                                ZkWriteDisabledNote(state.pageWriteNote)
                             }
                         }
                     }
@@ -610,9 +610,9 @@ fun ProjectScreen(
 
                         tabRowAndFilters()
 
-                        if (state.writeRefusedReason != null) {
+                        if (state.pageWriteNote != null) {
                             Box(Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp)) {
-                                ZkWriteDisabledNote(state.writeRefusedReason)
+                                ZkWriteDisabledNote(state.pageWriteNote)
                             }
                         }
 

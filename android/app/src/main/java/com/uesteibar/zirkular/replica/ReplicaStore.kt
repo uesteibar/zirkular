@@ -171,6 +171,10 @@ data class ReplicaState(
             connection == ConnectionState.Connecting -> CONNECTING_WRITE_REASON
             else -> null
         }
+
+    /** [writeRefusedReason] as a page under the shell says it: offline, the bar on top already does. */
+    val pageWriteNote: String?
+        get() = writeRefusedReason.takeUnless { isOffline }
 }
 
 /**

@@ -139,7 +139,7 @@ fun WorkspaceSettingsScreen(
                 ZkRow("Name", trailing = { Setting(workspace.name, canChange) }, onClick = edit(address = false))
                 ZkRow("Address", trailing = { Setting("$host/${workspace.slug}", canChange) }, onClick = edit(address = true))
                 if (workspace.isOwned) {
-                    ZkWriteDisabledNote(writeRefused, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
+                    ZkWriteDisabledNote(state.pageWriteNote, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
                 } else {
                     ZkText(
                         "Only an owner can change them.",

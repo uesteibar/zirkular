@@ -132,7 +132,7 @@ fun RecurringListScreen(
             }
             else -> {
                 RecurringHeader(project, onClickProject = { onOpenProject(project.id) })
-                ZkWriteDisabledNote(writeRefused, Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp))
+                ZkWriteDisabledNote(state.pageWriteNote, Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp))
                 if (recurrences.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         ZkEmptyState(

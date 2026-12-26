@@ -116,6 +116,7 @@ fun SearchScreen(
     val state by replica.state.collectAsStateWithLifecycle()
     val view = state.view
     val writeRefused = state.writeRefusedReason
+    val pageNote = state.pageWriteNote
     val canWrite = writeRefused == null
     val projectActions = remember(writes, toastState, writeScope) { ProjectActions(writes, toastState, writeScope) }
 
@@ -169,9 +170,9 @@ fun SearchScreen(
                 ),
             )
 
-            if (writeRefused != null) {
+            if (pageNote != null) {
                 ZkWriteDisabledNote(
-                    reason = writeRefused,
+                    reason = pageNote,
                     modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 4.dp),
                 )
             }

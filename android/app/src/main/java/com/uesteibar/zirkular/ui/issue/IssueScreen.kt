@@ -422,7 +422,7 @@ fun IssueScreen(
                         }
                         PropertyPanel(issue, ctx, actions, onOpen = ::openPicker, onRepeat = { repeatOpen = RepeatOpen(it) })
                         WaitingBanner(issue, ctx)
-                        ZkWriteDisabledNote(state.writeRefusedReason, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
+                        ZkWriteDisabledNote(state.pageWriteNote, Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp))
                         Spacer(Modifier.height(8.dp))
                         DescriptionSection(ctx, descriptionField, descriptionEditor, onPicture = { pictureInto(descriptionEditor, it) })
                         AlsoEdited(descriptionField, r.members, Modifier.padding(horizontal = ZkDimens.page)) {

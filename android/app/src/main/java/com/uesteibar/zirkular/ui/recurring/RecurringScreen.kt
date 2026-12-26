@@ -195,7 +195,7 @@ fun RecurringScreen(
             if (rec == null) {
                 if (!leaving) ZkEmptyState(ZkIcons.Repeat, NOT_FOUND, message = NOT_FOUND_NOTE)
             } else {
-                RecurringBody(rec, r, state.key, drafts, replica, writes, reads, toaster, writeScope, canWrite, state.writeRefusedReason, ::patch, onOpenIssue, leaving)
+                RecurringBody(rec, r, state.key, drafts, replica, writes, reads, toaster, writeScope, canWrite, state.pageWriteNote, ::patch, onOpenIssue, leaving)
             }
         }
     }
@@ -214,7 +214,7 @@ private fun RecurringBody(
     toaster: Toaster,
     writeScope: CoroutineScope,
     canWrite: Boolean,
-    writeRefused: String?,
+    pageNote: String?,
     patch: (RecurrencePatch) -> Unit,
     onOpenIssue: (String) -> Unit,
     leaving: Boolean,
@@ -260,7 +260,7 @@ private fun RecurringBody(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (rec.paused) PausedBanner(enabled = canWrite) { setRecurringPaused(writes, writeScope, toaster, id, false) }
-            ZkWriteDisabledNote(writeRefused, Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp))
+            ZkWriteDisabledNote(pageNote, Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp))
             Column(Modifier.padding(horizontal = ZkDimens.page).padding(top = 4.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ZkIcon(ZkIcons.Repeat, tint = c.t3, size = 14.dp)

@@ -279,7 +279,7 @@ fun InboxScreen(
                         modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 6.dp),
                     )
                     ZkWriteDisabledNote(
-                        replicaState.writeRefusedReason,
+                        replicaState.pageWriteNote,
                         Modifier.padding(horizontal = ZkDimens.page, vertical = 4.dp),
                     )
                 }

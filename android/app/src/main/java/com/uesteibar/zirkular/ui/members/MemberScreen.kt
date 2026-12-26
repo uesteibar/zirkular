@@ -134,6 +134,7 @@ fun MemberScreen(
     val isMe = memberId == meId
     val member = state.view.members[memberId]
     val writeRefused = state.writeRefusedReason
+    val pageNote = state.pageWriteNote
 
     var moreOpen by remember { mutableStateOf(false) }
     var avatarSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -342,10 +343,10 @@ fun MemberScreen(
                                 },
                             )
                         }
-                        if (writeRefused != null) {
+                        if (pageNote != null) {
                             item(key = "devices-offline") {
                                 ZkWriteDisabledNote(
-                                    reason = writeRefused,
+                                    reason = pageNote,
                                     modifier = Modifier.padding(horizontal = ZkDimens.page, vertical = 8.dp),
                                 )
                             }
@@ -439,7 +440,7 @@ fun MemberScreen(
                                 title = "Remove from $workspace",
                                 description = "Issues here are unassigned. Comments and history stay.",
                             ) {
-                                ZkWriteDisabledNote(writeRefused, Modifier.padding(bottom = 10.dp))
+                                ZkWriteDisabledNote(pageNote, Modifier.padding(bottom = 10.dp))
                                 PillActionButton(
                                     label = "Remove…",
                                     icon = ZkIcons.UserRoundX,
