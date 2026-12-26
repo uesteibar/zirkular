@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Member } from '../api'
 import { useSession } from '../session'
 import * as workspaces from '../shell/workspaces'
-import { answerRequest, createIssue, deleteEpic, deleteIssue, togglePause, updateIssue } from './actions'
+import { holdToasts, resetToasts, showUndo } from '../ui/toast'
+import { lastToast } from '../ui/toast.testkit'
+import { answerRequest, answerToast, createIssue, deleteEpic, deleteIssue, togglePause, updateIssue } from './actions'
 import { linkIssues, unlinkIssues } from './linkActions'
 import { applyEvents } from './reducer'
 import { receiveEvents, startReplica, stopReplica, useReplica } from './store'
@@ -204,6 +206,18 @@ describe('a held answer', () => {
     await minute()
     expect(decision()).toBe('pending')
     expect(overlays()).toEqual([])
+  })
+
+  it('takes its message along when it goes, even from a held stack', async () => {
+    resetToasts()
+    held()
+    vi.spyOn(api, 'issue').mockResolvedValue(serverSays('pending'))
+    const sent = answerRequest('q1', ANSWER)!
+    showUndo('Sent to scout: The first', 'check', sent, answerToast('q1'))
+    holdToasts('pointer', true)
+    await minute()
+    expect(decision()).toBe('pending')
+    expect(lastToast()).toBeNull()
   })
 
   it('stays when the server says pending only once: the log was late', async () => {

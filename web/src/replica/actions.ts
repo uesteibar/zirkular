@@ -389,7 +389,9 @@ export function answerRequest(id: string, body: AnswerDraft, hooks?: AnswerHooks
   answerHeld(id)
   void accepted.then((ok) => {
     if (!ok) return release(), hooks?.failed(error)
-    void askHeld(id, r.issue_key, delivered, release).then(forget)
+    // Taken back elsewhere: the answer is no longer on screen, and its message has nothing to undo.
+    const lost = () => (dismissKey(answerToast(id)), release())
+    void askHeld(id, r.issue_key, delivered, lost).then(forget)
   })
   return undoable(accepted, () => takeBack(id, r.issue_key, answer))
 }
