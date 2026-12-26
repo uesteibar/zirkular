@@ -52,8 +52,8 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * The frame of a full-height sheet, like Linear's new-issue sheet: it slides up from the
  * bottom to just below the status bar over a scrim, with [header] (see [ZkSheetHeader]) on
- * top, [content] in the middle and [footer] (a [ZkChipTray]) above the keyboard. Drag the
- * header down, tap the scrim or go back to close it; back follows the gesture.
+ * top, [content] in the middle and [footer] (a [ZkChipTray]) above the keyboard; with no footer the content runs
+ * down to the keyboard. Drag the header down, tap the scrim or go back to close it; back follows the gesture.
  */
 @Composable
 fun ZkSheet(
@@ -61,7 +61,7 @@ fun ZkSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     header: @Composable () -> Unit,
-    footer: @Composable () -> Unit = {},
+    footer: (@Composable () -> Unit)? = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     ZkOverlay(visible, onDismiss) { transition ->
@@ -96,7 +96,7 @@ fun ZkSheet(
             Column(
                 modifier
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 8.dp)
+                    .padding(top = if (isRoomShort()) 0.dp else 8.dp)
                     .fillMaxSize()
                     .graphicsLayer {
                         translationY = (1f - p) * size.height + drag.value + back * 24.dp.toPx()
@@ -119,7 +119,9 @@ fun ZkSheet(
                     ),
                 ) { header() }
                 Column(Modifier.weight(1f).fillMaxWidth(), content = content)
-                Box(Modifier.windowInsetsPadding(WindowInsets.navigationBars).imePadding().padding(12.dp)) { footer() }
+                Box(Modifier.windowInsetsPadding(WindowInsets.navigationBars).imePadding().padding(if (footer != null) 12.dp else 0.dp)) {
+                    footer?.invoke()
+                }
             }
         }
     }
@@ -128,7 +130,7 @@ fun ZkSheet(
 /** A sheet's header: a round close button, something in the middle (a chip), an action at the end. */
 @Composable
 fun ZkSheetHeader(onClose: () -> Unit, center: @Composable () -> Unit = {}, action: @Composable () -> Unit = {}) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (isRoomShort()) 4.dp else 12.dp)) {
         ZkIconButton(ZkIcons.X, "Close", onClose, Modifier.align(Alignment.CenterStart), size = 40.dp, iconSize = 18.dp)
         Box(
             Modifier
@@ -161,5 +163,5 @@ fun ZkSendButton(onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Mod
 /** A row of the sheet body, for the title and description that the editor will fill. */
 @Composable
 fun ZkSheetBody(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().padding(horizontal = ZkDimens.page, vertical = 4.dp), content = content)
+    Column(modifier.fillMaxWidth().padding(horizontal = ZkDimens.page, vertical = if (isRoomShort()) 0.dp else 4.dp), content = content)
 }
