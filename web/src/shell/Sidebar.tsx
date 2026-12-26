@@ -8,6 +8,7 @@ import { inboxBadge, segmentPath } from './inboxNav'
 import { useSession } from '../session'
 import { Icon } from '../ui/icons'
 import { ProjectIcon } from '../ui/ProjectIcon'
+import { GetStarted } from './GetStarted'
 import { ProjectIconButton } from './IconPicker'
 import { AvById } from '../ui/people'
 import { useUi } from '../ui/state'
@@ -221,6 +222,7 @@ export function Sidebar() {
           </NavLink>
         )}
         <div className="side-foot">
+          <GetStarted />
           <AccountButton active={on(path.member(me.id))} />
         </div>
       </aside>
