@@ -31,7 +31,7 @@ describe('what is wrong with a slug', () => {
     expect(slugProblem(slug)).toMatch(/2 to 32/)
   })
 
-  it.each(['api', 'invite', 'signup', 'login', 'mcp', 'assets', 'icons', 'demo'])('an address of the app itself: %s', (slug) => {
+  it.each(['api', 'invite', 'signup', 'login', 'mcp', 'assets', 'icons', 'demo', 'connect'])('an address of the app itself: %s', (slug) => {
     expect(slugProblem(slug)).toContain(slug)
   })
 })
