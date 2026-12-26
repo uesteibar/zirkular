@@ -70,6 +70,7 @@ import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.components.ZkTopBar
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
+import com.uesteibar.zirkular.ui.components.undoPastKeyboard
 import com.uesteibar.zirkular.ui.icons.StatusGlyph
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.icons.ZkIcon
@@ -490,6 +491,7 @@ private fun FloatingSearchBar(
             onValueChange = onQueryChange,
             modifier = Modifier
                 .weight(1f)
+                .undoPastKeyboard()
                 .focusRequester(focusRequester),
             singleLine = true,
             textStyle = Zk.type.body.copy(color = c.t1),

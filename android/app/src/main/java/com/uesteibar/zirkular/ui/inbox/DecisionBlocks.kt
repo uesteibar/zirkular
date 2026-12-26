@@ -78,6 +78,7 @@ import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkSpinner
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.toastsStayAbove
+import com.uesteibar.zirkular.ui.components.undoPastKeyboard
 import com.uesteibar.zirkular.ui.files.PictureState
 import com.uesteibar.zirkular.ui.files.rememberPicture
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
@@ -732,7 +733,7 @@ private fun NumberControl(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         textStyle = Zk.type.headline.copy(color = c.t1, textAlign = TextAlign.Center),
                         cursorBrush = SolidColor(c.ink),
-                        modifier = Modifier.width(fieldWidth).onFocusChanged { if (!it.isFocused) typed = null },
+                        modifier = Modifier.width(fieldWidth).undoPastKeyboard().onFocusChanged { if (!it.isFocused) typed = null },
                     )
                     if (!block.unit.isNullOrEmpty() && !isPrefixUnit(block.unit)) {
                         ZkText(block.unit, style = Zk.type.secondary, color = c.t3)
@@ -1039,7 +1040,7 @@ private fun RangeBoxField(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             textStyle = Zk.type.heading.copy(color = c.t1),
             cursorBrush = SolidColor(c.ink),
-            modifier = Modifier.weight(1f).onFocusChanged { if (!it.isFocused) onFocusLost() },
+            modifier = Modifier.weight(1f).undoPastKeyboard().onFocusChanged { if (!it.isFocused) onFocusLost() },
         )
         if (!unit.isNullOrEmpty() && !isPrefixUnit(unit)) {
             // A long unit wraps in what the label and the number leave, so that the number is never cut.
@@ -1440,6 +1441,7 @@ private fun DraftDocControl(
                 cursorBrush = SolidColor(c.ink),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .undoPastKeyboard()
                     .heightIn(min = 180.dp)
                     .padding(horizontal = 14.dp, vertical = 14.dp),
             )
@@ -1513,7 +1515,7 @@ private fun MultilineInput(
             enabled = enabled,
             textStyle = Zk.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.t1),
             cursorBrush = SolidColor(c.ink),
-            modifier = Modifier.fillMaxWidth().heightIn(min = (minHeightDp - 26).dp),
+            modifier = Modifier.fillMaxWidth().undoPastKeyboard().heightIn(min = (minHeightDp - 26).dp),
         )
     }
 }

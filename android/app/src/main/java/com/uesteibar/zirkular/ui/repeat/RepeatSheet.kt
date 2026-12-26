@@ -67,6 +67,7 @@ import com.uesteibar.zirkular.ui.components.ZkPickerRow
 import com.uesteibar.zirkular.ui.components.ZkSheet
 import com.uesteibar.zirkular.ui.components.ZkSheetHeader
 import com.uesteibar.zirkular.ui.components.ZkText
+import com.uesteibar.zirkular.ui.components.undoPastKeyboard
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.pickers.Toaster
@@ -283,7 +284,7 @@ private fun RuleField(value: String, onChange: (String) -> Unit, focus: FocusReq
     BasicTextField(
         value = value,
         onValueChange = { onChange(it.replace("\n", " ")) },
-        modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Repeat rule" },
+        modifier = Modifier.fillMaxWidth().undoPastKeyboard().focusRequester(focus).semantics { contentDescription = "Repeat rule" },
         singleLine = true,
         textStyle = Zk.type.body.copy(color = c.t1),
         cursorBrush = SolidColor(c.t1),
