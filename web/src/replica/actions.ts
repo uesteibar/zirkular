@@ -583,14 +583,14 @@ export const notCreated = (what: string, e: unknown, act: Action) =>
  * Create an issue. Resolves to its key once the server has made it, or `null` after a toast. No toast of a refusal
  * when `onRefused` says it told the person why.
  */
-export async function createIssue(input: NewIssue, act: Action = startAction(), onRefused?: () => Promise<boolean>): Promise<string | null> {
+export async function createIssue(input: NewIssue, act: Action = startAction(), onRefused?: () => Promise<boolean>, key?: string): Promise<string | null> {
   const standing = standingHandler()
   if (standing?.ownsProject(input.project_id)) return standing.createIssue(input)
   // From now, not from when the request goes out: it may wait for its turn.
   const refusedFiles = nameFiles(input.files ?? [])
   try {
     await ensureLabels(input.labels ?? [], act)
-    const { issue, events } = await act.send(() => api.createIssue(input))
+    const { issue, events } = await act.send(() => api.createIssue(input, key))
     receiveAnswer(events)
     return issue.key
   } catch (e) {
@@ -665,11 +665,11 @@ export function pickAllowedAgent(projectId: string, pick: string): Undoable | nu
 }
 
 /** Make an epic. Resolves to its id once the server has made it, or `null` after a toast. */
-export async function createEpic(projectId: string, name: string, description = ''): Promise<string | null> {
+export async function createEpic(projectId: string, name: string, description = '', key?: string): Promise<string | null> {
   const standing = standingHandler()
   if (standing?.ownsProject(projectId)) return standing.createEpic(projectId, name.trim(), description.trim())
   try {
-    const { epic, events } = await api.createEpic(projectId, { name: name.trim(), description: description.trim() })
+    const { epic, events } = await api.createEpic(projectId, { name: name.trim(), description: description.trim() }, key)
     receiveAnswer(events)
     return epic.id
   } catch (e) {

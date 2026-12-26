@@ -83,10 +83,10 @@ export function deleteRecurrence(id: string): Undoable | null {
  * Make a recurrence, or with `from_issue` make that issue its first copy. Resolves to it once the replica holds it,
  * so a page that opens on it finds it, or to `null` after a toast.
  */
-export async function createRecurrence(projectId: string, body: NewRecurrence, act: Action = startAction(), onRefused?: () => void): Promise<RecurrenceRead | null> {
+export async function createRecurrence(projectId: string, body: NewRecurrence, act: Action = startAction(), onRefused?: () => void, key?: string): Promise<RecurrenceRead | null> {
   try {
     await ensureLabels(body.labels ?? [], act)
-    const answer = await act.send(() => api.createRecurrence(projectId, body))
+    const answer = await act.send(() => api.createRecurrence(projectId, body, key))
     // The replica of another workspace will never show it: there is nothing to wait for.
     if (!act.left()) {
       if (answer.events.length) receiveAnswer(answer.events)

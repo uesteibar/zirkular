@@ -400,7 +400,7 @@ describe('epics', () => {
   it('creating sends the trimmed name and description and resolves to the new id', async () => {
     const send = vi.spyOn(api, 'createEpic').mockResolvedValue({ events: [ev0('epic.created', { id: 'e2', project_id: 'p1', name: 'Billing', description: '' }, 6)], epic: { id: 'e2' } } as never)
     expect(await createEpic('p1', ' Billing ', '  ')).toBe('e2')
-    expect(send).toHaveBeenCalledWith('p1', { name: 'Billing', description: '' })
+    expect(send).toHaveBeenCalledWith('p1', { name: 'Billing', description: '' }, undefined)
     expect(useReplica.getState().view.epics['e2']).toBeDefined()
   })
 

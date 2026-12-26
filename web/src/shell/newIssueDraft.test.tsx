@@ -154,7 +154,7 @@ describe('a new issue left half written', () => {
     await click('Create issue')
     // The label was made in the dialog: the server does not have it yet.
     expect(label).toHaveBeenCalledWith('launch')
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ assignee_id: 'u1', labels: ['launch'], due_date: '2027-03-09' }))
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ assignee_id: 'u1', labels: ['launch'], due_date: '2027-03-09' }), expect.any(String))
   })
 
   it('keeps its own project when the dialog opens from another', async () => {
@@ -260,7 +260,7 @@ describe('a new issue left half written', () => {
     const create = vi.spyOn(api, 'createIssue').mockResolvedValue(answer())
     await write()
     await click('Create issue')
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Ship the draft', files: ['a_1'] }))
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Ship the draft', files: ['a_1'] }), expect.any(String))
     await unmount()
     expect(api.removeFile).not.toHaveBeenCalled()
     expect(newIssueDraft().read()).toBeUndefined()
@@ -310,7 +310,7 @@ describe('a new issue left half written', () => {
     expect(said()).not.toContain('not one of your uploads')
     create.mockResolvedValue(answer())
     await click('Create issue')
-    expect(create).toHaveBeenLastCalledWith(expect.not.objectContaining({ files: expect.anything() }))
+    expect(create).toHaveBeenLastCalledWith(expect.not.objectContaining({ files: expect.anything() }), expect.any(String))
   })
 })
 
@@ -467,6 +467,68 @@ describe('a create that was on its way at a reload, with no files', () => {
   })
 })
 
+describe('the key a create is sent with (law 40)', () => {
+  const lost = () => new TypeError('Failed to fetch')
+  const keys = (create: { mock: { calls: unknown[][] } }, at = 1) => create.mock.calls.map((c) => c[at])
+
+  it('is the same for a second try, also after a reload', async () => {
+    const create = vi.spyOn(api, 'createIssue').mockRejectedValue(lost())
+    await writeReview()
+    await describeIt('| a | b |')
+    await attach()
+    await click('Create issue')
+    await click('Create issue')
+    await reload()
+    await open()
+    await click('Create issue')
+    const [first, ...again] = keys(create)
+    expect(first).toEqual(expect.any(String))
+    expect(again).toEqual([first, first])
+  })
+
+  it('is a new one once anything of the create has changed, not only its words', async () => {
+    const create = vi.spyOn(api, 'createIssue').mockRejectedValue(lost())
+    await writeReview()
+    await click('Create issue')
+    await pick('complexity', 'deep')
+    await click('Create issue')
+    const [first, second] = keys(create)
+    expect(second).not.toBe(first)
+  })
+
+  it.each([
+    ['made', async () => {}],
+    ['discarded', async () => (await close(), await open(), await click('Discard draft'))],
+  ])('is forgotten once the issue is %s', async (how, end) => {
+    const create = vi.spyOn(api, 'createIssue')
+    if (how === 'made') create.mockResolvedValue(answer())
+    else create.mockRejectedValue(lost())
+    await writeReview()
+    await click('Create issue')
+    await end()
+    await reload()
+    await writeReview()
+    await click('Create issue')
+    const [first, second] = keys(create)
+    expect(second).not.toBe(first)
+  })
+
+  it('is kept for a recurring issue too', async () => {
+    const preview = { sentence: 'Every Monday', tz: 'UTC', next: [Date.UTC(2027, 2, 8, 12)] } as never
+    vi.spyOn(api, 'previewRecurrence').mockResolvedValue(preview)
+    const create = vi.spyOn(api, 'createRecurrence').mockRejectedValue(lost())
+    newIssueDraft().write({ title: 'Weekly review', description: '', project: 'p1', epic: null, status: 'todo', assignee: null, complexity: null, labels: [], extraLabels: [], due: null, repeat: { text: 'every monday', tz: null, preview }, files: [] })
+    await open()
+    await click('Create recurring issue')
+    await reload()
+    await open()
+    await click('Create recurring issue')
+    const [first, second] = keys(create, 2)
+    expect(first).toEqual(expect.any(String))
+    expect(second).toBe(first)
+  })
+})
+
 describe('a discarded draft', () => {
   const discardOld = async () => {
     await open('p2')
@@ -617,7 +679,7 @@ describe('a create still on its way when the dialog goes', () => {
         await open()
         await click('Create issue')
         await go()
-        expect(create).toHaveBeenCalledWith(expect.objectContaining({ files: [file.id] }))
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ files: [file.id] }), expect.any(String))
         expect(api.removeFile).not.toHaveBeenCalled()
         await act(async () => answered(answer()))
         expect(api.removeFile).not.toHaveBeenCalled()

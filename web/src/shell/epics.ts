@@ -29,9 +29,9 @@ export const editEpicField = (id: string, field: EpicField) => useEpicUi.setStat
 export const stopEditingEpic = () => useEpicUi.setState({ editing: null })
 
 /** Make an epic and, when `assignKey` is given, put that issue into it. Resolves to the new id. */
-export async function createEpicFor(projectId: string, name: string, description: string, assignKey?: string): Promise<string | null> {
+export async function createEpicFor(projectId: string, name: string, description: string, assignKey?: string, key?: string): Promise<string | null> {
   const act = startAction()
-  const id = await createEpic(projectId, name, description)
+  const id = await createEpic(projectId, name, description, key)
   if (!id || !assignKey) return id
   if (act.left()) await patchLeft(act, assignKey, { epic_id: id })
   else if (await updateIssue(assignKey, { epic_id: id })) showToast(`Moved to ${name.trim()}`, 'layers')
