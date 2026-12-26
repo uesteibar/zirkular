@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Deploy the release binary to one environment on this host (systemd user units), with a health check and rollback.
-#   deploy/deploy.sh prod|pre|test      (environments: deploy/lib.sh)
+# Deploy a release binary to one environment on this host (systemd user units), with a health check and rollback.
+#   deploy/deploy.sh prod|pre|test [binary]      (environments: deploy/lib.sh)
+# The binary is the checkout's build (`just build`) unless one is given: ship.sh gives the one it
+# downloaded.
 # Order: back up the database and the attached files (prod, test) -> keep the current binary as bin/zirkular.prev ->
 # install the new one -> restart -> poll /api/health for the new build's SHA (~20 s).
 # On failure the previous binary is restored, restarted and checked, and the script exits 1.
@@ -11,13 +13,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . deploy/lib.sh
-load_env "${1:?usage: deploy.sh prod|pre|test}"
+load_env "${1:?usage: deploy.sh prod|pre|test [binary]}"
 
-new=target/release/zirkular
-[ -x "$new" ] || { echo "no $new: run just build" >&2; exit 2; }
+new="${2:-target/release/zirkular}"
+[ -x "$new" ] || { echo "no $new: run just build, or give the binary to deploy" >&2; exit 2; }
 expected="${ZK_EXPECT_SHA:-$("$new" version)}"
 
 mkdir -p "$home/bin"
+# Copied first: a ship that is stopped removes its download while this script goes on.
+install -m 755 "$new" "$bin.new"
 backup_file="none"
 if [ "$backup" = yes ] && [ -f "$home/zirkular.db" ]; then
   mkdir -p "$backups" && chmod 700 "$backups"
@@ -33,7 +37,6 @@ if [ -f "$bin" ]; then
   had_current=yes
   cp -p "$bin" "$bin.prev.new" && mv "$bin.prev.new" "$prev"
 fi
-install -m 755 "$new" "$bin.new"
 mv "$bin.new" "$bin"
 ZIRKULAR_HOME="$home" "$bin" init >/dev/null
 install_unit
