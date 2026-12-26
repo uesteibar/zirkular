@@ -81,7 +81,7 @@ describe('the Get started card', () => {
     expect(states()).toEqual(['done', 'next', 'open'])
     expect(steps()[0].getAttribute('aria-label')).toBe('Connect an agent, done')
     // Only a step that was ticked while the card was up moves.
-    expect(steps()[0].querySelector('i')!.className).toBe('pop')
+    expect(steps()[0].querySelector('i')!.className).toBe('gs-new')
     await remount()
     expect(steps()[0].querySelector('i')!.className).toBe('')
   })

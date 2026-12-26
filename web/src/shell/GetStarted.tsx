@@ -64,7 +64,7 @@ function Card({ steps }: { steps: Step[] }) {
             aria-label={done ? `${STEP_NAMES[id]}, done` : undefined}
             onClick={() => openStep(id)}
           >
-            <i className={done && !before.has(id) ? 'pop' : ''}>{done && <Icon name="check" />}</i>
+            <i className={done && !before.has(id) ? 'gs-new' : ''}>{done && <Icon name="check" />}</i>
             {STEP_NAMES[id]}
           </button>
         ))}
