@@ -453,6 +453,12 @@ class CodexTests(CliAdapterTests, AdapterCase):
         self.assertEqual(outcome, {"outcome": "ended"}, log)
         self.assertIn("zk-auto: Codex refused acme-crm delete_issue", log)
 
+    def test_a_refused_command_is_only_said(self):
+        self.arrange("refused-command")
+        _, outcome, log = self.turn()
+        self.assertEqual(outcome, {"outcome": "ended"}, log)
+        self.assertIn("zk-auto: Codex refused the command /usr/bin/bash -lc 'touch acme.txt'", log)
+
     def test_a_usage_limit_without_a_reset_time(self):
         self.arrange("limit", exit=1)
         _, outcome, log = self.turn()

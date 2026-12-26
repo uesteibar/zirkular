@@ -43,6 +43,9 @@ class Codex(_cli.Adapter):
             turn.started(record.get("thread_id"))
         elif kind == "item.completed" and item.get("type") == "mcp_tool_call":
             self.tool_call(turn, item)
+        elif (kind == "item.completed" and item.get("type") == "command_execution"
+              and item.get("status") == "failed" and item.get("exit_code") is None):
+            turn.refused(f"the command {item.get('command')}", False)  # it never ran
         elif kind == "error":  # also a retry: a turn that completes after it has not failed
             turn.failed_with(str(record.get("message")))
         elif kind == "turn.failed":
