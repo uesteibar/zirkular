@@ -33,6 +33,7 @@ def split_ref(ref):
 
 class FakeZirkular:
     def __init__(self, port=0):
+        self.after_claims = None  # runs once, between a read of the claims and the next read
         self.lock = threading.RLock()
         self.port = port
         self.me_id = "m_tenex"
@@ -281,7 +282,11 @@ class FakeZirkular:
                         if (query.get("claimed") or ["false"])[0] != "true":
                             self._send(200, [])
                             return
-                        self._send(200, copy.deepcopy(fake.claimed_issues()))
+                        claimed = copy.deepcopy(fake.claimed_issues())
+                        then, fake.after_claims = fake.after_claims, None
+                        if then:
+                            then()
+                        self._send(200, claimed)
                         return
                     self._send(
                         404,
@@ -1081,7 +1086,15 @@ class DeliveryCase(ZkWaitCase):
         return [a["digest"] for a in self.attempts() if a["ok"]]
 
     def read_to_the_end(self, server):
-        self.assertTrue(wait_until(lambda: cursor_value(self.cursor_path()) == server.seq), "it never read the events")
+        """Until one whole poll saw the server as it is now. The first cursor is saved before the claims are
+        read, so the cursor alone does not say so: two more reads of the claims do."""
+        seen = claim_reads(server)
+        self.assertTrue(wait_until(lambda: claim_reads(server) >= seen + 2
+                                   and cursor_value(self.cursor_path()) == server.seq), "it never read the events")
+
+
+def claim_reads(server):
+    return sum("claimed=true" in path for path in server.request_log)
 
 
 class DeliveryTests(DeliveryCase):
@@ -1138,6 +1151,16 @@ class DeliveryTests(DeliveryCase):
             self.assertEqual(code, 0, err)
             self.assertEqual(self.delivered(1), [["ZIR-1 · claim released by Unai", ENDED]])
 
+    def test_a_release_between_the_read_of_claims_and_of_the_feed_ends_it(self):
+        with FakeZirkular() as server:
+            server.claim("ZIR-1", "s1")
+            proc = self.watch(server)
+            self.read_to_the_end(server)
+            server.after_claims = lambda: (server.unclaim("ZIR-1"), server.release("ZIR-1"))
+            code, _, err = self.finish(proc)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.delivered(1), [["ZIR-1 · claim released by Unai", ENDED]])
+
     def test_the_sessions_own_release_ends_it_without_a_digest(self):
         with FakeZirkular() as server:
             server.claim("ZIR-1", "s1")
@@ -1178,7 +1201,7 @@ class DeliveryTests(DeliveryCase):
         with FakeZirkular() as server:
             server.claim("ZIR-1", "s1")
             proc = self.watch(server, extra_args=["--harness-cmd", "sh -c cat", "--to", "chat-7"])
-            self.assertTrue(wait_until(lambda: os.path.exists(self.cursor_path())))
+            self.read_to_the_end(server)
             server.unclaim("ZIR-1")
             server.release("ZIR-1")
             code, out, err = self.finish(proc)
@@ -1318,14 +1341,14 @@ class BundledAdapterTests(unittest.TestCase):
 
     def test_zk_wait_delivers_through_a_bundled_adapter(self):
         (self.root / "mode").write_text("ok")
-        case = ZkWaitCase("run")
+        case = DeliveryCase("run")
         case.setUp()
         self.addCleanup(case.doCleanups)
         with FakeZirkular() as server:
             server.claim("ZIR-1", "s1")
             proc = case.spawn(server, extra_args=["--harness", "t3-code", "--to", "chat-7"],
                               env_override={"ZK_WAIT_T3_CODE": self.env["ZK_WAIT_T3_CODE"]})
-            self.assertTrue(wait_until(lambda: os.path.exists(case.cursor_path())))
+            case.read_to_the_end(server)
             server.unclaim("ZIR-1")
             server.release("ZIR-1")
             code, _, err = case.finish(proc)

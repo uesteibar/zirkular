@@ -649,6 +649,12 @@ def main(argv=None):
                     api, names, me, cursor, args.session, known, issue_filter
                 )
                 backoff = backoff_base
+                if lines and command and fetch_claimed_refs(api, args.session) != snapshot:
+                    # A claim changed while the feed was read, so the last line could be wrong. Read both
+                    # again, and let the events of a released issue still pass.
+                    known = set(known) | snapshot
+                    save_claims(claims_path, known)
+                    continue
                 # A digest means a claim: its event passed the gate of claimed issues.
                 held = held or bool(snapshot or lines)
                 ended = command is not None and held and not snapshot
