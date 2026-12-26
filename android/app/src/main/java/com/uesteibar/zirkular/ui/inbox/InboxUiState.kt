@@ -3,7 +3,6 @@ package com.uesteibar.zirkular.ui.inbox
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import com.uesteibar.zirkular.ui.drafts.MAX_SAVED_CHARS
@@ -21,27 +20,11 @@ import kotlinx.coroutines.sync.withLock
 
 enum class InboxSegment { Decisions, Mentions }
 
-/** Two-line floating receipt shown above the pill after answering or archiving, with immediate Undo. */
-data class InboxReceiptData(
-    val id: Long,
-    val title: String,
-    val subtitle: String? = null,
-    val onUndo: (() -> Unit)? = null,
-    val durationMs: Long = RECEIPT_MS,
-    /**
-     * The last instant (wall clock) at which Undo still takes the write back with nothing written; null when
-     * Undo lasts as long as the receipt. Past it the receipt still says what went out but stops offering Undo:
-     * for an answer, a tap there could only reopen the request, which its asker reads as an answer and then its
-     * Undo.
-     */
-    val undoUntil: Long? = null,
-)
-
 private val DRAFTS = MapSerializer(String.serializer(), DecisionDraft.serializer())
 
 /**
  * Shared UI state for the Inbox tab and `request/{id}` screens, held in `Shell` so switching tabs
- * or popping back from a request keeps segment selection, drafts, seen status, and receipts intact.
+ * or popping back from a request keeps segment selection, drafts, seen status, intact.
  */
 @Stable
 class InboxUiState(
@@ -89,11 +72,6 @@ class InboxUiState(
         if (drafts[requestId] == sent) drafts.remove(requestId)
     }
 
-    /** Currently active receipt above the bottom pill on Inbox. */
-    var receipt by mutableStateOf<InboxReceiptData?>(null)
-        private set
-    private var nextReceiptId by mutableLongStateOf(0L)
-
     /** Mention context passed when opening an issue from the Mentions tab. */
     var activeMentionRow by mutableStateOf<InboxRow?>(null)
 
@@ -106,28 +84,12 @@ class InboxUiState(
         if (id !in seenRequestIds) seenRequestIds = seenRequestIds + id
     }
 
-    fun showReceipt(title: String, subtitle: String? = null, undoUntil: Long? = null, onUndo: (() -> Unit)? = null) {
-        nextReceiptId++
-        receipt = InboxReceiptData(
-            id = nextReceiptId,
-            title = title,
-            subtitle = subtitle,
-            onUndo = onUndo,
-            undoUntil = undoUntil,
-        )
-    }
-
-    fun dismissReceipt(id: Long? = null) {
-        if (id == null || receipt?.id == id) receipt = null
-    }
-
     fun reset() {
         segment = InboxSegment.Decisions
         answeredOpen = false
         answeredPages = 0
         seenRequestIds = emptySet()
         drafts.clear()
-        receipt = null
         activeMentionRow = null
     }
 }

@@ -74,6 +74,7 @@ import com.uesteibar.zirkular.replica.ReplicaStore
 import com.uesteibar.zirkular.replica.ReplicaWrites
 import com.uesteibar.zirkular.replica.WriteResult
 import com.uesteibar.zirkular.replica.settledRequest
+import com.uesteibar.zirkular.ui.components.ZkToastState
 import com.uesteibar.zirkular.ui.components.OnKeyboardClosed
 import com.uesteibar.zirkular.ui.components.ZkDivider
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
@@ -118,6 +119,7 @@ fun RequestScreen(
     uiState: InboxUiState,
     ticketCache: DemoTicketCache,
     writeScope: CoroutineScope,
+    toasts: ZkToastState,
     onBack: () -> Unit,
     onOpenIssue: (String) -> Unit,
     onOpenMember: (String) -> Unit,
@@ -167,6 +169,7 @@ fun RequestScreen(
                 uiState = uiState,
                 ticketCache = ticketCache,
                 writeScope = writeScope,
+                toasts = toasts,
                 now = now,
                 onBack = onBack,
                 onOpenIssue = onOpenIssue,
@@ -188,6 +191,7 @@ fun RequestScreen(
                 uiState = uiState,
                 ticketCache = ticketCache,
                 writeScope = writeScope,
+                toasts = toasts,
                 now = now,
                 onBack = onBack,
                 onOpenIssue = onOpenIssue,
@@ -214,6 +218,7 @@ private fun SingleRequestPage(
     uiState: InboxUiState,
     ticketCache: DemoTicketCache,
     writeScope: CoroutineScope,
+    toasts: ZkToastState,
     now: Long,
     onBack: () -> Unit,
     onOpenIssue: (String) -> Unit,
@@ -274,22 +279,16 @@ private fun SingleRequestPage(
 
         scope.launch {
             if (directOption != null) delay(DIRECT_PICK_HOLD_MS)
-            // Refused already (offline): there is nothing to show a receipt for.
+            // Refused already (offline): the page stays.
             if (deferred.isCompleted && deferred.await() is WriteResult.Refused) return@launch
-            uiState.showReceipt(
-                title = summary,
-                subtitle = "$askerShort reads it on its next sync · ${request.title}",
-                undoUntil = sentAt + UNDO_WINDOW_MS,
-                onUndo = {
-                    writeScope.launch {
-                        val prior = deferred.await()
-                        if (prior is WriteResult.Ok) {
-                            val reopened = writes.reopenRequest(request.id)
-                            if (reopened is WriteResult.Refused) onToast(reopened.message)
-                        }
+            toasts.showSent(sentMessage(askerShort, summary), sentAt + UNDO_WINDOW_MS, listOf(deferred), writeScope) {
+                writeScope.launch {
+                    if (deferred.await() is WriteResult.Ok) {
+                        val reopened = writes.reopenRequest(request.id)
+                        if (reopened is WriteResult.Refused) onToast(reopened.message)
                     }
-                },
-            )
+                }
+            }
             onBack()
         }
 
@@ -299,7 +298,6 @@ private fun SingleRequestPage(
                 is WriteResult.Refused -> {
                     sending = false
                     justSentOptionId = null
-                    uiState.dismissReceipt()
                     onAnswerFailed(request.id, res)
                 }
             }
@@ -544,6 +542,7 @@ private fun BundleRequestPage(
     uiState: InboxUiState,
     ticketCache: DemoTicketCache,
     writeScope: CoroutineScope,
+    toasts: ZkToastState,
     now: Long,
     onBack: () -> Unit,
     onOpenIssue: (String) -> Unit,
@@ -569,9 +568,9 @@ private fun BundleRequestPage(
     val answered = answeredCount(rs)
     val picks = remember(rs) { recommendedPicks(rs) }
 
-    // Track answers sent during this bundle visit so Undo on the closing receipt takes them all back
+    // Track answers sent during this bundle visit so Undo on the closing toast takes them all back
     val sessionSent = remember(group.id) { mutableStateMapOf<String, Deferred<WriteResult<AgentRequest>>>() }
-    // When each was sent: the receipt offers Undo only while every one of them can still be taken back.
+    // When each was sent: the toast offers Undo only while every one of them can still be taken back.
     val sessionSentAt = remember(group.id) { mutableStateMapOf<String, Long>() }
     var activeId by remember(group.id, requestedId) {
         mutableStateOf(
@@ -607,14 +606,14 @@ private fun BundleRequestPage(
         val sentSnapshot = sessionSent.toMap()
         val oldestSent = sentSnapshot.keys.mapNotNull { sessionSentAt[it] }.minOrNull()
         val total = rs.size
-        uiState.showReceipt(
-            title = plural(total, "answer"),
-            subtitle = "$askerLabel reads them on its next sync · ${issue?.title ?: group.issueKey}",
-            undoUntil = (oldestSent ?: System.currentTimeMillis()) + UNDO_WINDOW_MS,
-            onUndo = {
-                writeScope.launch { writes.takeBackAnswers(sentSnapshot, onToast) }
-            },
-        )
+        toasts.showSent(
+            sentMessage(askerLabel, plural(total, "answer")),
+            (oldestSent ?: System.currentTimeMillis()) + UNDO_WINDOW_MS,
+            sentSnapshot.values,
+            writeScope,
+        ) {
+            writeScope.launch { writes.takeBackAnswers(sentSnapshot, onToast) }
+        }
         onBack()
     }
 

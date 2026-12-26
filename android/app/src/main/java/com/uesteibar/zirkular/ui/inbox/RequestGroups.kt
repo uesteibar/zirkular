@@ -10,9 +10,6 @@ private const val GROUP_PREFIX = "issue:"
 private const val OLDER_SEPARATOR = "@"
 private const val DAY_MS = 24L * 60L * 60L * 1000L
 
-/** How long a receipt stays above the bottom pill. */
-const val RECEIPT_MS = 6_000L
-
 sealed interface InboxEntry {
     val id: String
 
@@ -251,7 +248,7 @@ fun nextOpenId(rs: List<AgentRequest>, fromId: String): String? {
     return after.firstOrNull { it.id != fromId && isOpen(it) }?.id
 }
 
-/** What an answer says on the receipt: its first line. */
+/** What an answer says on its toast: its first line. */
 fun answerLine(r: AgentRequest, d: DecisionDraft, approved: Boolean? = null): String =
     firstLine(summarizeDraft(r, d, approved)).ifEmpty { "Answered" }
 

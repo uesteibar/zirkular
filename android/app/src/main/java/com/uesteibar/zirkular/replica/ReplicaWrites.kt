@@ -601,7 +601,7 @@ class ReplicaWrites private constructor(
     }
 
     /**
-     * The Undo of a bundle's receipt: takes back every answer in [sent] at once, each reopen going as
+     * The Undo of a bundle's toast: takes back every answer in [sent] at once, each reopen going as
      * soon as its own answer is in. One after another, the last reopen of a long bundle could reach the
      * server after it wrote that answer, and the asker would read the answer and its reopening.
      * [onRefused] hears of a reopen the server refused.
