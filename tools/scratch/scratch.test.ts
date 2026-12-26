@@ -1,0 +1,90 @@
+// What the scripts of others rely on. No browser and no emulator: node --test tools/scratch/scratch.test.ts
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { down, line, parseUi, find, rest, SCRATCH, tool, up, type Env, type Line } from "./lib.ts";
+
+const DIR = join(SCRATCH, "test");
+let env: Env;
+let l: Line;
+
+before(async () => {
+  env = await up({ dir: DIR, fresh: true });
+  l = await line(env);
+});
+after(async () => {
+  await l?.close();
+  await down(DIR);
+});
+
+/** The live stream through the line, read until `text` comes by. */
+async function stream(signal: AbortSignal) {
+  const answer = await fetch(`${l.env.base}/api/sync`, { headers: { Cookie: env.people.ane!.cookie }, signal });
+  const reader = answer.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let seen = "";
+  return {
+    get seen() { return seen; },
+    async until(text: string) {
+      while (!seen.includes(text)) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error(`the stream ended before "${text}"`);
+        seen += value;
+      }
+    },
+  };
+}
+const TIMEOUT = 5_000;
+const comment = (body: string) => rest(env, "unai", "POST", "/api/issues/ZIR-1/comments", { body });
+
+test("a person uses REST and an agent uses MCP on the same data", async () => {
+  await rest(env, "ane", "POST", "/api/issues/ZIR-1/comments", { body: "Seen from the phone" });
+  const issue = await tool(env, "forge", "get_issue", { key: "ZIR-1" });
+  assert.match(JSON.stringify(issue), /Seen from the phone/);
+});
+
+test("up again reuses the live server, and starts it on the same port and data after it was killed", async () => {
+  assert.equal((await up({ dir: DIR })).pid, env.pid);
+  await comment("Written before the crash");
+  process.kill(env.pid, "SIGKILL");
+  const again = await up({ dir: DIR });
+  assert.equal(again.base, env.base);
+  assert.match(JSON.stringify(await rest(again, "ane", "GET", "/api/issues/ZIR-1")), /Written before the crash/);
+});
+
+test("the line passes the live stream, and cuts it", async () => {
+  const live = await stream(AbortSignal.timeout(TIMEOUT));
+  await comment("Over the line");
+  await live.until("Over the line");
+  l.cut();
+  await assert.rejects(live.until("never"));
+  await assert.rejects(rest(l.env, "ane", "GET", "/api/me"), TypeError);
+  l.mend();
+  await rest(l.env, "ane", "GET", "/api/me");
+});
+
+test("the line answers 502 until it is mended", async () => {
+  l.down();
+  await assert.rejects(rest(l.env, "ane", "GET", "/api/me"), { status: 502 });
+  l.mend();
+  await rest(l.env, "ane", "GET", "/api/me");
+});
+
+test("the line holds the answer to a write the server did, and hands it over when mended", async () => {
+  l.hold(/^POST /);
+  let answered = false;
+  const write = rest(l.env, "ane", "POST", "/api/issues/ZIR-2/comments", { body: "Held on its way back" }).then(() => (answered = true));
+  const done = async () => /Held on its way back/.test(JSON.stringify(await rest(l.env, "ane", "GET", "/api/issues/ZIR-2")));
+  while (!(await done())) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(answered, false);
+  l.mend();
+  await write;
+});
+
+test("the parser finds a label of the Android app: the whole one first, then a part in any case, and descriptions too", () => {
+  const nodes = parseUi(readFileSync(join(import.meta.dirname, "ui-dump.xml"), "utf8"));
+  assert.deepEqual(find(nodes, "Inbox")?.box, [53, 174, 220, 257]);
+  assert.equal(find(nodes, "change-log schema")?.text, "Approve the change-log schema");
+  assert.deepEqual(find(nodes, "unread mentions")?.box, [57, 2171, 214, 2292]);
+  assert.equal(find(nodes, "Not there"), undefined);
+});

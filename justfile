@@ -88,6 +88,12 @@ preview-rm +keys:
 previews-prune *args:
     deploy/preview.sh prune "$@"
 
+# A throwaway server on demo data, pictures of it, and an emulator signed in to it. Alone, it prints its commands.
+[positional-arguments]
+[no-exit-message]
+scratch *args:
+    @node tools/scratch/cli.ts "$@"
+
 # Android debug APK. Needs JDK 21 and the Android SDK (ANDROID_HOME); not part of verify.
 android-build:
     cd android && ./gradlew assembleDebug
