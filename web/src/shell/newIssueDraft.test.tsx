@@ -40,6 +40,10 @@ let host: HTMLElement
 /** Open the dialog from the page of a project, as its button does. */
 const open = async (project = 'p1', status?: Status) => {
   useUi.getState().openNewIssue(status)
+  await mount(project)
+}
+/** The dialog on the page of a project, as whoever opened it left the store. */
+const mount = async (project: string) => {
   await act(async () => {
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
@@ -159,6 +163,19 @@ describe('a new issue left half written', () => {
     await open('p1')
     expect(project()).toBe('Other')
     expect(chip('epic')).toBe('Launch')
+  })
+
+  it('takes the project and agent a first issue opens it for, and keeps the text', async () => {
+    receiveEvents([event(4, 'member.joined', { id: 'a1', name: 'Lark', short: 'Lark', kind: 'agent' })])
+    await write()
+    await close()
+    await act(async () => useUi.getState().openIssueFor({ project: 'p1', assignee: 'a1' }))
+    await mount('p2')
+    expect(titleIn().value).toBe('Ship the draft')
+    expect(project()).toBe('Acme')
+    expect(chip('assignee')).toBe('Lark')
+    // The epic belonged to the project it was in.
+    expect(chip('epic')).toBe('Epic')
   })
 
   it('takes the status of the button that opens it', async () => {

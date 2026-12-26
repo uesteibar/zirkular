@@ -94,6 +94,8 @@ export function remember(key: string, value: string) {
   }
 }
 
+export type IssuePick = { project: string; assignee: string }
+
 type UiState = {
   /** Layouts chosen in this visit, by page; a page not here reads its stored value (`layoutOf`). */
   layouts: Record<string, Layout>
@@ -129,8 +131,10 @@ type UiState = {
   toggleLane: (key: string) => void
   /** The new-issue dialog, with the status the opener asked for, and the day Daily showed. */
   /** `repeat` opens the dialog with its Repeat picker open: a new recurring issue. */
-  newIssue: { status?: Status; project?: string; due?: string; repeat?: boolean } | null
+  newIssue: { status?: Status; project?: string; due?: string; repeat?: boolean; pick?: IssuePick } | null
   openNewIssue: (status?: Status, project?: string) => void
+  /** A new issue for this assignee in this project, whatever a kept draft picked. */
+  openIssueFor: (pick: IssuePick) => void
   openNewRecurring: (project: string) => void
   closeNewIssue: () => void
   /** The new-project dialog. */
@@ -230,6 +234,7 @@ export const useUi = create<UiState>((set, get) => ({
   toggleLane: (key) => set((s) => ({ laneClosed: { ...s.laneClosed, [key]: !s.laneClosed[key] } })),
   newIssue: null,
   openNewIssue: (status, project) => set({ newIssue: { status, project, due: get().dailyDay ?? undefined }, palette: false }),
+  openIssueFor: (pick) => set({ newIssue: { pick, due: get().dailyDay ?? undefined }, palette: false }),
   openNewRecurring: (project) => set({ newIssue: { project, repeat: true }, palette: false }),
   closeNewIssue: () => set({ newIssue: null }),
   newProject: false,
