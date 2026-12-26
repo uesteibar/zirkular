@@ -40,5 +40,6 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 pub mod server;
+pub mod update;
 pub mod web;
 pub mod workspace;

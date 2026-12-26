@@ -15,7 +15,9 @@ use crate::auth;
 use crate::error::{Error, Result};
 use crate::events::WorkspaceStanding;
 use crate::model::{Actor, Command, Kind, Member};
+use crate::releases::{Channel, Source};
 use crate::store::{SqliteStore, Store};
+use crate::update::{self, host::System, Install};
 
 const HOME_ENV: &str = "ZIRKULAR_HOME";
 #[cfg(debug_assertions)]
@@ -26,6 +28,12 @@ const DEFAULT_HOME_SUBDIR: &str = ".local/share/zirkular";
 /// scratch server with a fake push service beside it. Release builds ignore it.
 #[cfg(debug_assertions)]
 const DEV_LOOPBACK_ENV: &str = "ZIRKULAR_DEV_LOOPBACK";
+/// A debug build takes the channel files from this address instead of GitHub:
+/// the tests' fake. Release builds ignore it.
+#[cfg(debug_assertions)]
+const DEV_RELEASES_ENV: &str = "ZIRKULAR_DEV_RELEASES";
+/// Set in the container image, whose binary is replaced by pulling a new one.
+const CONTAINER_ENV: &str = "ZIRKULAR_CONTAINER";
 const DB_FILE: &str = "zirkular.db";
 const DEFAULT_PORT: u16 = 7780;
 const DEFAULT_ROLE: &str = "Member";
@@ -61,6 +69,19 @@ enum Cmd {
         /// first start with nobody to run `init`, as in a container.
         #[arg(long)]
         init: bool,
+    },
+    /// Update this binary to the newest build of its channel and restart the systemd unit of the
+    /// server running from it. Goes back to the old binary when the new one does not start.
+    Update {
+        /// Switch to another channel: `release`, or `main` for every build of main. Defaults to
+        /// this binary's own; a build from source has none.
+        #[arg(long)]
+        channel: Option<Channel>,
+        /// Only say whether there is a newer build.
+        #[arg(long)]
+        check: bool,
+        #[arg(long, requires = "check")]
+        json: bool,
     },
     /// Check the data directory and the database.
     Doctor {
@@ -141,9 +162,18 @@ struct UserCreate {
 }
 
 pub fn run(cli: Cli) -> Result<()> {
-    if matches!(cli.command, Cmd::Version) {
-        println!("{}", crate::server::BUILD_SHA);
-        return Ok(());
+    // Neither needs a data directory, and both keep the output to their result.
+    match cli.command {
+        Cmd::Version => {
+            println!("{}", crate::server::BUILD_SHA);
+            return Ok(());
+        }
+        Cmd::Update {
+            channel,
+            check,
+            json,
+        } => return self_update(channel, check, json),
+        _ => {}
     }
     let home = resolve_home(
         cli.home,
@@ -157,7 +187,7 @@ pub fn run(cli: Cli) -> Result<()> {
         _ => BoxMakeWriter::new(std::io::stderr),
     });
     match cli.command {
-        Cmd::Version => unreachable!("handled before the home is resolved"),
+        Cmd::Version | Cmd::Update { .. } => unreachable!("handled before the home is resolved"),
         Cmd::Init => init(&home),
         Cmd::Serve { port, bind, init } => serve(&home, bind, port, init),
         Cmd::Doctor { json } => doctor(&home, json),
@@ -174,6 +204,58 @@ pub fn run(cli: Cli) -> Result<()> {
             command: UserCmd::Create(args),
         } => user_create(&home, &args),
     }
+}
+
+#[cfg(debug_assertions)]
+fn releases() -> Result<Source> {
+    match std::env::var(DEV_RELEASES_ENV) {
+        Ok(base) => Source::at(&base),
+        Err(_) => Ok(Source::github()),
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn releases() -> Result<Source> {
+    Ok(Source::github())
+}
+
+/// The port and address of `args`, when they are a `zirkular serve` command line.
+pub(crate) fn served_at(args: &[String]) -> Option<(IpAddr, u16)> {
+    match Cli::try_parse_from(args).ok()?.command {
+        Cmd::Serve { port, bind, .. } => Some((bind, port)),
+        _ => None,
+    }
+}
+
+fn self_update(channel: Option<Channel>, check: bool, json: bool) -> Result<()> {
+    let binary = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|e| Error::Internal(format!("cannot tell which file this binary is: {e}")))?;
+    let install = Install {
+        binary,
+        version: crate::server::VERSION.into(),
+        sha: crate::server::BUILD_SHA.into(),
+        channel: <Channel as clap::ValueEnum>::from_str(crate::server::CHANNEL, false).ok(),
+        build: crate::server::NUMBER.parse().ok(),
+        container: std::env::var_os(CONTAINER_ENV).is_some_and(|v| !v.is_empty()),
+    };
+    let source = releases()?;
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|e| Error::Internal(format!("could not start: {e}")))?;
+    runtime.block_on(async {
+        if check {
+            let found = update::check(&install, &source, channel).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&found)?);
+            } else {
+                println!("{found}");
+            }
+        } else {
+            let done = update::update(&install, &source, channel, &System::new()).await?;
+            println!("{done}");
+        }
+        Ok(())
+    })
 }
 
 /// `--home`, else `$ZIRKULAR_HOME`, else the build's default: `./.zirkular-dev` in debug
