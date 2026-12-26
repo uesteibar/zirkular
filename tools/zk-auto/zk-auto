@@ -54,8 +54,13 @@ renewed once they are half way to expiring, and Done sessions are still archived
 again, first, with the events that came in.
 A mention turn waits the same way, without a claim. An issue that is Done, Canceled or in Backlog, or no
 longer holds this session's claim, drops its retry; a paused one keeps it until it is resumed. State:
-limit.json in the state dir, retry.json and retry-prompt.md in the issue folder. A failed turn releases
-the claim and comments.
+limit.json in the state dir, retry.json and retry-prompt.md in the issue folder.
+
+Failed turns: a failed turn releases the claim, and zk-auto waits before it starts that issue again: 15,
+30, 60, then every 120 minutes. Meanwhile the issue takes no slot and is not claimed. Only the first
+failure of a series comments on the issue. A comment or a change on the issue by a person (not by an
+agent) ends the wait and the series; so does a turn that ends or asks. A turn that only answered a
+mention holds no claim: it says so each time and starts no wait. State: failed.json in the issue folder.
 
 Done: if the harness can archive, each pass archives the session of every issue in Done once it is quiet (no
 zk-auto turn, no notifying background process, no wake pending). Polled, because
@@ -137,6 +142,10 @@ ROUTE_FILE = "route.json"  # in an issue folder: the model or provider its newes
 FALLBACK_FILE, FALLBACK_LOCK = "fallback.json", "fallback.lock"  # in the state dir: routed models at their limit
 RETRY_DROP_STATUSES = ("done", "canceled", "backlog")
 FIRST_WORKSPACE_FILE = "first-workspace"  # in the state dir: whose old `KEY` names are (first_workspace)
+FEED_CURSOR_FILE = "feed.cursor"  # in the state dir: how far the feed is read
+FAILED_FILE, FAILED_LOCK = "failed.json", "failed.lock"  # in an issue folder: the wait after a failed turn
+# What the server adds to the feed after an edit that is there already: not a second change by a person.
+FOLLOW_UP_KINDS = ("issue.text_settled",)
 WORKSPACE_SLUG = r"[a-z0-9-]+"
 
 # What the start prompt says about background work, by the adapter's `background_wakes`.
@@ -324,6 +333,11 @@ class Board:
                            for m in self.call("GET", "/api/members") or [] if isinstance(m, dict) and m.get("id")}
         return self._names
 
+    def people(self):
+        """The ids of the members who are people, read each time: someone may have joined."""
+        return {m["id"] for m in self.call("GET", "/api/members") or []
+                if isinstance(m, dict) and m.get("kind") == "human"}
+
     def feed(self, after):
         """Events of this agent's feed after ``after``; returns (events, next cursor)."""
         events, cursor = [], after
@@ -408,7 +422,7 @@ def resolve_issue(args, board, workspace, key, claim, titles, first):
     named = held if held != key else old
     name = next((n for n in (named, new, old) if n and (
         args.title_prefix + n in titles
-        or any((args.state_dir / n / f).is_file() for f in ("pending.json", RETRY_FILE)))), named or new)
+        or any((args.state_dir / n / f).is_file() for f in ("pending.json", RETRY_FILE, FAILED_FILE)))), named or new)
     session = claim["session"] if held else f"{args.claim_prefix}:{args.title_prefix}{new}"
     return Issue(workspace, key, name, session)
 
@@ -784,10 +798,12 @@ def spawn(args, issue, prompt):
     run_dir = args.state_dir / issue.name
     run_dir.mkdir(parents=True, exist_ok=True)
     save_prompt(run_dir, prompt)
+    seen = read_json(args.state_dir / FEED_CURSOR_FILE, None)
+    since = [] if seen is None else ["--feed-seen", str(seen)]
     with open(run_dir / "zk-auto.log", "ab") as out:
         child = subprocess.Popen(
             [sys.executable, os.path.abspath(__file__), *passthrough(args), "--session-name", issue.name,
-             "_run", issue.ref],
+             *since, "_run", issue.ref],
             stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     return child.pid
 
@@ -914,7 +930,7 @@ def collect_wakes(args, board, issues, claimed, titles, first, save):
     Returns ({ref: [digest lines]}, {ref: [mention entries]}).
 
     The first run only records the feed end: it never replays old events."""
-    cursor_file = args.state_dir / "feed.cursor"
+    cursor_file = args.state_dir / FEED_CURSOR_FILE
     cursor = read_json(cursor_file, None)
     pending = {ref: read_json(args.state_dir / issues[ref].name / "pending.json", []) for ref in claimed}
     others = stored_mention_lists(args, board, issues, claimed, first)
@@ -990,22 +1006,102 @@ def passthrough(args):
                         ("--prompt-file", args.prompt_file)):
         if value:
             out += [flag, value]
+    for status in args.status:
+        out += ["--status", status]
     return out
 
 
-def release_failed_claim(args, board, issue, why, log_path):
-    """A failed turn frees the claim this session held and says why; with no claim it only says why."""
+def record_failure(args, issue, why):
+    """Save the wait of ``issue`` after a failed turn and return it: 15, 30, 60, then every 120 min.
+    `after` is the feed position at the start of the turn: a change by a person since then ends the wait."""
+    path = args.state_dir / issue.name / FAILED_FILE
+    seen = args.feed_seen
+    if seen is None:
+        seen = read_json(args.state_dir / FEED_CURSOR_FILE, 0)
+    with open(args.state_dir / FAILED_LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        attempt = int((read_json(path, None) or {}).get("attempt") or 0) + 1
+        wait = {"workspace": issue.workspace, "attempt": attempt, "after": seen, "reason": why,
+                "until": time.time() + LIMIT_BACKOFF[min(attempt, len(LIMIT_BACKOFF)) - 1]}
+        write_json(path, wait)
+    return wait
+
+
+def end_failures(args, issue):
+    """A turn that ended well ends the series of failed ones."""
+    with open(args.state_dir / FAILED_LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        (args.state_dir / issue.name / FAILED_FILE).unlink(missing_ok=True)
+
+
+def changed_by_a_person(board, waits):
+    """The refs of ``waits`` ({ref: wait}) that a person changed since their `after`, and the feed end."""
+    events, end = board.feed(min(wait["after"] for wait in waits.values()))
+    acted = [(issue_ref(e.get("workspace"), e.get("issue_key")), e) for e in events
+             if e.get("kind") not in FOLLOW_UP_KINDS]
+    acted = [(ref, e.get("actor")) for ref, e in acted if ref in waits and e.get("seq", 0) > waits[ref]["after"]]
+    people = board.people() if acted else set()
+    return {ref for ref, actor in acted if actor in people}, end
+
+
+def settle_failed(args, board, first, live, dry, now):
+    """The issues that wait after a failed turn: {ref: wait}. A change by a person ends the wait and the
+    series, so the next failure is told again. An issue whose turn runs is left to that turn.
+    Changes nothing when ``dry``."""
+    waits = {}
+    for name, path in saved_files(args, FAILED_FILE):
+        wait = read_json(path, None)
+        slug, key = split_ref(name)
+        if isinstance(wait, dict):
+            waits[issue_ref(wait.get("workspace") or slug or first, key)] = (path, wait)
+    idle = {ref: wait for ref, (_, wait) in waits.items() if ref not in live}
+    changed, end = changed_by_a_person(board, idle) if idle else (set(), 0)
+    if idle and not dry:
+        with open(args.state_dir / FAILED_LOCK, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for ref, wait in idle.items():
+                path = waits[ref][0]
+                if read_json(path, None) != wait:  # a turn wrote it meanwhile
+                    continue
+                if ref in changed:
+                    path.unlink(missing_ok=True)
+                    log(f"{ref}: a person changed it since it failed; no more waiting")
+                elif end > wait["after"]:  # read once is enough
+                    write_json(path, {**wait, "after": end})
+    return {ref: wait for ref, (_, wait) in waits.items() if ref not in changed and wait["until"] > now}
+
+
+def next_try(args, board, info, wait):
+    """What the first comment of a series says about the next try; nothing when zk-auto would not start
+    the issue ``info`` as it is now."""
+    if info.get("status") not in args.status or info.get("paused_at") or info.get("assignee_id") != board.me()["id"]:
+        return ""
+    return (f"It tries again after {clock(wait['until'], time.time())}; a comment or a change on the issue "
+            "by a person tries at once. ")
+
+
+def release_failed_claim(args, board, issue, why, log_path, worked=False):
+    """A failed turn frees the claim this session held and says why; with no claim it only says why.
+    When the turn had the issue (now, or at its start: ``worked``), zk-auto waits before it starts it
+    again, and only the first failure of a series is told."""
     try:
-        claim = get_issue(board, issue).get("claim") or {}
-        if own_claim(args, issue.key, claim, board.me()["id"]) and not claim.get("stale"):
+        info = get_issue(board, issue)
+        claim = info.get("claim") or {}
+        mine = bool(own_claim(args, issue.key, claim, board.me()["id"]))
+        wait = record_failure(args, issue, why) if mine or worked else None  # on disk before the release
+        released = mine and not claim.get("stale")
+        if released:
             board.call("DELETE", issue_path(issue, "/claim"))
-            board.call("POST", issue_path(issue, "/comments"), {"body": (
-                f"zk-auto could not run the session `{title(args, issue)}` ({why}), so it released "
-                f"the claim. Log on the agent host: `{log_path}`.")})
+            body = (f"zk-auto could not run the session `{title(args, issue)}` ({why}), so it released "
+                    f"the claim. {next_try(args, board, info, wait)}Log on the agent host: `{log_path}`.")
         else:  # a turn that only answered a mention holds no claim: tell the person who asked
-            board.call("POST", issue_path(issue, "/comments"), {"body": (
-                f"zk-auto could not answer on the session `{title(args, issue)}` ({why}). "
-                f"Log on the agent host: `{log_path}`.")})
+            body = (f"zk-auto could not answer on the session `{title(args, issue)}` ({why}). "
+                    f"Log on the agent host: `{log_path}`.")
+        if wait:
+            log(f"{issue.ref}: failed (attempt {wait['attempt']}){', released the claim' if released else ''}; "
+                f"next try after {clock(wait['until'], time.time())}")
+        if not wait or wait["attempt"] == 1:
+            board.call("POST", issue_path(issue, "/comments"), {"body": body})
     except ApiError as e:
         log(f"{issue.ref}: cleanup failed: {e}")
 
@@ -1354,15 +1450,18 @@ def reset_time(record):
     return record.get("resets_at") if is_number(record.get("resets_at")) else None
 
 
-def finish_turn(args, board, issue, record):
-    """Act on how the turn ended: hold on a usage limit, free the issue on a failure."""
+def finish_turn(args, board, issue, record, worked):
+    """Act on how the turn ended: hold on a usage limit, free the issue on a failure.
+    ``worked``: it started with the claim on the issue."""
     run_dir = args.state_dir / issue.name
     outcome = record["outcome"]
     if outcome == USAGE_LIMIT:
         hold_for_limit(args, board, issue, reset_time(record), record.get("reason"), run_dir)
     elif outcome == FAILED:
         why = excerpt(record.get("reason") or "the harness gave no reason", 200)
-        release_failed_claim(args, board, issue, why, run_dir / HARNESS_LOG)
+        release_failed_claim(args, board, issue, why, run_dir / HARNESS_LOG, worked)
+    else:
+        end_failures(args, issue)
     return 0 if outcome in (ENDED, ASKING) else 1
 
 
@@ -1371,7 +1470,7 @@ def run_replacement(args, board, harness, issue, limited):
     ``limited``. The turn is saved (retry.json) until the new session is there, so that whatever stops
     this run, a later pass runs it."""
     run_dir = args.state_dir / issue.name
-    save_turn(args, board, issue, run_dir)
+    claimed = save_turn(args, board, issue, run_dir)
     try:
         prompt = replacement_prompt(args, board, issue, (run_dir / "prompt.md").read_text(), limited)
         request = turn_request(args, board, issue, None, prompt, default_model=True)
@@ -1395,7 +1494,7 @@ def run_replacement(args, board, harness, issue, limited):
     log(f"{issue.ref}: new session on {harness.name}")
     record = run_turn(args, board, harness, issue, request, started)
     (run_dir / RETRY_FILE).unlink(missing_ok=True)
-    return finish_turn(args, board, issue, record)
+    return finish_turn(args, board, issue, record, claimed)
 
 
 def fall_back(args, board, harness, issue, limited, record, worked):
@@ -1455,13 +1554,13 @@ def run_one(args, board, harness):
         else:
             (run_dir / ROUTE_FILE).unlink(missing_ok=True)
     log(f"{issue.ref}: {'resuming session ' + resume.id if resume else 'new session'} on {harness.name}")
-    began, worked = time.time(), bool(routed) and holds_claim_now(args, board, issue)
+    began, worked = time.time(), holds_claim_now(args, board, issue)
     record = run_turn(args, board, harness, issue, request)
     if routed and record["outcome"] == USAGE_LIMIT:
         return fall_back(args, board, harness, issue, routed, record, worked)
     if routed and record["outcome"] in (ENDED, ASKING):
         clear_fallback(args, routed, began)
-    return finish_turn(args, board, issue, record)
+    return finish_turn(args, board, issue, record, worked)
 
 
 def link_claim(args, board, issue, sid, url):
@@ -1537,7 +1636,9 @@ def one_pass(args, board, harness, dry=False):
     limit = read_limit(args)
     hold = bool(limit and limit["until"] > now)     # the usage limit: nothing starts, wakes or answers
     retries, dropped = settle_retries(args, board, issues, first, dry, now)
-    waiting = [ref for ref in waiting if ref not in retries]  # its saved turn runs first
+    # Read after the feed: what a person did since frees the issue in this pass.
+    failed = settle_failed(args, board, first, live, dry, now)
+    waiting = [ref for ref in waiting if ref not in retries and ref not in failed]  # a saved turn runs first
     waiting.sort(key=asking)  # one that cannot start leaves its slot to the next
     free = 0 if hold else max(0, args.max_running - len(busy))
     # A saved turn that held a claim takes a slot like a wake; one that only answers a mention takes none.
@@ -1601,6 +1702,11 @@ def one_pass(args, board, harness, dry=False):
             if ref in pending:
                 state += f", {len(pending[ref])} event(s) pending"
             print(f"  {state:<40} {ref}  {i['status']:<12} {i['title'][:60]}")
+        held_back = [ref for ref in queue if ref in failed and ref not in retries]
+        for ref in held_back:
+            i, verdict = queue[ref], f"held: failed, next try after {clock(failed[ref]['until'], now)}"
+            print(f"  {verdict:<40} {ref}  {i['status']:<12} {i['title'][:60]}")
+            print(f"  {'':<40} last failure: {failed[ref].get('reason')}")
         for n, ref in enumerate(waiting):
             i, key = queue[ref], issues[ref].key
             place = (issues[ref].workspace, project_key(key))
@@ -1633,7 +1739,7 @@ def one_pass(args, board, harness, dry=False):
             if instead(ref):
                 print(f"    {instead(ref)}")
         archive_done(args, board, harness, sessions, live, dry=True)
-        if not claimed and not waiting and not mentions and not retries:
+        if not claimed and not waiting and not held_back and not mentions and not retries:
             print("  nothing waits for this agent")
         return
     for ref in again:
@@ -1941,6 +2047,7 @@ def parse(argv):
     for name in ("watch", "once", "status", "install", "uninstall"):
         common(sub.add_parser(name), argparse.SUPPRESS)
     p.add_argument("--session-name", default=None, help=argparse.SUPPRESS)  # of `_run`: its Issue.name
+    p.add_argument("--feed-seen", type=int, default=None, help=argparse.SUPPRESS)  # of `_run`: the feed at its start
     run = sub.add_parser("_run")  # internal: the detached child of one start
     run.add_argument("ref")
     args = p.parse_args(argv)

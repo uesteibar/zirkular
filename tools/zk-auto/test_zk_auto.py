@@ -40,6 +40,7 @@ TOKEN = "zkt_test_secret_token"
 ME = "m_agent"
 HUMAN = "u_human"
 OTHER = "u_other"
+AGENT = "m_other_agent"  # an agent that is not the one under test
 FIRST = "zirkular"  # the workspace of a ref that names none
 # A detached _run starts python and calls the fake hermes several times; under load that took over
 # 15 s. The wait ends as soon as the condition holds, so a long limit costs nothing when it is quick.
@@ -154,6 +155,9 @@ elif argv[:1] == ["chat"]:
     else:
         pin = con.execute("SELECT model FROM pins WHERE id = ?", (resumed,)).fetchone()
         model = pin[0] if pin else None
+    go, deadline = os.environ.get("FAKE_HERMES_CHAT_GO"), time.time() + 60
+    while go and not os.path.exists(go) and time.time() < deadline:  # the turn stays open until the test says so
+        time.sleep(0.05)
     if (model or "default") in os.environ.get("FAKE_HERMES_LIMITED", "").split():
         print(os.environ["FAKE_HERMES_LIMIT_RESULT"])
         sys.exit(1)
@@ -234,6 +238,7 @@ class FakeBoard:
         self.events = []
         self.requests = []
         self.claim_conflicts = set()
+        self.on_claim = self.on_release = None  # called with the issue, before the answer
         self.token = TOKEN
         board = self
 
@@ -283,7 +288,7 @@ class FakeBoard:
         slug, key = split_ref(ref)
         number = int(key.rsplit("-", 1)[1])
         self.issues[stored(ref)] = {"key": key, "workspace": slug, "number": number, "title": title or f"Issue {key}",
-                                    "status": status, "rank": rank or f"a{number:03}", "paused_at": None,
+                                    "status": status, "rank": rank or f"a{number:03}", "paused_at": None, "assignee_id": ME,
                                     "claim": claim, **more}
 
     def add_event(self, ref, kind, actor=HUMAN, **payload):
@@ -312,7 +317,10 @@ class FakeBoard:
             return 200, [{"workspace": FIRST, **p} for p in self.projects
                          if slug in (None, p.get("workspace", FIRST))]
         if path == "/api/members":
-            return 200, [{"id": HUMAN, "name": "Alex", "short": "Alex"}, {"id": OTHER, "name": "Sam", "short": "Sam"}]
+            return 200, [{"id": HUMAN, "name": "Alex", "short": "Alex", "kind": "human"},
+                         {"id": OTHER, "name": "Sam", "short": "Sam", "kind": "human"},
+                         {"id": ME, "name": "Agent", "short": "Agent", "kind": "agent"},
+                         {"id": AGENT, "name": "Forge", "short": "Forge", "kind": "agent"}]
         if path == "/api/issues" and method == "GET":
             if "project" in q and slug is None and several:
                 return self.which_workspace()
@@ -341,8 +349,12 @@ class FakeBoard:
                 url = body.get("url") or (held or {}).get("url")
                 issue["claim"] = {"member": ME, "session": body["session"], "label": body["label"], "url": url,
                                   "stale": False, "expires_at": int((time.time() + body["ttl_secs"]) * 1000)}
+                if self.on_claim:
+                    self.on_claim(issue)
                 return 200, {"issue": issue}
             if path.endswith("/claim") and method == "DELETE":
+                if self.on_release:
+                    self.on_release(issue)
                 issue["claim"] = None
                 return 200, {"issue": issue}
             if path.endswith("/comments") and method == "POST":
@@ -798,6 +810,19 @@ class WorkspaceTests(ZkAutoCase):
         self.assertTrue(wait_for(lambda: self.board.calls("POST", "/comments")))
         self.assertEqual([r["workspace"] for r in self.board.calls("DELETE", "/claim")], [FIRST])
 
+    def test_a_failure_series_stays_with_a_folder_from_before_workspaces(self):
+        self.board.add_issue("T-1", claim=self.claim("T-1"))
+        self.baseline()
+        self.board.add_event("T-1", "comment.created", body="carry on")
+        self.once(env={"FAKE_HERMES_CHAT_EXIT": "1"})
+        failed = self.state_dir / "T-1" / "failed.json"
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned)) and failed.exists()))
+        failed.write_text(json.dumps({**json.loads(failed.read_text()), "until": time.time() - 1}))
+        self.once(env={"FAKE_HERMES_CHAT_EXIT": "1"})
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned))))
+        self.assertEqual(json.loads(failed.read_text())["attempt"], 2)
+        self.assertEqual(len(self.board.calls("POST", "/comments")), 1)
+
     def test_a_new_start_of_an_issue_with_an_old_session_resumes_it_and_claims_the_new_way(self):
         self.seed_session("sess-old", "T-1")
         self.board.add_issue("T-1")
@@ -1110,6 +1135,13 @@ class MentionTests(ZkAutoCase):
             self.assertIn(text, body)
         self.assertEqual(self.board.calls("DELETE", "/claim"), [])
         self.assertEqual(self.board.calls("POST", "/claim"), [])
+
+    def test_a_mention_turn_that_fails_holds_back_no_start(self):
+        self.mention()
+        run = self.once(env={"FAKE_HERMES_CHAT_EXIT": "3"})
+        self.assertTrue(wait_for(lambda: all(map(ended, run.pids))))
+        self.assertEqual(len(self.once().pids), 0)
+        self.assertEqual(list(self.state_dir.rglob("failed.json")), [])
 
     def test_the_next_mention_resumes_the_session_of_that_issue(self):
         self.mention()
@@ -1614,6 +1646,191 @@ class UsageLimitTests(ZkAutoCase):
                 waits.append((limit["until"] - now) / 60)
                 now = limit["until"] + 1  # the wait ended and the retry hit again
         self.assertEqual(waits, [15, 30, 60, 120, 120])
+
+
+CLOCK = r"(?:\d{4}-\d\d-\d\d )?\d\d:\d\d"  # the date too once it is not today
+FAIL = {"FAKE_HERMES_CHAT_EXIT": "3"}
+PROMISE = (rf"It tries again after {CLOCK}; "
+           r"a comment or a change on the issue by a person tries at once\.")
+
+
+class FailedStartTests(ZkAutoCase):
+    """A turn that failed frees its issue, and zk-auto waits before it starts it again. Time is not slept:
+    a test ends a wait by moving `until` in failed.json into the past."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_project("zirkular", "Zirkular", [self.folder])
+
+    def settle(self, run):
+        for pid in run.pids:
+            self.assertTrue(wait_for(lambda: run_ended(pid)), f"run {pid} did not end")
+        return run
+
+    def turn(self, *extra, env=FAIL):
+        """A pass, and the end of the turns it started: they fail unless ``env`` says otherwise."""
+        return self.settle(self.once(*extra, env=env))
+
+    def fail_first(self, key="ZIR-1", *extra, **issue):
+        self.board.add_issue(key, **issue)
+        run = self.turn(*extra)
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        return run
+
+    def failed_file(self, key="ZIR-1"):
+        return self.state_dir / named(key) / "failed.json"
+
+    def failed(self, key="ZIR-1"):
+        return json.loads(self.failed_file(key).read_text())
+
+    def end_wait(self, key="ZIR-1"):
+        self.failed_file(key).write_text(json.dumps({**self.failed(key), "until": time.time() - 1}))
+
+    def comments(self, key="ZIR-1"):
+        return [c["body"]["body"] for c in self.board.calls("POST", f"/{key}/comments")]
+
+    def claims(self, key="ZIR-1"):
+        return [c for c in self.first_claims() if c["path"] == f"/api/issues/{key}/claim"]
+
+    def test_a_failed_issue_is_not_started_again_while_it_waits(self):
+        self.fail_first()
+        for _ in range(3):
+            self.assertEqual(self.turn().pids, [])
+        self.assertEqual((len(self.claims()), len(self.chats()), len(self.comments())), (1, 1, 1))
+        self.assertIsNone(self.board.issues["ZIR-1"]["claim"])
+
+    def test_a_held_issue_takes_no_slot_and_others_start(self):
+        self.fail_first()
+        self.board.add_issue("ZIR-2")
+        run = self.turn("--max-running", "1", env=None)
+        self.assertEqual(len(run.pids), 1, run.stdout)
+        self.assertEqual((len(self.claims("ZIR-1")), len(self.claims("ZIR-2"))), (1, 1))
+        self.assertNotIn("waiting for a free slot", run.stdout)
+
+    def test_the_wait_grows_and_only_the_first_failure_of_the_series_comments(self):
+        self.board.add_issue("ZIR-1")
+        for attempt, minutes in enumerate((15, 30, 60, 120, 120), 1):
+            with self.subTest(attempt=attempt):
+                if attempt > 1:
+                    self.end_wait()
+                before = time.time()
+                self.assertEqual(len(self.turn().pids), 1)
+                self.assertEqual(self.failed()["attempt"], attempt)
+                self.assertAlmostEqual(self.failed()["until"], before + minutes * 60, delta=60)
+                self.assertIsNone(self.board.issues["ZIR-1"]["claim"])
+                self.assertEqual(len(self.comments()), 1)
+        log = (self.state_dir / named("ZIR-1") / "zk-auto.log").read_text()
+        self.assertRegex(log, rf"attempt 5.*released the claim.*next try after {CLOCK}")
+
+    def test_the_wait_is_on_disk_before_the_claim_is_released(self):
+        on_disk = []
+        self.board.on_release = lambda issue: on_disk.append(self.failed_file().exists())
+        self.fail_first()
+        self.assertEqual(on_disk, [True])
+
+    def test_the_first_comment_says_when_the_next_try_is(self):
+        self.fail_first()
+        self.assertRegex(self.comments()[0], PROMISE)
+
+    def test_no_next_try_is_promised_for_an_issue_that_zk_auto_would_not_start(self):
+        ways = {"ZIR-1": {"status": "in_progress"}, "ZIR-2": {"paused_at": 1}, "ZIR-3": {"assignee_id": HUMAN}}
+        for key, change in ways.items():
+            with self.subTest(change=change):
+                self.board.on_claim = lambda issue: issue.update(change)  # the turn did it before it failed
+                self.fail_first(key)
+                self.assertNotIn("tries", self.comments(key)[0])
+                self.assertIn("released the claim", self.comments(key)[0])
+
+    def test_a_next_try_is_promised_for_a_status_given_with_the_option(self):
+        self.fail_first("ZIR-1", "--status", "in_progress", status="in_progress")
+        self.assertRegex(self.comments()[0], PROMISE)
+
+    def test_a_persons_change_tries_again_on_the_next_pass_and_starts_a_new_series(self):
+        changes = {"a comment": ("comment.created", {"body": "Try now"}),
+                   "a status move": ("issue.updated", {"status": {"from": "backlog", "to": "todo"}}),
+                   "an edit": ("issue.updated", {"labels": {"from": [], "to": ["tool"]}}),
+                   "an answer": ("request.answered", {"id": "r_1"}),
+                   "a resume": ("issue.resumed", {})}
+        for n, (what, (kind, payload)) in enumerate(changes.items(), 1):
+            key = f"ZIR-{n}"
+            with self.subTest(what):
+                self.fail_first(key)
+                self.end_wait(key)
+                self.turn()  # the second failure of the series, in silence
+                self.assertEqual((self.failed(key)["attempt"], len(self.comments(key))), (2, 1))
+                self.board.add_event(key, kind, **payload)
+                run = self.turn()
+                self.assertEqual(len(run.pids), 1, run.stdout)
+                self.assertEqual((self.failed(key)["attempt"], len(self.comments(key))), (1, 2))
+                self.assertEqual(self.turn().pids, [])  # the change bought one try
+
+    def test_agents_and_the_server_following_up_an_edit_do_not_try_again(self):
+        self.fail_first()
+        self.board.add_event("ZIR-1", "comment.created", actor=AGENT, body="I saw it fail")
+        self.board.add_event("ZIR-1", "issue.updated", actor=AGENT, status={"from": "todo", "to": "todo"})
+        self.board.add_event("ZIR-1", "comment.created", actor=ME, body="mine")
+        self.board.add_event("ZIR-1", "issue.text_settled", field="description", mentions=[], owners=[ME])
+        for _ in range(2):
+            self.assertEqual(self.turn().pids, [])
+        self.assertEqual(len(self.chats()), 1)
+
+    def while_a_turn_runs(self, chats):
+        """Start the turn that fails and is number ``chats``; a person comments, and a pass reads that,
+        before it ends."""
+        go = self.root / f"go-{chats}"
+        running = self.once(env={**FAIL, "FAKE_HERMES_CHAT_GO": str(go)})
+        self.assertEqual(len(running.pids), 1, running.stdout)
+        self.wait_chats(chats)
+        self.board.add_event("ZIR-1", "comment.created", body="Try the other folder")
+        self.assertEqual(self.once().pids, [])
+        go.touch()
+        self.settle(running)
+
+    def test_a_change_during_the_failing_turn_buys_one_try(self):
+        self.board.add_issue("ZIR-1")
+        self.while_a_turn_runs(1)
+        self.assertEqual(len(self.turn().pids), 1)
+        self.assertEqual(len(self.comments()), 2)  # after a person's change: a new series
+        for _ in range(2):
+            self.assertEqual(self.turn().pids, [])
+        self.assertEqual(len(self.chats()), 2)
+
+    def test_a_change_during_a_later_turn_of_a_series_does_not_end_the_series_under_it(self):
+        self.fail_first()
+        self.end_wait()
+        self.while_a_turn_runs(2)
+        self.assertEqual((self.failed()["attempt"], len(self.comments())), (2, 1))
+        self.assertEqual(len(self.turn().pids), 1)
+        self.assertEqual((self.failed()["attempt"], len(self.comments())), (1, 2))
+        self.assertEqual(self.turn().pids, [])
+
+    def test_a_turn_that_ends_ends_the_series(self):
+        self.fail_first()
+        self.end_wait()
+        self.assertEqual(len(self.turn(env=None).pids), 1)
+        self.assertFalse(self.failed_file().exists())
+        self.board.issues["ZIR-1"]["claim"] = None
+        self.turn()
+        self.assertEqual((self.failed()["attempt"], len(self.comments())), (1, 2))
+
+    def test_a_usage_limit_is_not_a_failure_of_the_series(self):
+        self.fail_first()
+        self.end_wait()
+        before = self.failed()
+        self.turn(env=limit_env())
+        self.assertEqual((self.failed()["attempt"], self.failed()["until"]), (1, before["until"]))
+
+    def test_status_shows_a_held_issue_with_its_next_try_and_reason(self):
+        self.fail_first()
+        status = self.zk("status", "--profile", PROFILE).stdout
+        self.assertRegex(status, rf"held: failed, next try after {CLOCK} +{named('ZIR-1')}")
+        self.assertRegex(status, r"last failure: .*exit 3")
+        self.assertNotIn("would start", status)
+        self.assertNotIn("nothing waits", status)
+        self.board.add_event("ZIR-1", "comment.created", body="Try now")
+        kept = self.failed()
+        self.assertRegex(self.zk("status", "--profile", PROFILE).stdout, rf"would start +{named('ZIR-1')}")
+        self.assertEqual(self.failed(), kept)  # status changes nothing
 
 
 def limited(*models, reset="Limit resets at 19:10 (in 1h 01m).\n\n"):
@@ -2292,6 +2509,35 @@ class AdapterCase(ZkAutoCase):
 
 class AdapterContractTests(AdapterCase):
     """What an adapter is asked, and what zk-auto does with each answer."""
+
+    def test_a_session_that_cannot_be_prepared_holds_the_issue(self):
+        self.adapter("""
+def sessions(call):
+    if "titles" in call:
+        sys.exit("the session store is locked")
+    return {"sessions": []}
+""")
+        self.board.add_issue("ZIR-1")
+        self.once()
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned)) and self.comments("ZIR-1")))
+        self.assertIn("cannot prepare it", self.comments("ZIR-1")[0])
+        self.assertIsNone(self.board.issues["ZIR-1"]["claim"])
+        self.assertEqual(self.once().pids, [])
+
+    def test_a_turn_that_asks_ends_the_series_of_failures(self):
+        self.adapter("""
+def turn(call, sid):
+    return {"outcome": "failed" if "FIRST" not in [s["title"] for s in load()] else "asking"}
+""")
+        self.board.add_issue("ZIR-1")
+        self.once()
+        failed = self.state_dir / named("ZIR-1") / "failed.json"
+        self.assertTrue(wait_for(lambda: all(map(ended, self.spawned)) and failed.exists()))
+        failed.write_text(json.dumps({**json.loads(failed.read_text()), "until": time.time() - 1}))
+        self.toy_session("FIRST")
+        self.once()
+        self.turn_over(named("ZIR-1"), 2)
+        self.assertFalse(failed.exists())
 
     def test_a_start_a_wake_and_a_done_issue_go_through_the_verbs(self):
         del self.env["ZK_AUTO_HARNESS_CMD"]
