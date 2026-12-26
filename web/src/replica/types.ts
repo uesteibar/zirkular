@@ -16,6 +16,8 @@ export type Member = {
   avatar_image?: string | null
   email: string | null
   role: string | null
+  /** Agents only: the member who made its connect code. Absent when nobody knows. */
+  connected_by?: string | null
   created_at: number
   revoked_at: number | null
 }
