@@ -361,6 +361,27 @@ def wait_for(condition, timeout=SESSION_PROMPT_WAIT):
     return False
 
 
+def complete_records(path):
+    """The records of a JSON-lines log that another process appends to. A line with no newline yet is
+    still being written: a later read gets it."""
+    return [json.loads(line) for line in path.read_bytes().split(b"\n")[:-1]] if path.exists() else []
+
+
+class CompleteRecordsTests(unittest.TestCase):
+    def test_a_line_that_is_still_being_written_waits_for_its_newline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "fake.log"
+            self.assertEqual(complete_records(log), [])
+            log.write_text('{"n": 1}\n{"n": "tw')
+            self.assertEqual(complete_records(log), [{"n": 1}])
+            with log.open("a") as f:
+                f.write('o"}')  # whole JSON, but the line has not ended
+            self.assertEqual(complete_records(log), [{"n": 1}])
+            with log.open("a") as f:
+                f.write("\n")
+            self.assertEqual(complete_records(log), [{"n": 1}, {"n": "two"}])
+
+
 def ended(pid):
     """Whether process ``pid`` is over: gone, or a zombie that nothing reaped yet."""
     try:
@@ -416,8 +437,7 @@ class ZkAutoCase(unittest.TestCase):
         return run
 
     def hermes_calls(self):
-        path = self.root / "argv.log"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return complete_records(self.root / "argv.log")
 
     def chats(self):
         return [c for c in self.hermes_calls() if c.get("kind") == "chat"]
@@ -1928,8 +1948,7 @@ class InstallTests(ZkAutoCase):
                 sys._base_executable = saved[1]
 
     def systemctl_calls(self):
-        path = self.root / "systemctl.log"
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return complete_records(self.root / "systemctl.log")
 
     def test_install_writes_the_template_unit_and_enables_the_instance(self):
         run = self.zk("install", "--profile", PROFILE)
@@ -2242,9 +2261,7 @@ class AdapterCase(ZkAutoCase):
         self.cmd.chmod(0o755)
 
     def calls(self, verb):
-        path = self.store.with_name("toy-calls.jsonl")
-        calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-        return [c for c in calls if c["verb"] == verb]
+        return [c for c in complete_records(self.store.with_name("toy-calls.jsonl")) if c["verb"] == verb]
 
     def toy_session(self, title, **more):
         rows = json.loads(self.store.read_text()) if self.store.exists() else []

@@ -327,6 +327,27 @@ def wait_until(predicate, timeout=WAKE_WAIT):
     return predicate()
 
 
+def complete_records(path):
+    """The records of a JSON-lines log that another process appends to. A line with no newline yet is
+    still being written: a later read gets it."""
+    return [json.loads(line) for line in path.read_bytes().split(b"\n")[:-1]] if path.exists() else []
+
+
+class CompleteRecordsTests(unittest.TestCase):
+    def test_a_line_that_is_still_being_written_waits_for_its_newline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "fake.log"
+            self.assertEqual(complete_records(log), [])
+            log.write_text('{"n": 1}\n{"n": "tw')
+            self.assertEqual(complete_records(log), [{"n": 1}])
+            with log.open("a") as f:
+                f.write('o"}')  # whole JSON, but the line has not ended
+            self.assertEqual(complete_records(log), [{"n": 1}])
+            with log.open("a") as f:
+                f.write("\n")
+            self.assertEqual(complete_records(log), [{"n": 1}, {"n": "two"}])
+
+
 def zk_wait_module():
     """The zk-wait script as a module, for tests that call its functions in-process."""
     loader = SourceFileLoader("zk_wait_under_test", str(ZK_WAIT))
@@ -1076,9 +1097,7 @@ class DeliveryCase(ZkWaitCase):
         proc.communicate()
 
     def attempts(self):
-        if not self.log.exists():
-            return []
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        return complete_records(self.log)
 
     def delivered(self, count):
         """The first ``count`` digests that arrived."""
