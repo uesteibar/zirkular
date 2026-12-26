@@ -25,10 +25,11 @@ On Hermes and Claude Code, the end of a background command wakes the chat. Run z
 
 On the other harnesses, zk-wait sends each digest into the session and keeps watching. Start it once. It ends when
 the session holds no claim any more, or at `--timeout`. If a delivery fails, zk-wait says why on stderr and tries
-again: no event is lost. `--session` is the claim session, and `--to` is the id of the session that gets the digest:
+again: no event is lost. `--session` is the value you gave `claim_issue`, for example `codex:$ID`. `--to` is the id of
+the session that gets the digest:
 
 ```
-zk-wait --session NAME:$ID --harness NAME --to "$ID"
+zk-wait --session "$CLAIM" --harness NAME --to "$ID"
 ```
 
 - Codex (tested with 0.174.0): `--harness codex`, the id is `$CODEX_THREAD_ID`. The sandbox of Codex has no network:
