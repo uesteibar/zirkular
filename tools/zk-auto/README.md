@@ -28,7 +28,7 @@ They run one session at a time, because the sessions of a project share its fold
 
 ### Hermes
 
-- Built in, and the default. CI tests it against a fake `hermes`.
+- Built in, and the default. Tested with Hermes Agent 1.0.5. CI tests it against a fake `hermes`.
 - `NAME` is a Hermes profile. Its `.env` has the two variables. It needs no `harness.json`.
 - [More about it](#the-hermes-adapter).
 
