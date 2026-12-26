@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Workspace, WorkspaceWaiting } from '../api'
+import type { Member, Workspace, WorkspaceWaiting } from '../api'
 import { closeMenu, filterItems, useMenu } from '../ui/menu'
+import { applyEvents } from '../replica/reducer'
+import { useReplica } from '../replica/store'
+import { EMPTY_REPLICA, type LogEvent } from '../replica/types'
+import { useSession } from '../session'
+import { useUi } from '../ui/state'
 import { useAppWindow } from './appWindow'
 import { MoreTab, openMore } from './MoreTab'
 import { useWaiting } from './waiting'
@@ -14,11 +19,28 @@ const home = workspace('w1', 'home')
 const lab = workspace('w2', 'lab')
 const anchor = { getBoundingClientRect: () => ({}) } as Element
 
+/** A new person, caught up: all three steps are open. */
+const me: LogEvent = { seq: 1, at: 1000, actor: 'u1', kind: 'member.joined', issue_key: null, payload: { id: 'u1', name: 'Ane', short: 'Ane', kind: 'human' } }
+const fresh = () => {
+  const base = applyEvents(EMPTY_REPLICA, [me])
+  return { base, view: base, caughtUp: true }
+}
+const newPerson = () => {
+  useSession.setState({ member: { id: 'u1' } as Member })
+  useReplica.setState(fresh())
+  // A static render reads the initial states.
+  Object.assign(useSession.getInitialState(), useSession.getState())
+  Object.assign(useReplica.getInitialState(), fresh())
+}
+
 afterEach(() => {
   closeMenu()
   useMenu.setState({ lastClosed: null })
   useWaiting.setState({ rows: [] })
   useAppWindow.setState({ os: null })
+  useReplica.setState({ base: EMPTY_REPLICA, view: EMPTY_REPLICA, caughtUp: false })
+  Object.assign(useReplica.getInitialState(), { base: EMPTY_REPLICA, view: EMPTY_REPLICA, caughtUp: false })
+  localStorage.clear()
   vi.unstubAllGlobals()
 })
 
@@ -37,6 +59,16 @@ describe('the More tab of a phone', () => {
 
   it('has none for what is new in the workspace on screen', () => {
     expect(tab([row('home', 3), row('lab', 0)])).toEqual({ dot: false, name: 'More' })
+  })
+
+  it('has a dot while a step of Get started is open, and says so', () => {
+    newPerson()
+    expect(tab([])).toEqual({ dot: true, name: 'More, Get started' })
+  })
+
+  it('has one dot for both, and its name says both', () => {
+    newPerson()
+    expect(tab([row('lab', 3)])).toEqual({ dot: true, name: 'More, Get started, new in another workspace' })
   })
 })
 
@@ -79,6 +111,14 @@ describe('the menu of the More tab', () => {
     const menu = useMenu.getState().menu!
     void menu.onPick(menu.items.at(-1)!.id)
     expect(invoke.mock.calls).toEqual([['change_server']])
+  })
+
+  it('opens with the steps of Get started while there is one to do', () => {
+    newPerson()
+    expect(rows([home])).toEqual(['Connect an agent', 'Create a shared project', 'Give it an issue', 'Hide these steps', '—', 'home settings', 'Create a workspace', '—', 'Members', 'Profile'])
+    const menu = useMenu.getState().menu!
+    menu.onPick(menu.items[0].id)
+    expect(useUi.getState().connect).toBe(true)
   })
 
   it('has no list of workspaces when I am in one', () => {
