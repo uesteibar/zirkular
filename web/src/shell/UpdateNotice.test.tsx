@@ -78,11 +78,12 @@ describe('the line about a newer release', () => {
     expect(writeText).toHaveBeenCalledWith(COMPOSE)
   })
 
-  it('closes on Escape', async () => {
+  it('closes on Escape and gives the focus back to the line', async () => {
     await load(async () => notice())
     await click(line()!)
     await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(card()).toBeNull()
+    expect(document.activeElement).toBe(line())
   })
 
   it('stays hidden for that version on this device, and shows the next one', async () => {
