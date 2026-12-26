@@ -2,23 +2,45 @@ name: CI
 
 # Android, the desktop app, the push relay and the public site have their own workflows (android.yml,
 # desktop.yml, relay.yml, site.yml); nothing here checks android/, desktop/, relay/ or site/.
-# `just ship` runs no tests: it wants the `verify` job green on the commit it ships. deploy/ci-gate.sh
-# knows the `paths-ignore` below, so keep the two alike.
+# `just ship` runs no tests: it wants this workflow green on the commit it ships, or on the head of
+# the merged PR that has the same tree. deploy/ci-gate.sh knows the `paths-ignore` below, so keep the
+# two alike. A pull request runs once, for `pull_request`; a push runs for `main` only.
 on:
   push:
+    branches: [main]
     paths-ignore: ["android/**", "desktop/**", "relay/**", "site/**"]
   pull_request:
     paths-ignore: ["android/**", "desktop/**", "relay/**", "site/**"]
 
 jobs:
+  # Each job runs some parts of deploy/verify.sh, which lists them all and fails while one is left out
+  # here. Jobs that build the same thing share a Rust cache (`cache`).
   verify:
+    name: verify (${{ matrix.parts }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - parts: lint
+            cache: lint
+          - parts: test
+            cache: test
+          - parts: laws-1
+            cache: test
+          - parts: laws-2
+            cache: test
+          - parts: web zk-wait zk-auto pre-reset preview backup rollback ship verify
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - if: matrix.cache
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - if: matrix.cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.cache }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -27,6 +49,6 @@ jobs:
       - uses: extractions/setup-just@v2
       - run: npm ci
         working-directory: web
-      - run: just verify
+      - run: deploy/verify.sh ${{ matrix.parts }}
         env:
           PROPTEST_CASES: 256
