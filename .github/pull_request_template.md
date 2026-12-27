@@ -14,4 +14,7 @@ How to capture and attach: .claude/skills/open-pr/SKILL.md
 
 ## Checks
 
-<!-- What you ran or tried, and what you did not. -->
+<!--
+What you ran or tried, and what you did not.
+Did code change? Paste the first line of `just complexity` here (.claude/skills/boyscout/SKILL.md).
+-->

@@ -44,7 +44,11 @@ the same parts: [tools/scratch/README.md](../../../tools/scratch/README.md).
 
 Look at every file before you attach it: it shows the change, and nothing private.
 
-## 3. Write the body
+## 3. Leave the code simpler
+
+Did code change? Follow [boyscout](../boyscout/SKILL.md) first. A PR does not go out with a failure.
+
+## 4. Write the body
 
 Start from `.github/pull_request_template.md`; `gh pr create --body` and `--body-file` do not add it for
 you. Save it as `target/pr/body.md`, keep its headings, and replace every `<!-- comment -->` with your text.
@@ -58,7 +62,7 @@ Point at the captures by file name:
 | ![Daily, titles cut](./daily-before.png) | ![Daily, full titles](./daily-after.png) |
 ```
 
-## 4. Open it
+## 5. Open it
 
 ```sh
 gh pr create --title "..." --body-file target/pr/body.md \
