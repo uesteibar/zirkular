@@ -42,6 +42,7 @@ import com.uesteibar.zirkular.ui.components.ZkChip
 import com.uesteibar.zirkular.ui.components.ZkChipLook
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.daily.newIssueDueChipLabel
+import com.uesteibar.zirkular.ui.daily.newIssueWordsDueLabel
 import com.uesteibar.zirkular.ui.icons.ZkIcon
 import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.theme.Zk
@@ -79,13 +80,13 @@ internal fun DueChips(due: DueNow, today: LocalDate, onOpen: () -> Unit, onAccep
         if (due.due != null || offer == null) {
             ZkChip(
                 onOpen,
-                label = due.due?.let { newIssueDueChipLabel(it, today) } ?: NO_DUE,
+                label = due.due?.let { if (set != null) newIssueWordsDueLabel(it, today) else newIssueDueChipLabel(it, today) } ?: NO_DUE,
                 icon = ZkIcons.Calendar,
                 placeholder = due.due == null,
                 look = if (set != null) ZkChipLook.Due else ZkChipLook.Filled,
             )
         }
-        if (offer != null) DueOffer(newIssueDueChipLabel(Due(offer.day, offer.time), today) + "?", onAccept, onRefuse)
+        if (offer != null) DueOffer(newIssueWordsDueLabel(Due(offer.day, offer.time), today) + "?", onAccept, onRefuse)
     }
 }
 

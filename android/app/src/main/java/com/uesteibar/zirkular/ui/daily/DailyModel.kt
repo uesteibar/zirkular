@@ -24,6 +24,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 private val LONG_DAY_FMT = DateTimeFormatter.ofPattern("EEE d MMM", Locale.US)
+private val WEEKDAY_FMT = DateTimeFormatter.ofPattern("EEE", Locale.US)
 private val SHORT_DAY_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.US)
 private val MONTH_YEAR_FMT = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US)
 private val OPEN_STATUS_ORDER: List<String> = LIST_ORDER.filterNot(::isClosed)
@@ -141,6 +142,13 @@ fun dailyHeaderSubtitle(day: LocalDate, today: LocalDate): String? = when {
 /** Chip label for New Issue sheet ("Due Today", "Due Tomorrow, 15:00", "Due Dec 23", "Due Dec 23, 15:00"). */
 fun newIssueDueChipLabel(due: Due, today: LocalDate): String =
     listOfNotNull("Due ${nearDayLabel(due.day, today)}", due.time).joinToString(", ")
+
+/** The same for a date read from words: with its weekday ("Due Fri, Jan 1, 2027"), so that a wrong reading shows. */
+fun newIssueWordsDueLabel(due: Due, today: LocalDate): String {
+    val day = runCatching { LocalDate.parse(due.day) }.getOrNull()?.takeIf { relativeDayLabel(it, today) == null }
+        ?: return newIssueDueChipLabel(due, today)
+    return "Due ${day.format(WEEKDAY_FMT)}, ${dueLabel(due, today)}"
+}
 
 /** A day by its name when it has one ("Yesterday"), else its date ("Dec 19"). */
 private fun nearDayLabel(day: String, today: LocalDate): String =

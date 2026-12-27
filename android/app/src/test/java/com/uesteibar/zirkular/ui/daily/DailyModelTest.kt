@@ -341,6 +341,9 @@ class DailyModelTest {
         assertEquals("Due Tomorrow, 09:00", newIssueDueChipLabel(Due("2026-12-22", "09:00"), today))
         assertEquals("Due Dec 24, 15:00", newIssueDueChipLabel(Due("2026-12-24", "15:00"), today))
         assertEquals("Due Jan 5, 2027, 15:00", newIssueDueChipLabel(Due("2027-01-05", "15:00"), today))
+        assertEquals("Due Tomorrow, 09:00", newIssueWordsDueLabel(Due("2026-12-22", "09:00"), today))
+        assertEquals("Due Thu, Dec 24", newIssueWordsDueLabel(Due("2026-12-24"), today))
+        assertEquals("Due Tue, Jan 5, 2027, 15:00", newIssueWordsDueLabel(Due("2027-01-05", "15:00"), today))
     }
 
     @Test
