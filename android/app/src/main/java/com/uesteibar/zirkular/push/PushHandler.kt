@@ -44,8 +44,9 @@ class PushHandler(
         }
     }
 
-    /** Null rather than late: a notification never waits long for its picture, or fails for it. */
+    /** Null rather than late: a notification never waits long for its picture, or fails for it. A reminder has no author. */
     private suspend fun authorOf(message: PushMessage.Show): Member? {
+        if (message.newest.kind == PushKind.Due) return null
         val id = message.newest.actorId ?: return null
         val found = lookups.async { runCatching { author(message.workspace, id) }.getOrNull() }
         return withTimeoutOrNull(AUTHOR_WAIT_MS) { found.await() }

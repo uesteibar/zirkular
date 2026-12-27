@@ -48,7 +48,18 @@ class NotificationSettingsApiTest {
         assertEquals("GET", request.method)
         assertEquals("/api/me/notifications", request.target)
         assertEquals("Bearer zkd_secret", request.headers["Authorization"])
-        assertEquals(NotificationSettings(true, false, true, QuietHours(true, "22:00", "08:00", true, "Europe/Madrid")), s)
+        // This answer is one of a server from before reminders: it says nothing of due times, which reads as on.
+        assertEquals(NotificationSettings(true, false, true, due = true, QuietHours(true, "22:00", "08:00", true, "Europe/Madrid")), s)
+    }
+
+    @Test
+    fun `due times is read and saved as the server names it`() = runTest {
+        reply(200, settingsJson.replace("\"replies\":true", "\"replies\":true,\"due\":false"))
+
+        val saved = api.patchNotificationSettings(credentials, NotificationSettingsPatch(tz = "Europe/Madrid", due = false))
+
+        assertFalse(sent().getValue("due").jsonPrimitive.boolean)
+        assertFalse(saved.due)
     }
 
     @Test

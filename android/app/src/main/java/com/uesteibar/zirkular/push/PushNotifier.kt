@@ -25,7 +25,7 @@ class PushNotifier(private val context: Context) : PushNotifications {
                 NotificationChannel(
                     channel.id,
                     channel.label,
-                    if (channel == PushChannel.Requests) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT,
+                    if (channel.urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT,
                 ),
             )
         }
@@ -34,10 +34,12 @@ class PushNotifier(private val context: Context) : PushNotifications {
     @SuppressLint("MissingPermission")
     override fun show(spec: NotificationSpec) {
         createChannels()
+        val reminder = spec.channel == PushChannel.Due
+        // A reminder has a clock where the face goes. A picture that cannot be drawn costs the picture, never the notification.
+        val picture = runCatching { if (reminder) clockBitmap() else spec.author?.let { avatarBitmap(context, it) } }.getOrNull()
         val notification = NotificationCompat.Builder(context, spec.channel.id)
             .setSmallIcon(R.drawable.ic_stat_zirkular)
-            // A picture that cannot be drawn costs the picture, never the notification.
-            .setLargeIcon(spec.author?.let { runCatching { avatarBitmap(context, it) }.getOrNull() })
+            .setLargeIcon(picture)
             .setContentTitle(spec.title)
             .setContentText(spec.text)
             .setSubText(spec.workspace)
@@ -48,7 +50,7 @@ class PushNotifier(private val context: Context) : PushNotifications {
             .setSilent(spec.silent)
             .setGroup(GROUP)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setCategory(if (reminder) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_MESSAGE)
             .build()
         // Post the summary first when it is the first, so the system groups the child under it from the start.
         val up = (issuesUp() + spec.tag).distinct()

@@ -1,6 +1,16 @@
 package com.uesteibar.zirkular.push
 
+import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.api.Workspace
+import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -72,7 +82,45 @@ class NotificationRulesTest {
         assertEquals(PushChannel.Requests, NotificationRules.specFor(show(kind = PushKind.Request)).channel)
         assertEquals(PushChannel.Mentions, NotificationRules.specFor(show(kind = PushKind.Mention)).channel)
         assertEquals(PushChannel.Replies, NotificationRules.specFor(show(kind = PushKind.Reply)).channel)
-        assertEquals(listOf("Requests", "Mentions", "Replies"), PushChannel.entries.map { it.label })
+        assertEquals(listOf("Requests", "Mentions", "Replies", "Due times"), PushChannel.entries.map { it.label })
+    }
+
+    /** The table that also holds the browser's words and the desktop app's: web/src/push/sw.test.ts. */
+    private val due = ZkJson.parseToJsonElement(File("../parity/reminder-words.json").readText()).jsonObject.getValue("cases").jsonArray
+
+    private fun JsonElement.field(name: String) = jsonObject.getValue(name).jsonPrimitive
+
+    private fun reminder(case: JsonElement): NotificationSpec {
+        fun at(name: String) = Instant.parse(case.field(name).content)
+        val key = case.field("key").content
+        val show = PushMessage.Show(
+            key, "Water the plants", case.field("count").int, alert = true,
+            PushNewest(PushKind.Due, "", "Due now · 04:44", actorId = "", dueAt = at("due_at").toEpochMilli()),
+            PushOpen.Issue(key),
+        )
+        return NotificationRules.specFor(show, clock = Clock.fixed(at("now"), ZoneId.of(case.field("zone").content)))
+    }
+
+    @Test
+    fun `a reminder says when it was due by this phone, then the key`() {
+        val cases = due.map { it.field("name").content to it }
+
+        assertEquals(cases.map { (name, case) -> name to case.field("body").content }, cases.map { (name, case) -> name to reminder(case).text })
+    }
+
+    @Test
+    fun `a reminder is titled with the issue alone, sounds on its own channel and opens the issue`() {
+        val spec = reminder(due.first())
+
+        assertEquals("Water the plants", spec.title)
+        assertEquals(PushChannel.Due, spec.channel)
+        assertEquals(false, spec.silent)
+        assertEquals("zirkular://issue/HOM-14", spec.link)
+    }
+
+    @Test
+    fun `requests and due times come in over what is on screen, the others do not`() {
+        assertEquals(listOf(PushChannel.Requests, PushChannel.Due), PushChannel.entries.filter { it.urgent })
     }
 
     @Test

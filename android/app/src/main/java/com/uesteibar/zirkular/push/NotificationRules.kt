@@ -2,14 +2,36 @@ package com.uesteibar.zirkular.push
 
 import com.uesteibar.zirkular.api.Member
 import com.uesteibar.zirkular.api.Workspace
+import com.uesteibar.zirkular.replica.dueAt
+import com.uesteibar.zirkular.replica.dueLabel
 import com.uesteibar.zirkular.ui.shell.AppLink
 import com.uesteibar.zirkular.ui.shell.LinkTarget
+import java.time.Clock
+import java.time.LocalDate
 
-/** The three notification channels. Android lets the user mute each one in system settings. */
-enum class PushChannel(val id: String, val label: String) {
-    Requests("requests", "Requests"),
+/**
+ * The notification channels. Android lets the user mute each one in system settings; an [urgent] one comes in over
+ * what is on screen.
+ */
+enum class PushChannel(val id: String, val label: String, val urgent: Boolean = false) {
+    Requests("requests", "Requests", urgent = true),
     Mentions("mentions", "Mentions"),
     Replies("replies", "Replies"),
+    Due("due", "Due times", urgent = true),
+}
+
+/** How late a reminder may be and still say "now". */
+private const val DUE_NOW_MS = 5 * 60_000L
+
+/**
+ * When it was due, by this phone's clock and zone: the words of `dueWords` in web/public/sw.js.
+ * android/parity/reminder-words.json holds both to them.
+ */
+private fun dueWords(at: Long, clock: Clock): String {
+    val due = dueAt(at, clock.zone)
+    if (clock.millis() - at <= DUE_NOW_MS) return "Due now · ${due.time}"
+    val today = LocalDate.now(clock)
+    return if (due.day == today.toString()) "Was due at ${due.time}" else "Was due ${dueLabel(due, today)}"
 }
 
 /** What one `show` becomes on the phone, before any Android class is involved. */
@@ -37,8 +59,17 @@ object NotificationRules {
     /** Negative, so no issue's id can be it. The summary has no tag. */
     const val SUMMARY_ID = -1
 
-    /** [from] is the name to show for the push's workspace: see [otherWorkspace]. */
-    fun specFor(m: PushMessage.Show, from: String? = null, author: Member? = null): NotificationSpec {
+    /** [from] is the name to show for the push's workspace: see [otherWorkspace]. [clock] dates a reminder as it is shown. */
+    fun specFor(
+        m: PushMessage.Show,
+        from: String? = null,
+        author: Member? = null,
+        clock: Clock = Clock.systemDefaultZone(),
+    ): NotificationSpec {
+        // A reminder is nobody's words: the title goes without the key, which follows when it was due.
+        val dueAt = m.newest.dueAt
+        val said = if (dueAt != null) "${dueWords(dueAt, clock)} · ${m.issue}" else "${m.newest.actor}: ${m.newest.text}"
+
         val more = if (m.count > 1) " · ${m.count} new" else ""
         val tag = tagFor(m.workspace, m.issue)
         return NotificationSpec(
@@ -48,9 +79,10 @@ object NotificationRules {
                 PushKind.Request -> PushChannel.Requests
                 PushKind.Mention -> PushChannel.Mentions
                 PushKind.Reply -> PushChannel.Replies
+                PushKind.Due -> PushChannel.Due
             },
-            title = "${m.issue} ${m.title}",
-            text = "${m.newest.actor}: ${m.newest.text}$more",
+            title = if (dueAt != null) m.title else "${m.issue} ${m.title}",
+            text = "$said$more",
             // A silent update to a notification that is up must not sound again; an alert may.
             onlyAlertOnce = !m.alert,
             silent = !m.alert,

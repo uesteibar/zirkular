@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NotificationSettingsModelTest {
-    private val start = NotificationSettings(true, true, true, QuietHours(false, "22:00", "08:00", false, "Europe/Madrid"))
+    private val start = NotificationSettings(quiet = QuietHours(false, "22:00", "08:00", false, "Europe/Madrid"))
 
     private class Fake(var server: NotificationSettings) : NotificationSettingsBackend {
         val patches = mutableListOf<NotificationSettingsPatch>()
@@ -32,6 +32,7 @@ class NotificationSettingsModelTest {
                 requests = patch.requests ?: server.requests,
                 mentions = patch.mentions ?: server.mentions,
                 replies = patch.replies ?: server.replies,
+                due = patch.due ?: server.due,
                 quiet = server.quiet.copy(
                     enabled = patch.quietEnabled ?: server.quiet.enabled,
                     from = patch.quietFrom ?: server.quiet.from,
@@ -111,6 +112,31 @@ class NotificationSettingsModelTest {
         assertEquals(start, model.state.value.settings)
         assertEquals("From and to must differ", model.state.value.problem)
         assertFalse(model.state.value.saving)
+    }
+
+    @Test
+    fun `due times turns off and on`() = runTest {
+        val backend = Fake(start)
+        val model = NotificationSettingsModel(backend) { "Europe/Madrid" }
+        model.load()
+
+        model.change(due = false)
+
+        assertEquals(false, backend.patches.single().due)
+        assertFalse(model.state.value.settings!!.due)
+    }
+
+    @Test
+    fun `a server from before reminders refuses due times, which goes back to on and says why`() = runTest {
+        val why = "unknown field `due`, expected one of `requests`, `mentions`, `replies`, `quiet`"
+        val backend = Fake(start).apply { fail = ApiException(400, "invalid", why) }
+        val model = NotificationSettingsModel(backend) { "Europe/Madrid" }
+        model.load()
+
+        model.change(due = false)
+
+        assertTrue(model.state.value.settings!!.due)
+        assertEquals(why, model.state.value.problem)
     }
 
     @Test

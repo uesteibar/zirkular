@@ -53,6 +53,7 @@ class NotificationSettingsModel(
         requests: Boolean? = null,
         mentions: Boolean? = null,
         replies: Boolean? = null,
+        due: Boolean? = null,
         quietEnabled: Boolean? = null,
         quietFrom: String? = null,
         quietTo: String? = null,
@@ -61,12 +62,13 @@ class NotificationSettingsModel(
         val before = _state.value
         val current = before.settings ?: return
         if (before.saving) return
-        val patch = NotificationSettingsPatch(zone(), requests, mentions, replies, quietEnabled, quietFrom, quietTo, quietWeekend)
+        val patch = NotificationSettingsPatch(zone(), requests, mentions, replies, due, quietEnabled, quietFrom, quietTo, quietWeekend)
         _state.value = NotificationsUi(
             settings = current.copy(
                 requests = requests ?: current.requests,
                 mentions = mentions ?: current.mentions,
                 replies = replies ?: current.replies,
+                due = due ?: current.due,
                 quiet = current.quiet.copy(
                     enabled = quietEnabled ?: current.quiet.enabled,
                     from = quietFrom ?: current.quiet.from,

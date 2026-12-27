@@ -36,6 +36,24 @@ class PushPayloadTest {
         assertEquals(PushKind.Request, m.newest.kind)
     }
 
+    private val reminder = """{"v":1,"type":"show","issue":"HOM-14","title":"Water the plants","count":1,"alert":true,
+        "newest":{"kind":"due","actor":"","actor_id":"","text":"Due now · 15:00","due_at":1798380000000},"open":{"issue":"HOM-14"}}"""
+
+    @Test
+    fun `a reminder says when the issue was due`() {
+        val m = PushPayload.parse(reminder) as PushMessage.Show
+
+        assertEquals(PushKind.Due, m.newest.kind)
+        assertEquals(1798380000000, m.newest.dueAt)
+        assertEquals(PushOpen.Issue("HOM-14"), m.open)
+    }
+
+    @Test
+    fun `a kind this build does not know, or a reminder with no time, shows nothing`() {
+        assertNull(PushPayload.parse(show.replace("\"mention\"", "\"nudge\"")))
+        assertNull(PushPayload.parse(reminder.replace(",\"due_at\":1798380000000", "")))
+    }
+
     @Test
     fun `a clear names the issue`() {
         assertEquals(PushMessage.Clear("ZIR-12"), PushPayload.parse("""{"v":1,"type":"clear","issue":"ZIR-12"}"""))

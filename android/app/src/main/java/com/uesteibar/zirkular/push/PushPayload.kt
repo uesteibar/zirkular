@@ -7,16 +7,21 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 
-/** What the newest open item on an issue is (wire section 4, `newest.kind`). */
+/** What the newest open item on an issue is, or that its due time came (wire section 4, `newest.kind`). */
 enum class PushKind(val wire: String) {
     Request("request"),
     Mention("mention"),
     Reply("reply"),
+    Due("due"),
 }
 
-/** [actorId] finds the author's picture; a server from before it names none. */
-data class PushNewest(val kind: PushKind, val actor: String, val text: String, val actorId: String? = null)
+/**
+ * [actorId] finds the author's picture; a server from before it names none. [dueAt] is the moment of a reminder, and
+ * only of a reminder, whose [actor] is empty.
+ */
+data class PushNewest(val kind: PushKind, val actor: String, val text: String, val actorId: String? = null, val dueAt: Long? = null)
 
 /** Where a tap goes: the issue, or its one open request. */
 sealed interface PushOpen {
@@ -58,13 +63,14 @@ object PushPayload {
     private fun show(root: JsonObject): PushMessage.Show? {
         val newest = root.obj("newest") ?: return null
         val kind = PushKind.entries.firstOrNull { it.wire == newest.text("kind") } ?: return null
+        val dueAt = if (kind == PushKind.Due) newest.long("due_at") ?: return null else null
         val open = root.obj("open")
         return PushMessage.Show(
             issue = root.text("issue") ?: return null,
             title = root.text("title") ?: return null,
             count = root.int("count") ?: return null,
             alert = root.bool("alert") ?: return null,
-            newest = PushNewest(kind, newest.text("actor") ?: return null, newest.text("text") ?: return null, newest.text("actor_id")),
+            newest = PushNewest(kind, newest.text("actor") ?: return null, newest.text("text") ?: return null, newest.text("actor_id"), dueAt),
             open = open?.text("request")?.let { PushOpen.Request(it) }
                 ?: open?.text("issue")?.let { PushOpen.Issue(it) }
                 ?: return null,
@@ -75,6 +81,7 @@ object PushPayload {
     private fun JsonObject.prim(name: String): JsonPrimitive? = this[name] as? JsonPrimitive
     private fun JsonObject.text(name: String): String? = prim(name)?.takeIf { it.isString }?.content
     private fun JsonObject.int(name: String): Int? = prim(name)?.intOrNull
+    private fun JsonObject.long(name: String): Long? = prim(name)?.longOrNull
     private fun JsonObject.bool(name: String): Boolean? = prim(name)?.booleanOrNull
     private fun JsonObject.obj(name: String): JsonObject? = (this[name] as? JsonElement) as? JsonObject
 }

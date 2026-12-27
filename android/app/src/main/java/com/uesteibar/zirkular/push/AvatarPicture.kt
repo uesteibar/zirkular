@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
@@ -33,6 +34,37 @@ private const val INITIALS_WEIGHT = "'wght' 600"
 // Keeps a dark tile apart from a dark card.
 private const val EDGE_WIDTH = 3f
 private val EDGE = Color.argb(90, 255, 255, 255)
+
+// The clock's hands, in shares of the picture: from twelve to the middle, then out to the hour.
+private const val HAND_TOP = 0.24f
+private const val HAND_END_X = 0.67f
+private const val HAND_END_Y = 0.6f
+private const val HAND_WIDTH = 0.075f
+
+/** The clock where the face goes on a reminder: the shapes of web/public/icons/clock.png. */
+fun clockBitmap(): Bitmap {
+    val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val middle = SIZE / 2f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = LightColors.ink.toArgb()
+    canvas.drawCircle(middle, middle, middle, paint)
+    paint.style = Paint.Style.STROKE
+    paint.color = EDGE
+    paint.strokeWidth = EDGE_WIDTH
+    canvas.drawCircle(middle, middle, middle - EDGE_WIDTH / 2, paint)
+    paint.color = Color.WHITE
+    paint.strokeWidth = SIZE * HAND_WIDTH
+    paint.strokeCap = Paint.Cap.ROUND
+    paint.strokeJoin = Paint.Join.ROUND
+    val hands = Path().apply {
+        moveTo(middle, SIZE * HAND_TOP)
+        lineTo(middle, middle)
+        lineTo(SIZE * HAND_END_X, SIZE * HAND_END_Y)
+    }
+    canvas.drawPath(hands, paint)
+    return bitmap
+}
 
 /**
  * A member's avatar as a notification's large icon: the shapes of `ZkAvatar`, in the light theme's colours

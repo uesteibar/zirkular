@@ -11,7 +11,7 @@ data class PushSubscription(val endpoint: String, val p256dh: String, val auth: 
     override fun toString() = "PushSubscription(endpoint=…, keys=…)"
 }
 
-/** Quiet hours: pushes in this window wait until it ends. Times are `HH:MM`, 24 hours, in [tz]. */
+/** Quiet hours: pushes in this window wait until it ends, reminders excepted. Times are `HH:MM`, 24 hours, in [tz]. */
 @Serializable
 data class QuietHours(
     val enabled: Boolean = false,
@@ -21,12 +21,16 @@ data class QuietHours(
     val tz: String = "",
 )
 
-/** What a person is notified about (`GET /api/me/notifications`): the same on all their devices. */
+/**
+ * What a person is notified about (`GET /api/me/notifications`): the same on all their devices. [due] is the reminders
+ * at an issue's due time; a server from before them says nothing of it, which reads as on.
+ */
 @Serializable
 data class NotificationSettings(
     val requests: Boolean = true,
     val mentions: Boolean = true,
     val replies: Boolean = true,
+    val due: Boolean = true,
     val quiet: QuietHours = QuietHours(),
 )
 
@@ -39,6 +43,7 @@ data class NotificationSettingsPatch(
     val requests: Boolean? = null,
     val mentions: Boolean? = null,
     val replies: Boolean? = null,
+    val due: Boolean? = null,
     val quietEnabled: Boolean? = null,
     val quietFrom: String? = null,
     val quietTo: String? = null,
@@ -48,6 +53,7 @@ data class NotificationSettingsPatch(
         requests?.let { put("requests", JsonPrimitive(it)) }
         mentions?.let { put("mentions", JsonPrimitive(it)) }
         replies?.let { put("replies", JsonPrimitive(it)) }
+        due?.let { put("due", JsonPrimitive(it)) }
         put("quiet", buildJsonObject {
             quietEnabled?.let { put("enabled", JsonPrimitive(it)) }
             quietFrom?.let { put("from", JsonPrimitive(it)) }

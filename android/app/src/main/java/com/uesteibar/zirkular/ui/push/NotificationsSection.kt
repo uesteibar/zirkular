@@ -45,7 +45,7 @@ private const val NOTE_LINES = 4
 internal const val PUSH_DENIED = "Notifications are turned off for Zirkular in the system settings. Allow them there to get pushes on this phone."
 internal const val OPEN_SYSTEM_SETTINGS = "Open notification settings"
 internal const val PHONE_SWITCH = "Notifications on this phone"
-private const val QUIET_NOTE = "Pushes in quiet hours wait until they end"
+private const val QUIET_NOTE = "Pushes in quiet hours wait until they end, except due times"
 private const val ALL_DEVICES_NOTE = "Same on all your devices"
 private const val CLOCK_24H = true
 
@@ -130,6 +130,7 @@ private fun Settings(settings: NotificationSettings, saving: Boolean, zone: Stri
     ZkSwitchRow("Requests to me", settings.requests, { v -> onChange { it.change(requests = v) } }, enabled = free)
     ZkSwitchRow("Mentions", settings.mentions, { v -> onChange { it.change(mentions = v) } }, enabled = free)
     ZkSwitchRow("Replies", settings.replies, { v -> onChange { it.change(replies = v) } }, enabled = free)
+    ZkSwitchRow("Due times", settings.due, { v -> onChange { it.change(due = v) } }, enabled = free)
     val quiet = settings.quiet
     ZkSwitchRow(
         title = "Quiet hours",

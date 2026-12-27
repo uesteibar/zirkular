@@ -90,6 +90,22 @@ class PushHandlerTest {
         never.countDown()
     }
 
+    @Test
+    fun `a reminder is nobody's words, and no author is looked up`() = runBlocking {
+        on()
+        val asked = mutableListOf<String>()
+        author = { _, id -> bo.also { asked += id } }
+
+        deliver(
+            """{"v":1,"type":"show","issue":"HOM-14","title":"Water the plants","count":1,"alert":true,
+            "newest":{"kind":"due","actor":"","actor_id":"","text":"Due now · 15:00","due_at":1798380000000},"open":{"issue":"HOM-14"}}""",
+        )
+
+        assertEquals(PushChannel.Due, shown.single().channel)
+        assertNull(shown.single().author)
+        assertEquals(emptyList<String>(), asked)
+    }
+
     @After
     fun close() = scope.cancel()
 
