@@ -218,11 +218,10 @@ private fun TableCell(
             }
             .padding(padding),
     ) {
-        val due = LocalDueMark.current?.takeIf { it.place.block == cell.id && it.place.to <= raw.length }
-        val dueRange = due?.let { LEAD.length + plan.visualAt(it.place.from) until LEAD.length + plan.visualAt(it.place.to) }
+        val marks = LocalDueMarks.current.drawnIn(cell.id, raw.length) { LEAD.length + plan.visualAt(it) }
         BasicText(
             drawn,
-            Modifier.fillMaxWidth().dueTap(due, layout, dueRange).then(chips).dueWords({ layout.layout }, dueRange, due?.set == true, c),
+            Modifier.fillMaxWidth().dueTap(layout, marks).then(chips).dueWords({ layout.layout }, marks, c),
             style = textStyle,
             onTextLayout = { layout.layout = it },
         )

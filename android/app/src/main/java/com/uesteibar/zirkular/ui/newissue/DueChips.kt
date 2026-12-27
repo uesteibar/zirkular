@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -86,12 +87,15 @@ internal fun DueChips(due: DueNow, today: LocalDate, onOpen: () -> Unit, onAccep
                 look = if (set != null) ZkChipLook.Due else ZkChipLook.Filled,
             )
         }
-        if (offer != null) DueOffer(newIssueWordsDueLabel(Due(offer.day, offer.time), today) + "?", onAccept, onRefuse)
+        if (offer != null) {
+            WordsOffer(newIssueWordsDueLabel(Due(offer.day, offer.time), today) + "?", ZkIcons.Calendar, NOT_DUE, onAccept, onRefuse)
+        }
     }
 }
 
+/** A value that words offer: a dashed chip with a part that takes it and one, named [refusal], that turns it down. */
 @Composable
-private fun DueOffer(label: String, onAccept: () -> Unit, onRefuse: () -> Unit) {
+internal fun WordsOffer(label: String, icon: ImageVector, refusal: String, onAccept: () -> Unit, onRefuse: () -> Unit) {
     val c = Zk.colors
     Row(
         Modifier.height(ZkDimens.chip).drawBehind {
@@ -103,7 +107,7 @@ private fun DueOffer(label: String, onAccept: () -> Unit, onRefuse: () -> Unit) 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Part("$label $SET_IT", onAccept) {
-            ZkIcon(ZkIcons.Calendar, tint = c.dueInk, size = 16.dp)
+            ZkIcon(icon, tint = c.dueInk, size = 16.dp)
             ZkText(label, style = Zk.type.label, color = c.dueInk)
         }
         Box(
@@ -112,7 +116,7 @@ private fun DueOffer(label: String, onAccept: () -> Unit, onRefuse: () -> Unit) 
                 drawLine(c.dueLine, Offset.Zero, Offset(0f, size.height), size.width, pathEffect = dashes)
             },
         )
-        Part(NOT_DUE, onRefuse) { ZkIcon(ZkIcons.X, tint = c.dueInk, size = 14.dp) }
+        Part(refusal, onRefuse) { ZkIcon(ZkIcons.X, tint = c.dueInk, size = 14.dp) }
     }
 }
 

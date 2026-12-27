@@ -14,6 +14,7 @@ import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.replica.newMember
 import com.uesteibar.zirkular.ui.newissue.DueChoice
+import com.uesteibar.zirkular.ui.newissue.freshRepeat
 import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
 import com.uesteibar.zirkular.ui.newissue.PendingFile
 import com.uesteibar.zirkular.ui.repeat.RepeatDraft
@@ -59,15 +60,16 @@ class NewIssueDraftsTest {
 
     /** A sheet opening over one disk, from a page of "zed". */
     private fun open(confirmed: Replica = REPLICA, view: Replica = REPLICA, day: String? = null) =
-        NewIssueForm(scope, sent, slot(), NewIssueOpening(NewIssueDraft("zed", due = day?.let(::Due)), day, "ada", view, confirmed))
+        NewIssueForm(scope, sent, slot(), NewIssueOpening(NewIssueDraft("zed", due = day?.let(::Due)), day, "ada", view, confirmed, preview = NO_SERVER))
 
     /** A sheet opening from the board column of [status]. */
     private fun openFromColumn(status: String) =
-        NewIssueForm(scope, sent, slot(), NewIssueOpening(NewIssueDraft("zed", status = status), null, "ada", REPLICA, REPLICA, status = status))
+        NewIssueForm(scope, sent, slot(), NewIssueOpening(NewIssueDraft("zed", status = status), null, "ada", REPLICA, REPLICA, status = status, preview = NO_SERVER))
 
     private val picks = NewIssueDraft(
         project = "dock", epic = "e1", status = "in_progress", assignee = "lin", due = Due("2026-03-01", "09:00"),
         dueChoice = DueChoice(own = Due("2026-03-01", "09:00")),
+        repeatChoice = freshRepeat(),
         complexity = "high", labels = listOf("web"),
     )
 
@@ -150,7 +152,7 @@ class NewIssueDraftsTest {
         val asked = IssuePicks(assignee = "ada", project = "zed")
         val again = NewIssueForm(
             scope, sent, slot(),
-            NewIssueOpening(NewIssueDraft("zed", assignee = "ada"), null, "ada", REPLICA, REPLICA, asked),
+            NewIssueOpening(NewIssueDraft("zed", assignee = "ada"), null, "ada", REPLICA, REPLICA, asked, preview = NO_SERVER),
         )
         assertEquals(picks.copy(project = "zed", epic = null, assignee = "ada"), again.draft)
         assertEquals(TITLE, again.title)
@@ -204,7 +206,7 @@ class NewIssueDraftsTest {
     @Test
     fun `a recurring issue is told apart from an issue with its title`() {
         val form = typed()
-        form.draft = form.draft.copy(repeat = RepeatDraft("daily", "UTC", RecurrencePreview("FREQ=DAILY", "rrule", "Every day", "UTC", listOf(1L))))
+        form.pickRepeat(RepeatDraft("daily", "UTC", RecurrencePreview("FREQ=DAILY", "rrule", "Every day", "UTC", listOf(1L))))
         form.sending(REPLICA, REPLICA)
         assertEquals(TITLE, open(having(issue("DOCK-2"))).title)
         assertEquals("", open(REPLICA.copy(recurrences = mapOf("r1" to recurrence("r1")))).title)
@@ -473,7 +475,7 @@ class NewIssueDraftsTest {
     @Test
     fun `a recurring issue keeps its key too`() {
         val form = typed()
-        form.draft = picks.copy(repeat = RepeatDraft("daily", "UTC", RecurrencePreview("FREQ=DAILY", "rrule", "Every day", "UTC", listOf(1L))))
+        form.pickRepeat(RepeatDraft("daily", "UTC", RecurrencePreview("FREQ=DAILY", "rrule", "Every day", "UTC", listOf(1L))))
         fun key(of: NewIssueForm): String {
             of.sending(REPLICA, REPLICA)
             return of.keyFor(of.draft.project, of.draft.toRecurrence(of.title, of.editor.markdown))

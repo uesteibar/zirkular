@@ -25,7 +25,7 @@ private fun seen(choice: DueChoice, title: String = "", description: String = ""
 }
 
 private fun accepted(description: String, choice: DueChoice = NONE) =
-    accept(choice, shown(choice, description = description).offer!!.words, description)
+    accept(choice, shown(choice, description = description).offer!!, NewIssueText("", description))
 
 class NewIssueDueTest {
     @Test
@@ -60,7 +60,7 @@ class NewIssueDueTest {
     @Test
     fun `it is the one picked by hand whatever is written, no due date included`() {
         for (due in listOf(day("2027-03-09", "10:00"), null)) {
-            assertEquals(Seen(due), seen(pickDue(NONE, due), "Send it friday", "By Jan 15"))
+            assertEquals(Seen(due), seen(pick(NONE, due), "Send it friday", "By Jan 15"))
         }
     }
 
@@ -84,7 +84,7 @@ class NewIssueDueTest {
     }
 
     private val before = "Send it by Jan 1"
-    private fun after(text: String) = seen(edited(accepted(before), before, text, SUNDAY), description = text)
+    private fun after(text: String) = seen(dueEdited(accepted(before), before, text, SUNDAY), description = text)
 
     @Test
     fun `an accepted date follows its own words`() {
@@ -100,7 +100,7 @@ class NewIssueDueTest {
     @Test
     fun `an accepted date goes when its words go, and what is written then is only offered`() {
         assertEquals(Seen(null), after("Send it"))
-        val gone = edited(accepted(before), before, "Send it", SUNDAY)
+        val gone = dueEdited(accepted(before), before, "Send it", SUNDAY)
         assertEquals(Seen(null, offer = day("2027-01-01")), seen(gone, description = before))
     }
 
@@ -117,7 +117,7 @@ class NewIssueDueTest {
     fun `the title keeps words that set nothing - refused, beside a date picked by hand, or under a repeat`() {
         val title = "Send the invoice friday"
         assertEquals(title, sent(refuse(NONE, "friday"), title))
-        assertEquals(title, sent(pickDue(NONE, null), title))
+        assertEquals(title, sent(pick(NONE, null), title))
         assertEquals(title, sent(NONE, title, repeats = true))
     }
 
@@ -146,7 +146,7 @@ class NewIssueDueTest {
 
     @Test
     fun `the day a kept draft is opened for takes the place of another, picked or accepted`() {
-        val picked = pickDue(refuse(NONE, "monday"), day("2027-03-09", "10:00"))
+        val picked = pick(refuse(NONE, "monday"), day("2027-03-09", "10:00"))
         assertEquals(refuse(freshDue(day("2027-01-02")), "monday"), keptDue(picked.own, picked, "2027-01-02"))
         val taken = accepted("By Jan 15")
         assertEquals(freshDue(day("2027-01-02")), keptDue(day("2027-01-15"), taken, "2027-01-02"))
@@ -156,7 +156,7 @@ class NewIssueDueTest {
 
     @Test
     fun `a kept draft opened for the day it has keeps its time`() {
-        val picked = pickDue(NONE, day("2027-01-02", "10:00"))
+        val picked = pick(NONE, day("2027-01-02", "10:00"))
         assertEquals(picked, keptDue(picked.own, picked, "2027-01-02"))
     }
 }

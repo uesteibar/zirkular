@@ -80,9 +80,9 @@ import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.components.ZkWriteDisabledNote
 import com.uesteibar.zirkular.ui.daily.rememberNow
 import com.uesteibar.zirkular.ui.daily.rememberToday
-import com.uesteibar.zirkular.ui.duewords.DueField
+import com.uesteibar.zirkular.ui.editor.DrawnMark
 import com.uesteibar.zirkular.ui.editor.DueMark
-import com.uesteibar.zirkular.ui.editor.LocalDueMark
+import com.uesteibar.zirkular.ui.editor.LocalDueMarks
 import com.uesteibar.zirkular.ui.editor.TextLayoutHolder
 import com.uesteibar.zirkular.ui.editor.dueTap
 import com.uesteibar.zirkular.ui.editor.dueWords
@@ -202,7 +202,7 @@ fun NewIssueSheet(
     val kept = rememberNewIssueForm(form, owner, writeScope) {
         val now = replica.state.value
         val start = startDraft(now.view, me, form.project, form.onMyIssues, form.epic, form.dueDate, form.status).withPicks(now.view, form.picks)
-        NewIssueOpening(start, form.dueDate, me, now.view, now.base, form.picks, form.status)
+        NewIssueOpening(start, form.dueDate, me, now.view, now.base, form.picks, form.status, preview)
     }
     var draft by kept::draft
     var title by kept::title
@@ -218,14 +218,16 @@ fun NewIssueSheet(
         drafts.newIssue = owner to kept
         onDispose {}
     }
-    // A kept repeat rule shows the days it gives from now on.
+    // A kept repeat rule shows the days it gives from now on. One from words is read as they are.
     LaunchedEffect(kept) {
-        val repeat = kept.draft.repeat ?: return@LaunchedEffect
-        val now = runCatching { preview(RecurrencePreviewBody(repeat.text, repeat.tz)) }.getOrNull() ?: return@LaunchedEffect
-        if (kept.draft.repeat == repeat) kept.draft = kept.draft.copy(repeat = repeat.copy(preview = now))
+        val picked = kept.draft.repeat ?: return@LaunchedEffect
+        val now = runCatching { preview(RecurrencePreviewBody(picked.text, picked.tz)) }.getOrNull() ?: return@LaunchedEffect
+        kept.pickedRead(picked, now)
     }
+    // What Create will send: picked in the Repeat picker, or set by words.
+    val repeat = kept.repeating.repeat
     var open by rememberSaveable { mutableStateOf<DraftProperty?>(null) }
-    var repeatOpen by rememberSaveable(form, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf(if (form.repeatFirst && kept.draft.repeat == null) RepeatOpen(RepeatTarget.OfDraft) else null) }
+    var repeatOpen by rememberSaveable(form, stateSaver = REPEAT_OPEN_SAVER) { mutableStateOf(if (form.repeatFirst && kept.repeating.repeat == null && !kept.unread()) RepeatOpen(RepeatTarget.OfDraft) else null) }
     var titleFocused by remember(form) { mutableStateOf(false) }
     var pickerFocus by remember(form) { mutableStateOf(PickerFocusState<NewIssueFocus>()) }
     var busy by remember(form) { mutableStateOf(false) }
@@ -330,9 +332,8 @@ fun NewIssueSheet(
 
     val refused = state.writeRefusedReason
     val ready = canCreate(title, uploading = editor.isUploading, busy = busy) && refused == null
-    fun create(note: String? = null) {
-        if (!ready || busy) return
-        if (note == null && draft.asksWhatItWaitsFor()) {
+    fun send(note: String?) {
+        if (note == null && draft.copy(repeat = kept.repeating.repeat).asksWhatItWaitsFor()) {
             pickerFocus = onPickerOpened(pickerFocus, currentFocus(), pickerHasSearchField = true)
             askingNote = true
             return
@@ -343,7 +344,7 @@ fun NewIssueSheet(
         toasts.dismissKey(DISCARDED_DRAFT)
         val out = kept.sending(replica.state.value.base, replica.state.value.view)
         val text = editor.markdown.trim()
-        val repeat = draft.repeat
+        val repeat = out.draft.repeat
         if (repeat != null) {
             val request = out.draft.toRecurrence(out.title, text)
             val sendKey = kept.keyFor(draft.project, request)
@@ -385,6 +386,20 @@ fun NewIssueSheet(
         }
     }
 
+    // As things stand now, after a wait.
+    fun sendable() = canCreate(kept.title, uploading = editor.isUploading, busy = false) && replica.state.value.writeRefusedReason == null
+    fun create(note: String? = null) {
+        if (!ready || busy) return
+        if (!kept.unread()) return send(note)
+        // Words are about to set a repeat: the create waits for its rule, and a second press is nothing.
+        busy = true
+        scope.launch {
+            val read = kept.readRule()
+            busy = false
+            if (read && sendable()) send(note)
+        }
+    }
+
     ZkSheet(
         visible = origin != null,
         onDismiss = ::dismiss,
@@ -400,12 +415,13 @@ fun NewIssueSheet(
                         look = ZkChipLook.Floating,
                     )
                 },
-                action = { ZkSendButton({ create() }, enabled = ready, label = if (draft.repeat != null) CREATE_RECURRING else "Create") },
+                action = { ZkSendButton({ create() }, enabled = ready, label = if (repeat != null) CREATE_RECURRING else "Create") },
             )
         },
         footer = {
             Column {
                 DueSaid(dueSaid(kept.due, kept.setWords, clock.toLocalDate()))
+                DueSaid(repeatSaid(kept.repeating, kept.repeatWords))
                 // The shell's toasts are under this sheet: it shows them itself, above its controls.
                 ZkToastHost(toasts, bottomPadding = 8.dp, isOverlay = true)
                 ZkWriteDisabledNote(refused)
@@ -414,18 +430,23 @@ fun NewIssueSheet(
                 if (editor.isUploading) {
                     ZkText(WAITING_FOR_UPLOADS, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3)
                 }
-                if (draft.repeat != null) {
+                if (repeat != null) {
                     ZkText(EACH_PERIOD, Modifier.padding(horizontal = 4.dp, vertical = 6.dp), style = Zk.type.secondary, color = Zk.colors.t3, maxLines = 2)
                 }
                 if (editor.trigger == null) {
                     if (kept.old) DiscardDraft(::discard)
-                    ChipTray(draft, r, extraLabels.toList(), ::openPicker, onRepeat = { repeatOpen = RepeatOpen(RepeatTarget.OfDraft, draft.repeat) }) { today ->
-                        DueChips(kept.due, today, { openPicker(DraftProperty.Due) }, kept::acceptDue, kept::refuseDue)
-                    }
+                    ChipTray(
+                        draft.copy(repeat = repeat), r, extraLabels.toList(), ::openPicker,
+                        dueChips = { today -> DueChips(kept.due, today, { openPicker(DraftProperty.Due) }, kept::acceptDue, kept::refuseDue) },
+                        repeatChips = {
+                            val onOpen = { repeatOpen = RepeatOpen(RepeatTarget.OfDraft, repeat) }
+                            RepeatChips(kept.repeating, onOpen, kept::acceptRepeat, kept::refuseRepeat)
+                        },
+                    )
                     Spacer(Modifier.height(8.dp))
                 }
                 val showEditorBar = editor.isFocused || pickerFocus.held is NewIssueFocus.Description
-                EditorBar(editor, r, onPicture = { picker.launch(PICTURE_TYPES) }.takeIf { draft.repeat == null }, toaster = toasts.asToaster(), visible = showEditorBar)
+                EditorBar(editor, r, onPicture = { picker.launch(PICTURE_TYPES) }.takeIf { repeat == null }, toaster = toasts.asToaster(), visible = showEditorBar)
             }
         },
     ) {
@@ -444,26 +465,23 @@ fun NewIssueSheet(
                     // Title field not attached.
                 }
             }
-            if (draft.repeat != null) {
+            if (repeat != null) {
                 Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     ZkIcon(ZkIcons.Repeat, tint = Zk.colors.t3, size = 16.dp)
                     Spacer(Modifier.width(8.dp))
                     ZkText(NEW_RECURRING, style = Zk.type.secondary, color = Zk.colors.t3)
                 }
             }
-            val titleDue = kept.due.set?.takeIf { it.field == DueField.Title }?.words
+            val titleMark = kept.titleMark
             TitleField(
                 title, { title = it }, titleFocus, onFocusChanged = { titleFocused = it }, onNext = editor::focusEnd,
-                due = titleDue?.let { it.from until it.to }, onDue = kept::undoDue,
+                marks = listOfNotNull(titleMark?.let { DrawnMark(it.from until it.to, it.set) { kept.onWords(it) } }),
             )
             Spacer(Modifier.height(8.dp))
-            val place = kept.descriptionDue
-            val set = kept.due.set != null
-            val mark = remember(kept, place, set) {
-                place?.let { DueMark(it, set) { if (set) kept.undoDue() else kept.acceptDue() } }
-            }
-            CompositionLocalProvider(LocalDueMark provides mark) {
-                RichEditor(editor, r, credentials, NO_LINKS, followLinks = false, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = if (draft.repeat == null) ::pictureInto else null)
+            val placed = kept.descriptionMarks
+            val marks = remember(kept, placed) { placed.map { (mark, place) -> DueMark(place, mark.set) { kept.onWords(mark) } } }
+            CompositionLocalProvider(LocalDueMarks provides marks) {
+                RichEditor(editor, r, credentials, NO_LINKS, followLinks = false, placeholder = DESCRIPTION_PLACEHOLDER, onPicture = if (repeat == null) ::pictureInto else null)
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -505,7 +523,7 @@ fun NewIssueSheet(
             writeScope = writeScope,
             toaster = toasts.asToaster(),
             onDismiss = { repeatOpen = null },
-            onDraft = { draft = draft.copy(repeat = it) },
+            onDraft = kept::pickRepeat,
         )
     }
 }
@@ -535,9 +553,8 @@ private fun TitleField(
     focus: FocusRequester,
     onFocusChanged: (Boolean) -> Unit,
     onNext: () -> Unit,
-    /** The words that set the due date, which get the colour and give it up to a tap. */
-    due: IntRange?,
-    onDue: () -> Unit,
+    /** The words that set or offer the due date or the repeat, which a tap undoes or accepts. */
+    marks: List<DrawnMark>,
 ) {
     val c = Zk.colors
     val layout = remember { TextLayoutHolder() }
@@ -545,14 +562,14 @@ private fun TitleField(
         value = value,
         onValueChange = { onChange(it.replace("\n", " ")) },
         modifier = Modifier.fillMaxWidth().undoPastKeyboard().focusRequester(focus).onFocusChanged { onFocusChanged(it.isFocused) }
-            .dueTap(layout, due, onDue),
+            .dueTap(layout, marks),
         onTextLayout = { layout.layout = it },
         textStyle = Zk.type.title.copy(color = c.t1),
         cursorBrush = SolidColor(c.t1),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
         keyboardActions = KeyboardActions(onNext = { onNext() }),
         decorationBox = { inner ->
-            Box(Modifier.dueWords({ layout.layout }, due, set = true, c)) {
+            Box(Modifier.dueWords({ layout.layout }, marks, c)) {
                 if (value.isEmpty()) ZkText(TITLE_PLACEHOLDER, style = Zk.type.title, color = c.t4)
                 inner()
             }
@@ -567,8 +584,8 @@ private fun ChipTray(
     r: com.uesteibar.zirkular.replica.Replica,
     extra: List<String>,
     open: (DraftProperty) -> Unit,
-    onRepeat: () -> Unit,
     dueChips: @Composable (today: LocalDate) -> Unit,
+    repeatChips: @Composable () -> Unit,
 ) {
     val assignee = draft.assignee?.let { r.members[it] }
     val epic = draft.epic?.let { r.epics[it] }
@@ -596,7 +613,7 @@ private fun ChipTray(
         } else if (repeat == null) {
             dueChips(today)
         }
-        ZkChip(onRepeat, label = repeat?.preview?.sentence ?: "Repeat", icon = ZkIcons.Repeat, placeholder = repeat == null)
+        repeatChips()
         ZkChip({ open(DraftProperty.Epic) }, label = epic?.name ?: "Epic", icon = ZkIcons.Layers, placeholder = epic == null)
         ZkChip(
             { open(DraftProperty.Complexity) },

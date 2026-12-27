@@ -31,7 +31,7 @@ class DraftFilesTest {
 
     private fun newIssue(owner: ReplicaKey, vararg files: String) = NewIssueForm(
         scope, sent, store.slot(owner, NEW_ISSUE_BOX),
-        NewIssueOpening(NewIssueDraft("dock"), null, "ada", Replica.EMPTY, Replica.EMPTY),
+        NewIssueOpening(NewIssueDraft("dock"), null, "ada", Replica.EMPTY, Replica.EMPTY, preview = NO_SERVER),
     ).apply {
         title = "Acme banner"
         files.forEach { pending += PendingFile(it, inline = false) }

@@ -38,6 +38,8 @@ data class NewIssueDraft(
     val repeat: RepeatDraft? = null,
     /** What was done about the due date. Null in a new draft and in one an older version saved: see [keptDue]. */
     val dueChoice: DueChoice? = null,
+    /** What was done about the repeat. Null in a new draft and in one an older version saved: see [keptRepeat]. */
+    val repeatChoice: RepeatChoice? = null,
 ) {
     /** An epic belongs to one project, so a new project clears it; so does an assignee who cannot take issues there. */
     fun withProject(r: Replica, id: String): NewIssueDraft {
@@ -121,7 +123,8 @@ fun startDraft(
  */
 fun keptPicks(r: Replica, saved: NewIssueDraft, start: NewIssueDraft, day: String?, status: String? = null): NewIssueDraft {
     val choice = keptDue(saved.due, saved.dueChoice, day)
-    val dated = saved.copy(due = choice.own, dueChoice = choice)
+    val repeats = keptRepeat(saved)
+    val dated = saved.copy(due = choice.own, dueChoice = choice, repeat = repeats.own, repeatChoice = repeats)
     val timed = if (status != null) dated.copy(status = status) else dated
     if (r.projects.isEmpty()) return timed
     val here = if (timed.project in r.projects) timed else timed.copy(project = start.project, epic = start.epic)

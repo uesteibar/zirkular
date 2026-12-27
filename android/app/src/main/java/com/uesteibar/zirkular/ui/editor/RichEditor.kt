@@ -237,9 +237,8 @@ internal fun BlockField(
     val codes = plan.targets.filter { it.kind == ChipTargetKind.Code }.map { it.value }
         .takeIf { copiesCode(openUrls, editing = editor.isFocused) }.orEmpty()
     // The words of a date are places in the block's Markdown: the field draws them where its plan puts them.
-    val due = LocalDueMark.current?.takeIf { it.place.block == block.id && base + it.place.to <= text.length }
-    val dueRange = due?.let { base + plan.visualAt(it.place.from) until base + plan.visualAt(it.place.to) }
-    val dueModifier = Modifier.dueTap(due, layout, dueRange)
+    val marks = LocalDueMarks.current.drawnIn(block.id, text.length - base) { base + plan.visualAt(it) }
+    val dueModifier = Modifier.dueTap(layout, marks)
     val tap = if (followLinks || openUrls) {
         Modifier.pointerInput(block.id, output, followLinks, openUrls) {
             awaitTargetTap(layout, { tappable(output.targets, followLinks, openUrls, editing = editor.isFocused) }) {
@@ -283,7 +282,7 @@ internal fun BlockField(
             keyboardType = KeyboardType.Text,
         ),
         decorator = TextFieldDecorator { inner ->
-            Box(Modifier.dueWords({ layout.layout }, dueRange, due?.set == true, c)) {
+            Box(Modifier.dueWords({ layout.layout }, marks, c)) {
                 if (placeholder != null && state.text.length <= LEAD.length) {
                     ZkText(placeholder, style = style, color = c.t4)
                 }

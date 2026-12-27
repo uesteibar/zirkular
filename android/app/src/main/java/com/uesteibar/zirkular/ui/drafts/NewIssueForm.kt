@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.uesteibar.zirkular.api.NewIssue
 import com.uesteibar.zirkular.api.NewRecurrence
+import com.uesteibar.zirkular.api.RecurrencePreview
+import com.uesteibar.zirkular.api.RecurrencePreviewBody
 import com.uesteibar.zirkular.api.ZkJson
 import com.uesteibar.zirkular.replica.Due
 import com.uesteibar.zirkular.replica.IssueFile
@@ -18,26 +20,43 @@ import com.uesteibar.zirkular.ui.duewords.DueField
 import com.uesteibar.zirkular.ui.editor.DuePlace
 import com.uesteibar.zirkular.ui.editor.EditorState
 import com.uesteibar.zirkular.ui.editor.dueTextOf
+import com.uesteibar.zirkular.ui.newissue.Asked
 import com.uesteibar.zirkular.ui.newissue.DueChoice
 import com.uesteibar.zirkular.ui.newissue.DueNow
+import com.uesteibar.zirkular.ui.newissue.Found
 import com.uesteibar.zirkular.ui.newissue.FoundDue
+import com.uesteibar.zirkular.ui.newissue.FoundRepeat
 import com.uesteibar.zirkular.ui.newissue.NewIssueDraft
 import com.uesteibar.zirkular.ui.newissue.NewIssueText
 import com.uesteibar.zirkular.ui.newissue.PendingFile
+import com.uesteibar.zirkular.ui.newissue.RepeatChoice
+import com.uesteibar.zirkular.ui.newissue.RepeatNow
+import com.uesteibar.zirkular.ui.newissue.RuleReader
+import com.uesteibar.zirkular.ui.newissue.WordMark
+import com.uesteibar.zirkular.ui.newissue.WordsOf
 import com.uesteibar.zirkular.ui.newissue.accept
+import com.uesteibar.zirkular.ui.newissue.chooseRepeat
+import com.uesteibar.zirkular.ui.newissue.dueEdited
 import com.uesteibar.zirkular.ui.newissue.dueNow
-import com.uesteibar.zirkular.ui.newissue.edited
 import com.uesteibar.zirkular.ui.newissue.freshDue
+import com.uesteibar.zirkular.ui.newissue.holdsRepeat
 import com.uesteibar.zirkular.ui.newissue.keptDue
 import com.uesteibar.zirkular.ui.newissue.keptPicks
+import com.uesteibar.zirkular.ui.newissue.keptRepeat
+import com.uesteibar.zirkular.ui.newissue.pick
 import com.uesteibar.zirkular.ui.newissue.refuse
+import com.uesteibar.zirkular.ui.newissue.repeatEdited
+import com.uesteibar.zirkular.ui.newissue.repeatNow
+import com.uesteibar.zirkular.ui.newissue.repeatShown
 import com.uesteibar.zirkular.ui.newissue.sentTitle
 import com.uesteibar.zirkular.ui.newissue.sortPending
+import com.uesteibar.zirkular.ui.repeat.RepeatDraft
 import com.uesteibar.zirkular.ui.shell.IssuePicks
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import java.time.LocalDateTime
-import com.uesteibar.zirkular.ui.newissue.pickDue as picked
 
 /** The one New issue draft of a member in a workspace; a new recurring issue shares it. */
 const val NEW_ISSUE_BOX = "new-issue"
@@ -99,11 +118,13 @@ class NewIssueOpening(
     val picks: IssuePicks? = null,
     /** The status of the board column it opens from: it wins over the draft's. */
     val status: String? = null,
+    /** The server's reading of a repeat rule; it throws when there is none. */
+    val preview: suspend (RecurrencePreviewBody) -> RecurrencePreview,
     /** The phone's clock: the words of a due date are read against it. */
     val now: () -> LocalDateTime = { LocalDateTime.now() },
 )
 
-/** The title and the fields a create goes out with: the words that set the date have left the title. */
+/** The title and the fields a create goes out with: the words that set the date or the repeat have left the title. */
 class Outgoing(val title: String, val draft: NewIssueDraft)
 
 /** An issue the draft turned out to have made already; no [key] for a recurring issue. */
@@ -138,11 +159,9 @@ private fun broughtBack(gone: SavedNewIssue, since: SavedNewIssue?): SavedNewIss
         newer.title.takeIf { it != title }.orEmpty(),
         newer.text.takeIf { it != gone.text }.orEmpty(),
     ).filter { it.isNotBlank() }.joinToString(PARAGRAPH_GAP)
-    val refused = newer.draft.dueChoice?.refused.orEmpty()
     return gone.copy(
         id = newDraftId(),
-        // Words turned down since stay turned down.
-        draft = gone.draft.copy(dueChoice = gone.draft.dueChoice?.let { it.copy(refused = (it.refused + refused).distinct()) }),
+        draft = turnedDown(gone.draft, newer.draft),
         title = title,
         text = text,
         files = (gone.files + newer.files).distinctBy { it.id },
@@ -152,6 +171,12 @@ private fun broughtBack(gone: SavedNewIssue, since: SavedNewIssue?): SavedNewIss
         old = true,
     )
 }
+
+/** [draft] with the words turned down [since] turned down in it too. */
+private fun turnedDown(draft: NewIssueDraft, since: NewIssueDraft): NewIssueDraft = draft.copy(
+    dueChoice = draft.dueChoice?.let { it.copy(refused = (it.refused + since.dueChoice?.refused.orEmpty()).distinct()) },
+    repeatChoice = draft.repeatChoice?.let { it.copy(refused = (it.refused + since.repeatChoice?.refused.orEmpty()).distinct()) },
+)
 
 /** Undo with no sheet open: [gone] goes back on disk. */
 fun bringBack(slot: DraftSlot, gone: SavedNewIssue) =
@@ -164,22 +189,31 @@ class NewIssueForm(
     private val slot: DraftSlot,
     private val opening: NewIssueOpening,
 ) {
-    private val fresh = opening.start.copy(dueChoice = freshDue(opening.start.due))
+    private val fresh = opening.start.copy(dueChoice = freshDue(opening.start.due), repeatChoice = keptRepeat(opening.start))
     var draft by mutableStateOf(fresh)
     var title by mutableStateOf("")
     val editor = EditorState("", scope)
 
-    /** The description as a due date is read from it. */
+    /** The description as words are read from it. */
     private val description by derivedStateOf { dueTextOf(editor.doc.blocks) }
 
-    /** The text the accepted words were last looked for in: an edit since then moves them. */
+    /** The texts the accepted words were last looked for in: an edit since then moves them. */
     private var described by mutableStateOf("")
+    private var titled by mutableStateOf("")
     private var now by mutableStateOf(opening.now())
+    private val text by derivedStateOf { NewIssueText(title, description.text) }
+    private val reader = RuleReader(scope, opening.preview)
 
-    /** The due date the sheet shows and Create sends, and the words it comes from or that offer one. */
-    val due: DueNow by derivedStateOf {
-        dueNow(followed(), NewIssueText(title, description.text), now, draft.repeat != null)
+    /** The words that set or offer a repeat, read by the server or not yet. */
+    private val wanted by derivedStateOf {
+        repeatNow(followedRepeat(), text, now, holdsRepeat(followed(), attached()))
     }
+
+    /** The repeat the sheet shows and Create sends, and the words it comes from or that offer one. */
+    val repeating: RepeatNow by derivedStateOf { repeatShown(followedRepeat(), wanted, reader.read, text) }
+
+    /** The due date, the same way. */
+    val due: DueNow by derivedStateOf { dueNow(followed(), text, now, repeating.repeat != null) }
     val pending = mutableStateListOf<PendingFile>()
     val extraLabels = mutableStateListOf<String>()
 
@@ -240,8 +274,10 @@ class NewIssueForm(
     private fun take(was: SavedNewIssue, picks: NewIssueDraft = was.draft) {
         id = was.id
         val choice = picks.dueChoice ?: keptDue(picks.due, null)
-        draft = picks.copy(due = choice.own, dueChoice = choice)
+        val repeats = keptRepeat(picks)
+        draft = picks.copy(due = choice.own, dueChoice = choice, repeat = repeats.own, repeatChoice = repeats)
         title = was.title
+        titled = title
         editor.load(was.text)
         described = description.text
         editor.uploaded.clear()
@@ -268,21 +304,21 @@ class NewIssueForm(
     }
 
     private fun snapshot() = SavedNewIssue(
-        id, draft.copy(due = due.due, dueChoice = followed()), title, editor.markdown, editor.uploaded.values.toList(), pending.toList(), extraLabels.toList(),
-        creating, send, old,
+        id, draft.copy(due = due.due, dueChoice = followed(), repeat = repeating.repeat, repeatChoice = followedRepeat()), title, editor.markdown,
+        editor.uploaded.values.toList(), pending.toList(), extraLabels.toList(), creating, send, old,
     )
 
     /** What a change is judged by. A repeat rule's preview is the server's, read again on each opening. */
     private fun content(): List<Any?> = listOf(
         // The date is worked out of the words and the clock: a day passing is no change of the draft.
-        draft.copy(repeat = null, due = null), draft.repeat?.text, draft.repeat?.tz, title, editor.markdown, pending.toList(),
-        extraLabels.toList(),
+        draft.copy(repeat = null, due = null, repeatChoice = draft.repeatChoice?.copy(own = null)), draft.repeat?.text,
+        draft.repeat?.tz, title, editor.markdown, pending.toList(), extraLabels.toList(),
     )
 
     /** Writes the draft, or takes it away when nothing is left worth keeping. */
     fun keep() {
         if (isClosed || id in receipts) return
-        followDue()
+        follow()
         if (!touched && content() == atOpen) return
         touched = true
         val now = snapshot()
@@ -291,30 +327,63 @@ class NewIssueForm(
     }
 
     private fun followed(): DueChoice =
-        edited(draft.dueChoice ?: freshDue(draft.due), described, description.text, now)
+        dueEdited(draft.dueChoice ?: freshDue(draft.due), described, description.text, now)
 
-    /** Takes in what an edit of the description did to an accepted date. */
-    private fun followDue() {
-        val text = description.text
-        if (text == described) return
-        val choice = followed()
-        if (choice != draft.dueChoice) draft = draft.copy(dueChoice = choice)
-        described = text
+    private fun followedRepeat(): RepeatChoice {
+        val choice = repeatEdited(draft.repeatChoice ?: keptRepeat(draft), DueField.Title, titled, title, now)
+        return repeatEdited(choice, DueField.Description, described, description.text, now)
     }
 
+    /** Takes in what an edit of the title or the description did to accepted words. */
+    private fun follow() {
+        if (description.text == described && title == titled) return
+        val dates = followed()
+        val repeats = followedRepeat()
+        if (dates != draft.dueChoice || repeats != draft.repeatChoice) draft = draft.copy(dueChoice = dates, repeatChoice = repeats)
+        described = description.text
+        titled = title
+    }
+
+    /** Words must not set a repeat over a file or a picture that waits for the issue. */
+    private fun attached() = editor.isUploading || sortPending(pending.toList(), editor.markdown).link.isNotEmpty()
+
     private fun choose(change: (DueChoice) -> DueChoice) {
-        followDue()
+        follow()
         val choice = change(followed())
         draft = draft.copy(due = choice.own, dueChoice = choice)
     }
 
-    /** Where in the description's blocks the words of the date stand, when they are there. */
-    internal val descriptionDue: DuePlace?
-        get() = (due.set ?: due.offer)?.takeIf { it.field == DueField.Description }
-            ?.let { description.placeOf(it.words.from, it.words.to) }
+    private fun chooseRepeats(change: (RepeatChoice) -> RepeatChoice) {
+        follow()
+        val choice = change(followedRepeat())
+        draft = draft.copy(repeat = choice.own, repeatChoice = choice)
+    }
 
-    /** The title a create goes out with. */
-    val titleSent: String get() = sentTitle(title, due)
+    private fun drawn(field: DueField, of: WordsOf, set: Found<*>?, offer: Found<*>?): WordMark? {
+        val found = (set ?: offer)?.takeIf { it.field == field } ?: return null
+        return WordMark(of, set != null, found.words.from, found.words.to)
+    }
+
+    private fun marks(field: DueField) = listOfNotNull(
+        drawn(field, WordsOf.Due, due.set, due.offer),
+        drawn(field, WordsOf.Repeat, repeating.set, repeating.offer?.found),
+    )
+
+    /** The words drawn in the title: of the date or of the repeat, never both. */
+    val titleMark: WordMark? get() = marks(DueField.Title).firstOrNull()
+
+    /** The words drawn in the description, and where they stand in its blocks. */
+    internal val descriptionMarks: List<Pair<WordMark, DuePlace>>
+        get() = marks(DueField.Description).mapNotNull { mark -> description.placeOf(mark.from, mark.to)?.let { mark to it } }
+
+    /** Words were pressed: set ones are undone, offered ones accepted. */
+    fun onWords(mark: WordMark) = when (mark.of) {
+        WordsOf.Due -> if (mark.set) undoDue() else acceptDue()
+        WordsOf.Repeat -> if (mark.set) undoRepeat() else acceptRepeat()
+    }
+
+    /** The title a create goes out with: words that set the date or the repeat leave it. */
+    val titleSent: String get() = sentTitle(title, if (repeating.repeat != null) repeating else due)
 
     /** Midnight passed, or the phone's clock or zone changed: the words are read again. */
     fun readAgain() {
@@ -322,11 +391,11 @@ class NewIssueForm(
     }
 
     /** A date from the date picker, No due date included. */
-    fun pickDue(due: Due?) = choose { picked(it, due) }
+    fun pickDue(due: Due?) = choose { pick(it, due) }
 
     fun acceptDue() {
         val offer = due.offer ?: return
-        choose { accept(it, offer.words, description.text) }
+        choose { accept(it, offer, text) }
     }
 
     /** Takes back the date that words set. */
@@ -341,20 +410,72 @@ class NewIssueForm(
         choose { refuse(it, words) }
     }
 
-    private fun wordsOf(found: FoundDue) =
-        NewIssueText(title, description.text)[found.field].substring(found.words.from, found.words.to)
+    private fun wordsOf(found: Found<*>) = text[found.field].substring(found.words.from, found.words.to)
 
     /** The words that set the date, as typed. */
     val setWords: String? get() = due.set?.let(::wordsOf)
 
-    fun outgoing(): Outgoing {
-        readAgain()
-        val read = due
-        return Outgoing(titleSent, draft.copy(due = read.due))
+    /** A rule from the Repeat picker, or its "Remove repeat". */
+    fun pickRepeat(picked: RepeatDraft?) {
+        val set = wanted.set
+        chooseRepeats { chooseRepeat(it, set, picked, text) }
     }
 
-    /** [keep] on each change, for as long as it is called. */
-    suspend fun keepWhileChanging() = snapshotFlow(::content).collect { keep() }
+    fun acceptRepeat() {
+        val offer = repeating.offer ?: return
+        chooseRepeats { accept(it, offer.found, text) }
+    }
+
+    /** Takes back the repeat that words set. */
+    fun undoRepeat() = refuseRepeatWords(repeating.set)
+
+    /** Turns down the repeat that words offer. */
+    fun refuseRepeat() = refuseRepeatWords(repeating.offer?.found)
+
+    private fun refuseRepeatWords(found: FoundRepeat?) {
+        if (found == null) return
+        val words = wordsOf(found)
+        chooseRepeats { refuse(it, words) }
+    }
+
+    /** The words that set the repeat, as typed. */
+    val repeatWords: String? get() = repeating.set?.let(::wordsOf)
+
+    /** The server read a picked rule again: the days it gives move. */
+    fun pickedRead(was: RepeatDraft, preview: RecurrencePreview) {
+        if (draft.repeat != was) return
+        val read = was.copy(preview = preview)
+        draft = draft.copy(repeat = read, repeatChoice = draft.repeatChoice?.copy(own = read))
+    }
+
+    private fun asked(found: FoundRepeat?) = found?.let { Asked(it.words.rule, it.field, wordsOf(it)) }
+
+    /** Whether words are about to set a repeat that the server has not read yet. */
+    fun unread(): Boolean {
+        val next = asked(wanted.set) ?: return false
+        return reader.read?.rule != next.rule || reader.read?.field != next.field
+    }
+
+    /** Reads the rule a create waits for. False when the sheet closed first. */
+    suspend fun readRule(): Boolean = reader.settle({ asked(wanted.set) }) { now.toLocalDate() } && !isClosed
+
+    fun outgoing(): Outgoing {
+        readAgain()
+        return Outgoing(titleSent, draft.copy(due = due.due, repeat = repeating.repeat))
+    }
+
+    /** [keep] on each change and the reading of the rule the words say, for as long as it is called. */
+    suspend fun keepWhileChanging(): Unit = coroutineScope {
+        launch { snapshotFlow(::content).collect { keep() } }
+        try {
+            // Also on another day, and at each change of the text: a read that failed is tried again then.
+            snapshotFlow { Triple(asked(wanted.set ?: wanted.offer), now.toLocalDate(), text) }.collect { (rule, today) ->
+                if (!isClosed) reader.ask(rule, today)
+            }
+        } finally {
+            reader.stop()
+        }
+    }
 
     /** The saved instance state: what the disk does not have, the picks of a sheet with no draft. */
     fun save(): String? {
@@ -379,7 +500,7 @@ class NewIssueForm(
     fun sending(confirmed: Replica, view: Replica, out: Outgoing = outgoing()): Outgoing {
         val title = out.title
         val project = draft.project
-        val recurring = draft.repeat != null
+        val recurring = out.draft.repeat != null
         val had = listOf(confirmed, view).flatMap { r ->
             if (recurring) {
                 r.recurrences.values.filter { it.projectId == project && it.template.title == title }.map { it.id }
@@ -450,6 +571,7 @@ class NewIssueForm(
         val loose = if (id in receipts) emptyList() else takeLoose()
         keep()
         isClosed = true
+        reader.stop()
         return loose
     }
 

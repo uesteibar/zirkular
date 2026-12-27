@@ -1,5 +1,8 @@
 package com.uesteibar.zirkular.ui.drafts
 
+import com.uesteibar.zirkular.api.RecurrencePreview
+import com.uesteibar.zirkular.api.RecurrencePreviewBody
+import java.io.IOException
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.ReplicaKey
 import com.uesteibar.zirkular.ui.issue.ReplyTarget
@@ -8,6 +11,9 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+
+/** No server to read a repeat rule. */
+val NO_SERVER: suspend (RecurrencePreviewBody) -> RecurrencePreview = { throw IOException("No connection") }
 
 class MapDisk : DraftDisk {
     val entries = mutableMapOf<String, String>()

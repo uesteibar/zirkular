@@ -38,7 +38,7 @@ class NewIssueDueDraftTest {
 
     private fun open(day: String? = null, confirmed: Replica = REPLICA) = NewIssueForm(
         scope, sent, slot(),
-        NewIssueOpening(NewIssueDraft("dock", due = day?.let(::Due)), day, "ada", REPLICA, confirmed, now = { clock }),
+        NewIssueOpening(NewIssueDraft("dock", due = day?.let(::Due)), day, "ada", REPLICA, confirmed, preview = NO_SERVER, now = { clock }),
     )
 
     private fun NewIssueForm.write(title: String = this.title, description: String? = null) = apply {
@@ -98,10 +98,10 @@ class NewIssueDueDraftTest {
     @Test
     fun `no words are read while it repeats, and they are once the repeat is taken off`() {
         val form = open().write("Send it friday")
-        form.draft = form.draft.copy(repeat = RepeatDraft("every week", "UTC", RecurrencePreview("FREQ=WEEKLY", "rrule", "Every week", "UTC")))
+        form.pickRepeat(RepeatDraft("every week", "UTC", RecurrencePreview("FREQ=WEEKLY", "rrule", "Every week", "UTC")))
         assertNull(form.date())
         assertEquals("Send it friday", form.outgoing().title)
-        form.draft = form.draft.copy(repeat = null)
+        form.pickRepeat(null)
         assertEquals("2027-01-01", form.date())
     }
 

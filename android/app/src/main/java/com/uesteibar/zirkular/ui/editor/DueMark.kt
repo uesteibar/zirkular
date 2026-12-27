@@ -71,11 +71,19 @@ internal fun dueTextOf(blocks: List<EditorBlock>): DueText {
     return DueText(text.toString(), lines)
 }
 
-/** The words of the description that a due date comes from ([set]) or that only offer one, and what a tap on them does. */
+/** The words of the description that a due date or a repeat comes from ([set]) or that only offer one, and what a tap on them does. */
 internal data class DueMark(val place: DuePlace, val set: Boolean, val onTap: () -> Unit)
 
-/** Set by a sheet that reads dates: no other editor draws or takes any of this. */
-internal val LocalDueMark = compositionLocalOf<DueMark?> { null }
+/** Set by a sheet that reads words: no other editor draws or takes any of this. */
+internal val LocalDueMarks = compositionLocalOf<List<DueMark>> { emptyList() }
+
+/** A mark on the drawn text of one field: the characters of its words there. */
+internal data class DrawnMark(val range: IntRange, val set: Boolean, val onTap: () -> Unit)
+
+/** The marks of [block] whose words are within its [length], where [drawnAt] puts them on screen. */
+internal fun List<DueMark>.drawnIn(block: Long, length: Int, drawnAt: (Int) -> Int): List<DrawnMark> =
+    filter { it.place.block == block && it.place.to <= length }
+        .map { DrawnMark(drawnAt(it.place.from) until drawnAt(it.place.to), it.set, it.onTap) }
 
 /** A box around the characters of [range] on each line they are on. */
 private fun lineBoxes(layout: TextLayoutResult, range: IntRange): List<Rect> {
@@ -92,38 +100,35 @@ private val DASH = 3.dp
 private val DASH_WIDTH = 1.5.dp
 private val DASH_DROP = 4.dp
 
-/** Colour behind the words that set a date, a dashed line under those that only offer one. */
-internal fun Modifier.dueWords(layout: () -> TextLayoutResult?, range: IntRange?, set: Boolean, colors: ZkColors): Modifier =
-    if (range == null) this else drawBehind {
+/** Colour behind the words that set a value, a dashed line under those that only offer one. */
+internal fun Modifier.dueWords(layout: () -> TextLayoutResult?, marks: List<DrawnMark>, colors: ZkColors): Modifier =
+    if (marks.isEmpty()) this else drawBehind {
         val text = layout() ?: return@drawBehind
-        for (box in lineBoxes(text, range)) {
-            if (set) {
-                val over = box.copy(left = box.left - WASH_OVERHANG.toPx(), right = box.right + WASH_OVERHANG.toPx())
-                drawRoundRect(colors.dueWash, over.topLeft, over.size, CornerRadius(WASH_RADIUS.toPx()))
-            } else {
-                val y = text.getLineBaseline(text.getLineForVerticalPosition(box.center.y)) + DASH_DROP.toPx()
-                val dashes = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
-                drawLine(colors.dueLine, Offset(box.left, y), Offset(box.right, y), DASH_WIDTH.toPx(), pathEffect = dashes)
+        for (mark in marks) {
+            for (box in lineBoxes(text, mark.range)) {
+                if (mark.set) {
+                    val over = box.copy(left = box.left - WASH_OVERHANG.toPx(), right = box.right + WASH_OVERHANG.toPx())
+                    drawRoundRect(colors.dueWash, over.topLeft, over.size, CornerRadius(WASH_RADIUS.toPx()))
+                } else {
+                    val y = text.getLineBaseline(text.getLineForVerticalPosition(box.center.y)) + DASH_DROP.toPx()
+                    val dashes = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
+                    drawLine(colors.dueLine, Offset(box.left, y), Offset(box.right, y), DASH_WIDTH.toPx(), pathEffect = dashes)
+                }
             }
         }
     }
 
-/** A tap on the words of a date. A long press stays with the field, which selects. */
+/** A tap on marked words. A long press stays with the field, which selects. */
 @Composable
-internal fun Modifier.dueTap(mark: DueMark?, layout: TextLayoutHolder, range: IntRange?): Modifier =
-    if (mark == null) this else dueTap(layout, range, mark.onTap)
-
-@Composable
-internal fun Modifier.dueTap(layout: TextLayoutHolder, range: IntRange?, onTap: () -> Unit): Modifier {
-    val words = rememberUpdatedState(range)
-    val tap = rememberUpdatedState(onTap)
+internal fun Modifier.dueTap(layout: TextLayoutHolder, marks: List<DrawnMark>): Modifier {
+    val words = rememberUpdatedState(marks)
     return pointerInput(layout) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
-            val at = words.value ?: return@awaitEachGesture
             val text = layout.layout ?: return@awaitEachGesture
-            if (lineBoxes(text, at).none { it.contains(down.position) }) return@awaitEachGesture
-            takeTap(down, takesPress = false) { tap.value() }
+            val mark = words.value.firstOrNull { mark -> lineBoxes(text, mark.range).any { it.contains(down.position) } }
+                ?: return@awaitEachGesture
+            takeTap(down, takesPress = false) { mark.onTap() }
         }
     }
 }
