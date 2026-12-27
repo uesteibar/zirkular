@@ -10,7 +10,7 @@ import com.uesteibar.zirkular.ui.components.ZkConfirmSheet
 import kotlinx.coroutines.launch
 
 internal const val PUSH_CARD_TITLE = "Get notified when an agent needs you"
-internal const val PUSH_CARD_MESSAGE = "A push tells you when a request, a mention or a reply is waiting. You can change this any time on your profile."
+internal const val PUSH_CARD_MESSAGE = "A push tells you when a request, a mention or a reply is waiting, or an issue is due. You can change this any time on your profile."
 internal const val PUSH_CARD_TURN_ON = "Turn on"
 internal const val PUSH_CARD_NOT_NOW = "Not now"
 
