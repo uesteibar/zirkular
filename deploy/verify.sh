@@ -50,6 +50,7 @@ part publish deploy/test_publish.sh
 part install deploy/test_install.sh
 part verify deploy/test_verify.sh
 part warm-worktree tools/test_warm_worktree.sh
+part complexity 'npm ci --ignore-scripts --prefix tools/complexity; node --test "tools/complexity/*.test.ts"'
 
 # A part that no job of CI names would never run there, and nothing would say so.
 in_ci=" $(sed -n 's/^ *- parts: *//p' "$CI_YML" | tr '\n' ' ') "

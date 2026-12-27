@@ -7,6 +7,16 @@ default:
 web-deps:
     test -x web/node_modules/.bin/vite || (cd web && npm ci)
 
+# The complexity tool's locked grammars, installed on first use. No package's install script runs.
+complexity-deps:
+    @test -f tools/complexity/node_modules/.package-lock.json || (cd tools/complexity && npm ci --ignore-scripts >&2)
+
+# Score the functions this branch touched against what they were on main (.claude/skills/boyscout).
+[positional-arguments]
+[no-exit-message]
+complexity *args: complexity-deps
+    @COMPLEXITY_CALLED_FROM={{quote(invocation_directory())}} node tools/complexity/cli.ts "$@"
+
 # Server on a free port, plus Vite with a proxy to it. Dev home: ./.zirkular
 dev: web-deps
     #!/usr/bin/env bash
