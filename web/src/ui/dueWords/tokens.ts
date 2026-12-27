@@ -1,5 +1,8 @@
-/** A piece of the text and where it stands, in UTF-16 units. `glued`: nothing, not even a space, parts it from the one before. */
-export type Token = { kind: Kind; text: string; from: number; to: number; glued: boolean }
+/**
+ * A piece of the text and where it stands, in UTF-16 units. `glued`: nothing, not even a space, parts it from the one
+ * before. `capital`: written with a capital first letter, which folding takes away.
+ */
+export type Token = { kind: Kind; text: string; from: number; to: number; glued: boolean; capital: boolean }
 type Kind = 'word' | 'number' | 'date' | 'sign' | 'opaque'
 
 const OPAQUE = '\ufffc'
@@ -28,7 +31,7 @@ function piecesOf(line: string, start: number): Token[] {
   return Array.from(line.matchAll(PIECE), (m) => {
     const [kind, raw] = Object.entries(m.groups!).find(([, v]) => v !== undefined) as [Kind, string]
     const from = start + m.index
-    const token = { kind, text: kind === 'word' ? fold(raw) : raw, from, to: from + raw.length, glued: from === end }
+    const token = { kind, text: kind === 'word' ? fold(raw) : raw, from, to: from + raw.length, glued: from === end, capital: /^\p{Lu}/u.test(raw) }
     end = token.to
     return token
   })

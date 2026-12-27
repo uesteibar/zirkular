@@ -5,7 +5,7 @@ import { clausesAt } from './repeatClauses'
 import { headAt, type Head } from './repeatHeads'
 import { timeAt } from './times'
 import { endsClean, linesOf, numberAt, phraseAt, signAt, startsClean, wordAt, type Token } from './tokens'
-import { ARTICLES, COUNTS, LIMITS, MAY_LIMIT, MONTHS, NAMED_BY_DAY, NOT_REPEATED_AFTER, PART_TIMES, SAYS_MORE, SPANS, WEEKDAYS } from './vocabulary'
+import { ARTICLES, COUNTS, LIMITS, MAY_LIMIT, MONTHS, NAMED_AFTER, NAMED_BY_DAY, NOT_REPEATED_AFTER, PART_TIMES, SAYS_MORE, SPANS, WEEKDAYS } from './vocabulary'
 
 /**
  * Reads repeats in English and Spanish words, on the device, into the English that the server's Repeat parser reads. A
@@ -84,8 +84,14 @@ function ruleOf(head: Head, { on, part, time, starting, until, times }: NonNulla
     .join(' ')
 }
 
-/** "Daily" with nothing else counts only as the last word of a title. */
-const countsAlone = (line: Token[], end: number, field: DueField) => field === 'title' && line.slice(end).every((t) => CLOSING.has(t.text))
+/**
+ * "Daily" with nothing else counts only as the last word of a title, and not where it may be the name of a page: with a
+ * capital, or after "on" or "to".
+ */
+function countsAlone(line: Token[], from: number, end: number, field: DueField): boolean {
+  if (field !== 'title' || NAMED_AFTER.has(wordAt(line, from - 1) ?? '')) return false
+  return !line.slice(from, end).some((t) => t.capital) && line.slice(end).every((t) => CLOSING.has(t.text))
+}
 
 /** The repeat said from `i` on. Null for one that cannot be read whole. */
 function repeatAt(line: Token[], i: number, field: DueField, today: string): Said | null | undefined {
@@ -97,7 +103,7 @@ function repeatAt(line: Token[], i: number, field: DueField, today: string): Sai
   const clauses = clausesAt(line, head, today)
   if (!clauses) return null
   const { end, says } = clauses
-  if (head.adverb && !lead && end === head.end && !countsAlone(line, end, field)) return undefined
+  if (head.adverb && !lead && end === head.end && !countsAlone(line, i, end, field)) return undefined
   if (!isWhole(line, end, today) || (lead && says.time)) return null
   return { start, end, rule: ruleOf(head, says, lead?.time) }
 }

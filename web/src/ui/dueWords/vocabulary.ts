@@ -157,6 +157,8 @@ export const ADVERBS = phrases<Span>([
   ['month', 'monthly|mensualmente'],
   ['year', 'yearly|annually|anualmente'],
 ])
+/** After these a bare "daily" is a place: "scroll on daily", "a filter to weekly". */
+export const NAMED_AFTER = words('on in to en')
 /** "The last friday", "el segundo martes": which one of a month, counted from its end when negative. */
 export const NTHS = table({
   first: 1, second: 2, third: 3, fourth: 4, last: -1,
