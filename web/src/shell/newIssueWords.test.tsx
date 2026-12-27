@@ -103,6 +103,16 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+/**
+ * The server's create of a recurring issue, already in the replica. A create that the replica does not show waits some
+ * seconds for it, and then closes the dialog of whatever test runs by then.
+ */
+const createsRecurring = () => {
+  const { base } = useReplica.getState()
+  useReplica.setState({ base: { ...base, recurrences: { r1: { id: 'r1' } as never } } })
+  return vi.spyOn(api, 'createRecurrence').mockResolvedValue({ events: [], recurrence: { id: 'r1' } } as never)
+}
+
 describe('a date in the title of a new issue', () => {
   it('fills the due date, and its words leave the title that is sent', async () => {
     await open()
@@ -229,7 +239,7 @@ describe('a date in the description of a new issue', () => {
 
 describe('a new issue that repeats', () => {
   it('reads no date from its words', async () => {
-    const recurring = vi.spyOn(api, 'createRecurrence').mockResolvedValue({ events: [], recurrence: { id: 'r1' } } as never)
+    const recurring = createsRecurring()
     vi.spyOn(api, 'previewRecurrence').mockResolvedValue(repeat.preview)
     newIssueDraft().write(draft({ title: 'Send the invoice friday', repeat }))
     await open()
@@ -356,7 +366,7 @@ describe('a repeat in the words of a new issue', () => {
   let previewed: MockInstance<typeof api.previewRecurrence>
 
   beforeEach(() => {
-    recurring = vi.spyOn(api, 'createRecurrence').mockResolvedValue({ events: [], recurrence: { id: 'r1' } } as never)
+    recurring = createsRecurring()
     previewed = vi.spyOn(api, 'previewRecurrence').mockImplementation(async ({ text }) => previewOf(text))
   })
 
