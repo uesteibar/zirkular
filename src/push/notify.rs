@@ -397,12 +397,11 @@ fn settle(
         return (row, None);
     }
     let alert = if row.due {
-        // Something newer takes the reminder's place. What was already owed
-        // while the reminder was up, quiet hours held: it rings.
-        let was_held = prev.due && prev.reminder_at.is_some();
+        // Something newer takes the reminder's place. What was already owed,
+        // quiet hours held: it rings, however recent the last `show`.
         row.reminder_at = None;
         row.count = counted(items.len());
-        was_held || prev.shown_at.is_none_or(|at| now - at >= ALERT_GAP_MS)
+        prev.due || prev.shown_at.is_none_or(|at| now - at >= ALERT_GAP_MS)
     } else if row.stale || (!prev.showing && grew && touch.reopened && from_others(prev, items)) {
         false
     } else {
@@ -1795,6 +1794,23 @@ mod tests {
 
         let morning = sent(&team, madrid("2100-06-23T08:00"));
         assert_eq!(told(&morning), [Some((Kind::Mention, 1, true))]);
+    }
+
+    #[test]
+    fn what_quiet_hours_held_rings_right_after_a_reminder_that_is_over() {
+        let team = due_at_three();
+        nights_off(&team, &team.ana);
+        due(&team, "07:59", T0);
+        sent(&team, T0);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, madrid("2100-06-21T23:00"));
+        assert_eq!(pass(&team, 0, on_day("07:59")), [rang(1)]);
+        move_status(&team, Status::Done, T0);
+        assert_eq!(told(&sent(&team, on_day("07:59") + 1000)), [CLEARED]);
+
+        let out = sent(&team, on_day("08:00"));
+
+        assert_eq!(told(&out), [Some((Kind::Mention, 1, true))]);
     }
 
     #[test]
