@@ -1,0 +1,16 @@
+{
+  "about": "A reminder's second line, held by web/src/push/sw.test.ts and NotificationRulesTest.kt. `zone` is the device's, `now` its clock when the notification is shown, `due_at` the instant on the wire (there in ms).",
+  "cases": [
+    { "name": "on time", "zone": "Europe/Madrid", "due_at": "2026-12-27T14:00:00Z", "now": "2026-12-27T14:00:00Z", "key": "HOM-14", "count": 1, "body": "Due now · 15:00 · HOM-14" },
+    { "name": "the same instant in another zone", "zone": "America/New_York", "due_at": "2026-12-27T14:00:00Z", "now": "2026-12-27T14:00:00Z", "key": "HOM-14", "count": 1, "body": "Due now · 09:00 · HOM-14" },
+    { "name": "five minutes late is still now", "zone": "Europe/Madrid", "due_at": "2026-12-27T14:00:00Z", "now": "2026-12-27T14:05:00Z", "key": "HOM-14", "count": 1, "body": "Due now · 15:00 · HOM-14" },
+    { "name": "a second past five minutes is late", "zone": "Europe/Madrid", "due_at": "2026-12-27T14:00:00Z", "now": "2026-12-27T14:05:01Z", "key": "HOM-14", "count": 1, "body": "Was due at 15:00 · HOM-14" },
+    { "name": "a device clock that is behind", "zone": "Europe/Madrid", "due_at": "2026-12-27T14:00:00Z", "now": "2026-12-27T13:58:00Z", "key": "HOM-14", "count": 1, "body": "Due now · 15:00 · HOM-14" },
+    { "name": "late from another day", "zone": "Europe/Madrid", "due_at": "2026-12-26T22:00:00Z", "now": "2026-12-27T07:00:00Z", "key": "HOM-21", "count": 1, "body": "Was due Dec 26, 23:00 · HOM-21" },
+    { "name": "today here, yesterday in UTC", "zone": "Europe/Madrid", "due_at": "2026-12-26T23:30:00Z", "now": "2026-12-27T07:00:00Z", "key": "HOM-21", "count": 1, "body": "Was due at 00:30 · HOM-21" },
+    { "name": "yesterday here, today in UTC", "zone": "America/New_York", "due_at": "2026-12-27T03:00:00Z", "now": "2026-12-27T12:00:00Z", "key": "HOM-21", "count": 1, "body": "Was due Dec 26, 22:00 · HOM-21" },
+    { "name": "just past midnight is still now", "zone": "Europe/Madrid", "due_at": "2026-12-26T22:59:00Z", "now": "2026-12-26T23:02:00Z", "key": "HOM-14", "count": 1, "body": "Due now · 23:59 · HOM-14" },
+    { "name": "late from another year", "zone": "Europe/Madrid", "due_at": "2025-12-30T08:00:00Z", "now": "2026-12-27T07:00:00Z", "key": "HOM-3", "count": 1, "body": "Was due Dec 30, 2025, 09:00 · HOM-3" },
+    { "name": "more in the same notification", "zone": "Europe/Madrid", "due_at": "2026-12-27T14:00:00Z", "now": "2026-12-27T14:00:00Z", "key": "HOM-14", "count": 3, "body": "Due now · 15:00 · HOM-14 · 3 new" }
+  ]
+}
