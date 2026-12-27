@@ -1,5 +1,6 @@
 // One file before and after: which functions the change touched, and what that did to them.
 import { LIMITS, type Metric } from "./limits.ts";
+import { UNNAMED } from "./language.ts";
 import type { Measured } from "./measure.ts";
 
 export type Change = {
@@ -18,10 +19,11 @@ export type Finding = Change & { kind: Kind };
 
 export type Comparison = { findings: Finding[]; simpler: Change[] };
 
+/** The names that name one function. Two with none are not the same function for it. */
 function namedOnce(functions: Measured[]): Set<string> {
   const times = new Map<string, number>();
   for (const fn of functions) times.set(fn.name, (times.get(fn.name) ?? 0) + 1);
-  return new Set([...times].flatMap(([name, count]) => (count === 1 ? [name] : [])));
+  return new Set([...times].flatMap(([name, count]) => (count === 1 && !name.includes(UNNAMED) ? [name] : [])));
 }
 
 /**

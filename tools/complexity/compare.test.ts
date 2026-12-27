@@ -54,6 +54,13 @@ test("moved and edited into another scope is new", () => {
   assert.deepEqual(found([fn("a", 20)], [moved]), [["new-over-limit", "m > a", 21, null]]);
 });
 
+test("a function without a name pairs only identical source", () => {
+  const unnamed = (ifs: number) => measure("a.js", `[() => {\n${"  if (a) {}\n".repeat(ifs)}}];`).functions;
+  assert.deepEqual(unnamed(1).map((f) => f.name), ["<anonymous>"]);
+  assert.deepEqual(compare(unnamed(20), unnamed(20)).findings, []);
+  assert.deepEqual(compare(unnamed(20), unnamed(18)).findings.map((f) => [f.kind, f.before]), [["new-over-limit", null]]);
+});
+
 test("a name used twice pairs only identical source", () => {
   const before = [fn("f", 17), fn("f", 18)];
   assert.deepEqual(found(before, before), []);

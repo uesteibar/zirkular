@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { children, code, elseOf, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
+import { UNNAMED, children, code, elseOf, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
 
 // `#[cfg(test)]`, `#[cfg(all(test, ..))]`, `#[test]` and `#[tokio::test]`, not `cfg(any(test, ..))`.
 const TEST_ATTRIBUTE = /^#!?\[\s*(cfg\s*\(\s*(all\s*\(\s*)?test\b|(\w+::)*test\b)/;
@@ -27,7 +27,7 @@ const isMethod = (node: Node): boolean =>
 
 function found(node: Node, scope: Label[]) {
   if (node.type !== "function_item" || !field(node, "body")) return null;
-  const own = field(node, "name")?.text ?? "<anonymous>";
+  const own = field(node, "name")?.text ?? UNNAMED;
   const self = isMethod(node) ? [`self.${own}`, `Self::${own}`] : [own];
   const params = field(node, "parameters");
   return { name: qualified(scope, own), node, self, params: params ? children(params).filter((p) => p.type === "parameter").length : 0 };

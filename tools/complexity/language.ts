@@ -46,6 +46,9 @@ export function elseOf(node: Node): Node | null {
   return clause ? (code(clause)[0] ?? null) : null;
 }
 
+/** The name of a function that nothing names. */
+export const UNNAMED = "<anonymous>";
+
 const PLAIN_CALLEE = /^[\p{L}\p{N}_$.?!]+$/u;
 const LAST_MEMBER = /\.\s*([\p{L}_$][\p{L}\p{N}_$]*)$/u;
 
@@ -56,7 +59,7 @@ const LAST_MEMBER = /\.\s*([\p{L}_$][\p{L}\p{N}_$]*)$/u;
 export function calleeName(callee: string): string {
   if (PLAIN_CALLEE.test(callee)) return callee;
   const last = LAST_MEMBER.exec(callee)?.[1];
-  return last ? `.${last}` : "<anonymous>";
+  return last ? `.${last}` : UNNAMED;
 }
 
 export type Label = { id: number; text: string };

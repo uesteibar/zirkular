@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { calleeName, children, code, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
+import { UNNAMED, calleeName, children, code, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
 
 const has = (node: Node, type: string): Node | undefined => children(node).find((child) => child.type === type);
 
@@ -33,7 +33,7 @@ function functionName(node: Node): string {
   const name = field(node, "name");
   const dot = name?.previousSibling;
   const receiver = dot?.type === "." ? dot.previousNamedSibling : null;
-  return `${receiver ? `${receiver.text}.` : ""}${name?.text ?? "<anonymous>"}`;
+  return `${receiver ? `${receiver.text}.` : ""}${name?.text ?? UNNAMED}`;
 }
 
 type Named = { own: string; bound?: number };
@@ -48,15 +48,15 @@ function calledBy(call: Node): string {
 /** A lambda outside any function: the property or parameter that keeps it, or the call it is passed to. */
 function lambdaName(node: Node): Named {
   for (let up = node.parent; up; up = up.parent) {
-    if (up.type === "property_declaration") return { own: propertyName(up) ?? "<anonymous>", bound: up.id };
-    if (up.type === "class_parameter") return { own: children(up).find((c) => c.type === "identifier")?.text ?? "<anonymous>" };
+    if (up.type === "property_declaration") return { own: propertyName(up) ?? UNNAMED, bound: up.id };
+    if (up.type === "class_parameter") return { own: children(up).find((c) => c.type === "identifier")?.text ?? UNNAMED };
     if (up.type === "call_expression") return { own: `${calleeName(calledBy(up))}()` };
   }
-  return { own: "<anonymous>" };
+  return { own: UNNAMED };
 }
 
 function accessor(suffix: string): (node: Node) => Named {
-  return (node) => ({ own: `${propertyName(node.parent) ?? "<anonymous>"}.${suffix}`, bound: node.parent?.id });
+  return (node) => ({ own: `${propertyName(node.parent) ?? UNNAMED}.${suffix}`, bound: node.parent?.id });
 }
 
 const NAMES: Record<string, (node: Node) => Named> = {

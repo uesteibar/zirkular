@@ -1,6 +1,6 @@
 // TypeScript, JavaScript and JSX.
 import type { Node } from "web-tree-sitter";
-import { calleeName, children, code, elseOf, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
+import { UNNAMED, calleeName, children, code, elseOf, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
 
 const DECLARATIONS = new Set(["function_declaration", "generator_function_declaration", "method_definition"]);
 const FUNCTIONS = new Set([...DECLARATIONS, "function_expression", "generator_function", "arrow_function"]);
@@ -57,7 +57,7 @@ const unquoted = (text: string): string => text.replace(/^(['"])(.*)\1$/, "$2");
 function callName(call: Node): string {
   const first = code(field(call, "arguments") ?? call)[0];
   const callee = calleeName(field(call, "function")?.text ?? "");
-  if (callee === "<anonymous>") return callee;
+  if (callee === UNNAMED) return callee;
   return `${callee}(${first?.type === "string" ? first.text : ""})`;
 }
 
@@ -76,10 +76,10 @@ function named(node: Node): Named {
   const wrapped = outermost(node);
   const holder = wrapped.parent;
   const key = holder && HOLDERS[holder.type];
-  if (holder && key) return { own: unquoted(field(holder, key)?.text ?? "<anonymous>"), bound: holder.id };
+  if (holder && key) return { own: unquoted(field(holder, key)?.text ?? UNNAMED), bound: holder.id };
   if (holder?.type === "export_statement") return { own: own ?? "default" };
   if (wrapped.type === "call_expression") return { own: callName(wrapped) };
-  return { own: own ?? "<anonymous>" };
+  return { own: own ?? UNNAMED };
 }
 
 const isMethod = (node: Node): boolean => node.type === "method_definition" || node.parent?.type === "pair";
