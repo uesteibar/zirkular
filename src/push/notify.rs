@@ -1751,21 +1751,19 @@ mod tests {
 
     #[test]
     fn what_quiet_hours_hold_stays_held_when_a_reminder_rings() {
-        // Also within the gap that silences one notification after another.
-        for release in ["07:58", "08:00"] {
-            let team = due_at_three();
-            nights_off(&team, &team.ana);
-            due(&team, "07:57", T0);
-            sent(&team, T0);
-            comment(&team, &team.bo, &mention(&team.ana), None, T0);
-            sent(&team, madrid("2100-06-21T23:00"));
+        let team = due_at_three();
+        nights_off(&team, &team.ana);
+        due(&team, "07:59", T0);
+        sent(&team, T0);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, madrid("2100-06-21T23:00"));
 
-            assert_eq!(pass(&team, 0, on_day("07:57")), [rang(1)], "{release}");
-            assert_eq!(sent(&team, on_day("07:58")), [], "still quiet");
-            let out = sent(&team, madrid("2100-06-22T08:00"));
+        assert_eq!(pass(&team, 0, on_day("07:59")), [rang(1)]);
+        assert_eq!(sent(&team, on_day("07:59") + 1000), [], "still quiet");
+        // With a sound, though within the gap that silences a burst.
+        let out = sent(&team, on_day("08:00"));
 
-            assert_eq!(told(&out), [Some((Kind::Mention, 1, true))]);
-        }
+        assert_eq!(told(&out), [Some((Kind::Mention, 1, true))]);
     }
 
     #[test]
