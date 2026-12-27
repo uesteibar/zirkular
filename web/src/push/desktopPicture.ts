@@ -5,10 +5,11 @@ import { useReplica } from '../replica/store'
 import type { Member } from '../replica/types'
 import { useWorkspaces } from '../shell/workspaces'
 import { drawMember } from './picture'
+import { CLOCK, CLOCK_MARKED, DUE_KIND } from './reminder'
 
 export const PICTURE_WAIT_MS = 1_000
 
-type Shown = { workspace: string; newest?: { actor_id?: string } }
+type Shown = { workspace: string; newest?: { kind?: string; actor_id?: string } }
 
 /** Member ids are the same in every workspace: the open one, else what is kept of the message's. */
 async function memberOf(slug: string, id: string): Promise<Member | undefined> {
@@ -23,7 +24,16 @@ async function memberOf(slug: string, id: string): Promise<Member | undefined> {
 /** macOS puts the app's icon beside the picture itself; elsewhere the picture carries it. */
 const marked = () => !/Mac/.test(navigator.userAgent)
 
+/** A PNG the server serves, as the app takes a picture. */
+async function served(path: string): Promise<string | undefined> {
+  const res = await fetch(path)
+  if (!res.ok) return undefined
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  return `data:image/png;base64,${btoa(bytes.reduce((text, byte) => text + String.fromCharCode(byte), ''))}`
+}
+
 async function draw({ workspace, newest }: Shown): Promise<string | undefined> {
+  if (newest?.kind === DUE_KIND) return served(marked() ? CLOCK_MARKED : CLOCK)
   if (!newest?.actor_id) return undefined
   const member = await memberOf(workspace, newest.actor_id)
   return member && drawMember(member, marked())

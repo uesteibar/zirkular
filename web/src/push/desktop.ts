@@ -7,6 +7,7 @@
 import { api, ApiError } from '../api'
 import { goTo } from '../shell/navigator'
 import { pictureFor } from './desktopPicture'
+import { DUE_KIND, reminderWords } from './reminder'
 
 /** A click on a notification. Matches `OPEN_EVENT` in desktop/src/notifications/message.rs. */
 export const OPEN_EVENT = 'zirkular:open'
@@ -27,8 +28,10 @@ type Named = { workspace: string; issue: string }
 /** What the stream sends, as far as the page reads it: the app checks the rest. */
 type StreamMessage =
   | { type: 'up'; issues: Named[] }
-  | ({ type: 'show'; newest?: { actor_id?: string } } & Named)
+  | Show
   | ({ type: 'clear' } & Named)
+
+type Show = { type: 'show'; newest?: { kind?: string; actor_id?: string; text?: string; due_at?: number } } & Named
 
 export const invoker = (): Invoke | undefined =>
   typeof window === 'undefined' ? undefined : (window as Window & { __TAURI_INTERNALS__?: { invoke: Invoke } }).__TAURI_INTERNALS__?.invoke
@@ -61,13 +64,23 @@ function next(step: () => unknown) {
   handed = handed.then(step).catch(() => {})
 }
 
+/**
+ * A reminder's `text` is the server's, in the issue's zone: the app is handed what this device's clock says. An app from
+ * before reminders shows it as it gets it, with the key before the title.
+ */
+function inDeviceWords(message: Show): Show {
+  const { newest } = message
+  if (newest?.kind !== DUE_KIND || !newest.due_at) return message
+  return { ...message, newest: { ...newest, text: reminderWords(newest.due_at, Date.now()) } }
+}
+
 function handMessage(message: StreamMessage) {
   switch (message.type) {
     case 'up':
       return hand('notifications_up', () => ({ issues: message.issues }))
     case 'show':
       // An app that takes no picture ignores it.
-      return hand('show_notification', async () => ({ message, picture: await pictureFor(message) }))
+      return hand('show_notification', async () => ({ message: inDeviceWords(message), picture: await pictureFor(message) }))
     case 'clear':
       return hand('clear_notification', () => ({ workspace: message.workspace, issue: message.issue }))
   }

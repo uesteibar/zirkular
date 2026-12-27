@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setNavigator } from '../shell/navigator'
 import {
@@ -247,6 +248,52 @@ describe('following the stream', () => {
     expect(app.handed().at(-1)).toEqual(['notifications_up', { issues: [] }])
     await start()
     expect(Source.last.url).toBe(STREAM)
+  })
+})
+
+type DueCase = { name: string; zone: string; due_at: string; now: string; key: string; count: number; body: string }
+/** The table that also holds the browser's words and the phone's. */
+const DUE = JSON.parse(readFileSync(new URL('../../../android/parity/reminder-words.json', import.meta.url), 'utf8')) as { cases: DueCase[] }
+
+describe('a reminder', () => {
+  const home = process.env.TZ
+  afterEach(() => {
+    if (home === undefined) delete process.env.TZ
+    else process.env.TZ = home
+  })
+
+  /** As the server sends it: `text` is in the issue's zone, for who does not know the kind. */
+  const reminder = (c: DueCase) => ({
+    type: 'show',
+    workspace: 'acme',
+    issue: c.key,
+    title: 'Water the plants',
+    count: c.count,
+    alert: true,
+    newest: { kind: 'due', actor: '', actor_id: '', text: 'Due now · 04:44', due_at: Date.parse(c.due_at) },
+    open: { issue: c.key },
+  })
+
+  async function handedFor(c: DueCase) {
+    process.env.TZ = c.zone
+    vi.setSystemTime(new Date(c.now))
+    const app = inApp()
+    await start()
+    Source.last.message('11', reminder(c))
+    await settle()
+    expect(app.handed()).toHaveLength(1)
+    return app.handed()[0]![1] as { message: ReturnType<typeof reminder>; picture?: string }
+  }
+
+  // An installed app puts the key before the title and shows `text` as it gets it, so these words are all it needs.
+  it.each(DUE.cases)('is handed with the time by this device: $name', async (c) => {
+    const { message } = await handedFor(c)
+    expect(message).toEqual({ v: 1, ...reminder(c), newest: { ...reminder(c).newest, text: c.body.split(` · ${c.key}`)[0] } })
+  })
+
+  it('goes with the clock as its picture', async () => {
+    vi.stubGlobal('fetch', async (path: string) => new Response(path === '/icons/clock-mark.png' ? 'PNG' : 'no', { status: 200 }))
+    expect((await handedFor(DUE.cases[0]!)).picture).toBe(`data:image/png;base64,${btoa('PNG')}`)
   })
 })
 

@@ -33,6 +33,23 @@ describe('the picture the desktop app is handed', () => {
   })
 
   it.each([
+    ['with the mark on it on Linux', LINUX, '/icons/clock-mark.png'],
+    ['clean on macOS', MAC, '/icons/clock.png'],
+  ])('is the clock for a reminder, %s', async (_name, userAgent, path) => {
+    vi.stubGlobal('navigator', { userAgent })
+    const fetch = vi.fn(async () => new Response('PNG'))
+    vi.stubGlobal('fetch', fetch)
+    expect(await pictureFor({ workspace: 'acme', newest: { kind: 'due', actor_id: '' } })).toBe(`data:image/png;base64,${btoa('PNG')}`)
+    expect(fetch).toHaveBeenCalledWith(path)
+    expect(drawn).not.toHaveBeenCalled()
+  })
+
+  it('is none when the server does not serve the clock', async () => {
+    vi.stubGlobal('fetch', async () => new Response('not found', { status: 404 }))
+    expect(await pictureFor({ workspace: 'acme', newest: { kind: 'due' } })).toBeUndefined()
+  })
+
+  it.each([
     ['nobody this page knows', show('m_who')],
     ['a server that names no id', show()],
     ['a message with no newest item', { workspace: 'acme' }],

@@ -53,6 +53,8 @@ pub struct Show {
 #[derive(Deserialize)]
 struct Newest {
     #[serde(default)]
+    kind: String,
+    #[serde(default)]
     actor: String,
     #[serde(default)]
     text: String,
@@ -64,6 +66,8 @@ struct Open {
 }
 
 const WIRE_VERSION: u64 = 1;
+/// The `newest.kind` of a reminder: an issue's due time came.
+const DUE_KIND: &str = "due";
 const SLUG_LENGTH: std::ops::RangeInclusive<usize> = 2..=32;
 const PROJECT_KEY_LENGTH: std::ops::RangeInclusive<usize> = 2..=8;
 const MAX_NUMBER_DIGITS: usize = 10;
@@ -102,10 +106,16 @@ impl Show {
             }
             None => format!("/{}/issue/{}", key.workspace, key.issue),
         };
-        // The words of `notificationOf` in web/public/sw.js.
-        let title = format!("{} {}", key.issue, line(&self.title, MAX_TITLE));
+        // The words of `notificationOf` in web/public/sw.js. A reminder is nobody's words:
+        // its title goes without the key, which follows when it was due.
+        let mut title = line(&self.title, MAX_TITLE);
         let actor = line(&self.newest.actor, MAX_ACTOR);
         let mut body = line(&self.newest.text, MAX_TEXT);
+        if self.newest.kind == DUE_KIND {
+            body = format!("{body} \u{b7} {}", key.issue);
+        } else {
+            title = format!("{} {title}", key.issue);
+        }
         if !actor.is_empty() {
             body = format!("{actor}: {body}");
         }
@@ -213,6 +223,29 @@ mod tests {
         .unwrap();
         assert_eq!(more.body, "can you look? \u{b7} 3 new");
         assert!(!more.sound);
+    }
+
+    /// A reminder as the page hands it: `text` is the server's, or the page's with this computer's time.
+    fn reminder(m: &mut Value, text: &str) {
+        m["issue"] = json!("HOM-14");
+        m["title"] = json!("Water the plants");
+        m["newest"] = json!({"kind": "due", "actor": "", "actor_id": "", "text": text, "due_at": 1_798_380_000_000_u64});
+        m["open"] = json!({"issue": "HOM-14"});
+    }
+
+    #[test]
+    fn a_reminder_puts_the_key_after_when_it_was_due() {
+        let one = note(|m| reminder(m, "Was due Dec 26, 23:00")).unwrap();
+        assert_eq!(one.title, "Water the plants");
+        assert_eq!(one.body, "Was due Dec 26, 23:00 \u{b7} HOM-14");
+        assert_eq!(one.path, "/home/issue/HOM-14");
+        assert!(one.sound);
+        let more = note(|m| {
+            reminder(m, "Due now \u{b7} 15:00");
+            m["count"] = json!(3);
+        })
+        .unwrap();
+        assert_eq!(more.body, "Due now \u{b7} 15:00 \u{b7} HOM-14 \u{b7} 3 new");
     }
 
     #[test]
