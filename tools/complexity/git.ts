@@ -77,6 +77,12 @@ export function changesSince(root: string, commit: string): FileChange[] {
   return changes;
 }
 
+/** The paths whose content is not in a commit yet. */
+export function notCommitted(root: string): Set<string> {
+  const changed = nulSeparated(git(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "HEAD", "--"));
+  return new Set([...changed, ...nulSeparated(git(root, "ls-files", "--others", "--exclude-standard", "-z"))]);
+}
+
 export function readNow(root: string, path: string): string | null {
   try {
     return readFileSync(join(root, path), "utf8");

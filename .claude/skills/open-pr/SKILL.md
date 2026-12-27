@@ -16,7 +16,7 @@ Did code change, even one line? Run this before anything else, so the pictures s
 just complexity
 ```
 
-- **It failed:** follow [boyscout](../boyscout/SKILL.md), then run it again.
+- **It failed:** follow [boyscout](../boyscout/SKILL.md), commit, then run it again.
 - **It passed, with functions "over a limit before":** boyscout too, to leave one of them simpler.
 - Its first line goes in the body under `## Checks`, as it was printed. A small change can fail, so do not
   judge by its size. If it does not run, write that there.

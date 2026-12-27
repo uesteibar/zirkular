@@ -87,6 +87,20 @@ describe("the command", () => {
     assert.deepEqual(failures(repo.root), ["src/a.rs old", "src/committed.rs committed", "src/untracked.rs untracked"]);
   });
 
+  test("names what is measured and not committed, until it is", () => {
+    const repo = repository({ "src/a.rs": fn("old", 1), "src/b.rs": fn("done", 1) });
+    repo.write("src/b.rs", fn("done", 2));
+    repo.commit();
+    repo.write("src/a.rs", fn("old", 2));
+    repo.write("src/new file.rs", fn("fresh", 1));
+    repo.write("notes.md", "not measured");
+    assert.deepEqual(json(repo.root).uncommitted, ["src/a.rs", "src/new file.rs"]);
+    assert.match(run(repo.root).stdout, /\*\*Not committed yet\*\*: `src\/a\.rs`, `src\/new file\.rs`\./);
+    repo.commit();
+    assert.deepEqual(json(repo.root).uncommitted, []);
+    assert.doesNotMatch(run(repo.root).stdout, /Not committed/);
+  });
+
   test("says where, how much, the limit and what it was", () => {
     const repo = repository({ "src/a.rs": fn("old", 20) });
     repo.write("src/a.rs", `\n${fn("old", 21)}`);

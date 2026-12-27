@@ -56,11 +56,17 @@ const cells = (finding: Finding & { path: string }): (string | number)[] => [
   finding.before ?? "-",
 ];
 
+const pending = ({ uncommitted }: Result): string[] =>
+  uncommitted.length
+    ? ["", `**Not committed yet**: ${uncommitted.map(code).join(", ")}. Commit before you open the PR, or it goes out without this.`]
+    : [];
+
 export function markdown(result: Result): string {
   const failures = failuresIn(result);
   const wasOver = result.findings.filter((finding) => finding.kind === "was-over");
   const lines = [
     verdictLine(result),
+    ...pending(result),
     ...table(
       "Failures",
       [...COLUMNS, "Why"],
