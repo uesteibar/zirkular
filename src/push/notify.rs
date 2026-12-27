@@ -23,6 +23,8 @@ use crate::store::Store;
 pub const ALERT_GAP_MS: i64 = 2 * 60 * 1000;
 /// Events read in one step.
 pub const BATCH: usize = 500;
+/// How a reminder's text starts.
+const DUE_NOW: &str = "Due now";
 /// The text field whose new mentions notify.
 const DESCRIPTION: &str = "description";
 
@@ -40,19 +42,27 @@ struct Touch {
     by_other: bool,
     /// They took an answer back: the request is theirs to answer again.
     reopened: bool,
+    /// Its due time came since the last pass.
+    due: bool,
 }
 
 /// Reads the log on from the cursor, releases what quiet hours no longer
-/// hold, and moves the cursor: the messages to send now. The state is kept
-/// before anything is sent.
-pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
+/// hold, rings the due times that came, and moves the cursor: the messages to
+/// send now. The state is kept before anything is sent. `looked` is when this
+/// process last did it, 0 if never.
+pub fn step(store: &dyn Store, now: i64, looked: i64) -> Result<Vec<Outgoing>> {
     let cursor = store.push_cursor()?;
     let events = store.events_after(cursor, BATCH)?;
     let through = events.last().map_or(cursor, |e| e.seq);
     let open = store.open_push_issues()?;
+    // An idle pass records nothing, so the record alone would take a time set
+    // into the past just now for one that came: `looked` covers that. After a
+    // restart the record alone is right, as nothing changed while down.
+    let looked_at = store.push_looked_at()?;
+    let due = store.due_between(looked_at.max(looked), now)?;
 
     let mut touched: Vec<((MemberId, IssueId), Touch)> = vec![];
-    let mut touch = |member: &str, issue: &IssueId, by_other: bool, reopened: bool| {
+    let mut touch = |member: &str, issue: &IssueId, what: Touch| {
         let key = (member.to_string(), issue.clone());
         let at = match touched.iter().position(|(k, _)| *k == key) {
             Some(at) => at,
@@ -61,17 +71,30 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
                 touched.len() - 1
             }
         };
-        touched[at].1.by_other |= by_other;
-        touched[at].1.reopened |= reopened;
+        touched[at].1.by_other |= what.by_other;
+        touched[at].1.reopened |= what.reopened;
+        touched[at].1.due |= what.due;
     };
     for event in &events {
         let reopened = event.kind == events::REQUEST_REOPENED;
         for (member, issue) in targets(store, event, &open)? {
-            touch(&member, &issue, event.actor != member, reopened);
+            let what = Touch {
+                by_other: event.actor != member,
+                reopened,
+                ..Touch::default()
+            };
+            touch(&member, &issue, what);
         }
     }
     for row in open.iter().filter(|row| row.due || row.stale) {
-        touch(&row.member_id, &row.issue_id, false, false);
+        touch(&row.member_id, &row.issue_id, Touch::default());
+    }
+    for (member, issue) in &due {
+        let what = Touch {
+            due: true,
+            ..Touch::default()
+        };
+        touch(member, issue, what);
     }
 
     let mut humans = Humans::new(store);
@@ -90,11 +113,20 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
             .push_issue(&member, &issue)?
             .unwrap_or_else(|| PushIssue::empty(&member, &issue));
         let held = quiet::holds(&settings.quiet, now);
-        let workspace = match items.is_empty() {
+        let possible = match touch.due || prev.reminder_at.is_some() {
+            true => store
+                .reminder_due(&member, &issue)?
+                .filter(|_| settings.due),
+            false => None,
+        };
+        // The one up, or one whose time came: a time set after it passed is
+        // neither.
+        let reminder = possible.filter(|&at| touch.due || prev.reminder_at == Some(at));
+        let workspace = match items.is_empty() && reminder.is_none() {
             true => String::new(),
             false => workspace_of(store, &issue)?,
         };
-        let (row, sent) = settle(&prev, &items, &workspace, touch, held, now);
+        let (row, sent) = settle(&prev, &items, &workspace, touch, reminder, held, now);
         let message = match sent {
             None => None,
             // What is on the device is under the workspace it was shown with:
@@ -103,13 +135,12 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
                 workspace: prev.shown_workspace.clone(),
                 issue: issue.clone(),
             }),
-            Some(Sent::Show { alert }) => Some(Message::Show(shown(
-                store,
-                &mut humans,
-                &issue,
-                &items,
-                alert,
-            )?)),
+            Some(Sent::Show { alert }) => {
+                let mut told = items;
+                told.retain(|item| item.seq <= row.shown_seq);
+                let show = shown(store, &mut humans, &issue, &told, row.reminder_at, alert)?;
+                Some(Message::Show(show))
+            }
         };
         if let Some(message) = message {
             out.push(Outgoing {
@@ -121,7 +152,12 @@ pub fn step(store: &dyn Store, now: i64) -> Result<Vec<Outgoing>> {
             rows.push(row);
         }
     }
-    store.save_push(&rows, through)?;
+    // Written only along with the cursor, or when a due time passed.
+    let looked_at = match due.is_empty() && through == cursor {
+        true => looked_at,
+        false => looked_at.max(now),
+    };
+    store.save_push(&rows, through, looked_at)?;
     Ok(out)
 }
 
@@ -158,7 +194,13 @@ pub fn up(store: &dyn Store, member: &str, after: Option<i64>, now: i64) -> Resu
         }
         // Nothing when they can no longer see it: its `clear` is on the way.
         let mut items = store.open_items(member, &row.issue_id, through)?;
-        if items.is_empty() {
+        let reminder = match row.reminder_at {
+            Some(at) => store
+                .reminder_due(member, &row.issue_id)?
+                .filter(|&due| due == at),
+            None => None,
+        };
+        if items.is_empty() && reminder.is_none() {
             continue;
         }
         up.issues
@@ -168,8 +210,11 @@ pub fn up(store: &dyn Store, member: &str, after: Option<i64>, now: i64) -> Resu
             continue;
         };
         items.retain(|item| item.seq <= row.shown_seq && wanted(&settings, &item.kind));
-        if from_others(&row, &items) {
-            let show = shown(store, &mut humans, &row.issue_id, &items, alert)?;
+        let reminder = reminder.filter(|_| settings.due);
+        if reminder.is_some() || from_others(&row, &items) {
+            // Quiet hours silence a replay, but not a reminder's.
+            let alert = alert || reminder.is_some();
+            let show = shown(store, &mut humans, &row.issue_id, &items, reminder, alert)?;
             up.replay.push((at, Message::Show(show)));
         }
     }
@@ -289,38 +334,73 @@ enum Sent {
 /// which workspace), and a request they took back comes back, both silently.
 /// Quiet hours leave such an update `stale`, owed like what is `due`.
 /// Nothing left clears whatever is up, quiet hours or not.
+///
+/// A `reminder` counts as one more item. When its time has just come it rings,
+/// quiet hours or not, and it stays until something newer is shown.
 fn settle(
     prev: &PushIssue,
     items: &[OpenItem],
     workspace: &str,
     touch: Touch,
+    reminder: Option<i64>,
     held: bool,
     now: i64,
 ) -> (PushIssue, Option<Sent>) {
     let mut row = prev.clone();
-    let Some(newest) = items.last() else {
+    row.reminder_at = reminder;
+    let newest_seq = items.last().map_or(0, |item| item.seq);
+    let open = items.len() + usize::from(reminder.is_some());
+    if open == 0 {
         row.count = 0;
         row.newest_seq = 0;
         row.due = false;
         row.stale = false;
         row.showing = false;
         return (row, prev.showing.then_some(Sent::Clear));
-    };
-    let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
-    let grew = count > prev.count || newest.seq > prev.newest_seq;
-    row.count = count;
-    row.newest_seq = newest.seq;
+    }
+    let counted = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let before = prev.count - u32::from(prev.reminder_at.is_some());
+    let grew = counted(items.len()) > before || newest_seq > prev.newest_seq;
+    row.count = counted(open);
+    row.newest_seq = newest_seq;
     let unseen = items.iter().any(|item| item.seq > prev.shown_seq);
     row.due = (prev.due || (grew && touch.by_other)) && unseen;
-    let differs = count != prev.shown_count
-        || newest.seq != prev.shown_seq
+    let differs = row.count != prev.shown_count
+        || newest_seq != prev.shown_seq
         || workspace != prev.shown_workspace;
-    row.stale = prev.showing && differs && from_others(prev, items);
+    let theirs = reminder.is_some() || prev.reminder_at.is_some() || from_others(prev, items);
+    row.stale = prev.showing && differs && theirs;
+    if touch.due && reminder.is_some() {
+        // It tells what is on the devices and the reminder: what quiet hours
+        // hold is neither counted nor taken for shown.
+        let told = items
+            .iter()
+            .take_while(|item| !held || item.seq <= prev.shown_seq);
+        let (told, last) = told.fold((0, 0), |(n, _), item| (n + 1, item.seq));
+        row.due &= held;
+        row.stale = false;
+        record_show(&mut row, last, counted(told + 1), workspace, now);
+        return (row, Some(Sent::Show { alert: true }));
+    }
     if held {
+        // A reminder that is over goes now, though what else is open waits.
+        let only_reminder_up = prev.reminder_at.is_some()
+            && reminder.is_none()
+            && !items.iter().any(|item| item.seq <= prev.shown_seq);
+        if prev.showing && only_reminder_up {
+            row.showing = false;
+            row.stale = false;
+            return (row, Some(Sent::Clear));
+        }
         return (row, None);
     }
     let alert = if row.due {
-        prev.shown_at.is_none_or(|at| now - at >= ALERT_GAP_MS)
+        // Something newer takes the reminder's place. What was already owed
+        // while the reminder was up, quiet hours held: it rings.
+        let was_held = prev.due && prev.reminder_at.is_some();
+        row.reminder_at = None;
+        row.count = counted(items.len());
+        was_held || prev.shown_at.is_none_or(|at| now - at >= ALERT_GAP_MS)
     } else if row.stale || (!prev.showing && grew && touch.reopened && from_others(prev, items)) {
         false
     } else {
@@ -328,12 +408,18 @@ fn settle(
     };
     row.due = false;
     row.stale = false;
+    let count = row.count;
+    record_show(&mut row, newest_seq, count, workspace, now);
+    (row, Some(Sent::Show { alert }))
+}
+
+/// Notes what a `show` going out now tells the devices.
+fn record_show(row: &mut PushIssue, newest_seq: i64, count: u32, workspace: &str, now: i64) {
     row.showing = true;
     row.shown_at = Some(now);
-    row.shown_seq = newest.seq;
+    row.shown_seq = newest_seq;
     row.shown_count = count;
     row.shown_workspace = workspace.to_string();
-    (row, Some(Sent::Show { alert }))
 }
 
 /// Whether anything open came from someone else: a push never shows a human
@@ -354,15 +440,47 @@ fn slug_of(store: &dyn Store, workspace: &str) -> Result<String> {
     Ok(store.places()?.slugs.remove(workspace).unwrap_or_default())
 }
 
+/// The `show` of an issue: the reminder when one is up, or else the newest of
+/// the items.
 fn shown(
     store: &dyn Store,
     humans: &mut Humans,
     issue: &IssueId,
     items: &[OpenItem],
+    reminder: Option<i64>,
     alert: bool,
 ) -> Result<Show> {
+    let found = store.issue(issue)?;
+    let count = items.len() + usize::from(reminder.is_some());
+    let (newest, open) = match reminder {
+        Some(due_at) => {
+            // The issue's own clock time: only a client that does not know
+            // the kind shows it.
+            let time = found.as_ref().and_then(|i| i.due_time.as_deref());
+            let newest = Newest {
+                kind: Kind::Due,
+                actor: String::new(),
+                actor_id: String::new(),
+                text: format!("{DUE_NOW} · {}", time.unwrap_or_default()),
+                due_at: Some(due_at),
+            };
+            (newest, Open::Issue(issue.key().to_string()))
+        }
+        None => newest_of(humans, issue, items)?,
+    };
+    Ok(Show {
+        issue: issue.clone(),
+        workspace: workspace_of(store, issue)?,
+        title: found.map(|i| i.title).unwrap_or_default(),
+        count,
+        alert,
+        newest,
+        open,
+    })
+}
+
+fn newest_of(humans: &mut Humans, issue: &IssueId, items: &[OpenItem]) -> Result<(Newest, Open)> {
     let newest = items.last().expect("a show has an open item");
-    let title = store.issue(issue)?.map(|i| i.title).unwrap_or_default();
     let (kind, open) = match &newest.kind {
         OpenItemKind::Request(id) => (Kind::Request, Open::Request(id.clone())),
         OpenItemKind::Notification(NotificationKind::Reply) => {
@@ -377,20 +495,14 @@ fn shown(
         }
     }
     let name = |id: &str| names.get(id).cloned().flatten();
-    Ok(Show {
-        issue: issue.clone(),
-        workspace: workspace_of(store, issue)?,
-        title,
-        count: items.len(),
-        alert,
-        newest: Newest {
-            kind,
-            actor: name(&newest.actor).unwrap_or_else(|| newest.actor.clone()),
-            actor_id: newest.actor.clone(),
-            text: one_line(&newest.text, name),
-        },
-        open,
-    })
+    let newest = Newest {
+        kind,
+        actor: name(&newest.actor).unwrap_or_else(|| newest.actor.clone()),
+        actor_id: newest.actor.clone(),
+        text: one_line(&newest.text, name),
+        due_at: None,
+    };
+    Ok((newest, open))
 }
 
 /// Members looked up once per step: names, and settings for the humans who
@@ -446,7 +558,7 @@ mod tests {
     use crate::apply::SETTLE_MS;
     use crate::model::{
         Actor, AnswerDraft, Block, BlockValue, CodeKind, Command, InboxMark, IssueDraft,
-        IssuePatch, NotificationsPatch, QuietPatch, Resolution,
+        IssuePatch, NotificationsPatch, QuietPatch, Resolution, Status,
     };
     use crate::push::payload::{Kind, Newest, Open, Show};
     use crate::store::SqliteStore;
@@ -580,7 +692,7 @@ mod tests {
     }
 
     fn sent(team: &Team, now: i64) -> Vec<Outgoing> {
-        step(&team.store, now).unwrap()
+        step(&team.store, now, 0).unwrap()
     }
 
     fn shows(team: &Team, now: i64) -> Vec<Show> {
@@ -611,6 +723,7 @@ mod tests {
             actor: by.1.into(),
             actor_id: by.0.into(),
             text: text.into(),
+            due_at: None,
         }
     }
 
@@ -838,7 +951,7 @@ mod tests {
             requests,
             mentions,
             replies,
-            quiet: None,
+            ..NotificationsPatch::default()
         };
         let cases: [(&str, NotificationsPatch); 3] = [
             ("requests", off(Some(false), None, None)),
@@ -1310,9 +1423,81 @@ mod tests {
         drop(team);
 
         let reopened = SqliteStore::open(&path).unwrap();
-        let out = step(&reopened, madrid("2026-12-23T08:00")).unwrap();
+        let out = step(&reopened, madrid("2026-12-23T08:00"), 0).unwrap();
 
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].member, ana);
+    }
+
+    const DAY: &str = "2100-06-22";
+    const DUE_TEXT: &str = "Due now · 15:00";
+
+    /// A Madrid wall-clock time on the day the tests are about.
+    fn on_day(time: &str) -> i64 {
+        madrid(&format!("{DAY}T{time}"))
+    }
+
+    fn update(team: &Team, patch: IssuePatch, now: i64) {
+        let key = team.issue.clone();
+        team.run(&team.human(), Command::UpdateIssue { key, patch }, now)
+            .unwrap();
+    }
+
+    fn assign(team: &Team, to: &str, now: i64) {
+        let patch = IssuePatch {
+            assignee_id: Some(Some(to.into())),
+            ..IssuePatch::default()
+        };
+        update(team, patch, now);
+    }
+
+    /// Ana sets the issue's due time, in Madrid.
+    fn due(team: &Team, time: &str, now: i64) {
+        let patch = IssuePatch {
+            due_date: Some(Some(DAY.into())),
+            due_time: Some(Some(time.into())),
+            due_tz: Some(Some(MADRID.into())),
+            ..IssuePatch::default()
+        };
+        update(team, patch, now);
+    }
+
+    fn move_status(team: &Team, status: Status, now: i64) {
+        let patch = IssuePatch {
+            status: Some(status),
+            ..IssuePatch::default()
+        };
+        update(team, patch, now);
+    }
+
+    /// Ana's issue, due at 15:00, with the log read.
+    fn due_at_three() -> Team {
+        let team = Team::new();
+        assign(&team, &team.ana, T0);
+        due(&team, "15:00", T0);
+        sent(&team, T0);
+        team
+    }
+
+    fn reminder(team: &Team, count: usize, alert: bool) -> Show {
+        let newest = Newest {
+            kind: Kind::Due,
+            actor: String::new(),
+            actor_id: String::new(),
+            text: DUE_TEXT.into(),
+            due_at: Some(on_day("15:00")),
+        };
+        show(team, count, alert, newest, Open::Issue(team.issue.clone()))
+    }
+
+    #[test]
+    fn a_due_time_rings_its_assignee_when_it_comes() {
+        let team = due_at_three();
+        assert_eq!(sent(&team, on_day("14:59")), []);
+
+        let out = sent(&team, on_day("15:00"));
+
+        let expected = Message::Show(reminder(&team, 1, true));
+        assert_eq!(out, [to(&team.ana, expected)]);
     }
 }

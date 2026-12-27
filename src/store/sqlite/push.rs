@@ -5,8 +5,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::error::Result;
 use crate::model::{
-    IssueId, NewPushSubscription, NotificationKind, NotificationSettings, OpenItem, OpenItemKind,
-    PushIssue, PushSubscription, RequestState,
+    IssueId, MemberId, NewPushSubscription, NotificationKind, NotificationSettings, OpenItem,
+    OpenItemKind, PushIssue, PushSubscription, RequestState, Status,
 };
 use crate::store::Viewer;
 
@@ -230,9 +230,56 @@ pub fn cursor(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT seq FROM push_cursor WHERE id = 1", [], |r| r.get(0))?)
 }
 
+pub fn looked_at(conn: &Connection) -> Result<i64> {
+    Ok(
+        conn.query_row("SELECT looked_at FROM push_cursor WHERE id = 1", [], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+/// Who each issue due in the window is assigned to. The window alone picks the
+/// index, so the lookup stays small however many issues are assigned.
+pub fn due_between(
+    conn: &Connection,
+    after: i64,
+    through: i64,
+) -> Result<Vec<(MemberId, IssueId)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT assignee_id, id FROM issues WHERE due_at > ?1 AND due_at <= ?2 ORDER BY due_at, id",
+    )?;
+    let rows = stmt.query_map([after, through], |r| {
+        Ok((r.get::<_, Option<MemberId>>(0)?, r.get(1)?))
+    })?;
+    let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(assignee, issue)| Some((assignee?, issue)))
+        .collect())
+}
+
+pub fn reminder_due(conn: &Connection, member: &str, issue: &IssueId) -> Result<Option<i64>> {
+    if super::scope::hidden_in(conn, Viewer::everywhere(member))?.issue(issue) {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT due_at FROM issues
+             WHERE id = ?1 AND assignee_id = ?2 AND due_at IS NOT NULL AND status NOT IN (?3, ?4)",
+            params![
+                issue,
+                member,
+                Status::Done.as_str(),
+                Status::Canceled.as_str()
+            ],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 const ISSUE_COLUMNS: &str =
     "member_id, issue_id, count, newest_seq, due, showing, shown_at, shown_seq, \
-     shown_count, shown_workspace, stale";
+     shown_count, shown_workspace, stale, reminder_at";
 
 fn issue_from_row(r: &Row) -> rusqlite::Result<PushIssue> {
     Ok(PushIssue {
@@ -247,6 +294,7 @@ fn issue_from_row(r: &Row) -> rusqlite::Result<PushIssue> {
         shown_count: r.get(8)?,
         shown_workspace: r.get(9)?,
         stale: r.get(10)?,
+        reminder_at: r.get(11)?,
     })
 }
 
@@ -280,19 +328,20 @@ pub fn open_issues(conn: &Connection) -> Result<Vec<PushIssue>> {
 
 /// A row that has nothing open and shows nothing is only kept for the time
 /// of its last `show`, which decides whether the next one alerts.
-pub fn save(conn: &Connection, rows: &[PushIssue], cursor: i64) -> Result<()> {
+pub fn save(conn: &Connection, rows: &[PushIssue], cursor: i64, looked_at: i64) -> Result<()> {
     for row in rows {
         conn.execute(
             &format!(
                 "INSERT INTO push_issues
                    (member_id, issue_key, issue_id, count, newest_seq, due, showing, shown_at,
-                    shown_seq, shown_count, shown_workspace, stale)
-                 VALUES (?1, {}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                    shown_seq, shown_count, shown_workspace, stale, reminder_at)
+                 VALUES (?1, {}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT (member_id, issue_id) DO UPDATE SET
                    count = excluded.count, newest_seq = excluded.newest_seq,
                    due = excluded.due, showing = excluded.showing, shown_at = excluded.shown_at,
                    shown_seq = excluded.shown_seq, shown_count = excluded.shown_count,
-                   shown_workspace = excluded.shown_workspace, stale = excluded.stale",
+                   shown_workspace = excluded.shown_workspace, stale = excluded.stale,
+                   reminder_at = excluded.reminder_at",
                 super::project::key_once("push_issues")
             ),
             params![
@@ -307,11 +356,16 @@ pub fn save(conn: &Connection, rows: &[PushIssue], cursor: i64) -> Result<()> {
                 row.shown_seq,
                 row.shown_count,
                 row.shown_workspace,
-                row.stale
+                row.stale,
+                row.reminder_at
             ],
         )?;
     }
-    conn.execute("UPDATE push_cursor SET seq = ?1 WHERE id = 1", [cursor])?;
+    // Unchanged values write no page: an idle pass leaves the file alone.
+    conn.execute(
+        "UPDATE push_cursor SET seq = ?1, looked_at = ?2 WHERE id = 1",
+        [cursor, looked_at],
+    )?;
     Ok(())
 }
 

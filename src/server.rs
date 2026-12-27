@@ -199,8 +199,8 @@ impl AppState {
     async fn notify(&self) -> Result<(Vec<Outgoing>, bool)> {
         let (store, hub) = (self.store.clone(), self.hub.clone());
         blocking(move || {
-            let outgoing = hub.turn(crate::now_ms(), |now| {
-                crate::push::notify::step(&*store, now)
+            let outgoing = hub.turn(crate::now_ms(), |now, looked| {
+                crate::push::notify::step(&*store, now, looked)
             })?;
             Ok((outgoing, store.push_cursor()? < store.head_seq()?))
         })

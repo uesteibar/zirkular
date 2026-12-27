@@ -640,7 +640,7 @@ fn a_copy_tells_no_one_even_when_it_names_or_assigns_a_human() {
         },
         at("2027-01-04T08:00"),
     );
-    crate::push::notify::step(&team.store, at("2027-01-04T08:00")).unwrap();
+    crate::push::notify::step(&team.store, at("2027-01-04T08:00"), 0).unwrap();
 
     pass(&team, at("2027-01-04T09:00"));
     team.run(
@@ -655,7 +655,7 @@ fn a_copy_tells_no_one_even_when_it_names_or_assigns_a_human() {
         Some(team.bo.as_str())
     );
     assert!(team.store.inbox(&team.bo).unwrap().is_empty());
-    let pushes = crate::push::notify::step(&team.store, at("2027-01-04T09:02")).unwrap();
+    let pushes = crate::push::notify::step(&team.store, at("2027-01-04T09:02"), 0).unwrap();
     assert!(pushes.is_empty(), "{pushes:?}");
 }
 

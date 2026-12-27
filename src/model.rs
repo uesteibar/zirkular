@@ -1073,6 +1073,8 @@ pub struct PushIssue {
     pub shown_workspace: String,
     /// What is up no longer says what is open: quiet hours hold the update.
     pub stale: bool,
+    /// The due moment of the reminder up for the issue. It counts as one item.
+    pub reminder_at: Option<i64>,
 }
 
 impl PushIssue {
@@ -1089,6 +1091,7 @@ impl PushIssue {
             shown_count: 0,
             shown_workspace: String::new(),
             stale: false,
+            reminder_at: None,
         }
     }
 }
@@ -1632,6 +1635,10 @@ pub struct NotificationSettings {
     pub mentions: bool,
     /// Comments that answer one of theirs.
     pub replies: bool,
+    /// The due time of an open issue assigned to them. Settings kept from
+    /// before it read as on.
+    #[serde(default = "due_by_default")]
+    pub due: bool,
     pub quiet: QuietHours,
 }
 
@@ -1648,12 +1655,17 @@ pub struct QuietHours {
     pub tz: String,
 }
 
+fn due_by_default() -> bool {
+    true
+}
+
 impl Default for NotificationSettings {
     fn default() -> NotificationSettings {
         NotificationSettings {
             requests: true,
             mentions: true,
             replies: true,
+            due: due_by_default(),
             quiet: QuietHours {
                 enabled: false,
                 from: "22:00".into(),
@@ -1672,6 +1684,7 @@ pub struct NotificationsPatch {
     pub requests: Option<bool>,
     pub mentions: Option<bool>,
     pub replies: Option<bool>,
+    pub due: Option<bool>,
     pub quiet: Option<QuietPatch>,
 }
 
@@ -1694,6 +1707,7 @@ impl NotificationSettings {
             requests: patch.requests.unwrap_or(self.requests),
             mentions: patch.mentions.unwrap_or(self.mentions),
             replies: patch.replies.unwrap_or(self.replies),
+            due: patch.due.unwrap_or(self.due),
             quiet: QuietHours {
                 enabled: quiet.enabled.unwrap_or(q.enabled),
                 from: quiet

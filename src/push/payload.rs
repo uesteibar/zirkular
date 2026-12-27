@@ -30,6 +30,8 @@ pub enum Kind {
     /// A comment that mentions them, or a description that newly does.
     Mention,
     Reply,
+    /// The issue's due time came.
+    Due,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +43,9 @@ pub struct Newest {
     /// carries the picture.
     pub actor_id: String,
     pub text: String,
+    /// The moment the issue is due, only with `Kind::Due`: a device writes the
+    /// time in its own zone.
+    pub due_at: Option<i64>,
 }
 
 /// Where tapping the notification goes.
@@ -95,25 +100,31 @@ impl Message {
 
     pub fn json(&self) -> Value {
         match self {
-            Message::Show(show) => json!({
-                "v": VERSION,
-                "type": SHOW,
-                "issue": show.issue.key(),
-                "workspace": show.workspace,
-                "title": show.title,
-                "count": show.count,
-                "alert": show.alert,
-                "newest": {
+            Message::Show(show) => {
+                let mut newest = json!({
                     "kind": show.newest.kind,
                     "actor": show.newest.actor,
                     "actor_id": show.newest.actor_id,
                     "text": show.newest.text,
-                },
-                "open": match &show.open {
-                    Open::Issue(key) => json!({ "issue": key }),
-                    Open::Request(id) => json!({ "request": id }),
-                },
-            }),
+                });
+                if let Some(due_at) = show.newest.due_at {
+                    newest["due_at"] = due_at.into();
+                }
+                json!({
+                    "v": VERSION,
+                    "type": SHOW,
+                    "issue": show.issue.key(),
+                    "workspace": show.workspace,
+                    "title": show.title,
+                    "count": show.count,
+                    "alert": show.alert,
+                    "newest": newest,
+                    "open": match &show.open {
+                        Open::Issue(key) => json!({ "issue": key }),
+                        Open::Request(id) => json!({ "request": id }),
+                    },
+                })
+            }
             Message::Clear { issue, workspace } => json!({
                 "v": VERSION,
                 "type": CLEAR,
@@ -324,6 +335,7 @@ mod tests {
                 actor: "Tenex".into(),
                 actor_id: "m_tenex".into(),
                 text: text.into(),
+                due_at: None,
             },
             open: Open::Issue("ZIR-12".into()),
         })
@@ -342,6 +354,7 @@ mod tests {
                 actor: "Forge".into(),
                 actor_id: "m_forge".into(),
                 text: "Pick a name".into(),
+                due_at: None,
             },
             count: 1,
             ..match show("Push", "") {

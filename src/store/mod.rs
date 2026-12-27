@@ -196,8 +196,17 @@ pub trait Store: Send + Sync + 'static {
     fn push_issues_of(&self, member: &str) -> Result<Vec<PushIssue>>;
     /// The push notifier's rows with something open.
     fn open_push_issues(&self) -> Result<Vec<PushIssue>>;
-    /// Keeps the rows and moves the cursor to `cursor`, together.
-    fn save_push(&self, rows: &[PushIssue], cursor: i64) -> Result<()>;
+    /// How far the notifier has looked at due times (ms).
+    fn push_looked_at(&self) -> Result<i64>;
+    /// Who each issue due after `after` and no later than `through` is
+    /// assigned to.
+    fn due_between(&self, after: i64, through: i64) -> Result<Vec<(MemberId, IssueId)>>;
+    /// When `issue` is due, if it can remind `member` of it: it is open,
+    /// assigned to them, due at a time and they can see it.
+    fn reminder_due(&self, member: &str, issue: &IssueId) -> Result<Option<i64>>;
+    /// Keeps the rows, moves the cursor to `cursor` and records how far due
+    /// times have been looked at, together.
+    fn save_push(&self, rows: &[PushIssue], cursor: i64, looked_at: i64) -> Result<()>;
     /// Events that matter to `viewer`, with the cursor for the next page.
     fn feed_in(&self, viewer: Viewer, after: i64, limit: usize) -> Result<Feed>;
     /// Every event of one project that `viewer` may see, their own included,

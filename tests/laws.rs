@@ -5428,7 +5428,7 @@ proptest! {
     #[test]
     fn law_30_workspaces(ops in town_ops()) {
         let town = town(&ops, |town, _| {
-            for push in notify::step(&town.store, town.now).unwrap() {
+            for push in notify::step(&town.store, town.now, 0).unwrap() {
                 let Message::Show(show) = push.message else { continue };
                 let to = town.accounts.iter().position(|a| a.id == push.member).unwrap();
                 let (_, project) = town.issues.iter().find(|(id, _)| *id == show.issue).unwrap();

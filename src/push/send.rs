@@ -325,6 +325,7 @@ mod tests {
                 actor: "Bo Lee".into(),
                 actor_id: "m_bo".into(),
                 text: "@Ana Ruiz have a look".into(),
+                due_at: None,
             },
             open: Open::Issue(ISSUE.into()),
         })

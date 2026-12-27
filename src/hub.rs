@@ -56,12 +56,13 @@ impl Hub {
         self.closed.subscribe()
     }
 
-    /// Runs a turn of the notifier and hands the streams what it sends. No two
-    /// turns get the same time, which the streams' ids rest on.
+    /// Runs a turn of the notifier, told its time and that of the last turn (0
+    /// before the first), and hands the streams what it sends. No two turns get
+    /// the same time, which the streams' ids rest on.
     pub fn turn(
         &self,
         now: i64,
-        run: impl FnOnce(i64) -> Result<Vec<Outgoing>>,
+        run: impl FnOnce(i64, i64) -> Result<Vec<Outgoing>>,
     ) -> Result<Vec<Outgoing>> {
         let mut last = self.between_turns();
         let at = if now <= *last && *last - now < SAME_MOMENT_MS {
@@ -69,7 +70,7 @@ impl Hub {
         } else {
             now
         };
-        let outgoing = run(at)?;
+        let outgoing = run(at, *last)?;
         *last = at;
         if !outgoing.is_empty() {
             let turn = Turn {

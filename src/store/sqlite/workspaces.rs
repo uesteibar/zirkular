@@ -629,7 +629,7 @@ mod tests {
         let head = team.store.head_seq().unwrap();
         let marks = vec![InboxMark::asked(&team.issue, head - 1, 0)];
         run(&ana, Command::MarkInbox { marks });
-        notify::step(&team.store, T0 + 2).unwrap();
+        notify::step(&team.store, T0 + 2, 0).unwrap();
         team
     }
 

@@ -27,10 +27,10 @@ use crate::error::Result;
 use crate::events::IssueSlice;
 use crate::model::{
     Code, CodeKind, Comment, Device, Effect, Epic, Event, InboxRow, Issue, IssueFile, IssueId,
-    IssueLink, Kind, Label, LaneEntry, Member, Membership, Mention, MyWorkspace, NewEvent,
-    NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile, Platform,
-    Project, ProjectId, PushIssue, PushSubscription, Recurrence, Request, RequestState, Status,
-    Workspace, WorkspaceId,
+    IssueLink, Kind, Label, LaneEntry, Member, MemberId, Membership, Mention, MyWorkspace,
+    NewEvent, NewPushSubscription, NotificationSettings, OpenItem, PendingAction, PendingFile,
+    Platform, Project, ProjectId, PushIssue, PushSubscription, Recurrence, Request, RequestState,
+    Status, Workspace, WorkspaceId,
 };
 use crate::placed::Places;
 use crate::pulse::{Board, Since};
@@ -77,6 +77,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (35, include_str!("migrations/0035_push_shown.sql")),
     (36, include_str!("migrations/0036_workspace_picture.sql")),
     (37, include_str!("migrations/0037_connected_by.sql")),
+    (38, include_str!("migrations/0038_due_notification.sql")),
 ];
 
 /// The migration that gave every project an agent access mode: from it on,
@@ -856,10 +857,22 @@ impl Store for SqliteStore {
         push::open_issues(&self.conn())
     }
 
-    fn save_push(&self, rows: &[PushIssue], cursor: i64) -> Result<()> {
+    fn push_looked_at(&self) -> Result<i64> {
+        push::looked_at(&self.conn())
+    }
+
+    fn due_between(&self, after: i64, through: i64) -> Result<Vec<(MemberId, IssueId)>> {
+        push::due_between(&self.conn(), after, through)
+    }
+
+    fn reminder_due(&self, member: &str, issue: &IssueId) -> Result<Option<i64>> {
+        push::reminder_due(&self.conn(), member, issue)
+    }
+
+    fn save_push(&self, rows: &[PushIssue], cursor: i64, looked_at: i64) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        push::save(&tx, rows, cursor)?;
+        push::save(&tx, rows, cursor, looked_at)?;
         tx.commit()?;
         Ok(())
     }
