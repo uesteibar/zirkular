@@ -9,6 +9,8 @@ import { goneText } from '../views/GoneFiles'
 import { creatingNow, goneAmong, madeBy, newIssueDraft, offerUndiscard, sendAs, worthKeeping, type Creating, type NewIssueDraft } from '../views/unsent'
 import { workspaceLeft } from './workspace'
 
+const READ_AGAIN = new Set(['preview', 'due'])
+
 /**
  * The draft behind one opening of the New issue dialog, whose uploads go by `scope`: `saved` is what it opens with, and
  * `keep` stores what it shows.
@@ -56,8 +58,8 @@ export function useKeptNewIssue(scope: string) {
   const keep = (content: Omit<NewIssueDraft, 'files'>) => {
     if (left()) return
     const shown = { ...content, files: pendingOf(scope) }
-    // The preview of a repeat rule is read again at each opening: that is no change.
-    const said = JSON.stringify(shown, (k, v) => (k === 'preview' ? undefined : v))
+    // The preview of a repeat rule and the date the words say are read again at each opening: that is no change.
+    const said = JSON.stringify(shown, (k, v) => (READ_AGAIN.has(k) ? undefined : v))
     opened.current ??= said
     if (said === opened.current && !changed.current) return
     changed.current = true

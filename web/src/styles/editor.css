@@ -17,6 +17,10 @@
 :is(.ed-desc,.ed-comment) .ProseMirror a{cursor:text}
 :is(.ed-desc,.ed-comment) .ProseMirror.ed-follow a{cursor:pointer}
 :is(.ed-desc,.ed-comment) .ProseMirror-selectednode .mention{box-shadow:0 0 0 2px var(--sel)}
+/* ZIR-354: the words of a due date, in the title and the description of a new issue. */
+.due-words{cursor:pointer;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.due-words.set{background:var(--due-wash);border-radius:5px;box-shadow:0 0 0 1px var(--due-wash)}
+.due-words.offer{background:repeating-linear-gradient(90deg,var(--due-line) 0 3px,transparent 3px 6px) 0 100%/100% 1.5px no-repeat}
 /* ZIR-285: a table is edited in its cells. */
 :is(.ed-desc,.ed-comment) .ProseMirror-focused .is-current{box-shadow:inset 0 -1.5px 0 var(--ink)}
 :is(.ed-desc,.ed-comment) .md-table.ProseMirror-selectednode{background:var(--sel)}

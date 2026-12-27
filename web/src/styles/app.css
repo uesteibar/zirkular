@@ -11,6 +11,8 @@
   --h-ctl:30px; --h-row:30px; --h-chip:24px;
   /* The board's columns: a light gray track under white cards. */
   --col:#f5f5f6;
+  /* A due date that comes from words (ZIR-354): behind the words, the chip, its text, the line of an offer. */
+  --due-wash:#d6e4ff; --due-fill:#e6efff; --due-ink:#1d4ed8; --due-line:#3b74f0;
   --ease:cubic-bezier(.22,1,.36,1);
   --shadow:0 1px 2px rgba(24,24,27,.04),0 8px 24px -6px rgba(24,24,27,.12);
   --shadow-lg:0 2px 6px rgba(24,24,27,.05),0 24px 64px -12px rgba(24,24,27,.22);
@@ -583,6 +585,28 @@ pre.snippet .c{color:#8b8b94}
 .modal-chips .chip{position:relative;cursor:pointer;height:26px;border-radius:7px}
 .modal-chips .chip:hover{background:var(--hover)}
 .modal-chips select{position:absolute;inset:0;opacity:0;cursor:pointer;font:inherit}
+/* The title of a new issue: a layer with the same text behind the field colours the words of its due date (ZIR-354). */
+.ni-title-box{position:relative;max-height:30vh;overflow-y:auto}
+.modal .ni-title-box > *{display:block;width:100%;min-height:0;margin:0;padding:12px 18px 4px;border:0;background:none;font:600 18px/1.3 var(--font);letter-spacing:-.01em;white-space:pre-wrap;overflow-wrap:break-word;color:var(--t1)}
+.modal .ni-title-back{position:absolute;inset:0 0 auto;color:transparent}
+.modal .ni-title-box textarea{position:relative;overflow:hidden}
+.ni-title-box .on-words{cursor:pointer}
+mark.due-words{color:inherit;animation:due-in .2s var(--ease)}
+.modal-chips .chip.from-words,.modal-chips .chip.from-words:hover{background:var(--due-fill);border-color:transparent;color:var(--due-ink)}
+.chip.from-words .i{color:inherit}
+.due-offer{display:inline-flex;align-items:stretch;max-width:100%;height:26px;border:1px dashed var(--due-line);border-radius:7px;background:#fff;font-size:var(--fs-sm);color:var(--due-ink);animation:due-in .2s var(--ease)}
+.due-offer button{display:inline-flex;align-items:center;gap:6px;min-width:0;border:0;padding:0 8px;background:none;color:inherit;white-space:nowrap;cursor:pointer}
+.due-offer button:hover{background:var(--due-fill)}
+.due-offer .i{width:14px;height:14px}
+.due-offer .due-yes{border-radius:6px 0 0 6px}
+.due-offer .due-yes span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.due-offer .due-no{flex:none;border-left:1px dashed var(--due-line);border-radius:0 6px 6px 0;padding:0 7px}
+.due-offer .due-no .i{width:12px;height:12px}
+.due-offer kbd{color:inherit;border-color:var(--due-line)}
+@keyframes due-in{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){mark.due-words,.due-offer{animation:none}}
+/* Read out, not shown. */
+.only-said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .invite-box{margin:0 18px 16px}
 .invite-box .url{font-size:var(--fs-sm)}
 .invite-problem{margin:0 18px 16px;color:var(--t2)}
@@ -802,6 +826,10 @@ body.dragging .lgroup.empty .lrows{min-height:40px}
   .seg button::after{content:"";position:absolute;inset:-6px -2px}
   .seg{padding:2px}
   .mprops .chip,.modal-chips .chip{height:36px;padding:0 12px;border-radius:9px;font-size:var(--fs-md)}
+  .due-offer{height:36px;border-radius:9px;font-size:var(--fs-md)}
+  .due-offer button{position:relative;padding:0 12px}
+  .due-offer .due-no{padding:0 13px}
+  .due-offer button::after{content:"";position:absolute;inset:-4px 0}
   .mprops{gap:8px}
 }
 

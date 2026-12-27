@@ -1,4 +1,4 @@
-import type { Node as TiptapNode } from '@tiptap/core'
+import type { AnyExtension, Node as TiptapNode } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type ReactNodeViewProps } from '@tiptap/react'
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { useReplica } from '../replica/store'
@@ -97,21 +97,28 @@ export type RichEditorOptions = {
   uploader?: FileUploader
   /** A plain click or tap on a link opens it. Without it, only ⌘/Ctrl+click does. Read once, when the editor is made. */
   followLinks?: boolean
+  /** Extensions that only this box has. Read once, when the editor is made. */
+  extensions?: AnyExtension[]
 }
 
+const NO_EXTENSIONS: AnyExtension[] = []
+
 /** The one editor of the app: Markdown in, Markdown out, with `@` mentions of people and issues and a `/` menu. */
-export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, onBlur, onChange, uploader, followLinks }: RichEditorOptions) {
+export function useRichEditor({ content, label, placeholder, onSubmit, onFocus, onBlur, onChange, uploader, followLinks, extensions: more = NO_EXTENSIONS }: RichEditorOptions) {
   const editorRef = useRef<Editor | null>(null)
   const latest = useRef({ onSubmit, onFocus, onBlur, onChange, uploader })
   latest.current = { onSubmit, onFocus, onBlur, onChange, uploader }
 
+  const [own] = useState(more)
   const extensions = useMemo(
-    () =>
-      descriptionExtensions({ knownIssue: issueExists, placeholder }).map((x) => {
+    () => [
+      ...descriptionExtensions({ knownIssue: issueExists, placeholder }).map((x) => {
         const view = NODE_VIEWS[x.name]
         return view ? (x as TiptapNode).extend({ addNodeView: () => ReactNodeViewRenderer(view, { as: 'span' }) }) : x
       }),
-    [placeholder],
+      ...own,
+    ],
+    [placeholder, own],
   )
 
   const [initial] = useState(() => ({ text: content, doc: read(content) }))

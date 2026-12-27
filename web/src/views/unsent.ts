@@ -5,6 +5,7 @@ import { holdFile, type PendingFile } from '../replica/fileActions'
 import { replicaWorkspace, useReplica } from '../replica/store'
 import type { Complexity, IssueFile, Replica, Status } from '../replica/types'
 import { useSession } from '../session'
+import type { DueChoice } from '../shell/newIssueDue'
 import { goTo } from '../shell/navigator'
 import { pathIn } from '../shell/routes'
 import { currentWorkspace } from '../shell/workspace'
@@ -34,7 +35,10 @@ export type NewIssueDraft = {
   labels: string[]
   /** Labels made in the dialog: the server has them only once the issue is made. */
   extraLabels: string[]
+  /** What a create would send. It may come from words of the text, which are read again when the draft opens. */
   due: Due | null
+  /** What was done about it. A draft of an older version has none. */
+  dueChoice?: DueChoice
   repeat: RepeatDraft | null
   files: PendingFile[]
   /** What its create went out as. */
@@ -195,6 +199,7 @@ function broughtBack(old: NewIssueDraft, since: NewIssueDraft | undefined): NewI
     title,
     description: [old.description, ...more].filter((s) => s.trim()).join('\n\n'),
     extraLabels: [...new Set([...old.extraLabels, ...since.extraLabels])],
+    ...(old.dueChoice && since.dueChoice ? { dueChoice: { ...old.dueChoice, refused: [...old.dueChoice.refused, ...since.dueChoice.refused] } } : {}),
     files: [...old.files, ...since.files.filter((f) => !have.has(f.id))],
   }
 }

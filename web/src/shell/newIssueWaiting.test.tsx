@@ -52,13 +52,13 @@ const open = async (status: Status) => {
   )
 }
 
-const type = (input: HTMLInputElement, value: string) =>
+const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) =>
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 
-const title = () => host.querySelector<HTMLInputElement>('#ni-title')!
+const title = () => host.querySelector<HTMLTextAreaElement>('#ni-title')!
 const note = () => host.querySelector<HTMLInputElement>(`input[aria-label="${WAITING_QUESTION}"]`)
 const press = (key: string, more: KeyboardEventInit = {}, on: Element = document.activeElement ?? document.body) =>
   act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })))

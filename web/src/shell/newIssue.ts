@@ -4,6 +4,7 @@ import type { Complexity, Replica, Status } from '../replica/types'
 import type { NewIssueDraft } from '../views/unsent'
 import { dayIn } from '../ui/repeat'
 import type { RepeatDraft } from '../ui/RepeatPicker'
+import { keptDue, type DueChoice } from './newIssueDue'
 import { isAt, ROUTE } from './routes'
 
 /** On My issues a new issue starts assigned to me; everywhere else it starts unassigned. */
@@ -34,21 +35,21 @@ export function firstDay(preview: RecurrencePreview): string | null {
 }
 
 /** What the dialog's chips pick. */
-export type Picks = Pick<NewIssueDraft, 'project' | 'epic' | 'status' | 'assignee' | 'complexity' | 'labels' | 'due' | 'repeat'>
+export type Picks = Pick<NewIssueDraft, 'project' | 'epic' | 'status' | 'assignee' | 'complexity' | 'labels' | 'repeat'> & { dueChoice: DueChoice }
+type KeptPicks = Omit<Picks, 'dueChoice'> & Pick<NewIssueDraft, 'due' | 'dueChoice'>
 
 /**
  * The picks a kept draft opens with, over those of a `fresh` dialog: it keeps its own project, and the status, day or
  * project and assignee the opening button asks for win. A project, epic or assignee that is gone by now falls back
  * without a word.
  */
-export function keptPicks(saved: Picks, fresh: Picks, asked: { status?: Status; day?: string; pick?: { project: string; assignee: string } }, r: Replica): Picks {
+export function keptPicks(saved: KeptPicks, fresh: Picks, asked: { status?: Status; day?: string; pick?: { project: string; assignee: string } }, r: Replica): Picks {
   const there = !!r.projects[saved.project]
   const project = asked.pick?.project ?? (there ? saved.project : fresh.project)
   const epic = saved.epic && r.epics[saved.epic]?.project_id === project ? saved.epic : there || asked.pick ? null : fresh.epic
   const assignee = asked.pick?.assignee ?? saved.assignee
   const who = assignablePeople(r, project)
   const assignable = !!assignee && !!r.members[assignee] && (!who || who.some((m) => m.id === assignee))
-  const due = !asked.day || saved.due?.day === asked.day ? saved.due : fresh.due
   const { complexity, labels, repeat } = saved
-  return { project, epic, status: asked.status ?? saved.status, assignee: assignable ? assignee : null, complexity, labels, due, repeat }
+  return { project, epic, status: asked.status ?? saved.status, assignee: assignable ? assignee : null, complexity, labels, dueChoice: keptDue(saved, asked.day), repeat }
 }

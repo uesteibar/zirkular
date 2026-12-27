@@ -69,13 +69,13 @@ const close = async () => {
   await unmount()
 }
 
-const titleIn = () => host.querySelector<HTMLInputElement>('#ni-title')!
+const titleIn = () => host.querySelector<HTMLTextAreaElement>('#ni-title')!
 const editor = () => host.querySelector<HTMLElement & { editor: import('@tiptap/core').Editor }>('.ProseMirror')!.editor
 const button = (name: string) => [...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith(name))
 const click = (name: string) => act(async () => void button(name)!.click())
 const typeTitle = (text: string) =>
   act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(titleIn(), text)
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(titleIn(), text)
     titleIn().dispatchEvent(new Event('input', { bubbles: true }))
   })
 const describeIt = (text: string) => act(async () => void editor().commands.insertContent(text))
