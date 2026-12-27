@@ -25,6 +25,11 @@ app's stylesheet no longer defines. Fix the mock to write what the app writes no
 with `zk-`. The check compares classes only: a class that stays and changes its rules, or markup that
 the app moves around, passes. Look at the window after changes to the app's layout.
 
+## The phone
+
+- Beside the window stands the mock app as a phone: `/app/?pane=inbox&auto=0`, the same workspace on its Inbox.
+- It answers decisions by itself until the visitor touches it (`src/js/phone.js`, `window.__phone.state()`).
+
 ## Deploy settings
 
 Neither file is in the repo.
