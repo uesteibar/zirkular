@@ -8,7 +8,20 @@ description: Use when opening or updating a pull request in this repository. Wha
 A PR that changes what someone sees shows it. That is the default; skipping it is fine when it is
 on purpose and the PR says so.
 
-## 1. Does it need visuals?
+## 1. Leave the code simpler
+
+Did code change, even one line? Run this before anything else, so the pictures show the final code:
+
+```sh
+just complexity
+```
+
+- **It failed:** follow [boyscout](../boyscout/SKILL.md), then run it again.
+- **It passed, with functions "over a limit before":** boyscout too, to leave one of them simpler.
+- Its first line goes in the body under `## Checks`, as it was printed. A small change can fail, so do not
+  judge by its size. If it does not run, write that there.
+
+## 2. Does it need visuals?
 
 Judge by what a person sees, not by which files changed.
 
@@ -19,7 +32,7 @@ Judge by what a person sees, not by which files changed.
 - **Skipped on purpose:** the person you work for said so, or you could not capture it. Same line, with
   the real reason: `No visuals: skipped, <why>`. Do not skip only because capturing takes time.
 
-## 2. Capture
+## 3. Capture
 
 Show each screen that changed, on each app that changed.
 
@@ -43,11 +56,6 @@ add what your screen needs through the app or the REST API. For a recording or a
 the same parts: [tools/scratch/README.md](../../../tools/scratch/README.md).
 
 Look at every file before you attach it: it shows the change, and nothing private.
-
-## 3. Leave the code simpler
-
-Did code change? Follow [boyscout](../boyscout/SKILL.md) first. A PR goes out with no failure, or with the
-reason for each one that is left.
 
 ## 4. Write the body
 
