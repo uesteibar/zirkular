@@ -123,7 +123,7 @@ button.quote:focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-r
 .md-code{position:relative;margin:0 0 10px;padding-right:34px;background:var(--wash);border:1px solid var(--line);border-radius:8px}
 /* A flex `pre` keeps a selection on the text: as a block, WebKit paints it over the whole width and the padding below. */
 div.md-code pre{display:flex;margin:0;padding:10px 12px;font:var(--fs-sm)/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
-.md-code code{min-width:1ch;padding:0;background:none;font:inherit;color:inherit;border-radius:0}
+.md-code code{flex:none;min-width:1ch;padding:0;background:none;font:inherit;color:inherit;border-radius:0}
 .md-code[data-language]{padding:28px 0 0}
 div.md-code[data-language] pre{padding-top:4px}
 .md-code[data-language]::after{content:attr(data-language);position:absolute;top:7px;right:38px;font:11px/16px var(--font);color:var(--t3);pointer-events:none;user-select:none}
