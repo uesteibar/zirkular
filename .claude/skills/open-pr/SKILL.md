@@ -46,7 +46,8 @@ Look at every file before you attach it: it shows the change, and nothing privat
 
 ## 3. Leave the code simpler
 
-Did code change? Follow [boyscout](../boyscout/SKILL.md) first. A PR does not go out with a failure.
+Did code change? Follow [boyscout](../boyscout/SKILL.md) first. A PR goes out with no failure, or with the
+reason for each one that is left.
 
 ## 4. Write the body
 

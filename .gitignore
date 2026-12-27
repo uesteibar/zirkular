@@ -12,11 +12,6 @@ node_modules/
 /.zirkular-dev/
 /.zk-home/
 
-# The project's skills are published, also from a checkout that excludes .claude/ by itself.
-!/.claude/
-/.claude/*
-!/.claude/skills/
-
 # Agent process docs: kept local, not published.
 /docs/briefs/
 /docs/dogfood/
