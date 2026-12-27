@@ -1500,4 +1500,420 @@ mod tests {
         let expected = Message::Show(reminder(&team, 1, true));
         assert_eq!(out, [to(&team.ana, expected)]);
     }
+
+    /// The count and alert of each `show`, and how many `clear`s.
+    fn told(out: &[Outgoing]) -> Vec<Option<(Kind, usize, bool)>> {
+        out.iter()
+            .map(|o| match &o.message {
+                Message::Show(s) => Some((s.newest.kind, s.count, s.alert)),
+                Message::Clear { .. } => None,
+            })
+            .collect()
+    }
+
+    const CLEARED: Option<(Kind, usize, bool)> = None;
+
+    fn rang(count: usize) -> Option<(Kind, usize, bool)> {
+        Some((Kind::Due, count, true))
+    }
+
+    fn corrected(count: usize) -> Option<(Kind, usize, bool)> {
+        Some((Kind::Due, count, false))
+    }
+
+    /// A pass of a process whose last one was at `looked`.
+    fn pass(team: &Team, looked: i64, now: i64) -> Vec<Option<(Kind, usize, bool)>> {
+        told(&step(&team.store, now, looked).unwrap())
+    }
+
+    fn set_due(team: &Team, member: &str, on: bool, now: i64) {
+        let patch = NotificationsPatch {
+            due: Some(on),
+            ..NotificationsPatch::default()
+        };
+        set(team, member, patch, now);
+    }
+
+    #[test]
+    fn a_due_time_rings_whoever_has_the_open_issue_and_nobody_else() {
+        let team = Team::new();
+        due(&team, "15:00", T0);
+        assert_eq!(sent(&team, on_day("15:00")), [], "nobody has it");
+
+        for status in [Status::Done, Status::Canceled] {
+            let team = due_at_three();
+            move_status(&team, status, T0);
+            assert_eq!(sent(&team, on_day("15:00")), [], "{status:?}");
+        }
+
+        let team = due_at_three();
+        assign(&team, &team.bot, T0);
+        assert_eq!(sent(&team, on_day("15:00")), [], "an agent");
+
+        let team = due_at_three();
+        assign(&team, &team.bo, T0);
+        let out = sent(&team, on_day("15:00"));
+        let members: Vec<&str> = out.iter().map(|o| &*o.member).collect();
+        assert_eq!(members, [&*team.bo]);
+    }
+
+    #[test]
+    fn a_due_day_without_a_time_does_not_ring() {
+        let team = Team::new();
+        assign(&team, &team.ana, T0);
+        let patch = IssuePatch {
+            due_date: Some(Some(DAY.into())),
+            ..IssuePatch::default()
+        };
+        update(&team, patch, T0);
+
+        assert_eq!(sent(&team, madrid("2100-06-23T09:00")), []);
+    }
+
+    #[test]
+    fn a_due_time_rings_in_quiet_hours() {
+        let team = due_at_three();
+        nights_off(&team, &team.ana);
+        due(&team, "23:00", T0);
+        sent(&team, T0);
+
+        assert_eq!(pass(&team, 0, on_day("23:00")), [rang(1)]);
+    }
+
+    #[test]
+    fn a_due_time_rings_once_and_a_moved_one_rings_again() {
+        let team = due_at_three();
+
+        assert_eq!(pass(&team, 0, on_day("15:00")), [rang(1)]);
+        assert_eq!(pass(&team, 0, on_day("15:01")), []);
+
+        due(&team, "17:00", on_day("15:02"));
+        let moved = pass(&team, on_day("15:01"), on_day("15:02"));
+        assert_eq!(moved, [CLEARED]);
+        assert_eq!(pass(&team, on_day("16:59"), on_day("17:00")), [rang(1)]);
+
+        due(&team, "15:00", on_day("17:01"));
+        let back = pass(&team, on_day("17:00"), on_day("17:01"));
+        assert_eq!(back, [CLEARED], "15:00 is past when set");
+    }
+
+    #[test]
+    fn a_time_already_past_when_set_does_not_ring() {
+        let team = due_at_three();
+        // Passes with nothing to do record nothing.
+        sent(&team, on_day("08:00"));
+
+        due(&team, "09:00", on_day("12:00"));
+
+        assert_eq!(pass(&team, on_day("11:59"), on_day("12:00")), []);
+        assert_eq!(pass(&team, 0, on_day("12:01")), [], "after a restart");
+    }
+
+    #[test]
+    fn what_becomes_true_after_the_time_does_not_ring() {
+        let assigned = |team: &Team, now| assign(team, &team.ana, now);
+        let reopened = |team: &Team, now| move_status(team, Status::Todo, now);
+        let switched_on = |team: &Team, now| set_due(team, &team.ana, true, now);
+        let restored = |team: &Team, now| {
+            let key = team.issue.clone();
+            team.run(&team.human(), Command::RestoreIssue { key }, now)
+                .unwrap();
+        };
+        type Change<'a> = &'a dyn Fn(&Team, i64);
+        let cases: [(&str, Change, Change); 4] = [
+            (
+                "assigned",
+                &|team, now| assign(team, &team.bo, now),
+                &assigned,
+            ),
+            (
+                "reopened",
+                &|team, now| move_status(team, Status::Done, now),
+                &reopened,
+            ),
+            (
+                "switched on",
+                &|team, now| set_due(team, &team.ana, false, now),
+                &switched_on,
+            ),
+            (
+                "restored",
+                &|team, now| {
+                    let key = team.issue.clone();
+                    team.run(&team.human(), Command::DeleteIssue { key }, now)
+                        .unwrap();
+                },
+                &restored,
+            ),
+        ];
+        for (case, before, after) in cases {
+            let team = due_at_three();
+            before(&team, on_day("14:55"));
+            sent(&team, on_day("14:55"));
+            sent(&team, on_day("15:00"));
+
+            after(&team, on_day("15:04"));
+
+            let out = pass(&team, on_day("15:03"), on_day("15:04"));
+            assert!(!out.iter().any(|o| o.is_some()), "{case}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn a_time_that_came_while_the_server_was_down_rings_when_it_is_back() {
+        let team = due_at_three();
+
+        assert_eq!(pass(&team, 0, madrid("2100-06-24T09:00")), [rang(1)]);
+    }
+
+    #[test]
+    fn a_reminder_rings_right_after_another_notification() {
+        let team = due_at_three();
+        let at = on_day("15:00");
+        comment(&team, &team.bo, &mention(&team.ana), None, at - 1);
+        sent(&team, at - 1);
+
+        assert_eq!(pass(&team, at - 1, at), [rang(2)]);
+    }
+
+    #[test]
+    fn a_reminder_goes_away_when_it_is_over() {
+        type Change<'a> = &'a dyn Fn(&Team, i64);
+        let later = |team: &Team, now| due(team, "23:50", now);
+        let cases: [(&str, Change); 5] = [
+            ("done", &|team, now| move_status(team, Status::Done, now)),
+            ("canceled", &|team, now| {
+                move_status(team, Status::Canceled, now)
+            }),
+            ("deleted", &|team, now| {
+                let key = team.issue.clone();
+                team.run(&team.human(), Command::DeleteIssue { key }, now)
+                    .unwrap();
+            }),
+            ("someone else", &|team, now| assign(team, &team.bo, now)),
+            ("another time", &later),
+        ];
+        for (case, change) in cases {
+            let team = due_at_three();
+            // Quiet by then, to show that a clear goes anyway.
+            nights_off(&team, &team.ana);
+            due(&team, "23:00", T0);
+            sent(&team, T0);
+            sent(&team, on_day("23:00"));
+
+            change(&team, on_day("23:05"));
+            let out = sent(&team, on_day("23:05"));
+
+            assert!(out.contains(&clear(&team, &team.ana)), "{case}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn a_reminder_that_is_over_leaves_what_else_is_open() {
+        let team = due_at_three();
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, T0);
+        sent(&team, on_day("15:00"));
+
+        move_status(&team, Status::Done, on_day("15:05"));
+        let out = sent(&team, on_day("15:05"));
+
+        assert_eq!(told(&out), [Some((Kind::Mention, 1, false))]);
+    }
+
+    #[test]
+    fn something_newer_takes_the_reminders_place() {
+        let team = due_at_three();
+        sent(&team, on_day("15:00"));
+        comment(&team, &team.bo, &mention(&team.ana), None, on_day("15:10"));
+
+        let out = sent(&team, on_day("15:10"));
+        assert_eq!(told(&out), [Some((Kind::Mention, 1, true))]);
+
+        mark(&team, &team.ana, false, on_day("15:11"));
+        assert_eq!(told(&sent(&team, on_day("15:11"))), [CLEARED]);
+    }
+
+    #[test]
+    fn reading_what_is_older_keeps_the_reminder() {
+        let team = due_at_three();
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, T0);
+        assert_eq!(pass(&team, 0, on_day("15:00")), [rang(2)]);
+
+        mark(&team, &team.ana, false, on_day("15:05"));
+
+        assert_eq!(told(&sent(&team, on_day("15:05"))), [corrected(1)]);
+        assert_eq!(sent(&team, on_day("15:06")), [], "and it stays");
+    }
+
+    #[test]
+    fn what_quiet_hours_hold_stays_held_when_a_reminder_rings() {
+        // Also within the gap that silences one notification after another.
+        for release in ["07:58", "08:00"] {
+            let team = due_at_three();
+            nights_off(&team, &team.ana);
+            due(&team, "07:57", T0);
+            sent(&team, T0);
+            comment(&team, &team.bo, &mention(&team.ana), None, T0);
+            sent(&team, madrid("2100-06-21T23:00"));
+
+            assert_eq!(pass(&team, 0, on_day("07:57")), [rang(1)], "{release}");
+            assert_eq!(sent(&team, on_day("07:58")), [], "still quiet");
+            let out = sent(&team, madrid("2100-06-22T08:00"));
+
+            assert_eq!(told(&out), [Some((Kind::Mention, 1, true))]);
+        }
+    }
+
+    #[test]
+    fn a_reminder_in_quiet_hours_counts_what_was_already_on_the_device() {
+        let team = due_at_three();
+        nights_off(&team, &team.ana);
+        due(&team, "23:00", T0);
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, on_day("21:00"));
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, on_day("22:30"));
+
+        assert_eq!(pass(&team, 0, on_day("23:00")), [rang(2)]);
+    }
+
+    #[test]
+    fn a_reminder_that_is_over_goes_in_quiet_hours_though_something_is_held() {
+        let team = due_at_three();
+        nights_off(&team, &team.ana);
+        due(&team, "23:00", T0);
+        sent(&team, T0);
+        sent(&team, on_day("23:00"));
+        comment(&team, &team.bo, &mention(&team.ana), None, T0);
+        sent(&team, on_day("23:05"));
+
+        move_status(&team, Status::Done, T0);
+        let out = sent(&team, on_day("23:10"));
+        assert_eq!(out, [clear(&team, &team.ana)]);
+
+        let morning = sent(&team, madrid("2100-06-23T08:00"));
+        assert_eq!(told(&morning), [Some((Kind::Mention, 1, true))]);
+    }
+
+    #[test]
+    fn a_due_switch_that_is_off_acts_forward_only() {
+        let team = due_at_three();
+        set_due(&team, &team.ana, false, T0);
+        sent(&team, T0);
+        assert_eq!(sent(&team, on_day("15:00")), []);
+
+        let team = due_at_three();
+        sent(&team, on_day("15:00"));
+        set_due(&team, &team.ana, false, on_day("15:01"));
+        assert_eq!(sent(&team, on_day("15:01")), [], "what is up stays");
+    }
+
+    #[test]
+    fn a_move_clears_the_old_key_and_only_a_time_to_come_rings_under_the_new() {
+        for (rings_before, expected) in [(true, vec![CLEARED]), (false, vec![])] {
+            let team = due_at_three();
+            let other = Command::CreateProject {
+                key: "OTH".into(),
+                name: "Other".into(),
+            };
+            team.run(&team.human(), other, T0).unwrap();
+            let moved_at = if rings_before { "15:05" } else { "14:00" };
+            if rings_before {
+                sent(&team, on_day("15:00"));
+            }
+            let project = team
+                .store
+                .projects()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.key == "OTH")
+                .unwrap();
+            let command = Command::MoveToProject {
+                key: team.issue.clone(),
+                project: project.id.to_string(),
+            };
+            team.run(&team.human(), command, on_day(moved_at)).unwrap();
+
+            assert_eq!(told(&sent(&team, on_day(moved_at))), expected);
+            let later = sent(&team, on_day("15:10"));
+            if rings_before {
+                assert_eq!(later, []);
+            } else {
+                let [Outgoing {
+                    message: Message::Show(show),
+                    ..
+                }] = later.as_slice()
+                else {
+                    panic!("{later:?}");
+                };
+                assert_eq!(show.issue.key().to_string(), "OTH-1");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_that_opens_hears_a_reminder_again_unsilenced() {
+        let team = due_at_three();
+        nights_off(&team, &team.ana);
+        due(&team, "23:00", T0);
+        sent(&team, T0);
+        sent(&team, on_day("23:00"));
+
+        let heard = up(&team.store, &team.ana, Some(0), on_day("23:30")).unwrap();
+
+        let issue = team.store.id_of(&team.issue);
+        assert_eq!(heard.issues, [(FIRST_SLUG.to_string(), issue)]);
+        let got: Vec<(Kind, usize, bool)> = heard
+            .replay
+            .iter()
+            .filter_map(|(_, message)| match message {
+                Message::Show(s) => Some((s.newest.kind, s.count, s.alert)),
+                Message::Clear { .. } => None,
+            })
+            .collect();
+        assert_eq!(got, [(Kind::Due, 1, true)]);
+    }
+
+    #[test]
+    fn a_reminder_survives_a_restart_without_ringing_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("zirkular.db");
+        let team = Team::on(SqliteStore::open(&path).unwrap());
+        assign(&team, &team.ana, T0);
+        due(&team, "15:00", T0);
+        sent(&team, T0);
+        assert_eq!(pass(&team, 0, on_day("15:00")), [rang(1)]);
+        drop(team);
+
+        let reopened = SqliteStore::open(&path).unwrap();
+
+        assert_eq!(step(&reopened, on_day("15:01"), 0).unwrap(), []);
+    }
+
+    #[test]
+    fn a_pass_with_nothing_to_do_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("zirkular.db");
+        let team = Team::on(SqliteStore::open(&path).unwrap());
+        assign(&team, &team.ana, T0);
+        due(&team, "15:00", T0);
+        sent(&team, T0);
+        sent(&team, on_day("15:00"));
+        // Changes with each commit of another connection that writes.
+        let other = rusqlite::Connection::open(&path).unwrap();
+        let version = || -> i64 {
+            other
+                .query_row("PRAGMA data_version", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = version();
+
+        for time in ["15:01", "15:02", "18:00"] {
+            sent(&team, on_day(time));
+        }
+
+        assert_eq!(version(), before);
+    }
 }

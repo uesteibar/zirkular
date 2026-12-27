@@ -246,7 +246,7 @@ pub fn due_between(
     through: i64,
 ) -> Result<Vec<(MemberId, IssueId)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT assignee_id, id FROM issues WHERE due_at > ?1 AND due_at <= ?2 ORDER BY due_at, id",
+        "SELECT assignee_id, id FROM issues WHERE due_at > ?1 AND due_at <= ?2 ORDER BY due_at",
     )?;
     let rows = stmt.query_map([after, through], |r| {
         Ok((r.get::<_, Option<MemberId>>(0)?, r.get(1)?))
@@ -405,5 +405,55 @@ mod shown_migration_tests {
             got,
             [(2, "home", false), (1, "home", true), (1, "home", false)]
         );
+    }
+}
+
+#[cfg(test)]
+mod due_migration_tests {
+    use crate::push::notify::step;
+    use crate::push::payload::Message;
+    use crate::store::sqlite::{migrate, SqliteStore};
+
+    const DUE_VERSION: i64 = 38;
+    /// Due times long past and far off, in 2020 and 2100.
+    const PAST: i64 = 1_600_000_000_000;
+    const TO_COME: i64 = 4_100_000_000_000;
+
+    #[test]
+    fn an_upgrade_rings_only_the_due_times_still_to_come() {
+        let mut conn = SqliteStore::before_version(DUE_VERSION);
+        conn.execute_batch(&format!(
+            "INSERT INTO members (id, kind, name, short, avatar, created_at)
+               VALUES ('m_1', 'human', 'Ana', 'A', 'a', 1);
+             INSERT INTO workspaces (id, name, slug, created_at) VALUES ('w_h', 'Home', 'home', 1);
+             INSERT INTO memberships (workspace_id, member_id, role, joined_at)
+               VALUES ('w_h', 'm_1', 'owner', 1);
+             INSERT INTO projects (id, key, name, created_at, workspace_id)
+               VALUES ('p_1', 'ONE', 'One', 1, 'w_h');
+             INSERT INTO issues (key, project_id, number, title, description, status, assignee_id,
+               rank, creator_id, created_at, updated_at, due_date, due_time, due_tz, due_at)
+             VALUES ('ONE-1', 'p_1', 1, 'Past', '', 'todo', 'm_1', 'a', 'm_1', 1, 1,
+                       '2020-09-13', '12:26', 'UTC', {PAST}),
+                    ('ONE-2', 'p_1', 2, 'To come', '', 'todo', 'm_1', 'b', 'm_1', 1, 1,
+                       '2099-12-03', '04:26', 'UTC', {TO_COME});"
+        ))
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+        let store = SqliteStore {
+            conn: std::sync::Mutex::new(conn),
+            files: super::super::Files::memory(),
+        };
+
+        assert_eq!(step(&store, crate::now_ms(), 0).unwrap(), []);
+        let rang: Vec<String> = step(&store, TO_COME, 0)
+            .unwrap()
+            .into_iter()
+            .map(|out| match out.message {
+                Message::Show(show) => show.title,
+                Message::Clear { .. } => String::new(),
+            })
+            .collect();
+        assert_eq!(rang, ["To come"]);
     }
 }
