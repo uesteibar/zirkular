@@ -8,14 +8,15 @@ const SERVER: Notifications = {
   requests: true,
   mentions: true,
   replies: true,
+  due: true,
   quiet: { enabled: false, from: '22:00', to: '08:00', weekend: false, tz: 'Europe/Madrid' },
 }
 const ZONE = 'America/Lima'
 
 type Answer = { status: number; body: unknown }
 /** A server that keeps the settings, merges each PATCH like the real one, and answers when the test lets it. */
-function server(opts: { refuse?: string; gate?: boolean } = {}) {
-  let held = structuredClone(SERVER)
+function server(opts: { refuse?: string; gate?: boolean; holds?: Notifications } = {}) {
+  let held = structuredClone(opts.holds ?? SERVER)
   const sent: unknown[] = []
   const gates: (() => void)[] = []
   vi.stubGlobal(
@@ -80,6 +81,17 @@ describe('notification settings', () => {
     await saveNotificationSettings({ quiet: { enabled: true, to: '25:00' } }, ZONE)
     expect(settings()!.quiet).toEqual(SERVER.quiet)
     expect(problem()).toBe('quiet.to is "25:00": a time is HH:MM')
+  })
+
+  it('on a server from before reminders, takes Due times back and says why', async () => {
+    const { due: _, ...old } = SERVER
+    const why = 'unknown field `due`, expected one of `requests`, `mentions`, `replies`, `quiet`'
+    server({ holds: old, refuse: why })
+    await loadNotificationSettings()
+    await saveNotificationSettings({ due: false }, ZONE)
+    // Nothing held for it, which the switch reads as on.
+    expect(settings()!.due).toBeUndefined()
+    expect(problem()).toBe(why)
   })
 
   it('clears the error line with the next change', async () => {

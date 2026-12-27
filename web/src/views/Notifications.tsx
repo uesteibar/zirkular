@@ -126,6 +126,7 @@ export function NotificationsView(p: NotificationsViewProps) {
           <Switch className={ROW} label="Requests to me" on={settings.requests} onChange={() => p.onChange({ requests: !settings.requests })} />
           <Switch className={ROW} label="Mentions" on={settings.mentions} onChange={() => p.onChange({ mentions: !settings.mentions })} />
           <Switch className={ROW} label="Replies" on={settings.replies} onChange={() => p.onChange({ replies: !settings.replies })} />
+          <Switch className={ROW} label="Due times" on={settings.due ?? true} onChange={() => p.onChange({ due: !(settings.due ?? true) })} />
           <div className="nf-sub">Quiet hours</div>
           <Switch className={ROW} label="Hold notifications during quiet hours" on={quiet.enabled} onChange={() => p.onChange({ quiet: { enabled: !quiet.enabled } })} />
           {quiet.enabled && (
@@ -134,7 +135,7 @@ export function NotificationsView(p: NotificationsViewProps) {
               <TimeField label="To" value={quiet.to} onChange={(to) => p.onChange({ quiet: { to } })} />
               <Switch className={ROW} label="Whole weekend" on={quiet.weekend} onChange={() => p.onChange({ quiet: { weekend: !quiet.weekend } })} />
               <div className="nf-note nf-foot">Times in {quiet.tz}.</div>
-              <div className="nf-note nf-foot">Pushes in quiet hours wait until they end.</div>
+              <div className="nf-note nf-foot">Pushes in quiet hours wait until they end, except due times.</div>
             </>
           )}
         </>

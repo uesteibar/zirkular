@@ -305,6 +305,59 @@ describe('the picture of who wrote', () => {
   })
 })
 
+const CLOCK = '/icons/clock-mark.png'
+type DueCase = { name: string; zone: string; due_at: string; now: string; key: string; count: number; body: string }
+/** The same table NotificationRulesTest.kt reads on the phone. */
+const DUE = JSON.parse(readFileSync(new URL('../../../android/parity/reminder-words.json', import.meta.url), 'utf8')) as { cases: DueCase[] }
+
+/** A reminder as the server sends it: `text` is for who does not know the kind, and is in the issue's zone. */
+const reminder = (c: DueCase) =>
+  show({
+    issue: c.key,
+    title: 'Water the plants',
+    count: c.count,
+    newest: { kind: 'due', actor: '', actor_id: '', text: 'Due now · 04:44', due_at: Date.parse(c.due_at) },
+    open: { issue: c.key },
+  })
+
+/** What the worker shows for `payload` on a device in `zone` whose clock says `now`. */
+async function shownAt(zone: string, now: string, payload: unknown, databases?: object) {
+  const home = process.env.TZ
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    process.env.TZ = zone
+    vi.setSystemTime(new Date(now))
+    const w = loadWorker([], { Date, ...databases })
+    await w.push(payload)
+    return w.shownLog[0]!
+  } finally {
+    vi.useRealTimers()
+    if (home === undefined) delete process.env.TZ
+    else process.env.TZ = home
+  }
+}
+
+describe('a reminder', () => {
+  it.each(DUE.cases)('says when it was due by this device: $name', async (c) => {
+    const { title, options } = await shownAt(c.zone, c.now, reminder(c))
+    expect(title).toBe('Water the plants')
+    expect(options.body).toBe(c.body)
+  })
+
+  it('has the clock where the face goes, and sounds', async () => {
+    const c = DUE.cases[0]!
+    const { options } = await shownAt(c.zone, c.now, reminder(c), fakeDatabases({ kv: { 'pictures:w1': records(PNG) } }))
+    expect(options).toMatchObject({ icon: CLOCK, tag: `home/${c.key}`, silent: false, renotify: true, data: { open: { issue: c.key }, workspace: HOME } })
+  })
+
+  it('has its clock kept for when the server is away', async () => {
+    const kept: string[] = []
+    const caches = { open: async () => ({ addAll: async (paths: string[]) => void kept.push(...paths) }) }
+    await loadWorker([], { caches }).run('install', {})
+    expect(kept).toContain(CLOCK)
+  })
+})
+
 describe('a page asked for while the server is away', () => {
   const shell = new Response('<title>Zirkular</title>')
 

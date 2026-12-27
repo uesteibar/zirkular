@@ -259,7 +259,8 @@ export type Device = {
 export type QuietHours = { enabled: boolean; from: string; to: string; weekend: boolean; tz: string }
 
 /** A human's push settings: the same on every device. */
-export type Notifications = { requests: boolean; mentions: boolean; replies: boolean; quiet: QuietHours }
+/** `due`: the reminders at an issue's due time. A server from before them sends none, which reads as on. */
+export type Notifications = { requests: boolean; mentions: boolean; replies: boolean; due?: boolean; quiet: QuietHours }
 
 /** Any subset of the settings, nested `quiet` keys included. */
 export type NotificationsPatch = Partial<Omit<Notifications, 'quiet'>> & { quiet?: Partial<QuietHours> }

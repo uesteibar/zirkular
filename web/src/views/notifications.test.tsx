@@ -7,6 +7,7 @@ const SETTINGS: Notifications = {
   requests: true,
   mentions: false,
   replies: true,
+  due: true,
   quiet: { enabled: false, from: '22:00', to: '08:00', weekend: false, tz: 'Europe/Madrid' },
 }
 const noop = () => {}
@@ -64,6 +65,20 @@ describe('notifications on this browser', () => {
   it('shows what went wrong turning it on, as an alert', () => {
     const html = render({ browserProblem: 'The push service refused' })
     expect(html).toMatch(/role="alert"[^>]*>[^<]*The push service refused/)
+  })
+})
+
+describe('the Due times switch', () => {
+  it('comes after Replies, and is on or off as the server says', () => {
+    const html = render()
+    expect(html.indexOf('<span>Due times</span>')).toBeGreaterThan(html.indexOf('<span>Replies</span>'))
+    expect(switchOf(html, 'Due times')).toEqual({ on: true, disabled: false })
+    expect(switchOf(render({ settings: { ...SETTINGS, due: false } }), 'Due times').on).toBe(false)
+  })
+
+  it('reads as on when an older server says nothing of it', () => {
+    const { due: _, ...old } = SETTINGS
+    expect(switchOf(render({ settings: old }), 'Due times').on).toBe(true)
   })
 })
 
@@ -138,7 +153,7 @@ describe('quiet hours', () => {
     expect(html.match(/type="time"/g)).toHaveLength(2)
     expect(switchOf(html, 'Whole weekend').on).toBe(true)
     expect(text(html)).toContain('Times in Europe/Madrid')
-    expect(text(html)).toContain('wait until they end')
+    expect(text(html)).toContain('wait until they end, except due times')
   })
 })
 

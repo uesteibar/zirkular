@@ -1,9 +1,9 @@
 // Caches the app shell so the app opens offline and fast. It never touches /api:
 // the data comes from the replica in the page, and a stale answer there would be a bug.
 // It also shows the pushes the server sends (law 28): one notification per issue of a workspace.
-// A new name when a file of SHELL changes (v3: the new icon): activate then drops the old copies.
-const CACHE = 'zirkular-shell-v3'
-const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/apple-touch-icon.png']
+// A new name when a file of SHELL changes (v4: the reminder's clock): activate then drops the old copies.
+const CACHE = 'zirkular-shell-v4'
+const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/apple-touch-icon.png', '/icons/clock-mark.png']
 const API_PREFIX = '/api/'
 const ASSETS_PREFIX = '/assets/'
 
@@ -67,6 +67,11 @@ const PUSH_VERSION = 1
 const PUSH_SHOW = 'show'
 const PUSH_CLEAR = 'clear'
 const ICON = '/icons/icon-192.png'
+// A reminder: an issue's due time came. Its picture is a clock where the face of who wrote goes.
+const DUE_KIND = 'due'
+const CLOCK_ICON = '/icons/clock-mark.png'
+// How late a reminder may be and still say "now".
+const DUE_NOW_MS = 5 * 60 * 1000
 // Where a notification opens, after its workspace: the routes of web/src/shell/routes.ts (`path.issue`, `path.decisions`).
 const ISSUE_PATH = '/issue/'
 const DECISIONS_PATH = '/decisions/'
@@ -129,17 +134,37 @@ function inTurn(tag, work) {
   return done
 }
 
+const isReminder = (newest) => newest.kind === DUE_KIND && !!newest.due_at
+const two = (n) => String(n).padStart(2, '0')
+
+/** When it was due, by this device's clock and zone, with the date as the due chips write it (web/src/ui/dueDate.ts).
+    android/parity/reminder-words.json holds this and the phone to the same words. */
+function dueWords(at, now) {
+  const due = new Date(at)
+  const time = two(due.getHours()) + ':' + two(due.getMinutes())
+  if (now - at <= DUE_NOW_MS) return 'Due now \u00b7 ' + time
+  const today = new Date(now)
+  if (due.toDateString() === today.toDateString()) return 'Was due at ' + time
+  const year = due.getFullYear() === today.getFullYear() ? '' : ', ' + due.getFullYear()
+  return 'Was due ' + due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + year + ', ' + time
+}
+
 /** The notification a `show` makes, or null for anything this worker does not know. */
 function notificationOf(p) {
   if (!p || p.v !== PUSH_VERSION || p.type !== PUSH_SHOW || !p.issue) return null
   const newest = p.newest || {}
   const more = p.count > 1 ? ' \u00b7 ' + p.count + ' new' : ''
+  // A reminder is nobody's words: the title goes without the key, which follows when it was due.
+  const reminder = isReminder(newest)
+  const said = reminder
+    ? dueWords(newest.due_at, Date.now()) + ' \u00b7 ' + p.issue
+    : (newest.actor ? newest.actor + ': ' : '') + (newest.text || '')
   return {
-    title: p.issue + ' ' + (p.title || ''),
+    title: reminder ? p.title || '' : p.issue + ' ' + (p.title || ''),
     options: {
       tag: tagOf(p),
-      body: (newest.actor ? newest.actor + ': ' : '') + (newest.text || '') + more,
-      icon: ICON,
+      body: said + more,
+      icon: reminder ? CLOCK_ICON : ICON,
       // A silent update changes the text without a sound; an alert sounds again even though the tag is the same.
       silent: !p.alert,
       renotify: !!p.alert,
@@ -167,7 +192,7 @@ self.addEventListener('push', (event) => {
   const n = notificationOf(p)
   if (!n) return
   const show = async () => {
-    n.options.icon = await pictureOf((p.newest || {}).actor_id)
+    if (!isReminder(p.newest || {})) n.options.icon = await pictureOf((p.newest || {}).actor_id)
     await self.registration.showNotification(n.title, n.options)
   }
   event.waitUntil(inTurn(n.options.tag, show))
