@@ -239,5 +239,12 @@
   {"text": "Send each constructor friday", "field": "title", "now": "2026-12-27T14:00", "day": "2027-01-01", "time": null, "words": "friday", "saved": "Send each constructor"},
   {"text": "Fix constructor 5 friday", "field": "title", "now": "2026-12-27T14:00", "day": "2027-01-01", "time": null, "words": "friday", "saved": "Fix constructor 5"},
   {"text": "Quedar mañana 10:00h", "field": "title", "now": "2026-12-27T14:00", "day": "2026-12-28", "time": "10:00", "words": "mañana 10:00h", "saved": "Quedar"},
-  {"text": "Pedir cita con Domingo", "field": "title", "now": "2026-12-27T14:00"}
+  {"text": "Pedir cita con Domingo", "field": "title", "now": "2026-12-27T14:00"},
+  {"text": "Fix friday bug", "field": "title", "now": "2026-12-27T14:00"},
+  {"text": "Prepare Monday demo", "field": "title", "now": "2026-12-27T14:00"},
+  {"text": "Write the copy for the page and check sunday traffic", "field": "title", "now": "2026-12-27T14:00"},
+  {"text": "Call Ane friday about the keys", "field": "title", "now": "2026-12-27T14:00", "day": "2027-01-01", "time": null, "words": "friday", "saved": "Call Ane about the keys"},
+  {"text": "Friday send the invoice", "field": "title", "now": "2026-12-27T14:00", "day": "2027-01-01", "time": null, "words": "Friday", "saved": "send the invoice"},
+  {"text": "Comprar hoy pan", "field": "title", "now": "2026-12-27T14:00", "day": "2026-12-27", "time": null, "words": "hoy", "saved": "Comprar pan"},
+  {"text": "Llamar el viernes a Ane", "field": "title", "now": "2026-12-27T14:00", "day": "2027-01-01", "time": null, "words": "el viernes", "saved": "Llamar a Ane"}
 ]}

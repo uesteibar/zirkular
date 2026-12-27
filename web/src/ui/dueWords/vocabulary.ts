@@ -107,6 +107,10 @@ export const PAST_AFTER = words('pasado pasada anterior last ago')
 export const NAMED_BY_DAY = words(
   'view page list tab widget report meeting standup section button screen board column filter label badge chip header icon notes newsletter planning retro shift is was are isn santo es era esta fue',
 )
+/** After a day of the week inside a title the sentence goes on: "Call Ane friday about the keys". Another word is what the day describes: "Fix friday bug". */
+export const GOES_ON = words(
+  'about with without to for from at by in on before after if when unless because so then and or via a al con sin para por sobre en si cuando antes despues porque y o',
+)
 /** With a day or a span after it, what the line says comes back: no day in it is a deadline. */
 export const EACH = words('every each cada todos todas')
 /** What may stand between the two, besides a number: "every other week", "todos los días". */

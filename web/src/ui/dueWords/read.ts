@@ -4,7 +4,7 @@ import { bareDate, dayAt, type SaidDay } from './days'
 import { timeAt, type SaidTime } from './times'
 import { endsClean, linesOf, phraseAt, startsClean, wordAt, type Token } from './tokens'
 import {
-  BARE_ARTICLE, CUES, DAY_PARTS, EACH, EACH_OF, JOINED_DAYS, JOINED_NUMBERS, NAMED_BY_DAY, NEVER_AFTER, NOT_BARE_AFTER, PART_TIMES, PAST_AFTER, REPEATS,
+  BARE_ARTICLE, CUES, DAY_PARTS, EACH, EACH_OF, GOES_ON, JOINED_DAYS, JOINED_NUMBERS, NAMED_BY_DAY, NEVER_AFTER, NOT_BARE_AFTER, PART_TIMES, PAST_AFTER, REPEATS,
   TIME_DEADLINES, UNITS, WEEKDAYS, type DayPart,
 } from './vocabulary'
 
@@ -68,6 +68,7 @@ function isPlan(line: Token[], i: number, { end, day, time, cue, deadline }: Sai
   if (day.cued && !deadline && !time) return false
   if (day.last && !time && !stopsAt(line, end, PAUSES)) return false
   if (!day.bare || time || (cue && cue !== BARE_ARTICLE)) return true
+  if (!cue && WEEKDAYS.has(line[i]!.text) && before && after && !GOES_ON.has(after)) return false
   return field === 'title' ? !NAMED_BY_DAY.has(after) : stopsAt(line, end, SENTENCE_ENDS)
 }
 
