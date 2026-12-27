@@ -111,10 +111,10 @@ internal fun Modifier.dueWords(layout: () -> TextLayoutResult?, range: IntRange?
 /** A tap on the words of a date. A long press stays with the field, which selects. */
 @Composable
 internal fun Modifier.dueTap(mark: DueMark?, layout: TextLayoutHolder, range: IntRange?): Modifier =
-    dueTap(layout, range, mark?.onTap)
+    if (mark == null) this else dueTap(layout, range, mark.onTap)
 
 @Composable
-internal fun Modifier.dueTap(layout: TextLayoutHolder, range: IntRange?, onTap: (() -> Unit)?): Modifier {
+internal fun Modifier.dueTap(layout: TextLayoutHolder, range: IntRange?, onTap: () -> Unit): Modifier {
     val words = rememberUpdatedState(range)
     val tap = rememberUpdatedState(onTap)
     return pointerInput(layout) {
@@ -123,7 +123,7 @@ internal fun Modifier.dueTap(layout: TextLayoutHolder, range: IntRange?, onTap: 
             val at = words.value ?: return@awaitEachGesture
             val text = layout.layout ?: return@awaitEachGesture
             if (lineBoxes(text, at).none { it.contains(down.position) }) return@awaitEachGesture
-            takeTap(down, takesPress = false) { tap.value?.invoke() }
+            takeTap(down, takesPress = false) { tap.value() }
         }
     }
 }
