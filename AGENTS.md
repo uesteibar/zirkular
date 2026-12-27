@@ -46,6 +46,17 @@ Several agents share one host, so the full check belongs to CI.
 - Briefs and mocks cover every surface: desktop and 390 px for the web, plus the
   Android screen.
 
+## Boyscout: leave it simpler
+
+- When the code is done and before you open a PR, follow
+  [.claude/skills/boyscout/SKILL.md](.claude/skills/boyscout/SKILL.md): run `just complexity`, and leave
+  the code you touched simpler than you found it. Run it again after a later change to code.
+- Fix every failure: a new function over a limit, or one over a limit that you made worse. When you
+  touched functions that were already over a limit, leave at least one of them simpler.
+- Stop after three rounds. What is left goes in the PR under `## Checks` as "Known complexity", with the
+  reason. That is the only way a PR goes out with a failure.
+- The limits and what the tool leaves out are fixed. Changing them needs the owner's approval.
+
 ## Opening a PR
 
 - Read [.claude/skills/open-pr/SKILL.md](.claude/skills/open-pr/SKILL.md) before you open
