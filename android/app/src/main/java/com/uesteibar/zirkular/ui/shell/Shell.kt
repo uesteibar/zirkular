@@ -749,7 +749,7 @@ fun Shell(
                                 if (nextEpic != null) nav.navigate("project/$id/epic/$nextEpic")
                             },
                             onToast = { message, icon -> toastState.show(message, icon = icon) },
-                            onNewIssue = { due -> newIssue = NewIssueOrigin(project = id, dueDate = due) },
+                            onNewIssue = { due, status -> newIssue = NewIssueOrigin(project = id, dueDate = due, status = status) },
                             toastState = toastState,
                             writeScope = scope,
                             onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },
@@ -798,7 +798,7 @@ fun Shell(
                                 }
                             },
                             onToast = { message, icon -> toastState.show(message, icon = icon) },
-                            onNewIssue = { due -> newIssue = NewIssueOrigin(project = id, epic = epicId, dueDate = due) },
+                            onNewIssue = { due, status -> newIssue = NewIssueOrigin(project = id, epic = epicId, dueDate = due, status = status) },
                             toastState = toastState,
                             writeScope = scope,
                             onOpenProjectAgents = { pid -> nav.navigate("project/$pid/agents") },

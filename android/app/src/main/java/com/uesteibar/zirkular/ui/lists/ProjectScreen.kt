@@ -49,6 +49,7 @@ import com.uesteibar.zirkular.replica.isoDay
 import com.uesteibar.zirkular.replica.issuesOf
 import com.uesteibar.zirkular.replica.projectEpics
 import com.uesteibar.zirkular.replica.projectIssues
+import com.uesteibar.zirkular.ui.newissue.sheetStatus
 import com.uesteibar.zirkular.ui.components.ZkAction
 import com.uesteibar.zirkular.ui.components.ZkButtonLook
 import com.uesteibar.zirkular.ui.components.ZkEmptyState
@@ -115,7 +116,7 @@ fun ProjectScreen(
     onOpenIssue: (String) -> Unit,
     onSelectEpic: (String?) -> Unit,
     onToast: (String, ImageVector?) -> Unit,
-    onNewIssue: (dueDate: String?) -> Unit = {},
+    onNewIssue: (dueDate: String?, status: String?) -> Unit = { _, _ -> },
     toastState: ZkToastState? = null,
     writeScope: CoroutineScope? = null,
     onOpenProjectAgents: (String) -> Unit = {},
@@ -192,10 +193,17 @@ fun ProjectScreen(
     val selectedTab = tabs.indexOfFirst { it.first == epicId }.coerceAtLeast(0)
     val listState = rememberSaveable(projectId, epicId, saver = LazyListState.Saver) { LazyListState() }
 
+    val isReady = (state.ready || (state.connection != ConnectionState.Connecting && state.connection != ConnectionState.Offline)) &&
+        (onAll || (project != null && (epicId.isNullOrEmpty() || epic != null)))
+
     val topActions = buildList {
         add(
             ZkAction(ZkIcons.SquarePen, "New issue") {
-                onNewIssue(if (layout == ProjectLayout.Daily) isoDay(selectedDay) else null)
+                val boardShown = isReady && layout == ProjectLayout.Board && issues.isNotEmpty()
+                onNewIssue(
+                    if (layout == ProjectLayout.Daily) isoDay(selectedDay) else null,
+                    sheetStatus(uiState.boardColumnFor(filterScope).takeIf { boardShown }),
+                )
             },
         )
         add(ZkAction(ZkIcons.SlidersHorizontal, "Display") { displayOpen = true })
@@ -290,9 +298,6 @@ fun ProjectScreen(
             )
         }
     }
-
-    val isReady = (state.ready || (state.connection != ConnectionState.Connecting && state.connection != ConnectionState.Offline)) &&
-        (onAll || (project != null && (epicId.isNullOrEmpty() || epic != null)))
 
     // The board as one item of the large-title list: its columns scroll the title away first (ZIR-129).
     val board: @Composable (Modifier) -> Unit = { boardModifier ->

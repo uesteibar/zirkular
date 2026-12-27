@@ -175,4 +175,13 @@ class NewIssueDraftTest {
             bare.toRecurrence("Plants", description = "With **care**"),
         )
     }
+
+    @Test
+    fun `the sheet starts in the board column it opens from, and in Todo from one it does not offer`() {
+        assertEquals("backlog", sheetStatus("backlog"))
+        assertEquals("waiting", sheetStatus("waiting"))
+        assertEquals("todo", sheetStatus("done"))
+        assertEquals("todo", sheetStatus("canceled"))
+        assertNull(sheetStatus(null))
+    }
 }

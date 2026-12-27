@@ -20,6 +20,10 @@ private const val OFFERED_STATUSES = 5
 
 val NEW_ISSUE_STATUSES: List<String> = STATUS_FLOW.take(OFFERED_STATUSES)
 
+/** The status a sheet opened from the board column [column] starts in; null with no board on screen. */
+fun sheetStatus(column: String?): String? =
+    column?.let { if (it in NEW_ISSUE_STATUSES) it else IssueStatus.Todo.wire }
+
 /** What the chips of the new-issue sheet hold until Create. */
 @Serializable
 data class NewIssueDraft(
@@ -95,6 +99,7 @@ fun startDraft(
     onMyIssues: Boolean,
     epic: String? = null,
     dueDate: String? = null,
+    status: String? = null,
 ): NewIssueDraft {
     val fallback = personalProject(r.projects, me)?.id ?: sortedProjects(r).firstOrNull()?.id.orEmpty()
     val chosen = project?.takeIf { it in r.projects } ?: fallback
@@ -102,17 +107,19 @@ fun startDraft(
     return NewIssueDraft(
         project = chosen,
         epic = inProject,
+        status = status ?: IssueStatus.Todo.wire,
         assignee = if (onMyIssues) me else null,
         due = dueDate?.let { Due(it) },
     )
 }
 
 /**
- * A kept draft's picks in the sheet as it opens now. The draft keeps its project; [day], the one the opening
- * button asks for, wins; what is gone since is not picked. A replica not read yet says nothing of that.
+ * A kept draft's picks in the sheet as it opens now. The draft keeps its project; [day] and [status], the ones
+ * the opening asks for, win; what is gone since is not picked. A replica not read yet says nothing of that.
  */
-fun keptPicks(r: Replica, saved: NewIssueDraft, start: NewIssueDraft, day: String?): NewIssueDraft {
-    val timed = if (day != null && saved.due?.day != day) saved.copy(due = start.due) else saved
+fun keptPicks(r: Replica, saved: NewIssueDraft, start: NewIssueDraft, day: String?, status: String? = null): NewIssueDraft {
+    val dated = if (day != null && saved.due?.day != day) saved.copy(due = start.due) else saved
+    val timed = if (status != null) dated.copy(status = status) else dated
     if (r.projects.isEmpty()) return timed
     val here = if (timed.project in r.projects) timed else timed.copy(project = start.project, epic = start.epic)
     val people = assignablePeople(r, here.project)

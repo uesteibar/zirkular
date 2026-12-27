@@ -47,6 +47,11 @@ data class SavedNewIssue(
     val old: Boolean = false,
     /** Only in the saved instance state: closing the sheet drops it. */
     val waitingNote: String = "",
+    /**
+     * Only in the saved instance state of a sheet with nothing changed: a mark of the disk as it was then. The
+     * disk lacks what that opening asked for.
+     */
+    val diskSeen: Int? = null,
 ) {
     fun files(): List<String> = pending.map { it.id }
 
@@ -74,6 +79,8 @@ class NewIssueOpening(
     val confirmed: Replica,
     /** The agent and project this opening was asked for. */
     val picks: IssuePicks? = null,
+    /** The status of the board column it opens from: it wins over the draft's. */
+    val status: String? = null,
 )
 
 /** An issue the draft turned out to have made already; no [key] for a recurring issue. */
@@ -172,13 +179,15 @@ class NewIssueForm(
         if (was != null && (was.id in receipts || madeBy(was, opening.confirmed, opening.me) != null)) {
             finish(was.id)
         } else if (was != null) {
-            take(was, keptPicks(opening.view, was.draft, opening.start, opening.day).withPicks(opening.view, opening.picks))
+            take(was, keptPicks(opening.view, was.draft, opening.start, opening.day, opening.status).withPicks(opening.view, opening.picks))
             old = true
         }
         atOpen = content()
     }
 
     private fun read() = decodedNewIssue(slot.read())
+
+    private fun diskMark() = slot.read().hashCode()
 
     private fun removeOwn(own: String) {
         if (read()?.id == own) slot.write(null)
@@ -244,7 +253,7 @@ class NewIssueForm(
     /** The saved instance state: what the disk does not have, the picks of a sheet with no draft. */
     fun save(): String? {
         if (title.length + editor.markdown.length > MAX_SAVED_CHARS) return null
-        return snapshot().copy(waitingNote = waitingNote).encoded()
+        return snapshot().copy(waitingNote = waitingNote, diskSeen = if (touched) null else diskMark()).encoded()
     }
 
     fun restore(saved: String?) {
@@ -253,8 +262,8 @@ class NewIssueForm(
             alreadyCreated = true
             return
         }
-        // The disk was written after the state was saved.
-        take(read()?.takeIf { it.id == was.id } ?: was)
+        // The disk was written after the state was saved, unless it is still the one an unchanged sheet saw.
+        take(read()?.takeIf { it.id == was.id && was.diskSeen != diskMark() } ?: was)
         old = was.old
         waitingNote = was.waitingNote
         atOpen = content()

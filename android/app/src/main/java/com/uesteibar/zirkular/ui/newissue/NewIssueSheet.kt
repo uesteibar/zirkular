@@ -122,19 +122,21 @@ class NewIssueOrigin(
     val repeatFirst: Boolean = false,
     /** Set by "Give it an issue": also over a kept draft. */
     val picks: IssuePicks? = null,
+    /** The status of the board column it was opened from; null from a page with no board on screen. */
+    val status: String? = null,
 )
 
 /** Keeps the sheet open across process death; what was typed in it is [NewIssueForm]'s. */
 val NEW_ISSUE_ORIGIN_SAVER = Saver<NewIssueOrigin?, Any>(
     save = { o ->
-        o?.let { arrayListOf(it.project, it.epic, it.onMyIssues, it.dueDate, it.repeatFirst, it.picks?.assignee, it.picks?.project) }
+        o?.let { arrayListOf(it.project, it.epic, it.onMyIssues, it.dueDate, it.repeatFirst, it.picks?.assignee, it.picks?.project, it.status) }
     },
     restore = { saved ->
         val values = saved as List<*>
         val (project, epic, mine, due, repeat) = values
-        // The state an older version of the app saved has no picks.
+        // The state an older version of the app saved has no picks and no status.
         val picks = (values.getOrNull(5) as String?)?.let { IssuePicks(assignee = it, project = values[6] as String) }
-        NewIssueOrigin(project as String?, epic as String?, mine as Boolean, due as String?, repeat as Boolean, picks)
+        NewIssueOrigin(project as String?, epic as String?, mine as Boolean, due as String?, repeat as Boolean, picks, values.getOrNull(7) as String?)
     },
 )
 
@@ -191,8 +193,8 @@ fun NewIssueSheet(
     val scope = rememberCoroutineScope()
     val kept = rememberNewIssueForm(form, owner, writeScope) {
         val now = replica.state.value
-        val start = startDraft(now.view, me, form.project, form.onMyIssues, form.epic, form.dueDate).withPicks(now.view, form.picks)
-        NewIssueOpening(start, form.dueDate, me, now.view, now.base, form.picks)
+        val start = startDraft(now.view, me, form.project, form.onMyIssues, form.epic, form.dueDate, form.status).withPicks(now.view, form.picks)
+        NewIssueOpening(start, form.dueDate, me, now.view, now.base, form.picks, form.status)
     }
     var draft by kept::draft
     var title by kept::title

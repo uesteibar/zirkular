@@ -60,6 +60,10 @@ class NewIssueDraftsTest {
     private fun open(confirmed: Replica = REPLICA, view: Replica = REPLICA, day: String? = null) =
         NewIssueForm(scope, sent, slot(), NewIssueOpening(NewIssueDraft("zed", due = day?.let(::Due)), day, "ada", view, confirmed))
 
+    /** A sheet opening from the board column of [status]. */
+    private fun openFromColumn(status: String) =
+        NewIssueForm(scope, sent, slot(), NewIssueOpening(NewIssueDraft("zed", status = status), null, "ada", REPLICA, REPLICA, status = status))
+
     private val picks = NewIssueDraft(
         project = "dock", epic = "e1", status = "in_progress", assignee = "lin", due = Due("2026-03-01", "09:00"),
         complexity = "high", labels = listOf("web"),
@@ -113,6 +117,28 @@ class NewIssueDraftsTest {
         again.title = "Acme poster"
         again.keep()
         assertEquals(Due("2026-04-02"), open().draft.due)
+    }
+
+    @Test
+    fun `the board column wins over the draft's status, and an opening with no column keeps it`() {
+        typed()
+        assertEquals(picks.copy(status = "backlog"), openFromColumn("backlog").draft)
+        assertEquals(picks, open().draft)
+    }
+
+    @Test
+    fun `an untouched sheet keeps the column's status through process death, and a changed one its own`() {
+        typed()
+        val untouched = openFromColumn("backlog")
+        untouched.keep()
+        val saved = untouched.save()
+        assertEquals("backlog", openFromColumn("backlog").apply { restore(saved) }.draft.status)
+
+        val changed = openFromColumn("backlog")
+        val before = changed.save()
+        changed.draft = changed.draft.copy(status = "waiting")
+        changed.keep()
+        assertEquals("waiting", openFromColumn("backlog").apply { restore(before) }.draft.status)
     }
 
     @Test
