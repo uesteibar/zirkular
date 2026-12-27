@@ -4,8 +4,11 @@ import java.text.Normalizer
 
 /* web/src/ui/dueWords/tokens.ts, ported one to one. */
 
-/** A piece of the text and where it stands, in UTF-16 units. [glued]: nothing, not even a space, parts it from the one before. */
-internal data class Token(val kind: Kind, val text: String, val from: Int, val to: Int, val glued: Boolean)
+/**
+ * A piece of the text and where it stands, in UTF-16 units. [glued]: nothing, not even a space, parts it from the one
+ * before. [capital]: written with a capital first letter, which folding takes away.
+ */
+internal data class Token(val kind: Kind, val text: String, val from: Int, val to: Int, val glued: Boolean, val capital: Boolean)
 
 internal enum class Kind { Word, Number, Date, Sign, Opaque }
 
@@ -51,7 +54,8 @@ private fun piecesOf(line: String, start: Int): List<Token> {
         val kind = PIECE_KINDS[group]
         val raw = m.value
         val from = start + m.range.first
-        val token = Token(kind, if (kind == Kind.Word) fold(raw) else raw, from, from + raw.length, glued = from == end)
+        val text = if (kind == Kind.Word) fold(raw) else raw
+        val token = Token(kind, text, from, from + raw.length, glued = from == end, capital = raw.first().isUpperCase())
         end = token.to
         token
     }.toList()

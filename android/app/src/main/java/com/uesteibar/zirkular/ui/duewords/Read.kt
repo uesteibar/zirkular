@@ -15,8 +15,14 @@ import java.util.Locale
 
 enum class DueField { Title, Description }
 
-/** A due date and its words in the text: [from] and [to] are places in it, in UTF-16 units. */
-data class DueWords(val day: String, val time: String?, val from: Int, val to: Int)
+/** Where words stand in a text, in UTF-16 units. */
+interface Place {
+    val from: Int
+    val to: Int
+}
+
+/** A due date and its words in the text. */
+data class DueWords(val day: String, val time: String?, override val from: Int, override val to: Int) : Place
 
 private data class Now(val day: LocalDate, val time: String)
 
@@ -122,7 +128,8 @@ fun dueWordsIn(text: String, field: DueField, at: LocalDateTime): List<DueWords>
     val now = Now(at.toLocalDate(), String.format(Locale.US, "%02d:%02d", at.hour, at.minute))
     val found = mutableListOf<DueWords>()
     for (line in linesOf(text)) {
-        if (comesBack(line)) continue
+        // Words that say a repeat, read or not, never set a date too.
+        if (comesBack(line) || repeatsOn(line, field, now.day)?.size != 0) continue
         var i = 0
         while (i < line.size) {
             val said = if (startsClean(line, i)) dayFrom(line, i, now, field) ?: timeFrom(line, i, now, field) else null

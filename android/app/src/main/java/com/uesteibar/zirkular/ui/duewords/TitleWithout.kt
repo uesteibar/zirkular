@@ -10,8 +10,8 @@ private val OPENS_WITH_SIGN = Regex("^[$SPACE]*[,;:.!?…–—-]")
 private val BRACKETS = setOf("()", "[]", "{}")
 private val SAYS_SOMETHING = Regex("[\\p{L}\\p{N}]")
 
-/** The title as it is sent, without the words that set the due date. A title that is only those words stays as typed. */
-fun titleWithout(title: String, words: DueWords): String {
+/** The title as it is sent, without the words that set a date or a repeat. A title that is only those words stays as typed. */
+fun titleWithout(title: String, words: Place): String {
     var before = title.substring(0, words.from)
     var after = title.substring(words.to)
     if (before.takeLast(1) + after.take(1) in BRACKETS) {

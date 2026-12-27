@@ -143,3 +143,70 @@ internal val JOINED_DAYS = words("to through until till and or a al hasta y e o 
 
 /** The ones that also join a day to a number: "Jan 15 - 20". */
 internal val JOINED_NUMBERS = words("to through a al hasta - – —")
+
+/* A repeat. */
+
+internal enum class Span { Day, Week, Month, Year, Weekday, Weekend }
+
+internal val SPANS = phrases(
+    Span.Day to "day|days|dia|dias",
+    Span.Week to "week|weeks|semana|semanas",
+    Span.Month to "month|months|mes|meses",
+    Span.Year to "year|years|ano|anos",
+    Span.Weekday to "weekday|weekdays|dia laborable|dias laborables|dia habil|dias habiles|dia entre semana|dias entre semana",
+    Span.Weekend to "weekend|weekends|fin de semana|fines de semana",
+)
+
+/** As English names them in a rule, 0 is Sunday. */
+internal val WEEKDAY_NAMES = listOf("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+internal val MONTH_NAMES = listOf("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+
+/** After "every": "every mondays", "every fri", "todos los sábados". */
+internal val REPEATED_WEEKDAYS = WEEKDAYS + SHORT_WEEKDAYS + mapOf(
+    "sundays" to 0, "mondays" to 1, "tuesdays" to 2, "wednesdays" to 3, "thursdays" to 4, "fridays" to 5, "saturdays" to 6, "domingos" to 0, "sabados" to 6,
+)
+
+/** After "every", a part of the day is every day at that time. */
+internal val REPEATED_PARTS = mapOf(
+    "morning" to DayPart.Morning, "manana" to DayPart.Morning, "mananas" to DayPart.Morning, "afternoon" to DayPart.Afternoon,
+    "tarde" to DayPart.Afternoon, "tardes" to DayPart.Afternoon, "evening" to DayPart.Evening, "night" to DayPart.Evening,
+    "noche" to DayPart.Evening, "noches" to DayPart.Evening,
+)
+
+/** "Daily": each counts only at the end of a title, or with a time or a day. */
+internal val ADVERBS = phrases(
+    Span.Day to "daily|diario|a diario|diariamente",
+    Span.Week to "weekly|semanalmente",
+    Span.Month to "monthly|mensualmente",
+    Span.Year to "yearly|annually|anualmente",
+)
+
+/** After these a bare "daily" is a place: "scroll on daily", "a filter to weekly". */
+internal val NAMED_AFTER = words("on in to en")
+
+/** "The last friday", "el segundo martes": which one of a month, counted from its end when negative. */
+internal val NTHS = mapOf(
+    "first" to 1, "second" to 2, "third" to 3, "fourth" to 4, "last" to -1,
+    "primer" to 1, "primero" to 1, "segundo" to 2, "tercer" to 3, "tercero" to 3, "cuarto" to 4, "ultimo" to -1,
+)
+internal val STARTING = phrases(true to "starting|starting on|starting from|starts|starts on|beginning|beginning on|from|desde|a partir de|a partir del|empezando")
+internal val UNTIL = phrases(true to "until|till|through|hasta")
+internal val FOR_TIMES = words("for durante")
+internal val TIMES = words("times veces")
+
+/** Before "every" they make it no repeat of the issue: "the every day view", "twice every week", "the start of each day". */
+internal val NOT_REPEATED_AFTER = words(
+    "the a an that any this each every cada no not almost nearly casi since from after before until till of desde hasta tras antes despues de del el la los las un una my our your his her their its mi tu su nuestro nuestra twice times veces least except but excepto salvo",
+)
+
+/** After a repeat each of these limits it in a way that is not read: "except", "this week", "that we deploy". */
+internal val LIMITS = words(
+    "except but unless only not no excluding skipping until till through from starting starts beginning since during between after before at if when while or nor excepto salvo menos solo pero hasta desde durante entre despues antes si cuando mientras o ni de del of times veces am pm this next that now all whole throughout over within whenever as rest holidays este esta proximo proxima que todo toda",
+)
+
+/** These go on to limit it only when a day, a time or a number follows: "and the 15th", "in august". */
+internal val MAY_LIMIT = words("and y e plus on in en for by to a para & + @")
+internal val SAYS_MORE = words(
+    "every each cada again now next another last first second third fourth rest end start lunch noon midnight weekend weekends weekdays holidays proximo ultimo primer primero segundo",
+)
+internal val ARTICLES = words("the el la los las")
