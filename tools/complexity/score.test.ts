@@ -114,6 +114,8 @@ table("a.kt", [
   }],
   ["a lambda kept outside a function", "class A { private val go: (Int) -> Unit = { if (it > 0) g() } }", { "A > go": 1 }],
   ["a lambda that is a parameter's default", "class A(private val go: (Int) -> Unit = { if (it > 0) g() })", { "A > go": 1 }],
+  ["a lambda after a call's arguments", "class A { val x = listOf(Item(\"a\") { if (b) c() }) }", { "A > x > Item()": 1 }],
+  ["a lambda at the end of a chain", "class A { val y = flow.map(f).onEach { if (it) g() } }", { "A > y > .onEach()": 1 }],
   ["declarations without a body", "interface I { fun q() }", {}],
   ["open as a name parses", "fun f(xs: List<Int>) { xs.forEach { open -> if (open > 0) open(open) } }", { f: 2 }],
   ["inline, data and by as names parse", "fun inline(data: Int, by: Int) { inline(1, 2); if (by > 0) data.toString() }", { inline: 2 }],
@@ -129,3 +131,9 @@ test("lines, parameters, nesting and cyclomatic are reported", () => {
 test("a file that does not parse says where", () => {
   assert.equal(measure("a.ts", "function f() {}\nfunction g( {\n").gap, 2);
 });
+
+table("a.js", [
+  ["a call on a chain is named by its last part", "load(a).then(() => { if (a) {} })", { ".then()": 1 }],
+  ["so is a call on what a call returned", "$('b').on('x', () => {})", { ".on('x')": 0 }],
+  ["a function called in place, inside a block", "{ (function () { if (a) {} })() }", { "<anonymous>": 1 }],
+]);

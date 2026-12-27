@@ -46,6 +46,19 @@ export function elseOf(node: Node): Node | null {
   return clause ? (code(clause)[0] ?? null) : null;
 }
 
+const PLAIN_CALLEE = /^[\p{L}\p{N}_$.?!]+$/u;
+const LAST_MEMBER = /\.\s*([\p{L}_$][\p{L}\p{N}_$]*)$/u;
+
+/**
+ * `items.forEach` as written. Of a chain with code in it only `.then`: a name that holds that code would
+ * change with it, and the function would no longer pair with what it was.
+ */
+export function calleeName(callee: string): string {
+  if (PLAIN_CALLEE.test(callee)) return callee;
+  const last = LAST_MEMBER.exec(callee)?.[1];
+  return last ? `.${last}` : "<anonymous>";
+}
+
 export type Label = { id: number; text: string };
 
 export type Scopes = {

@@ -1,6 +1,6 @@
 // TypeScript, JavaScript and JSX.
 import type { Node } from "web-tree-sitter";
-import { children, code, elseOf, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
+import { calleeName, children, code, elseOf, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
 
 const DECLARATIONS = new Set(["function_declaration", "generator_function_declaration", "method_definition"]);
 const FUNCTIONS = new Set([...DECLARATIONS, "function_expression", "generator_function", "arrow_function"]);
@@ -56,7 +56,9 @@ const unquoted = (text: string): string => text.replace(/^(['"])(.*)\1$/, "$2");
 /** `self.addEventListener('fetch')`, for a function that is only passed on. */
 function callName(call: Node): string {
   const first = code(field(call, "arguments") ?? call)[0];
-  return `${field(call, "function")?.text}(${first?.type === "string" ? first.text : ""})`;
+  const callee = calleeName(field(call, "function")?.text ?? "");
+  if (callee === "<anonymous>") return callee;
+  return `${callee}(${first?.type === "string" ? first.text : ""})`;
 }
 
 /** The outermost wrapper around the function: its parent is what holds it. */

@@ -1,5 +1,5 @@
 import type { Node } from "web-tree-sitter";
-import { children, code, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
+import { calleeName, children, code, field, fields, findFunctions, qualified, type Grammar, type Label, type Role } from "./language.ts";
 
 const has = (node: Node, type: string): Node | undefined => children(node).find((child) => child.type === type);
 
@@ -38,12 +38,19 @@ function functionName(node: Node): string {
 
 type Named = { own: string; bound?: number };
 
+/** `Item` of `Item("a") { .. }`, which the grammar reads as a call of a call. */
+function calledBy(call: Node): string {
+  let callee: Node | undefined = call;
+  while (callee?.type === "call_expression") callee = children(callee)[0];
+  return callee?.text ?? "";
+}
+
 /** A lambda outside any function: the property or parameter that keeps it, or the call it is passed to. */
 function lambdaName(node: Node): Named {
   for (let up = node.parent; up; up = up.parent) {
     if (up.type === "property_declaration") return { own: propertyName(up) ?? "<anonymous>", bound: up.id };
     if (up.type === "class_parameter") return { own: children(up).find((c) => c.type === "identifier")?.text ?? "<anonymous>" };
-    if (up.type === "call_expression") return { own: `${children(up)[0]?.text}()` };
+    if (up.type === "call_expression") return { own: `${calleeName(calledBy(up))}()` };
   }
   return { own: "<anonymous>" };
 }
