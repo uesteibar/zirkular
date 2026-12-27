@@ -123,13 +123,15 @@ private fun comesBack(line: List<Token>): Boolean = line.withIndex().any { (k, t
     t.text in EACH && isSpan(wordAt(line, at))
 }
 
+/** Words that say a repeat, read or not, never set a date too. */
+private fun saysRepeat(line: List<Token>, field: DueField, today: LocalDate): Boolean =
+    comesBack(line) || repeatsOn(line, field, today)?.size != 0
+
 /** Every due date in the text, in the order written. The last one is the one that counts. */
 fun dueWordsIn(text: String, field: DueField, at: LocalDateTime): List<DueWords> {
     val now = Now(at.toLocalDate(), String.format(Locale.US, "%02d:%02d", at.hour, at.minute))
     val found = mutableListOf<DueWords>()
-    for (line in linesOf(text)) {
-        // Words that say a repeat, read or not, never set a date too.
-        if (comesBack(line) || repeatsOn(line, field, now.day)?.size != 0) continue
+    for (line in linesOf(text).filterNot { saysRepeat(it, field, now.day) }) {
         var i = 0
         while (i < line.size) {
             val said = if (startsClean(line, i)) dayFrom(line, i, now, field) ?: timeFrom(line, i, now, field) else null

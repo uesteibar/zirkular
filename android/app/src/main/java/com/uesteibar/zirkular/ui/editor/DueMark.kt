@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -105,18 +106,21 @@ internal fun Modifier.dueWords(layout: () -> TextLayoutResult?, marks: List<Draw
     if (marks.isEmpty()) this else drawBehind {
         val text = layout() ?: return@drawBehind
         for (mark in marks) {
-            for (box in lineBoxes(text, mark.range)) {
-                if (mark.set) {
-                    val over = box.copy(left = box.left - WASH_OVERHANG.toPx(), right = box.right + WASH_OVERHANG.toPx())
-                    drawRoundRect(colors.dueWash, over.topLeft, over.size, CornerRadius(WASH_RADIUS.toPx()))
-                } else {
-                    val y = text.getLineBaseline(text.getLineForVerticalPosition(box.center.y)) + DASH_DROP.toPx()
-                    val dashes = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
-                    drawLine(colors.dueLine, Offset(box.left, y), Offset(box.right, y), DASH_WIDTH.toPx(), pathEffect = dashes)
-                }
-            }
+            for (box in lineBoxes(text, mark.range)) drawWords(text, box, mark.set, colors)
         }
     }
+
+/** The words of one line, within [box]. */
+private fun DrawScope.drawWords(text: TextLayoutResult, box: Rect, set: Boolean, colors: ZkColors) {
+    if (set) {
+        val over = box.copy(left = box.left - WASH_OVERHANG.toPx(), right = box.right + WASH_OVERHANG.toPx())
+        drawRoundRect(colors.dueWash, over.topLeft, over.size, CornerRadius(WASH_RADIUS.toPx()))
+    } else {
+        val y = text.getLineBaseline(text.getLineForVerticalPosition(box.center.y)) + DASH_DROP.toPx()
+        val dashes = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
+        drawLine(colors.dueLine, Offset(box.left, y), Offset(box.right, y), DASH_WIDTH.toPx(), pathEffect = dashes)
+    }
+}
 
 /** A tap on marked words. A long press stays with the field, which selects. */
 @Composable
