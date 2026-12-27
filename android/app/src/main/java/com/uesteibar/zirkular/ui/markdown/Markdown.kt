@@ -42,7 +42,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -64,6 +63,8 @@ import com.uesteibar.zirkular.api.Credentials
 import com.uesteibar.zirkular.replica.IssueFile
 import com.uesteibar.zirkular.replica.Replica
 import com.uesteibar.zirkular.replica.mediaKind
+import com.uesteibar.zirkular.ui.components.ZkButtonLook
+import com.uesteibar.zirkular.ui.components.ZkIconButton
 import com.uesteibar.zirkular.ui.components.ZkText
 import com.uesteibar.zirkular.ui.ctxmenu.CtxMenuActions
 import com.uesteibar.zirkular.ui.files.FileMedia
@@ -72,6 +73,7 @@ import com.uesteibar.zirkular.ui.icons.ZkIcons
 import com.uesteibar.zirkular.ui.members.copyToClipboard
 import com.uesteibar.zirkular.ui.theme.Zk
 import com.uesteibar.zirkular.ui.theme.ZkColors
+import com.uesteibar.zirkular.ui.theme.ZkDimens
 
 /**
  * Where a tap in a text goes. The reader only reports it; the screen decides the route. [onCode] gets the exact
@@ -120,12 +122,41 @@ internal fun rememberCodeCopy(onCode: (String) -> Unit): (String) -> Unit {
     return remember(focus) { { code -> focus.clearFocus(); latest(code) } }
 }
 
-/** What a tap on a code block copies: its text, without the line break that ends it. */
-fun copiedCode(block: Block.Pre): String = block.text.trimEnd('\n')
+/** What copying a code block gives: its text, without the line break that ends it. */
+fun copiedCode(text: String): String = text.trimEnd('\n')
+
+fun copiedCode(block: Block.Pre): String = copiedCode(block.text)
+
+/**
+ * A code block on its wash, with a copy button at its top right. The code has the width left of the button, so it
+ * never runs under it. [tap] is the block's own tap, which the button's is not part of. The button is the block's
+ * one TalkBack copy action. It leaves the focus where it is, so whoever is writing goes on writing.
+ */
+@Composable
+internal fun CodeBlockFrame(code: String, onCopy: (String) -> Unit, tap: Modifier, content: @Composable () -> Unit) {
+    val c = Zk.colors
+    Box(Modifier.fillMaxWidth().background(c.wash, RoundedCornerShape(12.dp))) {
+        Box(Modifier.fillMaxWidth().then(tap).padding(end = ZkDimens.control)) { content() }
+        if (code.isNotBlank()) {
+            DisableSelection {
+                ZkIconButton(
+                    ZkIcons.Copy,
+                    COPY_CODE,
+                    { onCopy(code) },
+                    Modifier.align(Alignment.TopEnd),
+                    look = ZkButtonLook.Plain,
+                    iconSize = COPY_ICON,
+                    tint = c.t3,
+                )
+            }
+        }
+    }
+}
 
 private const val MENTION_PREFIX = "@"
 private val BLOCK_GAP = 10.dp
 private val LIST_INDENT = 22.dp
+private val COPY_ICON = 16.dp
 
 /**
  * Reads [source] as Markdown, the web reader's subset, at the width it is given. Names and titles come
@@ -178,16 +209,10 @@ private fun BlockView(block: Block, style: TextStyle, r: Replica, creds: Credent
         is Block.Pre -> {
             val code = copiedCode(block)
             val copy = rememberCodeCopy(links.onCode)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(c.wash, RoundedCornerShape(12.dp))
-                    .pointerInput(code) { onTapOnly({ true }) { copy(code) } }
-                    .semantics(mergeDescendants = true) { onClick(COPY_CODE) { copy(code); true } }
-                    .horizontalScroll(rememberScrollState())
-                    .padding(12.dp),
-            ) {
-                BasicText(code, style = Zk.type.mono.copy(color = c.t1), softWrap = false)
+            CodeBlockFrame(code, links.onCode, Modifier.pointerInput(code) { onTapOnly({ true }) { copy(code) } }) {
+                Box(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)) {
+                    BasicText(code, style = Zk.type.mono.copy(color = c.t1), softWrap = false)
+                }
             }
         }
         Block.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.line))

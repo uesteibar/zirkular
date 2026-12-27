@@ -31,9 +31,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -78,7 +78,9 @@ import com.uesteibar.zirkular.ui.components.undoKey
 import com.uesteibar.zirkular.ui.files.FileMedia
 import com.uesteibar.zirkular.ui.icons.ZkAvatar
 import com.uesteibar.zirkular.ui.markdown.Checkbox
+import com.uesteibar.zirkular.ui.markdown.CodeBlockFrame
 import com.uesteibar.zirkular.ui.markdown.MarkdownLinks
+import com.uesteibar.zirkular.ui.markdown.copiedCode
 import com.uesteibar.zirkular.ui.markdown.copyCodeActions
 import com.uesteibar.zirkular.ui.markdown.onTapOnly
 import com.uesteibar.zirkular.ui.markdown.rememberCodeCopy
@@ -167,18 +169,12 @@ private fun Block(
         block.kind == BlockKind.Code -> {
             // While nobody writes, the whole block, padding included, copies its code on a tap, as the reader's does.
             // The press stays the field's, so a long press still selects and starts the writing.
-            // Its TalkBack action is on the field itself (BlockField), so the field keeps its own click.
-            val code = block.text.trimEnd('\n')
+            // The button copies also while writing.
+            val code = copiedCode(block.text)
             val copy = rememberCodeCopy(links.onCode)
             val copies = { copiesCode(openUrls, editing = state.isFocused) && code.isNotBlank() }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(c.wash, RoundedCornerShape(12.dp))
-                    .pointerInput(code, openUrls) { onTapOnly({ copies() }) { copy(code) } }
-                    .padding(12.dp),
-            ) {
-                field(Zk.type.mono.copy(color = c.t1), placeholder, Modifier)
+            CodeBlockFrame(code, links.onCode, Modifier.pointerInput(code, openUrls) { onTapOnly({ copies() }) { copy(code) } }) {
+                Box(Modifier.padding(12.dp)) { field(Zk.type.mono.copy(color = c.t1), placeholder, Modifier.fillMaxWidth()) }
             }
         }
         block.table != null -> EditorTableView(state, block.table, style, r, links, followLinks, openUrls, onPicture)
@@ -237,12 +233,9 @@ internal fun BlockField(
     val plan = planBlock(block.kind, text.substring(base), r)
     val layout = remember(block.id) { TextLayoutHolder() }
     val copyCode = rememberCodeCopy(links.onCode)
-    // While a tap copies, each code is also a TalkBack action, as in the reader.
-    val codes = when {
-        !copiesCode(openUrls, editing = editor.isFocused) -> emptyList()
-        block.kind == BlockKind.Code -> listOf(block.text.trimEnd('\n')).filter { it.isNotBlank() }
-        else -> plan.targets.filter { it.kind == ChipTargetKind.Code }.map { it.value }
-    }
+    // While a tap copies, each inline code is also a TalkBack action, as in the reader. A code block has its button.
+    val codes = plan.targets.filter { it.kind == ChipTargetKind.Code }.map { it.value }
+        .takeIf { copiesCode(openUrls, editing = editor.isFocused) }.orEmpty()
     // The words of a date are places in the block's Markdown: the field draws them where its plan puts them.
     val due = LocalDueMark.current?.takeIf { it.place.block == block.id && base + it.place.to <= text.length }
     val dueRange = due?.let { base + plan.visualAt(it.place.from) until base + plan.visualAt(it.place.to) }

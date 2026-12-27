@@ -1,5 +1,7 @@
 package com.uesteibar.zirkular.ui.markdown
 
+import com.uesteibar.zirkular.ui.editor.BlockKind
+import com.uesteibar.zirkular.ui.editor.EditorDoc
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,6 +11,15 @@ class CodeCopyTest {
     fun `a tap on a code block copies the command exactly, without the fence or a trailing line break`() {
         val block = parseMarkdown("Run this:\n\n```sh\n  npm ci\nnpm test -- --watch\n\n```").filterIsInstance<Block.Pre>().single()
         assertEquals("  npm ci\nnpm test -- --watch", copiedCode(block))
+    }
+
+    @Test
+    fun `the editor's code block copies what the reader's does`() {
+        val source = "```sh\nnpm ci\n\n  npm test\n\n```"
+        val written = EditorDoc.parse(source).blocks.single { it.kind == BlockKind.Code }
+        val read = parseMarkdown(source).filterIsInstance<Block.Pre>().single()
+        assertEquals(copiedCode(read), copiedCode(written.text))
+        assertEquals("npm ci\n\n  npm test", copiedCode(written.text))
     }
 
     @Test
