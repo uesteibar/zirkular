@@ -1,0 +1,1 @@
+{ "name": "node-addon-api", "version": "0.0.0", "description": "Stands in for a build-time dependency of a grammar, which the tool never runs." }

@@ -1,0 +1,25 @@
+{
+  "name": "zirkular-complexity",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test '*.test.ts'"
+  },
+  "dependencies": {
+    "@tree-sitter-grammars/tree-sitter-kotlin": "1.1.0",
+    "node-addon-api": "file:./stubs/node-addon-api",
+    "node-gyp-build": "file:./stubs/node-gyp-build",
+    "npm-check-updates": "file:./stubs/npm-check-updates",
+    "tree-sitter-javascript": "file:./stubs/tree-sitter-javascript",
+    "tree-sitter-rust": "0.24.0",
+    "tree-sitter-typescript": "0.23.2",
+    "web-tree-sitter": "0.27.3"
+  },
+  "overrides": {
+    "node-addon-api": "$node-addon-api",
+    "node-gyp-build": "$node-gyp-build",
+    "npm-check-updates": "$npm-check-updates",
+    "tree-sitter-javascript": "$tree-sitter-javascript"
+  }
+}
