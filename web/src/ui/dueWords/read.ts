@@ -1,6 +1,7 @@
 import { addDays } from '../../views/daily/days'
 import { isoDay, pad, type Due } from '../dueDate'
 import { bareDate, dayAt, type SaidDay } from './days'
+import { repeatsOn } from './repeat'
 import { timeAt, type SaidTime } from './times'
 import { endsClean, linesOf, phraseAt, startsClean, wordAt, type Token } from './tokens'
 import {
@@ -114,7 +115,8 @@ export function dueWordsIn(text: string, field: DueField, at: Date): DueWords[] 
   const now = { day: isoDay(at), time: `${pad(at.getHours())}:${pad(at.getMinutes())}` }
   const found: DueWords[] = []
   for (const line of linesOf(text)) {
-    if (comesBack(line)) continue
+    // Words that say a repeat, read or not, never set a date too.
+    if (comesBack(line) || repeatsOn(line, field, now.day)?.length !== 0) continue
     for (let i = 0; i < line.length; ) {
       const said = startsClean(line, i) ? (dayFrom(line, i, now, field) ?? timeFrom(line, i, now, field)) : undefined
       if (said?.due && !isGone(said.due, now)) found.push({ ...said.due, from: line[i]!.from, to: line[said.end - 1]!.to })

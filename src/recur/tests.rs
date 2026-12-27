@@ -558,3 +558,22 @@ fn the_day_of_a_period_is_its_calendar_day_in_the_zone() {
 
     assert_eq!(plan.schedule.day(first), "2026-12-22");
 }
+
+/// The readers of repeats in words, on the web and the phone, write their rules for this parser.
+#[test]
+fn every_rule_the_readers_of_words_write_is_accepted() {
+    let shared: serde_json::Value =
+        serde_json::from_str(include_str!("../../android/parity/repeat-words.json")).unwrap();
+    let rules: Vec<&str> = shared["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|case| case["rule"].as_str())
+        .collect();
+    assert!(!rules.is_empty());
+    for text in rules {
+        if let Err(e) = plan(text, TZ, None, now()) {
+            panic!("{text}: {e:?}");
+        }
+    }
+}

@@ -124,3 +124,59 @@ export const REPEATS = words(
 export const JOINED_DAYS = words('to through until till and or a al hasta y e o u , - – — / & +')
 /** The ones that also join a day to a number: "Jan 15 - 20". */
 export const JOINED_NUMBERS = words('to through a al hasta - – —')
+
+/* A repeat. */
+
+export type Span = 'day' | 'week' | 'month' | 'year' | 'weekday' | 'weekend'
+export const SPANS = phrases<Span>([
+  ['day', 'day|days|dia|dias'],
+  ['week', 'week|weeks|semana|semanas'],
+  ['month', 'month|months|mes|meses'],
+  ['year', 'year|years|ano|anos'],
+  ['weekday', 'weekday|weekdays|dia laborable|dias laborables|dia habil|dias habiles|dia entre semana|dias entre semana'],
+  ['weekend', 'weekend|weekends|fin de semana|fines de semana'],
+])
+/** As English names them in a rule, 0 is Sunday. */
+export const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+export const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+/** After "every": "every mondays", "every fri", "todos los sábados". */
+export const REPEATED_WEEKDAYS = new Map([
+  ...WEEKDAYS,
+  ...SHORT_WEEKDAYS,
+  ...table({ sundays: 0, mondays: 1, tuesdays: 2, wednesdays: 3, thursdays: 4, fridays: 5, saturdays: 6, domingos: 0, sabados: 6 }),
+])
+/** After "every", a part of the day is every day at that time. */
+export const REPEATED_PARTS = table<DayPart>({
+  morning: 'morning', manana: 'morning', mananas: 'morning', afternoon: 'afternoon', tarde: 'afternoon', tardes: 'afternoon',
+  evening: 'evening', night: 'evening', noche: 'evening', noches: 'evening',
+})
+/** "Daily": each counts only at the end of a title, or with a time or a day. */
+export const ADVERBS = phrases<Span>([
+  ['day', 'daily|diario|a diario|diariamente'],
+  ['week', 'weekly|semanalmente'],
+  ['month', 'monthly|mensualmente'],
+  ['year', 'yearly|annually|anualmente'],
+])
+/** "The last friday", "el segundo martes": which one of a month, counted from its end when negative. */
+export const NTHS = table({
+  first: 1, second: 2, third: 3, fourth: 4, last: -1,
+  primer: 1, primero: 1, segundo: 2, tercer: 3, tercero: 3, cuarto: 4, ultimo: -1,
+})
+export const STARTING = phrases([[true, 'starting|starting on|starting from|starts|starts on|beginning|beginning on|from|desde|a partir de|a partir del|empezando']])
+export const UNTIL = phrases([[true, 'until|till|through|hasta']])
+export const FOR_TIMES = words('for durante')
+export const TIMES = words('times veces')
+/** Before "every" they make it no repeat of the issue: "the every day view", "twice every week", "the start of each day". */
+export const NOT_REPEATED_AFTER = words(
+  'the a an that any this each every cada no not almost nearly casi since from after before until till of desde hasta tras antes despues de del el la los las un una my our your his her their its mi tu su nuestro nuestra twice times veces least except but excepto salvo',
+)
+/** After a repeat each of these limits it in a way that is not read: "except", "this week", "that we deploy". */
+export const LIMITS = words(
+  'except but unless only not no excluding skipping until till through from starting starts beginning since during between after before at if when while or nor excepto salvo menos solo pero hasta desde durante entre despues antes si cuando mientras o ni de del of times veces am pm this next that now all whole throughout over within whenever as rest holidays este esta proximo proxima que todo toda',
+)
+/** These go on to limit it only when a day, a time or a number follows: "and the 15th", "in august". */
+export const MAY_LIMIT = words('and y e plus on in en for by to a para & + @')
+export const SAYS_MORE = words(
+  'every each cada again now next another last first second third fourth rest end start lunch noon midnight weekend weekends weekdays holidays proximo ultimo primer primero segundo',
+)
+export const ARTICLES = words('the el la los las')
