@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
+import { CodeBlock } from './code-block'
 import { FileMedia } from './file-media'
 import { IssueRef } from './issue-ref'
 import { Mention } from './people'
@@ -105,11 +106,7 @@ function block(b: Block, k: number): ReactNode {
         </blockquote>
       )
     case 'pre':
-      return (
-        <pre key={k} className="md-pre" data-lang={b.lang}>
-          {b.text}
-        </pre>
-      )
+      return <CodeBlock key={k} text={b.text} lang={b.lang} />
   }
 }
 

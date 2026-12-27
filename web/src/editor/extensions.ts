@@ -6,6 +6,7 @@ import { Plugin, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Placeholder } from '@tiptap/extensions'
 import StarterKit from '@tiptap/starter-kit'
+import { codeBlockView } from './codeBlockView'
 import { DESCRIPTION_PLACEHOLDER } from './placeholder'
 import { checklistMarker, typedLink, type TypedLink, writtenAsAddress } from './links'
 import { FILE_NODE, FILE_UPLOAD_NODE, ISSUE_NODE, MENTION_NODE } from './nodeNames'
@@ -99,6 +100,7 @@ const CodeBlockNode = CodeBlock.extend({
   addAttributes() {
     return { ...this.parent?.(), open: { default: false, rendered: false } }
   },
+  addNodeView: () => codeBlockView,
 })
 
 /** The closest list item around the caret. */

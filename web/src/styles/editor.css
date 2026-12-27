@@ -12,8 +12,6 @@
 :is(.ed-desc,.ed-comment) .ProseMirror li > p{margin:0}
 :is(.ed-desc,.ed-comment) .ProseMirror blockquote{margin:0 0 10px;padding:2px 0 2px 12px;border-left:2px solid var(--line2);color:var(--t3)}
 :is(.ed-desc,.ed-comment) .ProseMirror blockquote p{margin:0}
-:is(.ed-desc,.ed-comment) .ProseMirror pre{margin:0 0 10px;padding:10px 12px;background:var(--wash);border:1px solid var(--line);border-radius:8px;font:var(--fs-sm)/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
-:is(.ed-desc,.ed-comment) .ProseMirror pre code{padding:0;background:none;font:inherit;border-radius:0}
 :is(.ed-desc,.ed-comment) .ProseMirror a{cursor:text}
 :is(.ed-desc,.ed-comment) .ProseMirror.ed-follow a{cursor:pointer}
 :is(.ed-desc,.ed-comment) .ProseMirror-selectednode .mention{box-shadow:0 0 0 2px var(--sel)}

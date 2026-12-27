@@ -15,3 +15,9 @@ export async function copyPageLink(): Promise<void> {
   const ok = await copyText(window.location.href)
   showToast(ok ? 'Link copied' : 'Copy failed', ok ? 'link' : 'x')
 }
+
+/** Copy a code block's text, without the line breaks that close it, and say so in a toast. */
+export async function copyCode(code: string): Promise<void> {
+  const ok = await copyText(code.replace(/\n+$/, ''))
+  showToast(ok ? 'Code copied' : 'Copy failed', ok ? 'copy' : 'x')
+}

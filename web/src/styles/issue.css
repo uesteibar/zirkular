@@ -117,9 +117,21 @@ button.quote:focus-visible{outline:2px solid #8e8e98;outline-offset:2px;border-r
 :is(.ed-desc,.ed-comment) .ProseMirror li :is(ul,ol),.md-list li .md-list{margin:0}
 :is(.ed-desc,.ed-comment) .ProseMirror li[data-checked="true"] > div > p,.md-tasks li[data-checked="true"] > div > span{color:var(--t3);text-decoration:line-through;text-decoration-color:var(--line2)}
 :is(.ed-desc,.ed-comment) .ProseMirror hr,.md-hr{border:0;border-top:1px solid var(--line2);margin:14px 0}
-:is(.ed-desc,.ed-comment) .ProseMirror pre,.md-pre{position:relative}
-:is(.ed-desc,.ed-comment) .ProseMirror pre[data-language]::after,.md-pre[data-lang]::after{content:attr(data-language);position:absolute;top:6px;right:10px;font:11px var(--font);color:var(--t3);pointer-events:none}
-.md-pre[data-lang]::after{content:attr(data-lang)}
+/* A code block and its copy button, read (ui/code-block.tsx) or edited (editor/codeBlockView.ts). The box is the
+   wrapper: the button and the label stand on it, so they stay while the `pre` scrolls. The room for them is the
+   wrapper's padding, so they never lie on the code. */
+.md-code{position:relative;margin:0 0 10px;padding-right:34px;background:var(--wash);border:1px solid var(--line);border-radius:8px}
+/* A flex `pre` keeps a selection on the text: as a block, WebKit paints it over the whole width and the padding below. */
+div.md-code pre{display:flex;margin:0;padding:10px 12px;font:var(--fs-sm)/1.55 var(--mono);color:var(--t1);overflow:auto;white-space:pre}
+.md-code code{min-width:1ch;padding:0;background:none;font:inherit;color:inherit;border-radius:0}
+.md-code[data-language]{padding:28px 0 0}
+div.md-code[data-language] pre{padding-top:4px}
+.md-code[data-language]::after{content:attr(data-language);position:absolute;top:7px;right:38px;font:11px/16px var(--font);color:var(--t3);pointer-events:none;user-select:none}
+.md-code-copy{position:absolute;top:5px;right:5px;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--t3);cursor:pointer;user-select:none}
+.md-code-copy:hover{background:var(--hover);color:var(--t1)}
+.md-code-copy:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
+.md-code[data-language] .md-code-copy{top:3px}
+@media (hover:hover) and (pointer:fine){.md-code:not(:hover,:focus-within) .md-code-copy{opacity:0}}
 
 @media (max-width:760px){
   /* Same order as on a desktop; the rail's properties are the chips under the title. */
