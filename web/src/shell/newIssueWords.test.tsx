@@ -3,14 +3,16 @@ import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { api, type Member } from '../api'
-import { useUploads } from '../replica/fileActions'
+import { api, ApiError, type Member } from '../api'
+import * as fileActions from '../replica/fileActions'
 import { applyEvents } from '../replica/reducer'
 import { receiveEvents, useReplica } from '../replica/store'
 import { EMPTY_REPLICA, type LogEvent, type Status } from '../replica/types'
 import { dismissWaitingAsk } from '../replica/waiting'
 import { useSession } from '../session'
 import { closeDuePicker, useDuePicker } from '../ui/DueDatePicker'
+import { PREVIEW_DEBOUNCE_MS } from '../ui/repeat'
+import { closeRepeat, useRepeatPicker, type RepeatDraft } from '../ui/RepeatPicker'
 import type { Due } from '../ui/dueDate'
 import { useUi } from '../ui/state'
 import { resetToasts, useToast } from '../ui/toast'
@@ -67,7 +69,7 @@ const press = async (key: string, on: Element) => {
 }
 const chip = () => host.querySelector('[data-menu="ni-due"]')
 /** The chip, "blue" when its date comes from words, and the offer beside or in place of it. */
-const due = () => [chip() && `${chip()!.textContent!.trim()}${chip()!.classList.contains('from-words') ? ' (blue)' : ''}`, host.querySelector('.due-offer')?.textContent?.replace('Tab', '').trim()].filter(Boolean)
+const due = () => [chip() && `${chip()!.textContent!.trim()}${chip()!.classList.contains('from-words') ? ' (blue)' : ''}`, host.querySelector('[aria-label="Suggested due date"]')?.textContent?.replace('Tab', '').trim()].filter(Boolean)
 const inTitle = () => host.querySelector('.ni-title-back mark')?.textContent
 const inDescription = () => host.querySelector('.ProseMirror .due-words')?.textContent
 const pickByHand = async (to: Due | null) => {
@@ -87,7 +89,7 @@ beforeEach(() => {
   const base = applyEvents(EMPTY_REPLICA, [event(1, 'project.created', { id: 'p1', key: 'ACM', name: 'Acme' })])
   useReplica.setState({ base, view: base, overlays: [], phase: 'ready' })
   useSession.setState({ member: { id: 'u1' } as Member })
-  useUploads.setState({ items: [], held: {}, pending: {} })
+  fileActions.useUploads.setState({ items: [], held: {}, pending: {} })
   useUi.setState({ newIssue: null, dailyDay: null })
   resetToasts()
   forgetUnsent()
@@ -344,5 +346,198 @@ describe('the title a create goes out with', () => {
     await act(async () => receiveEvents([event(4, 'issue.created', issue, 'ACM-4')]))
     await open()
     expect(title().value).toBe('')
+  })
+})
+
+describe('a repeat in the words of a new issue', () => {
+  const SENTENCES: Record<string, string> = { 'every sunday': 'Every Sunday', 'every sunday at 09:00': 'Every Sunday at 09:00', 'every monday': 'Every Monday', 'every friday': 'Every Friday' }
+  const previewOf = (rule: string) => ({ sentence: SENTENCES[rule]!, tz: 'UTC', next: [Date.UTC(2027, 0, 3, 9)] }) as never
+  let recurring: MockInstance<typeof api.createRecurrence>
+  let previewed: MockInstance<typeof api.previewRecurrence>
+
+  beforeEach(() => {
+    recurring = vi.spyOn(api, 'createRecurrence').mockResolvedValue({ events: [], recurrence: { id: 'r1' } } as never)
+    previewed = vi.spyOn(api, 'previewRecurrence').mockImplementation(async ({ text }) => previewOf(text))
+  })
+
+  /** Waits for the server's reading of the words. */
+  const answered = () => act(async () => void (await new Promise((r) => setTimeout(r, PREVIEW_DEBOUNCE_MS + 30))))
+  const heading = () => host.querySelector('.ni-title')!.textContent
+  const repeatChip = () => host.querySelector<HTMLElement>('[data-menu="ni-repeat"]')
+  const offered = () => host.querySelector('[aria-label="Suggested repeat"]')?.textContent?.replace('Tab', '').trim()
+  /** The chip, "blue" when its repeat comes from words, and the offer beside or in place of it. */
+  const shownRepeat = () => [repeatChip() && `${repeatChip()!.textContent!.trim()}${repeatChip()!.classList.contains('from-words') ? ' (blue)' : ''}`, offered()].filter(Boolean)
+  const marks = () => [...host.querySelectorAll('.ni-title-back mark, .ProseMirror .due-words')].map((m) => `${m.textContent}${m.classList.contains('offer') ? '?' : ''}`)
+  const inPicker = async (picked: RepeatDraft | null) => {
+    await act(async () => repeatChip()!.click())
+    const target = useRepeatPicker.getState().open!.target
+    await act(async () => void (target.kind === 'draft' && target.onChoose(picked)))
+    await act(async () => closeRepeat())
+  }
+  const byHand: RepeatDraft = { text: 'every friday', tz: null, preview: previewOf('every friday') }
+  const cmdEnter = () => act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })))
+  const made = () => recurring.mock.lastCall![1]
+  const attachFile = () => act(async () => fileActions.useUploads.setState({ pending: { f1: { id: 'f1', scope: scopeOf(), inline: false, name: 'a.txt', size: 1, at: 1, content_type: 'text/plain', issue_key: '' } as never } }))
+  /** The name this dialog's uploads go by. */
+  const scopeOf = () => restored.mock.lastCall![0]
+  let restored: MockInstance<typeof fileActions.restorePending>
+  beforeEach(() => void (restored = vi.spyOn(fileActions, 'restorePending')))
+
+  it('in the title sets it, in blue, and its words leave the title of the recurring issue', async () => {
+    await open()
+    await typeTitle('Water the plants every sunday at 9am')
+    expect([marks(), shownRepeat(), heading()]).toEqual([[], ['Repeat'], 'New issue'])
+    await answered()
+    expect([marks(), shownRepeat(), heading()]).toEqual([['every sunday at 9am'], ['Every Sunday at 09:00 (blue)'], 'New recurring issue'])
+    expect(previewed).toHaveBeenCalledExactlyOnceWith({ text: 'every sunday at 09:00' }, expect.anything())
+    expect(due()).toEqual([])
+    await click('Create recurring issue')
+    expect(made()).toEqual({ text: 'every sunday at 09:00', title: 'Water the plants' })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('keeps a title that is only a repeat as typed', async () => {
+    await open()
+    await typeTitle('Every Monday')
+    await answered()
+    await click('Create recurring issue')
+    expect(made().title).toBe('Every Monday')
+  })
+
+  it('keeps the last answer on screen while newer words are read', async () => {
+    await open()
+    await typeTitle('Water every sunday')
+    await answered()
+    await typeTitle('Water every sunday at 9am')
+    expect([marks(), shownRepeat()]).toEqual([['every sunday'], ['Every Sunday (blue)']])
+    await answered()
+    expect([marks(), shownRepeat()]).toEqual([['every sunday at 9am'], ['Every Sunday at 09:00 (blue)']])
+  })
+
+  it('is waited for by a create sent before it is read', async () => {
+    previewed.mockImplementation(({ text }) => new Promise((read) => setTimeout(() => read(previewOf(text)), 20)))
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await cmdEnter()
+    await cmdEnter()
+    await answered()
+    expect(create).not.toHaveBeenCalled()
+    expect(recurring).toHaveBeenCalledTimes(1)
+    expect(made()).toEqual({ text: 'every sunday', title: 'Water the plants' })
+  })
+
+  it.each([
+    ['there is no connection', new TypeError('Failed to fetch')],
+    ['the server refuses the rule', new ApiError(400, 'invalid', 'not a rule')],
+  ])('is nothing when %s: the words stay, and a create makes a plain issue', async (_, error) => {
+    previewed.mockRejectedValue(error)
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await cmdEnter()
+    await answered()
+    expect(recurring).not.toHaveBeenCalled()
+    expect(sent()).toMatchObject({ title: 'Water the plants every sunday' })
+    expect(sent()).not.toHaveProperty('due_date')
+    expect(useToast.getState().toasts.map((t) => t.message)).toEqual(['ACM-7 created'])
+  })
+
+  it('is undone with Backspace right after its words, which then count no more', async () => {
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    caretAtEnd()
+    expect(await press('Backspace', title())).toBe(true)
+    await answered()
+    expect([marks(), shownRepeat(), heading()]).toEqual([[], ['Repeat'], 'New issue'])
+    expect(due()).toEqual(['Due date'])
+    await click('Create issue')
+    expect(sent().title).toBe('Water the plants every sunday')
+  })
+
+  it('in the description is only offered, and the description is never changed', async () => {
+    await open()
+    await typeTitle('Water the plants')
+    await describeIt('They need it every sunday')
+    await answered()
+    expect([marks(), shownRepeat(), heading()]).toEqual([['every sunday?'], ['Every Sunday?'], 'New issue'])
+    await click('Every Sunday? Set it')
+    expect([marks(), shownRepeat(), heading()]).toEqual([['every sunday'], ['Every Sunday (blue)'], 'New recurring issue'])
+    await click('Create recurring issue')
+    expect(made()).toEqual({ text: 'every sunday', title: 'Water the plants', description: 'They need it every sunday' })
+  })
+
+  it('that is turned down is not offered again', async () => {
+    await open()
+    await describeIt('They need it every sunday')
+    await answered()
+    await click('Not a repeat')
+    await answered()
+    expect([marks(), shownRepeat()]).toEqual([[], ['Repeat']])
+  })
+
+  it('is only offered when a due date was picked by hand, and Tab after its words accepts it', async () => {
+    await open()
+    await pickByHand({ day: '2027-03-09', time: null })
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    expect([marks(), shownRepeat(), due()]).toEqual([['every sunday?'], ['Every Sunday?'], ['Due Tue 9 Mar 2027']])
+    caretAtEnd()
+    expect(await press('Tab', title())).toBe(true)
+    expect([marks(), shownRepeat()]).toEqual([['every sunday'], ['Every Sunday (blue)']])
+    await click('Create recurring issue')
+    expect(made()).toEqual({ text: 'every sunday', title: 'Water the plants' })
+  })
+
+  it('is only offered when files are attached', async () => {
+    await open()
+    await attachFile()
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    expect(shownRepeat()).toEqual(['Every Sunday?'])
+  })
+
+  it('is set when the due date is only the day Daily opened with', async () => {
+    await open({ day: '2026-12-30' })
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    expect(shownRepeat()).toEqual(['Every Sunday (blue)'])
+  })
+
+  it('gives way to a repeat picked by hand, and its words stay in the title', async () => {
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    await inPicker(byHand)
+    expect([marks(), shownRepeat()]).toEqual([[], ['Every Friday']])
+    await click('Create recurring issue')
+    expect(made()).toEqual({ text: 'every friday', title: 'Water the plants every sunday' })
+  })
+
+  it('is refused by Remove repeat in the picker', async () => {
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    await inPicker(null)
+    await answered()
+    expect([marks(), shownRepeat()]).toEqual([[], ['Repeat']])
+    await typeTitle('Water the plants every monday')
+    await answered()
+    expect(shownRepeat()).toEqual(['Every Monday (blue)'])
+  })
+
+  it('is read again when its kept draft is opened, and what was undone stays undone', async () => {
+    await open()
+    await typeTitle('Water the plants every sunday')
+    await answered()
+    await close()
+    await open()
+    await answered()
+    expect([marks(), shownRepeat()]).toEqual([['every sunday'], ['Every Sunday (blue)']])
+    caretAtEnd()
+    await press('Backspace', title())
+    await close()
+    await open()
+    await answered()
+    expect([marks(), shownRepeat()]).toEqual([[], ['Repeat']])
   })
 })

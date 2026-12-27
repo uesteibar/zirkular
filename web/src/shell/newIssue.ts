@@ -5,6 +5,7 @@ import type { NewIssueDraft } from '../views/unsent'
 import { dayIn } from '../ui/repeat'
 import type { RepeatDraft } from '../ui/RepeatPicker'
 import { keptDue, type DueChoice } from './newIssueDue'
+import { keptRepeat, type RepeatChoice } from './newIssueRepeat'
 import { isAt, ROUTE } from './routes'
 
 /** On My issues a new issue starts assigned to me; everywhere else it starts unassigned. */
@@ -35,8 +36,8 @@ export function firstDay(preview: RecurrencePreview): string | null {
 }
 
 /** What the dialog's chips pick. */
-export type Picks = Pick<NewIssueDraft, 'project' | 'epic' | 'status' | 'assignee' | 'complexity' | 'labels' | 'repeat'> & { dueChoice: DueChoice }
-type KeptPicks = Omit<Picks, 'dueChoice'> & Pick<NewIssueDraft, 'due' | 'dueChoice'>
+export type Picks = Pick<NewIssueDraft, 'project' | 'epic' | 'status' | 'assignee' | 'complexity' | 'labels'> & { dueChoice: DueChoice; repeatChoice: RepeatChoice }
+type KeptPicks = Omit<Picks, 'dueChoice' | 'repeatChoice'> & Pick<NewIssueDraft, 'due' | 'dueChoice' | 'repeat' | 'repeatChoice'>
 
 /**
  * The picks a kept draft opens with, over those of a `fresh` dialog: it keeps its own project, and the status, day or
@@ -50,6 +51,6 @@ export function keptPicks(saved: KeptPicks, fresh: Picks, asked: { status?: Stat
   const assignee = asked.pick?.assignee ?? saved.assignee
   const who = assignablePeople(r, project)
   const assignable = !!assignee && !!r.members[assignee] && (!who || who.some((m) => m.id === assignee))
-  const { complexity, labels, repeat } = saved
-  return { project, epic, status: asked.status ?? saved.status, assignee: assignable ? assignee : null, complexity, labels, dueChoice: keptDue(saved, asked.day), repeat }
+  const { complexity, labels } = saved
+  return { project, epic, status: asked.status ?? saved.status, assignee: assignable ? assignee : null, complexity, labels, dueChoice: keptDue(saved, asked.day), repeatChoice: keptRepeat(saved) }
 }

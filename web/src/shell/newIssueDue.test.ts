@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { accept, dueNow, edited, freshDue, pickDue, refuse, sentTitle, type DueChoice } from './newIssueDue'
+import { dueEdited as edited, dueNow, freshDue, type DueChoice } from './newIssueDue'
+import { accept, pick as pickDue, refuse, sentTitle } from './newIssueWords'
 
 const SUNDAY = new Date('2026-12-27T14:00')
 const day = (d: string, time: string | null = null) => ({ day: d, time })

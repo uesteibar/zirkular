@@ -1,6 +1,6 @@
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
-import { dueTextOf, followDueText, markBeforeCaret, NO_DUE_TEXT, placeOf, showDueMark, type DueMarkKind, type DueText } from './dueMark'
+import { dueTextOf, followDueText, markBeforeCaret, NO_DUE_TEXT, placeOf, showDueMarks, type DueMark, type DueText } from './dueMark'
 
 /** The description as text a due date can be read from. `onEdit` hears each change of it. */
 export function useDueText(editor: Editor | null, onEdit: (before: string, after: string) => void): DueText {
@@ -20,12 +20,15 @@ export function useDueText(editor: Editor | null, onEdit: (before: string, after
   return read
 }
 
-/** Draws the words of a date read from that text. Says of which kind they are while the caret is right after them. */
-export function useDueMark(editor: Editor | null, text: DueText, words: { from: number; to: number } | null, kind: DueMarkKind): DueMarkKind | null {
-  const { from, to } = words ?? {}
+/** Draws words read from that text, where they stand in it. Says which of them the caret is right after. */
+export function useDueMarks(editor: Editor | null, text: DueText, marks: DueMark[]): DueMark | null {
+  const drawn = JSON.stringify(marks)
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
-    showDueMark(editor, from === undefined || to === undefined ? null : { ...placeOf(text, { from, to }), kind })
-  }, [editor, text, from, to, kind])
+    showDueMarks(
+      editor,
+      (JSON.parse(drawn) as DueMark[]).map((mark) => ({ ...mark, ...placeOf(text, mark) })),
+    )
+  }, [editor, text, drawn])
   return useEditorState({ editor, selector: ({ editor: ed }) => (ed?.isFocused ? markBeforeCaret(ed.state) : null) })
 }

@@ -3,12 +3,15 @@ import type { Node } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
-/** The words of a due date in the description: `set` it, or only `offer` one. */
+/** Words of a due date or a repeat in the description: they `set` it, or only `offer` one. */
 export type DueMarkKind = 'set' | 'offer'
-export type DueMark = { from: number; to: number; kind: DueMarkKind }
+export type DueMark = { from: number; to: number; kind: DueMarkKind; of: 'due' | 'repeat' }
 
 const CLASS = 'due-words'
-const HINT: Record<DueMarkKind, string> = { set: 'Click: not a due date', offer: 'Click: set as due date' }
+export const WORDS_HINT: Record<DueMark['of'], Record<DueMarkKind, string>> = {
+  due: { set: 'Click: not a due date', offer: 'Click: set as due date' },
+  repeat: { set: 'Click: not a repeat', offer: 'Click: set as repeat' },
+}
 /** Before the keys of lists and tables: right after the words, Tab is theirs. */
 const PRIORITY = 1100
 /** ProseMirror takes in the last of a composition a moment after it ends. */
@@ -49,48 +52,48 @@ export function placeOf({ lines }: DueText, { from, to }: { from: number; to: nu
   return { from: line.pos + from - line.at, to: line.pos + to - line.at }
 }
 
-const key = new PluginKey<DueMark | null>('dueMark')
+const key = new PluginKey<DueMark[]>('dueMark')
 
-/** The kind of the marked words, when the caret is right after them. */
-export function markBeforeCaret(state: EditorState): DueMarkKind | null {
-  const mark = key.getState(state)
-  return mark && state.selection.empty && state.selection.from === mark.to ? mark.kind : null
+/** The marked words the caret is right after. */
+export function markBeforeCaret(state: EditorState): DueMark | null {
+  const { empty, from } = state.selection
+  return (empty && key.getState(state)?.find((mark) => mark.to === from)) || null
 }
 
-/** Draws the words of `showDueMark`, never in the text itself. `onWords` hears a click on them, and the key that does the same. */
-export const dueMarks = (onWords: (kind: DueMarkKind) => void) =>
+/** Draws the words of `showDueMarks`, never in the text itself. `onWords` hears a click on them, and the key that does the same. */
+export const dueMarks = (onWords: (mark: DueMark) => void) =>
   Extension.create({
     name: 'dueMarks',
     priority: PRIORITY,
     addProseMirrorPlugins: () => [
-      new Plugin<DueMark | null>({
+      new Plugin<DueMark[]>({
         key,
         state: {
-          init: () => null,
-          apply: (tr, mark) => {
-            const next = tr.getMeta(key) as DueMark | null | undefined
-            if (next !== undefined) return next
-            if (!mark || !tr.docChanged) return mark
-            const moved = { from: tr.mapping.map(mark.from, 1), to: tr.mapping.map(mark.to, -1), kind: mark.kind }
-            return moved.from < moved.to ? moved : null
+          init: () => [],
+          apply: (tr, marks) => {
+            const next = tr.getMeta(key) as DueMark[] | undefined
+            if (next) return next
+            if (!tr.docChanged) return marks
+            return marks.map((m) => ({ ...m, from: tr.mapping.map(m.from, 1), to: tr.mapping.map(m.to, -1) })).filter((m) => m.from < m.to)
           },
         },
         props: {
-          decorations: (state) => {
-            const mark = key.getState(state)
-            return mark ? DecorationSet.create(state.doc, [Decoration.inline(mark.from, mark.to, { class: `${CLASS} ${mark.kind}`, title: HINT[mark.kind] })]) : null
-          },
+          decorations: (state) =>
+            DecorationSet.create(
+              state.doc,
+              key.getState(state)!.map(({ from, to, kind, of }) => Decoration.inline(from, to, { class: `${CLASS} ${kind}`, title: WORDS_HINT[of][kind], 'data-words': of })),
+            ),
           handleKeyDown: (view, event) => {
             if (event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false
-            const kind = markBeforeCaret(view.state)
-            if (!kind || event.key !== { offer: 'Tab', set: 'Backspace' }[kind]) return false
-            onWords(kind)
+            const mark = markBeforeCaret(view.state)
+            if (!mark || event.key !== { offer: 'Tab', set: 'Backspace' }[mark.kind]) return false
+            onWords(mark)
             return true
           },
           handleClick: (view, _pos, event) => {
-            const words = (event.target as Element).closest(`.${CLASS}`)
-            const mark = key.getState(view.state)
-            if (words && mark && !event.shiftKey && !event.metaKey && !event.ctrlKey) onWords(mark.kind)
+            const of = (event.target as Element).closest<HTMLElement>(`.${CLASS}`)?.dataset.words
+            const mark = key.getState(view.state)!.find((m) => m.of === of)
+            if (mark && !event.shiftKey && !event.metaKey && !event.ctrlKey) onWords(mark)
             // The caret still goes where the click was.
             return false
           },
@@ -99,7 +102,7 @@ export const dueMarks = (onWords: (kind: DueMarkKind) => void) =>
     ],
   })
 
-export const showDueMark = (editor: Editor, mark: DueMark | null) => editor.view.dispatch(editor.state.tr.setMeta(key, mark))
+export const showDueMarks = (editor: Editor, marks: DueMark[]) => editor.view.dispatch(editor.state.tr.setMeta(key, marks))
 
 /** Calls `onText` after each change of the document, but never inside a word an IME is still composing. */
 export function followDueText(editor: Editor, onText: (text: DueText) => void): () => void {

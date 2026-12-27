@@ -2,7 +2,7 @@
 import { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { dueMarks, dueTextOf, followDueText, placeOf, showDueMark, type DueMarkKind } from './dueMark'
+import { dueMarks, dueTextOf, followDueText, placeOf, showDueMarks, type DueMark, type DueMarkKind } from './dueMark'
 import { descriptionExtensions } from './extensions'
 import { keepSource } from './keepSource'
 import { readMarkdown } from './readMarkdown'
@@ -15,7 +15,7 @@ afterEach(() => {
 })
 
 const WORDS = 'by friday'
-const onWords = vi.fn<(kind: DueMarkKind) => void>()
+const onWords = vi.fn<(mark: DueMark) => void>()
 
 const editing = (md: string) => {
   onWords.mockClear()
@@ -28,16 +28,17 @@ const editing = (md: string) => {
   open.push(editor)
   return editor
 }
-const wordsIn = (editor: Editor) => {
+const wordsIn = (editor: Editor, words = WORDS) => {
   const text = dueTextOf(editor.state.doc)
-  const from = text.text.indexOf(WORDS)
-  return placeOf(text, { from, to: from + WORDS.length })
+  const from = text.text.indexOf(words)
+  return placeOf(text, { from, to: from + words.length })
 }
+const show = (editor: Editor, mark: Omit<DueMark, 'of'> | null) => showDueMarks(editor, mark ? [{ ...mark, of: 'due' }] : [])
 /** An editor with its "by friday" marked and the caret `off` places after it. */
 const marked = (md: string, kind: DueMarkKind, off = 0) => {
   const editor = editing(md)
   const place = wordsIn(editor)
-  showDueMark(editor, { ...place, kind })
+  show(editor, { ...place, kind })
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, place.to + off)))
   return editor
 }
@@ -78,7 +79,7 @@ describe('the words of a date in the description', () => {
     const editor = marked(md, 'offer')
     expect(drawn(editor)).toEqual([[WORDS, true]])
     expect(keepSource(md, editor.getJSON())).toBe(md)
-    showDueMark(editor, null)
+    show(editor, null)
     expect(drawn(editor)).toEqual([])
   })
 
@@ -96,7 +97,7 @@ describe('the words of a date in the description', () => {
     const editor = marked(md, 'offer')
     const before = editor.getJSON()
     expect(press(editor, 'Tab')).toBe(true)
-    expect(onWords).toHaveBeenCalledExactlyOnceWith('offer')
+    expect(onWords).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ of: 'due', kind: 'offer' }))
     expect(editor.getJSON()).toEqual(before)
   })
 
@@ -116,13 +117,39 @@ describe('the words of a date in the description', () => {
   it('are undone with Backspace right after them, which takes no letter', () => {
     const editor = marked('Send it by friday', 'set')
     expect(press(editor, 'Backspace')).toBe(true)
-    expect(onWords).toHaveBeenCalledExactlyOnceWith('set')
+    expect(onWords).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ of: 'due', kind: 'set' }))
     expect(editor.getText()).toBe('Send it by friday')
-    showDueMark(editor, null)
+    show(editor, null)
     press(editor, 'Backspace')
     press(marked('Send it by friday', 'offer'), 'Backspace')
     press(marked('Send it by friday now', 'set', 1), 'Backspace')
     expect(onWords).not.toHaveBeenCalled()
+  })
+})
+
+describe('the words of a date and of a repeat together', () => {
+  const both = () => {
+    const editor = editing('Send it by friday\n\nand every monday')
+    showDueMarks(editor, [
+      { ...wordsIn(editor), kind: 'offer', of: 'due' },
+      { ...wordsIn(editor, 'every monday'), kind: 'offer', of: 'repeat' },
+    ])
+    return editor
+  }
+
+  it('are both drawn, each saying what a click does', () => {
+    const titles = [...both().view.dom.querySelectorAll<HTMLElement>('.due-words')].map((e) => [e.textContent, e.title])
+    expect(titles).toEqual([
+      [WORDS, 'Click: set as due date'],
+      ['every monday', 'Click: set as repeat'],
+    ])
+  })
+
+  it('answer for themselves to the key right after them', () => {
+    const editor = both()
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, wordsIn(editor, 'every monday').to)))
+    expect(press(editor, 'Tab')).toBe(true)
+    expect(onWords).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ of: 'repeat', kind: 'offer' }))
   })
 })
 

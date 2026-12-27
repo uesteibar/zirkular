@@ -6,6 +6,7 @@ import { replicaWorkspace, useReplica } from '../replica/store'
 import type { Complexity, IssueFile, Replica, Status } from '../replica/types'
 import { useSession } from '../session'
 import type { DueChoice } from '../shell/newIssueDue'
+import type { RepeatChoice } from '../shell/newIssueRepeat'
 import { goTo } from '../shell/navigator'
 import { pathIn } from '../shell/routes'
 import { currentWorkspace } from '../shell/workspace'
@@ -39,7 +40,10 @@ export type NewIssueDraft = {
   due: Due | null
   /** What was done about it. A draft of an older version has none. */
   dueChoice?: DueChoice
+  /** What a create would send. It may come from words of the text, as `due` does. */
   repeat: RepeatDraft | null
+  /** What was done about it. A draft of an older version has none. */
+  repeatChoice?: RepeatChoice
   files: PendingFile[]
   /** What its create went out as. */
   send?: SentAs
@@ -185,6 +189,12 @@ export function madeBy(r: Replica, me: string | undefined, sent: Creating): stri
   return titled(r, sent).find((t) => t.by === me && !sent.had.includes(t.id))?.id
 }
 
+/** What was turned down in either draft stays so. */
+function refusedBy<K extends 'dueChoice' | 'repeatChoice'>(old: NewIssueDraft, since: NewIssueDraft, key: K): Partial<NewIssueDraft> {
+  const [was, now] = [old[key], since[key]]
+  return was && now ? { [key]: { ...was, refused: [...was.refused, ...now.refused] } } : {}
+}
+
 /**
  * A discarded draft brought back over what was written since: none of it is lost. The discarded one leads, and the newer
  * title, if both have one, and description go under its description.
@@ -199,7 +209,8 @@ function broughtBack(old: NewIssueDraft, since: NewIssueDraft | undefined): NewI
     title,
     description: [old.description, ...more].filter((s) => s.trim()).join('\n\n'),
     extraLabels: [...new Set([...old.extraLabels, ...since.extraLabels])],
-    ...(old.dueChoice && since.dueChoice ? { dueChoice: { ...old.dueChoice, refused: [...old.dueChoice.refused, ...since.dueChoice.refused] } } : {}),
+    ...refusedBy(old, since, 'dueChoice'),
+    ...refusedBy(old, since, 'repeatChoice'),
     files: [...old.files, ...since.files.filter((f) => !have.has(f.id))],
   }
 }

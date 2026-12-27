@@ -29,15 +29,16 @@ import { useUi, type IssuePick } from '../ui/state'
 import { recurrenceToast, showToast } from '../ui/toast'
 import { GoneFiles } from '../views/GoneFiles'
 import { endUndiscard, showsNewIssue } from '../views/unsent'
-import { DueFromWords, DueSaid } from './DueFromWords'
+import { DueFromWords, DueSaid, RepeatFromWords, RepeatSaid } from './DueFromWords'
 import { assigneeItems, complexityItems, epicItems, labelItems, NONE, pickAssignee, statusItems } from './issueMenus'
 import { defaultAssignee, firstDay, keptPicks, recurrenceOf, type Picks } from './newIssue'
-import { freshDue, sentTitle } from './newIssueDue'
+import { freshDue } from './newIssueDue'
+import { freshRepeat } from './newIssueRepeat'
 import { NewIssueFiles } from './NewIssueFiles'
 import { NewIssueTitle } from './NewIssueTitle'
 import { epicAt, isAt, issueAt, path, projectAt, ROUTE } from './routes'
 import { useKeptNewIssue } from './useKeptNewIssue'
-import { useDueWordMarks, useNewIssueDue } from './useNewIssueDue'
+import { useNewIssueWords, useWordMarks } from './useNewIssueWords'
 import { workspaceLeft } from './workspace'
 
 /** The dialog offers the open statuses; canceled is for existing issues. */
@@ -93,7 +94,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   const kept = useKeptNewIssue(scope)
   const { saved } = kept
   /** What a dialog with no draft behind it starts with. */
-  const fresh = (): Picks => ({ ...origin, status: status ?? DEFAULT_STATUS, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], dueChoice: freshDue(day ? { day, time: null } : null), repeat: null, ...(askedPick ? { ...askedPick, epic: null } : {}) })
+  const fresh = (): Picks => ({ ...origin, status: status ?? DEFAULT_STATUS, assignee: defaultAssignee(pathname, me), complexity: null, labels: [], dueChoice: freshDue(day ? { day, time: null } : null), repeatChoice: freshRepeat(), ...(askedPick ? { ...askedPick, epic: null } : {}) })
   const [draft, setDraft] = useState<Picks>(() => (saved ? keptPicks(saved, fresh(), { status, day, pick: askedPick }, view) : fresh()))
   const [old, setOld] = useState(!!saved)
   const today = isoDay(new Date(useNow()))
@@ -104,7 +105,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   const uploadingNow = useRef(uploading)
   uploadingNow.current = uploading
   const files = useUploads((s) => s.pending)
-  const { extensions, answer } = useDueWordMarks()
+  const { extensions, answer } = useWordMarks()
   const editor = useRichEditor({
     content: saved?.description ?? '',
     label: 'Description',
@@ -120,25 +121,29 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   const now = useRef(draft)
   now.current = draft
 
-  const due = useNewIssueDue({
+  // A picture taken out of the text is not on the issue, and words may then set a repeat again.
+  const attached = uploading || sortPending(Object.values(files).filter((f) => f.scope === scope), description).link.length > 0
+  const words = useNewIssueWords({
     editor,
     answer,
     title: text,
-    choice: draft.dueChoice,
-    change: (to) => setDraft((d) => ({ ...d, dueChoice: to(d.dueChoice) })),
-    repeats: !!draft.repeat,
+    dueChoice: draft.dueChoice,
+    repeatChoice: draft.repeatChoice,
+    change: (to) => setDraft((d) => ({ ...d, ...to(d) })),
+    attached,
     today,
   })
-  /** The title and the due date a create sends: words that set the date leave the title. */
-  const sending = useRef({ title: '', due: due.now.due })
-  sending.current = { title: sentTitle(text, due.now), due: due.now.due }
+  const { due, repeat } = words
   /** What is on screen, as its draft keeps it. */
-  const shown = () => ({ ...now.current, due: sending.current.due, title: text, extraLabels: extraLabels.current })
+  const shown = () => {
+    const { due, repeat } = words.sending()
+    return { ...now.current, due, repeat, title: text, extraLabels: extraLabels.current }
+  }
 
   // Kept as it changes: a reload runs nothing on its way out.
   useEffect(() => {
     kept.keep({ ...shown(), description })
-  }, [text, description, draft, due.now, files]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [text, description, draft, due, repeat, files]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (editor && saved) void kept.dropGone(editor)
@@ -147,12 +152,14 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   useEffect(() => {
     title.current?.focus()
     if (repeatFirst && !saved?.repeat && repeatChip.current) openRepeatPicker(repeatChip.current)
-    // The days it showed when it was written may be past.
-    const rule = saved?.repeat
+    // The days a picked repeat showed when it was written may be past.
+    const rule = saved && draft.repeatChoice.own
     if (rule) {
       api
         .previewRecurrence({ text: rule.text, ...(rule.tz ? { tz: rule.tz } : {}) })
-        .then((preview) => setDraft((d) => (d.repeat?.text === rule.text ? { ...d, repeat: { ...d.repeat, preview } } : d)))
+        .then((preview) =>
+          setDraft((d) => (d.repeatChoice.own?.text === rule.text ? { ...d, repeatChoice: { ...d.repeatChoice, own: { ...d.repeatChoice.own, preview } } } : d)),
+        )
         .catch(() => {})
     }
     // Opens once, with the dialog.
@@ -168,13 +175,26 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   }
   // What the last try in Waiting was sent with, so that a failed one does not have to be typed again.
   const lastNote = useRef('')
+  // A create that waits for the server to read a repeat: a second press adds nothing.
+  const reading = useRef(false)
+  /** Resolves to whether the dialog is still here once the words that set a repeat are read. */
+  const read = async () => {
+    reading.current = true
+    setBusy(true)
+    await words.read()
+    reading.current = false
+    setBusy(false)
+    return !!editorNow.current && !editorNow.current.isDestroyed
+  }
+  const sendable = () => !!words.sending().title && !uploadingNow.current
   const create = async () => {
-    const { title } = sending.current
-    if (!title || busy || uploadingNow.current) return
+    if (!sendable() || busy || reading.current) return
     // After a switch this dialog is gone: one open now, the flash, the page and the toasts are the other workspace's.
     const left = workspaceLeft()
+    if (words.unread() && !((await read()) && sendable())) return
+    const { title, repeat } = words.sending()
     // A recurrence has no status.
-    if (!now.current.repeat && now.current.status === WAITING) {
+    if (!repeat && now.current.status === WAITING) {
       return askWaitingNote({ title, note: lastNote.current, send: (note) => submit(left, (lastNote.current = note)) })
     }
     await submit(left)
@@ -184,10 +204,10 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
     if (left()) return false
     setBusy(true)
     const d = now.current
-    const { title, due } = sending.current
+    const { title, due, repeat } = words.sending()
     // Only now does a create go out: the Waiting prompt before it is none.
     endUndiscard()
-    const what = { kind: d.repeat ? ('recurrence' as const) : ('issue' as const), project: d.project, title }
+    const what = { kind: repeat ? ('recurrence' as const) : ('issue' as const), project: d.project, title }
     const description = editorNow.current ? markdownOf(editorNow.current) : ''
     const waiting = pendingOf(scope)
     // A create the server refused may name a file that expired.
@@ -196,9 +216,9 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
       if (editorNow.current) void kept.dropGone(editorNow.current)
     }
     // The issue takes the pictures the text still shows and the files attached; the rest were taken back.
-    if (d.repeat) {
+    if (repeat) {
       const fields = { title, description, assignee: d.assignee, epic: d.epic, complexity: d.complexity, labels: d.labels }
-      const body = recurrenceOf(d.repeat, fields)
+      const body = recurrenceOf(repeat, fields)
       const made = await createRecurrence(d.project, body, undefined, kept.refused, kept.creating(what, body))
       if (made) kept.made(waiting, [])
       if (left()) return !!made
@@ -207,7 +227,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
         return false
       }
       close()
-      const first = firstDay(d.repeat.preview)
+      const first = firstDay(repeat.preview)
       showToast(`Recurring issue created${first ? ` · first copy ${dayTitle(first, today)}` : ''}`, 'repeat', () => void navigate(path.recurrence(d.project, made.id)), 'Open', recurrenceToast(made.id))
       return true
     }
@@ -283,7 +303,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   // The issue of the create this draft was sent with showed up, and nothing here was changed.
   useEffect(() => {
     if (!kept.arrived) return
-    const what = now.current.repeat ? 'This recurring issue' : kept.arrived
+    const what = saved?.creating?.kind === 'recurrence' ? 'This recurring issue' : kept.arrived
     kept.alreadyMade()
     clear()
     dismissOwnAsk()
@@ -308,8 +328,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   useEffect(() => {
     if (ready) return showsNewIssue((back, together) => takeIn.current(back, together))
   }, [ready])
-  const openRepeatPicker = (anchor: Element) =>
-    openRepeat(anchor, { kind: 'draft', value: now.current.repeat, onChoose: (repeat) => set({ repeat }) })
+  const openRepeatPicker = (anchor: Element) => openRepeat(anchor, { kind: 'draft', value: words.sending().repeat, onChoose: words.onRepeat })
   const live = () => useReplica.getState().view
   const open = (kind: ModalMenu, anchor: Element) => {
     const base = { sig: 'ni-' + kind, kind: 'pick' as const }
@@ -384,7 +403,8 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
   const project = view.projects[draft.project]
   const epic = draft.epic ? view.epics[draft.epic] : undefined
   const assignee = draft.assignee ? view.members[draft.assignee] : undefined
-  const repeatDue = draft.repeat ? firstDay(draft.repeat.preview) : null
+  const repeats = repeat.repeat
+  const repeatDue = repeats ? firstDay(repeats.preview) : null
   const chip = (kind: ModalMenu, className = '') => ({
     className: 'chip' + className,
     'data-menu': 'ni-' + kind,
@@ -401,15 +421,24 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
             <Icon name="chevron-down" size="sm" />
           </button>
           <Chevron open={false} small />
-          <span className="ni-title">{draft.repeat ? 'New recurring issue' : 'New issue'}</span>
+          <span className="ni-title">{repeats ? 'New recurring issue' : 'New issue'}</span>
         </div>
-        <NewIssueTitle field={title} value={text} words={due.now.set?.field === 'title' ? due.now.set : null} onChange={setText} onUndo={due.onUndo} />
+        <NewIssueTitle
+          field={title}
+          value={text}
+          words={words.titled}
+          onChange={(to) => {
+            words.onTitle(text, to)
+            setText(to)
+          }}
+          onWords={words.onWords}
+        />
         <EditorContent editor={editor} id="ni-desc" className="desc ed-desc" />
         <TableTools editor={editor} />
         <NewIssueFiles scope={scope} />
         <GoneFiles names={kept.gone} />
         <div className="modal-chips">
-          {!draft.repeat && (
+          {!repeats && (
             <button {...chip('status')}>
               <StatusIcon status={draft.status} />
               {STATUS_LABEL[draft.status]}
@@ -437,7 +466,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
             <Icon name="plus" />
             {draft.labels.length ? '' : 'Label'}
           </button>
-          {draft.repeat ? (
+          {repeats ? (
             repeatDue && (
               <span className="chip" title="The first copy is due this day">
                 <Icon name="calendar" />
@@ -446,28 +475,33 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
             )
           ) : (
             <DueFromWords
-              now={due.now}
+              now={due}
               today={today}
-              tabAccepts={due.tabAccepts}
-              onOpen={(chip) => openDayPicker(chip, due.now.due, due.onPick)}
-              onAccept={due.onAccept}
-              onRefuse={due.onRefuse}
+              tabAccepts={words.tabAccepts === 'due'}
+              onOpen={(chip) => openDayPicker(chip, due.due, words.onDue)}
+              onAccept={() => words.onWords({ of: 'due', kind: 'offer' })}
+              onRefuse={() => words.onRefuse('due')}
             />
           )}
-          <button ref={repeatChip} className={'chip' + (draft.repeat ? '' : ' muted')} data-menu="ni-repeat" title="Repeat" onClick={(e) => openRepeatPicker(e.currentTarget)}>
-            <Icon name="repeat" />
-            {draft.repeat ? draft.repeat.preview.sentence : 'Repeat'}
-          </button>
+          <RepeatFromWords
+            chip={repeatChip}
+            now={repeat}
+            tabAccepts={words.tabAccepts === 'repeat'}
+            onOpen={openRepeatPicker}
+            onAccept={() => words.onWords({ of: 'repeat', kind: 'offer' })}
+            onRefuse={() => words.onRefuse('repeat')}
+          />
         </div>
-        <DueSaid now={due.now} text={due.text} today={today} />
+        <DueSaid now={due} text={words.text} today={today} />
+        <RepeatSaid now={repeat} text={words.text} />
         <div className="modal-f">
-          {!draft.repeat && (
+          {!repeats && (
             <button type="button" className="attach" onClick={() => void attach()} aria-label="Attach file" data-tip="Attach file">
               <Icon name="paperclip" />
             </button>
           )}
           <span className="hint" id="ni-hint" role="status">
-            {uploading ? WAITING_FOR_UPLOADS : draft.repeat ? EACH_PERIOD : assignee?.kind === 'agent' ? `${assignee.short} sees it in its next feed read.` : ''}
+            {uploading ? WAITING_FOR_UPLOADS : repeats ? EACH_PERIOD : assignee?.kind === 'agent' ? `${assignee.short} sees it in its next feed read.` : ''}
           </span>
           {old && (
             <button type="button" className="btn ghost draft-discard" onClick={discard}>
@@ -478,7 +512,7 @@ function Dialog({ status, project: asked, day, pick: askedPick, repeatFirst }: {
             Cancel
           </button>
           <button className="btn primary" onClick={() => void create()} disabled={busy || uploading || !text.trim()} title={uploading ? WAITING_FOR_UPLOADS : undefined}>
-            {uploading ? 'Uploading…' : <>{draft.repeat ? 'Create recurring issue' : 'Create issue'} <kbd className="key-hint">⌘↵</kbd></>}
+            {uploading ? 'Uploading…' : <>{repeats ? 'Create recurring issue' : 'Create issue'} <kbd className="key-hint">⌘↵</kbd></>}
           </button>
         </div>
       </div>
