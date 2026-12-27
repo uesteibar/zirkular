@@ -128,6 +128,7 @@ div.md-code pre{display:flex;margin:0;padding:10px 12px;font:var(--fs-sm)/1.55 v
 div.md-code[data-language] pre{padding-top:4px}
 .md-code[data-language]::after{content:attr(data-language);position:absolute;top:7px;right:38px;font:11px/16px var(--font);color:var(--t3);pointer-events:none;user-select:none}
 .md-code-copy{position:absolute;top:5px;right:5px;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--t3);cursor:pointer;user-select:none}
+.md-code-copy[hidden]{display:none}
 .md-code-copy:hover{background:var(--hover);color:var(--t1)}
 .md-code-copy:focus-visible{outline:2px solid #8e8e98;outline-offset:-2px}
 .md-code[data-language] .md-code-copy{top:3px}

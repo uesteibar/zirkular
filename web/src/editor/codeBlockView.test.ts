@@ -41,6 +41,13 @@ describe('the copy button of a code block in the editor', () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith('let a = 1\nlet b = 2')
   })
 
+  it('is hidden while the block has nothing to copy', () => {
+    const { editor, button } = edit('```\n```\n\nAfter.')
+    expect(button().hidden).toBe(true)
+    editor.commands.insertContentAt(1, 'x')
+    expect(button().hidden).toBe(false)
+  })
+
   it('is no part of the document or of its Markdown', () => {
     const { editor, element } = edit(MD)
     expect(writeMarkdown(editor.getJSON())).toBe(MD)

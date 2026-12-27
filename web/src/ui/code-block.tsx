@@ -12,17 +12,20 @@ export function CodeBlock({ text, lang }: { text: string; lang?: string }) {
       <pre>
         <code>{text}</code>
       </pre>
-      <button
-        type="button"
-        className={COPY_CODE_CLASS}
-        aria-label={COPY_CODE_LABEL}
-        onClick={(e) => {
-          e.stopPropagation()
-          void copyCode(text)
-        }}
-      >
-        <Icon name="copy" size="sm" />
-      </button>
+      {/* As on Android: a block with nothing in it has nothing to copy. */}
+      {text.trim() && (
+        <button
+          type="button"
+          className={COPY_CODE_CLASS}
+          aria-label={COPY_CODE_LABEL}
+          onClick={(e) => {
+            e.stopPropagation()
+            void copyCode(text)
+          }}
+        >
+          <Icon name="copy" size="sm" />
+        </button>
+      )}
     </div>
   )
 }

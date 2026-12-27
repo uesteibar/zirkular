@@ -52,6 +52,12 @@ describe('the copy button of a code block', () => {
     expect(said()).toEqual(['Copy failed'])
   })
 
+  it('is not there on a block with nothing to copy', () => {
+    const { host } = show('```\n\n```')
+    expect(host.querySelector('.md-code')).not.toBeNull()
+    expect(host.querySelector('button')).toBeNull()
+  })
+
   it('does not press what is around the block', async () => {
     const { host, outer } = show('```\nx\n```')
     await press(host)

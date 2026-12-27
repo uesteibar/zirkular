@@ -27,6 +27,9 @@ export const codeBlockView: NodeViewRenderer = ({ node }) => {
     e.stopPropagation()
     void copyCode(current.textContent)
   })
+  // As on Android: a block with nothing in it has nothing to copy.
+  const offer = () => (button.hidden = !current.textContent.trim())
+  offer()
   return {
     dom,
     contentDOM,
@@ -35,6 +38,7 @@ export const codeBlockView: NodeViewRenderer = ({ node }) => {
     update: (next) => {
       if (next.type !== current.type) return false
       current = next
+      offer()
       return true
     },
   }
